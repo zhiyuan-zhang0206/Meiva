@@ -21,6 +21,8 @@ from services.agent_runner.agent_host.invocation.provider.agy_background_record 
     read_agy_background_reply,
 )
 
+from .reply import public_reply
+
 _CREATE = """
 CREATE TABLE IF NOT EXISTS owner_agy_background (
     publication_id INTEGER PRIMARY KEY CHECK (publication_id > 0),
@@ -72,8 +74,18 @@ class OwnerAgyBackground:
             release_provider_writer(conn, writer=writer, generation=generation)
 
     def publish(
-        self, agent: UUID, generation: int, writer: UUID, evidence: AgyBackgroundRecord
+        self,
+        agent: UUID,
+        generation: int,
+        writer: UUID,
+        evidence: AgyBackgroundRecord,
+        *,
+        prefixed: bool = False,
     ) -> None:
+        if prefixed:
+            evidence = evidence.model_copy(update={"reply_mode": "prefix"})
+        if _public_reply(self.homes[agent], evidence) is None:
+            return
         business_key = f"meiva.owner-agy.background.v1:{evidence.session_id}:{evidence.start}"
         source = sha256(business_key.encode()).digest()
         with self.writes.local_turn_transaction(agent, write=True) as (conn, authority):
@@ -91,7 +103,7 @@ class OwnerAgyBackground:
                 return
             now = self.now()
             publication = append_publication_reference(
-                conn, business_key, source, mode="naive", created_at=now
+                conn, business_key, source, mode=evidence.reply_mode or "naive", created_at=now
             )
             record_directory_activity(conn, now)
             _ = conn.execute(
@@ -156,6 +168,14 @@ def _verified_reply(home: Path, row: object) -> tuple[int, AgyBackgroundRecord, 
     match row:
         case (int() as index, str() as evidence):
             record = AgyBackgroundRecord.model_validate_json(evidence)
-            return index, record, read_agy_background_reply(home, record)
+            body = _public_reply(home, record)
+            if body is None:
+                raise ValueError("Antigravity background record has no public reply")
+            return index, record, body
         case _:
             raise ValueError("Invalid Antigravity background evidence")
+
+
+def _public_reply(home: Path, record: AgyBackgroundRecord) -> str | None:
+    raw = read_agy_background_reply(home, record)
+    return public_reply(raw, record.reply_mode or "naive")

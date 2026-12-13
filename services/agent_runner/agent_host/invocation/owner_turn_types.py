@@ -34,6 +34,10 @@ class OwnerTurnFailure(StrEnum):
 class OwnerTurnNotSubmittedError(RuntimeError): ...
 
 
+def _omit_unset_mode(value: object) -> bool:
+    return value is None
+
+
 class OwnerTurnResult(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
 
@@ -42,6 +46,7 @@ class OwnerTurnResult(BaseModel):
     provider_turn_id: str = Field(min_length=1, max_length=256, pattern=r"\S")
     evidence_ref: _Reference
     reply_ref: _Reference | None = None
+    reply_mode: Literal["prefix"] | None = Field(default=None, exclude_if=_omit_unset_mode)
     provider_status: OwnerProviderStatus | None = None
 
 

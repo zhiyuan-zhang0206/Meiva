@@ -79,6 +79,32 @@ facts supply historical attribution and do not enter the live inbox.
 interrupt stops new admission and lets current work settle. A forced stop may
 leave a turn in reconciliation after restart.
 
+### Per-Agent runtime policy
+
+An Agent can set `sdk_disable` to a list of SDK paths. A namespace restriction
+also covers its descendants. The Owner enforces the restriction on the live
+process binding before identity, message sending, managed birth, or a configured
+workspace read can make use of the SDK socket. Other Agents retain their own
+policy. An SDK restriction covers Meiva SDK capabilities. Native provider
+tools continue to use their provider permissions.
+
+Native evaluation isolation follows `eval_isolation` and the optional
+`eval_network_allowlist` for the `web` and `understand` SDK namespaces. The
+execution child applies the same evaluation rules as the ordinary child
+runtime. A network allowlist does not provide an unconfigured service.
+
+Set `user_delivery_mode` to `prefix` for explicit display markers or `naive`
+for ordinary final replies. Existing profiles retain their established behavior
+when the field is absent. Prefix replies that ask to be hidden, or lack a valid
+display marker, remain in the provider record and have no public reply. This
+also applies to Antigravity background replies. A committed display choice
+survives an Owner restart. Claude uses normal provider approvals, and the
+Owner does not pass an approval-bypass flag.
+
+A profile requesting SDK publication, external evaluation isolation, or
+approval bypass stays inactive while other profiles continue to start. SDK
+publication and questions need an Owner capability that supports them.
+
 ### Native prefix profile
 
 For a new Agent with a signed local `BIRTH` and an existing workspace, select

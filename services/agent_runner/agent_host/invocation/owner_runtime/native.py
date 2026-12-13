@@ -175,7 +175,13 @@ class NativeGraph:
             parent = replace(
                 parent,
                 owner_sdk=OwnerExecAttachment(
-                    sdk.path, partial(sdk.register_native_child, request, self.prompt.workspace)
+                    sdk.path,
+                    partial(
+                        sdk.register_native_child,
+                        request,
+                        self.prompt.workspace,
+                        disabled=self.slices.prompt.sdk_disable,
+                    ),
                 ),
             )
         graph = build_graph(saver, EMPTY, parent=parent, rng=self.rng)
@@ -280,7 +286,11 @@ def native_graphs(
     rng: random.Random,
     runner_provider_environment: Mapping[str, str],
 ) -> dict[UUID, NativeGraph]:
-    entries = [entry for entry in config.agents if entry.activate and entry.native is not None]
+    entries = [
+        entry
+        for entry in config.agents
+        if entry.activate and entry.native is not None and entry.unavailable_policy() is None
+    ]
     if not entries:
         return {}
     environment = {
@@ -296,26 +306,39 @@ def native_graphs(
     catalog = build_model_catalog(home=home)
     source_root = current_interpreter_source_root(executable)
     graphs: dict[UUID, NativeGraph] = {}
-    models: dict[tuple[str, Path | None], BaseChatModel | None] = {}
-    model_slices: dict[str, AgentSlices] = {}
+    models: dict[tuple[str, str | None, Path | None], BaseChatModel | None] = {}
+    profiles: dict[
+        tuple[str, str | None, str, bool, tuple[str, ...], tuple[str, ...]], AgentSlices
+    ] = {}
     disabled_sdk = _UNAVAILABLE_SDK + (_LEGACY_SDK if config.enable_sdk else ("agents", "self"))
     for entry in entries:
         native, model = entry.native, entry.model
         if native is None or model is None:
             raise ValueError("Native requires its explicit prefix profile and model")
-        if model not in model_slices:
-            model_slices[model] = AgentSlices.resolve(
+        delivery = entry.user_delivery_mode or native.delivery
+        scope = (
+            model,
+            entry.reasoning_effort,
+            delivery,
+            entry.eval_isolation,
+            entry.eval_network_allowlist,
+            entry.sdk_disable,
+        )
+        if scope not in profiles:
+            profiles[scope] = AgentSlices.resolve(
                 {
                     "llm_model": model,
-                    "user_delivery_mode": native.delivery,
-                    "eval_isolation": False,
-                    "sdk_disable": disabled_sdk,
+                    "user_delivery_mode": delivery,
+                    "eval_isolation": entry.eval_isolation,
+                    "eval_network_allowlist": entry.eval_network_allowlist,
+                    "sdk_disable": (*disabled_sdk, *entry.sdk_disable),
+                    "reasoning_effort": entry.reasoning_effort or "",
                 },
                 default_reader=lambda _domain, field: boot.get_field(field),
             )
-        slices = model_slices[model]
+        slices = profiles[scope]
         workspace = require_external_directory(entry.workspace, home=home)
-        model_profile = (model, native.key_file)
+        model_profile = (model, entry.reasoning_effort, native.key_file)
         if model_profile not in models:
             models[model_profile] = _bind_native_model(
                 model, slices, catalog, native.key_file, home, runner_provider_environment

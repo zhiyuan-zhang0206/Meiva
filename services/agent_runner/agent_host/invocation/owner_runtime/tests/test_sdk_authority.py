@@ -3,6 +3,7 @@ import os
 import sys
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
+from dataclasses import replace
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
@@ -255,6 +256,11 @@ async def test_live_sdk_lease_refuses_writes_after_signed_handoff_and_revokes(
             sdk = OwnerSDKServer(path, Path(sys.executable), os.getpid(), writes, delivery)
             _ = await lifetime.enter_async_context(serve_owner_sdk(sdk, euid=os.geteuid()))
             caller = await lifetime.enter_async_context(_tool_process(path))
+            denied = sdk.tools(claim, replace(configs, sdk_disable=("agents.send_message",)))
+            assert not denied.may_send and denied.may_identify
+            with denied.register(caller.pid):
+                assert await _request(caller, b"identity") == str(AGENT)
+                await _reject_unauthorized(caller, b"send")
             with sdk.tools(claim, configs).register(caller.pid):
                 assert await _request(caller, b"identity") == str(AGENT)
                 origin = signed_origin()

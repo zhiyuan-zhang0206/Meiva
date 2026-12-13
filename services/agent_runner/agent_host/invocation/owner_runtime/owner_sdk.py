@@ -80,6 +80,14 @@ type MachineScheduleSender = Callable[[OccurrenceKey, UUID, str, int, str], bool
 class _UnverifiedCallerError(PermissionError): ...
 
 
+def _sdk_allowed(disabled: tuple[str, ...], path: str) -> bool:
+    return not any(path == item or path.startswith(item + ".") for item in disabled)
+
+
+def _can_identify(disabled: tuple[str, ...]) -> bool:
+    return all(_sdk_allowed(disabled, name) for name in ("self.AGENT_ID", "self.AGENT_UUID"))
+
+
 @dataclass(slots=True)
 class _WorkspaceReadPermit:
     scope: PinnedWorkspaceRead
@@ -101,6 +109,7 @@ class _Launch:
     turn: OwnerTurnInput
     workspace: Path
     workspace_reads: Mapping[str, _WorkspaceReadPermit]
+    disabled: tuple[str, ...]
 
     def require_claim(self, conn: Connection, generation: int) -> None:
         if generation != self.turn.generation:
@@ -162,19 +171,26 @@ class OwnerSDKServer:
             yield
 
     def tools(self, turn: OwnerTurnInput, config: OwnerHarnessConfig) -> OwnerToolLaunch:
+        disabled = config.sdk_disable
         reads = {
             name: _WorkspaceReadPermit(scope)
             for name, scope in config.antigravity_workspace_reads.items()
+            if _sdk_allowed(disabled, "files.read")
         }
-        may_spawn = self._births is not None and self._births.allows_parent(
-            turn.inbound.receipt.agent
+        may_identify = _can_identify(disabled)
+        may_send = _sdk_allowed(disabled, "agents.send_message")
+        may_spawn = (
+            _sdk_allowed(disabled, "agents.spawn")
+            and self._births is not None
+            and self._births.allows_parent(turn.inbound.receipt.agent)
         )
         owner_mcp = (
             owner_action_scopes(
                 self.interpreter,
                 self.path,
                 self._approve_current_provider,
-                allow_send=self._delivery is not None,
+                allow_send=may_send and self._delivery is not None,
+                allow_identity=may_identify,
                 authorize_spawn=self._approve_spawn if may_spawn else None,
             )
             if config.harness is Harness.ANTIGRAVITY
@@ -183,17 +199,19 @@ class OwnerSDKServer:
         return OwnerToolLaunch(
             self.path,
             self.interpreter,
-            partial(self._register, turn, config.workspace, reads),
+            partial(self._register, turn, config.workspace, reads, disabled=disabled),
             workspace_read_scopes(self.interpreter, self.path, reads, self._approve_workspace_read),
             owner_mcp,
             may_spawn=may_spawn,
+            may_identify=may_identify,
+            may_send=may_send,
         )
 
     @contextmanager
     def register_native_child(
-        self, turn: OwnerTurnInput, workspace: Path, pid: int
+        self, turn: OwnerTurnInput, workspace: Path, pid: int, *, disabled: tuple[str, ...] = ()
     ) -> Generator[None]:
-        with self._register(turn, workspace, {}, pid):
+        with self._register(turn, workspace, {}, pid, disabled=disabled):
             yield
 
     def has_schedule_read(self, owner: str | UUID, slot: OccurrenceKey) -> bool:
@@ -206,9 +224,11 @@ class OwnerSDKServer:
         workspace: Path,
         reads: Mapping[str, _WorkspaceReadPermit],
         cli_pid: int | None,
+        *,
+        disabled: tuple[str, ...],
     ) -> Generator[None]:
         provider = self._child_identity(cli_pid)
-        self._launched[provider.pid] = _Launch(provider, turn, workspace, reads)
+        self._launched[provider.pid] = _Launch(provider, turn, workspace, reads, disabled)
         try:
             yield
         finally:
@@ -334,10 +354,14 @@ class OwnerSDKServer:
         if isinstance(request, ReadWorkspace):
             return self._read_workspace(launch, request)
         if isinstance(request, IdentifyCaller):
+            if not _can_identify(launch.disabled):
+                return OwnerSDKRefusal(reason="unauthorized")
             self._require_active(launch)
             return CallerIdentity(
                 agent=agent, workspace=launch.workspace, alias=self._agent_number(agent)
             )
+        if not _sdk_allowed(launch.disabled, "agents.send_message"):
+            return OwnerSDKRefusal(reason="unauthorized")
         if self._delivery is None:
             raise NotCurrentOwnerError("This owner has no agent delivery configured")
         target = request.target
@@ -499,7 +523,11 @@ class OwnerSDKServer:
             request = OWNER_SDK_REQUEST.validate_json(line)
             launch = self._authenticate(peer)
             if isinstance(request, SpawnAgent):
-                if not isinstance(launch, _Launch) or self._births is None:
+                if (
+                    not isinstance(launch, _Launch)
+                    or self._births is None
+                    or not _sdk_allowed(launch.disabled, "agents.spawn")
+                ):
                     return OwnerSDKRefusal(reason="unauthorized")
                 alias = await self._births.create_child(
                     launch.turn.inbound.receipt.agent,

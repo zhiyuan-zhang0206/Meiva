@@ -175,6 +175,12 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
     if prompt == "wait":
         return
     answer = f"reply {count + 1}: {prompt}"
+    if "\n\n" in prompt:
+        answer = {
+            "render public fixture": "MEIVA_DISPLAY_TO_USER\npublic fixture reply",
+            "render private fixture": "MEIVA_HIDE_FROM_USER\nprivate fixture reply",
+            "render unmarked fixture": "unmarked fixture reply",
+        }.get(prompt.rsplit("\n\n", 1)[-1], answer)
     if prompt.startswith("sdk send to "):
         answer = _sdk_roundtrip(prompt.removeprefix("sdk send to "))
     if prompt == "fixture stream reply":

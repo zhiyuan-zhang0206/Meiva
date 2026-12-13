@@ -20,6 +20,10 @@ from .agy_record import (
 )
 
 
+def _omit_unset_mode(value: object) -> bool:
+    return value is None
+
+
 class AgyBackgroundRecord(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
@@ -30,6 +34,7 @@ class AgyBackgroundRecord(BaseModel):
     reply: int = Field(gt=0)
     end: int = Field(gt=0)
     digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    reply_mode: Literal["prefix"] | None = Field(default=None, exclude_if=_omit_unset_mode)
 
     @model_validator(mode="after")
     def check_span(self) -> Self:

@@ -85,6 +85,11 @@ def provision(
         if not placement.activate:
             writes.observe(placement.agent, placement.chain)
             continue
+        blocked = entries[placement.agent].unavailable_policy()
+        if blocked is not None:
+            _log.warning("Agent %s stays inactive: %s", placement.agent, blocked)
+            writes.observe(placement.agent, placement.chain)
+            continue
         if _open_local_placement(
             writes,
             trust,

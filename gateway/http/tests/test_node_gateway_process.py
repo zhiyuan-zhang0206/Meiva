@@ -59,6 +59,7 @@ class _Entry(TypedDict):
     status: str
     result: _Result | None
     reply: str | None
+    publication_id: NotRequired[int | None]
 
 
 class _Page(TypedDict):
@@ -176,7 +177,9 @@ async def _submit(client: httpx.AsyncClient, key: str, content: str) -> dict[str
     return _RECEIPT.validate_json(reply.content)
 
 
-async def _completed(client: httpx.AsyncClient, inbox_id: object, expected_reply: str) -> _Entry:
+async def _completed(
+    client: httpx.AsyncClient, inbox_id: object, expected_reply: str | None
+) -> _Entry:
     def ready(response: httpx.Response) -> bool:
         assert response.status_code == 200, response.text
         page = _PAGE.validate_json(response.content)
@@ -191,6 +194,41 @@ async def _completed(client: httpx.AsyncClient, inbox_id: object, expected_reply
     assert entry["status"] == "completed", entry
     assert entry["reply"] == expected_reply
     return entry
+
+
+async def test_prefix_replies_keep_only_explicit_public_text_across_owner_restart(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    home = tmp_path.resolve()
+    owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+    config = configure_node(home, owner_port, user_delivery_mode="prefix")
+    owner = partial(start_owner, home, config)
+    async with (
+        serve_fixture(home, "gateway.log", partial(start_gateway, home, gateway_port, owner_port)),
+        httpx.AsyncClient(
+            base_url=f"http://127.0.0.1:{gateway_port}",
+            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+            trust_env=False,
+            timeout=10,
+        ) as web,
+    ):
+        async with serve_fixture(home, "owner-first.log", owner):
+            _ = await get_when(web, "/api/node/agents", lambda reply: reply.status_code == 200)
+            shown = await _submit(web, "prefix-public", "render public fixture")
+            withheld = await _submit(web, "prefix-hidden", "render private fixture")
+            unmarked = await _submit(web, "prefix-unmarked", "render unmarked fixture")
+            public = await _completed(web, shown["inbox_id"], "public fixture reply")
+            assert public.get("publication_id") is not None
+            for item in (withheld, unmarked):
+                entry = await _completed(web, item["inbox_id"], None)
+                assert "publication_id" in entry and entry["publication_id"] is None
+        async with serve_fixture(home, "owner-cold.log", owner):
+            _ = await get_when(web, "/api/node/agents", lambda reply: reply.status_code == 200)
+            _ = await _completed(web, shown["inbox_id"], "public fixture reply")
+            timeline = await web.get(f"{_AGENT_ROUTE}/timeline")
+            assert timeline.status_code == 200
+            assert "private fixture reply" not in timeline.text
+            assert "unmarked fixture reply" not in timeline.text
 
 
 async def _replay_and_continue(

@@ -86,6 +86,8 @@ class OwnerToolLaunch:
     workspace_mcp: tuple[StdioMcpToolScope, ...] = ()
     owner_mcp: tuple[StdioMcpToolScope, ...] = ()
     may_spawn: bool = False
+    may_identify: bool = True
+    may_send: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +99,8 @@ class OwnerHarnessConfig:
     provider_home: Path
     model: str | None = None
     reasoning_effort: str | None = None
+    sdk_disable: tuple[str, ...] = ()
+    user_delivery_mode: Literal["naive", "prefix"] = "naive"
     tools: OwnerToolLaunch | None = None
     codex_workspace_tools: bool = False
     managed_claude_credentials: bool = False
@@ -208,6 +212,7 @@ def _claude(
         cli_path=resolve_harness_binary(str(config.executable), path_env=environ.get("PATH")),
         cron_timezone=cli_timezone(environ),
         reasoning_effort=config.reasoning_effort,
+        permission_mode="default",
         new_session_id=fresh,
         system_prompt_append=CLAUDE_REPLY_DRAFT_INSTRUCTION if live_reply else None,
     )
@@ -243,13 +248,19 @@ def _codex(config: OwnerHarnessConfig, clock: SessionClock) -> CodexSession:
 
 
 def _codex_sdk_scope(tools: OwnerToolLaunch | None) -> CodexWorkspaceSDK | None:
-    if tools is None:
+    if tools is None or not (tools.may_identify or tools.may_send or tools.may_spawn):
         return None
     return CodexWorkspaceSDK(
         OWNER_MCP_SERVER_NAME,
         OWNER_MCP_MODULE,
         tuple(
-            name for name, _ in OWNER_TOOL_SUMMARIES if name != OWNER_SPAWN_TOOL or tools.may_spawn
+            name
+            for name, _ in OWNER_TOOL_SUMMARIES
+            if {
+                "agent_identity": tools.may_identify,
+                "send_message": tools.may_send,
+                OWNER_SPAWN_TOOL: tools.may_spawn,
+            }.get(name, False)
         ),
         tools.python,
         tools.socket_path,

@@ -344,7 +344,7 @@ class OwnerTurnExecutor:
                 conn,
                 f"meiva.owner-turn.reply.v1:{record.inbox_operation_id}",
                 publication_key(record),
-                mode="naive",
+                mode=record.result.reply_mode or "naive",
                 created_at=now,
             )
             record = replace(record, publication_id=publication.id)

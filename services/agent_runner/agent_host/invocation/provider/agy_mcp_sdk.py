@@ -21,6 +21,7 @@ def owner_action_scopes(
     authorize: Callable[[int, str], bool],
     *,
     allow_send: bool,
+    allow_identity: bool = True,
     authorize_spawn: Callable[[int, str], bool] | None = None,
 ) -> tuple[StdioMcpToolScope, ...]:
     server = StdioMcpServer(
@@ -30,14 +31,16 @@ def owner_action_scopes(
         env=((OWNER_SDK_SOCKET_ENV, str(socket)),),
     )
     summaries = dict(OWNER_TOOL_SUMMARIES)
-    operations = [
-        StdioMcpToolScope(
-            server,
-            f"mcp_{server.name}_agent_identity",
-            (("toolSummary", summaries["agent_identity"]),),
-            authorize,
+    operations: list[StdioMcpToolScope] = []
+    if allow_identity:
+        operations.append(
+            StdioMcpToolScope(
+                server,
+                f"mcp_{server.name}_agent_identity",
+                (("toolSummary", summaries["agent_identity"]),),
+                authorize,
+            )
         )
-    ]
     if allow_send:
         operations.append(
             StdioMcpToolScope(

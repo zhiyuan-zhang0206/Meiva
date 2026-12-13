@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from uuid import UUID, uuid5
 
+from base.agents.messages.reply_intent import REPLY_VISIBILITY_RULE
 from base.api_contracts.agent_contract import Harness
 from base.lm.harness import HarnessInput
 from base.lm.harness.base_session import SessionClock
@@ -42,12 +43,10 @@ from services.agent_runner.agent_host.invocation.provider.owner_turn import (
     OwnerToolLaunch,
     run_owner_turn,
 )
-from services.agent_runner.agent_host.invocation.provider.reply_stream import (
-    VisibleDraft,
-    unmark_claude_reply,
-)
+from services.agent_runner.agent_host.invocation.provider.reply_stream import VisibleDraft
 
 from .owner_agy_background import OwnerAgyBackground
+from .reply import public_reply
 
 # meiva:link base/lm/harness/docs/owner-turn.md
 
@@ -116,9 +115,8 @@ class OwnerHarnessAdapter:
         input_key = inbound.receipt.inbox_operation_id
         if self._register_tools is not None:
             config = replace(config, tools=self._register_tools(request, config))
-        result = await self._invoke(
-            request, config, HarnessInput.of(input_key, inbound.content), resume, draft=draft
-        )
+        prompt = _owner_input(config, input_key, inbound.content)
+        result = await self._invoke(request, config, prompt, resume, draft=draft)
         if result.status == "not_submitted":
             raise OwnerTurnNotSubmittedError(result.detail or "Provider startup failed")
         if result.status != "completed" or result.session_id is None:
@@ -162,7 +160,12 @@ class OwnerHarnessAdapter:
 
             async def publish(proof: AgyBackgroundRecord) -> None:
                 await asyncio.to_thread(
-                    background.publish, agent, request.generation, writer, proof
+                    background.publish,
+                    agent,
+                    request.generation,
+                    writer,
+                    proof,
+                    prefixed=config.user_delivery_mode == "prefix",
                 )
 
             process = OwnerAgyResident(config, resume, self._clock, publish, self._provider_tasks)
@@ -233,8 +236,17 @@ class OwnerHarnessAdapter:
         config = self._configs[agent]
         if result.harness != config.harness.value or result.reply_ref != result.evidence_ref:
             raise RuntimeError("The provider reply reference is inconsistent with the turn")
-        body = await asyncio.to_thread(_read_reply, config, result)
-        return unmark_claude_reply(body) if config.harness is Harness.CLAUDE_CODE else body
+        raw = await asyncio.to_thread(_read_reply, config, result)
+        body = public_reply(raw, result.reply_mode or "naive")
+        if body is None:
+            raise ValueError("Provider record does not carry a public reply")
+        return body
+
+
+def _owner_input(config: OwnerHarnessConfig, key: str, content: str) -> HarnessInput:
+    if config.user_delivery_mode == "prefix":
+        content = f"{REPLY_VISIBILITY_RULE}\n\n{content}"
+    return HarnessInput.of(key, content)
 
 
 def _require_managed_subscription(config: OwnerHarnessConfig) -> None:
@@ -284,12 +296,14 @@ def _verified_result(
         body = read_owner_reply(config.provider_home, config.workspace, claude)
         evidence, harness = claude, "claude_code"
     ref = evidence.model_dump_json()
+    visible = public_reply(body, config.user_delivery_mode) is not None
     return OwnerTurnResult(
         harness=harness,
         session_id=evidence.session_id,
         provider_turn_id=evidence.turn_id,
         evidence_ref=ref,
-        reply_ref=ref if body.strip() else None,
+        reply_ref=ref if visible else None,
+        reply_mode="prefix" if config.user_delivery_mode == "prefix" else None,
         provider_status=provider_status,
     )
 
