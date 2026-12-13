@@ -110,6 +110,9 @@ runner launcher profile and uses only the selected catalog model's credential.
 This option consumes the launcher's delivery and does not perform configuration
 bootstrap or read another home. Credential values stay with the Native model
 client and out of the execution subprocess environment.
+If the approved runner delivery or selected credential is absent, the
+affected Agent reports a turn as not submitted. Other configured Agents
+continue to work.
 
 This profile accepts text chat, runs `execute_code` in a local subprocess, and
 commits prefix replies and cancellation evidence through SQLite. Node gateway

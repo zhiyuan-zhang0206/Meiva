@@ -52,7 +52,7 @@ def _runner_provider_environment(
     ):
         return {}
     if launcher_context(environ) != "runner":
-        raise ValueError("Native managed model credentials require a runner launcher delivery")
+        return {}
     return environ
 
 
