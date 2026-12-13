@@ -511,7 +511,8 @@ function HomeContent({
   const publications = useUserMessages(activeId, readablePublicationTarget);
   const questions = useQuestions(frozenChat ? null : activeId);
   const pendingQuestions = questions.awaiting;
-  const mobileAttention = useMobileAttention(breakpoint.isNarrow);
+  const showMobileAttention = !frozenChat && breakpoint.isNarrow;
+  const mobileAttention = useMobileAttention(showMobileAttention);
   const displayedItems = useMemo(() => withUserMessages(items, publications.data?.items ?? []), [items, publications.data]);
   const loadOlderForReveal = useCallback(() => loadOlder("background"), [loadOlder]);
   // meiva:note
@@ -650,8 +651,8 @@ function HomeContent({
             onOpenSidebar={() => store.setMobileSidebarOpen(true)}
             sidebarCollapsed={sidebar.collapsed}
             alerts={alerts}
-            mobileAttentionCount={breakpoint.isNarrow ? mobileAttention.count : 0}
-            mobileAttentionState={breakpoint.isNarrow ? mobileAttention.state : "ready"}
+            mobileAttentionCount={showMobileAttention ? mobileAttention.count : undefined}
+            mobileAttentionState={showMobileAttention ? mobileAttention.state : undefined}
             onToggleSidebar={() => {
               if (isNarrow) store.setMobileSidebarOpen(true);
               else sidebar.setCollapsed(!sidebar.collapsed);
