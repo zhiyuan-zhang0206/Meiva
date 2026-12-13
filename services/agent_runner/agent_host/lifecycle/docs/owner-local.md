@@ -126,6 +126,11 @@ Antigravity uses its `--dangerously-skip-permissions` option. ACP requests
 that the provider delegates to the Owner still require a current ACP session,
 an active process and turn, and an exact configured tool and option.
 
+Codex uses `danger-full-access`, `never` for approval, and live web search
+when full permissions are selected. Ordinary Codex Agents keep their existing
+thread and import paths. The managed workspace tools profile retains its
+scoped Meiva MCP server and verifies its full permissions profile at startup.
+
 A profile requesting SDK publication or external evaluation isolation stays
 inactive while other profiles continue to start. SDK publication and questions
 need an Owner capability that supports them.
@@ -419,9 +424,9 @@ accessing files independently of the SDK.
 Set `codex_workspace_tools: true` in an approved active local Codex Agent entry
 and enable `enable_sdk` on the Node to use the managed workspace profile. This
 opt-in applies to the Agent's normal starts and cold resumes. Explicit session
-imports and forward-resume entries cannot select it. The official command tools
-can modify one admitted workspace. The profile denies command networking and
-extra write roots.
+imports and forward-resume entries cannot select it. With full permissions
+off, the official command tools can modify one admitted workspace and the
+profile denies command networking and extra write roots.
 The Owner checks the app-server's effective configuration and chosen thread
 before submitting input. It keeps the existing Codex configuration and login
 storage. Existing launch paths continue to use their established settings.

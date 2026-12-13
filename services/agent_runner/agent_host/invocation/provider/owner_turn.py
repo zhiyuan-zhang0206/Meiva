@@ -274,10 +274,13 @@ def _claude(
     )
 
 
-def _codex(config: OwnerHarnessConfig, clock: SessionClock, *, live_reply: bool) -> CodexSession:
+def open_owner_codex_session(
+    config: OwnerHarnessConfig, clock: SessionClock, *, live_reply: bool
+) -> CodexSession:
     environ = _provider_environment(config)
     _ = environ.pop(OAUTH_TOKEN_ENV, None)
     environ["CODEX_HOME"] = str(config.provider_home)
+    full_access = config.harness_skip_permissions
     settings = CodexConfig(
         developer_instructions=REPLY_DRAFT_INSTRUCTION if live_reply else None,
         cwd=config.workspace,
@@ -286,15 +289,26 @@ def _codex(config: OwnerHarnessConfig, clock: SessionClock, *, live_reply: bool)
         reasoning_effort=config.reasoning_effort,
     )
     if config.codex_workspace_tools:
+        policy = CodexWorkspacePolicy(
+            config.workspace,
+            _codex_mcp_servers(config.provider_home),
+            _codex_sdk_scope(config.tools),
+            full_access=full_access,
+        )
         settings = replace(
             settings,
-            sandbox="workspace-write",
-            approval_decision="decline",
-            workspace_policy=CodexWorkspacePolicy(
-                config.workspace,
-                _codex_mcp_servers(config.provider_home),
-                _codex_sdk_scope(config.tools),
-            ),
+            sandbox=policy.sandbox,
+            approval_policy="never",
+            approval_decision="accept" if full_access else "decline",
+            workspace_policy=policy,
+        )
+    elif full_access:
+        settings = replace(
+            settings,
+            sandbox="danger-full-access",
+            approval_policy="never",
+            approval_decision="accept",
+            extra_args=("-c", 'web_search="live"'),
         )
     return CodexSession(settings, environ=environ, binding=SessionBinding(), clock=clock)
 
@@ -552,7 +566,7 @@ async def run_owner_turn(
             return await _run_claude(config, input, resume, clock, drafts=drafts)
         case Harness.CODEX:
             return await _run_session(
-                _codex(config, clock, live_reply=draft is not None),
+                open_owner_codex_session(config, clock, live_reply=draft is not None),
                 input,
                 resume,
                 resume,
