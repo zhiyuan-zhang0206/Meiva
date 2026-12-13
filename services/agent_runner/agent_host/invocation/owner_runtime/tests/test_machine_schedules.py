@@ -1,0 +1,302 @@
+from __future__ import annotations
+
+import json
+import os
+import socket
+import subprocess
+import sys
+from collections.abc import Generator
+from contextlib import contextmanager, suppress
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from time import sleep
+from typing import Literal
+
+import httpx
+import pytest
+
+from base.cluster.authority.peer_contract.membership_store import MembershipLog
+from base.cluster.authority.peer_contract.tests.signing import (
+    CLUSTER,
+    KEYS,
+    signed_membership,
+    verify_document,
+)
+from base.daemon.schedules.occurrence import OccurrenceKey, OccurrenceRecord, OccurrenceState
+from base.daemon.schedules.owner_definition import (
+    OwnerScheduleDefinition,
+    import_owner_schedule,
+    install_owner_schedule_schema,
+    read_owner_schedule,
+)
+from base.daemon.schedules.sqlite_store import (
+    MachineScheduleScope,
+    insert_occurrence,
+    install_occurrence_schema,
+    read_occurrence,
+)
+from base.db.sqlite.write import read_transaction, write_transaction
+from base.host.boundary.untyped import object_of
+
+_OWNER = "mini"
+_ENTRY = "services.agent_runner.agent_host.invocation.owner_runtime"
+_WORKTREE = Path(__file__).resolve().parents[7]
+
+
+def _port() -> int:
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        value = object_of(listener.getsockname)
+        match value:
+            case (str(), int() as port):
+                return port
+            case _:
+                raise ValueError("fixture could not allocate an IPv4 HTTP port")
+
+
+def _definition(
+    root: Path, schedule_id: int, slot: datetime, trigger: Literal["at", "cron", "every"]
+) -> OwnerScheduleDefinition:
+    expected = root / str(schedule_id)
+    marker = expected / "effects"
+    script = (
+        "from pathlib import Path\n"
+        "from os import environ\n"
+        f"assert Path.cwd() == Path({str(expected)!r})\n"
+        "assert 'MEIVA_AGENT_ID' not in environ and 'MEIVA_OWNER_AGENT_UUID' not in environ\n"
+        f"with Path({str(marker)!r}).open('a') as output:\n"
+        "    output.write('once\\n')\n"
+    )
+    return OwnerScheduleDefinition(
+        schedule_id=schedule_id,
+        trigger_kind=trigger,
+        script=script,
+        timeout_seconds=12,
+        next_launch_at=slot,
+        enabled=True,
+        run_at=slot + timedelta(hours=2) if trigger == "at" else None,
+        cron_expr="0 3 * * *" if trigger == "cron" else None,
+        interval_seconds=3600 if trigger == "every" else None,
+        timezone="UTC",
+        secret_env_vars=(),
+    )
+
+
+def _create_node(
+    home: Path,
+    workspace: Path,
+    definitions: tuple[OwnerScheduleDefinition, ...],
+    prior: tuple[OccurrenceRecord, ...],
+    *,
+    bound_node: str = _OWNER,
+    key_node: str = _OWNER,
+) -> int:
+    home.mkdir()
+    workspace.mkdir()
+    (home / "state").mkdir()
+    key = home / "node-key"
+    _ = key.write_text(KEYS[key_node].private_bytes_raw().hex())
+    key.chmod(0o600)
+    token = home / "token"
+    _ = token.write_text(KEYS[_OWNER].public_key().public_bytes_raw().hex())
+    token.chmod(0o600)
+    genesis = signed_membership()
+    trust = verify_document(genesis)
+    port = _port()
+    config = {
+        "node": _OWNER,
+        "cluster": CLUSTER,
+        "operator_key": trust.operator_key.hex(),
+        "genesis_digest": trust.revision.digest,
+        "membership": [
+            {
+                "payload": genesis.signing_bytes().decode(),
+                "signature": genesis.signature.hex(),
+            }
+        ],
+        "agents": [],
+        "port": port,
+        "poll_s": 0.1,
+        "local_token_file": str(token),
+        "machine_schedules": {
+            "workspace": str(workspace),
+            "node_key_file": str(key),
+            "script_digests": {str(item.schedule_id): item.script_digest for item in definitions},
+        },
+    }
+    _ = (home / "node.json").write_text(json.dumps(config))
+    with write_transaction(home / "state" / "node.db", darwin=False, timeout_s=2) as conn:
+        log = MembershipLog(CLUSTER, trust.operator_key, trust.revision.digest)
+        log.create_schema(conn)
+        log.append(conn, genesis)
+        MachineScheduleScope(CLUSTER, bound_node).bind(conn)
+        install_occurrence_schema(conn)
+        install_owner_schedule_schema(conn)
+        for item in definitions:
+            import_owner_schedule(conn, item)
+        for record in prior:
+            insert_occurrence(conn, record)
+    return port
+
+
+@contextmanager
+def _start(home: Path) -> Generator[subprocess.Popen[bytes]]:
+    env = {
+        "PATH": os.defpath,
+        "HOME": str(home),
+        "MEIVA_HOME": str(home),
+        "MEIVA_CONFIG_FETCH": "skip",
+        "MEIVA_AGENT_ID": "123",
+        "MEIVA_OWNER_AGENT_UUID": "fixture-must-be-scrubbed",
+    }
+    with (home / "runtime.log").open("ab") as log:
+        process = subprocess.Popen(  # noqa: S603 - fixed module with fixtures only
+            [
+                sys.executable,
+                "-m",
+                _ENTRY,
+                "--home",
+                str(home),
+                "--config",
+                str(home / "node.json"),
+            ],
+            cwd=_WORKTREE,
+            env=env,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        )
+    try:
+        yield process
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                _ = process.wait(timeout=18)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                _ = process.wait(timeout=4)
+
+
+def _ready(port: int, process: subprocess.Popen[bytes], home: Path) -> None:
+    with httpx.Client(timeout=0.4, trust_env=False) as client:
+        for _ in range(160):
+            if process.poll() is not None:
+                raise AssertionError((home / "runtime.log").read_text())
+            with suppress(httpx.RequestError):
+                if client.get(f"http://127.0.0.1:{port}/healthz").is_success:
+                    return
+            sleep(0.05)
+    raise AssertionError("machine schedule owner never became ready")
+
+
+def _check_slots(db: Path, keys: tuple[OccurrenceKey, ...], *, completed: bool) -> bool:
+    with read_transaction(db, timeout_s=2) as conn:
+        for key in keys:
+            result = read_occurrence(conn, key)
+            definition = read_owner_schedule(conn, int(key.schedule_id))
+            if result is None or definition is None:
+                return False
+            if completed and (
+                result.state is not OccurrenceState.COMPLETED
+                or definition.next_launch_at == key.nominal_fire_at
+            ):
+                return False
+            if not completed and (
+                result.state is not OccurrenceState.CLAIMED
+                or definition.next_launch_at != key.nominal_fire_at
+            ):
+                return False
+    return True
+
+
+def test_original_machine_cold_boot_preserves_due_slots_without_agent_identity(
+    tmp_path: Path,
+) -> None:
+    home, work = tmp_path / "home", tmp_path / "original-schedules"
+    slot = datetime.now(UTC) - timedelta(minutes=3)
+    triggers: tuple[Literal["at", "cron", "every"], ...] = ("at", "cron", "every", "at", "at")
+    definitions = tuple(
+        _definition(work, schedule_id, slot, trigger)
+        for schedule_id, trigger in enumerate(triggers, start=1)
+    )
+    keys = tuple(OccurrenceKey(str(item.schedule_id), slot) for item in definitions)
+    prior = (
+        OccurrenceRecord(keys[3], OccurrenceState.COMPLETED, 0),
+        OccurrenceRecord(keys[4], OccurrenceState.CLAIMED, 0),
+    )
+    port = _create_node(home, work, definitions, prior)
+    db = home / "state" / "node.db"
+    for _ in range(2):
+        with _start(home) as process:
+            _ready(port, process, home)
+            for _ in range(160):
+                if _check_slots(db, keys[:4], completed=True):
+                    break
+                sleep(0.06)
+            else:
+                raise AssertionError((home / "runtime.log").read_text())
+            assert _check_slots(db, keys[4:], completed=False)
+            assert [(work / str(key) / "effects").read_text() for key in (1, 2, 3)] == [
+                "once\n"
+            ] * 3
+            assert not any((work / str(key) / "effects").exists() for key in (4, 5))
+    assert list((home / "state" / "agents").iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("bound_node", "key_node", "reason"),
+    [("air", _OWNER, "different node or cluster"), (_OWNER, "air", "enrolled local node key")],
+)
+def test_machine_schedule_boot_refuses_other_owner_or_key(
+    tmp_path: Path, bound_node: str, key_node: str, reason: str
+) -> None:
+    home, work = tmp_path / "home", tmp_path / "original-schedules"
+    item = _definition(work, 1, datetime.now(UTC) - timedelta(minutes=3), "at")
+    _ = _create_node(home, work, (item,), (), bound_node=bound_node, key_node=key_node)
+    with _start(home) as process:
+        assert process.wait(timeout=8) != 0
+    assert reason in (home / "runtime.log").read_text()
+    assert list(work.iterdir()) == []
+
+
+def test_machine_schedule_adopts_genuine_completion_after_owner_exit(tmp_path: Path) -> None:
+    home, workspace = tmp_path / "home", tmp_path / "original-schedules"
+    slot = datetime.now(UTC) - timedelta(minutes=3)
+    key = OccurrenceKey("8", slot)
+    item = _definition(workspace, 8, slot, "every")
+    marker, release, effects = tmp_path / "started", tmp_path / "release", tmp_path / "effects"
+    script = (
+        "from pathlib import Path\nfrom time import sleep\n"
+        f"Path({str(marker)!r}).touch()\n"
+        f"while not Path({str(release)!r}).exists():\n    sleep(.02)\n"
+        f"with Path({str(effects)!r}).open('a') as output:\n    output.write('once\\n')\n"
+    )
+    port = _create_node(home, workspace, (item.model_copy(update={"script": script}),), ())
+    db = home / "state" / "node.db"
+    with _start(home) as process:
+        _ready(port, process, home)
+        for _ in range(120):
+            if marker.exists():
+                break
+            sleep(0.05)
+        else:
+            raise AssertionError("fixture schedule child did not start")
+        process.kill()
+        _ = process.wait(timeout=5)
+    release.touch()
+    for _ in range(120):
+        if list((db.parent / "schedule-runs").glob("*/outcome.json")):
+            break
+        sleep(0.05)
+    else:
+        raise AssertionError("fixture schedule child did not persist its outcome")
+    assert _check_slots(db, (key,), completed=False)
+    with _start(home) as process:
+        _ready(port, process, home)
+        for _ in range(160):
+            if _check_slots(db, (key,), completed=True):
+                break
+            sleep(0.06)
+        else:
+            raise AssertionError((home / "runtime.log").read_text())
+        assert effects.read_text() == "once\n"

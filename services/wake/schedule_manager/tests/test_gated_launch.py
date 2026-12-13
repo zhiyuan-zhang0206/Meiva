@@ -144,13 +144,13 @@ def _request_for(
     schedule_id: int,
     run_id: int,
     mode: str,
-) -> FixedScheduleLaunchRequest:
+) -> FixedScheduleLaunchRequest[UUID]:
     work_dir = tmp_path / f"sched-{schedule_id}"
     outcome_path = work_dir / f"outcome-{run_id}.json"
     env = dict(os.environ)
     env["PYTHONPATH"] = str(_REPO_ROOT)
     return FixedScheduleLaunchRequest(
-        agent_id=agent_id,
+        owner=agent_id,
         occurrence_key=key,
         schedule_id=schedule_id,
         run_id=run_id,
@@ -171,11 +171,11 @@ def _request_for(
 
 def test_only_bound_dispatch_entry_is_public() -> None:
     assert gated_launch.__all__ == [
-        "AgentOccurrenceHostPort",
         "FixedScheduleLaunchRequest",
         "GatedChildHandle",
         "GatedChildSettlement",
         "GatedOccurrenceDispatchResult",
+        "OccurrenceHostPort",
         "dispatch_gated_occurrence",
     ]
 

@@ -32,11 +32,11 @@ from services.wake.schedule_manager.run_custody import (
 )
 
 __all__ = [
-    "AgentOccurrenceHostPort",
     "FixedScheduleLaunchRequest",
     "GatedChildHandle",
     "GatedChildSettlement",
     "GatedOccurrenceDispatchResult",
+    "OccurrenceHostPort",
     "dispatch_gated_occurrence",
 ]
 
@@ -50,8 +50,8 @@ def _is_int(value: object) -> TypeGuard[int]:
 
 
 @dataclass(frozen=True)
-class FixedScheduleLaunchRequest:
-    agent_id: UUID
+class FixedScheduleLaunchRequest[Owner: UUID | str]:
+    owner: Owner
     occurrence_key: OccurrenceKey
     schedule_id: int
     run_id: int
@@ -78,7 +78,6 @@ class FixedScheduleLaunchRequest:
 
 @dataclass(frozen=True)
 class GatedChildHandle:
-    agent_id: UUID
     claim_record: OccurrenceRecord
     run_claim: RunClaim
     child: subprocess.Popen[bytes]
@@ -103,14 +102,15 @@ class GatedOccurrenceDispatchResult:
     settlement: GatedChildSettlement | None
 
 
-class AgentOccurrenceHostPort(Protocol):
+class OccurrenceHostPort[Owner: UUID | str](Protocol):
     def occurrence_store(
-        self, agent: UUID, *, settle_while_frozen: bool = False
+        self, owner: Owner, /, *, settle_while_frozen: bool = False
     ) -> OccurrenceStorePort: ...
 
     def start_occurrence[Run](
         self,
-        agent: UUID,
+        owner: Owner,
+        /,
         key: OccurrenceKey,
         *,
         start: Callable[[OccurrenceRecord], Run],
@@ -147,8 +147,8 @@ def _close_fd(fd: int) -> None:
         os.close(fd)
 
 
-def _start_and_register_gated_child(
-    request: FixedScheduleLaunchRequest,
+def _start_and_register_gated_child[Owner: UUID | str](
+    request: FixedScheduleLaunchRequest[Owner],
     claim_record: OccurrenceRecord,
     *,
     process_control: ProcessControl,
@@ -189,7 +189,6 @@ def _start_and_register_gated_child(
         )
         _ = write_run_claim(custody_dir, run_claim)
         handle = GatedChildHandle(
-            agent_id=request.agent_id,
             claim_record=claim_record,
             run_claim=run_claim,
             child=child,
@@ -248,7 +247,7 @@ def _kill_group_on_timeout(
 
 
 def _await_gated_child_and_settle(
-    host: AgentOccurrenceHostPort,
+    store: OccurrenceStorePort,
     handle: GatedChildHandle,
     *,
     timeout_s: float,
@@ -273,7 +272,6 @@ def _await_gated_child_and_settle(
         and returncode == 0
         and read_outcome_ok(handle.outcome_path, expected_run_id=handle.run_claim.run_id)
     )
-    store = host.occurrence_store(handle.agent_id, settle_while_frozen=True)
     trans_res = settle_occurrence(
         store,
         handle.claim_record.key,
@@ -289,9 +287,9 @@ def _await_gated_child_and_settle(
     )
 
 
-def dispatch_gated_occurrence(
-    host: AgentOccurrenceHostPort,
-    request: FixedScheduleLaunchRequest,
+def dispatch_gated_occurrence[Owner: UUID | str](
+    host: OccurrenceHostPort[Owner],
+    request: FixedScheduleLaunchRequest[Owner],
     *,
     process_control: ProcessControl,
     wait_timeout_s: float,
@@ -299,7 +297,7 @@ def dispatch_gated_occurrence(
     before_gate_release: Callable[[GatedChildHandle], None] | None = None,
 ) -> GatedOccurrenceDispatchResult:
     claim_res, handle = host.start_occurrence(
-        request.agent_id,
+        request.owner,
         request.occurrence_key,
         start=lambda record: _start_and_register_gated_child(
             request,
@@ -316,7 +314,7 @@ def dispatch_gated_occurrence(
             settlement=None,
         )
     settlement = _await_gated_child_and_settle(
-        host,
+        host.occurrence_store(request.owner, settle_while_frozen=True),
         handle,
         timeout_s=wait_timeout_s,
         process_control=process_control,

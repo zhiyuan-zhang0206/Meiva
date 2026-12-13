@@ -173,6 +173,25 @@ only the reviewed script bytes. Schedules use the interpreter that launched
 the owner host and a node-local environment. They run independently of the
 chat inbox and use the Agent's SQLite occurrence journal to settle once.
 
+Machine-owned schedules use the named node's \`state/node.db\`. During offline
+staging, bind the database to its signed cluster and original node with
+\`MachineScheduleScope\` and import definitions, exact cursors and occurrence
+keys in one transaction. An \`at\` definition keeps its configured \`run_at\` even
+if a legacy manual launch changed the next cursor. The cursor is the occurrence
+identity. Keep unknown claims in the journal and leave the legacy runner
+fenced before enabling the converted schedule.
+
+Set \`machine_schedules\` to an object with the original \`workspace\` schedules
+directory, the enrolled \`node_key_file\` inside the node home, and
+\`script_digests\` containing the approved decimal schedule IDs and SHA-256
+digests. The owner process checks the committed membership, matching node key
+and database scope before starting the machine scheduler. A machine schedule
+runs in its original \`<workspace>/<schedule-id>\` directory without Agent
+identity variables. Its process claim and outcome live under
+\`state/schedule-runs\`. Cold restart uses the same outcome and native process
+custody checks as Agent schedules. Missing or uncertain proof holds the
+occurrence, and a completed occurrence advances its own cursor.
+
 An imported Claude session starts from a provider binding selected in the
 Agent's own SQLite database during offline conversion. The host verifies the
 committed Agent placement and the selected record's sealed bytes at the

@@ -88,14 +88,12 @@ from base.daemon.schedules.occurrence import (
     TransitionDecision,
     TransitionRejectionReason,
     TransitionStoreResult,
-    evaluate_claim,
-    evaluate_transition,
 )
 from base.daemon.schedules.sqlite_store import (
-    insert_occurrence,
+    claim_occurrence,
     install_occurrence_schema,
     read_occurrence,
-    update_occurrence,
+    transition_occurrence,
 )
 from base.db.sqlite.write import read_transaction, write_transaction
 
@@ -511,7 +509,14 @@ class OwnerLocalWrites:
     ) -> OccurrenceStorePort:
         return _AgentOccurrences(self, parse_agent_uuid(agent), settle_while_frozen)
 
-    def agent_schedule_state(self, agent: UUID) -> Path:
+    @contextmanager
+    def schedule_transaction(
+        self, agent: UUID, *, write: bool
+    ) -> Generator[tuple[Connection, CustodyGate]]:
+        with self.local_turn_transaction(agent, write=write) as (conn, state):
+            yield conn, self._custody(state)
+
+    def schedule_state(self, agent: UUID) -> Path:
         directory = self._agent_database(agent).parent / "schedule-runs"
         if directory.resolve() != directory:
             raise ValueError("schedule evidence directory must belong to the owner database")
@@ -528,7 +533,7 @@ class OwnerLocalWrites:
 
     def claim_occurrence(self, agent: UUID, key: OccurrenceKey) -> ClaimStoreResult:
         with self._local_agent_transaction(agent) as (conn, state):
-            return self._claim_occurrence(conn, key, self._custody(state))
+            return claim_occurrence(conn, key, self._custody(state))
 
     def start_occurrence[Run](
         self, agent: UUID, key: OccurrenceKey, *, start: Callable[[OccurrenceRecord], Run]
@@ -537,22 +542,10 @@ class OwnerLocalWrites:
             _ = self._read_trust()
             with self._transaction(self._agent_database(agent)) as conn:
                 state = self._authority(agent).read(conn)
-                claim = self._claim_occurrence(conn, key, self._custody(state))
+                claim = claim_occurrence(conn, key, self._custody(state))
             if not claim.inserted or claim.record is None:
                 return claim, None
             return claim, start(claim.record)
-
-    def _claim_occurrence(
-        self, conn: Connection, key: OccurrenceKey, custody: CustodyGate
-    ) -> ClaimStoreResult:
-        if not custody.is_owner or custody.frozen:
-            return ClaimStoreResult(evaluate_claim(key, None, custody), None, inserted=False)
-        current = read_occurrence(conn, key)
-        decision = evaluate_claim(key, current, custody)
-        if decision.next_record is None:
-            return ClaimStoreResult(decision, current, inserted=False)
-        insert_occurrence(conn, decision.next_record)
-        return ClaimStoreResult(decision, decision.next_record, inserted=True)
 
     def transition_occurrence(
         self,
@@ -582,16 +575,13 @@ class OwnerLocalWrites:
                 custody = CustodyGate(
                     is_owner=True, frozen=False, owner_generation=custody.owner_generation
                 )
-            decision = evaluate_transition(
+            return transition_occurrence(
+                conn,
                 current,
                 OccurrenceTransition(transition),
                 custody,
                 expected_generation=expected_generation,
             )
-            if decision.next_record is None:
-                return TransitionStoreResult(decision, current, transitioned=False)
-            update_occurrence(conn, decision.next_record)
-            return TransitionStoreResult(decision, decision.next_record, transitioned=True)
 
     def _accept(self, conn: Connection, request: InboundRequest, *, target: UUID) -> DeliveryResult:
         state = self._authority(target).read(conn)

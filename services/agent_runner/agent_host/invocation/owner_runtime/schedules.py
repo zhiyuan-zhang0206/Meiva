@@ -7,6 +7,8 @@ from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
 from base.agents.inbox.owner_write import AgentFrozenError, NotCurrentOwnerError
 from base.native_process.process_control import ProcessControl
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
@@ -15,7 +17,8 @@ from services.wake.schedule_manager.owner_local import (
     OwnerScheduleRunner,
 )
 
-from .config import NodeConfig
+from .config import MachineSchedulesConfig, NodeConfig, read_node_key, require_external_directory
+from .machine_schedules import MachineScheduleHost
 
 _log = logging.getLogger(__name__)
 
@@ -25,6 +28,7 @@ class ScheduleLaunch:
     interpreter: Path
     environment: Mapping[str, str]
     process_control: ProcessControl
+    node_home: Path
 
 
 def start_schedule_tasks(
@@ -41,13 +45,16 @@ def start_schedule_tasks(
         for entry in config.agents
         if entry.enable_schedules and entry.agent in workspaces
     }
+    if config.machine_schedules is not None:
+        machine, workspace = _machine_runner(writes, config.machine_schedules, launch, now)
+        _ = tasks.create_task(_run_schedules(machine, config.node, workspace, stop, config.poll_s))
     if not enabled:
         return
 
     def permit(agent: UUID, schedule_id: int, digest: str) -> bool:
         return enabled[agent].get(str(schedule_id)) == digest
 
-    runner = OwnerScheduleRunner(
+    runner = OwnerScheduleRunner[UUID](
         host=writes,
         interpreter=launch.interpreter,
         launch_env=launch.environment,
@@ -59,9 +66,35 @@ def start_schedule_tasks(
         _ = tasks.create_task(_run_schedules(runner, agent, workspaces[agent], stop, config.poll_s))
 
 
-async def _run_schedules(
-    runner: OwnerScheduleRunner,
-    agent: UUID,
+def _machine_runner(
+    writes: OwnerLocalWrites,
+    config: MachineSchedulesConfig,
+    launch: ScheduleLaunch,
+    now: Callable[[], datetime],
+) -> tuple[OwnerScheduleRunner[str], Path]:
+    host = MachineScheduleHost(writes.node)
+    key = Ed25519PrivateKey.from_private_bytes(
+        read_node_key(config.node_key_file, home=launch.node_home)
+    )
+    host.authorize(key.public_key().public_bytes_raw())
+    workspace = require_external_directory(config.workspace, home=launch.node_home)
+
+    def permit(_owner: str, schedule_id: int, digest: str) -> bool:
+        return config.script_digests.get(str(schedule_id)) == digest
+
+    return OwnerScheduleRunner(
+        host=host,
+        interpreter=launch.interpreter,
+        launch_env=launch.environment,
+        process_control=launch.process_control,
+        now=now,
+        permit_script=permit,
+    ), workspace
+
+
+async def _run_schedules[Owner: UUID | str](
+    runner: OwnerScheduleRunner[Owner],
+    owner: Owner,
     workspace: Path,
     stop: asyncio.Event,
     poll_s: float,
@@ -69,12 +102,12 @@ async def _run_schedules(
     last_error: str | None = None
     while not stop.is_set():
         try:
-            _ = await asyncio.to_thread(runner.run_due, agent, workspace)
+            _ = await asyncio.to_thread(runner.run_due, owner, workspace)
             last_error = None
         except (AgentFrozenError, NotCurrentOwnerError, OwnerScheduleConfigurationError) as exc:
             issue = str(exc)
             if issue != last_error:
-                _log.warning("Owner-local schedules paused for %s: %s", agent, issue)
+                _log.warning("Owner-local schedules paused for %s: %s", owner, issue)
                 last_error = issue
         with suppress(TimeoutError):
             _ = await asyncio.wait_for(stop.wait(), timeout=poll_s)

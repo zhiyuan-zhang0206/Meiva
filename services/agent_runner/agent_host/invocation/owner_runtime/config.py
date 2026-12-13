@@ -90,6 +90,12 @@ class PeerConfig(StrictJSON):
         return self
 
 
+class MachineSchedulesConfig(StrictJSON):
+    workspace: Path
+    node_key_file: Path
+    script_digests: Annotated[dict[ScheduleID, HexKey], Field(min_length=1)]
+
+
 class NodeConfig(StrictJSON):
     node: str
     cluster: str
@@ -105,6 +111,7 @@ class NodeConfig(StrictJSON):
     port: Port
     local_token_file: Path
     peer: PeerConfig | None = None
+    machine_schedules: MachineSchedulesConfig | None = None
     poll_s: PositiveSeconds = 1.0
     turn_timeout_s: PositiveSeconds = 300.0
 

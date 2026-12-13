@@ -50,8 +50,6 @@ class OwnerScheduleDefinition(BaseModel):
                 or self.interval_seconds is not None
             ):
                 raise ValueError("an at schedule requires run_at and has no recurrence")
-            if self.enabled and self.run_at != self.next_launch_at:
-                raise ValueError("the at schedule cursor must match its configured fire")
         else:
             if self.run_at is not None:
                 raise ValueError("a recurring schedule cannot have run_at")
