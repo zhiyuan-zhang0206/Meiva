@@ -8,16 +8,16 @@ from sqlite3 import Connection, Error
 from typing import Annotated, Literal, TypedDict
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from base.agents.to_user.delivery.read_state import read_state
 from base.cluster.authority.peer_contract.placement import PlacementLink
-from base.cluster.authority.peer_contract.trust import body_digest
+from base.cluster.authority.peer_contract.trust import body_digest, canonical_json
 from base.host.boundary.untyped import object_of, object_sequence
 from base.paths.private_dir import foreign_owned
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 
-from .config import HexKey
+from .config import DirectoryFacts, HexKey
 from .history_references import HistoryReferences, ReferenceManifest
 
 _MAX_RECEIPT_BYTES = 1024 * 1024
@@ -61,12 +61,82 @@ class _SourcePublication(BaseModel):
     mode: Literal["naive", "prefix", "sdk"] | None = None
 
 
+class _SourceAgent(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    id: int
+    label: str | None
+
+
+class _SourceAgentMeta(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    id: int
+    display_to_user: bool
+    spawner: str
+    last_active_at: AwareDatetime | None
+    spawned_at: AwareDatetime
+
+
 class HistoryEntry(TypedDict):
     publication_id: str
     created_at: str
     content: str | None
     reply_unavailable: bool
     seen: bool
+
+
+def read_verified_directory_facts(
+    conn: Connection,
+    directory: Path,
+    agent: UUID,
+    chain: Sequence[PlacementLink],
+    digest: str,
+    source_digest: str,
+    *,
+    alias: int,
+    euid: int,
+) -> DirectoryFacts:
+    receipt = _verified_receipt(
+        conn, directory / "migration-receipt.json", agent, chain, digest, euid=euid
+    )
+    if receipt.alias != alias:
+        raise ValueError("imported directory facts do not match the signed Agent number")
+    raw, source_hash = _directory_source(conn, alias, "agents")
+    metadata, metadata_hash = _directory_source(conn, alias, "agents_meta")
+    if (
+        body_digest(canonical_json({"agents": source_hash, "agents_meta": metadata_hash}))
+        != source_digest
+    ):
+        raise ValueError("directory facts do not match the approved source digest")
+    original = _SourceAgent.model_validate_json(raw)
+    meta = _SourceAgentMeta.model_validate_json(metadata)
+    if original.id != alias or meta.id != alias:
+        raise ValueError("directory source contains another Agent number")
+    return DirectoryFacts(
+        label=original.label,
+        spawner=meta.spawner,
+        display_to_user=meta.display_to_user,
+        last_active_at=meta.last_active_at or meta.spawned_at,
+    )
+
+
+def _directory_source(
+    conn: Connection, alias: int, table: Literal["agents", "agents_meta"]
+) -> tuple[str, str]:
+    cursor = conn.execute(
+        "SELECT source_json, source_sha256 FROM legacy_offline_facts "
+        "WHERE source_table = ? AND source_key = json_array(?)",
+        (table, alias),
+    )
+    match object_of(cursor.fetchall):
+        case [(str() as source, str() as digest)]:
+            body = b'{"table":"' + table.encode() + b'","row":' + source.encode() + b"}"
+            if body_digest(body) == digest:
+                return source, digest
+        case _:
+            pass
+    raise ValueError("directory source is missing, ambiguous, or corrupt")
 
 
 def read_history(

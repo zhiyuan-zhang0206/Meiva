@@ -2,7 +2,7 @@ import asyncio
 import errno
 import logging
 import socket
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import AsyncExitStack, suppress
 from dataclasses import dataclass, field
 from functools import partial
@@ -26,7 +26,7 @@ from base.clock import Clock
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.trust import ClusterTrust, body_digest
-from base.daemon.health import start_health_server, stop_health_server
+from base.daemon.health import RouteHandler, start_health_server, stop_health_server
 from base.daemon.schedules.occurrence import OccurrenceKey
 from base.native_process.loaded_commit import LoadedCommit
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
@@ -53,6 +53,7 @@ from services.agent_runner.agent_host.invocation.provider.agy_mcp_workspace impo
 from services.agent_runner.agent_host.invocation.provider.owner_turn import OwnerHarnessConfig
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 
+from .cluster_read import ClusterReadPeer, LocalClusterProjection, cluster_read_peer
 from .config import (
     NodeConfig,
     PeerConfig,
@@ -61,6 +62,7 @@ from .config import (
     require_external_directory,
 )
 from .owner_sdk import OwnerSDKServer, owner_sdk_socket_path, serve_owner_sdk
+from .peer.cluster_read import CLUSTER_READ_PEER_PATH, MAX_CLUSTER_READ_REQUEST_BYTES
 from .peer.machine_peer import MachineSchedulePeer, MachineScheduleReceiptUnavailableError
 from .peer.machine_peer_wire import (
     MACHINE_LOOKUP,
@@ -101,6 +103,7 @@ class OwnerProcess:
     euid: int
     pid: int
     native: Mapping[UUID, _NativeTurnGraph]
+    read_nonce: Callable[[], str] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -222,8 +225,16 @@ async def serve_owner(
     active.update(provisioned.local_agents)
     harness_configs = _harness_configs(process, home, provisioned)
     async with AsyncExitStack() as serving:
+        cluster_read = _local_cluster_projection(process, writes, provisioned)
         peer = await _start_peer(
-            serving, config.peer, provisioned.trust, writes, home, grants=grants
+            serving,
+            config.peer,
+            provisioned.trust,
+            writes,
+            home,
+            grants=grants,
+            cluster_read=cluster_read,
+            nonce=process.read_nonce,
         )
         delivery = None if peer is None else peer.delivery
         sdk = await _start_sdk(serving, process, writes, peer, home, provisioned.aliases)
@@ -283,6 +294,25 @@ async def serve_owner(
                 signal.set()
 
 
+def _local_cluster_projection(
+    process: OwnerProcess, writes: OwnerLocalWrites, provisioned: ProvisionedNode
+) -> LocalClusterProjection | None:
+    config = process.config
+    if config.cluster_read is None:
+        return None
+    if provisioned.aliases is None or process.read_nonce is None:
+        raise ValueError("cluster reads require verified aliases and process randomness")
+    return LocalClusterProjection(
+        writes.node,
+        config.cluster_read,
+        provisioned.aliases,
+        config.agents,
+        frozenset(item.agent for item in (*config.agents, *config.routes)),
+        provisioned.local_agents,
+        process.euid,
+    )
+
+
 def _start_peer_workers(
     tasks: asyncio.TaskGroup,
     peer: "_PeerWorker | None",
@@ -312,7 +342,8 @@ async def _start_sdk(
     aliases: LegacyAgentAliases | None,
 ) -> OwnerSDKServer | None:
     targets = process.config.approved_schedule_targets()
-    if not (process.config.enable_sdk or targets):
+    directory = None if peer is None or peer.cluster_read is None else peer.cluster_read.directory
+    if not (process.config.enable_sdk or targets or directory is not None):
         return None
     if targets and (
         aliases is None or any(aliases.by_alias.get(item.alias) != item.agent for item in targets)
@@ -333,6 +364,7 @@ async def _start_sdk(
         None if peer is None else peer.delivery,
         aliases,
         sender,
+        directory,
     )
     return await serving.enter_async_context(serve_owner_sdk(authority, euid=process.euid))
 
@@ -442,6 +474,7 @@ class _PeerWorker:
     exchange: AgentMessagePeerExchange
     config: PeerConfig
     machine: MachineSchedulePeer | None
+    cluster_read: ClusterReadPeer | None = None
 
 
 async def _start_peer(
@@ -452,6 +485,8 @@ async def _start_peer(
     home: Path,
     *,
     grants: Mapping[str, MachineScheduleGrant],
+    cluster_read: LocalClusterProjection | None = None,
+    nonce: Callable[[], str] | None = None,
 ) -> _PeerWorker | None:
     if peer is None:
         return None
@@ -469,7 +504,10 @@ async def _start_peer(
         client, endpoints.__getitem__, partial(_resolve_peer_endpoint, peer)
     )
     machine = None if not grants else MachineSchedulePeer(writes, signer.sign, grants)
-    return _PeerWorker(delivery, exchange, peer, machine)
+    reads = None
+    if cluster_read is not None and nonce is not None:
+        reads = cluster_read_peer(cluster_read, exchange, signer.sign, nonce)
+    return _PeerWorker(delivery, exchange, peer, machine, reads)
 
 
 async def _serve_peer_listener(
@@ -486,6 +524,12 @@ async def _serve_peer_listener(
         additional_receiver=None if peer.machine is None else peer.machine.receive,
         additional_actions=frozenset({MACHINE_SUBMIT, MACHINE_LOOKUP}),
     )
+    routes: dict[tuple[str, str], RouteHandler] = {peer_route: handler}
+    limits: dict[tuple[str, str], int] = {peer_route: MAX_AGENT_MESSAGE_PACKET_BYTES}
+    if peer.cluster_read is not None:
+        read_route = ("POST", CLUSTER_READ_PEER_PATH)
+        routes[read_route] = peer.cluster_read.route
+        limits[read_route] = MAX_CLUSTER_READ_REQUEST_BYTES
     waiting_for_interface = False
     while not stop.is_set():
         try:
@@ -495,8 +539,8 @@ async def _serve_peer_listener(
                 home=home,
                 image=image,
                 host=peer.config.host,
-                extra_routes={peer_route: handler},
-                body_limits={peer_route: MAX_AGENT_MESSAGE_PACKET_BYTES},
+                extra_routes=routes,
+                body_limits=limits,
             )
         except OSError as exc:
             # meiva:link services/agent_runner/agent_host/lifecycle/docs/owner-local.md

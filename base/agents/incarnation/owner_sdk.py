@@ -4,11 +4,20 @@ from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import UUID7, BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+from pydantic import (
+    UUID7,
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    ValidationError,
+)
 
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 
 OWNER_SDK_FRAME_LIMIT = 64 * 1024
+OWNER_SDK_READ_LIMIT = 4 * 1024 * 1024
 
 
 class OwnerSDKError(RuntimeError): ...
@@ -56,6 +65,50 @@ class SendFromSchedule(_Wire):
     content: str
 
 
+class ReadAgentDirectory(_Wire):
+    action: Literal["read_agents"] = "read_agents"
+    display_to_user: bool | None = None
+    query: Annotated[str, Field(max_length=200)] = ""
+    before_id: LegacyAgentAlias | None = None
+    limit: Annotated[int, Field(ge=1, le=200)] = 100
+
+
+class ReadScheduleDirectory(_Wire):
+    action: Literal["read_schedules"] = "read_schedules"
+
+
+class ReadScheduleDetails(_Wire):
+    action: Literal["read_schedule"] = "read_schedule"
+    schedule_id: ScheduleCallOrdinal
+
+
+type OwnerSDKRead = ReadAgentDirectory | ReadScheduleDirectory | ReadScheduleDetails
+
+
+class AgentDirectoryRow(_Wire):
+    agent_id: LegacyAgentAlias
+    label: str | None
+    status: Literal["running", "idling"]
+    spawner: str
+    machine: str
+    last_active_at: AwareDatetime
+    display_to_user: bool
+
+
+class AgentDirectoryRead(_Wire):
+    result: Literal["agent_directory"] = "agent_directory"
+    agents: tuple[AgentDirectoryRow, ...]
+    next_cursor: LegacyAgentAlias | None
+
+
+type ScheduleReadFields = dict[str, int | str | bool | None]
+
+
+class ScheduleDirectoryRead(_Wire):
+    result: Literal["schedule_directory"] = "schedule_directory"
+    rows: tuple[ScheduleReadFields, ...]
+
+
 class CallerIdentity(_Wire):
     result: Literal["identity"] = "identity"
     agent: UUID7
@@ -80,14 +133,32 @@ class ReservedScheduleCall(_Wire):
 class OwnerSDKRefusal(_Wire):
     result: Literal["refused"] = "refused"
     reason: Literal[
-        "unauthorized", "invalid_request", "operation_conflict", "unavailable", "unknown_alias"
+        "unauthorized",
+        "invalid_request",
+        "operation_conflict",
+        "unavailable",
+        "unknown_alias",
+        "cluster_unavailable",
+        "schedule_not_found",
     ]
 
 
 type OwnerSDKRequest = (
-    IdentifyCaller | SendToAgent | ReserveScheduleCall | SendFromSchedule | ReadWorkspace
+    IdentifyCaller
+    | SendToAgent
+    | ReserveScheduleCall
+    | SendFromSchedule
+    | OwnerSDKRead
+    | ReadWorkspace
 )
-type OwnerSDKResult = CallerIdentity | SendAccepted | ReservedScheduleCall | WorkspaceRead
+type OwnerSDKResult = (
+    CallerIdentity
+    | SendAccepted
+    | ReservedScheduleCall
+    | AgentDirectoryRead
+    | ScheduleDirectoryRead
+    | WorkspaceRead
+)
 
 OWNER_SDK_REQUEST: TypeAdapter[OwnerSDKRequest] = TypeAdapter(
     Annotated[OwnerSDKRequest, Field(discriminator="action")]
@@ -135,6 +206,24 @@ class OwnerSDKClient:
         if not isinstance(reply, SendAccepted):
             raise OwnerSDKError("Node owner SDK returned another response")
 
+    def read_agents(self, request: ReadAgentDirectory) -> AgentDirectoryRead:
+        response = self._request(request)
+        if not isinstance(response, AgentDirectoryRead):
+            raise OwnerSDKError("Node owner SDK returned another response")
+        return response
+
+    def read_schedules(self) -> tuple[ScheduleReadFields, ...]:
+        response = self._request(ReadScheduleDirectory())
+        if not isinstance(response, ScheduleDirectoryRead):
+            raise OwnerSDKError("Node owner SDK returned another response")
+        return response.rows
+
+    def read_schedule(self, schedule_id: int) -> ScheduleReadFields:
+        response = self._request(ReadScheduleDetails(schedule_id=schedule_id))
+        if not isinstance(response, ScheduleDirectoryRead) or len(response.rows) != 1:
+            raise OwnerSDKError("Node owner SDK returned another response")
+        return response.rows[0]
+
     def _schedule_request(self, request: ReserveScheduleCall | SendFromSchedule) -> OwnerSDKResult:
         try:
             return self._request(request)
@@ -145,16 +234,18 @@ class OwnerSDKClient:
         raw = request.model_dump_json().encode() + b"\n"
         if len(raw) > OWNER_SDK_FRAME_LIMIT:
             raise OwnerSDKError("Node owner SDK request is too large")
+        read = isinstance(request, (ReadAgentDirectory, ReadScheduleDirectory, ReadScheduleDetails))
+        limit = OWNER_SDK_READ_LIMIT if read else OWNER_SDK_FRAME_LIMIT
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
-                channel.settimeout(6)
+                channel.settimeout(20 if read else 6)
                 channel.connect(str(self.path))
                 channel.sendall(raw)
                 with channel.makefile("rb") as response:
-                    line = response.readline(OWNER_SDK_FRAME_LIMIT + 1)
+                    line = response.readline(limit + 1)
         except OSError as exc:
             raise _OwnerSDKTransportError("Node owner SDK is unavailable") from exc
-        if len(line) > OWNER_SDK_FRAME_LIMIT or not line.endswith(b"\n"):
+        if len(line) > limit or not line.endswith(b"\n"):
             raise _OwnerSDKTransportError("Node owner SDK response is incomplete")
         try:
             reply = OWNER_SDK_RESPONSE.validate_json(line)

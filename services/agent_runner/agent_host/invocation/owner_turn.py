@@ -25,6 +25,7 @@ from services.agent_runner.agent_host.invocation.owner_turn_store import (
     read_by_publication,
     read_turn,
     record_cancel_request,
+    record_directory_activity,
     set_running,
     settle_turn,
 )
@@ -141,7 +142,7 @@ class OwnerTurnExecutor:
             if current is None or current.status is not OwnerTurnStatus.RUNNING:
                 return None
             _validate_claim(conn, agent, current, current_generation=state.placement.generation)
-            return settle_turn(
+            return self._finish(
                 conn,
                 current,
                 replace(
@@ -190,7 +191,7 @@ class OwnerTurnExecutor:
                     result=result,
                     failure_reason=None,
                 )
-            return settle_turn(conn, current, self._publish(conn, terminal))
+            return self._finish(conn, current, terminal)
 
     def read(self, agent: UUID, inbox_id: int) -> OwnerTurnRecord | None:
         if type(inbox_id) is not int or not 0 < inbox_id <= MAX_SEQ:
@@ -264,6 +265,7 @@ class OwnerTurnExecutor:
             if previous is not None and previous is not current:
                 _validate_claim(conn, agent, previous, current_generation=generation)
             running = set_running(conn, fact, generation=generation)
+            record_directory_activity(conn, self.now())
             return running, OwnerTurnInput(
                 fact, generation, None if previous is None else previous.result
             )
@@ -289,7 +291,7 @@ class OwnerTurnExecutor:
                 return committed
             if terminal.result is not None and terminal.result.harness == "meiva":
                 terminal = _uncertain(running)
-            return settle_turn(conn, running, self._publish(conn, terminal))
+            return self._finish(conn, running, terminal)
 
     def commit_native_checkpoint(
         self, conn: Connection, request: OwnerTurnInput, result: OwnerTurnResult
@@ -298,19 +300,23 @@ class OwnerTurnExecutor:
             raise ValueError("Native checkpoint requires a Native turn result")
         claim = require_running_claim(conn, request)
         terminal = replace(claim, status=OwnerTurnStatus.COMPLETED, result=result)
-        _ = settle_turn(conn, claim, self._publish(conn, terminal))
+        _ = self._finish(conn, claim, terminal)
 
-    def _publish(self, conn: Connection, record: OwnerTurnRecord) -> OwnerTurnRecord:
-        if record.result is None or record.result.reply_ref is None:
-            return record
-        publication = append_publication_reference(
-            conn,
-            f"meiva.owner-turn.reply.v1:{record.inbox_operation_id}",
-            publication_key(record),
-            mode="naive",
-            created_at=self.now(),
-        )
-        return replace(record, publication_id=publication.id)
+    def _finish(
+        self, conn: Connection, claim: OwnerTurnRecord, record: OwnerTurnRecord
+    ) -> OwnerTurnRecord:
+        now = self.now()
+        record_directory_activity(conn, now)
+        if record.result is not None and record.result.reply_ref is not None:
+            publication = append_publication_reference(
+                conn,
+                f"meiva.owner-turn.reply.v1:{record.inbox_operation_id}",
+                publication_key(record),
+                mode="naive",
+                created_at=now,
+            )
+            record = replace(record, publication_id=publication.id)
+        return settle_turn(conn, claim, record)
 
 
 def require_running_claim(conn: Connection, request: OwnerTurnInput) -> OwnerTurnRecord:

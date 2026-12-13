@@ -10,6 +10,7 @@ from pathlib import Path
 from sqlite3 import Connection, Error
 from tempfile import TemporaryDirectory
 from threading import Lock
+from typing import Literal, Protocol
 from uuid import UUID
 
 import psutil
@@ -22,21 +23,29 @@ from base.agents.inbox.owner_write import (
 )
 from base.agents.incarnation.owner_sdk import (
     OWNER_SDK_FRAME_LIMIT,
+    OWNER_SDK_READ_LIMIT,
     OWNER_SDK_REQUEST,
     CallerIdentity,
     IdentifyCaller,
+    OwnerSDKRead,
     OwnerSDKRefusal,
     OwnerSDKResult,
+    ReadAgentDirectory,
+    ReadScheduleDetails,
+    ReadScheduleDirectory,
     ReadWorkspace,
     ReservedScheduleCall,
     ReserveScheduleCall,
     SendAccepted,
     SendFromSchedule,
+    SendToAgent,
     WorkspaceRead,
 )
+from base.cluster.authority.peer_contract.cluster_read import ClusterReadError
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.trust import body_digest, canonical_json
-from base.daemon.schedules.occurrence import OccurrenceKey
+from base.daemon.schedules.occurrence import OccurrenceKey, OccurrenceRecord, OccurrenceState
+from base.daemon.schedules.sqlite_store import read_occurrence
 from base.host.boundary.untyped import object_of
 from base.native_process.ownership import OwnedProcess
 from base.native_process.root_control.client import RootClientError, UnixPeerSocket, peer_pid
@@ -55,6 +64,8 @@ from services.agent_runner.agent_host.invocation.provider.owner_turn import (
     OwnerToolLaunch,
 )
 
+from .machine_schedules import MachineScheduleHost
+
 _REQUEST_TIMEOUT = 3.0
 type MachineScheduleSender = Callable[[OccurrenceKey, UUID, str, int, str], bool]
 
@@ -67,6 +78,14 @@ class _WorkspaceReadPermit:
     scope: PinnedWorkspaceRead
     session: UUID | None = None
     used: bool = False
+
+
+class ScheduleClusterDirectory(Protocol):
+    def capabilities(
+        self, owner: str | UUID, slot: OccurrenceKey
+    ) -> frozenset[Literal["agents", "schedules"]]: ...
+
+    async def read(self, request: OwnerSDKRead) -> OwnerSDKResult | OwnerSDKRefusal: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +127,7 @@ class OwnerSDKServer:
         delivery: AgentMessageDelivery | None,
         aliases: LegacyAgentAliases | None = None,
         machine_sender: MachineScheduleSender | None = None,
+        directory: ScheduleClusterDirectory | None = None,
     ) -> None:
         self.path = path
         self.interpreter = interpreter
@@ -116,6 +136,7 @@ class OwnerSDKServer:
         self._delivery = delivery
         self._aliases = aliases
         self._machine_sender = machine_sender
+        self._directory = directory
         self._launched: dict[int, _Launch | ScheduleProcess] = {}
 
     def tools(self, turn: OwnerTurnInput, config: OwnerHarnessConfig) -> OwnerToolLaunch:
@@ -129,6 +150,9 @@ class OwnerSDKServer:
             partial(self._register, turn, config.workspace, reads),
             workspace_read_scopes(self.interpreter, self.path, reads, self._approve_workspace_read),
         )
+
+    def has_schedule_read(self, owner: str | UUID, slot: OccurrenceKey) -> bool:
+        return self._directory is not None and bool(self._directory.capabilities(owner, slot))
 
     @contextmanager
     def _register(
@@ -214,9 +238,11 @@ class OwnerSDKServer:
         raise _UnverifiedCallerError("Peer has no live SDK registration")
 
     def _dispatch(
-        self, launch: _Launch | ScheduleProcess, peer: OwnedProcess, line: bytes
+        self,
+        launch: _Launch | ScheduleProcess,
+        peer: OwnedProcess,
+        request: IdentifyCaller | ReserveScheduleCall | SendFromSchedule | SendToAgent,
     ) -> OwnerSDKResult | OwnerSDKRefusal:
-        request = OWNER_SDK_REQUEST.validate_json(line)
         if isinstance(launch, ScheduleProcess):
             if isinstance(request, ReserveScheduleCall):
                 return self._reserve_schedule(launch, peer, request.target)
@@ -249,6 +275,45 @@ class OwnerSDKServer:
             authorize_source=launch.require_claim,
         )
         return SendAccepted()
+
+    def _require_schedule_read(self, launch: ScheduleProcess) -> None:
+        owner = launch.owner
+        if self._launched.get(launch.process.pid) is not launch:
+            raise _UnverifiedCallerError("Schedule process no longer has a live SDK registration")
+        transaction = (
+            self._writes.schedule_transaction(owner, write=False)
+            if isinstance(owner, UUID)
+            else MachineScheduleHost(self._writes.node).schedule_transaction(owner, write=False)
+        )
+        with transaction as (conn, authority):
+            observed = read_occurrence(conn, launch.slot)
+            if (
+                not authority.is_owner
+                or authority.frozen
+                or observed
+                != OccurrenceRecord(launch.slot, OccurrenceState.CLAIMED, launch.generation)
+                or authority.owner_generation != launch.generation
+            ):
+                raise _UnverifiedCallerError("Schedule has lost its current claimed occurrence")
+
+    async def _read_directory(
+        self, launch: _Launch | ScheduleProcess, request: OwnerSDKRead
+    ) -> OwnerSDKResult | OwnerSDKRefusal:
+        directory = self._directory
+        capability = "agents" if isinstance(request, ReadAgentDirectory) else "schedules"
+        if (
+            not isinstance(launch, ScheduleProcess)
+            or directory is None
+            or (capability not in directory.capabilities(launch.owner, launch.slot))
+        ):
+            return OwnerSDKRefusal(reason="unauthorized")
+        await asyncio.to_thread(self._require_schedule_read, launch)
+        try:
+            result = await directory.read(request)
+        except (ClusterReadError, TimeoutError):
+            return OwnerSDKRefusal(reason="cluster_unavailable")
+        await asyncio.to_thread(self._require_schedule_read, launch)
+        return result
 
     def _schedule_target(self, launch: ScheduleProcess, alias: int) -> UUID | None:
         if self._launched.get(launch.process.pid) is not launch:
@@ -328,7 +393,12 @@ class OwnerSDKServer:
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
             response = await self._reply(reader, writer)
-            writer.write(response.model_dump_json().encode() + b"\n")
+            raw = response.model_dump_json().encode() + b"\n"
+            if len(raw) > OWNER_SDK_READ_LIMIT:
+                raw = (
+                    OwnerSDKRefusal(reason="cluster_unavailable").model_dump_json().encode() + b"\n"
+                )
+            writer.write(raw)
             await writer.drain()
         except OSError:
             return
@@ -346,7 +416,13 @@ class OwnerSDKServer:
             line = await asyncio.wait_for(reader.readline(), timeout=_REQUEST_TIMEOUT)
             if not line.endswith(b"\n") or len(line) > OWNER_SDK_FRAME_LIMIT:
                 return OwnerSDKRefusal(reason="invalid_request")
-            return await asyncio.to_thread(self._dispatch, self._authenticate(peer), peer, line)
+            request = OWNER_SDK_REQUEST.validate_json(line)
+            launch = self._authenticate(peer)
+            if isinstance(
+                request, (ReadAgentDirectory, ReadScheduleDirectory, ReadScheduleDetails)
+            ):
+                return await self._read_directory(launch, request)
+            return await asyncio.to_thread(self._dispatch, launch, peer, request)
         except (psutil.Error, RootClientError, _UnverifiedCallerError):
             return OwnerSDKRefusal(reason="unauthorized")
         except OperationKeyConflictError:

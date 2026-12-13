@@ -9,7 +9,15 @@ from pathlib import Path
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import UUID7, BaseModel, ConfigDict, Field, TypeAdapter, model_validator
+from pydantic import (
+    UUID7,
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    model_validator,
+)
 
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.agents.incarnation.owner_sdk import WorkspaceReadName
@@ -87,6 +95,13 @@ class WorkspaceReadConfig(StrictJSON):
     sha256: HexKey
 
 
+class DirectoryFacts(StrictJSON):
+    label: str | None
+    spawner: str
+    display_to_user: bool
+    last_active_at: AwareDatetime
+
+
 class AgentConfig(RouteConfig):
     workspace: Path
     activate: bool
@@ -104,6 +119,8 @@ class AgentConfig(RouteConfig):
     antigravity_workspace_reads: dict[WorkspaceReadName, WorkspaceReadConfig] = Field(
         default_factory=dict, max_length=16
     )
+    directory_source_sha256: HexKey | None = None
+    directory_facts: DirectoryFacts | None = None
     enable_schedules: bool = False
     schedule_script_digests: dict[ScheduleID, HexKey] = Field(default_factory=dict)
     schedule_message_targets: ScheduleMessageTargets = Field(default_factory=dict)
@@ -121,6 +138,10 @@ class AgentConfig(RouteConfig):
             not self.activate or self.harness is not Harness.ANTIGRAVITY
         ):
             raise ValueError("Workspace MCP reads require an active Antigravity agent")
+        if self.directory_source_sha256 is not None and (
+            self.migration_receipt_sha256 is None or self.directory_facts is not None
+        ):
+            raise ValueError("imported directory facts require a pinned migration receipt")
         return self
 
     @model_validator(mode="after")
@@ -185,6 +206,17 @@ class MachineSchedulesConfig(StrictJSON):
         return self
 
 
+type DirectoryCapability = Literal["agents", "schedules"]
+type DirectoryReaders = dict[ScheduleID, frozenset[DirectoryCapability]]
+
+
+class ClusterReadConfig(StrictJSON):
+    expected_nodes: Annotated[frozenset[str], Field(min_length=1)]
+    machine_paused: bool = False
+    machine_readers: DirectoryReaders = Field(default_factory=dict)
+    agent_readers: dict[UUID, DirectoryReaders] = Field(default_factory=dict)
+
+
 class NodeConfig(StrictJSON):
     node: str
     cluster: str
@@ -205,6 +237,7 @@ class NodeConfig(StrictJSON):
     machine_schedules: MachineSchedulesConfig | None = None
     machine_schedule_peer_grants: list[SignedDocument] = Field(default_factory=list)
     legacy_aliases: LegacyAliasConfig | None = None
+    cluster_read: ClusterReadConfig | None = None
     enable_sdk: bool = False
     poll_s: PositiveSeconds = 1.0
     turn_timeout_s: PositiveSeconds = 300.0
@@ -223,6 +256,7 @@ class NodeConfig(StrictJSON):
     @model_validator(mode="after")
     def validate_roster(self) -> Self:
         self._validate_schedule_roster()
+        self._validate_cluster_read()
         ids = [parse_agent_uuid(entry.agent) for entry in (*self.agents, *self.routes)]
         if len(set(ids)) != len(ids):
             raise ValueError("agent IDs in agents and routes must be unique")
@@ -237,6 +271,30 @@ class NodeConfig(StrictJSON):
         if not self.enable_sdk and any(agent.antigravity_workspace_reads for agent in self.agents):
             raise ValueError("Antigravity workspace MCP reads require the owner SDK")
         return self
+
+    def _validate_cluster_read(self) -> None:
+        read = self.cluster_read
+        if read is None:
+            return
+        if self.peer is None or self.legacy_aliases is None or self.node not in read.expected_nodes:
+            raise ValueError("cluster reads require signed peers, aliases, and the local node")
+        machine_scripts = (
+            {} if self.machine_schedules is None else self.machine_schedules.script_digests
+        )
+        if not read.machine_readers.keys() <= machine_scripts.keys() or (
+            read.machine_paused and self.machine_schedules is not None
+        ):
+            raise ValueError("machine read grants require an approved active schedule")
+        approved = {
+            entry.agent: entry.schedule_script_digests
+            for entry in self.agents
+            if entry.enable_schedules and entry.activate
+        }
+        if any(
+            not grants.keys() <= approved.get(agent, {}).keys()
+            for agent, grants in read.agent_readers.items()
+        ):
+            raise ValueError("Agent read grants require approved active schedules")
 
     def _validate_schedule_roster(self) -> None:
         targets = self.approved_schedule_targets()

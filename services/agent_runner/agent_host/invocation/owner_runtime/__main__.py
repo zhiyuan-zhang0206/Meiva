@@ -3,6 +3,7 @@ import asyncio
 import logging
 import os
 import random
+import secrets
 import signal
 import sqlite3
 import sys
@@ -95,6 +96,7 @@ def main() -> None:
             os.geteuid(),
             os.getpid(),
             native,
+            lambda: secrets.token_hex(32),
         )
         asyncio.run(_run(instance, process))
     finally:

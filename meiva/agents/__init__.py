@@ -5,6 +5,7 @@ from uuid import UUID
 
 import meiva.sdk_surface.agent_identity
 from base.agents.incarnation.identity import parse_agent_uuid
+from base.agents.incarnation.owner_sdk import ReadAgentDirectory
 from base.api_contracts import agent_contract as _agent_contract
 from base.api_contracts.agent_contract import AgentLaunchFailed as AgentLaunchFailed
 
@@ -83,6 +84,17 @@ def list_agents(
         raise ValueError("limit must be between 1 and 200")
     if before_id is not None and not 1 <= before_id <= 9223372036854775807:
         raise ValueError("before_id must be a positive bigint agent ID")
+    owner = attachment_transport.node_schedule_client() or attachment_transport.node_owner_client()
+    if owner is not None:
+        directory = owner.read_agents(
+            ReadAgentDirectory(
+                display_to_user=display_to_user, query=query, before_id=before_id, limit=limit
+            )
+        )
+        return AgentDirectoryPage(
+            agents=[row_from_dict(row.model_dump(mode="json")) for row in directory.agents],
+            next_cursor=directory.next_cursor,
+        )
     page = gateway_client.list_agents(
         display_to_user=display_to_user, query=query, before_id=before_id, limit=limit
     )

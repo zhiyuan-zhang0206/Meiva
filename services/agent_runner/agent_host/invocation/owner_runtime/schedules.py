@@ -151,11 +151,13 @@ def _schedule_registration[Owner: UUID | str](
     def register(
         owner: Owner, slot: OccurrenceKey, generation: int, pid: int
     ) -> AbstractContextManager[None]:
+        if sdk is None:
+            return nullcontext()
         entries = approved[owner].get(slot.schedule_id)
-        if entries is None or sdk is None:
+        if entries is None and not sdk.has_schedule_read(owner, slot):
             return nullcontext()
         return sdk.schedule(
-            owner, slot, generation, pid, {entry.alias: entry.agent for entry in entries}
+            owner, slot, generation, pid, {entry.alias: entry.agent for entry in entries or ()}
         )
 
     return register

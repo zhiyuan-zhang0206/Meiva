@@ -15,6 +15,7 @@ from base.agents.runtime_events.owner_provider_writer import (
 from base.agents.to_user.delivery.sqlite_store import append_publication_reference
 from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
+from services.agent_runner.agent_host.invocation.owner_turn_store import record_directory_activity
 from services.agent_runner.agent_host.invocation.provider.agy_background_record import (
     AgyBackgroundRecord,
     read_agy_background_reply,
@@ -88,9 +89,11 @@ class OwnerAgyBackground:
                         "Antigravity background reply differs from its committed evidence"
                     )
                 return
+            now = self.now()
             publication = append_publication_reference(
-                conn, business_key, source, mode="naive", created_at=self.now()
+                conn, business_key, source, mode="naive", created_at=now
             )
+            record_directory_activity(conn, now)
             _ = conn.execute(
                 "INSERT INTO owner_agy_background "
                 "(publication_id, source_key, generation, evidence) VALUES (?, ?, ?, ?)",

@@ -271,6 +271,39 @@ The socket is private local IPC under the service account. Use OS account
 isolation when that account's workspace processes must be prevented from
 accessing files independently of the SDK.
 
+### Cluster directory reads from schedules
+
+Set `cluster_read` on all participating Nodes. Configure `expected_nodes` with
+the complete set of active signed members and use the enrolled peer listener
+and endpoint for each member. Each Node reports its machine schedule scope and
+its current Agent scopes. `machine_paused` must match the persisted machine
+schedule scope. A paused Node can answer reads with its original definitions
+and cursor while its schedule runner is disabled.
+
+Authorize each SDK reader by approved schedule ID in `machine_readers`, or by
+Agent UUID and approved schedule ID in `agent_readers`. Each grant lists
+`agents`, `schedules`, or both. The private socket requires the original
+schedule process or its live descendant and the current occurrence claim. The
+owner rechecks the claim before returning a cluster read. Read grants confer
+no operator credentials and do not confer permission to send messages.
+
+Seed the schedule read projection in each machine and each numbered Agent
+database from the reviewed offline cut. An empty scope needs its own seed to
+prove complete coverage. For Agent directory rows, install reviewed
+`directory_facts` or pin the reviewed `agents` and `agents_meta` row digests
+with `directory_source_sha256` and the migration receipt. The source pin is
+the SHA-256 of the canonical JSON object with `agents` and `agents_meta` keys
+and their respective row digests as values. The current owner reads activity
+from the committed turn journal.
+
+`meiva.agents.list_agents()` retains the legacy filters and numeric cursor.
+`meiva.schedules.list()` includes paused, completed, cancelled, and disabled
+rows. `meiva.schedules.get(id)` resolves the ID from the same complete view.
+Schedule reads carry public metadata and sanitized error categories. Script
+bodies, the secret environment, and provider credentials stay in owner custody.
+An unavailable, stale, or conflicting source causes the whole SDK read to
+report cluster unavailability.
+
 ## Imported legacy Agent numbers
 
 Run the [offline authority conversion](../../../../../docs/future/runner-local-authority.md)
