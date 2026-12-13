@@ -32,7 +32,9 @@ provides the birth chain and ranked ties.
 ### Owner runtime
 
 Owner Agent tools use the same numeric IDs, directory filters and result
-types. A status or last-message error can indicate an unavailable peer.
+types. A regular Agent's page has `scope="configured"` and reports
+`uncovered_legacy_count` for signed historical numbers outside its
+collaboration roster. A status or last-message error can indicate an unavailable peer.
 `get_last_message` returns the latest verified committed reply on the Owner
 runtime. When using `interrupt` across an uncertain response, retain the same
 `operation_key` to confirm the original stop and reason. See the

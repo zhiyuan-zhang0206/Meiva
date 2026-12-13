@@ -72,7 +72,9 @@ def list_agents(
     agents, and `None` includes both. Search by label substring or exact ID with
     `query` (at most 200 characters). The page holds at most
     `limit` agents (1 through 200). Continue explicitly with `next_cursor`
-    as `before_id`, retaining the same visibility filter and query.
+    as `before_id`, retaining the same visibility filter and query. A Node
+    Agent sees its configured collaboration roster and can inspect the page's
+    scope and the number of legacy identities outside that roster.
     """
     display_to_user = coerce_typed(display_to_user, "display_to_user", bool, allow_none=True)
     query = coerce_str(query, "query")
@@ -99,6 +101,8 @@ def list_agents(
                 for row in directory.agents
             ],
             next_cursor=directory.next_cursor,
+            scope=directory.scope,
+            uncovered_legacy_count=directory.uncovered_legacy_count,
         )
     page = gateway_client.list_agents(
         display_to_user=display_to_user, query=query, before_id=before_id, limit=limit

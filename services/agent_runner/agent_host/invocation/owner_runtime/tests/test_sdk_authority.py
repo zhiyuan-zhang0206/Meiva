@@ -386,7 +386,11 @@ class _AgentDirectory:
         return frozenset()
 
     async def read(self, request: OwnerSDKRead) -> AgentDirectoryRead | OwnerSDKRefusal:
-        assert isinstance(request, ReadAgentDirectory) and request.limit == 1
+        assert isinstance(request, ReadAgentDirectory)
+        return await self.read_collaborators(request)
+
+    async def read_collaborators(self, request: ReadAgentDirectory) -> AgentDirectoryRead:
+        assert request.limit == 1
         return AgentDirectoryRead(
             agents=(
                 AgentDirectoryRow(

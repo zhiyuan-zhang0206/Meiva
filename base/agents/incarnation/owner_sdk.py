@@ -173,10 +173,20 @@ class AgentDirectoryRow(_Wire):
     original_machine: Annotated[str, Field(min_length=1)] | None = None
 
 
+def _complete_scope(value: object) -> bool:
+    return value == "complete"
+
+
+def _no_uncovered_legacy(value: object) -> bool:
+    return value == 0
+
+
 class AgentDirectoryRead(_Wire):
     result: Literal["agent_directory"] = "agent_directory"
     agents: tuple[AgentDirectoryRow, ...]
     next_cursor: LegacyAgentAlias | None
+    scope: Literal["complete", "configured"] = Field(default="complete", exclude_if=_complete_scope)
+    uncovered_legacy_count: int = Field(default=0, ge=0, exclude_if=_no_uncovered_legacy)
 
 
 type ScheduleReadFields = dict[str, int | str | bool | None]

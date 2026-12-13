@@ -18,8 +18,8 @@ from base.cluster.authority.peer_contract.trust import (
 )
 from base.cluster.authority.peer_contract.wire import decode_placement_link
 
-type ReadKind = Literal["agents", "schedules", "schedule"]
-type ReadStream = Literal["agents", "schedules"]
+type ReadKind = Literal["agents", "collaboration", "schedules", "schedule"]
+type ReadStream = Literal["agents", "collaboration", "schedules"]
 type Counter = Annotated[int, Field(ge=0, le=2**63 - 1)]
 type PositiveID = Annotated[int, Field(gt=0, le=2**63 - 1)]
 type Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
@@ -73,19 +73,33 @@ class _Wire(BaseModel):
         return canonical_json(self.model_dump(mode="json"))
 
 
+def _omit_unset(value: object) -> bool:
+    return value is None
+
+
+class CollaborationSearch(_Wire):
+    display_to_user: bool | None = None
+    query: Annotated[str, Field(max_length=200)] = ""
+    before_id: PositiveID | None = None
+    limit: Annotated[int, Field(ge=1, le=200)] = 100
+
+
 class ClusterReadQuery(_Wire):
     kind: ReadKind
     schedule_id: PositiveID | None = None
+    search: CollaborationSearch | None = Field(default=None, exclude_if=_omit_unset)
 
     @model_validator(mode="after")
     def validate_scope(self) -> Self:
         if (self.kind == "schedule") != (self.schedule_id is not None):
             raise ValueError("single schedule read requires exactly one schedule ID")
+        if (self.kind == "collaboration") != (self.search is not None):
+            raise ValueError("collaboration reads require a bounded directory search")
         return self
 
     @property
     def stream(self) -> ReadStream:
-        return "agents" if self.kind == "agents" else "schedules"
+        return self.kind if self.kind in ("agents", "collaboration") else "schedules"
 
 
 class SignedPlacement(_Wire):
@@ -120,6 +134,7 @@ class OwnerReadRow(_Wire):
 
 
 class OwnerReadPage(_Wire):
+    roster_digest: Digest | None = Field(default=None, exclude_if=_omit_unset)
     scopes: tuple[OwnerReadScope, ...]
     rows: tuple[OwnerReadRow, ...]
     placements: tuple[OwnerPlacementEvidence, ...]
@@ -302,8 +317,9 @@ def _placement_prefixes(
 
 
 def public_row_id(node: str, query: ClusterReadQuery, row: OwnerReadRow) -> int:
-    fields = _AGENT_FIELDS if query.kind == "agents" else _SCHEDULE_FIELDS
-    ident = row.values.get("agent_id" if query.kind == "agents" else "id")
+    agent_rows = query.stream in ("agents", "collaboration")
+    fields = _AGENT_FIELDS if agent_rows else _SCHEDULE_FIELDS
+    ident = row.values.get("agent_id" if agent_rows else "id")
     if type(ident) is not int or not 0 < ident <= 2**63 - 1:
         raise ClusterReadError("cluster read row has no valid public identifier")
     if not row.values.keys() <= fields or row.values.get("machine") != node:
@@ -311,6 +327,14 @@ def public_row_id(node: str, query: ClusterReadQuery, row: OwnerReadRow) -> int:
     if query.schedule_id is not None and ident != query.schedule_id:
         raise ClusterReadError("single schedule response contains another schedule")
     return ident
+
+
+def _verify_page_scope(query: ClusterReadQuery, page: OwnerReadPage) -> None:
+    search = query.search
+    if (search is None) != (page.roster_digest is None):
+        raise ClusterReadError("cluster read has a different roster coverage scope")
+    if search is not None and len(page.rows) > search.limit + 1:
+        raise ClusterReadError("collaboration page exceeds its requested bound")
 
 
 def verify_owner_read_page(
@@ -322,6 +346,7 @@ def verify_owner_read_page(
     held_placement: HeldPlacement | None = None,
 ) -> VerifiedOwnerReadPage:
     _ = trust.require_active(node)
+    _verify_page_scope(query, page)
     scopes = {scope.agent: scope for scope in page.scopes}
     placements = _placement_prefixes(trust, node, page, held_placement)
     if len(scopes) != len(page.scopes) or placements.keys() != scopes.keys() - {None}:
@@ -338,7 +363,7 @@ def verify_owner_read_page(
             raise ClusterReadError(
                 "cluster read row is missing its scope or uses a stale generation"
             )
-        if query.kind == "agents":
+        if query.stream in ("agents", "collaboration"):
             if row.agent is None or row.agent in directory_agents:
                 raise ClusterReadError("Agent directory row requires one unique Agent scope")
             directory_agents.add(row.agent)

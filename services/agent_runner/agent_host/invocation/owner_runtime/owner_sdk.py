@@ -26,6 +26,7 @@ from base.agents.incarnation.owner_sdk import (
     OWNER_SDK_FRAME_LIMIT,
     OWNER_SDK_READ_LIMIT,
     OWNER_SDK_REQUEST,
+    AgentDirectoryRead,
     AskUser,
     CallerIdentity,
     CloseUserQuestion,
@@ -112,6 +113,8 @@ class ScheduleClusterDirectory(Protocol):
     ) -> frozenset[Literal["agents", "schedules"]]: ...
 
     async def read(self, request: OwnerSDKRead) -> OwnerSDKResult | OwnerSDKRefusal: ...
+
+    async def read_collaborators(self, request: ReadAgentDirectory) -> AgentDirectoryRead: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -481,24 +484,26 @@ class OwnerSDKServer:
         self, launch: _Launch | ScheduleProcess, request: OwnerSDKRead
     ) -> OwnerSDKResult | OwnerSDKRefusal:
         directory = self._directory
-        capability = "agents" if isinstance(request, ReadAgentDirectory) else "schedules"
         if isinstance(launch, ScheduleProcess):
+            capability = "agents" if isinstance(request, ReadAgentDirectory) else "schedules"
             if directory is None or capability not in directory.capabilities(
                 launch.owner, launch.slot
             ):
                 return OwnerSDKRefusal(reason="unauthorized")
             require = partial(self._require_schedule_read, launch)
+            read = partial(directory.read, request)
         else:
             if not isinstance(request, ReadAgentDirectory) or not _sdk_allowed(
                 launch.disabled, "agents.list_agents"
             ):
                 return OwnerSDKRefusal(reason="unauthorized")
+            if directory is None:
+                return OwnerSDKRefusal(reason="cluster_unavailable")
             require = partial(self._require_active, launch)
+            read = partial(directory.read_collaborators, request)
         await asyncio.to_thread(require)
-        if directory is None:
-            return OwnerSDKRefusal(reason="cluster_unavailable")
         try:
-            result = await directory.read(request)
+            result = await read()
         except (ClusterReadError, TimeoutError):
             return OwnerSDKRefusal(reason="cluster_unavailable")
         await asyncio.to_thread(require)

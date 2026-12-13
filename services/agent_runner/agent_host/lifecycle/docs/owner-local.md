@@ -430,9 +430,17 @@ Per-Agent `sdk_disable` applies to these methods. Isolated Native Agents
 cannot read another Agent's output. Managed Codex and Antigravity expose
 their installed subset of these operations through the same Owner MCP server.
 
-`list_agents` uses the verified cluster directory described below. It requires
-`cluster_read` and complete current signed data. A running Agent does not need
-a schedule grant. Point reads and interrupts use the existing enrolled peer
+`list_agents` uses the numbered collaboration roster configured on the existing
+signed peers. The Owner uses the configured routes and active profiles to bind
+the roster, and verifies every enrolled node and the placement of each returned
+row. `scope="configured"` identifies this view and `uncovered_legacy_count`
+counts legacy aliases outside it. Each peer filters its in-memory metadata
+first and reads SQLite only for the requested page and one lookahead row.
+Different roster digests, unavailable peers, and stale placements fail closed.
+This view does not require `cluster_read` or a machine schedule scope. A full
+legacy directory for approved schedule readers remains separately configured.
+
+Point reads and interrupts use the existing enrolled peer
 listener, membership, numeric aliases, and signed Agent routes. The
 destination applies its existing Agent admission scope. Missing or unavailable
 owners fail the call. A reachable Agent with no running claim is idling. A

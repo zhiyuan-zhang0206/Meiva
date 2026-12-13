@@ -93,7 +93,7 @@ def _verify_coverage(
     first: tuple[VerifiedOwnerReadPage, ...],
     pages: tuple[VerifiedOwnerReadPage, ...],
 ) -> None:
-    if any(a.page != b.page for a, b in zip(first, pages, strict=True)):
+    if first is not pages and any(a.page != b.page for a, b in zip(first, pages, strict=True)):
         raise ClusterReadError("cluster read changed between coverage observations")
     scopes: set[UUID] = set()
     identifiers: set[int] = set()
@@ -170,7 +170,7 @@ class ClusterReadCollector:
         if self.node not in active or self.expected_nodes != active:
             raise ClusterReadError("cluster read requires every active signed node")
         first = await self._fanout(trust, query)
-        confirmed = await self._fanout(trust, query)
+        confirmed = first if query.search is not None else await self._fanout(trust, query)
         await asyncio.to_thread(_verify_coverage, query, first, confirmed)
         await self.authorize_pages(query, confirmed)
         if (await asyncio.to_thread(self.read_trust)).revision != trust.revision:
