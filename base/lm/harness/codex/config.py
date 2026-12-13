@@ -4,6 +4,8 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from base.lm.harness.codex.workspace_policy import CodexWorkspacePolicy
+
 DEFAULT_BINARY = "codex"
 SANDBOX_MODES = ("read-only", "workspace-write", "danger-full-access")
 APPROVAL_POLICIES = ("never", "untrusted", "on-request")
@@ -49,6 +51,7 @@ class CodexConfig:
     otlp_endpoint: str | None = None
     trace_enabled: bool = False
     oom_score_adj: int | None = None
+    workspace_policy: CodexWorkspacePolicy | None = None
 
     def __post_init__(self) -> None:
         if self.oom_score_adj is not None and (
@@ -70,9 +73,24 @@ class CodexConfig:
             )
         if self.max_buffered_events < 1:
             raise ValueError("max_buffered_events must be at least 1")
+        if self.workspace_policy is not None:
+            self._require_workspace_policy()
+
+    def _require_workspace_policy(self) -> None:
+        if (
+            self.workspace_policy is None
+            or self.workspace_policy.workspace != self.cwd
+            or (self.sandbox, self.approval_policy, self.approval_decision)
+            != ("workspace-write", "never", "decline")
+            or self.extra_args
+        ):
+            raise ValueError("Codex workspace tools require their explicit managed launch policy")
 
     def command(self, binary: str | None = None) -> tuple[str, ...]:
-        return (binary or self.binary, "app-server", "--listen", "stdio://", *self.extra_args)
+        overrides = (
+            self.extra_args if self.workspace_policy is None else self.workspace_policy.overrides()
+        )
+        return (binary or self.binary, "app-server", "--listen", "stdio://", *overrides)
 
     def session_command(self, binary: str | None = None) -> tuple[str, ...]:
         command = self.command(binary)

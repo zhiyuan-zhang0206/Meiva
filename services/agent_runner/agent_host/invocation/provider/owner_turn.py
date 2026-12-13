@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import tomllib
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractContextManager, ExitStack
 from dataclasses import dataclass, field, replace
@@ -10,6 +11,8 @@ from typing import Literal
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.host.env.agent_env import MEIVA_PYTHON_ENV, NETWORK_PROXY_KEYS, OWNER_SDK_SOCKET_ENV
 from base.host.env.harness_binaries import resolve_harness_binary
 from base.lm.harness import (
@@ -35,7 +38,7 @@ from base.lm.harness.claude.transcript.output_evidence import (
     capture_claude_record_floor,
 )
 from base.lm.harness.claude.transcript.window import project_record_path
-from base.lm.harness.codex import CodexConfig
+from base.lm.harness.codex import CodexConfig, CodexWorkspacePolicy
 from base.lm.harness.codex.session import CodexSession
 from base.lm.harness.session.acp.transport import StdioMcpToolScope
 from base.lm.harness.wiring import cli_timezone, explicit_claude_environ, open_antigravity_session
@@ -86,6 +89,7 @@ class OwnerHarnessConfig:
     reasoning_effort: str | None = None
     initial_session_id: str | None = None
     tools: OwnerToolLaunch | None = None
+    codex_workspace_tools: bool = False
     antigravity_workspace_reads: Mapping[str, PinnedWorkspaceRead] = field(
         default_factory=dict[str, PinnedWorkspaceRead]
     )
@@ -95,6 +99,8 @@ class OwnerHarnessConfig:
             raise ValueError("An owner harness must be an external harness")
         if self.antigravity_workspace_reads and self.harness is not Harness.ANTIGRAVITY:
             raise ValueError("Workspace MCP reads require Antigravity")
+        if self.codex_workspace_tools and self.harness is not Harness.CODEX:
+            raise ValueError("Managed Codex workspace tools require Codex")
         for path in (self.workspace, self.executable, self.provider_home):
             if not path.is_absolute():
                 raise ValueError("Owner harness paths must be absolute")
@@ -203,7 +209,34 @@ def _codex(config: OwnerHarnessConfig, clock: SessionClock) -> CodexSession:
         model=config.model,
         reasoning_effort=config.reasoning_effort,
     )
+    if config.codex_workspace_tools:
+        settings = replace(
+            settings,
+            sandbox="workspace-write",
+            approval_decision="decline",
+            workspace_policy=CodexWorkspacePolicy(
+                config.workspace,
+                _codex_mcp_servers(config.provider_home),
+                None if config.tools is None else (config.tools.python, config.tools.socket_path),
+            ),
+        )
     return CodexSession(settings, environ=environ, binding=SessionBinding(), clock=clock)
+
+
+def _codex_mcp_servers(home: Path) -> tuple[str, ...]:
+    path = home / "config.toml"
+    try:
+        with path.open("rb") as source:
+            raw = source.read(65537)
+    except FileNotFoundError:
+        return ()
+    if len(raw) > 65536:
+        raise ValueError("Codex configuration exceeds the managed profile boundary")
+    settings = object_of(tomllib.loads, raw.decode())
+    servers = settings.get("mcp_servers", {}) if is_object_dict(settings) else None
+    if not is_object_dict(servers) or len(servers) > 64:
+        raise ValueError("Codex configuration has an unbounded MCP registry")
+    return tuple(sorted(servers))
 
 
 def _agy(config: OwnerHarnessConfig, clock: SessionClock) -> AgySession:

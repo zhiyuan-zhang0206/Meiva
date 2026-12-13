@@ -53,13 +53,18 @@ def open_thread_request(
     model: str | None,
     approval_policy: str,
     sandbox: str,
+    managed_profile: str | None = None,
 ) -> tuple[str, JsonObject]:
     params: JsonObject = {
         "cwd": cwd,
         "approvalPolicy": approval_policy,
-        "sandbox": sandbox,
-        "config": {"shell_environment_policy": {"inherit": "all"}},
     }
+    if managed_profile is None:
+        params["sandbox"] = sandbox
+        params["config"] = {"shell_environment_policy": {"inherit": "all"}}
+    else:
+        params["permissions"] = managed_profile
+        params["runtimeWorkspaceRoots"] = [cwd]
     if model:
         params["model"] = model
     if resume:

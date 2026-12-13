@@ -45,6 +45,23 @@ def test_a_recorded_thread_resumes_with_the_selected_model() -> None:
     )
 
 
+def test_managed_workspace_uses_the_named_profile_for_fresh_and_cold_threads() -> None:
+    for previous, expected in ((None, "thread/start"), ("old-thread", "thread/resume")):
+        method, parameters = open_thread_request(
+            previous,
+            cwd="/workspace",
+            model="gpt-5.4",
+            approval_policy="never",
+            sandbox="workspace-write",
+            managed_profile="meiva-managed-workspace",
+        )
+        assert method == expected
+        assert parameters["permissions"] == "meiva-managed-workspace"
+        assert parameters["runtimeWorkspaceRoots"] == ["/workspace"]
+        assert parameters.get("threadId") == previous
+        assert "sandbox" not in parameters and "config" not in parameters
+
+
 def test_a_fresh_thread_carries_the_callers_policy_and_inherits_the_environment() -> None:
     method, params = open_thread_request(
         None,
