@@ -25,11 +25,9 @@ export function useToUser(agentId: number | null, files: string[] = []) {
 
 export function useOngoing(agentId: number) {
   const client = useApi();
-  const frozenChat = useFrozenChat();
   return useQuery({
     queryKey: ["ongoing", agentId],
     queryFn: ({ signal }) => client.getOngoing(agentId, signal),
-    enabled: !frozenChat,
     staleTime: Infinity,
     retry: false,
     refetchOnMount: "always",

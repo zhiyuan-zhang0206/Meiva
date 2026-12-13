@@ -137,6 +137,14 @@ reported as awaiting conversion, never rendered. Agent workspace guidance tells
 agents to rewrite their current shared context into Markdown. Removed stored
 format pins are ignored by the existing config-pin resolver.
 
+In the frozen Chat shell, Ongoing uses only the original owner's verified
+`ongoing.md` bound to the selected Agent and manifest. The tab and browser
+history still open that document. The path bar shows its name and verified
+modification time. The frozen viewer can follow in-document links and does
+not request embedded images or browse other workspace files. Only a verified
+missing or blank file shows **No ongoing items**. If the manifest changes, reload
+before reading the document again.
+
 A failed refresh keeps the previous document visible with a stale snapshot
 notice and clears the Ongoing content indicator until a successful read. A
 failed initial read shows the error in the document area. Files must remain

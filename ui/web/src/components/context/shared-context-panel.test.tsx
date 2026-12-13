@@ -5,7 +5,7 @@ import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { USER_SETTING_DEFAULTS } from "@/lib/contracts/types";
-import { WallClockProvider } from "@/lib/transport/transport-context";
+import { ApiProvider, WallClockProvider } from "@/lib/transport/transport-context";
 import { ApiError } from "@/lib/transport/api";
 import type { useToUser } from "@/lib/context/use-to-user";
 
@@ -66,24 +66,27 @@ function documentQuery(): DocumentQuery {
   } as unknown as DocumentQuery;
 }
 
-function renderPanelView({ mobile = false, onClose = vi.fn(), onCollapse }: {
+function renderPanelView({ mobile = false, frozenChat = false, onClose = vi.fn(), onCollapse }: {
   mobile?: boolean;
+  frozenChat?: boolean;
   onClose?: () => void;
   onCollapse?: () => void;
 } = {}) {
   return renderPanel(
-    <SharedContextPanel
-      agentId={7}
-      document={documentQuery()}
-      mobile={mobile}
-      onClose={onClose}
-      onCollapse={onCollapse}
-    />,
+    <ApiProvider api={transport} frozenChat={frozenChat}>
+      <SharedContextPanel
+        agentId={7}
+        document={documentQuery()}
+        mobile={mobile}
+        onClose={onClose}
+        onCollapse={onCollapse}
+      />
+    </ApiProvider>,
   );
 }
 
 beforeEach(() => {
-  useWorkspaceFileStore.setState({ activeFile: null, tabs: {} });
+  useWorkspaceFileStore.setState({ activeFile: null, tabs: {}, maximized: false });
   window.history.replaceState(null, "", "/?agent_id=7");
   qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   qc.setQueryData(["user-settings"], { ...USER_SETTING_DEFAULTS, "display.inspector_open": false });
@@ -136,6 +139,52 @@ it.each([false, true])("shows Ongoing as a fixed tab and refreshes the Markdown 
 
   fireEvent.click(screen.getByRole("tab", { name: "Shared context" }));
   expect(screen.getByText("No content")).toBeTruthy();
+});
+
+it.each([false, true])("reads the frozen Ongoing document without general workspace access (mobile=%s)", async (mobile) => {
+  transport.getOngoing.mockResolvedValue({
+    content: "# Doing\n[Jump](#doing)\n[Private](/private/notes.md)\n![Photo](https://example.test/photo.png)\n\n```python\nprint(41)\n```",
+    version: "review",
+    modified_at: "2026-12-13T08:00:00Z",
+  });
+  renderPanelView({ mobile, frozenChat: true });
+  const tab = screen.getByRole("tab", { name: /^Ongoing/ });
+  fireEvent.click(tab);
+  expect(await screen.findByRole("heading", { name: "Doing" })).toBeTruthy();
+  expect(tab.getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("link", { name: "Jump" }).getAttribute("href")).toBe("#doing");
+  expect(screen.queryByRole("link", { name: "Private" })).toBeNull();
+  expect(screen.queryByRole("img", { name: "Photo" })).toBeNull();
+  expect(screen.getByText("Photo")).toBeTruthy();
+  expect(screen.getByText("print(41)").tagName.toLowerCase()).toBe("code");
+  expect(screen.queryByRole("button", { name: "Edit the path" })).toBeNull();
+  expect(screen.getByTestId("path-bar").textContent).toContain("ongoing.md");
+  expect(transport.getOngoing).toHaveBeenCalledWith(7, expect.any(AbortSignal));
+  expect(transport.getWorkspaceFile).not.toHaveBeenCalled();
+  expect(transport.listWorkspaceDir).not.toHaveBeenCalled();
+  if (!mobile) fireEvent.click(screen.getByRole("button", { name: "Fill the page" }));
+  expect(screen.getByRole("heading", { name: "Doing" })).toBeTruthy();
+  expect(transport.listWorkspaceDir).not.toHaveBeenCalled();
+});
+
+it("distinguishes no frozen proof, a verified empty file and an expired manifest", async () => {
+  transport.getOngoing.mockRejectedValue(new ApiError(503, "missing proof", { code: "frozen_context_unavailable" }));
+  renderPanelView({ frozenChat: true });
+  fireEvent.click(screen.getByRole("tab", { name: "Ongoing" }));
+  expect(await screen.findByText("This document is unavailable from its original node.")).toBeTruthy();
+  expect(screen.queryByText("No ongoing items")).toBeNull();
+
+  transport.getOngoing.mockResolvedValue({ content: null, version: null, modified_at: null });
+  await act(() => qc.invalidateQueries({ queryKey: ["ongoing", 7] }));
+  expect(await screen.findByText("No ongoing items")).toBeTruthy();
+  transport.getOngoing.mockResolvedValue({ content: "Reviewed old text", version: "review", modified_at: null });
+  await act(() => qc.invalidateQueries({ queryKey: ["ongoing", 7] }));
+  expect(await screen.findByText("Reviewed old text")).toBeTruthy();
+
+  transport.getOngoing.mockRejectedValue(new ApiError(409, "manifest changed"));
+  await act(() => qc.invalidateQueries({ queryKey: ["ongoing", 7] }));
+  expect(await screen.findByText("Chat history changed. Reload to read the document.")).toBeTruthy();
+  expect(screen.queryByText("Reviewed old text")).toBeNull();
 });
 
 it("shows an error when the Ongoing document could not be read", async () => {

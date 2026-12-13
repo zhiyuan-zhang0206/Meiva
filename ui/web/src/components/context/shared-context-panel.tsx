@@ -17,6 +17,7 @@ import { isOngoingTab, machineOf, useWorkspaceFileStore } from "@/lib/context/wo
 import { useOngoing, type useToUser } from "@/lib/context/use-to-user";
 import { useInspectorOpen } from "@/lib/inspector/inspector-panel-store";
 import { cn } from "@/lib/format/utils";
+import { useFrozenChat } from "@/lib/transport/transport-context";
 
 // meiva:note
 // The right panel is a file viewer (user rulings 2026-11-20 / 2026-11-21): one bar of tabs and
@@ -34,6 +35,7 @@ export function SharedContextPanel({ agentId, document, mobile, onClose, onColla
 }) {
   const t = useTranslations("toUser");
   const tInspector = useTranslations("inspector");
+  const frozenChat = useFrozenChat();
   const { open: inspecting, toggle: toggleInspector } = useInspectorOpen();
   const ongoing = useOngoing(agentId);
   const activeFile = useWorkspaceFileStore((s) => s.activeFile);
@@ -88,9 +90,12 @@ export function SharedContextPanel({ agentId, document, mobile, onClose, onColla
         onCollapse={onCollapse}
         onOpenSidebar={onOpenSidebar}
       />
-      {inspecting || maximized ? null : <PathBar agentId={agentId} documentModifiedAt={shownDocument.data?.modified_at} ongoing={showingOngoing} />}
+      {inspecting || (maximized && !frozenChat) ? null : (
+        <PathBar agentId={agentId} documentModifiedAt={shownDocument.data?.modified_at}
+          ongoing={showingOngoing} readOnly={frozenChat} />
+      )}
       <div className={cn(MIN_H_0, FLEX_1, FLEX)}>
-        {maximized && !inspecting ? (
+        {maximized && !inspecting && !frozenChat ? (
           <FileTree
             agentId={agentId}
             workspaceAgentId={workspaceAgentId}

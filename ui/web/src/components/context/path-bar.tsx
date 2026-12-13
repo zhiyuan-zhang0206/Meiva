@@ -123,7 +123,33 @@ function FolderMenu({ agentId, start, onClose }: { agentId: number; start: Folde
 // drop-down, a file opens as a tab) and Escape gives up. The full-page viewer shows the tree on the
 // left instead.
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-export function PathBar({ agentId, documentModifiedAt, ongoing = false }: { agentId: number; documentModifiedAt: string | null | undefined; ongoing?: boolean }) {
+interface PathBarProps {
+  agentId: number;
+  documentModifiedAt: string | null | undefined;
+  ongoing?: boolean;
+  readOnly?: boolean;
+}
+
+export function PathBar({ readOnly, ...props }: PathBarProps) {
+  return readOnly ? <FixedDocumentPath {...props} /> : <WorkspacePathBar {...props} />;
+}
+
+function FixedDocumentPath({ documentModifiedAt, ongoing }: PathBarProps) {
+  const t = useTranslations("toUser");
+  const now = useWallDate();
+  return (
+    <div data-testid="path-bar" className={cn(BAR_CLASS, "font-mono text-[11px] text-muted-foreground", MIN_W_0)}>
+      <span className={cn("px-0.5 text-foreground", FLEX_1)}>{ongoing ? "ongoing.md" : "to_user.md"}</span>
+      {documentModifiedAt && (
+        <span className="shrink-0 whitespace-nowrap pl-2 font-sans text-[10px]">
+          {t("updated", { time: formatRelative(documentModifiedAt, now) })}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function WorkspacePathBar({ agentId, documentModifiedAt, ongoing = false }: PathBarProps) {
   const t = useTranslations("toUser");
   const client = useApi();
   const now = useWallDate();

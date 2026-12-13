@@ -15,9 +15,14 @@ import { fileQuery } from "@/lib/context/reference-url";
 import { cn } from "@/lib/format/utils";
 import { BAR_DIVIDER_CLASS, FLEX, FLEX_1, FLEX_COL, MIN_H_0 } from "@/lib/layout/layout";
 import { API_BASE } from "@/lib/transport/api-base";
+import { useFrozenChat } from "@/lib/transport/transport-context";
 
 
-type RefusalText = "unavailable" | "tooLarge" | "missing" | "unreadable";
+type RefusalText = "unavailable" | "tooLarge" | "missing" | "unreadable" | "frozenContextUnavailable" | "frozenContextChanged";
+
+function frozenDocumentLink(href: string): string {
+  return /^(https?:|mailto:|#)/i.test(href) ? href : "about:blank";
+}
 
 // meiva:note
 // The panel's words follow the response's own fields, never the status and never the
@@ -25,11 +30,13 @@ type RefusalText = "unavailable" | "tooLarge" | "missing" | "unreadable";
 // the server called retryable may ask for a retry, and a read that never got an answer
 // at all is the one other case where retrying is honest advice.
 // meiva:link ui/web/src/docs/frontend-state/api-requests.md
-function refusalOf(error: unknown): { text: RefusalText; raw: boolean } {
+function refusalOf(error: unknown, frozenChat: boolean): { text: RefusalText; raw: boolean } {
   if (typeof error !== "object" || error === null || !("status" in error) || typeof error.status !== "number") {
     return { text: "unavailable", raw: false };
   }
   const code = "code" in error && typeof error.code === "string" ? error.code : null;
+  if (frozenChat && error.status === 409) return { text: "frozenContextChanged", raw: false };
+  if (code === "frozen_context_unavailable") return { text: "frozenContextUnavailable", raw: false };
   if (code === "to_user_document_too_large") return { text: "tooLarge", raw: true };
   if (code === "to_user_reference_gone") return { text: "missing", raw: false };
   if (code === "to_user_document_unreadable") return { text: "unreadable", raw: true };
@@ -54,17 +61,17 @@ export function ToUserDocumentView({ agentId, document, failure, pending, bodyHi
   onViewportMount?: (viewport: HTMLDivElement) => () => void;
 }) {
   const t = useTranslations("toUser");
+  const frozenChat = useFrozenChat();
   const viewportRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const viewport = viewportRef.current;
     if (viewport) return onViewportMount?.(viewport);
   }, [onViewportMount]);
-  const current = document;
-  const loading = pending;
-  const failed = failure != null;
-  const refusal = failed ? refusalOf(failure) : null;
+  const refusal = failure != null ? refusalOf(failure, frozenChat) : null;
+  const current = refusal?.text === "frozenContextChanged" ? undefined : document;
+  const loading = pending || (frozenChat && ongoing && current === undefined && refusal === null);
   const content = current?.content;
-  const resources = new Map(Object.entries(current && "resources" in current ? current.resources ?? {} : {}).map(([href, resource]) => {
+  const resources = new Map(Object.entries(!frozenChat && document && "resources" in document ? document.resources ?? {} : {}).map(([href, resource]) => {
     const version = resource.version ? `&v=${resource.version}` : "";
     const fragment = href.includes("#") ? href.slice(href.indexOf("#")) : "";
     return [href, { ...resource, url: `${API_BASE}/api/agents/${agentId}/to-user/resource?${fileQuery([resource.file])}${version}${fragment}` }];
@@ -90,20 +97,24 @@ export function ToUserDocumentView({ agentId, document, failure, pending, bodyHi
               </div>
             ) : (
               <div data-testid="document-content" className="px-5 py-3.5 text-[13px] leading-[21px] text-foreground/90 dark:text-[#dfdcd6] [&>.chat-md>:first-child]:mt-0">
-                <ChatMarkdown content={content} resolveUrl={ongoing ? undefined : (href) => {
+                <ChatMarkdown content={content} resolveUrl={frozenChat ? frozenDocumentLink : ongoing ? undefined : (href) => {
                   const resource = resources.get(href);
                   return resource?.url ?? (/^(https?:|mailto:|#)/i.test(href) ? href : "about:blank");
                 }} components={{
-                  img: ({ src, alt }) => (
-                    typeof src === "string"
-                      ? <ZoomableImage src={src} alt={alt ?? ""} />
-                      : null
-                  ),
+                  ...(frozenChat ? {
+                    pre: ({ children }) => <pre className="overflow-x-auto">{children}</pre>,
+                    code: ({ children, className }) => <code className={className}>{children}</code>,
+                  } : {}),
+                  img: ({ src, alt }) => {
+                    if (frozenChat) return alt ? <span>{alt}</span> : null;
+                    return typeof src === "string" ? <ZoomableImage src={src} alt={alt ?? ""} /> : null;
+                  },
                   a: ({ href, children }) => {
+                    if (frozenChat && (!href || href === "about:blank")) return <span>{children}</span>;
                     const resource = href ? byUrl.get(href) : undefined;
                     const external = !href?.startsWith("#");
                     return <a href={href} target={external ? "_blank" : undefined} rel={external ? "noopener noreferrer" : undefined} onClick={(event) => {
-                      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+                      if (frozenChat || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
                       if (href) {
                         const fragment = href.includes("#") ? href.slice(href.indexOf("#")) : "";
                         const targetPath = resource ? `${resource.file}${fragment}` : href;
