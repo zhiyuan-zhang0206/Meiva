@@ -31,4 +31,12 @@ Plan, image, queue and rate-limit notifications have no timeline activity mappin
 The authoritative `turn/start` response binds the turn before
 buffered notifications are dispatched.
 
+A `TextDelta` carries `codex_final_answer` evidence only when the active
+parent's exact thread and provider turn previously started that message item
+with `phase: final_answer` and explicit `delivery: null`. Completion clears the
+item. The evidence identifies the provider's message category. The recipient
+still needs the application's own visibility decision on the corresponding
+reply block.
+
+
 Parent: [the Codex app-server session bridge](codex.md).

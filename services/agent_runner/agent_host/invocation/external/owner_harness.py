@@ -43,7 +43,10 @@ from services.agent_runner.agent_host.invocation.provider.owner_turn import (
     OwnerToolLaunch,
     run_owner_turn,
 )
-from services.agent_runner.agent_host.invocation.provider.reply_stream import VisibleDraft
+from services.agent_runner.agent_host.invocation.provider.reply_stream import (
+    ProviderReplyDrafts,
+    VisibleDraft,
+)
 
 from .owner_agy_background import OwnerAgyBackground
 from .reply import public_reply
@@ -133,7 +136,10 @@ class OwnerHarnessAdapter:
         draft: VisibleDraft | None,
     ) -> OwnerHarnessOutcome:
         if config.harness is Harness.ANTIGRAVITY and self._background is not None:
-            return await self._run_resident(request, config, input, resume, self._background)
+            drafts = None if draft is None else ProviderReplyDrafts(config.harness, draft)
+            return await self._run_resident(
+                request, config, input, resume, self._background, drafts=drafts
+            )
         return await run_owner_turn(
             config,
             input,
@@ -150,6 +156,8 @@ class OwnerHarnessAdapter:
         input: HarnessInput,
         resume: str | None,
         background: OwnerAgyBackground,
+        *,
+        drafts: ProviderReplyDrafts | None,
     ) -> OwnerHarnessOutcome:
         agent = request.inbound.receipt.agent
         resident = self._residents.get(agent)
@@ -176,7 +184,7 @@ class OwnerHarnessAdapter:
         ):
             raise OwnerTurnNotSubmittedError("Agent cannot submit to the resident provider")
         result = await resident.process.turn(
-            input, timeout_seconds=self._timeout_seconds, tools=config.tools
+            input, timeout_seconds=self._timeout_seconds, tools=config.tools, drafts=drafts
         )
         if result.status == "not_submitted":
             await self.retire(agent)

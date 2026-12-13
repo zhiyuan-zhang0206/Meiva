@@ -55,13 +55,16 @@ history import or event broker is needed. A reconnect or expired cursor starts
 with a reset, and the browser reloads the committed timeline. Drafts use
 separate block and fragment indexes and are never used as durable replies.
 
-Claude receives a request to mark the first line of final user-facing text
-with `MEIVA_DISPLAY_TO_USER`. After the session confirms the matching input,
-the owner streams only parent text blocks whose first line explicitly marks
-them as visible, stripping the marker. It never streams reasoning, tool
-content, child output, or unmarked commentary. The final reply still requires
-the sealed provider record. Codex, Antigravity and Native currently emit
-timeline updates on commit and do not emit draft text.
+The owner starts a draft only after seeing a foreground turn for the submitted
+input and a matching provider input acknowledgement. A text block must mark
+its first line with `MEIVA_DISPLAY_TO_USER`. Claude and Codex receive this
+instruction through their provider configuration. Codex also requires a
+matched explicit final-answer item. Antigravity requires a block attributed
+to this foreground input by the native planner record. Antigravity releases
+only portions that satisfy the input acknowledgement gate while the turn is
+open. Reasoning, tool content, child output, and unmarked commentary stay
+outside the stream. Native turns emit timeline updates on commit. Every
+durable reply still requires the sealed provider record or Native checkpoint.
 
 ## Codex
 

@@ -124,6 +124,44 @@ async def test_each_message_item_streams_as_its_own_block(tmp_path: Path) -> Non
         await harness.stop()
 
 
+async def test_only_explicit_direct_final_item_marks_bound_drafts(tmp_path: Path) -> None:
+    harness = await start(tmp_path)
+    try:
+        ticket = await send(harness, "explain")
+        await harness.turn_started()
+        scope = {"threadId": harness.server.thread_id, "turnId": harness.server.current_turn}
+        for block, config in (
+            ("commentary", {"phase": "commentary", "delivery": None}),
+            ("async", {"phase": "final_answer", "delivery": "async"}),
+            ("legacy", {"phase": "final_answer"}),
+            ("null-phase", {"phase": None, "delivery": None}),
+            ("bound", {"phase": "final_answer", "delivery": None}),
+        ):
+            harness.server.emit(
+                "item/started",
+                {**scope, "item": {"type": "agentMessage", "id": block, "text": "", **config}},
+            )
+            harness.server.delta(block, item_id=block)
+        harness.server.emit(
+            "item/agentMessage/delta",
+            {"turnId": harness.server.current_turn, "itemId": "bound", "delta": "no thread"},
+        )
+        harness.server.delta("missing origin", item_id="unknown")
+        harness.server.message("public reply", item_id="bound", phase="final_answer")
+        harness.server.delta("late", item_id="bound")
+        harness.server.complete()
+        _ = await asyncio.wait_for(ticket.outcome(), 2)
+        deltas = [event for event in harness.events if isinstance(event, TextDelta)]
+        assert [event.text for event in deltas if event.reply_evidence is not None] == ["bound"]
+        assert (
+            next(event for event in deltas if event.text == "bound").reply_evidence
+            == "codex_final_answer"
+        )
+        assert all(event.reply_evidence is None for event in deltas if event.text != "bound")
+    finally:
+        await harness.stop()
+
+
 async def test_completion_text_prefers_the_final_answer(tmp_path: Path) -> None:
     harness = await start(tmp_path)
     try:

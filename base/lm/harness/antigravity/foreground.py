@@ -9,7 +9,6 @@ from itertools import combinations
 from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.antigravity.acp import (
     PlannerRowCodec,
-    ToolCall,
     content_text,
 )
 from base.lm.harness.antigravity.acp import (
@@ -26,7 +25,6 @@ from base.lm.harness.antigravity.mapping import (
     planner_tokens,
     text_update,
 )
-from base.lm.harness.antigravity.subagents import INVOKE_SUBAGENT
 from base.lm.harness.antigravity.transcript.input_store import (
     input_row_digest,
     received_keys,
@@ -44,8 +42,6 @@ from base.lm.harness.events import (
     ReasoningDelta,
     ReasoningText,
     TextDelta,
-    ToolResult,
-    ToolUse,
     TurnCompleted,
     Usage,
 )
@@ -342,8 +338,29 @@ class PromptTurn:
     def open_for_wait_probe(self) -> bool:
         return self.stop_reason is None and not self.ticket.interrupt_requested
 
+    def project_output(
+        self,
+        update: dict[str, object],
+        update_tool: Callable[[dict[str, object], str | None], None],
+        *,
+        finished: bool = False,
+        block: str | None = None,
+        foreground_record: bool = False,
+    ) -> Iterator[BridgeEvent]:
+        if update.get("sessionUpdate") in ("tool_call", "tool_call_update"):
+            update_tool(update, block)
+        else:
+            yield from self.project_text(
+                update, finished=finished, block=block, foreground_record=foreground_record
+            )
+
     def project_text(
-        self, update: dict[str, object], *, finished: bool, block: str | None
+        self,
+        update: dict[str, object],
+        *,
+        finished: bool,
+        block: str | None,
+        foreground_record: bool = False,
     ) -> Iterator[BridgeEvent]:
         kind = update.get("sessionUpdate")
         text = content_text(update.get("content"))
@@ -354,7 +371,12 @@ class PromptTurn:
             if block is not None and self.text:
                 yield from self.flush_text()
             self.text.append(text)
-            yield TextDelta(self.ticket.turn_id, text, block)
+            yield TextDelta(
+                self.ticket.turn_id,
+                text,
+                block,
+                reply_evidence="agy_foreground_record" if foreground_record else None,
+            )
             if finished:
                 yield from self.flush_text(block=block)
         elif kind == "agent_thought_chunk":
@@ -369,13 +391,17 @@ class PromptTurn:
 
     def projected_frames(
         self, projection: OutputProjection, transcript: TranscriptSnapshot
-    ) -> Iterator[tuple[dict[str, object], bool, str | None]]:
+    ) -> Iterator[tuple[dict[str, object], bool, str | None, bool]]:
         rows = transcript.rows
         offsets = transcript.offsets[projection.offset :]
         self.prove_projection(projection, rows)
         for item in projection.project(rows):
             if item.input_key in self.keys:
-                yield item.frame, item.text_finished, projected_block_key(offsets, item.evidence)
+                block = projected_block_key(offsets, item.evidence)
+                foreground_record = (
+                    self.requires_output_attribution and block is not None and item.direct_reply
+                )
+                yield item.frame, item.text_finished, block, foreground_record
 
     def needs_output_proof(self, projection: OutputProjection, reason: str) -> bool:
         return self.requires_output_attribution or (
@@ -761,39 +787,3 @@ class PromptTurn:
                 for step in span
             ),
         )
-
-
-@dataclass(slots=True)
-class ToolUpdates:
-    calls: dict[str, ToolCall] = field(default_factory=dict[str, ToolCall])
-
-    def __contains__(self, tool_id: str) -> bool:
-        return tool_id in self.calls
-
-    def clear(self) -> None:
-        self.calls.clear()
-
-    def update(
-        self, frame: dict[str, object], turn_id: str | None, *, block: str | None = None
-    ) -> Iterator[ToolUse | ToolResult]:
-        tool_id = frame.get("toolCallId")
-        if not isinstance(tool_id, str) or frame.get("name") == INVOKE_SUBAGENT:
-            return
-        call = self.calls.get(tool_id)
-        if call is None:
-            if turn_id is None or frame.get("sessionUpdate") != "tool_call":
-                return
-            call = ToolCall.from_update(frame, turn_id=turn_id, tool_id=tool_id, block=block)
-            self.calls[tool_id] = call
-            yield call.use
-        if (result := call.result(frame)) is not None:
-            del self.calls[tool_id]
-            yield result
-
-    def cancel(self, turn_id: str) -> Iterator[ToolResult]:
-        for tool_id, call in tuple(self.calls.items()):
-            if call.use.turn_id == turn_id:
-                del self.calls[tool_id]
-                yield ToolResult(
-                    turn_id, tool_id, is_error=True, content="Cancelled", block=call.use.block
-                )

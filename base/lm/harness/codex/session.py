@@ -264,16 +264,7 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         policy, cwd = self.config.workspace_policy, str(self.config.cwd)
         if policy is not None:
             policy.verify_configuration(await self._call("config/read", {"cwd": cwd}))
-        result = await self._call(
-            *open_thread_request(
-                resume,
-                cwd=cwd,
-                model=self.config.model,
-                approval_policy=self.config.approval_policy,
-                sandbox=self.config.sandbox,
-                managed_profile=None if policy is None else policy.profile,
-            )
-        )
+        result = await self._call(*open_thread_request(resume, self.config))
         if policy is not None:
             policy.verify_thread(result, resume=resume, model=self.config.model)
         return OpenedThread.of(result, resume=resume, model=self.config.model, cwd=cwd)
@@ -584,7 +575,10 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         local = self._attribute(message.turn_id)
         if local is None:
             return
-        for event in text_delta(params, turn_id=local):
+        record = self._turn_record(local)
+        direct = message.explicit_parent_scope and self._claim(message.turn_id) is not None
+        final_reply = direct and as_text(params.get("itemId")) in record.final_reply_blocks
+        for event in text_delta(params, turn_id=local, final_reply=final_reply):
             self._emit(event)
 
     def _on_item(self, message: Inbound, params: JsonObject) -> None:
@@ -594,6 +588,8 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         local = self._attribute(message.turn_id)
         if local is None:
             return
+        if message.explicit_parent_scope and self._claim(message.turn_id) is not None:
+            self._records[local] = self._turn_record(local).with_reply_item(message.kind, params)
         step = item(message.kind, params)
         if step.user_message_key is not None and params.get("threadId") == self._session_id:
             self._apply(self._ledger.in_context(step.user_message_key, local))

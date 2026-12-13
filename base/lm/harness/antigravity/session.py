@@ -14,12 +14,11 @@ from base.lm.harness.antigravity.config import AntigravityConfig
 from base.lm.harness.antigravity.foreground import (
     OpenPrompt,
     PromptTurn,
-    ToolUpdates,
     confirm_background_wait,
     observe_foreground_stall,
     unwritten,
 )
-from base.lm.harness.antigravity.mapping import NativeReply, OutputProjection
+from base.lm.harness.antigravity.mapping import NativeReply, OutputProjection, ToolUpdates
 from base.lm.harness.antigravity.reconciliation.opening import AgyOpening, SessionCleanup
 from base.lm.harness.antigravity.reconciliation.queue_files import agy_home, reconcile_acp_inputs
 from base.lm.harness.antigravity.subagent_files import IdleReplies, SubagentReader
@@ -516,20 +515,6 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
                 for frame in turn.unbound_frames(projection):
                     self._tool_update(turn, frame)
 
-    def _project_update(
-        self,
-        turn: PromptTurn | None,
-        update: dict[str, object],
-        *,
-        finished: bool = False,
-        block: str | None = None,
-    ) -> None:
-        if update.get("sessionUpdate") in ("tool_call", "tool_call_update"):
-            self._tool_update(turn, update, block=block)
-        elif turn is not None:
-            for event in turn.project_text(update, finished=finished, block=block):
-                self._emit(event)
-
     def _replay(
         self,
         turn: PromptTurn,
@@ -538,8 +523,18 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         *,
         allow_unbound: bool = False,
     ) -> None:
-        for frame, finished, block in turn.projected_frames(projection, transcript):
-            self._project_update(turn, frame, finished=finished, block=block)
+        update_tool = partial(self._tool_update, turn)
+        for frame, finished, block, foreground_record in turn.projected_frames(
+            projection, transcript
+        ):
+            for event in turn.project_output(
+                frame,
+                update_tool,
+                finished=finished,
+                block=block,
+                foreground_record=foreground_record,
+            ):
+                self._emit(event)
         for event in turn.settle_streamed_text(projection, transcript):
             self._emit(event)
         for reply in projection.background_replies(transcript, self._session_id, self._subagents):
@@ -552,7 +547,8 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
                 self._emit(event)
         if allow_unbound and not turn.requires_output_attribution:
             for frame in turn.unbound_frames(projection, include_text=True):
-                self._project_update(turn, frame)
+                for event in turn.project_output(frame, update_tool):
+                    self._emit(event)
         if reason:
             self._finish_turn(turn, reason, transcript)
 
@@ -573,7 +569,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         )
 
     def _tool_update(
-        self, turn: PromptTurn | None, update: dict[str, object], *, block: str | None = None
+        self, turn: PromptTurn | None, update: dict[str, object], block: str | None = None
     ) -> None:
         for event in self._tools.update(update, turn.ticket.turn_id if turn else None, block=block):
             if isinstance(event, ToolUse) and turn is not None:

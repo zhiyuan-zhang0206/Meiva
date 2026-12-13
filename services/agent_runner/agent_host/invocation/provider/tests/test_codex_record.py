@@ -215,6 +215,47 @@ def test_codex_fresh_macos_native_context_and_tool_turn(
             _ = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY)
 
 
+@pytest.mark.parametrize("additional_requirements", [False, True])
+def test_codex_seal_checks_the_native_chat_developer_context(
+    tmp_path: Path, additional_requirements: bool
+) -> None:
+    home = tmp_path.resolve()
+    path = home / "sessions" / "2026" / "12" / "12" / f"rollout-local-{_SESSION}.jsonl"
+    path.parent.mkdir(parents=True)
+    header, start, *turn = _messages()
+    context = _row(
+        "response_item",
+        type="message",
+        role="developer",
+        content=[],
+        internal_chat_message_metadata_passthrough={
+            "turn_id": _TURN,
+            "content_item_kinds": [
+                "generic.developer_instructions",
+                "host_skills.instructions",
+                "permissions.instructions",
+            ],
+            "content_item_metadata": [
+                {
+                    "provenance": {
+                        "type": "developer_instructions",
+                        "from_additional_requirements": additional_requirements,
+                    }
+                },
+                {"provenance": {"type": "skills"}},
+                {"provenance": {"type": "harness", "hook": False}},
+            ],
+        },
+    )
+    _ = path.write_text("".join(json.dumps(row) + "\n" for row in (header, start, context, *turn)))
+    if additional_requirements:
+        with pytest.raises(CodexOwnerRecordError, match="submitted input"):
+            _ = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY)
+    else:
+        proof = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY)
+        assert read_codex_owner_reply(home, proof) == "answer"
+
+
 def test_codex_long_archive_reads_new_span_and_legacy_reference(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     path = home / "sessions" / "2026" / "12" / "12" / f"rollout-local-{_SESSION}.jsonl"

@@ -47,6 +47,7 @@ class Inbound:
     kind: NotificationKind
     turn_id: str | None
     turn: JsonObject = field(default_factory=dict)
+    explicit_parent_scope: bool = False
 
 
 # meiva:note
@@ -92,6 +93,7 @@ class TurnRecord:
     parts: tuple[str, ...] = ()
     finals: tuple[str, ...] = ()
     denials: tuple[str, ...] = ()
+    final_reply_blocks: frozenset[str] = frozenset()
 
     # meiva:note
     # A token report of nothing says nothing: `thread/tokenUsage/updated` also arrives for a turn
@@ -106,6 +108,21 @@ class TurnRecord:
             self,
             parts=(*self.parts, text),
             finals=(*self.finals, text) if final else self.finals,
+        )
+
+    def with_reply_item(self, kind: NotificationKind, params: RequestParams) -> TurnRecord:
+        payload = as_object(params.get("item"))
+        block = as_text(payload.get("id"))
+        if not block or payload.get("type") != "agentMessage":
+            return self
+        begins_direct_answer = (
+            kind is NotificationKind.ITEM_STARTED
+            and payload.get("phase") == "final_answer"
+            and payload.get("delivery", "") is None
+        )
+        blocks = self.final_reply_blocks
+        return replace(
+            self, final_reply_blocks=blocks | {block} if begins_direct_answer else blocks - {block}
         )
 
     def with_denial(self, denial: str) -> TurnRecord:
@@ -143,7 +160,8 @@ def inbound(method: str, params: RequestParams, *, session_id: str | None) -> In
     if kind is NotificationKind.TURN_COMPLETED:
         turn = as_object(params.get("turn"))
         return Inbound(kind, as_text(turn.get("id")) or "", turn)
-    return Inbound(kind, as_text(params.get("turnId")))
+    turn_id = as_text(params.get("turnId"))
+    return Inbound(kind, turn_id, explicit_parent_scope=bool(thread_id and turn_id))
 
 
 def item(kind: NotificationKind, params: RequestParams) -> ItemStep:

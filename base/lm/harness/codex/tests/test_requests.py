@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from pathlib import Path
+
+from base.lm.harness.codex import CodexConfig, CodexWorkspacePolicy
 from base.lm.harness.codex.requests import (
     CLIENT_NAME,
     CLIENT_VERSION,
@@ -27,10 +30,12 @@ def test_the_handshake_names_this_client() -> None:
 def test_a_recorded_thread_resumes_with_the_selected_model() -> None:
     assert open_thread_request(
         "thread-old",
-        cwd="/elsewhere",
-        model="gpt-5-codex",
-        approval_policy="untrusted",
-        sandbox="read-only",
+        CodexConfig(
+            cwd=Path("/elsewhere"),
+            model="gpt-5-codex",
+            approval_policy="untrusted",
+            sandbox="read-only",
+        ),
     ) == (
         "thread/resume",
         {
@@ -49,15 +54,19 @@ def test_managed_workspace_uses_the_named_profile_for_fresh_and_cold_threads() -
     for previous, expected in ((None, "thread/start"), ("old-thread", "thread/resume")):
         method, parameters = open_thread_request(
             previous,
-            cwd="/workspace",
-            model="gpt-5.4",
-            approval_policy="never",
-            sandbox="workspace-write",
-            managed_profile="meiva-managed-workspace",
+            CodexConfig(
+                cwd=Path("/workspace"),
+                model="gpt-5.4",
+                sandbox="workspace-write",
+                approval_decision="decline",
+                workspace_policy=CodexWorkspacePolicy(Path("/workspace")),
+                developer_instructions="Public reply marker fixture",
+            ),
         )
         assert method == expected
         assert parameters["permissions"] == "meiva-managed-workspace"
         assert parameters["runtimeWorkspaceRoots"] == ["/workspace"]
+        assert parameters["developerInstructions"] == "Public reply marker fixture"
         assert parameters.get("threadId") == previous
         assert "sandbox" not in parameters and "config" not in parameters
 
@@ -65,10 +74,12 @@ def test_managed_workspace_uses_the_named_profile_for_fresh_and_cold_threads() -
 def test_a_fresh_thread_carries_the_callers_policy_and_inherits_the_environment() -> None:
     method, params = open_thread_request(
         None,
-        cwd="/workspace",
-        model="gpt-5-codex",
-        approval_policy="untrusted",
-        sandbox="workspace-write",
+        CodexConfig(
+            cwd=Path("/workspace"),
+            model="gpt-5-codex",
+            approval_policy="untrusted",
+            sandbox="workspace-write",
+        ),
     )
     assert method == "thread/start"
     assert params == {
@@ -83,12 +94,9 @@ def test_a_fresh_thread_carries_the_callers_policy_and_inherits_the_environment(
 def test_an_unset_model_is_left_to_the_accounts_own_default() -> None:
     _, params = open_thread_request(
         None,
-        cwd="/workspace",
-        model=None,
-        approval_policy="never",
-        sandbox="danger-full-access",
+        CodexConfig(cwd=Path("/workspace")),
     )
-    assert "model" not in params
+    assert "model" not in params and "developerInstructions" not in params
 
 
 def test_a_turn_text_is_sent_as_one_text_input_with_the_input_key() -> None:

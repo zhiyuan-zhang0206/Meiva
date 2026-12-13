@@ -9,17 +9,20 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.antigravity.acp import (
     Evidence,
     PlannerRowCodec,
+    ToolCall,
     UnrecognisedError,
     classify_system_message,
     content_text,
     planner_block_key,
 )
-from base.lm.harness.antigravity.subagents import addressed_child
+from base.lm.harness.antigravity.subagents import INVOKE_SUBAGENT, addressed_child
 from base.lm.harness.antigravity.transcript import snapshot as transcript_snapshot
 from base.lm.harness.antigravity.transcript.input_store import row_input_key
 from base.lm.harness.events import (
     AssistantText,
     HarnessCause,
+    ToolResult,
+    ToolUse,
     TurnCompleted,
     TurnOrigin,
     TurnStarted,
@@ -282,6 +285,7 @@ class ProjectedFrame:
     reply: str = ""
     text_finished: bool = False
     evidence: Evidence | None = None
+    direct_reply: bool = False
 
     def native_notice(
         self, session_id: str | None, subagents: ChildLookup | None = None
@@ -581,7 +585,8 @@ class OutputProjection:
                 evidence = step.index, name, 0
                 self.seen.add(evidence)
                 self._native_echoes.discard(evidence)
-                return replace(owner, evidence=evidence), indices
+                direct_reply = name == "content" and len(options) == 1 and step.notice is None
+                return replace(owner, evidence=evidence, direct_reply=direct_reply), indices
         return None
 
     def _same_text_lane(
@@ -728,3 +733,39 @@ class NativeReply:
                 usage_uncertain=self.incomplete_span or not complete_usage,
             ),
         )
+
+
+@dataclass(slots=True)
+class ToolUpdates:
+    calls: dict[str, ToolCall] = field(default_factory=dict[str, ToolCall])
+
+    def __contains__(self, tool_id: str) -> bool:
+        return tool_id in self.calls
+
+    def clear(self) -> None:
+        self.calls.clear()
+
+    def update(
+        self, frame: dict[str, object], turn_id: str | None, *, block: str | None = None
+    ) -> Iterator[ToolUse | ToolResult]:
+        tool_id = frame.get("toolCallId")
+        if not isinstance(tool_id, str) or frame.get("name") == INVOKE_SUBAGENT:
+            return
+        call = self.calls.get(tool_id)
+        if call is None:
+            if turn_id is None or frame.get("sessionUpdate") != "tool_call":
+                return
+            call = ToolCall.from_update(frame, turn_id=turn_id, tool_id=tool_id, block=block)
+            self.calls[tool_id] = call
+            yield call.use
+        if (result := call.result(frame)) is not None:
+            del self.calls[tool_id]
+            yield result
+
+    def cancel(self, turn_id: str) -> Iterator[ToolResult]:
+        for tool_id, call in tuple(self.calls.items()):
+            if call.use.turn_id == turn_id:
+                del self.calls[tool_id]
+                yield ToolResult(
+                    turn_id, tool_id, is_error=True, content="Cancelled", block=call.use.block
+                )

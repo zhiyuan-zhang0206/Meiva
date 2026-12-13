@@ -52,6 +52,7 @@ class CodexConfig:
     trace_enabled: bool = False
     oom_score_adj: int | None = None
     workspace_policy: CodexWorkspacePolicy | None = None
+    developer_instructions: str | None = None
 
     def __post_init__(self) -> None:
         if self.oom_score_adj is not None and (

@@ -25,6 +25,10 @@ _HARNESS_PROVENANCE = {"provenance": {"type": "harness", "hook": False}}
 _COLLABORATION_PROVENANCE = {"provenance": {"type": "tool", "namespace": "collaboration"}}
 _CONTEXT_FIELDS: dict[str, tuple[str, Mapping[str, object]]] = {
     "model.base_instructions": ("developer", _HARNESS_PROVENANCE),
+    "generic.developer_instructions": (
+        "developer",
+        {"provenance": {"type": "developer_instructions", "from_additional_requirements": False}},
+    ),
     "host_skills.instructions": ("developer", {"provenance": {"type": "skills"}}),
     "permissions.instructions": ("developer", _HARNESS_PROVENANCE),
     "collaboration_mode.instructions": ("developer", _HARNESS_PROVENANCE),
@@ -39,6 +43,7 @@ _CONTEXT_SHAPES = (
     ("model.base_instructions",),
     ("host_skills.instructions",),
     ("host_skills.instructions", "permissions.instructions"),
+    ("generic.developer_instructions", "host_skills.instructions", "permissions.instructions"),
     ("host_skills.instructions", "permissions.instructions", "collaboration_mode.instructions"),
     ("multi_agent.role_instructions",),
     ("multi_agent.mode_instructions",),

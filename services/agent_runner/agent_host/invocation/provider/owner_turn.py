@@ -55,7 +55,7 @@ from .owner_sdk_mcp import (
     OWNER_SPAWN_TOOL,
     OWNER_TOOL_SUMMARIES,
 )
-from .reply_stream import CLAUDE_REPLY_DRAFT_INSTRUCTION, ClaudeReplyDrafts, VisibleDraft
+from .reply_stream import REPLY_DRAFT_INSTRUCTION, ProviderReplyDrafts, VisibleDraft
 
 # meiva:link base/lm/harness/docs/owner-turn.md
 
@@ -141,8 +141,10 @@ class OwnerHarnessStreamError(RuntimeError): ...
 class _Observed:
     turn_id: str | None = None
     in_context: bool = False
-    drafts: ClaudeReplyDrafts | None = None
+    drafts: ProviderReplyDrafts | None = None
     provider_turn_id: str | None = None
+    draft_origin: tuple[str, int] | None = None
+    draft_input: tuple[str, int] | None = None
 
     async def wait(
         self,
@@ -156,8 +158,9 @@ class _Observed:
             if isinstance(event, TurnCompleted) and event.turn_id == self.turn_id:
                 return self._verify_completion(event, expected_session)
             self._observe(event, key, expected_session, session.config.cwd)
-            if self.drafts is not None and self.in_context and self.turn_id is not None:
-                self.drafts.observe(event, self.turn_id)
+            origin = self.draft_origin
+            if self.drafts is not None and origin is not None:
+                self.drafts.observe(event, origin[0], admitted=self.draft_input == origin)
         raise RuntimeError("Provider closed without a matching result")
 
     def _observe(
@@ -171,8 +174,11 @@ class _Observed:
             if self.turn_id != event.turn_id:
                 self.in_context = False
             self.turn_id, self.provider_turn_id = event.turn_id, event.provider_turn_id
+            if self.draft_origin is None and event.origin is TurnOrigin.INPUT:
+                self.draft_origin = (event.turn_id, event.generation)
         if isinstance(event, InputInContext) and event.key == key:
             self.turn_id, self.in_context = event.turn_id, True
+            self.draft_input = (event.turn_id, event.generation)
 
     def _verify_completion(self, event: TurnCompleted, expected_session: str) -> TurnCompleted:
         if not self.in_context or event.session_id != expected_session:
@@ -214,7 +220,7 @@ def _claude(
         reasoning_effort=config.reasoning_effort,
         permission_mode="default",
         new_session_id=fresh,
-        system_prompt_append=CLAUDE_REPLY_DRAFT_INSTRUCTION if live_reply else None,
+        system_prompt_append=REPLY_DRAFT_INSTRUCTION if live_reply else None,
     )
     if config.model is not None:
         settings = replace(settings, model=config.model)
@@ -223,11 +229,12 @@ def _claude(
     )
 
 
-def _codex(config: OwnerHarnessConfig, clock: SessionClock) -> CodexSession:
+def _codex(config: OwnerHarnessConfig, clock: SessionClock, *, live_reply: bool) -> CodexSession:
     environ = _provider_environment(config)
     _ = environ.pop(OAUTH_TOKEN_ENV, None)
     environ["CODEX_HOME"] = str(config.provider_home)
     settings = CodexConfig(
+        developer_instructions=REPLY_DRAFT_INSTRUCTION if live_reply else None,
         cwd=config.workspace,
         binary=str(config.executable),
         model=config.model,
@@ -372,8 +379,9 @@ class OwnerAgyResident:
         *,
         timeout_seconds: float,
         tools: OwnerToolLaunch | None = None,
+        drafts: ProviderReplyDrafts | None = None,
     ) -> OwnerHarnessOutcome:
-        observed = _Observed()
+        observed = _Observed(drafts=drafts)
         submitted = confirmed = False
         events: asyncio.Queue[BridgeEvent] | None = None
         registrations = ExitStack()
@@ -486,22 +494,30 @@ async def run_owner_turn(
     _validate_directories(config)
     if resume is not None:
         _ = _require_session_id(resume)
+    drafts = None if draft is None else ProviderReplyDrafts(config.harness, draft)
     match config.harness:
         case Harness.CLAUDE_CODE:
-            return await _run_claude(config, input, resume, timeout_seconds, clock, draft=draft)
+            return await _run_claude(config, input, resume, timeout_seconds, clock, drafts=drafts)
         case Harness.CODEX:
             return await _run_session(
-                _codex(config, clock),
+                _codex(config, clock, live_reply=draft is not None),
                 input,
                 resume,
                 resume,
                 timeout_seconds,
                 codex_home=config.provider_home if resume is not None else None,
                 tools=config.tools,
+                drafts=drafts,
             )
         case Harness.ANTIGRAVITY:
             return await _run_session(
-                _agy(config, clock), input, resume, resume, timeout_seconds, tools=config.tools
+                _agy(config, clock),
+                input,
+                resume,
+                resume,
+                timeout_seconds,
+                tools=config.tools,
+                drafts=drafts,
             )
         case _:
             return OwnerHarnessOutcome("not_submitted", resume, "unsupported owner harness")
@@ -521,7 +537,7 @@ async def _run_claude(
     timeout_seconds: float,
     clock: SessionClock,
     *,
-    draft: VisibleDraft | None,
+    drafts: ProviderReplyDrafts | None,
 ) -> OwnerHarnessOutcome:
     expected = resume or key_uuid(f"owner-session:{input.key}")
     floor = None
@@ -538,7 +554,7 @@ async def _run_claude(
                 "unknown", expected, f"unproved resume record: {floor.reason}"
             )
     session = _claude(
-        config, clock, fresh=expected if resume is None else None, live_reply=draft is not None
+        config, clock, fresh=expected if resume is None else None, live_reply=drafts is not None
     )
     outcome = await _run_session(
         session,
@@ -547,7 +563,7 @@ async def _run_claude(
         expected,
         timeout_seconds,
         tools=config.tools,
-        drafts=None if draft is None else ClaudeReplyDrafts(draft),
+        drafts=drafts,
     )
     return replace(outcome, record_floor=floor)
 
@@ -592,7 +608,7 @@ async def _run_session(
     *,
     codex_home: Path | None = None,
     tools: OwnerToolLaunch | None = None,
-    drafts: ClaudeReplyDrafts | None = None,
+    drafts: ProviderReplyDrafts | None = None,
 ) -> OwnerHarnessOutcome:
     observed = _Observed(drafts=drafts)
     submitted = False

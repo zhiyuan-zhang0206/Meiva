@@ -4,21 +4,17 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from base.agents.messages.reply_intent import DISPLAY_TO_USER
+from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import MAX_DRAFT_CHARS
 from base.lm.harness import BridgeEvent, TextBlockCompleted, TextDelta
 
-CLAUDE_REPLY_DRAFT_INSTRUCTION = (
+REPLY_DRAFT_INSTRUCTION = (
     f"For a final answer meant for the user, write {DISPLAY_TO_USER} on the first line "
     "of the answer text block, followed by a newline and the answer. "
     "Leave commentary, tool details, and internal reasoning unmarked."
 )
 
 type VisibleDraft = Callable[[int, int, str], None]
-
-
-def unmark_claude_reply(text: str) -> str:
-    header, separator, body = text.lstrip().partition("\n")
-    return body if separator and header.rstrip() == DISPLAY_TO_USER else text
 
 
 @dataclass(slots=True)
@@ -45,12 +41,17 @@ class _Block:
         return ""
 
 
-class ClaudeReplyDrafts:
-    def __init__(self, publish: VisibleDraft) -> None:
+class ProviderReplyDrafts:
+    def __init__(self, harness: Harness, publish: VisibleDraft) -> None:
+        self._required_evidence = {
+            Harness.CLAUDE_CODE: None,
+            Harness.CODEX: "codex_final_answer",
+            Harness.ANTIGRAVITY: "agy_foreground_record",
+        }[harness]
         self._blocks: dict[str, _Block] = {}
         self._publish = publish
 
-    def observe(self, event: BridgeEvent, turn_id: str) -> None:
+    def observe(self, event: BridgeEvent, turn_id: str, *, admitted: bool) -> None:
         if not isinstance(event, (TextDelta, TextBlockCompleted)):
             return
         if event.turn_id != turn_id or not event.block or len(event.block) > 256:
@@ -63,6 +64,9 @@ class ClaudeReplyDrafts:
         if block is None and len(self._blocks) < 64:
             block = self._blocks[event.block] = _Block(len(self._blocks))
         if block is None or block.closed:
+            return
+        if not admitted or event.reply_evidence != self._required_evidence:
+            block.closed = True
             return
         text = block.update(event.text)
         for offset in range(0, len(text), MAX_DRAFT_CHARS):

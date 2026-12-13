@@ -62,6 +62,13 @@ the inbox for requeueing. An earlier, potentially written prompt in the same
 batch still goes through reconciliation. When an exact ACP result ends a
 prompt but its recorded output is still ambiguous at the attribution deadline,
 the turn settles with the already attributed output and uncertain usage.
+A `TextDelta` carries `agy_foreground_record` evidence only after an
+ACP message chunk matches a native planner block attributed to the
+current foreground input. The source must have a unique block location
+among the matching planner rows and no competing background notice,
+including rows assigned to the foreground by a later receipt. This proof
+identifies the provider output. It does not confirm delivery of the input.
+Application visibility must still be evaluated for that block.
 Restored foreground text can be displayed from the record. Publication after
 admission requires separate reply evidence or a verified record opening.
 

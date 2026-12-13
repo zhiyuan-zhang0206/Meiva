@@ -54,6 +54,7 @@ class TextDelta:
     turn_id: str
     text: str
     block: str | None = None
+    reply_evidence: Literal["codex_final_answer", "agy_foreground_record"] | None = None
 
 
 @dataclass(frozen=True, slots=True)
