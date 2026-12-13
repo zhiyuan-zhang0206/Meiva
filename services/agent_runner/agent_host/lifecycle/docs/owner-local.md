@@ -67,7 +67,8 @@ to select `antigravity` and `antigravity_home`; that home contains
 `agents[].provider_home` overrides the selected provider's default directory.
 Existing Claude configuration may use
 `agents[].claude_config_dir` for that override. Set `agents[].model` to
-choose the model. Later turns resume from the most recent proved local result.
+choose the model and `agents[].reasoning_effort` to send an explicit effort to
+the provider. Later turns resume from the most recent proved local result.
 An activation request with a configured initial session stays outside the
 active roster until the session is verified against the Agent's own binding.
 Claude and Codex legacy record checks use the claimed input keys preserved in

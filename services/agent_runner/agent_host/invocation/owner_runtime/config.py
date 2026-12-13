@@ -16,6 +16,7 @@ from pydantic import (
     ConfigDict,
     Field,
     TypeAdapter,
+    field_validator,
     model_validator,
 )
 
@@ -26,6 +27,7 @@ from base.api_contracts.runtime_event import MAX_SEQ
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 from base.cluster.authority.peer_contract.placement import LinkKind, PlacementLink
 from base.cluster.authority.peer_contract.wire import decode_placement_link
+from base.lm.effort import EFFORT_VOCAB
 
 type Port = Annotated[int, Field(ge=1, le=65535)]
 type HexKey = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
@@ -113,6 +115,7 @@ class AgentConfig(RouteConfig):
     provider_home: Path | None = None
     claude_config_dir: Path | None = None
     model: Annotated[str, Field(min_length=1)] | None = None
+    reasoning_effort: str | None = None
     initial_session_id: str | None = None
     forward_resume_registry: Path | None = None
     migration_receipt_sha256: HexKey | None = None
@@ -128,6 +131,13 @@ class AgentConfig(RouteConfig):
     schedule_script_digests: dict[ScheduleID, HexKey] = Field(default_factory=dict)
     schedule_message_targets: ScheduleMessageTargets = Field(default_factory=dict)
 
+    @field_validator("reasoning_effort")
+    @classmethod
+    def validate_reasoning_effort(cls, value: str | None) -> str | None:
+        if value is not None and value not in EFFORT_VOCAB:
+            raise ValueError("unknown owner harness reasoning effort")
+        return value
+
     @model_validator(mode="after")
     def validate_provider_home(self) -> Self:
         _validate_schedule_targets(self.schedule_message_targets, self.schedule_script_digests)
@@ -137,6 +147,8 @@ class AgentConfig(RouteConfig):
             raise ValueError("claude_config_dir is an exclusive Claude Code provider-home override")
         if self.migration_references_sha256 is not None and self.migration_receipt_sha256 is None:
             raise ValueError("migration references require a pinned migration receipt")
+        if self.harness is not Harness.CODEX and self.reasoning_effort == "ultra":
+            raise ValueError("ultra reasoning effort requires Codex")
         if self.antigravity_workspace_reads and (
             not self.activate or self.harness is not Harness.ANTIGRAVITY
         ):
@@ -206,6 +218,7 @@ class AgentConfig(RouteConfig):
             raise ValueError("Native requires an explicit prefix profile and model")
         if (
             self.provider_home is not None
+            or self.reasoning_effort is not None
             or self.initial_session_id is not None
             or self.forward_resume_registry is not None
             or self.enable_schedules

@@ -133,6 +133,7 @@ def _harness_configs(
             executable=require_executable(executable),
             provider_home=require_external_directory(provider_home, home=home),
             model=entry.model,
+            reasoning_effort=entry.reasoning_effort,
             initial_session_id=provisioned.initial_sessions.get(entry.agent),
             antigravity_workspace_reads={
                 name: PinnedWorkspaceRead(read.path, bytes.fromhex(read.sha256))
