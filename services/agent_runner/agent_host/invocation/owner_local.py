@@ -8,6 +8,7 @@ from pathlib import Path
 from sqlite3 import Connection
 from uuid import UUID
 
+from base.agents.inbox import sqlite_store
 from base.agents.inbox.owner_write import (
     AgentFrozenError,
     DeliveryResult,
@@ -15,7 +16,6 @@ from base.agents.inbox.owner_write import (
     Insert,
     NotCurrentOwnerError,
     OperationKey,
-    OperationKeyConflictError,
     OriginPrincipal,
     OwnerFacts,
     OwnerWake,
@@ -24,10 +24,8 @@ from base.agents.inbox.owner_write import (
     UnprovenFutureRouteError,
     decide_inbound,
     machine_schedule_principal,
-    request_digest,
     require_inbound_authority,
 )
-from base.agents.inbox.sqlite_store import insert_inbound, install_inbox_schema, read_receipt
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.agents.to_user.delivery.read_state import (
     PublicationAttention,
@@ -443,7 +441,7 @@ class OwnerLocalWrites:
                 authority = self._authority(agent)
                 authority.create_schema(conn)
                 authority.activate(conn, trust=trust, chain=chain)
-                install_inbox_schema(conn)
+                sqlite_store.install_inbox_schema(conn)
                 install_occurrence_schema(conn)
                 ensure_publication_schema(conn)
                 initialize_read_state(conn)
@@ -473,17 +471,15 @@ class OwnerLocalWrites:
         *,
         commit: bool,
         authorize: OwnerScopeCheck,
+        before_commit: Callable[[Connection], None] | None = None,
     ) -> DeliveryResult | None:
         transaction = self.local_turn_transaction(request.agent, write=commit, authorize=authorize)
         with transaction as (conn, _):
             if not commit:
-                receipt = read_receipt(
-                    conn, request.agent, request.principal, request.operation_key
-                )
-                if receipt is not None and receipt.digest != request_digest(request):
-                    raise OperationKeyConflictError("peer request receipt has different content")
-                return None if receipt is None else DeliveryResult(receipt, inserted=False)
+                return sqlite_store.read_inbound_replay(conn, request)
             result = self.stage_inbound(conn, request, target=request.agent)
+            if before_commit is not None and result.inserted:
+                before_commit(conn)
         self.waker.wake(request.agent)
         return result
 
@@ -690,12 +686,14 @@ class OwnerLocalWrites:
             self.admit_inbound(request.principal, target),
         )
         generation = require_inbound_authority(request, facts=facts)
-        receipt = read_receipt(conn, target, request.principal, request.operation_key)
+        receipt = sqlite_store.read_receipt(conn, target, request.principal, request.operation_key)
         decision = decide_inbound(receipt, request, owner_generation=generation)
         if not isinstance(decision, Insert):
             return DeliveryResult(decision.receipt, inserted=False)
         return DeliveryResult(
-            insert_inbound(conn, request, generation=generation, digest=decision.digest),
+            sqlite_store.insert_inbound(
+                conn, request, generation=generation, digest=decision.digest
+            ),
             inserted=True,
         )
 

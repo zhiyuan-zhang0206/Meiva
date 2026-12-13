@@ -113,7 +113,7 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
   const stopUnconfirmed = target?.isError === true && !requested;
 
   async function submit(content: string, files: string[], _composerKey: string, quote?: ChatQuote) {
-    if (!row || !canSend || files.length !== 0 ||
+    if (!row || !canSend || (files.length > 0 && row.capabilities.attachments !== true) ||
         (quote !== undefined && (!isOwnerQuote(quote) || quote.source_agent_id !== row.agent))) return false;
     const reference = quote && isOwnerQuote(quote) ? {
       source_item_id: quote.source_item_id, text: quote.text, role: quote.source_role,
@@ -124,12 +124,15 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
     catch { setSendIssue("sendUnconfirmed"); return false; }
     let attempt: Awaited<ReturnType<typeof preserveLiveSend>>;
     try {
-      attempt = await preserveLiveSend(journal, row.agent, reference ? JSON.stringify([content, reference]) : content, newOperationKey);
+      const retryContent = reference
+        ? JSON.stringify(files.length ? [content, reference, files] : [content, reference])
+        : content;
+      attempt = await preserveLiveSend(journal, row.agent, retryContent, newOperationKey, reference ? [] : files);
     } catch (error: unknown) {
       setSendIssue(error instanceof RetryTextMismatch ? "retryTextMismatch" : "sendJournalUnavailable");
       return false;
     }
-    try { if (reference) await send(attempt.key, content, reference); else await send(attempt.key, content); }
+    try { await send(attempt.key, content, reference, files); }
     catch (error: unknown) {
       if (attempt.firstAttempt && error instanceof ApiError &&
           ((error.status === 422 && error.code === INBOX_REJECTED_BEFORE_ADMISSION) ||

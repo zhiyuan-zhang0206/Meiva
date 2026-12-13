@@ -5,12 +5,12 @@ import {
 export class RetryTextMismatch extends Error {}
 
 export async function preserveLiveSend(
-  io: PendingSendIO, agent: string, content: string, newKey: () => string,
+  io: PendingSendIO, agent: string, content: string, newKey: () => string, files: readonly string[] = [],
 ): Promise<{ key: string; firstAttempt: boolean }> {
   const existing = loadPendingSends(io.storage).get(agent);
   if (existing && !existing.key.startsWith("node-send-v2:")) throw new RetryTextMismatch();
   const key = existing?.key ?? `node-send-v2:${newKey()}`;
-  const digest = await hashPendingContent(io.subtle, key, content);
+  const digest = await hashPendingContent(io.subtle, key, files.length ? JSON.stringify([content, files]) : content);
   const current = loadPendingSends(io.storage);
   const latest = current.get(agent);
   if (latest?.key === key && latest.digest === digest) return { key, firstAttempt: false };

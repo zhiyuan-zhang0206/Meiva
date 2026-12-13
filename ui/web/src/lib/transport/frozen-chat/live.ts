@@ -4,6 +4,7 @@ import { ApiError } from "../gateway/plans";
 import { record } from "./wire";
 import { readLiveQuestions } from "./live-question-wire";
 import type { LiveChatFrame } from "./live-stream";
+import { ownerFileBlob, readWorkspaceFile, readWorkspaceList, stageOwnerAttachment, type OwnerAttachmentUpload, type OwnerWorkspace } from "./owner-files";
 import {
   checkLiveSubmission,
   readLiveCancellation,
@@ -17,6 +18,7 @@ import {
 
 import { checkChatViewReceipt } from "./view-wire";
 
+export type { OwnerAttachmentUpload, OwnerWorkspace } from "./owner-files";
 export type { LiveChatFrame } from "./live-stream";
 
 export const LIVE_ROSTER = "/api/node/chat/live/agents";
@@ -63,7 +65,47 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
     }
   }
 
+  function scopedFileRequest(row: LiveChatAgent, action: "workspace_files" | "attachments") {
+    const session = authorize();
+    requireGrant(row, action);
+    return async (path: string, signal?: AbortSignal, body?: unknown, query = new URLSearchParams()) => {
+      requireScope(session, row);
+      requireGrant(row, action);
+      query.set("generation", String(row.generation));
+      const result = await request(resource(row, path, query), signal, body);
+      requireScope(session, row);
+      requireGrant(row, action);
+      return result;
+    };
+  }
+
   return {
+    workspace(row: LiveChatAgent): OwnerWorkspace {
+      return {
+        list: async (path, signal) => readWorkspaceList(await scopedFileRequest(row, "workspace_files")(
+          "files/list", signal, undefined, new URLSearchParams(path ? { path } : {}),
+        )),
+        content: async (path, signal) => readWorkspaceFile(await scopedFileRequest(row, "workspace_files")(
+          "files/content", signal, undefined, new URLSearchParams({ path }),
+        )),
+        file: (path, signal) => {
+          const scoped = scopedFileRequest(row, "workspace_files");
+          return ownerFileBlob((offset, version) => scoped("files/raw", signal, undefined,
+            new URLSearchParams({ path, offset: String(offset), ...(version === undefined ? {} : { version }) })));
+        },
+      };
+    },
+    attachmentUploads(row: LiveChatAgent, digest: Pick<SubtleCrypto, "digest">): OwnerAttachmentUpload {
+      return {
+        stage: (file, progress, signal) => stageOwnerAttachment(scopedFileRequest(row, "attachments"), digest, file, progress, signal),
+        discard: async (id) => { await scopedFileRequest(row, "attachments")(`attachments/${encodeURIComponent(id)}/discard`, undefined, {}); },
+      };
+    },
+    readAttachment(row: LiveChatAgent, id: string, signal: AbortSignal) {
+      const scoped = scopedFileRequest(row, "attachments");
+      return ownerFileBlob((offset) => scoped(`attachments/${encodeURIComponent(id)}`, signal, undefined,
+        new URLSearchParams({ offset: String(offset) })));
+    },
     async roster(signal: AbortSignal) {
       const session = authorize();
       try {
@@ -159,11 +201,12 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
     prepareSubmit(row: LiveChatAgent) {
       const session = authorize();
       requireGrant(row, "submit");
-      return async (operationKey: string, content: string, quote?: OwnerQuoteInput) => {
+      return async (operationKey: string, content: string, quote?: OwnerQuoteInput, attachments: readonly string[] = []) => {
         if (authorize() !== session) throw new ApiError(403, "The live Chat session changed.");
         const current = requireGrant(row, "submit");
+        if (attachments.length > 0) requireGrant(row, "attachments");
         const receipt = await request(resource(current, "inbox", new URLSearchParams({ generation: String(current.generation) })), undefined, {
-          operation_key: operationKey, content, ...(quote ? { quote } : {}),
+          operation_key: operationKey, content, ...(quote ? { quote } : {}), ...(attachments.length > 0 ? { attachment_ids: attachments } : {}),
         });
         checkLiveSubmission(receipt, current, operationKey);
       };

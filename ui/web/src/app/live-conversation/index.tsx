@@ -2,14 +2,14 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import { useCallback, useRef, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { liveConversationLabel, type AgentUuid, type LiveChatViewChange } from "@/lib/contracts/types";
 import { useStore } from "@/lib/state/store";
 import type { LiveChatClient } from "@/lib/transport/frozen-chat/live";
 import type { LiveChatAgent } from "@/lib/transport/frozen-chat/live-wire";
 import type { PendingSendIO } from "@/lib/transport/api";
-import { LiveChatViewProvider, useApi } from "@/lib/transport/transport-context";
+import { LiveChatViewProvider, useApi, type LiveWorkspaceFile } from "@/lib/transport/transport-context";
 
 import { useLiveReadState } from "./read-state";
 import { useLiveConversation } from "./view";
@@ -36,6 +36,13 @@ export function LiveChat({ children, client, getJournal }: {
   const agents = roster.isSuccess && roster.isFetchedAfterMount ? roster.data : EMPTY_ROSTER;
   const continuing = agents.find((row) =>
     typeof selected === "number" ? row.alias === String(selected) : row.agent === selected);
+  const [files, setFiles] = useState<ReadonlyMap<string, LiveWorkspaceFile>>(() => new Map());
+  const fileScope = continuing === undefined ? undefined : `${continuing.agent}:${continuing.node}:${continuing.generation}`;
+  const workspace = useMemo(() => continuing?.capabilities.workspace_files === true ? client.workspace(continuing) : undefined, [client, continuing]);
+  const attachmentUploads = useMemo(() => continuing?.capabilities.attachments === true && journal !== null ? client.attachmentUploads(continuing, journal.subtle) : undefined, [client, continuing, journal]);
+  const readAttachment = useMemo(() => continuing?.capabilities.attachments === true
+    ? (id: string, signal: AbortSignal) => client.readAttachment(continuing, id, signal)
+    : undefined, [client, continuing]);
   const continuation = useLiveConversation(continuing, client, journal);
   const updateView = useCallback(async (agent: AgentUuid, change: LiveChatViewChange) => {
     const row = agents.find((candidate) => candidate.agent === agent);
@@ -63,6 +70,16 @@ export function LiveChat({ children, client, getJournal }: {
             useStore.getState().showToast(t("visibilityFailed", { error: String(error) }));
           })
           : undefined,
+        workspace, attachmentUploads, readAttachment,
+        workspaceFile: fileScope === undefined ? undefined : files.get(fileScope),
+        openWorkspaceFile: workspace === undefined || fileScope === undefined ? undefined : (path, lineRange) => {
+          setFiles((current) => {
+            const next = new Map(current);
+            if (path === undefined) next.delete(fileScope);
+            else next.set(fileScope, { path, lineRange });
+            return next;
+          });
+        },
         readDocument: (kind, signal) => client.workspaceDocument(continuing, kind, signal),
       },
     }}>

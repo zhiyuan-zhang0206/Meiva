@@ -2,7 +2,7 @@
 # Selected-text snapshots are user context, independent of their source's lifetime.
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -40,17 +40,16 @@ class OwnerChatQuote(BaseModel):
         return Quote.nonempty_selection(value)
 
 
-def owner_chat_payload(quote: OwnerChatQuote | None) -> str | None:
-    return (
-        None
-        if quote is None
-        else json.dumps(
-            {"quote": quote.model_dump(mode="json")},
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        )
-    )
+def owner_chat_payload(
+    quote: OwnerChatQuote | None, attachments: Sequence[dict[str, object]] = ()
+) -> str | None:
+    payload: dict[str, object] = {}
+    if attachments:
+        payload["attachments"] = list(attachments)
+    if quote is None:
+        return json.dumps(payload) if payload else None
+    payload["quote"] = quote.model_dump(mode="json")
+    return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
 def owner_chat_quote(payload_json: str | None) -> OwnerChatQuote | None:

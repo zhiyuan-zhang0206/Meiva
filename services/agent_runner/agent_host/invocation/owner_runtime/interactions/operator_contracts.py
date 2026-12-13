@@ -1,8 +1,10 @@
+import json
 from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import Field
 
+from base.agents.inbox.owner_write import DeliveryReceipt
 from base.agents.messages.quote import OwnerChatQuote
 from base.agents.to_user.models import WorkspaceDocumentKind
 from base.api_contracts.ask import AnswerQuestions
@@ -76,3 +78,21 @@ class AgentSend(StrictJSON):
     operation_key: str
     content: str
     source: UUID
+
+
+type JSONAnswer = tuple[int, bytes, str]
+
+
+def operator_json(status: int, response: dict[str, object]) -> JSONAnswer:
+    return status, json.dumps(response).encode(), "application/json"
+
+
+def operator_receipt(receipt: DeliveryReceipt) -> dict[str, object]:
+    return {
+        "agent": str(receipt.agent),
+        "generation": receipt.generation,
+        "operation_key": receipt.operation_key.value,
+        "digest": receipt.digest,
+        "inbox_id": receipt.inbox_id,
+        "inbox_operation_id": receipt.inbox_operation_id,
+    }

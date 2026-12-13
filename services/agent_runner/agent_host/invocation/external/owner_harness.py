@@ -8,6 +8,10 @@ from uuid import UUID, uuid5
 
 from base.agents.messages.quote import owner_chat_quote, quoted_context
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RULE
+from base.agents.upload_delivery.owner_attachments import (
+    WORKSPACE_REPLY_INSTRUCTION,
+    with_attachment_note,
+)
 from base.api_contracts.agent_contract import Harness
 from base.lm.harness import HarnessInput
 from base.lm.harness.base_session import SessionClock
@@ -102,7 +106,8 @@ class OwnerHarnessAdapter:
         inbound = request.inbound
         config = self._configs[inbound.receipt.agent]
         _require_managed_subscription(config)
-        if inbound.kind != "chat" or not inbound.content.strip():
+        content = with_attachment_note(inbound.content, inbound.payload_json)
+        if inbound.kind != "chat" or not content.strip():
             raise OwnerTurnNotSubmittedError("Owner harness accepts text chat input")
         if config.harness is Harness.MEIVA:
             raise OwnerTurnNotSubmittedError("No owner-local record verifier for this harness")
@@ -120,7 +125,8 @@ class OwnerHarnessAdapter:
         prompt = _owner_input(
             config,
             input_key,
-            quoted_context(inbound.content, owner_chat_quote(inbound.payload_json)),
+            quoted_context(content, owner_chat_quote(inbound.payload_json)),
+            has_attachments=content != inbound.content,
         )
         result = await self._invoke(request, config, prompt, resume, draft=draft)
         if result.status == "not_submitted":
@@ -251,9 +257,13 @@ class OwnerHarnessAdapter:
         return body
 
 
-def _owner_input(config: OwnerHarnessConfig, key: str, content: str) -> HarnessInput:
+def _owner_input(
+    config: OwnerHarnessConfig, key: str, content: str, *, has_attachments: bool
+) -> HarnessInput:
     if config.user_delivery_mode == "prefix":
-        content = f"{REPLY_VISIBILITY_RULE}\n\n{content}"
+        content = f"{REPLY_VISIBILITY_RULE}\n{WORKSPACE_REPLY_INSTRUCTION}\n\n{content}"
+    elif has_attachments:
+        content = f"{WORKSPACE_REPLY_INSTRUCTION}\n\n{content}"
     return HarnessInput.of(key, content)
 
 

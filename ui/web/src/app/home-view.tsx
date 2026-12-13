@@ -212,10 +212,16 @@ export function HomePageView(props: HomePageProps) {
 
   const contextAvailable = current !== undefined || activeId != null;
   const showContext = contextAvailable && (isLarge ? contextPanel.open : mobileContextOpen);
-  const openContext = () => {
+  const openContext = useCallback(() => {
     if (isLarge) contextPanel.setOpen(true);
     else setMobileContextOpen(true);
-  };
+  }, [isLarge, contextPanel]);
+  const workspaceFile = current?.workspaceFile;
+  const lastWorkspaceFile = useRef<typeof workspaceFile>(undefined);
+  useEffect(() => {
+    if (workspaceFile !== undefined && workspaceFile !== lastWorkspaceFile.current) openContext();
+    lastWorkspaceFile.current = workspaceFile;
+  }, [workspaceFile, openContext]);
   useWorkspaceFileHistory(activeId, (agentId) => {
     openContext();
     inspector.setOpen(false, agentId);
@@ -225,6 +231,7 @@ export function HomePageView(props: HomePageProps) {
   const viewerMaximized = useWorkspaceFileStore((s) => s.maximized);
   const maximizeContext = isLarge && showContext && viewerMaximized;
   const dismissContext = () => {
+    current?.openWorkspaceFile?.(undefined);
     const files = useWorkspaceFileStore.getState();
     if (files.activeFile?.agentId === activeId && useStore.getState().activeId === activeId) {
       files.closeFile();
@@ -461,13 +468,13 @@ function HomeContent({
 
   const uploadHandler = useCallback(
     (files: File[]): Promise<void> => {
-      if (activeId == null || files.length === 0) return Promise.resolve();
+      if ((activeId == null && !resumed?.attachmentUploads) || files.length === 0) return Promise.resolve();
       setUploadError(null);
       stageSeqRef.current += 1;
       setStageQueue({ seq: stageSeqRef.current, files });
       return Promise.resolve();
     },
-    [activeId],
+    [activeId, resumed?.attachmentUploads],
   );
 
   const {
@@ -785,6 +792,7 @@ function HomeContent({
                   quoteAddress={resumed?.agent}
                   quoteSelection={quoteSelection}
                   supportsRichDelivery={resumed === undefined}
+                  ownerUploads={resumed?.attachmentUploads}
                   canSend={resumed?.canSend}
                   maxWidthCss={composerMaxWidth}
                   mode={composerMode}
@@ -802,14 +810,15 @@ function HomeContent({
                   suggestions={replySuggestion?.suggestions}
                   suggestionOfferId={replySuggestion?.offer_id}
                 >
-                  <UploadButton
+                  {(!frozenChat || resumed?.attachmentUploads) && <UploadButton
                     agentId={frozenChat ? null : activeId}
+                    enabled={frozenChat ? resumed?.canSend : undefined}
                     onUpload={uploadHandler}
                     uploading={false}
                     progress={0}
                     count={0}
                     error={uploadError}
-                  />
+                  />}
                 </Composer>
               </div>
             </div>

@@ -110,6 +110,22 @@ describe("live Chat transport", () => {
     ]);
   });
 
+  it("submits a quote and an attachment with a single operation key", async () => {
+    const row = { ...live, capabilities: { submit: true, stop: false, attachments: true } } as const;
+    const { client, fetch } = await connected((path) => Promise.resolve(Response.json(
+      path === rosterPath ? { agents: [row] } : {
+        agent: row.agent, operation_key: "node-send-v2:combined", inbox_id: 37, generation: 3, inserted: true,
+      },
+    )));
+    const [agent] = await client.roster(signalled);
+    const quote = { source_item_id: `owner-live:${agent.agent}:3:21:1`, role: "assistant", text: "Earlier report" } as const;
+    const files = ["01973f67-f008-4312-9912-f4504eca5ff1"];
+    await client.prepareSubmit(agent)("node-send-v2:combined", "Read this file", quote, files);
+    expect(fetch.mock.calls.at(-1)?.[1].body).toBe(JSON.stringify({
+      operation_key: "node-send-v2:combined", content: "Read this file", quote, attachment_ids: files,
+    }));
+  });
+
   it("keeps earlier completed messages on the terminal page outside the inbox cursor", async () => {
     const prior = [
       { id: "a".repeat(64), role: "user", content: "An earlier question", created_at: "2026-01-15T08:00:00Z" },

@@ -16,6 +16,7 @@ from base.agents.inbox.owner_write import (
     request_digest,
 )
 from base.agents.messages.quote import OwnerChatQuote, owner_chat_payload
+from base.agents.upload_delivery.owner_attachments import inbound_attachments
 from base.api_contracts.live_chat import ChatViewState, is_chat_view_action
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.placement import PlacementPrefix
@@ -97,7 +98,14 @@ def _verify_effect(
     request: dict[str, JsonValue],
     reply: OperatorReply,
 ) -> None:
-    if reply.status != 200 or action in {"timeline", "workspace_document", "questions"}:
+    if reply.status != 200 or action in {
+        "timeline",
+        "workspace_document",
+        "workspace_files",
+        "questions",
+    }:
+        return
+    if action == "attachment" and request.get("mode") != "send":
         return
     if reply.values.get("agent") != str(grant.agent):
         raise PeerContractError("operator effect confirms a different Agent")
@@ -108,17 +116,26 @@ def _verify_effect(
         _verify_cancel_receipt(grant, request, reply.values, generation)
     elif action == "answer_questions":
         _verify_question_receipt(grant, request, reply.values, generation)
-    elif action == "send":
+    elif action in {"send", "attachment"}:
         _verify_send_receipt(grant, request, reply.values, generation)
     elif is_chat_view_action(action):
-        command = request.get("command")
-        if (
-            generation != grant.generation
-            or not isinstance(command, dict)
-            or reply.values.get("operation_key") != command.get("operation_key")
-        ):
-            raise PeerContractError("operator effect confirms a different Chat view change")
-        _ = ChatViewState.model_validate(reply.values.get("chat_view"))
+        _verify_view_receipt(grant, request, reply.values, generation)
+
+
+def _verify_view_receipt(
+    grant: OperatorPeerGrant,
+    request: dict[str, JsonValue],
+    values: dict[str, JsonValue],
+    generation: int,
+) -> None:
+    command = request.get("command")
+    if (
+        generation != grant.generation
+        or not isinstance(command, dict)
+        or values.get("operation_key") != command.get("operation_key")
+    ):
+        raise PeerContractError("operator effect confirms a different Chat view change")
+    _ = ChatViewState.model_validate(values.get("chat_view"))
 
 
 def _verify_question_receipt(
@@ -151,6 +168,22 @@ def _verify_cancel_receipt(
         raise PeerContractError("operator cancellation confirms a different turn")
 
 
+def _verified_attachment_payload(
+    request: dict[str, JsonValue], values: dict[str, JsonValue], quote: OwnerChatQuote | None
+) -> str | None:
+    if request.get("mode") != "send":
+        return owner_chat_payload(quote)
+    payload = values.get("attachment_payload")
+    if not isinstance(payload, str):
+        raise PeerContractError("operator attachment receipt does not include its payload")
+    files = inbound_attachments(payload)
+    if not files or [str(file.id) for file in files] != request.get("attachment_ids"):
+        raise PeerContractError("operator attachment receipt differs from the requested files")
+    if payload != owner_chat_payload(quote, [file.model_dump(mode="json") for file in files]):
+        raise PeerContractError("operator attachment receipt differs from the requested quote")
+    return payload
+
+
 def _verify_send_receipt(
     grant: OperatorPeerGrant,
     request: dict[str, JsonValue],
@@ -164,8 +197,9 @@ def _verify_send_receipt(
     principal = OriginPrincipal(f"operator:{grant.cluster}")
     raw_quote = request.get("quote")
     quote = None if raw_quote is None else OwnerChatQuote.model_validate(raw_quote)
+    payload = _verified_attachment_payload(request, values, quote)
     expected = InboundRequest(
-        grant.agent, grant.generation, principal, key, "chat", content, owner_chat_payload(quote)
+        grant.agent, grant.generation, principal, key, "chat", content, payload
     )
     inbox_id, inserted = values.get("inbox_id"), values.get("inserted")
     if (

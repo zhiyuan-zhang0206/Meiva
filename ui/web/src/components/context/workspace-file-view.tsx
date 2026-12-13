@@ -7,7 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Download } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { Highlight, type PrismTheme } from "prism-react-renderer";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { CopyButton } from "@/components/content/copy-button";
 import { isAudioExtension, isImageExtension, isVideoExtension, parseLineRange } from "@/components/content/file-path-utils";
@@ -26,6 +26,8 @@ import { cn, formatFileSize } from "@/lib/format/utils";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0 } from "@/lib/layout/layout";
 import { API_BASE } from "@/lib/transport/api-base";
 import { useApi } from "@/lib/transport/transport-context";
+import { useOwnerFileSave, useOwnerFileUrl } from "@/lib/context/owner-file-url";
+import type { OwnerWorkspace } from "@/lib/transport/frozen-chat/live";
 
 const theme: PrismTheme = {
   plain: {
@@ -77,10 +79,10 @@ const EXTENSION_LANGUAGE_MAP: Record<string, string> = {
   ".go": "go",
 };
 
-interface WorkspaceFileViewProps {
-  agentId: number;
-  target: WorkspaceFileTarget;
-}
+type WorkspaceFileViewProps =
+  | { agentId: number; target: WorkspaceFileTarget; operator?: undefined }
+  | { agentId?: undefined; target: Pick<WorkspaceFileTarget, "path" | "lineRange">;
+      operator: { workspace: OwnerWorkspace; scope: string; choose: (file: string, lineRange?: string) => void } };
 
 // meiva:note
 // An open file follows its changes on its own (user ruling 2026-11-20: no refresh button): the file
@@ -90,20 +92,24 @@ export const FILE_REFRESH_MS = 10_000;
 // meiva:note
 // One file's reading area. The panel bar above owns the tabs and controls; the path bar its name.
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-export function WorkspaceFileView({ agentId, target }: WorkspaceFileViewProps) {
+export function WorkspaceFileView({ agentId, target, operator }: WorkspaceFileViewProps) {
   const t = useTranslations("toUser");
   const client = useApi();
   const { openFile } = useWorkspaceFileStore();
 
-  const preserveExplicit = isOngoingPath(target, agentId);
-  const { ownerAgentId, requestPath } = useMemo(
-    () => resolveWorkspaceFile(target.path, target.machineAgentId ?? agentId, { preserveExplicit }),
-    [target.path, target.machineAgentId, agentId, preserveExplicit],
-  );
+  const hosted = operator === undefined && "agentId" in target;
+  const ownerAgentId = hosted ? resolveWorkspaceFile(target.path, target.machineAgentId ?? agentId,
+    { preserveExplicit: isOngoingPath(target, agentId) }).ownerAgentId : null;
+  const requestPath = hosted ? resolveWorkspaceFile(target.path, target.machineAgentId ?? agentId,
+    { preserveExplicit: isOngoingPath(target, agentId) }).requestPath : target.path;
 
   const { data, error, isLoading, refetch } = useQuery({
-    queryKey: ["workspace-file", ownerAgentId, requestPath],
-    queryFn: ({ signal }) => client.getWorkspaceFile(ownerAgentId, requestPath, signal),
+    queryKey: ["workspace-file", operator?.scope ?? ownerAgentId, requestPath],
+    queryFn: ({ signal }) => {
+      if (operator) return operator.workspace.content(requestPath, signal);
+      if (ownerAgentId === null) throw new Error("Missing workspace scope.");
+      return client.getWorkspaceFile(ownerAgentId, requestPath, signal);
+    },
     refetchInterval: (query) => (query.state.data?.binary === true ? false : FILE_REFRESH_MS),
   });
 
@@ -132,15 +138,27 @@ export function WorkspaceFileView({ agentId, target }: WorkspaceFileViewProps) {
   const isVideo = isVideoExtension(ext);
   const isAudio = isAudioExtension(ext);
   const isPdf = ext === ".pdf";
-  const rawUrl = `${API_BASE}/api/agents/${ownerAgentId}/files/raw?path=${encodeURIComponent(data?.path ?? requestPath)}`;
+  const binary = data?.binary === true || isImage || isVideo || isAudio || isPdf;
+  const [download, setDownload] = useState(false);
+  const preview = useOwnerFileUrl(operator?.scope ?? "", `${requestPath}:${data?.modified_at ?? ""}`,
+    operator && data && (binary || download) ? (signal) => operator.workspace.file(requestPath, signal) : undefined);
+  const save = useOwnerFileSave(preview.url);
+  function requestDownload() {
+    save.wait();
+    if (preview.error) void preview.retry();
+    else setDownload(true);
+  }
+  const rawUrl = operator ? preview.url ?? undefined :
+    `${API_BASE}/api/agents/${ownerAgentId}/files/raw?path=${encodeURIComponent(data?.path ?? requestPath)}`;
 
   const language = EXTENSION_LANGUAGE_MAP[ext] || "text";
 
   return (
     <section
+      id={operator ? "workspace-file-view" : undefined}
       data-testid="workspace-file-view"
       className={cn(FLEX, MIN_H_0, FLEX_COL, FLEX_1)}
-      aria-label={target.path}
+      aria-label={operator ? data?.path ?? fallbackName : target.path}
     >
       <ScrollArea className={cn(MIN_H_0, FLEX_1)}>
         {isLoading ? (
@@ -160,31 +178,31 @@ export function WorkspaceFileView({ agentId, target }: WorkspaceFileViewProps) {
               </button>
             </div>
           </div>
-        ) : !data ? null : isMarkdown ? (
+        ) : !data ? null : binary && operator && !rawUrl ? (
+          <div className="p-6 text-center text-sm">
+            {preview.error ? <InlineError>{errText(preview.error)}</InlineError> : <Spinner className="size-4" label={t("loading")} />}
+          </div>
+        ) : isMarkdown && !data.binary ? (
           <div className="px-5 py-3.5 text-[13px] leading-[21px] text-foreground/90 dark:text-[#dfdcd6] [&>.chat-md>:first-child]:mt-0">
             <ChatMarkdown
               content={data.content}
-              resolveImageUrl={(src) =>
-                markdownImageUrl(
-                  resolveWorkspaceReference(target.path, src),
-                  ownerAgentId,
-                  API_BASE,
-                )
+              resolveImageUrl={operator ? undefined : (src) =>
+                markdownImageUrl(resolveWorkspaceReference(target.path, src), ownerAgentId, API_BASE)
               }
-              onOpenFile={(nextPath, nextLines) =>
-                openFile({
-                  agentId,
-                  machineAgentId: ownerAgentId,
-                  path: resolveWorkspaceReference(target.path, nextPath),
-                  lineRange: nextLines,
-                })
-              }
+              operatorImages={operator ? { scope: operator.scope, workspace: operator.workspace, base: requestPath } : undefined}
+              onOpenFile={(nextPath, nextLines) => {
+                const path = operator ? nextPath : resolveWorkspaceReference(target.path, nextPath);
+                if (operator) operator.choose(path, nextLines);
+                else if (ownerAgentId !== null) openFile({
+                  agentId, machineAgentId: ownerAgentId, path, lineRange: nextLines,
+                });
+              }}
             />
           </div>
         ) : isImage ? (
           <div className={cn("items-center justify-center p-6", FLEX, FLEX_COL)}>
             <ZoomableImage
-              src={rawUrl}
+              src={rawUrl ?? ""}
               alt={data.name}
               className="max-w-full max-h-[70vh] rounded border shadow-sm object-contain"
             />
@@ -217,7 +235,7 @@ export function WorkspaceFileView({ agentId, target }: WorkspaceFileViewProps) {
             <div className="text-xs text-muted-foreground">
               Binary file ({formatFileSize(data.size)})
             </div>
-            <a
+            {!operator && <a
               href={rawUrl}
               target="_blank"
               rel="noopener noreferrer"
@@ -226,7 +244,7 @@ export function WorkspaceFileView({ agentId, target }: WorkspaceFileViewProps) {
             >
               <Download className="size-3.5" />
               <span>Download file</span>
-            </a>
+            </a>}
           </div>
         ) : (
           <div className="group relative p-2">
@@ -275,6 +293,15 @@ export function WorkspaceFileView({ agentId, target }: WorkspaceFileViewProps) {
           </div>
         )}
       </ScrollArea>
+      {operator && data && (rawUrl ? (
+        <a ref={(anchor) => save.connect(anchor)} className="px-5 pb-2 text-xs underline" href={rawUrl} download={data.name}>{t("downloadFile")}</a>
+      ) : (
+        <button className="px-5 pb-2 text-left text-xs underline" type="button" onClick={requestDownload}>{t("downloadFile")}</button>
+      ))}
     </section>
   );
+}
+
+function errText(value: unknown): string {
+  return value instanceof Error ? value.message : "Failed to read file";
 }

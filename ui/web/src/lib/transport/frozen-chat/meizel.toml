@@ -1,4 +1,4 @@
-exports = ["api.ts", "live.ts", "live-wire.ts", "node-session-test-mock.ts"]
+exports = ["api.ts", "live.ts", "live-wire.ts", "node-session-test-mock.ts", "owner-files.ts"]
 
 [uses]
 "api.test.ts" = ["api.ts", "node-session-test-mock.ts"]
@@ -6,10 +6,10 @@ exports = ["api.ts", "live.ts", "live-wire.ts", "node-session-test-mock.ts"]
 "context.test.ts" = ["api.ts", "node-session-test-mock.ts"]
 
 "live.test.ts" = ["api.ts", "live-wire.ts", "node-session-test-mock.ts"]
-"live.ts" = ["live-question-wire.ts", "live-stream.ts", "live-wire.ts", "view-wire.ts", "wire.ts"]
+"live.ts" = ["live-question-wire.ts", "live-stream.ts", "live-wire.ts", "owner-files.ts", "view-wire.ts", "wire.ts"]
 "live-question-wire.ts" = ["wire.ts"]
 "live-stream.test.ts" = ["live-stream.ts"]
-"live-wire.ts" = ["view-wire.ts", "wire.ts"]
+"live-wire.ts" = ["owner-files.ts", "view-wire.ts", "wire.ts"]
 "view-wire.ts" = ["wire.ts"]
 
 [purity]

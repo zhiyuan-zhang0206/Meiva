@@ -288,3 +288,38 @@ messages, committed user inputs, and verified published replies. The
 selected text is sent as a user-supplied snapshot separate from the new
 message, and the ordinary timeline renders the quote using its source
 locator. The quote participates in the send receipt's content digest.
+
+### Owner Chat attachments and workspace files
+
+The current Owner serves workspace files through the Node gateway. A
+`workspace_files` action in the existing signed operator grant permits
+`GET /api/node/agents/{agent}/files/{list|content|raw}` for the exact Agent
+and generation. Listings are bounded, paths stay inside that Agent's
+configured workspace, and hidden entries, symbolic links, special files and
+hard-linked files are refused. Private upload assembly files do not appear in
+the tree. Text up to 1 MiB is available in the file viewer. Binary and larger
+files up to 50 MiB are downloaded in 3 MiB windows with a pinned file version.
+A file that changes between windows requires a fresh download.
+
+Using Chat attachments requires both `attachment` and `send` in the signed
+operator grant. The browser sends bounded parts to
+`POST /api/node/agents/{agent}/attachments/{attachment}/parts`. The Owner
+keeps incomplete uploads in that Agent's SQLite, validates the whole-file
+SHA-256, and accepts exact part retries. An abandoned upload can be
+discarded. Each Chat submission binds its ordered `attachment_ids` into the
+existing inbox receipt. Accepted files become available to the Agent at
+`uploads/<attachment UUID>/<name>` in its workspace. The Agent's input names
+those paths. The Owner never replaces an existing different file at that
+path. An exact replay returns the original receipt.
+
+Chat timeline items carry attachment metadata. Authenticated reads of
+`GET /api/node/agents/{agent}/attachments/{attachment}` serve the staged
+bytes without exposing a server path. Agent replies can link to existing
+files with Markdown, for example `[Report](./report.md)` or
+`![Plot](./plot.png)`. The original Chat opens or previews these through
+the signed workspace read. Claude, Codex, and Antigravity are instructed to
+use workspace-relative links. These links resolve against the current workspace
+file. A removed or renamed file is unavailable at its old link. The browser
+uses its authenticated same-origin request and holds the result as an object URL. The relay continues to sign
+each request and response. Operator grants for timelines or fixed workspace
+documents alone do not authorize these file operations.

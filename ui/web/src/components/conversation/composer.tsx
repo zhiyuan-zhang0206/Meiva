@@ -1,6 +1,7 @@
 "use client";
 
 import { isOwnerQuote, type AgentUuid, type ChatQuote } from "@/lib/contracts/types";
+import type { OwnerAttachmentUpload } from "@/lib/transport/frozen-chat/live";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
@@ -79,6 +80,7 @@ interface Props {
   mode: ComposerMode;
   canSend?: boolean;
   supportsRichDelivery?: boolean;
+  ownerUploads?: OwnerAttachmentUpload;
   emptyConversation?: boolean;
   children?: React.ReactNode;
   onSend: (content: string, fileIds: string[], clientMessageId: string, quote?: ChatQuote) => Promise<boolean>;
@@ -103,6 +105,7 @@ export function Composer({
   mode,
   canSend = true,
   supportsRichDelivery = true,
+  ownerUploads,
   emptyConversation = false,
   onSend,
   onStop,
@@ -187,6 +190,7 @@ export function Composer({
     composerLocked,
     stageQueue,
     onUploadFiles,
+    ownerUploads,
     onDeliveringBatchChange,
     onUploadError,
   });
@@ -316,7 +320,7 @@ export function Composer({
         markMessageSent(sendingAgentId, wallNow());
       }
       let ok = false;
-      if (fileIds.length > 0 && sendingAgentId != null) {
+      if (!ownerUploads && fileIds.length > 0 && sendingAgentId != null) {
         try {
           const acceptedBatch = await client.submitUploadedFiles(
             sendingAgentId,
@@ -419,7 +423,7 @@ export function Composer({
     setValue(text);
   };
 
-  const canReceiveFiles = supportsRichDelivery && canSend && !composerLocked && mode !== "disabled";
+  const canReceiveFiles = (supportsRichDelivery || ownerUploads !== undefined) && canSend && !composerLocked && mode !== "disabled";
   const handleDrop = (e: React.DragEvent) => {
     if (!canReceiveFiles) return;
     e.preventDefault();

@@ -31,6 +31,7 @@ from base.agents.inbox.sqlite_store import read_inbound_fact
 from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.quote import owner_chat_quote, quoted_context
 from base.agents.messages.timestamp_policy import TimestampPolicy
+from base.agents.upload_delivery.owner_attachments import inbound_attachments, with_attachment_note
 from base.host.boundary.untyped import object_mapping
 from base.native_process.runtime_incarnation import (
     NATIVE_CHECKPOINT_METADATA,
@@ -99,6 +100,21 @@ class OwnerNativeTurn:
         return binding
 
     def __post_init__(self) -> None:
+        self._require_admission()
+        payload = self.request.inbound.payload_json
+        if self.request.inbound.kind != "chat" or (
+            payload is not None and not inbound_attachments(payload)
+        ):
+            raise ValueError("Native owner checkpoint binding requires a Chat input")
+        previous = self.request.previous
+        if (
+            previous is not None
+            and previous.harness == "meiva"
+            and previous.session_id != self._thread
+        ):
+            raise ValueError("Native owner admission differs from the previous checkpoint thread")
+
+    def _require_admission(self) -> None:
         receipt = self.request.inbound.receipt
         lease = self.incarnation.write_lease
         if (
@@ -112,15 +128,6 @@ class OwnerNativeTurn:
             or self.attempt.claimed_at.utcoffset() is None
         ):
             raise ValueError("Native checkpoint binding requires the original owner admission")
-        if self.request.inbound.kind != "chat" or self.request.inbound.payload_json is not None:
-            raise ValueError("Native owner checkpoint binding supports text chat")
-        previous = self.request.previous
-        if (
-            previous is not None
-            and previous.harness == "meiva"
-            and previous.session_id != self._thread
-        ):
-            raise ValueError("Native owner admission differs from the previous checkpoint thread")
 
     @property
     def _agent(self) -> UUID:
@@ -174,7 +181,10 @@ class OwnerNativeTurn:
         return ClaimedInbound(
             fact.receipt.inbox_id,
             self.incarnation.agent_id,
-            quoted_context(fact.content, owner_chat_quote(fact.payload_json)),
+            quoted_context(
+                with_attachment_note(fact.content, fact.payload_json),
+                owner_chat_quote(fact.payload_json),
+            ),
             fact.kind,
             source,
             claimed_at=self.attempt.claimed_at,

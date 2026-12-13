@@ -58,6 +58,9 @@ function liveTimelineItems(entries: readonly LiveTurn[], unavailable: string, ag
         source_role: entry.quote.role, author: entry.quote.role === "user" ? "User" : "Agent",
         text: entry.quote.text, created_at: null,
       } } : {}),
+      ...(entry.attachments === undefined ? {} : { files: entry.attachments.map(({ id, ...file }) => ({
+        ...file, url: `owner-attachment:${agent}:${entry.generation}:${id}`,
+      })) }),
     };
     if (entry.reply !== null) {
       return [input, {

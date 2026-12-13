@@ -18,10 +18,14 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from pydantic import UUID7, BaseModel, ConfigDict, Field
+from pydantic import UUID7, BaseModel, ConfigDict, Field, model_validator
 
 from base.agents.messages.quote import OwnerChatQuote
 from base.agents.to_user.models import WorkspaceDocumentKind
+from base.agents.upload_delivery.owner_attachments import (
+    AttachmentChunk,
+    AttachmentId,
+)
 from base.api_contracts.ask import AnswerQuestions
 from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq
 from base.clock import SYSTEM_TIMERS
@@ -38,8 +42,25 @@ class InboxSubmission(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     operation_key: Annotated[str, Field(min_length=1)]
-    content: Annotated[str, Field(min_length=1)]
+    content: str
     quote: OwnerChatQuote | None = None
+    attachment_ids: Annotated[
+        list[
+            Annotated[
+                str,
+                Field(
+                    pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                ),
+            ]
+        ],
+        Field(max_length=16),
+    ] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def require_input(self) -> "InboxSubmission":
+        if not self.content and not self.attachment_ids:
+            raise ValueError("A Chat send requires text or attachments")
+        return self
 
 
 class QuestionSubmission(BaseModel):
@@ -94,7 +115,14 @@ def _agent_routes(sessions: NodeSessions, call_owner: CallOwner) -> APIRouter:
 
     async def invoke(
         action: Literal[
-            "send", "cancel", "timeline", "workspace_document", "questions", "answer_questions"
+            "send",
+            "cancel",
+            "timeline",
+            "workspace_document",
+            "questions",
+            "answer_questions",
+            "workspace_files",
+            "attachment",
         ],
         agent: UUID7,
         generation: int | None,
@@ -181,6 +209,64 @@ def _agent_routes(sessions: NodeSessions, call_owner: CallOwner) -> APIRouter:
             "answer_questions", agent, generation, submission.model_dump(mode="json")
         )
 
+    @router.get("/{agent}/files/{mode}")
+    async def workspace_files(
+        agent: UUID7,
+        mode: Literal["list", "content", "raw"],
+        generation: Annotated[int, Query(ge=0, le=MAX_SEQ)],
+        path: Annotated[str, Query(max_length=2048)] = "",
+        offset: Annotated[int, Query(ge=0, le=50 << 20)] = 0,
+        version: Annotated[str | None, Query(pattern=r"^[0-9a-f]{64}$")] = None,
+    ) -> Response:
+        return await invoke(
+            "workspace_files",
+            agent,
+            generation,
+            {"mode": mode, "path": path, "offset": offset, "version": version},
+        )
+
+    @router.post("/{agent}/attachments/{attachment}/parts")
+    async def stage_attachment(
+        agent: UUID7,
+        attachment: AttachmentId,
+        chunk: AttachmentChunk,
+        generation: Annotated[int, Query(ge=0, le=MAX_SEQ)],
+    ) -> Response:
+        return await invoke(
+            "attachment",
+            agent,
+            generation,
+            {
+                **chunk.model_dump(mode="json"),
+                "id": str(attachment),
+                "mode": "stage",
+            },
+        )
+
+    @router.get("/{agent}/attachments/{attachment}")
+    async def read_attachment(
+        agent: UUID7,
+        attachment: AttachmentId,
+        generation: Annotated[int, Query(ge=0, le=MAX_SEQ)],
+        offset: Annotated[int, Query(ge=0, le=50 << 20)] = 0,
+    ) -> Response:
+        return await invoke(
+            "attachment",
+            agent,
+            generation,
+            {"id": str(attachment), "mode": "read", "offset": offset},
+        )
+
+    @router.post("/{agent}/attachments/{attachment}/discard")
+    async def discard_attachment(
+        agent: UUID7,
+        attachment: AttachmentId,
+        generation: Annotated[int, Query(ge=0, le=MAX_SEQ)],
+    ) -> Response:
+        return await invoke(
+            "attachment", agent, generation, {"id": str(attachment), "mode": "discard"}
+        )
+
     @router.get("/{agent}/history")
     async def history(
         agent: UUID7,
@@ -211,8 +297,23 @@ def _agent_routes(sessions: NodeSessions, call_owner: CallOwner) -> APIRouter:
     async def inbox(
         agent: UUID7, submission: InboxSubmission, generation: RequestedGeneration = None
     ) -> Response:
+        if submission.attachment_ids:
+            if generation is None:
+                raise HTTPException(422, "Chat attachments require a current placement generation")
+            return await invoke(
+                "attachment",
+                agent,
+                generation,
+                {
+                    **submission.model_dump(mode="json", exclude_none=True),
+                    "mode": "send",
+                },
+            )
         return await invoke(
-            "send", agent, generation, submission.model_dump(mode="json", exclude_none=True)
+            "send",
+            agent,
+            generation,
+            submission.model_dump(mode="json", exclude={"attachment_ids"}, exclude_none=True),
         )
 
     return router

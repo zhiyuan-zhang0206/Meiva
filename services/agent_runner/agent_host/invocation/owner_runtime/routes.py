@@ -11,7 +11,6 @@ from pydantic import ValidationError
 
 from base.agents.inbox.owner_write import (
     AgentFrozenError,
-    DeliveryReceipt,
     InboundRequest,
     LegacyOperatorRetryError,
     NotCurrentOwnerError,
@@ -31,7 +30,10 @@ from base.agents.incarnation.prior_messages import (
     read_prior_chat_page,
 )
 from base.agents.messages.quote import owner_chat_payload, owner_chat_quote
-from base.agents.to_user.document import read_workspace_document
+from base.agents.upload_delivery.owner_attachments import (
+    AttachmentConflictError,
+    inbound_attachments,
+)
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import is_chat_view_action
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
@@ -55,6 +57,7 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
 
 from .config import ManagedBirthFacts, StrictJSON
 from .history import HistoryEvidenceUnavailableError, read_history
+from .interactions.file_routes import OperatorFiles
 from .interactions.operator_contracts import (
     AgentSend,
     OperatorAgentTarget,
@@ -67,7 +70,12 @@ from .interactions.operator_contracts import (
     OperatorSubmit,
     OperatorTimelinePage,
     OperatorTimelineTail,
-    OperatorWorkspaceDocument,
+)
+from .interactions.operator_contracts import (
+    operator_json as _json,
+)
+from .interactions.operator_contracts import (
+    operator_receipt as _receipt,
 )
 from .interactions.questions import OwnerQuestions, ResolvedQuestions
 from .interactions.quote_admission import valid_owner_quote
@@ -80,21 +88,6 @@ _log = logging.getLogger(__name__)
 type JSONAnswer = tuple[int, bytes, str]
 type RouteMap = dict[tuple[str, str], RouteHandler]
 type OperatorForward = Callable[[OperatorAction, UUID, bytes], Awaitable[JSONAnswer | None]]
-
-
-def _json(status: int, response: dict[str, object]) -> JSONAnswer:
-    return status, json.dumps(response).encode(), "application/json"
-
-
-def _receipt(receipt: DeliveryReceipt) -> dict[str, object]:
-    return {
-        "agent": str(receipt.agent),
-        "generation": receipt.generation,
-        "operation_key": receipt.operation_key.value,
-        "digest": receipt.digest,
-        "inbox_id": receipt.inbox_id,
-        "inbox_operation_id": receipt.inbox_operation_id,
-    }
 
 
 def _errors(route: Callable[[bytes], Awaitable[JSONAnswer]]) -> RouteHandler:
@@ -132,6 +125,8 @@ def _errors(route: Callable[[bytes], Awaitable[JSONAnswer]]) -> RouteHandler:
                     "code": "legacy_operation_fenced",
                 },
             )
+        except AttachmentConflictError:
+            return _json(409, {"error": "attachment operation identifies different content"})
         except OperationKeyConflictError:
             return _json(409, {"error": "operation key identifies another message"})
         except ValueError:
@@ -281,11 +276,18 @@ class LocalRoutes:
         async def call(raw: bytes) -> JSONAnswer:
             if action in {"questions", "answer_questions"}:
                 return await self._apply_questions(action, agent, generation, raw, authorize)
-            if action == "workspace_document":
-                query = OperatorWorkspaceDocument.model_validate_json(raw)
-                if query.agent != agent:
-                    raise ValueError("operator document targets a different Agent")
-                return await asyncio.to_thread(self._read_workspace_document, query, authorize)
+            if action in ("workspace_document", "workspace_files", "attachment"):
+                _ = self.require_agent(agent)
+                files = OperatorFiles(
+                    self.writes,
+                    self.turns,
+                    self.local_principal,
+                    agent,
+                    generation,
+                    self.workspaces.get(agent),
+                    authorize,
+                )
+                return await files.respond(action, raw)
             if action == "send":
                 message = OperatorSubmit.model_validate_json(raw)
                 if message.agent != agent:
@@ -378,25 +380,6 @@ class LocalRoutes:
             )
         open_questions = await asyncio.to_thread(questions.read, agent, authorize)
         return _json(200, {"open": [item.model_dump(mode="json") for item in open_questions]})
-
-    def _read_workspace_document(
-        self, query: OperatorWorkspaceDocument, authorize: OwnerScopeCheck
-    ) -> JSONAnswer:
-        agent = self.require_agent(query.agent)
-        workspace = self.workspaces.get(agent)
-        if workspace is None:
-            return _json(503, {"error": "workspace document is unavailable"})
-        try:
-            with self.writes.local_turn_transaction(agent, write=False, authorize=authorize):
-                content, modified = read_workspace_document(
-                    workspace, query.kind, max_bytes=1 << 20
-                )
-        except (OSError, ValueError):
-            return _json(503, {"error": "workspace document is unavailable"})
-        return _json(
-            200,
-            {"content": content, "modified_at": None if modified is None else modified.isoformat()},
-        )
 
     async def _watch_timeline(
         self, request: OperatorScopedWatch, generation: int, authorize: OwnerScopeCheck
@@ -603,7 +586,7 @@ class LocalRoutes:
         )
         entries: list[dict[str, object]] = []
         for turn, fact in page[: query.limit]:
-            details = (
+            details: dict[str, object] = (
                 {
                     "inbox_id": fact.receipt.inbox_id,
                     "generation": fact.receipt.generation,
@@ -618,6 +601,9 @@ class LocalRoutes:
             )
             input_source = "operator" if fact.receipt.principal == self.local_principal else "other"
             quote = owner_chat_quote(fact.payload_json)
+            attachments = inbound_attachments(fact.payload_json)
+            if attachments:
+                details["attachments"] = [file.model_dump(mode="json") for file in attachments]
             entries.append(
                 {
                     **details,

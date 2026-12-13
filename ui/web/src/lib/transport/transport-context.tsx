@@ -4,6 +4,7 @@ import { createContext, useContext, type ReactNode } from "react";
 
 import type { AgentUuid, AnswerQuestions, BackendTimelineItem, ChatQuote, ConversationAddress, LiveChatViewChange, QuestionDisplay, LiveConversationLink, LiveInspectorMetadata, LiveWorkspaceDocument, LiveWorkspaceDocumentKind } from "../contracts/types";
 
+import type { OwnerAttachmentUpload, OwnerWorkspace } from "./frozen-chat/live";
 import type { Api } from "./gateway/api-factory";
 import type { StreamHub } from "./stream/stream-hub";
 
@@ -56,12 +57,22 @@ export function useWallNow(): () => number {
   return wallNow;
 }
 
+export interface LiveWorkspaceFile {
+  readonly path: string;
+  readonly lineRange?: string;
+}
+
 export interface LiveContinuationView {
   readonly address: ConversationAddress;
   readonly agent: AgentUuid;
   readonly generation: number;
   readonly label: string;
   readonly inspector?: LiveInspectorMetadata;
+  readonly workspace?: OwnerWorkspace;
+  readonly attachmentUploads?: OwnerAttachmentUpload;
+  readonly readAttachment?: (id: string, signal: AbortSignal) => Promise<Blob>;
+  readonly workspaceFile?: LiveWorkspaceFile;
+  readonly openWorkspaceFile?: (path: string | undefined, lineRange?: string) => void;
   readonly readDocument: (kind: LiveWorkspaceDocumentKind, signal: AbortSignal) => Promise<LiveWorkspaceDocument>;
   readonly available: boolean;
   readonly loading: boolean;

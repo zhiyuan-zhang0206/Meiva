@@ -14,13 +14,15 @@ import type { Plugin, PluggableList } from "unified";
 
 import { CopyButton } from "@/components/content/copy-button";
 import { isFilePath } from "@/components/content/file-path-utils";
-import { markdownImageUrl } from "../markdown-image-url";
+import { markdownImageUrl, resolveWorkspaceReference } from "../markdown-image-url";
 import { mayBeMarkdownMetadata } from "@/lib/markdown/streaming-repair";
 import { API_BASE } from "@/lib/transport/api-base";
 import { MermaidCode, ScrollCodeBlock } from "../mermaid-code";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { PythonCode } from "@/components/content/python-code";
 import { MarkdownZoomableImage } from "../zoomable-image";
+import { useOwnerFileUrl } from "@/lib/context/owner-file-url";
+import type { OwnerWorkspace } from "@/lib/transport/frozen-chat/live";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import { MIN_W_0 } from "@/lib/layout/layout";
 import {
@@ -161,25 +163,51 @@ export function isMarkdownMetadataOnly(content: string): boolean {
   return !hasVisibleContent;
 }
 
-const createDefaultComponents = (onOpenFile: (path: string, lineRange?: string) => void, imageUrl: (src: string) => string): Components => ({
-  img: ({ node: _node, src, alt, ...props }) => (
-    <MarkdownZoomableImage {...props} src={typeof src === "string" ? imageUrl(src) : undefined} alt={alt} />
-  ),
+interface OperatorImages {
+  scope: string;
+  workspace?: OwnerWorkspace;
+  base: string;
+}
+
+function OperatorImage({ src, alt, operator }: { src: string; alt?: string; operator: OperatorImages }) {
+  const path = ownerResourcePath(operator.base, src);
+  const workspace = operator.workspace;
+  const preview = useOwnerFileUrl(operator.scope, path ?? "", path !== null && workspace
+    ? (signal) => workspace.file(path, signal) : undefined);
+  return preview.url ? <MarkdownZoomableImage src={preview.url} alt={alt} /> : <span>{alt}</span>;
+}
+
+function ownerResourcePath(base: string, reference: string): string | null {
+  if (/^(?:[a-z][a-z+.-]*:|\/\/)/i.test(reference) && !reference.startsWith("file://")) return null;
+  try {
+    const target = decodeURIComponent(reference.replace(/^file:\/\//, ""));
+    return base ? resolveWorkspaceReference(base, target) : target.replace(/^\.\//, "");
+  } catch {
+    return null;
+  }
+}
+
+const createDefaultComponents = (onOpenFile: (path: string, lineRange?: string) => void, imageUrl: (src: string) => string, operator?: OperatorImages): Components => ({
+  img: ({ node: _node, src, alt, ...props }) => operator && typeof src === "string"
+    ? <OperatorImage src={src} alt={alt} operator={operator} />
+    : <MarkdownZoomableImage {...props} src={typeof src === "string" ? imageUrl(src) : undefined} alt={alt} />,
   pre: ({ node: _node, children }) => <>{children}</>,
   a: ({ node: _node, href, children, ...props }) => {
     const external = /^https?:/i.test(href ?? "");
     const fileMatch = href ? isFilePath(href) : null;
     const isFile = Boolean(fileMatch?.isPath);
     if (isFile && fileMatch) {
+      if (operator && !operator.workspace) return <span>{children}</span>;
       return (
         <a
-          href={href}
           {...props}
+          href={operator ? "#workspace-file-view" : href}
           data-testid="file-path-link"
           onClick={(e) => {
-            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+            if (!operator && (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)) return;
             e.preventDefault();
-            onOpenFile(fileMatch.path, fileMatch.lineRange);
+            const path = operator ? ownerResourcePath(operator.base, fileMatch.path) : fileMatch.path;
+            if (path !== null) onOpenFile(path, fileMatch.lineRange);
           }}
           className={cn("cursor-pointer", props.className)}
         >
@@ -244,6 +272,7 @@ export interface ChatMarkdownProps {
   components?: Components;
   resolveUrl?: UrlTransform;
   resolveImageUrl?: (src: string) => string;
+  operatorImages?: OperatorImages;
   inline?: boolean;
   onOpenFile?: (path: string, lineRange?: string) => void;
 }
@@ -254,6 +283,7 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
   components: overrides,
   resolveUrl,
   resolveImageUrl,
+  operatorImages,
   inline = false,
   onOpenFile,
 }: ChatMarkdownProps) {
@@ -278,8 +308,8 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
       createDefaultComponents(effectiveOpenFile, (src) => {
         if (resolveImageUrl) return resolveImageUrl(src);
         return resolveUrl ? src : markdownImageUrl(src, workspaceAgentId, API_BASE);
-      }),
-    [effectiveOpenFile, resolveImageUrl, resolveUrl, workspaceAgentId],
+      }, operatorImages),
+    [effectiveOpenFile, operatorImages, resolveImageUrl, resolveUrl, workspaceAgentId],
   );
 
   const needsMath = hasMathSyntax(content);

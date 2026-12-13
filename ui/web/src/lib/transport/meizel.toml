@@ -13,7 +13,7 @@ exports = ["api-base.ts", "api.ts", "frozen-chat", "gateway-origin.ts", "operati
 "system-transport.ts" = ["transport.ts"]
 "tests" = ["gateway", "gateway-origin.ts", "stream", "system-transport.ts", "transport-context.tsx", "useEventStream.tsx"]
 "transport-context.test.tsx" = ["gateway", "tests", "transport-context.tsx"]
-"transport-context.tsx" = ["gateway", "stream"]
+"transport-context.tsx" = ["frozen-chat", "gateway", "stream"]
 "useEventStream.test.ts" = ["sse-lifecycle.ts", "stream", "tests", "transport-context.tsx", "useEventStream.tsx"]
 "useEventStream.tsx" = ["api-base.ts", "sse-frames.ts", "sse-lifecycle.ts", "stream", "transport-context.tsx", "transport.ts"]
 

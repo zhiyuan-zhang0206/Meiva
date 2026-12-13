@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -191,6 +192,40 @@ def _fixture_response(prompt: str, record: Path, session: str, key: str) -> str:
     return _sdk_ask() if prompt == "fixture ask user" else _stream_fixture(record, session, key)
 
 
+def _reply_to_attachment(prompt: str) -> str | None:
+    marker = "Files attached to the user's message (relative to this workspace):\n"
+    _, mark, note = prompt.partition(marker)
+    if not mark or not note.endswith("Read the uploaded file."):
+        return None
+    assert "[Report](./report.md)" in prompt and "![Plot](./plot.png)" in prompt
+    attachment = Path(note.splitlines()[0].removeprefix("- "))
+    if attachment.read_bytes() != b"an attached file\x00" * 3000:
+        raise ValueError("Attachment differs from the synthetic input")
+    _ = Path("sent-report.md").write_text("# Agent created this Markdown")
+    _ = Path("sent-image.png").write_bytes(
+        base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMwaDgAAAJUAXHIMWMAAAAAAElFTkSuQmCC"
+        )
+    )
+    return "[Agent generated file](./sent-report.md)\n\n![Agent generated image](./sent-image.png)"
+
+
+def _environment_reply() -> str:
+    credential_keys = (
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "OPENAI_API_KEY",
+        "MEIVA_CLUSTER_SECRET",
+    )
+    leaked = any(os.environ.get(name) for name in credential_keys)
+    proxy = os.environ.get("HTTPS_PROXY")
+    return (
+        "explicit proxy and no ambient credentials"
+        if (proxy == "https://fixture.invalid:8443" and not leaked)
+        else "unexpected provider environment"
+    )
+
+
 def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
     parent, count = _previous_turns(record)
     content = inbound["message"]
@@ -208,11 +243,11 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
         record, dict(common, type="user", uuid=key, parentUuid=parent, message=inbound["message"])
     )
     _emit(dict(inbound, session_id=session))
+    answer = _reply_to_attachment(prompt) or f"reply {count + 1}: {prompt}"
     if prompt == "disconnect":
         raise SystemExit(3)
     if prompt == "wait":
         return
-    answer = f"reply {count + 1}: {prompt}"
     if "\n\n" in prompt:
         answer = {
             "render public fixture": "MEIVA_DISPLAY_TO_USER\npublic fixture reply",
@@ -224,19 +259,7 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
     if prompt in {"fixture ask user", "fixture stream reply"}:
         answer = _fixture_response(prompt, record, session, key)
     if prompt == "check provider environment":
-        credential_keys = (
-            "ANTHROPIC_API_KEY",
-            "ANTHROPIC_AUTH_TOKEN",
-            "OPENAI_API_KEY",
-            "MEIVA_CLUSTER_SECRET",
-        )
-        leaked = any(os.environ.get(name) for name in credential_keys)
-        proxy = os.environ.get("HTTPS_PROXY")
-        answer = (
-            "explicit proxy and no ambient credentials"
-            if (proxy == "https://fixture.invalid:8443" and not leaked)
-            else "unexpected provider environment"
-        )
+        answer = _environment_reply()
     message = {
         "role": "assistant",
         "id": f"msg-{key}",

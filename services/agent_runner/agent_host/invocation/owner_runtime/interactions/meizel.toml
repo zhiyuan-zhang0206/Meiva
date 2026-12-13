@@ -1,4 +1,7 @@
-exports = ["activity.py", "operator_contracts.py", "questions.py", "quote_admission.py"]
+exports = ["activity.py", "file_routes.py", "operator_contracts.py", "questions.py", "quote_admission.py"]
+
+[uses]
+"file_routes.py" = ["operator_contracts.py", "quote_admission.py"]
 
 [purity]
 "__init__.py" = "strict"

@@ -6,9 +6,11 @@ from uuid import UUID
 
 from base.agents.inbox.owner_write import (
     DeliveryReceipt,
+    DeliveryResult,
     InboundRequest,
     LegacyOperatorRetryError,
     OperationKey,
+    OperationKeyConflictError,
     OriginPrincipal,
     inbox_operation_id,
     request_digest,
@@ -76,6 +78,15 @@ def read_receipt(
             return receipt
         case _:
             raise ValueError("inbox operation has conflicting committed rows")
+
+
+def read_inbound_replay(conn: Connection, request: InboundRequest) -> DeliveryResult | None:
+    receipt = read_receipt(conn, request.agent, request.principal, request.operation_key)
+    if receipt is None:
+        return None
+    if receipt.digest != request_digest(request):
+        raise OperationKeyConflictError("peer request receipt has different content")
+    return DeliveryResult(receipt, inserted=False)
 
 
 def insert_inbound(

@@ -1,5 +1,6 @@
 import { isAgentUuid, type LiveChatCapabilities, type LiveConversationLink, type LiveWorkspaceDocument, type OwnerQuoteInput } from "@/lib/contracts/types";
 
+import { isChatAttachment, type ChatAttachment } from "./owner-files";
 import { isChatView } from "./view-wire";
 import { frozenId, record } from "./wire";
 
@@ -8,7 +9,7 @@ export interface LiveChatAgent extends LiveConversationLink {
   readonly harness: string;
   readonly generation: number;
   readonly alias: string | null;
-  readonly capabilities: LiveChatCapabilities & { readonly submit: boolean; readonly stop: boolean };
+  readonly capabilities: LiveChatCapabilities & { readonly submit: boolean; readonly stop: boolean; readonly attachments?: true; readonly workspace_files?: true };
 }
 
 const STATUS = ["received", "running", "completed", "failed", "reconciliation_required"] as const;
@@ -27,6 +28,7 @@ export interface LiveTurn {
   readonly publication_id_decimal?: string | null;
   readonly reply_unavailable?: boolean;
   readonly cancel_requested?: boolean;
+  readonly attachments?: readonly ChatAttachment[];
 }
 
 export interface PriorChatMessage {
@@ -101,6 +103,8 @@ function agent(value: unknown): value is LiveChatAgent {
     lineage(value) && (value.chat_view == null || isChatView(value.chat_view)) &&
     record(value.capabilities) && typeof value.capabilities.submit === "boolean" &&
     typeof value.capabilities.stop === "boolean" &&
+    (value.capabilities.attachments === undefined || value.capabilities.attachments === true) &&
+    (value.capabilities.workspace_files === undefined || value.capabilities.workspace_files === true) &&
     [value.capabilities.set_chat_visibility, value.capabilities.advance_chat_seen,
       value.capabilities.mark_chat_unread, value.capabilities.clear_chat_unread]
       .every((permission) => permission === undefined || typeof permission === "boolean");
@@ -127,7 +131,8 @@ function turn(value: unknown): value is LiveTurn {
     (value.publication_id_decimal == null || frozenId(value.publication_id_decimal)) &&
     (value.reply_unavailable === undefined || typeof value.reply_unavailable === "boolean") &&
     (value.reply_unavailable !== true || value.reply === null) &&
-    (value.cancel_requested === undefined || typeof value.cancel_requested === "boolean");
+    (value.cancel_requested === undefined || typeof value.cancel_requested === "boolean") &&
+    (value.attachments === undefined || (Array.isArray(value.attachments) && value.attachments.every(isChatAttachment)));
 }
 
 function priorMessage(value: unknown): value is PriorChatMessage {

@@ -32,7 +32,8 @@ _MAX_REQUEST_AGE = timedelta(seconds=30)
 _MAX_FUTURE_SKEW = timedelta(seconds=5)
 
 type OperatorPermission = (
-    Literal["timeline", "send", "cancel", "workspace_document"] | ChatViewAction
+    Literal["timeline", "send", "cancel", "workspace_document", "workspace_files", "attachment"]
+    | ChatViewAction
 )
 type OperatorAction = OperatorPermission | Literal["questions", "answer_questions"]
 type OperatorQuery = OperatorAction | Literal["capabilities"]
@@ -116,6 +117,8 @@ class LiveOperations(_Wire):
     advance_chat_seen: Literal[True] | None = Field(default=None, exclude_if=_unset)
     mark_chat_unread: Literal[True] | None = Field(default=None, exclude_if=_unset)
     clear_chat_unread: Literal[True] | None = Field(default=None, exclude_if=_unset)
+    attachments: Literal[True] | None = Field(default=None, exclude_if=_unset)
+    workspace_files: Literal[True] | None = Field(default=None, exclude_if=_unset)
 
 
 class ScopedOperatorCall(_Wire):
@@ -143,6 +146,8 @@ def live_operations(grant: OperatorPeerGrant) -> LiveOperations:
         advance_chat_seen=True if "advance_chat_seen" in grant.actions else None,
         mark_chat_unread=True if "mark_chat_unread" in grant.actions else None,
         clear_chat_unread=True if "clear_chat_unread" in grant.actions else None,
+        workspace_files=True if "workspace_files" in grant.actions else None,
+        attachments=True if {"attachment", "send"} <= set(grant.actions) else None,
     )
 
 
@@ -178,6 +183,8 @@ def require_operator_scope(
     action: OperatorQuery,
 ) -> None:
     required = operator_permission(action)
+    if action == "attachment" and "send" not in grant.actions:
+        raise PeerContractError("Attachment operations require the granted send action")
     if required not in grant.actions or (
         target.cluster_id,
         target.agent,
@@ -219,7 +226,11 @@ class OperatorAttempt:
 def permits_operator_payload(
     grant: OperatorPeerGrant, action: OperatorAction, values: dict[str, JsonValue]
 ) -> bool:
-    return action != "send" or values.get("quote") is None or "timeline" in grant.actions
+    return (
+        action not in {"send", "attachment"}
+        or values.get("quote") is None
+        or "timeline" in grant.actions
+    )
 
 
 def operator_attempt(
