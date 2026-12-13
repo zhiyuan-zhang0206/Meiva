@@ -4,7 +4,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.codex.transcript.rollout import parse_rollout_line
 from base.lm.harness.session.evidence.entries import output_key
 from base.lm.harness.session.evidence.model import (
@@ -202,8 +202,9 @@ def _observe_response(
     turn: _Turn, row: RecordRow, payload: Mapping[str, object], native_turn: str
 ) -> bool:
     kind, role = payload.get("type"), payload.get("role")
-    if kind == "message" and _provider_context(payload, native_turn):
-        return not turn.input_seen
+    context = _provider_context(payload, native_turn) if turn.successor_cut is None else None
+    if context is not None:
+        return context and not turn.input_seen
     if kind in (
         "function_call",
         "custom_tool_call",
@@ -225,19 +226,31 @@ def _observe_response(
     return kind in ("reasoning", "configuration_update", "additional_tools")
 
 
-def _provider_context(payload: Mapping[str, object], turn: str) -> bool:
+def _provider_context(payload: Mapping[str, object], turn: str) -> bool | None:
     metadata = payload.get("internal_chat_message_metadata_passthrough")
-    if not is_object_dict(metadata) or metadata.get("turn_id") != turn:
+    if payload.get("type") != "message" or not is_object_dict(metadata):
+        return None
+    kinds = metadata.get("content_item_kinds")
+    context_kinds = (
+        "environments.environment_context",
+        "host_skills.instructions",
+        "permissions.instructions",
+    )
+    if not is_object_list(kinds) or not any(kind in context_kinds for kind in kinds):
+        return None
+    if metadata.get("turn_id") != turn:
         return False
-    kinds, role = metadata.get("content_item_kinds"), payload.get("role")
+    role = payload.get("role")
     provenance = metadata.get("content_item_metadata")
     harness = {"provenance": {"type": "harness", "hook": False}}
     if role == "user":
         return kinds == ["environments.environment_context"] and provenance == [harness]
-    return (
-        role == "developer"
-        and kinds == ["host_skills.instructions", "permissions.instructions"]
-        and provenance == [{"provenance": {"type": "skills"}}, harness]
+    if role != "developer":
+        return False
+    skills = {"provenance": {"type": "skills"}}
+    return (kinds, provenance) in (
+        (["host_skills.instructions"], [skills]),
+        (["host_skills.instructions", "permissions.instructions"], [skills, harness]),
     )
 
 
