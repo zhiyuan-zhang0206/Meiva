@@ -128,6 +128,10 @@ class _Directory(_Wire):
     snapshot_at: AwareDatetime
 
 
+class _VersionedDirectory(_Directory):
+    manifest_sha256: _Digest
+
+
 class _TimelineEntry(_Entry):
     id: _Decimal
 
@@ -220,6 +224,7 @@ class FrozenChatStore:
     manifest: _Manifest
     manifest_sha256: str
     operator_key: bytes
+    legacy_v2: bool = False
 
     @classmethod
     def load(
@@ -231,7 +236,12 @@ class FrozenChatStore:
         archive_sha256: str,
         manifest_sha256: str,
         euid: int,
+        legacy_v2_manifest_sha256: str | None = None,
     ) -> Self:
+        if legacy_v2_manifest_sha256 is not None and legacy_v2_manifest_sha256 != manifest_sha256:
+            raise FrozenChatEvidenceError(
+                "Legacy v2 compatibility requires its approved manifest pin"
+            )
         try:
             with _directory(directory, euid) as root:
                 envelope = _SignedManifest.model_validate_json(
@@ -254,10 +264,28 @@ class FrozenChatStore:
                 )
         except (OSError, ValueError) as exc:
             raise FrozenChatEvidenceError("Frozen Chat manifest is unavailable") from exc
-        return cls(directory, euid, manifest, manifest_sha256, operator_key)
+        return cls(
+            directory,
+            euid,
+            manifest,
+            manifest_sha256,
+            operator_key,
+            legacy_v2=legacy_v2_manifest_sha256 is not None,
+        )
 
     def roster(self) -> _Directory:
-        return _Directory(agents=self.manifest.agents, snapshot_at=self.manifest.snapshot_at)
+        if self.legacy_v2:
+            return _Directory(agents=self.manifest.agents, snapshot_at=self.manifest.snapshot_at)
+        return _VersionedDirectory(
+            agents=self.manifest.agents,
+            snapshot_at=self.manifest.snapshot_at,
+            manifest_sha256=self.manifest_sha256,
+        )
+
+    def accepts_manifest(self, manifest_sha256: str | None) -> bool:
+        if manifest_sha256 is None:
+            return self.legacy_v2
+        return manifest_sha256 == self.manifest_sha256
 
     def _agent(self, alias: str) -> _Agent:
         agent = next((row for row in self.manifest.agents if row.alias == alias), None)
@@ -346,7 +374,18 @@ def frozen_chat_router(
         return _response(store.roster())
 
     @router.get("/{alias}/timeline")
-    async def timeline(alias: _Decimal, after_id: _Cursor = "0", order: _Order = "asc") -> Response:
+    async def timeline(
+        alias: _Decimal,
+        after_id: _Cursor = "0",
+        order: _Order = "asc",
+        manifest_sha256: str | None = None,
+    ) -> Response:
+        if not store.accepts_manifest(manifest_sha256):
+            raise HTTPException(
+                409,
+                "Frozen Chat changed. Reload the Chat history.",
+                headers={"Cache-Control": "no-store"},
+            )
         try:
             window = store._timeline_window(alias, int(after_id), order)
             if window is None:
@@ -379,6 +418,7 @@ class FrozenChatArguments(argparse.Namespace):
     frozen_chat_cluster: str | None
     frozen_chat_archive_sha256: str | None
     frozen_chat_manifest_sha256: str | None
+    frozen_chat_legacy_v2_manifest_sha256: str | None
 
 
 def frozen_chat_arguments(parser: argparse.ArgumentParser) -> None:
@@ -387,6 +427,7 @@ def frozen_chat_arguments(parser: argparse.ArgumentParser) -> None:
     _ = parser.add_argument("--frozen-chat-cluster")
     _ = parser.add_argument("--frozen-chat-archive-sha256")
     _ = parser.add_argument("--frozen-chat-manifest-sha256")
+    _ = parser.add_argument("--frozen-chat-legacy-v2-manifest-sha256")
 
 
 def load_frozen_chat(args: FrozenChatArguments, *, euid: int) -> FrozenChatStore | None:
@@ -397,7 +438,17 @@ def load_frozen_chat(args: FrozenChatArguments, *, euid: int) -> FrozenChatStore
         args.frozen_chat_archive_sha256,
         args.frozen_chat_manifest_sha256,
     )
-    if (directory, public_key, cluster, archive, manifest) == (None, None, None, None, None):
+    if all(
+        value is None
+        for value in (
+            directory,
+            public_key,
+            cluster,
+            archive,
+            manifest,
+            args.frozen_chat_legacy_v2_manifest_sha256,
+        )
+    ):
         return None
     if (
         directory is None
@@ -420,4 +471,5 @@ def load_frozen_chat(args: FrozenChatArguments, *, euid: int) -> FrozenChatStore
         archive_sha256=archive,
         manifest_sha256=manifest,
         euid=euid,
+        legacy_v2_manifest_sha256=args.frozen_chat_legacy_v2_manifest_sha256,
     )

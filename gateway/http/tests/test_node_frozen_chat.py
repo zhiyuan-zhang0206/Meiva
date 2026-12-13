@@ -123,7 +123,9 @@ def _fixture(root: Path, *, second_page_agent: str = _AGENT) -> tuple[bytes, str
     return signer.public_key().public_bytes_raw(), body_digest(payload)
 
 
-def _store(root: Path, evidence: tuple[bytes, str], archive: str = _ARCHIVE) -> FrozenChatStore:
+def _store(
+    root: Path, evidence: tuple[bytes, str], archive: str = _ARCHIVE, *, legacy_v2: bool = False
+) -> FrozenChatStore:
     key, manifest_digest = evidence
     return FrozenChatStore.load(
         root,
@@ -132,13 +134,14 @@ def _store(root: Path, evidence: tuple[bytes, str], archive: str = _ARCHIVE) -> 
         archive_sha256=archive,
         manifest_sha256=manifest_digest,
         euid=os.geteuid(),
+        legacy_v2_manifest_sha256=manifest_digest if legacy_v2 else None,
     )
 
 
 @pytest.fixture
 def frozen_client(tmp_path: Path) -> Generator[TestClient]:
     root = tmp_path / "signed"
-    store = _store(root, _fixture(root))
+    store = _store(root, _fixture(root), legacy_v2=True)
     app = create_app(
         "http://127.0.0.1:1",
         gateway_token=_GATEWAY,
@@ -155,6 +158,7 @@ def test_frozen_roster_uses_no_live_owner(frozen_client: TestClient) -> None:
     assert roster.status_code == 200
     assert roster.headers["cache-control"] == "no-store"
     assert roster.json()["snapshot_at"] == _TIMESTAMP
+    assert "manifest_sha256" not in roster.json()
     rows = _ROSTER.validate_json(roster.content)["agents"]
     assert [row["alias"] for row in rows] == [_ALIAS, "123"]
     assert "pages" not in rows[0]
@@ -260,6 +264,66 @@ def test_corrupt_and_cross_owner_pages_are_withheld(tmp_path: Path) -> None:
     )
     with TestClient(app) as client:
         route = f"{_URL}/{_ALIAS}/timeline"
-        assert client.get(route, headers=_AUTH).status_code == 503
-        assert client.get(route, params={"after_id": "2"}, headers=_AUTH).status_code == 503
+        scope = {"manifest_sha256": store.manifest_sha256}
+        assert client.get(route, params=scope, headers=_AUTH).status_code == 503
+        assert client.get(route, params=scope | {"after_id": "2"}, headers=_AUTH).status_code == 503
         assert client.get(_URL, headers=_AUTH).status_code == 200
+
+
+@pytest.fixture
+def versioned_client(tmp_path: Path) -> Generator[tuple[TestClient, str]]:
+    root = tmp_path / "versioned"
+    store = _store(root, _fixture(root))
+    app = create_app(
+        "http://127.0.0.1:1",
+        gateway_token=_GATEWAY,
+        owner_token=_OWNER,
+        frozen_chat=store,
+    )
+    with TestClient(app) as client:
+        yield client, store.manifest_sha256
+
+
+@pytest.mark.parametrize(("order", "cursor"), [("asc", "2"), ("desc", "3"), ("desc", "0")])
+def test_versioned_pages_only_accept_the_roster_pin(
+    versioned_client: tuple[TestClient, str], order: str, cursor: str
+) -> None:
+    client, manifest_sha256 = versioned_client
+    route = f"{_URL}/{_ALIAS}/timeline"
+    assert client.get(route).status_code == 401
+    assert client.get(_URL, headers=_AUTH).json()["manifest_sha256"] == manifest_sha256
+    params = {"order": order, "after_id": cursor}
+    for rejected in (params, params | {"manifest_sha256": "f" * 64}):
+        response = client.get(route, params=rejected, headers=_AUTH)
+        assert response.status_code == 409
+        assert "Reload" in response.json()["detail"]
+        assert response.headers["cache-control"] == "no-store"
+    assert (
+        client.get(
+            route, params=params | {"manifest_sha256": manifest_sha256}, headers=_AUTH
+        ).status_code
+        == 200
+    )
+
+
+def test_legacy_v2_compatibility_refuses_a_stale_explicit_pin(frozen_client: TestClient) -> None:
+    route = f"{_URL}/{_ALIAS}/timeline"
+    assert (
+        frozen_client.get(route, headers=_AUTH, params={"manifest_sha256": "f" * 64}).status_code
+        == 409
+    )
+
+
+def test_legacy_v2_compatibility_requires_its_reviewed_pin(tmp_path: Path) -> None:
+    root = tmp_path / "signed"
+    key, manifest_sha256 = _fixture(root)
+    with pytest.raises(FrozenChatEvidenceError, match="Legacy v2 compatibility"):
+        _ = FrozenChatStore.load(
+            root,
+            operator_key=key,
+            cluster="test-cutover",
+            archive_sha256=_ARCHIVE,
+            manifest_sha256=manifest_sha256,
+            euid=os.geteuid(),
+            legacy_v2_manifest_sha256="f" * 64,
+        )

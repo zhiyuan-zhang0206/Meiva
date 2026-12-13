@@ -131,7 +131,10 @@ async def cluster(tmp_path: Path) -> AsyncGenerator[_Cluster]:
 
 
 def _timeline(fixture: FrozenPeerFixture) -> str:
-    return f"{_DIRECTORY}/{fixture.alias}/timeline?order=desc"
+    return (
+        f"{_DIRECTORY}/{fixture.alias}/timeline"
+        f"?order=desc&manifest_sha256={fixture.manifest_sha256}"
+    )
 
 
 async def test_four_gateways_route_all_owners_without_sharing_local_pages(
@@ -165,7 +168,12 @@ async def test_peer_outage_affects_only_that_remote_owner(cluster: _Cluster) -> 
 
 
 def _packet(
-    sender: FrozenPeerFixture, target: FrozenPeerFixture, *, audience: str, cut: str
+    sender: FrozenPeerFixture,
+    target: FrozenPeerFixture,
+    *,
+    audience: str,
+    cut: str,
+    manifest: str | None = None,
 ) -> bytes:
     message = canonical_json(
         {
@@ -174,7 +182,7 @@ def _packet(
             "membership_version": 1,
             "membership_sha256": sender.membership_sha256,
             "archive_sha256": cut,
-            "manifest_sha256": sender.manifest_sha256,
+            "manifest_sha256": sender.manifest_sha256 if manifest is None else manifest,
             "sender": sender.home.name,
             "audience": audience,
             "agent": target.agent,
@@ -200,6 +208,11 @@ async def test_owner_rejects_bearer_wrong_cut_and_signed_unowned_page(cluster: _
             path, content=_packet(fixtures[sender], own, audience=owner, cut="a" * 64)
         )
         assert wrong_cut.status_code == 403
+        wrong_manifest = await client.post(
+            path,
+            content=_packet(fixtures[sender], own, audience=owner, cut=ARCHIVE, manifest="f" * 64),
+        )
+        assert wrong_manifest.status_code == 403
         unowned = await client.post(
             path, content=_packet(fixtures[sender], foreign, audience=owner, cut=ARCHIVE)
         )
@@ -216,7 +229,7 @@ def test_peer_profile_requires_literal_ip_and_remote_tls(tmp_path: Path, endpoin
     origins[OWNERS[0]] = endpoint
     fixtures = build_frozen_chat_peers(tmp_path.resolve(), origins)
     with pytest.raises(FrozenChatEvidenceError, match="profile is unavailable"):
-        _relay(fixtures[OWNERS[1]], tmp_path.stat().st_uid)
+        _ = _relay(fixtures[OWNERS[1]], tmp_path.stat().st_uid)
 
 
 async def test_signed_sender_must_match_the_connection_ip(tmp_path: Path) -> None:

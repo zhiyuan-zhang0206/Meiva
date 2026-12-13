@@ -111,6 +111,19 @@ and publications retain their original seen status. Both routes use the Node
 Gateway bearer check. The bundle grants read access to those two routes without
 affecting the live Owner roster, placements, inbox, SDK or schedules.
 
+The directory returns `manifest_sha256`. Include it on every timeline
+request, including the first page and requests in either order. The Gateway
+returns 409 with a reload message when the request uses a missing or different
+digest. Display sequence cursors and saved reading positions belong to the
+manifest that issued them. A coordinated snapshot update uses the same new
+manifest pin for all shard readers and ingress nodes.
+
+To continue serving the original v2 browser and its unversioned bookmarks,
+configure `--frozen-chat-legacy-v2-manifest-sha256` with that already approved
+v2 digest. The compatibility flag must match the active manifest pin. In this
+mode the directory uses the original shape, and timeline reads can omit the
+digest. Explicit mismatched digests still return 409.
+
 ### Original-owner Chat relay
 
 For a distributed frozen bundle, install the same pinned signed manifest on
