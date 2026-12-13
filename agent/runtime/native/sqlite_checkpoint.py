@@ -396,15 +396,18 @@ class SQLiteCheckpointStore(BasePostgresSaver):
                     "checkpoint_blobs", key, "conflicting channel version"
                 )
 
-    def _require_checkpoint(self, key: tuple[str, str, str]) -> None:
-        present = object_of(
+    def has_checkpoint(self, key: tuple[str, str, str]) -> bool:
+        return (
             self._conn.execute(
                 """SELECT 1 FROM native_checkpoints
                    WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ?""",
                 key,
-            ).fetchone
+            ).fetchone()
+            is not None
         )
-        if present is None:
+
+    def _require_checkpoint(self, key: tuple[str, str, str]) -> None:
+        if not self.has_checkpoint(key):
             raise InvalidNativeCheckpointError("checkpoints", key, "missing checkpoint")
 
     def put_writes(
