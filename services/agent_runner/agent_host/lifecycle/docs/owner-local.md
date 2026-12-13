@@ -521,9 +521,10 @@ the parent from the authenticated tool process and selects an authorized
 local provider profile. Use `chat_birth_profiles` with one profile and its
 signed permit per entry, or keep the original `chat_birth` and
 `chat_birth_permit` pair. The SDK uses matching harness, model and effort.
-With no explicit harness, the caller's harness wins when uniquely
-authorized. Ambiguous or unsupported choices fail before number reservation. It uses the existing durable birth reservation and
-runner-signed BIRTH placement. The new Agent uses its own workspace and a fresh
+With no explicit harness, the Owner prefers the caller's harness among the
+matching profiles. It uses a sole matching profile if the caller's harness
+has none. Ambiguous or unsupported choices fail before number reservation.
+Birth uses the existing durable reservation and runner-signed BIRTH placement. The new Agent uses its own workspace and a fresh
 provider session. The default visibility is private to the Agent directory,
 with operator roster visibility controlled by `display_to_user`.
 
@@ -541,8 +542,9 @@ fresh operation. A provider tool must supply its key before submitting a birth.
 Managed Codex and Antigravity expose `spawn_agent` through the ordinary Owner
 MCP server only for an approved parent. The tool accepts the operation key and
 optional prompt, label, visibility, harness, model and effort. The Owner
-validates the selection against its signed profiles and derives the parent identity. The MCP tool returns the local numeric Agent
-alias, and the Owner checks the birth grant again before reserving anything.
+derives the parent identity and checks the selected profile before reserving
+anything. Antigravity also checks that profile before granting its single
+ACP tool permission. The MCP tool returns the local numeric Agent alias.
 
 The local SDK resolves the new number to its UUID before using the ordinary
 inbox and outbox. An operator may resolve it through the local gateway when the
@@ -554,6 +556,9 @@ owned workspace root. A profile cannot make another managed profile's provider
 directory accessible through a workspace root. Existing child reservations
 retain the digest of their selected provider profile through restart. The
 operator can add another approved profile without changing prior reservations.
+A managed birth profile can use the existing external peer key by specifying
+the exact same `node_key_file` as the peer configuration. Both readers enforce
+the configured custody directory and the current enrolled public key.
 
 ## Peer API
 

@@ -51,6 +51,7 @@ from services.agent_runner.agent_host.invocation.owner_runtime.config import (
     ManagedChatPermit,
     NativeConfig,
     NodeConfig,
+    PeerConfig,
     ScopedChatBirth,
     SignedDocument,
     managed_profile_digest,
@@ -209,6 +210,36 @@ def test_signed_birth_profiles_keep_private_separate_workspaces(
             configured, home=request.home, uid=os.geteuid(), deployment=permit.deployment
         )
         assert state is not None and state.profiles == ((profile, permit),)
+
+
+@pytest.mark.parametrize("enrolled", [True, False])
+def test_birth_reuses_only_the_configured_external_peer_key(tmp_path: Path, enrolled: bool) -> None:
+    request, _ = _fixture(tmp_path)
+    custody = tmp_path / "custody"
+    custody.mkdir(mode=0o700)
+    key = custody / "node-key.hex"
+    _ = key.write_text(KEYS["mini"].private_bytes_raw().hex())
+    key.chmod(0o600)
+    peer = PeerConfig(
+        port=45679,
+        node_key_home=custody,
+        node_key_file=key if enrolled else custody / "other.hex",
+        endpoints={},
+    )
+    node = read_config(request.config, home=request.home).model_copy(update={"peer": peer})
+    _commit(request.config, node.model_dump_json(exclude_unset=True))
+    operation = replace(request, key_file=key)
+    if not enrolled:
+        with pytest.raises(ValueError, match="within the explicit home"):
+            _ = configure_birth(operation, allocate_agent=lambda: _BIRTH_AGENT, write_json=_commit)
+        assert not (request.home / "state" / "births").exists()
+        return
+    first = configure_birth(
+        operation, allocate_agent=lambda: _BIRTH_AGENT, write_json=_commit, owner_uid=os.geteuid()
+    )
+    assert first.route.agent == _BIRTH_AGENT
+    link = first.route.chain()[0]
+    KEYS["mini"].public_key().verify(link.signature, link.signing_bytes())
 
 
 def test_native_model_credentials_require_an_explicit_source(tmp_path: Path) -> None:

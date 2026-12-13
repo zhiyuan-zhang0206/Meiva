@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import os
 import secrets
 import stat
 import sys
@@ -127,11 +128,14 @@ def configure_birth(
     *,
     allocate_agent: Callable[[], UUID],
     write_json: Callable[[Path, str], None],
+    owner_uid: int | None = None,
 ) -> BirthReceipt:
     home = require_directory(request.home)
     lock = HeldInstanceLock(home)
     try:
-        return _configure_birth(request, lock.claim_owner_home(), allocate_agent, write_json)
+        return _configure_birth(
+            request, lock.claim_owner_home(), allocate_agent, write_json, owner_uid=owner_uid
+        )
     finally:
         lock.close()
 
@@ -141,6 +145,8 @@ def _configure_birth(
     home: Path,
     allocate_agent: Callable[[], UUID],
     write_json: Callable[[Path, str], None],
+    *,
+    owner_uid: int | None,
 ) -> BirthReceipt:
     config = read_config(request.config, home=home)
     workspace_root = require_external_directory(request.workspace_root, home=home)
@@ -157,7 +163,7 @@ def _configure_birth(
             None if request.managed is None else managed_profile_digest(request.profile)
         ),
     )
-    signer = _enrolled_signer(config, request.key_file, home=home)
+    signer = _enrolled_signer(config, request.key_file, home=home, owner_uid=owner_uid)
     journal = _journal_path(home, request.operation_key)
     intent = _reserve_identity(journal, creation, allocate_agent, write_json)
     reservation = _reserve_workspace(journal, intent, signer, write_json)
@@ -179,7 +185,9 @@ def _configure_birth(
     )
 
 
-def _enrolled_signer(config: NodeConfig, key_file: Path, *, home: Path) -> Ed25519PrivateKey:
+def _enrolled_signer(
+    config: NodeConfig, key_file: Path, *, home: Path, owner_uid: int | None
+) -> Ed25519PrivateKey:
     log = MembershipLog(config.cluster, bytes.fromhex(config.operator_key), config.genesis_digest)
     documents = tuple(decode_membership_document(*item.evidence()) for item in config.membership)
     trust = verify_configured_membership(log, documents)
@@ -189,7 +197,14 @@ def _enrolled_signer(config: NodeConfig, key_file: Path, *, home: Path) -> Ed255
     if database.is_file():
         with read_transaction(database, timeout_s=5) as conn:
             _ = require_membership_prefix(log.read(conn), documents)
-    signer = Ed25519PrivateKey.from_private_bytes(read_node_key(key_file, home=home))
+    peer = config.peer
+    if peer is not None and peer.node_key_home is not None and key_file == peer.node_key_file:
+        if owner_uid is None:
+            raise ValueError("External birth signer requires the node process identity")
+        key = peer.read_enrolled_key(home=home, owner_uid=owner_uid)
+    else:
+        key = read_node_key(key_file, home=home)
+    signer = Ed25519PrivateKey.from_private_bytes(key)
     if signer.public_key().public_bytes_raw() != trust.require_active(config.node):
         raise PeerContractError("node private key does not match the configured local member")
     return signer
@@ -407,6 +422,7 @@ class ManagedBirthState:
     path: Path
     home: Path
     sign: Callable[[bytes], bytes]
+    owner_uid: int
 
 
 def prepare_managed_birth(
@@ -421,8 +437,6 @@ def prepare_managed_birth(
     configured = config.birth_scopes()
     if not configured:
         return None
-    first = configured[0].profile
-    signer = _enrolled_signer(config, first.node_key_file, home=home)
     log = MembershipLog(config.cluster, bytes.fromhex(config.operator_key), config.genesis_digest)
     trust = verify_configured_membership(
         log, tuple(decode_membership_document(*item.evidence()) for item in config.membership)
@@ -437,6 +451,10 @@ def prepare_managed_birth(
     for profile in by_digest.values():
         validate_birth_workspace(config, profile, home, uid)
     validate_birth_isolation(config, tuple(by_digest.values()))
+    signing_paths = dict.fromkeys(profile.node_key_file for profile in by_digest.values())
+    signers = [
+        _enrolled_signer(config, key_file, home=home, owner_uid=uid) for key_file in signing_paths
+    ]
     state = home / "state" / "managed-chat-births.json"
     if state.resolve() != state:
         raise PeerContractError("Managed birth state must be local to the Owner")
@@ -446,7 +464,7 @@ def prepare_managed_birth(
     )
     state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     _write_json(state, combined.model_dump_json(indent=2, exclude_unset=True) + "\n")
-    return ManagedBirthState(combined, profiles, state, home, signer.sign)
+    return ManagedBirthState(combined, profiles, state, home, signers[0].sign, uid)
 
 
 type BirthCallerScope = Callable[[], AbstractContextManager[None]]
@@ -586,6 +604,7 @@ class ManagedBirthService:
                 state.home,
                 lambda: reserved.agent,
                 _write_json,
+                owner_uid=state.owner_uid,
             )
             if result.route.agent != reserved.agent:
                 raise PeerContractError(
@@ -663,7 +682,7 @@ def main() -> None:
         "--node-key-file",
         type=Path,
         required=True,
-        help="Private enrolled node key in the node home",
+        help="Private enrolled node key in the node home or configured peer custody",
     )
     _ = parser.add_argument(
         "--operation-key", required=True, help="Stable caller key for this creation"
@@ -686,6 +705,7 @@ def main() -> None:
         ),
         allocate_agent=lambda: fresh_agent(clock),
         write_json=_write_json,
+        owner_uid=os.geteuid(),
     )
     _ = sys.stdout.write(receipt.model_dump_json() + "\n")
 
