@@ -8,6 +8,7 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.env.agent_env import OWNER_SDK_SOCKET_ENV
 
 _PROFILE = "meiva-managed-workspace"
+_FULL_PROFILE = "meiva-managed-full-access"
 _WORKSPACE = {".": "write", ".git": "read", ".agents": "read", ".codex": "read", ".aws": "read"}
 _FILESYSTEM = {
     ":root": "deny",
@@ -16,6 +17,7 @@ _FILESYSTEM = {
     ":slash_tmp": "deny",
     ":workspace_roots": _WORKSPACE,
 }
+_FULL_FILESYSTEM = {":root": "write"}
 _DISABLED_FEATURES = (
     "apps",
     "hooks",
@@ -53,19 +55,32 @@ class CodexWorkspacePolicy:
     workspace: Path
     disabled_mcp: tuple[str, ...] = ()
     sdk: CodexWorkspaceSDK | None = None
+    full_access: bool = False
 
     @property
     def profile(self) -> str:
-        return _PROFILE
+        return _FULL_PROFILE if self.full_access else _PROFILE
+
+    @property
+    def sandbox(self) -> str:
+        return "danger-full-access" if self.full_access else "workspace-write"
+
+    @property
+    def web_search(self) -> str:
+        return "live" if self.full_access else "disabled"
+
+    @property
+    def _filesystem(self) -> Mapping[str, str | Mapping[str, str]]:
+        return _FULL_FILESYSTEM if self.full_access else _FILESYSTEM
 
     def overrides(self) -> tuple[str, ...]:
         options = (
-            f'default_permissions="{_PROFILE}"',
+            f'default_permissions="{self.profile}"',
             'approval_policy="never"',
-            'web_search="disabled"',
+            f'web_search="{self.web_search}"',
             'shell_environment_policy.inherit="none"',
             f'projects={{{json.dumps(str(self.workspace))}={{trust_level="untrusted"}}}}',
-            _permission_override(),
+            _permission_override(self.profile, self._filesystem, network=self.full_access),
             *(f"features.{key}=false" for key in _DISABLED_FEATURES),
             *(f"features.{key}=true" for key in _ENABLED_FEATURES),
             self._mcp_override(),
@@ -74,18 +89,18 @@ class CodexWorkspacePolicy:
 
     def verify_configuration(self, result: Mapping[str, object]) -> None:
         config = _reported_mapping(result.get("config"))
-        profile = _reported_mapping(_reported_mapping(config.get("permissions")).get(_PROFILE))
+        profile = _reported_mapping(_reported_mapping(config.get("permissions")).get(self.profile))
         if (
             (
                 config.get("default_permissions"),
                 config.get("approval_policy"),
                 config.get("web_search"),
             )
-            != (_PROFILE, "never", "disabled")
+            != (self.profile, "never", self.web_search)
             or profile.get("extends") is not None
             or profile.get("workspace_roots") is not None
-            or _reported_mapping(profile.get("filesystem")) != _FILESYSTEM
-            or _reported_mapping(profile.get("network")) != {"enabled": False}
+            or _reported_mapping(profile.get("filesystem")) != self._filesystem
+            or _reported_mapping(profile.get("network")) != {"enabled": self.full_access}
         ):
             raise ValueError("Codex effective workspace permissions differ from the managed scope")
         self._require_limited_tools(config)
@@ -99,14 +114,15 @@ class CodexWorkspacePolicy:
         cwd = str(self.workspace)
         thread = _reported_mapping(result.get("thread"))
         identifier = thread.get("id")
+        sandbox = {"type": "dangerFullAccess"} if self.full_access else _SANDBOX
         if (
             not isinstance(identifier, str)
             or str(UUID(identifier)) != identifier
             or (resume is not None and identifier != resume)
             or (model is not None and result.get("model") != model)
-            or result.get("activePermissionProfile") != {"id": _PROFILE, "extends": None}
+            or result.get("activePermissionProfile") != {"id": self.profile, "extends": None}
             or result.get("runtimeWorkspaceRoots") != [cwd]
-            or result.get("sandbox") != _SANDBOX
+            or result.get("sandbox") != sandbox
             or result.get("approvalPolicy") != "never"
             or (result.get("cwd"), thread.get("cwd")) != (cwd, cwd)
         ):
@@ -161,17 +177,23 @@ class CodexWorkspacePolicy:
             raise ValueError("Codex did not confirm its exact managed SDK server")
 
 
-def _permission_override() -> str:
+def _permission_override(
+    name: str, filesystem: Mapping[str, str | Mapping[str, str]], *, network: bool
+) -> str:
     fields = [
-        f"{json.dumps(path)}={json.dumps(access)}"
-        for path, access in _FILESYSTEM.items()
-        if isinstance(access, str)
+        f"{json.dumps(path)}={_filesystem_rule(access)}" for path, access in filesystem.items()
     ]
-    scoped = ",".join(
-        f"{json.dumps(path)}={json.dumps(access)}" for path, access in _WORKSPACE.items()
+    return (
+        f"permissions.{name}={{filesystem={{{','.join(fields)}}},"
+        f"network={{enabled={json.dumps(network)}}}}}"
     )
-    fields.append(f'":workspace_roots"={{{scoped}}}')
-    return f"permissions.{_PROFILE}={{filesystem={{{','.join(fields)}}},network={{enabled=false}}}}"
+
+
+def _filesystem_rule(access: str | Mapping[str, str]) -> str:
+    if isinstance(access, str):
+        return json.dumps(access)
+    rules = ",".join(f"{json.dumps(path)}={json.dumps(mode)}" for path, mode in access.items())
+    return "{" + rules + "}"
 
 
 def _reported_mapping(value: object) -> dict[str, object]:

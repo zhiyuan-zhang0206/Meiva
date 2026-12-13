@@ -78,11 +78,14 @@ class CodexConfig:
             self._require_workspace_policy()
 
     def _require_workspace_policy(self) -> None:
+        policy = self.workspace_policy
+        if policy is None:
+            raise ValueError("Codex workspace tools require a managed launch policy")
+        decision = "accept" if policy.full_access else "decline"
         if (
-            self.workspace_policy is None
-            or self.workspace_policy.workspace != self.cwd
+            policy.workspace != self.cwd
             or (self.sandbox, self.approval_policy, self.approval_decision)
-            != ("workspace-write", "never", "decline")
+            != (policy.sandbox, "never", decision)
             or self.extra_args
         ):
             raise ValueError("Codex workspace tools require their explicit managed launch policy")

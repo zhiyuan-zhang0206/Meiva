@@ -37,4 +37,22 @@ opts into `untrusted`/`on-request`. Both `thread/start` and `thread/resume` send
 so a resumed thread keeps the same execution policy and environment inheritance
 instead of falling back to `read-only` with restricted network.
 
+## Managed profiles and explicit Full Access
+
+The default managed workspace profile pins workspace writes, disabled command
+networking and disabled web search. An explicitly authorized Full Access
+launch selects the separate `meiva-managed-full-access` profile with root
+writes, networking, live web search and no interactive approval. Pass
+`full_access=True` on `CodexWorkspacePolicy` with
+`sandbox="danger-full-access"`, `approval_policy="never"` and
+`approval_decision="accept"` on `CodexConfig`.
+
+Both managed profiles pin the effective launch configuration and the server's
+permission profile, sandbox, workspace, selected model and resumed thread ID
+before sending model input. They keep the same scoped Owner SDK MCP server,
+disabled unmanaged MCP servers and features, and isolated shell environment.
+The ordinary path uses the original sandbox request and shell environment
+inheritance. It can select live web search with the app-server override
+`-c 'web_search="live"'` while keeping `workspace_policy=None`.
+
 Parent: [Codex app-server session bridge](codex.md).
