@@ -250,6 +250,36 @@ def publication_key(record: OwnerTurnRecord) -> bytes:
     ).digest()
 
 
+def publication_source_key(record: OwnerTurnRecord) -> str:
+    return f"meiva.owner-turn.reply.v1:{record.inbox_operation_id}"
+
+
+def has_published_reply(conn: Connection, fact: OwnerInboundFact, generation: int) -> bool:
+    record = read_turn(conn, fact.receipt.inbox_id) if has_turn_schema(conn) else None
+    if (
+        record is None
+        or record.generation != generation
+        or not record.matches(fact.receipt)
+        or record.status is not OwnerTurnStatus.COMPLETED
+        or record.publication_id is None
+        or record.result is None
+        or record.result.reply_ref is None
+    ):
+        return False
+    return object_of(
+        conn.execute(
+            "SELECT 1 FROM agent_publications "
+            "WHERE id = ? AND source_key = ? AND runtime_source_key = ? AND mode = ?",
+            (
+                record.publication_id,
+                publication_source_key(record),
+                publication_key(record),
+                record.result.reply_mode or "naive",
+            ),
+        ).fetchone
+    ) == (1,)
+
+
 def settle_turn(
     conn: Connection, expected: OwnerTurnRecord, terminal: OwnerTurnRecord
 ) -> OwnerTurnRecord:

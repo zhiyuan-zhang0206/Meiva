@@ -13,7 +13,6 @@ from base.agents.to_user.owner_workspace import (
     read_owner_workspace,
 )
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
-from services.agent_runner.agent_host.invocation.owner_turn import OwnerTurnExecutor
 from services.agent_runner.agent_host.invocation.owner_turn_types import OwnerScopeCheck
 
 from ..peer.operator_attachments import AttachedReceipt, OperatorAttachments, QuoteUnavailableError
@@ -29,7 +28,6 @@ from .quote_admission import valid_owner_quote
 @dataclass(frozen=True, slots=True)
 class OperatorFiles:
     writes: OwnerLocalWrites
-    turns: OwnerTurnExecutor
     principal: OriginPrincipal
     agent: UUID
     generation: int
@@ -87,7 +85,6 @@ class OperatorFiles:
         check_quote = partial(
             valid_owner_quote,
             self.writes,
-            self.turns,
             self.principal,
             self.agent,
             self.generation,

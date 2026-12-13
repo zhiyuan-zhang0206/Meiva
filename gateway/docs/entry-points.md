@@ -287,7 +287,11 @@ the operator timeline and send scopes. Sources include imported visible
 messages, committed user inputs, and verified published replies. The
 selected text is sent as a user-supplied snapshot separate from the new
 message, and the ordinary timeline renders the quote using its source
-locator. The quote participates in the send receipt's content digest.
+locator. An assistant source must match the completed turn and its committed
+publication. This identity check does not open the provider transcript.
+The citation retains the selected snapshot when the original body becomes
+unavailable after compaction or a harness change. The quote participates
+in the send receipt's content digest.
 
 ### Owner Chat attachments and workspace files
 

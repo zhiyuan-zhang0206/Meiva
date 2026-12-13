@@ -27,6 +27,7 @@ from services.agent_runner.agent_host.invocation.owner_turn_store import (
     latest_turn,
     latest_turn_with_reply,
     publication_key,
+    publication_source_key,
     read_by_publication,
     read_turn,
     record_cancel_request,
@@ -435,7 +436,7 @@ class OwnerTurnExecutor:
         if record.result is not None and record.result.reply_ref is not None:
             publication = append_publication_reference(
                 conn,
-                f"meiva.owner-turn.reply.v1:{record.inbox_operation_id}",
+                publication_source_key(record),
                 publication_key(record),
                 mode=record.result.reply_mode or "naive",
                 created_at=now,

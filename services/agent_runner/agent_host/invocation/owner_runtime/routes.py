@@ -280,7 +280,6 @@ class LocalRoutes:
                 _ = self.require_agent(agent)
                 files = OperatorFiles(
                     self.writes,
-                    self.turns,
                     self.local_principal,
                     agent,
                     generation,
@@ -441,7 +440,6 @@ class LocalRoutes:
                 return _json(200, {**_receipt(receipt.receipt), "inserted": False})
             if not await valid_owner_quote(
                 self.writes,
-                self.turns,
                 self.local_principal,
                 agent,
                 generation,

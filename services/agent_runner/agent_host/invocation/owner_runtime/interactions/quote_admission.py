@@ -8,13 +8,12 @@ from base.agents.incarnation.prior_messages import read_prior_chat_role
 from base.agents.messages.quote import OwnerChatQuote
 from base.api_contracts.runtime_event import MAX_SEQ
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
-from services.agent_runner.agent_host.invocation.owner_turn import OwnerTurnExecutor
+from services.agent_runner.agent_host.invocation.owner_turn_store import has_published_reply
 from services.agent_runner.agent_host.invocation.owner_turn_types import OwnerScopeCheck
 
 
 async def valid_owner_quote(
     writes: OwnerLocalWrites,
-    turns: OwnerTurnExecutor,
     operator: OriginPrincipal,
     agent: UUID,
     generation: int,
@@ -43,26 +42,24 @@ async def valid_owner_quote(
     if not 0 < inbox_id <= MAX_SEQ or str(inbox_id) != locator[3]:
         return False
 
-    def current_input() -> bool:
+    if (locator[4], quote.role) not in {("0", "user"), ("1", "assistant")}:
+        return False
+
+    def current_message() -> bool:
         with writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
             conn,
-            _,
+            state,
         ):
             fact = read_inbound_fact(conn, agent, inbox_id)
-            return (
-                fact is not None
-                and fact.receipt.generation == generation
-                and fact.content != ""
-                and (quote.role == "assistant" or fact.receipt.principal == operator)
-            )
+            if (
+                state.placement.generation != generation
+                or fact is None
+                or fact.receipt.generation != generation
+                or not fact.content
+            ):
+                return False
+            if quote.role == "user":
+                return fact.receipt.principal == operator
+            return has_published_reply(conn, fact, generation)
 
-    if not await asyncio.to_thread(current_input):
-        return False
-    if locator[4] == "0":
-        return quote.role == "user"
-    if locator[4] != "1" or quote.role != "assistant":
-        return False
-    try:
-        return bool(await turns.read_reply(agent, inbox_id))
-    except (LookupError, OSError, RuntimeError, ValueError):
-        return False
+    return await asyncio.to_thread(current_message)
