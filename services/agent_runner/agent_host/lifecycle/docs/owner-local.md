@@ -341,7 +341,14 @@ steps when the ACP adapter attributes a unique completed span. A proved
 provider refusal, permission denial or limit settles the input and exposes
 its `provider_status` while preserving the resume identity. An unproved
 result stays pending reconciliation. Detached background work is outside the
-foreground receipt.
+foreground receipt. Read proved background publications through
+`POST /owner-local/background` with the Agent ID and a publication cursor.
+The local owner keeps one persistent provider writer reservation while the
+ACP session is open. Frozen Agents drain that producer before the handoff
+can be exported. The source export checks the reservation in Agent SQLite
+even when its caller supplies a drain confirmation. Graceful shutdown
+records unresolved background work without replaying it. A writer whose
+isolation could not be confirmed continues to fence the handoff.
 
 An old Agent with a usable native session and gaps in its historical bindings
 can use a separate forward resume proof. The offline operator fences the old

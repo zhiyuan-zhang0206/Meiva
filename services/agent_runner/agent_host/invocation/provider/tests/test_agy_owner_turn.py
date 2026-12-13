@@ -1,3 +1,4 @@
+import asyncio
 import sys
 from dataclasses import replace
 from hashlib import sha256
@@ -7,7 +8,16 @@ import pytest
 
 from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
+from base.lm.harness import TurnCompleted, TurnOrigin, TurnStarted
+from base.lm.harness.antigravity import AntigravityConfig
+from base.lm.harness.base_session import SessionBinding
 from base.lm.harness.delivery import HarnessInput
+from base.lm.harness.wiring import open_antigravity_session
+from services.agent_runner.agent_host.invocation.provider.agy_background_record import (
+    AgyBackgroundRecord,
+    prove_agy_background_reply,
+    read_agy_background_reply,
+)
 from services.agent_runner.agent_host.invocation.provider.agy_record import (
     AgyOwnerRecord,
     AgyOwnerRecordError,
@@ -114,3 +124,45 @@ async def test_antigravity_owner_settles_proven_non_reply_or_tool_denial(
     result = await _run(_fixture_config(root, root), "input-one", "fixture text")
     assert result.provider_status == status
     assert read_agy_owner_reply(root, result) == text
+
+
+async def test_antigravity_native_background_reply_has_its_own_sealed_span(tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    (root / "background").touch()
+    config = _fixture_config(root, root)
+    session = open_antigravity_session(
+        AntigravityConfig(
+            cwd=root, executable=(str(config.executable),), require_output_attribution=True
+        ),
+        environ=config.environ,
+        binding=SessionBinding(),
+        clock=system_clock(),
+    )
+    started = None
+    try:
+        async with asyncio.timeout(8):
+            await session.start()
+            await session.deliver((HarnessInput.of("foreground", "fixture text"),))
+            async for event in session.events():
+                if isinstance(event, TurnCompleted) and event.text == "reply 1: fixture text":
+                    (root / "release-background").touch()
+                if isinstance(event, TurnStarted) and event.origin is TurnOrigin.HARNESS:
+                    started = event
+                if (
+                    isinstance(event, TurnCompleted)
+                    and started
+                    and event.turn_id == started.turn_id
+                ):
+                    assert session.session_id
+                    proof = prove_agy_background_reply(root, session.session_id, started, event)
+                    reopened = AgyBackgroundRecord.model_validate_json(proof.model_dump_json())
+                    assert read_agy_background_reply(root, reopened) == "detached fixture reply"
+                    with pytest.raises(AgyOwnerRecordError, match="live attribution"):
+                        _ = prove_agy_background_reply(
+                            root, session.session_id, started, replace(event, text="foreign text")
+                        )
+                    break
+            else:
+                pytest.fail("The ACP process ended without its detached reply")
+    finally:
+        await session.close()

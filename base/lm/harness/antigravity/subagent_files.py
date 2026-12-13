@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -14,7 +15,8 @@ from base.lm.harness.antigravity.background import (
 from base.lm.harness.antigravity.foreground import PromptTurn
 from base.lm.harness.antigravity.mapping import (
     BackgroundNotice,
-    IdleReplies,
+    ChildLookup,
+    Frame,
     NativeReply,
     OutputProjection,
 )
@@ -25,13 +27,87 @@ from base.lm.harness.antigravity.transcript.snapshot import (
     transcript_path,
 )
 from base.lm.harness.events import BridgeEvent
-from base.lm.harness.session.transcript.record_file import RecordFile
+from base.lm.harness.session.transcript.record_file import RecordFile, RecordPrefix
 from base.log import logger
+
+
+@dataclass(slots=True)
+class IdleReplies:
+    offset: int
+    max_buffered_events: int
+    pending: bool = False
+    startup_prefix: RecordPrefix | None = None
+    reader: IncrementalTranscriptReader | None = None
+    _signature: tuple[int, ...] | None = None
+    _frames: deque[Frame] = field(init=False)
+    _unregistered: tuple[BackgroundNotice, ...] = ()
+
+    def __post_init__(self) -> None:
+        self._frames = deque(maxlen=self.max_buffered_events)
+
+    def note_frame(self, frame: Frame) -> None:
+        self.pending = True
+        self._frames.append(frame)
+        self._signature = None
+
+    def replay(
+        self,
+        projection: OutputProjection | None,
+        session_id: str | None,
+        subagents: ChildLookup,
+        *,
+        home: Path | None,
+        watch_record: bool = False,
+    ) -> tuple[OutputProjection, tuple[NativeReply, ...], bool] | None:
+        if any(notice.belongs_to(session_id, subagents) for notice in self._unregistered):
+            self._signature = None
+        transcript = self.changed(
+            session_id, home=home, projecting=projection is not None or watch_record
+        )
+        if transcript is None:
+            return None
+        if (prefix := self.startup_prefix) is not None:
+            if watch_record and not transcript.matches_prefix:
+                return None
+            self.startup_prefix = None
+            if transcript.matches_prefix:
+                self.offset = prefix.count
+        projection = projection or OutputProjection(self.offset)
+        projection.pending.extend(self._frames)
+        self._frames.clear()
+        _ = deque(projection.project(transcript.rows, idle=True), maxlen=0)
+        replies = tuple(projection.background_replies(transcript, session_id, subagents))
+        projection.retain_native_prefix(transcript.rows)
+        notices = projection.pending_notices(transcript.rows)
+        self._unregistered = tuple(n for n in notices if not n.belongs_to(session_id, subagents))
+        needed = bool(notices) or projection.has_undrained_native
+        if not needed:
+            self.offset = len(transcript.rows)
+        return projection, replies, needed
+
+    def changed(
+        self, session_id: str | None, *, home: Path | None, projecting: bool
+    ) -> TranscriptSnapshot | None:
+        if not (self.pending or projecting) or session_id is None:
+            return None
+        path = transcript_path(session_id, home=home)
+        if path is None:
+            return None
+        signature = RecordFile(path).watch_signature()
+        if signature is None or signature == self._signature:
+            return None
+        read = self.reader.read if self.reader else TranscriptSnapshot.read
+        transcript = read(path, prefix=self.startup_prefix)
+        if transcript.file_id is None:
+            return None
+        self._signature = signature
+        return transcript
 
 
 @dataclass(slots=True)
 class SubagentReader:
     home: Path | None
+    watch_record: bool = False
     reader: IncrementalTranscriptReader = field(default_factory=IncrementalTranscriptReader)
     _warned: set[str] = field(default_factory=set)
     _deferred: dict[int, NativeReply] = field(default_factory=dict[int, NativeReply])
@@ -62,7 +138,9 @@ class SubagentReader:
         self, idle: IdleReplies, projection: OutputProjection | None, session_id: str | None
     ) -> tuple[OutputProjection | None, tuple[NativeReply, ...], bool] | None:
         idle.reader = self.reader
-        current = idle.replay(projection, session_id, self, home=self.home)
+        current = idle.replay(
+            projection, session_id, self, home=self.home, watch_record=self.watch_record
+        )
         deferred = self._registered_replies(session_id)
         if current is not None:
             projection, replies, needed = current

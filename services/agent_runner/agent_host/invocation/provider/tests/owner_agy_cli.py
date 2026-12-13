@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 from pathlib import Path
 from typing import cast
 
@@ -22,6 +23,35 @@ def _updated(kind: str, **fields: object) -> None:
             "params": {"sessionId": SESSION, "update": {"sessionUpdate": kind, **fields}},
         }
     )
+
+
+def _background(record: Path, release: Path) -> None:
+    deadline = time.monotonic() + 8
+    while not release.exists():
+        if time.monotonic() > deadline:
+            raise TimeoutError("fixture foreground was never confirmed")
+        time.sleep(0.025)
+    text = "detached fixture reply"
+    rows: list[dict[str, object]] = [
+        {
+            "type": "SYSTEM_MESSAGE",
+            "status": "DONE",
+            "source": "SYSTEM",
+            "content": f'[Message] timestamp={STAMP} sender={SESSION}/task-12 priority=0 content=Task id "12" finished',
+        },
+        {
+            "type": "PLANNER_RESPONSE",
+            "source": "MODEL",
+            "status": "DONE",
+            "content": text,
+            "input_tokens": 10,
+            "cache_read_tokens": 0,
+            "output_tokens": 3,
+        },
+    ]
+    with record.open("a", encoding="utf-8") as stream:
+        for row in rows:
+            _ = stream.write(json.dumps(row) + "\n")
 
 
 def _prompt(record: Path, req: int, text: str, home: Path) -> None:
@@ -153,6 +183,8 @@ def main() -> None:
             if (home / "reject-tool").exists():
                 _expect_permission_denial()
             _prompt(record, cast(int, req), prompt[0]["text"], home)
+            if (home / "background").exists():
+                _background(record, home / "release-background")
 
 
 if __name__ == "__main__":

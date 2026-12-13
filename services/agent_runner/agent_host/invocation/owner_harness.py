@@ -1,13 +1,18 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping
-from dataclasses import replace
-from uuid import UUID
+from collections.abc import AsyncGenerator, Callable, Mapping
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, replace
+from uuid import UUID, uuid5
 
 from base.api_contracts.agent_contract import Harness
 from base.lm.harness import HarnessInput
 from base.lm.harness.base_session import SessionClock
+from base.log import logger
+from services.agent_runner.agent_host.invocation.provider.agy_background_record import (
+    AgyBackgroundRecord,
+)
 from services.agent_runner.agent_host.invocation.provider.agy_record import (
     AgyOwnerRecord,
     prove_agy_owner_turn,
@@ -24,12 +29,14 @@ from services.agent_runner.agent_host.invocation.provider.codex_record import (
     read_codex_owner_reply,
 )
 from services.agent_runner.agent_host.invocation.provider.owner_turn import (
+    OwnerAgyResident,
     OwnerHarnessConfig,
     OwnerHarnessOutcome,
     OwnerToolLaunch,
     run_owner_turn,
 )
 
+from .owner_agy_background import OwnerAgyBackground
 from .owner_turn_types import (
     OwnerProviderStatus,
     OwnerTurnInput,
@@ -38,6 +45,13 @@ from .owner_turn_types import (
 )
 
 # meiva:link base/lm/harness/docs/owner-turn.md
+
+
+@dataclass(frozen=True, slots=True)
+class _Resident:
+    generation: int
+    writer: UUID
+    process: OwnerAgyResident
 
 
 class OwnerHarnessAdapter:
@@ -49,11 +63,25 @@ class OwnerHarnessAdapter:
         clock: SessionClock,
         register_tools: Callable[[OwnerTurnInput, OwnerHarnessConfig], OwnerToolLaunch]
         | None = None,
+        background: OwnerAgyBackground | None = None,
     ) -> None:
         self._configs = dict(configs)
         self._timeout_seconds = timeout_seconds
         self._clock = clock
         self._register_tools = register_tools
+        self._background = background
+        self._residents: dict[UUID, _Resident] = {}
+        self._provider_tasks: asyncio.TaskGroup | None = None
+
+    @asynccontextmanager
+    async def resident_scope(self) -> AsyncGenerator[None]:
+        async with asyncio.TaskGroup() as tasks:
+            self._provider_tasks = tasks
+            try:
+                yield
+            finally:
+                await self.close()
+                self._provider_tasks = None
 
     async def run_turn(self, request: OwnerTurnInput) -> OwnerTurnResult:
         inbound = request.inbound
@@ -73,18 +101,107 @@ class OwnerHarnessAdapter:
         input_key = inbound.receipt.inbox_operation_id
         if self._register_tools is not None:
             config = replace(config, tools=self._register_tools(request, config))
-        result = await run_owner_turn(
-            config,
-            HarnessInput.of(input_key, inbound.content),
-            resume=resume,
-            timeout_seconds=self._timeout_seconds,
-            clock=self._clock,
+        result = await self._invoke(
+            request, config, HarnessInput.of(input_key, inbound.content), resume
         )
         if result.status == "not_submitted":
             raise OwnerTurnNotSubmittedError(result.detail or "Provider startup failed")
         if result.status != "completed" or result.session_id is None:
             raise RuntimeError(result.detail or "Provider outcome is unknown")
         return await asyncio.to_thread(_verified_result, config, result, input_key)
+
+    async def _invoke(
+        self,
+        request: OwnerTurnInput,
+        config: OwnerHarnessConfig,
+        input: HarnessInput,
+        resume: str | None,
+    ) -> OwnerHarnessOutcome:
+        if config.harness is Harness.ANTIGRAVITY and self._background is not None:
+            return await self._run_resident(request, config, input, resume, self._background)
+        return await run_owner_turn(
+            config, input, resume=resume, timeout_seconds=self._timeout_seconds, clock=self._clock
+        )
+
+    async def _run_resident(
+        self,
+        request: OwnerTurnInput,
+        config: OwnerHarnessConfig,
+        input: HarnessInput,
+        resume: str | None,
+        background: OwnerAgyBackground,
+    ) -> OwnerHarnessOutcome:
+        agent = request.inbound.receipt.agent
+        resident = self._residents.get(agent)
+        if resident is None:
+            if self._provider_tasks is None:
+                raise RuntimeError("Antigravity provider task group is not running")
+            writer = uuid5(agent, request.inbound.receipt.inbox_operation_id)
+
+            async def publish(proof: AgyBackgroundRecord) -> None:
+                await asyncio.to_thread(
+                    background.publish, agent, request.generation, writer, proof
+                )
+
+            process = OwnerAgyResident(config, resume, self._clock, publish, self._provider_tasks)
+            await self._reserve_writer(background, agent, request.generation, writer)
+            resident = self._residents[agent] = _Resident(request.generation, writer, process)
+        if not await asyncio.to_thread(
+            background.writable, agent, request.generation, resident.writer
+        ):
+            raise OwnerTurnNotSubmittedError("Agent cannot submit to the resident provider")
+        result = await resident.process.turn(
+            input, timeout_seconds=self._timeout_seconds, tools=config.tools
+        )
+        if result.status == "not_submitted":
+            await self.retire(agent)
+        return result
+
+    async def _reserve_writer(
+        self, background: OwnerAgyBackground, agent: UUID, generation: int, writer: UUID
+    ) -> None:
+        async with asyncio.TaskGroup() as tasks:
+            reservation = tasks.create_task(
+                asyncio.to_thread(background.reserve, agent, generation, writer)
+            )
+            try:
+                await asyncio.shield(reservation)
+            except asyncio.CancelledError:
+                await reservation
+                await asyncio.to_thread(background.retired, agent, generation, writer)
+                raise
+
+    async def quiesce_frozen(self, agent: UUID) -> None:
+        resident = self._residents.get(agent)
+        if self._background is None or resident is None or resident.process.has_background_work:
+            return
+        if not await asyncio.to_thread(
+            self._background.writable, agent, resident.generation, resident.writer
+        ):
+            await self.retire(agent)
+
+    async def retire(self, agent: UUID) -> None:
+        resident = self._residents.pop(agent, None)
+        if self._background is None or resident is None:
+            return
+        isolated, unconfirmed = await resident.process.close()
+        if isolated:
+            await asyncio.to_thread(
+                self._background.retired,
+                agent,
+                resident.generation,
+                resident.writer,
+                unconfirmed=unconfirmed,
+            )
+        else:
+            logger.warning("Antigravity provider writer isolation could not be confirmed")
+
+    async def close(self) -> None:
+        for agent in tuple(self._residents):
+            try:
+                await self.retire(agent)
+            except (OSError, ValueError, RuntimeError):
+                logger.opt(exception=True).warning("Could not retire Antigravity provider writer")
 
     async def read_reply(self, agent: UUID, result: OwnerTurnResult) -> str:
         config = self._configs[agent]

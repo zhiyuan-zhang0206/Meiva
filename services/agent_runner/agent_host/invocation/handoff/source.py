@@ -4,6 +4,7 @@ from pathlib import Path
 from uuid import UUID
 
 from base.agents.inbox.owner_write import OperationKey
+from base.agents.runtime_events.owner_provider_writer import provider_writer_pending
 from base.cluster.authority.peer_contract.authority import AuthorityState, AuthorityStatus
 from base.cluster.authority.peer_contract.placement import PlacementLink
 from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
@@ -99,6 +100,8 @@ class HandoffSource:
                     raise HandoffError("durable source snapshot is missing or has changed")
                 return intent.offer, snapshot
             _require_fence(state, self.node.local_node, intent.generation)
+            if provider_writer_pending(conn):
+                raise HandoffError("frozen agent still has an unretired provider writer")
             workspace, provider = trees.fingerprints(
                 agent_state_dir=self.node.agent_state_dir, durable=False, darwin=self.node.darwin
             )

@@ -15,6 +15,7 @@ import httpx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from base.agents.inbox.owner_write import AgentFrozenError, NotCurrentOwnerError, OriginPrincipal
+from base.api_contracts.agent_contract import Harness
 from base.clock import Clock
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.trust import ClusterTrust
@@ -27,6 +28,7 @@ from services.agent_runner.agent_host.invocation.agent_message_http import (
     AgentMessagePeerExchange,
     agent_message_peer_route,
 )
+from services.agent_runner.agent_host.invocation.owner_agy_background import OwnerAgyBackground
 from services.agent_runner.agent_host.invocation.owner_boot import OwnerLocalBoot
 from services.agent_runner.agent_host.invocation.owner_harness import OwnerHarnessAdapter
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
@@ -129,7 +131,9 @@ async def serve_owner(
     async with AsyncExitStack() as serving:
         peer = await _start_peer(serving, config.peer, provisioned.trust, writes, home)
         delivery = None if peer is None else peer.delivery
-        turns = await _start_turns(serving, process, writes, delivery, home, harness_configs)
+        turns, harness, agy_background = await _start_turns(
+            serving, process, writes, delivery, home, harness_configs
+        )
         provider_roster = {agent: entry.harness for agent, entry in harness_configs.items()}
         local_routes = LocalRoutes(
             writes,
@@ -139,6 +143,7 @@ async def serve_owner(
             config.history_receipts(),
             process.euid,
             config.history_reference_receipts(),
+            agy_background,
         )
         server = await start_health_server(
             "agent_host",
@@ -148,7 +153,8 @@ async def serve_owner(
             auth_digests=frozenset({process.local_token_digest}),
             extra_routes=local_routes.build(delivery),
         )
-        _ = serving.push_async_callback(stop_health_server, server)
+        listeners = await serving.enter_async_context(AsyncExitStack())
+        _ = listeners.push_async_callback(stop_health_server, server)
         _log.info("Owner-local agent host ready on 127.0.0.1:%s", config.port)
 
         async with asyncio.TaskGroup() as tasks:
@@ -164,7 +170,9 @@ async def serve_owner(
             )
             for agent in active:
                 _ = tasks.create_task(
-                    _run_inbox(turns, agent, wake.pending[agent], stop, poll_s=config.poll_s)
+                    _run_inbox(
+                        turns, harness, agent, wake.pending[agent], stop, poll_s=config.poll_s
+                    )
                 )
             if peer is not None:
                 _ = tasks.create_task(
@@ -173,7 +181,7 @@ async def serve_owner(
                 for agent in active:
                     _ = tasks.create_task(_run_outbox(peer, agent, stop, poll_s=config.poll_s))
             _ = await stop.wait()
-            await stop_health_server(server)
+            await listeners.aclose()
             for signal in wake.pending.values():
                 signal.set()
 
@@ -185,7 +193,7 @@ async def _start_turns(
     delivery: AgentMessageDelivery | None,
     home: Path,
     configs: Mapping[UUID, OwnerHarnessConfig],
-) -> OwnerTurnExecutor:
+) -> tuple[OwnerTurnExecutor, OwnerHarnessAdapter, OwnerAgyBackground]:
     sdk = None
     if process.config.enable_sdk:
         authority = OwnerSDKServer(
@@ -196,22 +204,43 @@ async def _start_turns(
             delivery,
         )
         sdk = await serving.enter_async_context(serve_owner_sdk(authority, euid=process.euid))
-    harness = OwnerHarnessAdapter(
-        configs,
-        timeout_seconds=process.config.turn_timeout_s,
-        clock=process.clock,
-        register_tools=None if sdk is None else sdk.tools,
-    )
+    harness, background = _harness_runner(process, writes, configs, sdk)
+    _ = await serving.enter_async_context(harness.resident_scope())
     turns = OwnerTurnExecutor(
         writes, harness.run_turn, process.clock.now, resolve_reply=harness.read_reply
     )
     for agent in configs:
         _ = await asyncio.to_thread(turns.recover, agent)
-    return turns
+    return turns, harness, background
+
+
+def _harness_runner(
+    process: OwnerProcess,
+    writes: OwnerLocalWrites,
+    configs: Mapping[UUID, OwnerHarnessConfig],
+    sdk: OwnerSDKServer | None,
+) -> tuple[OwnerHarnessAdapter, OwnerAgyBackground]:
+    background = OwnerAgyBackground(
+        writes,
+        process.clock.now,
+        {
+            agent: entry.provider_home
+            for agent, entry in configs.items()
+            if entry.harness is Harness.ANTIGRAVITY
+        },
+    )
+    return OwnerHarnessAdapter(
+        configs,
+        timeout_seconds=process.config.turn_timeout_s,
+        clock=process.clock,
+        background=background,
+        register_tools=None if sdk is None else sdk.tools,
+    ), background
 
 
 async def _run_inbox(
     turns: OwnerTurnExecutor,
+    harness: OwnerHarnessAdapter,
     agent: UUID,
     wake: asyncio.Event,
     stop: asyncio.Event,
@@ -221,6 +250,7 @@ async def _run_inbox(
     while not stop.is_set():
         wake.clear()
         with suppress(AgentFrozenError, NotCurrentOwnerError):
+            await harness.quiesce_frozen(agent)
             if await turns.run_next(agent) is not None:
                 continue
         if stop.is_set():

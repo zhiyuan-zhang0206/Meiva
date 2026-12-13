@@ -11,6 +11,10 @@ from uuid import UUID
 import pytest
 
 from base.agents.inbox.owner_write import AgentFrozenError, DeliveryResult, NotCurrentOwnerError
+from base.agents.runtime_events.owner_provider_writer import (
+    acquire_provider_writer,
+    release_provider_writer,
+)
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import LinkKind, PlacementLink
 from base.cluster.authority.peer_contract.tests.signing import (
@@ -150,6 +154,30 @@ def _trees(path: Path) -> HandoffTrees:
 
 def _tree_args(trees: HandoffTrees) -> tuple[str, ...]:
     return "--workspace", str(trees.workspace), "--provider", str(trees.provider)
+
+
+def test_handoff_export_requires_retired_provider_writer(tmp_path: Path) -> None:
+    trust = verify_document(signed_membership())
+    source = _TestNode(
+        tmp_path.resolve(),
+        "mini",
+        MembershipLog(CLUSTER, trust.operator_key, trust.revision.digest),
+    )
+    host = source.initialize()
+    host.activate(AGENT, (signed_origin(),))
+    trees = _trees(source.home)
+    trees.workspace.mkdir()
+    trees.provider.mkdir()
+    owner = OwnerHandoff(host, KEYS[source.node].sign)
+    with host.local_turn_transaction(AGENT, write=True) as (conn, state):
+        acquire_provider_writer(conn, writer=OTHER_AGENT, generation=state.placement.generation)
+    owner.freeze(AGENT, _OPERATION, "air")
+    with pytest.raises(HandoffError, match="unretired provider writer"):
+        _ = owner.export(AGENT, _OPERATION, drained=lambda _agent: True, trees=trees)
+    with host.local_turn_transaction(AGENT, write=True) as (conn, state):
+        release_provider_writer(conn, writer=OTHER_AGENT, generation=state.placement.generation)
+    _offer, snapshot = owner.export(AGENT, _OPERATION, drained=lambda _agent: True, trees=trees)
+    assert snapshot.is_file()
 
 
 def test_offline_handoff_transfers_live_wal_and_recovers_lost_outputs(tmp_path: Path) -> None:

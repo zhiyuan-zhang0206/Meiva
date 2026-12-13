@@ -25,6 +25,7 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq, Seq
 from base.daemon.health import RouteHandler
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
+from services.agent_runner.agent_host.invocation.owner_agy_background import OwnerAgyBackground
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_turn import (
     OwnerTurnExecutor,
@@ -127,6 +128,7 @@ class LocalRoutes:
     history_receipts: Mapping[UUID, str]
     euid: int
     history_reference_receipts: Mapping[UUID, str]
+    agy_background: OwnerAgyBackground | None = None
 
     def build(self, delivery: AgentMessageDelivery | None) -> RouteMap:
         routes = {
@@ -136,6 +138,7 @@ class LocalRoutes:
             ("POST", "/owner-local/roster"): _errors(self.read_roster),
             ("POST", "/owner-local/timeline"): _errors(self.read_timeline),
             ("POST", "/owner-local/history"): _errors(self.read_history),
+            ("POST", "/owner-local/background"): _errors(self.read_background),
         }
         if delivery is not None:
 
@@ -266,6 +269,25 @@ class LocalRoutes:
         entries = rows[: query.limit]
         next_id = entries[-1]["publication_id"] if len(rows) > query.limit else None
         return _json(200, {"entries": entries, "next_after_id": next_id})
+
+    async def read_background(self, body: bytes) -> JSONAnswer:
+        query = _Timeline.model_validate_json(body)
+        agent = self.require_agent(query.agent)
+        if self.agy_background is None or self.agents[agent] is not Harness.ANTIGRAVITY:
+            return _json(200, {"entries": [], "next_after_id": None, "unconfirmed": 0})
+        try:
+            unconfirmed, page = await asyncio.to_thread(
+                self.agy_background.read_page, agent, after_id=query.after_id, limit=query.limit + 1
+            )
+        except (OSError, RuntimeError) as error:
+            _log.warning("Antigravity background evidence is unavailable: %s", type(error).__name__)
+            return _json(503, {"error": "background evidence is unavailable"})
+        entries = [
+            {"publication_id": str(pid), "cause": evidence.cause, "reply": text}
+            for pid, evidence, text in page[: query.limit]
+        ]
+        marker = page[query.limit - 1][0] if len(page) > query.limit else None
+        return _json(200, {"entries": entries, "next_after_id": marker, "unconfirmed": unconfirmed})
 
     async def _render_turn(self, agent: UUID, turn: OwnerTurnRecord) -> dict[str, object]:
         response: dict[str, object] = {

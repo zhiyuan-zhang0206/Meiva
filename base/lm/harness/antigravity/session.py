@@ -19,10 +19,10 @@ from base.lm.harness.antigravity.foreground import (
     observe_foreground_stall,
     unwritten,
 )
-from base.lm.harness.antigravity.mapping import IdleReplies, NativeReply, OutputProjection
+from base.lm.harness.antigravity.mapping import NativeReply, OutputProjection
 from base.lm.harness.antigravity.reconciliation.opening import AgyOpening, SessionCleanup
 from base.lm.harness.antigravity.reconciliation.queue_files import agy_home, reconcile_acp_inputs
-from base.lm.harness.antigravity.subagent_files import SubagentReader
+from base.lm.harness.antigravity.subagent_files import IdleReplies, SubagentReader
 from base.lm.harness.antigravity.timing_refresh import TimingRefresh, fetch_descendants
 from base.lm.harness.antigravity.transcript.input_store import (
     drop_input,
@@ -108,7 +108,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         self._tools, self._adopted = ToolUpdates(), set[str]()
         self._idle_replies, self._subagents = (
             IdleReplies(0, config.max_buffered_events),
-            SubagentReader(self._home),
+            SubagentReader(self._home, watch_record=config.require_output_attribution),
         )
         self._background = BackgroundTracker(
             BackgroundState.configured(
@@ -181,6 +181,8 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
     async def _install_transport(
         self, generation: int, transport: AgyTransport, session_id: str, prefix: RecordPrefix | None
     ) -> None:
+        if self.config.require_output_attribution and self._resume_projection and prefix is None:
+            raise RuntimeError("Antigravity cannot verify the resumed provider record prefix")
         self._transport_failed, self._retirement, self._session_id = False, None, session_id
         self._idle_replies = IdleReplies(0, self.config.max_buffered_events, startup_prefix=prefix)
         self._model = self.config.model

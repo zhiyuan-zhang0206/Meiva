@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import math
-from collections.abc import Callable, Mapping
-from contextlib import AbstractContextManager, nullcontext
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from contextlib import AbstractContextManager, ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
@@ -21,6 +21,7 @@ from base.lm.harness import (
     SessionStarted,
     TurnCompleted,
     TurnFaulted,
+    TurnOrigin,
     TurnStarted,
 )
 from base.lm.harness.antigravity import AgySession, AntigravityConfig, resolve_antigravity_cli_model
@@ -39,7 +40,8 @@ from base.lm.harness.codex.session import CodexSession
 from base.lm.harness.wiring import cli_timezone, explicit_claude_environ, open_antigravity_session
 from base.log import logger
 
-from .agy_record import AgyTerminalReason
+from .agy_background_record import AgyBackgroundRecord, prove_agy_background_reply
+from .agy_record import AgyOwnerRecordError, AgyTerminalReason
 from .codex_record import CodexOwnerRecordError, CodexRecordFloor, capture_codex_record_floor
 
 # meiva:link base/lm/harness/docs/owner-turn.md
@@ -115,8 +117,15 @@ class _Observed:
     in_context: bool = False
     provider_turn_id: str | None = None
 
-    async def wait(self, session: _Session, key: str, expected_session: str) -> TurnCompleted:
-        async for event in session.events():
+    async def wait(
+        self,
+        session: _Session,
+        key: str,
+        expected_session: str,
+        *,
+        events: AsyncIterator[BridgeEvent] | None = None,
+    ) -> TurnCompleted:
+        async for event in session.events() if events is None else events:
             if isinstance(event, TurnCompleted) and event.turn_id == self.turn_id:
                 return self._verify_completion(event, expected_session)
             self._observe(event, key, expected_session, session.config.cwd)
@@ -203,6 +212,140 @@ def _agy(config: OwnerHarnessConfig, clock: SessionClock) -> AgySession:
     return open_antigravity_session(
         settings, environ=environ, binding=SessionBinding(), clock=clock
     )
+
+
+class OwnerAgyResident:
+    def __init__(
+        self,
+        config: OwnerHarnessConfig,
+        resume: str | None,
+        clock: SessionClock,
+        publish: Callable[[AgyBackgroundRecord], Awaitable[None]],
+        tasks: asyncio.TaskGroup,
+    ) -> None:
+        self._session = _agy(config, clock)
+        self._home, self._resume, self._publish = config.provider_home, resume, publish
+        self._tasks = tasks
+        self._wanted: asyncio.Queue[BridgeEvent] | None = None
+        self._identity: str | None = None
+        self._ready = asyncio.Event()
+        self._task: asyncio.Task[None] | None = None
+        self._unconfirmed_background = 0
+
+    async def _serve(self) -> None:
+        background: TurnStarted | None = None
+        try:
+            await self._session.start(resume=self._resume)
+            self._identity = _opened_identity(self._session, self._resume)
+            self._ready.set()
+            async for event in self._session.events():
+                if isinstance(event, TurnStarted) and event.origin is TurnOrigin.HARNESS:
+                    background = event
+                elif (
+                    isinstance(event, TurnCompleted)
+                    and background
+                    and event.turn_id == background.turn_id
+                ):
+                    await self._save_background(self._identity, background, event)
+                    background = None
+                elif self._wanted is not None:
+                    self._wanted.put_nowait(event)
+        except Exception:
+            logger.opt(exception=True).warning("Resident Antigravity provider stopped")
+        finally:
+            self._ready.set()
+            if self._wanted is not None:
+                self._wanted.put_nowait(
+                    SessionFailed(error="Resident Antigravity provider stopped")
+                )
+
+    async def _save_background(
+        self, session: str, started: TurnStarted, completed: TurnCompleted
+    ) -> None:
+        try:
+            proof = await asyncio.to_thread(
+                prove_agy_background_reply, self._home, session, started, completed
+            )
+            await self._publish(proof)
+        except (AgyOwnerRecordError, OSError, ValueError):
+            self._unconfirmed_background += 1
+            logger.warning("Antigravity background outcome requires reconciliation")
+
+    async def turn(
+        self,
+        input: HarnessInput,
+        *,
+        timeout_seconds: float,
+        tools: OwnerToolLaunch | None = None,
+    ) -> OwnerHarnessOutcome:
+        observed = _Observed()
+        submitted = False
+        events: asyncio.Queue[BridgeEvent] | None = None
+        registrations = ExitStack()
+
+        def prepare(entry: HarnessInput) -> HarnessInput:
+            nonlocal submitted
+            if tools is not None:
+                registrations.enter_context(tools.register(self._session.cli_pid))
+            submitted = True
+            return entry
+
+        try:
+            async with asyncio.timeout(timeout_seconds):
+                if self._task is None:
+                    self._task = self._tasks.create_task(self._serve())
+                _ = await self._ready.wait()
+                if self._identity is None or self._task.done():
+                    return OwnerHarnessOutcome(
+                        "not_submitted", self._resume, "Antigravity process unavailable"
+                    )
+                if self._wanted is not None:
+                    return OwnerHarnessOutcome(
+                        "unknown", self._identity, "Antigravity already has a foreground input"
+                    )
+                events = asyncio.Queue[BridgeEvent]()
+                self._wanted = events
+                with registrations:
+                    await self._session.deliver_with_opening((input,), prepare=prepare)
+                    terminal = await observed.wait(
+                        self._session, input.key, self._identity, events=_queued_events(events)
+                    )
+                return _outcome(terminal, self._identity, observed, agy=True)
+        except asyncio.CancelledError:
+            if submitted:
+                await _interrupt(self._session, observed.turn_id)
+            raise
+        except Exception as error:
+            if submitted:
+                await _interrupt(self._session, observed.turn_id)
+            return OwnerHarnessOutcome(
+                "unknown" if submitted else "not_submitted", self._identity, type(error).__name__
+            )
+        finally:
+            if events is not None and self._wanted is events:
+                self._wanted = None
+
+    async def close(self) -> tuple[bool, int]:
+        pending = len(self._session.background_work().items)
+        try:
+            await self._session.close()
+        except BaseException:
+            if self._task is not None:
+                _ = self._task.cancel()
+                _ = await asyncio.gather(self._task, return_exceptions=True)
+            raise
+        if self._task is not None:
+            await self._task
+        return self._session.close_isolated is True, pending + self._unconfirmed_background
+
+    @property
+    def has_background_work(self) -> bool:
+        return bool(self._session.background_work())
+
+
+async def _queued_events(events: asyncio.Queue[BridgeEvent]) -> AsyncIterator[BridgeEvent]:
+    while True:
+        yield await events.get()
 
 
 async def _interrupt(session: _Session, turn_id: str | None) -> None:
@@ -331,15 +474,26 @@ async def _run_session(
     submitted = False
     codex_floor = None
     outcome = OwnerHarnessOutcome("not_submitted", expected)
+    registrations = ExitStack()
+
+    def prepare(entry: HarnessInput) -> HarnessInput:
+        nonlocal submitted
+        if tools is not None:
+            registrations.enter_context(tools.register(session.cli_pid))
+        submitted = True
+        return entry
+
     try:
         async with asyncio.timeout(timeout_seconds):
             await session.start(resume=resume)
             expected = _opened_identity(session, expected)
             if codex_home is not None:
                 codex_floor = await _capture_opened_codex(session, codex_home, expected)
-            with tools.register(session.cli_pid) if tools is not None else nullcontext():
-                submitted = True
-                await session.deliver((input,))
+            with registrations:
+                if isinstance(session, AgySession):
+                    await session.deliver_with_opening((input,), prepare=prepare)
+                else:
+                    await session.deliver((prepare(input),))
                 terminal = await observed.wait(session, input.key, expected)
             outcome = _outcome(terminal, expected, observed, agy=isinstance(session, AgySession))
     except asyncio.CancelledError:

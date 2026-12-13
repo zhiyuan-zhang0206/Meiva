@@ -83,7 +83,14 @@ def agy_owner_record_path(home: Path, session_id: str) -> Path:
     return path
 
 
-def _raw_span(path: Path, start: int, end: int, *, file_id: tuple[int, int] | None = None) -> bytes:
+def read_agy_record_span(
+    path: Path,
+    start: int,
+    end: int,
+    *,
+    include_last: bool = False,
+    file_id: tuple[int, int] | None = None,
+) -> bytes:
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
         opened = os.fstat(fd)
@@ -99,7 +106,7 @@ def _raw_span(path: Path, start: int, end: int, *, file_id: tuple[int, int] | No
         data = stream.read(span_size)
         if len(data) != span_size:
             raise AgyOwnerRecordError("Antigravity record ended before its projected row")
-        if file_id is not None:
+        if include_last:
             data += stream.readline(MAX_BLOCK_BYTES - span_size + 1)
         if len(data) > MAX_BLOCK_BYTES or file_signature(opened) != file_signature(os.fstat(fd)):
             raise AgyOwnerRecordError("Antigravity record changed while reading")
@@ -163,7 +170,9 @@ def prove_agy_owner_turn(
     offsets = tuple(offset for offset, _digest in witness.planner_rows)
     if witness.input_key != input_key or start < sent.min_offset or not offsets:
         raise AgyOwnerRecordError("Antigravity record does not match the attributed ACP turn")
-    span = _raw_span(path, start, offsets[-1], file_id=witness.file_id)
+    span = read_agy_record_span(
+        path, start, offsets[-1], include_last=True, file_id=witness.file_id
+    )
     rows = _projection_rows(span, start, offsets)
     prompt, *planners = rows
     if not answers(prompt.fields, sent) or input_row_digest(prompt.fields) != input_digest:
@@ -202,18 +211,20 @@ def _projection_rows(data: bytes, start: int, offsets: Sequence[int]) -> tuple[R
 
 def _foreground_rows(rows: Sequence[RecordRow], planners: Sequence[RecordRow]) -> bool:
     return (
-        _row_role(rows[0]) == ("USER_INPUT", "USER_EXPLICIT", "DONE")
+        agy_row_role(rows[0]) == ("USER_INPUT", "USER_EXPLICIT", "DONE")
         and not any(row.fields.get("type") == "USER_INPUT" for row in rows[1:])
-        and all(_row_role(row) == ("PLANNER_RESPONSE", "MODEL", "DONE") for row in planners)
+        and all(agy_row_role(row) == ("PLANNER_RESPONSE", "MODEL", "DONE") for row in planners)
     )
 
 
-def _row_role(row: RecordRow) -> tuple[object, object, object]:
+def agy_row_role(row: RecordRow) -> tuple[object, object, object]:
     return row.fields.get("type"), row.fields.get("source"), row.fields.get("status")
 
 
 def read_agy_owner_reply(home: Path, evidence: AgyOwnerRecord) -> str:
-    span = _raw_span(agy_owner_record_path(home, evidence.session_id), evidence.start, evidence.end)
+    span = read_agy_record_span(
+        agy_owner_record_path(home, evidence.session_id), evidence.start, evidence.end
+    )
     if sha256(span).hexdigest() != evidence.digest:
         raise AgyOwnerRecordError("Antigravity reply record no longer matches its sealed span")
     if evidence.version == 2:

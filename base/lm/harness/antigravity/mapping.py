@@ -3,7 +3,6 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from pathlib import Path
 from typing import Protocol, TypeGuard
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
@@ -26,7 +25,6 @@ from base.lm.harness.events import (
     TurnStarted,
     Usage,
 )
-from base.lm.harness.session.transcript.record_file import RecordFile, RecordPrefix
 
 Frame = dict[str, object]
 _MISSING_STEP = object()
@@ -730,71 +728,3 @@ class NativeReply:
                 usage_uncertain=self.incomplete_span or not complete_usage,
             ),
         )
-
-
-@dataclass(slots=True)
-class IdleReplies:
-    offset: int
-    max_buffered_events: int
-    pending: bool = False
-    startup_prefix: RecordPrefix | None = None
-    reader: transcript_snapshot.IncrementalTranscriptReader | None = None
-    _signature: tuple[int, ...] | None = None
-    _frames: deque[Frame] = field(init=False)
-    _unregistered: tuple[BackgroundNotice, ...] = ()
-
-    def __post_init__(self) -> None:
-        self._frames = deque(maxlen=self.max_buffered_events)
-
-    def note_frame(self, frame: Frame) -> None:
-        self.pending = True
-        self._frames.append(frame)
-        self._signature = None
-
-    def replay(
-        self,
-        projection: OutputProjection | None,
-        session_id: str | None,
-        subagents: ChildLookup,
-        *,
-        home: Path | None,
-    ) -> tuple[OutputProjection, tuple[NativeReply, ...], bool] | None:
-        if any(notice.belongs_to(session_id, subagents) for notice in self._unregistered):
-            self._signature = None
-        transcript = self.changed(session_id, home=home, projecting=projection is not None)
-        if transcript is None:
-            return None
-        if self.startup_prefix is not None:
-            prefix, self.startup_prefix = self.startup_prefix, None
-            if transcript.matches_prefix:
-                self.offset = prefix.count
-        projection = projection or OutputProjection(self.offset)
-        projection.pending.extend(self._frames)
-        self._frames.clear()
-        _ = deque(projection.project(transcript.rows, idle=True), maxlen=0)
-        replies = tuple(projection.background_replies(transcript, session_id, subagents))
-        projection.retain_native_prefix(transcript.rows)
-        notices = projection.pending_notices(transcript.rows)
-        self._unregistered = tuple(n for n in notices if not n.belongs_to(session_id, subagents))
-        needed = bool(notices) or projection.has_undrained_native
-        if not needed:
-            self.offset = len(transcript.rows)
-        return projection, replies, needed
-
-    def changed(
-        self, session_id: str | None, *, home: Path | None, projecting: bool
-    ) -> transcript_snapshot.TranscriptSnapshot | None:
-        if not (self.pending or projecting) or session_id is None:
-            return None
-        path = transcript_snapshot.transcript_path(session_id, home=home)
-        if path is None:
-            return None
-        signature = RecordFile(path).watch_signature()
-        if signature is None or signature == self._signature:
-            return None
-        read = self.reader.read if self.reader else transcript_snapshot.TranscriptSnapshot.read
-        transcript = read(path, prefix=self.startup_prefix)
-        if transcript.file_id is None:
-            return None
-        self._signature = signature
-        return transcript

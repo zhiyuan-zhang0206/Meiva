@@ -92,8 +92,15 @@ A proved refusal, permission denial or limit response settles the inbox with
 an explicit `provider_status` and retains the provider session for the next
 input. Ambiguous, interrupted or unattributed outcomes require reconciliation.
 The provider may already have acted, so the owner holds the original input
-while its outcome is uncertain. Detached native work needs its own lifetime
-and publication independent of the foreground inbox operation.
+while its outcome is uncertain.
+
+The standalone owner retains Antigravity's ACP session while native
+background work runs. It watches the provider transcript even when a wake
+does not emit a live ACP update. On resume, the transcript prefix must match
+before historical rows can be excluded. A verified native notice and its
+reply become a separate publication. The owner checks the sealed reply span
+on read and deduplicates by session and native notice position. It keeps
+the last known foreground inbox receipt separately from these publications.
 
 An imported conversation must have a proven current legacy Agent and epoch
 binding covering the complete native transcript. The migration must settle
