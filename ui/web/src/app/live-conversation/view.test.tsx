@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { expect, it } from "vitest";
 
 import { createLiveChatClient, type LiveChatClient } from "@/lib/transport/frozen-chat/live";
+import { ApiError } from "@/lib/transport/api";
 import type { LiveChatAgent, LiveTurn } from "@/lib/transport/frozen-chat/live-wire";
 import { renderWithProviders } from "@/test-support/render";
 
@@ -40,13 +41,18 @@ function ConversationStatus({ client }: { client: LiveChatClient }) {
   );
 }
 
-function renderTurn(entry: LiveTurn, cancel?: () => Promise<unknown>) {
+function renderTurn(
+  entry: LiveTurn,
+  { cancel, timeline }: { cancel?: () => Promise<unknown>; timeline?: () => Promise<unknown> } = {},
+) {
   const scope = { roster: null, liveAgents: new Map([[agent.agent, agent]]) };
   const client = createLiveChatClient(
     () => scope,
-    (path) => path.includes("/cancel?") && cancel
-      ? cancel()
-      : Promise.resolve({ entries: [entry], next_before_id: null }),
+    (path) => {
+      if (path.includes("/cancel?") && cancel) return cancel();
+      if (path.includes("/questions?")) return Promise.resolve({ open: [] });
+      return timeline ? timeline() : Promise.resolve({ entries: [entry], next_before_id: null });
+    },
     (_path, signal) => new Promise<void>((resolve) => {
       signal.addEventListener("abort", () => resolve(), { once: true });
     }),
@@ -73,18 +79,21 @@ it.each([
 });
 
 it.each([
-  ["failed", "Failed"],
-  ["reconciliation_required", "Needs reconciliation"],
-] as const)("reports an exceptional %s turn", async (status, notice) => {
-  renderTurn({ ...initial, status, reply: null });
-  expect((await screen.findByRole("alert")).textContent).toBe(notice);
+  { status: "failed", failure_reason: "interrupted" },
+  { status: "failed", failure_reason: "not_submitted" },
+  { status: "reconciliation_required", failure_reason: "execution_uncertain" },
+] as const)("keeps the message and composer without showing $failure_reason", async (terminal) => {
+  renderTurn({ ...initial, ...terminal, reply: null });
+  expect(await screen.findByText(initial.input)).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByTestId("turn-notice").childElementCount).toBe(0);
+  expect(screen.getByRole("button", { name: "Send test message" }).hasAttribute("disabled")).toBe(false);
 });
 
-it("keeps the accepted message visible when the Owner reports an interruption", async () => {
-  renderTurn({ ...initial, status: "failed", failure_reason: "interrupted", reply: null });
-  expect((await screen.findByRole("alert")).textContent).toBe("Interrupted");
-  expect(screen.getByText(initial.input)).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Send test message" }).hasAttribute("disabled")).toBe(false);
+it("reports a rejected timeline read and leaves sending unavailable", async () => {
+  renderTurn(initial, { timeline: () => Promise.reject(new ApiError(404, "Conversation not found")) });
+  expect((await screen.findByRole("alert")).textContent).toBe("The conversation is unavailable.");
+  expect(screen.getByRole("button", { name: "Send test message" }).hasAttribute("disabled")).toBe(true);
 });
 
 it("reports when stopping leaves a turn to review", async () => {
@@ -96,10 +105,10 @@ it("reports when stopping leaves a turn to review", async () => {
 
 it("submits a stop once and keeps the composer clear after confirmation", async () => {
   let stops = 0;
-  const { queryClient } = renderTurn({ ...initial, status: "running", reply: null }, () => {
+  const { queryClient } = renderTurn({ ...initial, status: "running", reply: null }, { cancel: () => {
     stops += 1;
     return Promise.resolve({ ...initial, agent: agent.agent, status: "running", cancel_requested: true });
-  });
+  } });
   await screen.findByText(initial.input);
   const stop = screen.getByRole("button", { name: "Stop test turn" });
   fireEvent.click(stop);
@@ -110,7 +119,9 @@ it("submits a stop once and keeps the composer clear after confirmation", async 
 });
 
 it("reports an unconfirmed stop and keeps retry available", async () => {
-  renderTurn({ ...initial, status: "running", reply: null }, () => Promise.reject(new Error("cancel failed")));
+  renderTurn({ ...initial, status: "running", reply: null }, {
+    cancel: () => Promise.reject(new Error("cancel failed")),
+  });
   await screen.findByText(initial.input);
   const stop = screen.getByRole("button", { name: "Stop test turn" });
   fireEvent.click(stop);

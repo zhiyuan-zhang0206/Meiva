@@ -105,11 +105,8 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
   const canSend = available && row?.capabilities.submit === true && journal !== null &&
     sendIssue !== "sendJournalUnavailable";
   const latest = entries.at(-1);
-  const terminal = active === null ? latest : undefined;
-  const turnIssue = terminal?.status === "failed" ?
-    (terminal.failure_reason === "interrupted" ? "status.interrupted" : "status.failed") :
-    terminal?.status === "reconciliation_required" ?
-      (terminal.cancel_requested ? "stopNeedsReview" : "status.reconciliation_required") : null;
+  const stopNeedsReview = active === null && latest?.status === "reconciliation_required" &&
+    latest.cancel_requested === true;
   const stopUnconfirmed = target?.isError === true && !requested;
 
   async function submit(content: string, files: string[], _composerKey: string, quote?: ChatQuote) {
@@ -189,9 +186,9 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
       <>
         {timeline.isError && <p role="alert" className="px-4 pt-2 text-sm text-destructive">{t("timelineUnavailable")}</p>}
         {prior.isError && <p role="alert" className="px-4 pt-2 text-sm text-destructive">{t("earlierTimelineUnavailable")}</p>}
-        {(turnIssue !== null || latest?.reply_unavailable === true || sendIssue != null || stopUnconfirmed) && (
+        {(stopNeedsReview || latest?.reply_unavailable === true || sendIssue != null || stopUnconfirmed) && (
           <div className="px-4 py-1 text-sm text-muted-foreground">
-            {turnIssue && <p role="alert">{t(turnIssue)}</p>}
+            {stopNeedsReview && <p role="alert">{t("stopNeedsReview")}</p>}
             {latest?.reply_unavailable && <p>{unavailable}</p>}
             {stopUnconfirmed && <p role="alert">{t("stopUnconfirmed")}</p>}
             {sendIssue && <p role="alert">{t(sendIssue)}</p>}
