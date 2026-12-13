@@ -25,9 +25,17 @@ export interface LiveTurn {
   readonly cancel_requested?: boolean;
 }
 
-interface LiveTimelinePage {
+export interface PriorChatMessage {
+  readonly id: string;
+  readonly role: "user" | "assistant";
+  readonly content: string;
+  readonly created_at: string;
+}
+
+export interface LiveTimelinePage {
   readonly entries: LiveTurn[];
   readonly next_before_id: number | null;
+  readonly prior_messages?: readonly PriorChatMessage[];
 }
 
 export function record(value: unknown): value is Record<string, unknown> {
@@ -108,6 +116,28 @@ function turn(value: unknown): value is LiveTurn {
     (value.cancel_requested === undefined || typeof value.cancel_requested === "boolean");
 }
 
+function priorMessage(value: unknown): value is PriorChatMessage {
+  return record(value) && typeof value.id === "string" && /^[0-9a-f]{64}$/.test(value.id) &&
+    (value.role === "user" || value.role === "assistant") && typeof value.content === "string" &&
+    typeof value.created_at === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)$/.test(value.created_at) &&
+    Number.isFinite(Date.parse(value.created_at));
+}
+
+function readPriorMessages(value: unknown, cursor: number | null): readonly PriorChatMessage[] {
+  if (cursor !== null || !Array.isArray(value) || !value.every(priorMessage)) {
+    throw new Error("Invalid prior Chat messages.");
+  }
+  const seen = new Set<string>();
+  let previous = -Infinity;
+  for (const message of value) {
+    const at = Date.parse(message.created_at);
+    if (seen.has(message.id) || at < previous) throw new Error("Invalid prior Chat ordering.");
+    seen.add(message.id);
+    previous = at;
+  }
+  return value;
+}
+
 export function readLiveTimeline(value: unknown, before: number | null): LiveTimelinePage {
   if (!record(value) || !Array.isArray(value.entries) || !value.entries.every(turn)) {
     throw new Error("Invalid live Chat timeline.");
@@ -121,7 +151,11 @@ export function readLiveTimeline(value: unknown, before: number | null): LiveTim
   if (cursor !== null && (!integer(cursor, 1) || value.entries.length === 0 || cursor !== last)) {
     throw new Error("Invalid live Chat timeline cursor.");
   }
-  return { entries: value.entries, next_before_id: cursor };
+  return {
+    entries: value.entries,
+    next_before_id: cursor,
+    ...(value.prior_messages === undefined ? {} : { prior_messages: readPriorMessages(value.prior_messages, cursor) }),
+  };
 }
 
 export function checkLiveSubmission(value: unknown, agent: LiveChatAgent, operationKey: string) {

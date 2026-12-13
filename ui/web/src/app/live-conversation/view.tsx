@@ -11,7 +11,7 @@ import { ApiError, loadPendingSends, type PendingSendIO } from "@/lib/transport/
 import { useApi } from "@/lib/transport/transport-context";
 
 import { completeLiveSend, preserveLiveSend, RetryTextMismatch } from "./send";
-import { currentLiveTurn, liveTimelineItems } from "./timeline";
+import { currentLiveTurn, currentTimelineItems } from "./timeline";
 import { draftTimelineItems, useLiveStream } from "./use-live-stream";
 
 function savedSend(journal: PendingSendIO | null, agent: string) {
@@ -63,8 +63,8 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
     scopedData?.pages.toReversed().flatMap((page) => page.entries.toReversed()) ?? [],
   [scopedData]);
   const unavailable = t("replyUnavailable");
-  const items = useMemo(() => agent === undefined ? [] : liveTimelineItems(entries, unavailable, agent),
-    [entries, agent, unavailable]);
+  const items = useMemo(() => agent === undefined ? [] : currentTimelineItems(scopedData?.pages, entries, unavailable, agent),
+    [scopedData, entries, agent, unavailable]);
   const active = row === undefined ? null : currentLiveTurn(entries, row);
   const target = active !== null && stop.variables?.turn.inbox_id === active.inbox_id &&
     stop.variables.grant.agent === row?.agent && stop.variables.turn.generation === active.generation ? stop : null;

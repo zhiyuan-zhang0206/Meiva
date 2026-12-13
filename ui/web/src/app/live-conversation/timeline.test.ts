@@ -1,0 +1,49 @@
+import { expect, it } from "vitest";
+
+import type { LiveTimelinePage, LiveTurn } from "@/lib/transport/frozen-chat/live-wire";
+
+import { currentTimelineItems } from "./timeline";
+
+const agent = "0190a000-0000-7000-8000-000000000001";
+const prior = [
+  { id: "a".repeat(64), role: "user", content: "Earlier question", created_at: "2026-02-02T12:00:00Z" },
+  { id: "b".repeat(64), role: "assistant", content: "Earlier answer", created_at: "2026-02-02T12:00:01Z" },
+] as const;
+const fresh: LiveTurn = {
+  inbox_id: 1,
+  generation: 0,
+  input_source: "operator",
+  input: "New question",
+  reply: "New answer",
+  status: "completed",
+};
+
+it("renders the prior block even when there are no live turns", () => {
+  const items = currentTimelineItems([{ entries: [], next_before_id: null, prior_messages: prior }], [], "Unavailable", agent);
+  expect(items.map(({ kind, source, payload, created_at, inbound_id }) => ({ kind, source, payload, created_at, inbound_id }))).toEqual([
+    { kind: "inbound_chat", source: "user", payload: "Earlier question", created_at: prior[0].created_at, inbound_id: null },
+    { kind: "agent_chat", source: null, payload: "Earlier answer", created_at: prior[1].created_at, inbound_id: null },
+  ]);
+});
+
+it("joins the terminal block before live turns, preserving one stable item per message across re-reads", () => {
+  const latest: LiveTimelinePage = {
+    entries: [{ ...fresh, inbox_id: 2 }],
+    next_before_id: 2,
+  };
+  const terminal: LiveTimelinePage = {
+    entries: [fresh],
+    next_before_id: null,
+    prior_messages: prior,
+  };
+  const turns = [fresh, ...latest.entries];
+  expect(currentTimelineItems([latest], latest.entries, "Unavailable", agent).map(({ payload }) => payload))
+    .toEqual(["New question", "New answer"]);
+  const items = currentTimelineItems([latest, terminal], turns, "Unavailable", agent);
+  expect(items.map(({ payload }) => payload))
+    .toEqual(["Earlier question", "Earlier answer", "New question", "New answer", "New question", "New answer"]);
+  expect(new Set(items.map(({ item_id }) => item_id)).size).toBe(6);
+  expect(items.every(({ runtimeQuoteEligible }) => runtimeQuoteEligible === false)).toBe(true);
+  expect(items.map(({ item_id }) => item_id))
+    .toEqual(currentTimelineItems([{ ...latest }, { ...terminal }], turns, "Unavailable", agent).map(({ item_id }) => item_id));
+});

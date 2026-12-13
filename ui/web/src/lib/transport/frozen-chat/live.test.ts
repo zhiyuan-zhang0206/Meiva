@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { HttpTransport } from "../transport";
 import { createFrozenChatApi } from "./api";
-import { readLiveRoster, type LiveChatAgent, type LiveTurn } from "./live-wire";
+import { readLiveRoster, readLiveTimeline, type LiveChatAgent, type LiveTurn } from "./live-wire";
 
 const live: LiveChatAgent = {
   agent: "018f4a49-52fd-7afd-8291-c1e0ec45a121", alias: "42",
@@ -108,6 +108,29 @@ describe("live Chat transport", () => {
       [`${base}/inbox?generation=3`, "POST", '{"operation_key":"node-send-v2:once","content":"Hello"}', "same-origin", nodeBrowserOrigin()],
       [`${base}/turns/37/cancel?generation=3`, "POST", '{"generation":3}', "same-origin", nodeBrowserOrigin()],
     ]);
+  });
+
+  it("keeps earlier completed messages on the terminal page outside the inbox cursor", async () => {
+    const prior = [
+      { id: "a".repeat(64), role: "user", content: "An earlier question", created_at: "2026-01-15T08:00:00Z" },
+      { id: "b".repeat(64), role: "assistant", content: "An earlier answer", created_at: "2026-01-15T08:00:00.010001Z" },
+    ];
+    const { client } = await connected((path) => Promise.resolve(Response.json(
+      path === rosterPath ? { agents: [live] } : { entries: [], next_before_id: null, prior_messages: prior },
+    )));
+    await client.roster(signalled);
+    expect(await client.timeline(live.agent, null, signalled)).toEqual({ entries: [], next_before_id: null, prior_messages: prior });
+    expect(readLiveTimeline({ entries: [turn], next_before_id: null, prior_messages: prior }, null).prior_messages).toEqual(prior);
+    expect(() => readLiveTimeline({ entries: [turn], next_before_id: turn.inbox_id, prior_messages: prior }, null)).toThrow("Invalid prior Chat");
+    for (const bad of [
+      [prior[1], prior[0]],
+      [prior[0], prior[0]],
+      [{ ...prior[0], role: "tool" }],
+      [{ ...prior[0], id: "not-a-message-id" }],
+      [{ ...prior[0], created_at: "2026-01-15T08:00:00" }],
+    ]) {
+      expect(() => readLiveTimeline({ entries: [], next_before_id: null, prior_messages: bad }, null)).toThrow("Invalid prior Chat");
+    }
   });
 
   it("reads only the two fixed documents through the current generation and discards old placement replies", async () => {

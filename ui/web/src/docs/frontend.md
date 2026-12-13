@@ -37,6 +37,11 @@ verified legacy number in `/?agent_id=`. Each live request carries the grant's
 generation and sends through its authorized owner. Empty rosters and empty live
 timelines work without an archive.
 
+An Owner can include earlier completed messages at the end of its normal
+timeline. The Chat page shows those messages in order before the first live
+turn when the oldest page loads. Their stable identifiers belong to message
+display and do not participate in inbox operations or pagination.
+
 The title and sidebar show current labels and approved parent links when
 configured. The title bar opens Shared context. Its own controls switch
 between Shared context, Ongoing, and Inspector even with an empty conversation.
