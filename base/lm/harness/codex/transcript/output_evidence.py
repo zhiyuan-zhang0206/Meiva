@@ -23,7 +23,7 @@ from base.lm.harness.session.transcript.entries import MAIN_RECORD, Anomaly, Not
 
 _HARNESS_PROVENANCE = {"provenance": {"type": "harness", "hook": False}}
 _COLLABORATION_PROVENANCE = {"provenance": {"type": "tool", "namespace": "collaboration"}}
-_CONTEXT_FIELDS: dict[str, tuple[str, dict[str, object]]] = {
+_CONTEXT_FIELDS: dict[str, tuple[str, Mapping[str, object]]] = {
     "model.base_instructions": ("developer", _HARNESS_PROVENANCE),
     "host_skills.instructions": ("developer", {"provenance": {"type": "skills"}}),
     "permissions.instructions": ("developer", _HARNESS_PROVENANCE),
