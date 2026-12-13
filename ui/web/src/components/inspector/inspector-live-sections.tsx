@@ -258,6 +258,7 @@ interface FrozenLiveness {
   created: string | null | undefined;
   machine: string | undefined;
   pending: boolean;
+  failure?: { fetching: boolean; retry: () => void };
 }
 
 export function LivenessSection(props: LiveLiveness | FrozenLiveness) {
@@ -279,6 +280,7 @@ export function LivenessSection(props: LiveLiveness | FrozenLiveness) {
           created={frozen ? props.created : inspect?.spawned_at}
           machine={frozen ? props.machine : inspect?.machine}
           status={status}
+          unavailable={frozen && props.failure !== undefined}
         />
       ) : !props.pending ? (
         <InspectReadError
@@ -288,14 +290,23 @@ export function LivenessSection(props: LiveLiveness | FrozenLiveness) {
           onRetry={props.onRetry}
         />
       ) : null}
+      {frozen && props.failure && (
+        <InspectReadError
+          message={t("loadFailed")}
+          retryLabel={t("retryInspector")}
+          pending={props.failure.fetching}
+          onRetry={props.failure.retry}
+        />
+      )}
     </Section>
   );
 }
 
-function LivenessMetrics({ created, machine, status }: {
+function LivenessMetrics({ created, machine, status, unavailable }: {
   created: string | null | undefined;
   machine: string | undefined;
   status: string | undefined;
+  unavailable: boolean;
 }) {
   const t = useTranslations("inspector");
   const now = useNow(1_000, useWallNow());
@@ -305,8 +316,8 @@ function LivenessMetrics({ created, machine, status }: {
     : t("noData");
   return (
     <div className="grid grid-cols-2 gap-1">
-      <Metric className="col-span-2" label={t("metricCreated")} value={creation} />
-      <Metric label={t("metricMachine")} value={machine ?? t("noData")} />
+      {(created != null || !unavailable) && <Metric className="col-span-2" label={t("metricCreated")} value={creation} />}
+      {(machine !== undefined || !unavailable) && <Metric label={t("metricMachine")} value={machine ?? t("noData")} />}
       {status !== undefined && <Metric label={t("metricStatus")} value={status} />}
     </div>
   );

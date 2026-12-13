@@ -63,6 +63,7 @@ function useInspectorScroll(agentId: number) {
 
 function FrozenInspectorPanel({ agentId }: Pick<InspectorPanelProps, "agentId">) {
   const { open } = useInspectorOpen();
+  const { inspectorHours: hours, setInspectorHours: setHours } = useInspectorHours();
   const client = useApi();
   const reader = client.frozenInspector;
   const agent = reader?.identity(agentId);
@@ -86,6 +87,7 @@ function FrozenInspectorPanel({ agentId }: Pick<InspectorPanelProps, "agentId">)
   if (!open) return null;
   const snapshot = details.data;
   const effort = snapshot?.reasoning_effort;
+  const readState = details.isError ? "failed" : details.isLoading ? "pending" : "ready";
   return (
     <aside className={cn("h-full w-full bg-background", FLEX, FLEX_COL, MIN_H_0)}>
       <ScrollArea ref={scrollRef} className={cn("text-[11.5px]", MIN_H_0, FLEX_1)}>
@@ -94,12 +96,15 @@ function FrozenInspectorPanel({ agentId }: Pick<InspectorPanelProps, "agentId">)
             frozen
             created={snapshot?.spawned_at}
             machine={agent?.original_machine ?? agent?.owner}
-            pending={details.isLoading && snapshot === undefined}
+            pending={readState === "pending" && snapshot === undefined}
+            failure={readState === "failed" ? {
+              fetching: details.isFetching, retry: () => { void details.refetch(); },
+            } : undefined}
           />
           {agent && <ConfigurationSection harness={agent.harness} inspect={{
             config_overlay: { llm_model: snapshot?.llm_model, ...(effort == null ? {} : { reasoning_effort: effort }) },
           }} />}
-          <CostActivitySection frozen />
+          <CostActivitySection frozen activity={snapshot?.activity} readState={readState} hours={hours} onHoursChange={setHours} />
         </div>
       </ScrollArea>
     </aside>

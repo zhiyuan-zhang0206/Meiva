@@ -57,10 +57,12 @@ scroll-to-top reset the former remount gave a new selection.
 
 Frozen Chat uses the same Liveness, Configuration and Activity sections.
 Liveness displays the original creation time and machine when verified.
-Configuration uses the signed harness and archived model settings. Activity
-shows `No data` because the signed context does not contain the cost and usage
-ledger. The archive exposes no live status, time-window picker or refresh
-controls. The surrounding Chat header remains the place that identifies the
-selected Agent.
+Configuration uses the signed harness and archived model settings. When the
+signed context includes verified Activity statistics, the original cost and
+usage grid selects among the five frozen windows and displays the snapshot
+time. A successful older context without Activity shows `No data`; an
+unsuccessful context read offers a retry of that same signed request.
+The archive exposes no live status or statistics refresh. The surrounding
+Chat header identifies the selected Agent.
 
 Parent: [Frontend Components](../frontend-components.md).

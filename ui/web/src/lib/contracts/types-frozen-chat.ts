@@ -1,3 +1,7 @@
+import type { components } from "./types-generated";
+
+export const INSPECTOR_ACTIVITY_WINDOWS = [null, 0, 1, 24, 168] as const;
+
 export interface FrozenChatAgent {
   readonly agent: string;
   readonly alias: string;
@@ -24,6 +28,10 @@ export interface FrozenInspectorFacts {
   readonly spawned_at?: string | null;
   readonly llm_model?: string | null;
   readonly reasoning_effort?: string | null;
+  readonly activity?: {
+    readonly as_of: string;
+    readonly windows: readonly components["schemas"]["AgentInspectStatistics"][];
+  };
 }
 
 export interface FrozenChatTimelineEntry {

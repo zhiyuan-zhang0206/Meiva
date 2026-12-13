@@ -36,6 +36,7 @@
   "unnamed": "(unnamed)",
   "sectionConfigOverlay": "Configuration",
   "sectionCostActivity": "Activity",
+  "activityAsOf": "As of {instant}",
   "metricCostSubscription": "Cost (subscription)",
   "metricCostApi": "Cost (API)",
   "metricLlmCalls": "LLM calls",

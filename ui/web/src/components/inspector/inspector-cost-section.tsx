@@ -8,8 +8,9 @@ import { WindowSelect } from "@/components/agents/window-select";
 import { InlineError } from "@/components/ui/inline-error";
 import { ContextButton } from "@/components/inspector/context-breakdown";
 import { Metric, Section } from "@/components/inspector/inspector-section";
-import type { AgentInspectStatistics } from "@/lib/contracts/types";
+import { INSPECTOR_ACTIVITY_WINDOWS, type AgentInspectStatistics, type FrozenInspectorFacts } from "@/lib/contracts/types";
 import { formatTokens } from "@/lib/format/format-number";
+import { useTimeFormat } from "@/lib/format/use-time-format";
 import { cn } from "@/lib/format/utils";
 import { FLEX } from "@/lib/layout/layout";
 import { useTokenUsageSnapshot } from "@/lib/inspector/use-token-usage";
@@ -20,13 +21,7 @@ import { useTokenUsageSnapshot } from "@/lib/inspector/use-token-usage";
 // meiva:link ui/web/src/docs/frontend-components/inspector/inspector.md
 type InspectorKey = Parameters<ReturnType<typeof useTranslations<"inspector">>>[0];
 
-const WINDOWS: { labelKey: InspectorKey; value: number | null }[] = [
-  { labelKey: "windowAll", value: null },
-  { labelKey: "window5m", value: 0 },
-  { labelKey: "window1h", value: 1 },
-  { labelKey: "window24h", value: 24 },
-  { labelKey: "window7d", value: 168 },
-];
+const WINDOW_LABELS = ["windowAll", "window5m", "window1h", "window24h", "window7d"] as const satisfies readonly InspectorKey[];
 
 export function InspectReadError({ message, retryLabel, pending, onRetry }: {
   message: string;
@@ -106,12 +101,63 @@ interface LiveCostActivity {
   onRefresh: () => void;
 }
 
-export function CostActivitySection(props: LiveCostActivity | { frozen: true }) {
+interface FrozenCostActivity {
+  frozen: true;
+  activity: FrozenInspectorFacts["activity"];
+  readState: "pending" | "failed" | "ready";
+  hours: number | null;
+  onHoursChange: (hours: number | null) => void;
+}
+
+export function CostActivitySection(props: LiveCostActivity | FrozenCostActivity) {
+  return "frozen" in props ? <FrozenCostActivitySection {...props} /> : <LiveCostActivitySection {...props} />;
+}
+
+function ActivityWindows({ hours, onHoursChange, appliedHours }: {
+  hours: number | null;
+  onHoursChange: (hours: number | null) => void;
+  appliedHours?: number | null;
+}) {
   const t = useTranslations("inspector");
-  if ("frozen" in props) {
-    return <ActivitySection><p className="text-muted-foreground">{t("noData")}</p></ActivitySection>;
+  return (
+    <WindowSelect
+      value={hours == null ? "all" : String(hours)}
+      options={INSPECTOR_ACTIVITY_WINDOWS.map((value, index) => {
+        const label = t(WINDOW_LABELS[index]);
+        return {
+          value: String(value ?? "all"),
+          label: value === hours && appliedHours != null && value != null && appliedHours < value
+            ? `${label} · ${appliedHours}h` : label,
+        };
+      })}
+      onChange={(value) => onHoursChange(value === "all" ? null : Number(value))}
+      ariaLabel={t("windowAriaLabel")}
+      className="cursor-pointer rounded border border-border bg-transparent px-1 py-0.5 text-[10px] text-muted-foreground hover:text-foreground focus:ring-1 focus:ring-ring focus:outline-none"
+    />
+  );
+}
+
+function FrozenCostActivitySection({ activity, readState, hours, onHoursChange }: FrozenCostActivity) {
+  const t = useTranslations("inspector");
+  const { formatAbsolute } = useTimeFormat();
+  const selected = activity?.windows.find((window) => window.window_hours === hours) ?? activity?.windows[0];
+  if (!activity || !selected) {
+    return (
+      <ActivitySection loading={readState === "pending"} hideSpinner>
+        <p className="text-muted-foreground" role={readState === "failed" ? "status" : undefined}>
+          {t(readState === "failed" ? "windowedUnavailable" : "noData")}
+        </p>
+      </ActivitySection>
+    );
   }
-  return <LiveCostActivitySection {...props} />;
+  return (
+    <ActivitySection action={<ActivityWindows hours={selected.window_hours ?? null} onHoursChange={onHoursChange} />}>
+      <CostActivityMetrics cost={selected.cost} />
+      <p className="text-[10px] text-muted-foreground">
+        <time dateTime={activity.as_of}>{t("activityAsOf", { instant: formatAbsolute(activity.as_of) })}</time>
+      </p>
+    </ActivitySection>
+  );
 }
 
 function LiveCostActivitySection({
@@ -125,18 +171,6 @@ function LiveCostActivitySection({
   onRefresh,
 }: LiveCostActivity) {
   const t = useTranslations("inspector");
-  const cost = inspect?.cost;
-  // meiva:note
-  // Two cost blocks, one per billing mode, each naming its own mode in the label:
-  // `Cost (subscription)` covers the calls a subscription already paid for (their
-  // usage-time price is list value consumed, not money owed) and `Cost (API)` the
-  // metered calls the account is billed for. A block is rendered only when its
-  // amount is above zero — a zero amount is not a cost and the block disappears
-  // whole, unpriced calls included (user ruling 2026-11-08, restated by 405 the
-  // same day; the unpriced count still rides the sub-line of a block that shows).
-  // One agent can show both: a restart can move it to another harness, and the
-  // ledger keeps every call under the agent.
-  // meiva:link ui/web/src/docs/frontend-components/inspector/activity.md
   return (
     <ActivitySection
       loading={!inspect && !failed && pending}
@@ -152,26 +186,7 @@ function LiveCostActivitySection({
           >
             <RefreshCw className={cn("size-3.5", Boolean(inspect) && fetching && "animate-spin")} />
           </button>
-          <WindowSelect
-            value={hours == null ? "all" : String(hours)}
-            options={WINDOWS.map((w) => {
-              const label = t(w.labelKey);
-              const appliedHours = inspect?.applied_window_hours;
-              return {
-                value: String(w.value ?? "all"),
-                label:
-                  w.value === hours &&
-                  appliedHours != null &&
-                  w.value != null &&
-                  appliedHours < w.value
-                    ? `${label} · ${appliedHours}h`
-                    : label,
-              };
-            })}
-            onChange={(v) => onHoursChange(v === "all" ? null : Number(v))}
-            ariaLabel={t("windowAriaLabel")}
-            className="cursor-pointer rounded border border-border bg-transparent px-1 py-0.5 text-[10px] text-muted-foreground hover:text-foreground focus:ring-1 focus:ring-ring focus:outline-none"
-          />
+          <ActivityWindows hours={hours} onHoursChange={onHoursChange} appliedHours={inspect?.applied_window_hours} />
         </span>
       }
     >
@@ -184,44 +199,50 @@ function LiveCostActivitySection({
             onRetry={onRefresh}
           />
         ) : null
-      ) : (
-        <div className="space-y-1">
-          {cost ? (
-            <div className="grid grid-cols-2 gap-1">
-              {cost.cost_usd_subscription > 0 ? (
-                <Metric
-                  label={t("metricCostSubscription")}
-                  value={usd(cost.cost_usd_subscription)}
-                  sub={unpricedLine(t, cost.unpriced_calls_subscription)}
-                  valueTestId="inspector-cost-subscription"
-                />
-              ) : null}
-              {cost.cost_usd_api > 0 ? (
-                <Metric
-                  label={t("metricCostApi")}
-                  value={usd(cost.cost_usd_api)}
-                  sub={unpricedLine(t, cost.unpriced_calls_api)}
-                  valueTestId="inspector-cost-api"
-                />
-              ) : null}
-              <Metric label={t("metricLlmCalls")} value={String(cost.llm_calls)} />
-              <Metric
-                label={t("metricTokens")}
-                value={`${formatTokens(cost.tokens_in)} / ${formatTokens(cost.tokens_out)}`}
-              />
-              <Metric
-                label={t("metricCacheHit")}
-                value={
-                  cost.cache_hit_pct === null
-                    ? "N/A"
-                    : `${cost.cache_hit_pct.toFixed(2)}%`
-                }
-              />
-            </div>
-          ) : null}
-        </div>
-      )}
+      ) : <CostActivityMetrics cost={inspect.cost} />}
     </ActivitySection>
+  );
+}
+
+// meiva:note
+// Two cost blocks, one per billing mode, each naming its own mode in the label:
+// `Cost (subscription)` covers the calls a subscription already paid for (their
+// usage-time price is list value consumed, not money owed) and `Cost (API)` the
+// metered calls the account is billed for. A block is rendered only when its
+// amount is above zero — a zero amount is not a cost and the block disappears
+// whole, unpriced calls included (user ruling 2026-11-08, restated by 405 the
+// same day; the unpriced count still rides the sub-line of a block that shows).
+// One agent can show both: a restart can move it to another harness, and the
+// ledger keeps every call under the agent.
+// meiva:link ui/web/src/docs/frontend-components/inspector/activity.md
+function CostActivityMetrics({ cost }: { cost: AgentInspectStatistics["cost"] | null | undefined }) {
+  const t = useTranslations("inspector");
+  return (
+    <div className="space-y-1">
+      {cost ? (
+        <div className="grid grid-cols-2 gap-1">
+          {cost.cost_usd_subscription > 0 ? (
+            <Metric
+              label={t("metricCostSubscription")}
+              value={usd(cost.cost_usd_subscription)}
+              sub={unpricedLine(t, cost.unpriced_calls_subscription)}
+              valueTestId="inspector-cost-subscription"
+            />
+          ) : null}
+          {cost.cost_usd_api > 0 ? (
+            <Metric
+              label={t("metricCostApi")}
+              value={usd(cost.cost_usd_api)}
+              sub={unpricedLine(t, cost.unpriced_calls_api)}
+              valueTestId="inspector-cost-api"
+            />
+          ) : null}
+          <Metric label={t("metricLlmCalls")} value={String(cost.llm_calls)} />
+          <Metric label={t("metricTokens")} value={`${formatTokens(cost.tokens_in)} / ${formatTokens(cost.tokens_out)}`} />
+          <Metric label={t("metricCacheHit")} value={cost.cache_hit_pct === null ? "N/A" : `${cost.cache_hit_pct.toFixed(2)}%`} />
+        </div>
+      ) : null}
+    </div>
   );
 }
 

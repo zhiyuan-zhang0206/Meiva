@@ -100,7 +100,7 @@ export function createFrozenChatApi(transport: HttpTransport, adapt: FrozenChatT
 
   async function fetchContext<T>(
     agentId: number, kind: FrozenContextKind,
-    decode: (payload: unknown, agent: FrozenChatAgent, pin: string) => T, signal?: AbortSignal,
+    decode: (payload: unknown, agent: FrozenChatAgent, pin: string, snapshotAt: string) => T, signal?: AbortSignal,
   ): Promise<T> {
     const current = authorized();
     const agent = signedAgent(current, agentId);
@@ -119,7 +119,7 @@ export function createFrozenChatApi(transport: HttpTransport, adapt: FrozenChatT
         throw error;
       });
     if (session !== current || signal?.aborted) throw new DOMException("Chat request expired", "AbortError");
-    return decode(payload, agent, pin);
+    return decode(payload, agent, pin, current.roster.snapshot_at);
   }
 
   async function fetchAround(

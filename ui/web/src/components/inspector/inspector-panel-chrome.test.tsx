@@ -6,11 +6,12 @@ import { useStore } from "@/lib/state/store";
 import { transport } from "@/test-support/fake-api";
 import { ApiProvider } from "@/lib/transport/transport-context";
 
-import type {
-  AgentInspectLive,
-  AgentInspectStatistics,
-  FrozenChatAgent,
-  FrozenInspectorFacts,
+import {
+  INSPECTOR_ACTIVITY_WINDOWS,
+  type AgentInspectLive,
+  type AgentInspectStatistics,
+  type FrozenChatAgent,
+  type FrozenInspectorFacts,
 } from "@/lib/contracts/types";
 import {
   cleanupInspectorTest,
@@ -376,9 +377,9 @@ it("keeps the original metric sections and omits identity, status and unsupporte
       </QueryClientProvider>
     );
   }
-  const browser = fakeBrowser();
-  browser.session.write("meiva.frozen-chat.inspector:1", "1");
-  browser.session.write("meiva.frozen-chat.inspector:2", "1");
+  const browser = fakeBrowser({ session: {
+    "meiva.frozen-chat.inspector:1": "1", "meiva.frozen-chat.inspector:2": "1",
+  } });
   try {
     act(() => useStore.setState({ activeId: 1 }));
     const surface = renderWithBrowser(page(1), { browser });
@@ -405,12 +406,74 @@ it("keeps the original metric sections and omits identity, status and unsupporte
     await waitFor(() => expect(read).toHaveBeenLastCalledWith(2, expect.any(AbortSignal)));
     expect(await screen.findByText("fixture-owner")).toBeTruthy();
     expect(screen.queryByText("Fixture First Model")).toBeNull();
-    expect(screen.queryByRole("button", { name: /retry|refresh/i })).toBeNull();
+    expect(screen.getByText("Windowed inspector data unavailable")).toBeTruthy();
+    expect(screen.queryByText("No data")).toBeNull();
+    expect(screen.getByText("Failed to load")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry inspector" }));
+    await waitFor(() => expect(read.mock.calls.filter(([id]) => id === 2)).toHaveLength(2));
+    expect(screen.queryByRole("button", { name: /refresh/i })).toBeNull();
     expect(getAgentInspectStatistics).not.toHaveBeenCalled();
     expect(getAgentInspectLive).not.toHaveBeenCalled();
     browser.session.remove("meiva.frozen-chat.inspector:2");
     surface.rerender(page(2));
     expect(screen.queryByRole("complementary")).toBeNull();
+  } finally {
+    act(() => useStore.setState({ activeId: null }));
+  }
+});
+
+
+it("renders the five issued Activity windows through the original metrics without a network refresh", async () => {
+  const asOf = "2026-12-13T08:25:14.058208Z";
+  const pin = "c".repeat(64);
+  const row: FrozenChatAgent = {
+    agent: "0190a000-0000-7000-8000-000000000001", alias: "1", owner: "fixture-owner",
+    original_machine: null, label: null, parent_alias: null, harness: "codex",
+  };
+  const scope: FrozenInspectorFacts = {
+    state: "ready", ...row, manifest_sha256: pin, spawned_at: asOf,
+    activity: {
+      as_of: asOf,
+      windows: INSPECTOR_ACTIVITY_WINDOWS.map((hours, index) => ({
+        agent_id: 1, window_hours: hours, applied_window_hours: hours,
+        cost: {
+          ...fixture().cost, cost_usd_api: index / 100, cost_usd_subscription: 0.004,
+          llm_calls: 20 + index, cache_hit_pct: 27.5, tokens_in: 2000, tokens_out: 1000,
+        },
+      })),
+    },
+  };
+  const read = vi.fn(() => Promise.resolve(scope));
+  const browser = fakeBrowser({ session: { "meiva.frozen-chat.inspector:1": "1" } });
+  try {
+    act(() => useStore.setState({ activeId: 1 }));
+    renderWithBrowser(
+      <QueryClientProvider client={createInspectorQueryClient()}>
+        <ApiProvider api={{
+          ...transport, frozenInspector: { read, identity: () => row, manifestSha256: () => pin },
+        }} frozenChat>
+          <InspectorPanel agentId={1} />
+        </ApiProvider>
+      </QueryClientProvider>,
+      { browser },
+    );
+    const select = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Cost + activity window" });
+    expect(Array.from(select.options, (option) => option.textContent)).toEqual(["All", "5m", "1h", "24h", "7d"]);
+    const activity = screen.getByText("Activity").closest("section")!;
+    expect(activity.querySelector("time")?.getAttribute("datetime")).toBe(asOf);
+    expect(within(activity).getByText(/As of/)).toBeTruthy();
+    fireEvent.change(select, { target: { value: "all" } });
+    expect(within(activity).getByText("20")).toBeTruthy();
+    expect(within(activity).queryByText("Cost (API)")).toBeNull();
+    fireEvent.change(select, { target: { value: "1" } });
+    expect(within(activity).getByText("22")).toBeTruthy();
+    expect(within(activity).getByText("2.0k / 1.0k")).toBeTruthy();
+    expect(within(activity).getByText("27.50%")).toBeTruthy();
+    expect(within(activity).getByTestId("inspector-cost-api").textContent).toBe("$0.0200");
+    expect(within(activity).getByTestId("inspector-cost-subscription").textContent).toBe("$0.0040");
+    expect(within(activity).queryByRole("button", { name: /refresh/i })).toBeNull();
+    expect(read).toHaveBeenCalledOnce();
+    expect(getAgentInspectStatistics).not.toHaveBeenCalled();
   } finally {
     act(() => useStore.setState({ activeId: null }));
   }

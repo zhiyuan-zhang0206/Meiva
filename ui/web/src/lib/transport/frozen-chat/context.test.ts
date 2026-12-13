@@ -1,5 +1,7 @@
 import { expect, it, vi } from "vitest";
 
+import { INSPECTOR_ACTIVITY_WINDOWS } from "../../contracts/types";
+
 import type { HttpTransport } from "../transport";
 import { createFrozenChatApi } from "./api";
 
@@ -96,4 +98,38 @@ it("binds archived Inspector data to the signed owner, Agent and exact manifest"
   }
   await api.logout();
   expect(api.frozenInspector.manifestSha256()).toBeUndefined();
+});
+
+
+it("reads only the five original Activity windows at the exact authenticated archive instant", async () => {
+  const asOf = "2026-12-13T08:00:00.123456Z";
+  const cost = {
+    cost_usd: 0.1, cost_usd_api: 0.1, cost_usd_subscription: 0,
+    unpriced_calls: 0, unpriced_calls_api: 0, unpriced_calls_subscription: 0, llm_calls: 4,
+    incomplete_usage_reports: 0, tokens_in: 122, tokens_out: 34, tokens_cached: 10,
+    tokens_reasoning: 2, cache_hit_pct: 11.81,
+  };
+  const windows = INSPECTOR_ACTIVITY_WINDOWS.map((hours) => ({
+    agent_id: 405, window_hours: hours, applied_window_hours: hours, cost,
+  }));
+  const activity = { as_of: "2026-12-13T16:00:00.123456+08:00", windows };
+  const base = {
+    state: "ready", alias: row.alias, agent: row.agent, owner: row.owner, harness: row.harness,
+    manifest_sha256: manifest,
+  };
+  let payload: object = { ...base, activity };
+  const { api } = await open(() => Promise.resolve(Response.json(payload)), { ...signedRoster, snapshot_at: asOf });
+  expect((await api.frozenInspector.read(405)).activity).toEqual(activity);
+  for (const invalid of [
+    { ...activity, as_of: "2026-12-13T08:00:00.123455Z" },
+    { ...activity, windows: windows.toReversed() },
+    { ...activity, windows: [...windows.slice(0, 4), { ...windows[4], agent_id: 406 }] },
+    { ...activity, windows: [...windows.slice(0, 4), { ...windows[4], applied_window_hours: 1 }] },
+    { ...activity, windows: [...windows.slice(0, 4), { ...windows[4], cost: { ...cost, llm_calls: 1.5 } }] },
+  ]) {
+    payload = { ...base, activity: invalid };
+    await expect(api.frozenInspector.read(405)).rejects.toMatchObject({ status: 502 });
+  }
+  payload = base;
+  expect((await api.frozenInspector.read(405)).activity).toBeUndefined();
 });

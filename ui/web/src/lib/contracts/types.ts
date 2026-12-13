@@ -48,13 +48,14 @@ export {
   type TokenUsageEvent,
 } from "./types-events";
 
-export type {
-  FrozenChatAgent,
-  FrozenChatRoster,
-  FrozenChatTimelineEntry,
-  FrozenChatTimelineOptions,
-  FrozenChatTimelinePage,
-  FrozenInspectorFacts,
+export {
+  INSPECTOR_ACTIVITY_WINDOWS,
+  type FrozenChatAgent,
+  type FrozenChatRoster,
+  type FrozenChatTimelineEntry,
+  type FrozenChatTimelineOptions,
+  type FrozenChatTimelinePage,
+  type FrozenInspectorFacts,
 } from "./types-frozen-chat";
 
 export {
