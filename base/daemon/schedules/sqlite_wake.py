@@ -40,7 +40,8 @@ def prepare_wake_intent(
     if not claim.inserted or claim.record is None:
         return None
     _ = conn.execute(
-        "INSERT INTO schedule_wake_intents VALUES (?, ?, ?, ?)",
+        "INSERT INTO schedule_wake_intents "
+        "(schedule_id, nominal_fire_at, owner_generation, approval_digest) VALUES (?, ?, ?, ?)",
         (*key.as_tuple(), claim.record.owner_generation, approval_digest),
     )
     return claim.record.owner_generation
