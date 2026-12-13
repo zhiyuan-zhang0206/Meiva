@@ -27,10 +27,12 @@ from base.agents.incarnation.owner_sdk import (
     IdentifyCaller,
     OwnerSDKRefusal,
     OwnerSDKResult,
+    ReadWorkspace,
     ReservedScheduleCall,
     ReserveScheduleCall,
     SendAccepted,
     SendFromSchedule,
+    WorkspaceRead,
 )
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.trust import body_digest, canonical_json
@@ -43,6 +45,11 @@ from services.agent_runner.agent_host.invocation.agent_message_delivery import A
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_turn import require_running_claim
 from services.agent_runner.agent_host.invocation.owner_turn_types import OwnerTurnInput
+from services.agent_runner.agent_host.invocation.provider.agy_mcp_workspace import (
+    PinnedWorkspaceRead,
+    read_pinned_workspace_file,
+    workspace_read_scopes,
+)
 from services.agent_runner.agent_host.invocation.provider.owner_turn import (
     OwnerHarnessConfig,
     OwnerToolLaunch,
@@ -55,11 +62,19 @@ type MachineScheduleSender = Callable[[OccurrenceKey, UUID, str, int, str], bool
 class _UnverifiedCallerError(PermissionError): ...
 
 
+@dataclass(slots=True)
+class _WorkspaceReadPermit:
+    scope: PinnedWorkspaceRead
+    session: UUID | None = None
+    used: bool = False
+
+
 @dataclass(frozen=True, slots=True)
 class _Launch:
     process: OwnedProcess
     turn: OwnerTurnInput
     workspace: Path
+    workspace_reads: Mapping[str, _WorkspaceReadPermit]
 
     def require_claim(self, conn: Connection, generation: int) -> None:
         if generation != self.turn.generation:
@@ -104,20 +119,61 @@ class OwnerSDKServer:
         self._launched: dict[int, _Launch | ScheduleProcess] = {}
 
     def tools(self, turn: OwnerTurnInput, config: OwnerHarnessConfig) -> OwnerToolLaunch:
+        reads = {
+            name: _WorkspaceReadPermit(scope)
+            for name, scope in config.antigravity_workspace_reads.items()
+        }
         return OwnerToolLaunch(
-            self.path, self.interpreter, partial(self._register, turn, config.workspace)
+            self.path,
+            self.interpreter,
+            partial(self._register, turn, config.workspace, reads),
+            workspace_read_scopes(self.interpreter, self.path, reads, self._approve_workspace_read),
         )
 
     @contextmanager
     def _register(
-        self, turn: OwnerTurnInput, workspace: Path, cli_pid: int | None
+        self,
+        turn: OwnerTurnInput,
+        workspace: Path,
+        reads: Mapping[str, _WorkspaceReadPermit],
+        cli_pid: int | None,
     ) -> Generator[None]:
         provider = self._child_identity(cli_pid)
-        self._launched[provider.pid] = _Launch(provider, turn, workspace)
+        self._launched[provider.pid] = _Launch(provider, turn, workspace, reads)
         try:
             yield
         finally:
             del self._launched[provider.pid]
+            for permit in reads.values():
+                if permit.session is not None:
+                    permit.used = True
+
+    def _approve_workspace_read(self, name: str, pid: int, session: str) -> bool:
+        launch = self._launched.get(pid)
+        if not isinstance(launch, _Launch):
+            return False
+        permit = launch.workspace_reads.get(name)
+        if permit is None or permit.session is not None:
+            return False
+        try:
+            identifier = UUID(session)
+            if str(identifier) != session or not launch.process.birth_matches(psutil.Process(pid)):
+                return False
+            self._require_active(launch)
+        except (AgentFrozenError, NotCurrentOwnerError, Error, OSError, psutil.Error, ValueError):
+            return False
+        permit.session = identifier
+        return True
+
+    def _read_workspace(self, launch: _Launch, request: ReadWorkspace) -> WorkspaceRead:
+        permit = launch.workspace_reads.get(request.tool)
+        if permit is None or permit.session != request.session or permit.used:
+            raise _UnverifiedCallerError("Workspace read permission is absent or spent")
+        self._require_active(launch)
+        permit.used = True
+        content = read_pinned_workspace_file(launch.workspace, permit.scope)
+        self._require_active(launch)
+        return WorkspaceRead(content=content)
 
     def _child_identity(self, pid: int | None) -> OwnedProcess:
         if pid is None or pid in self._launched:
@@ -170,6 +226,8 @@ class OwnerSDKServer:
         if isinstance(request, (ReserveScheduleCall, SendFromSchedule)):
             return OwnerSDKRefusal(reason="unauthorized")
         agent = launch.turn.inbound.receipt.agent
+        if isinstance(request, ReadWorkspace):
+            return self._read_workspace(launch, request)
         if isinstance(request, IdentifyCaller):
             self._require_active(launch)
             alias = None if self._aliases is None else self._aliases.by_agent.get(agent)

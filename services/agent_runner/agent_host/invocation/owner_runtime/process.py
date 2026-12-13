@@ -47,6 +47,9 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnInput,
     OwnerTurnResult,
 )
+from services.agent_runner.agent_host.invocation.provider.agy_mcp_workspace import (
+    PinnedWorkspaceRead,
+)
 from services.agent_runner.agent_host.invocation.provider.owner_turn import OwnerHarnessConfig
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 
@@ -128,6 +131,10 @@ def _harness_configs(
             provider_home=require_external_directory(provider_home, home=home),
             model=entry.model,
             initial_session_id=provisioned.initial_sessions.get(entry.agent),
+            antigravity_workspace_reads={
+                name: PinnedWorkspaceRead(read.path, bytes.fromhex(read.sha256))
+                for name, read in entry.antigravity_workspace_reads.items()
+            },
         )
     return result
 

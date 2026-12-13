@@ -37,10 +37,12 @@ from base.lm.harness.claude.transcript.output_evidence import (
 from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.codex import CodexConfig
 from base.lm.harness.codex.session import CodexSession
+from base.lm.harness.session.acp.transport import StdioMcpToolScope
 from base.lm.harness.wiring import cli_timezone, explicit_claude_environ, open_antigravity_session
 from base.log import logger
 
 from .agy_background_record import AgyBackgroundRecord, prove_agy_background_reply
+from .agy_mcp_workspace import PinnedWorkspaceRead
 from .agy_record import AgyOwnerRecordError, AgyTerminalReason
 from .codex_record import CodexOwnerRecordError, CodexRecordFloor, capture_codex_record_floor
 
@@ -70,6 +72,7 @@ class OwnerToolLaunch:
     socket_path: Path
     python: Path
     register: Callable[[int | None], AbstractContextManager[None]]
+    workspace_mcp: tuple[StdioMcpToolScope, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,10 +86,15 @@ class OwnerHarnessConfig:
     reasoning_effort: str | None = None
     initial_session_id: str | None = None
     tools: OwnerToolLaunch | None = None
+    antigravity_workspace_reads: Mapping[str, PinnedWorkspaceRead] = field(
+        default_factory=dict[str, PinnedWorkspaceRead]
+    )
 
     def __post_init__(self) -> None:
         if not isinstance(self.harness, Harness) or self.harness is Harness.MEIVA:
             raise ValueError("An owner harness must be an external harness")
+        if self.antigravity_workspace_reads and self.harness is not Harness.ANTIGRAVITY:
+            raise ValueError("Workspace MCP reads require Antigravity")
         for path in (self.workspace, self.executable, self.provider_home):
             if not path.is_absolute():
                 raise ValueError("Owner harness paths must be absolute")
@@ -210,7 +218,11 @@ def _agy(config: OwnerHarnessConfig, clock: SessionClock) -> AgySession:
             settings, model=resolve_antigravity_cli_model(config.model, config.reasoning_effort)
         )
     return open_antigravity_session(
-        settings, environ=environ, binding=SessionBinding(), clock=clock
+        settings,
+        environ=environ,
+        binding=SessionBinding(),
+        clock=clock,
+        mcp_scopes=() if config.tools is None else config.tools.workspace_mcp,
     )
 
 

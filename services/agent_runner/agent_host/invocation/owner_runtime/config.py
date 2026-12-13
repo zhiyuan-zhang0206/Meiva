@@ -12,6 +12,7 @@ from uuid import UUID
 from pydantic import UUID7, BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from base.agents.incarnation.identity import parse_agent_uuid
+from base.agents.incarnation.owner_sdk import WorkspaceReadName
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
@@ -81,6 +82,11 @@ class NativeConfig(StrictJSON):
     label: Annotated[str, Field(min_length=1, max_length=256)] | None = None
 
 
+class WorkspaceReadConfig(StrictJSON):
+    path: Path
+    sha256: HexKey
+
+
 class AgentConfig(RouteConfig):
     workspace: Path
     activate: bool
@@ -95,6 +101,9 @@ class AgentConfig(RouteConfig):
     forward_resume_registry: Path | None = None
     migration_receipt_sha256: HexKey | None = None
     migration_references_sha256: HexKey | None = None
+    antigravity_workspace_reads: dict[WorkspaceReadName, WorkspaceReadConfig] = Field(
+        default_factory=dict, max_length=16
+    )
     enable_schedules: bool = False
     schedule_script_digests: dict[ScheduleID, HexKey] = Field(default_factory=dict)
     schedule_message_targets: ScheduleMessageTargets = Field(default_factory=dict)
@@ -108,6 +117,10 @@ class AgentConfig(RouteConfig):
             raise ValueError("claude_config_dir is an exclusive Claude Code provider-home override")
         if self.migration_references_sha256 is not None and self.migration_receipt_sha256 is None:
             raise ValueError("migration references require a pinned migration receipt")
+        if self.antigravity_workspace_reads and (
+            not self.activate or self.harness is not Harness.ANTIGRAVITY
+        ):
+            raise ValueError("Workspace MCP reads require an active Antigravity agent")
         return self
 
     @model_validator(mode="after")
@@ -221,6 +234,8 @@ class NodeConfig(StrictJSON):
         for agent in self.agents:
             if agent.activate and agent.native is None:
                 _ = self.provider_for(agent)
+        if not self.enable_sdk and any(agent.antigravity_workspace_reads for agent in self.agents):
+            raise ValueError("Antigravity workspace MCP reads require the owner SDK")
         return self
 
     def _validate_schedule_roster(self) -> None:

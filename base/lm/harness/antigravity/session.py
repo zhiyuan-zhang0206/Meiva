@@ -476,6 +476,8 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
                 transport.acp.respond_error(request)
                 return
             if (ticket := self._active) is not None and params.get("sessionId") == self._session_id:
+                if transport.grant_scoped_permission(request, params):
+                    return
                 call = params.get("toolCall")
                 title = call.get("title") if is_object_dict(call) else None
                 ticket.denials.append(title if isinstance(title, str) else "tool permission")

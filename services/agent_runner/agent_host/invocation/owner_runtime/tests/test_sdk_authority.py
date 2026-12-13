@@ -4,6 +4,7 @@ import sys
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
 from threading import Lock
 from uuid import UUID
@@ -44,6 +45,10 @@ from services.agent_runner.agent_host.invocation.owner_turn import OwnerTurnExec
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnInput,
     OwnerTurnResult,
+)
+from services.agent_runner.agent_host.invocation.provider.agy_mcp_workspace import (
+    PinnedWorkspaceRead,
+    read_pinned_workspace_file,
 )
 from services.agent_runner.agent_host.invocation.provider.owner_turn import OwnerHarnessConfig
 
@@ -146,6 +151,10 @@ async def _request(process: asyncio.subprocess.Process, action: bytes) -> str:
     return line.decode().strip()
 
 
+async def _reject_unauthorized(process: asyncio.subprocess.Process, action: bytes) -> None:
+    assert (await _request(process, action)).endswith("unauthorized")
+
+
 async def test_live_sdk_lease_refuses_writes_after_signed_handoff_and_revokes(
     tmp_path: Path,
 ) -> None:
@@ -188,3 +197,86 @@ async def test_live_sdk_lease_refuses_writes_after_signed_handoff_and_revokes(
         _ = processing.cancel()
         with pytest.raises(asyncio.CancelledError):
             _ = await processing
+
+
+async def test_workspace_reads_require_a_current_claim_and_consume_individual_permissions(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    writes = _owner(home)
+    content, supplement = b"pinned primary text", b"pinned supplement"
+    _ = (home / "primary.txt").write_bytes(content)
+    _ = (home / "supplement.txt").write_bytes(supplement)
+    entered: asyncio.Queue[OwnerTurnInput] = asyncio.Queue()
+
+    async def execute(request: OwnerTurnInput) -> OwnerTurnResult:
+        entered.put_nowait(request)
+        _ = await asyncio.Event().wait()
+        raise AssertionError("test provider unexpectedly completed")
+
+    turns = OwnerTurnExecutor(writes, execute, lambda: datetime(2026, 12, 13, tzinfo=UTC))
+    processing = asyncio.create_task(turns.run_next(AGENT))
+    try:
+        claim = await asyncio.wait_for(entered.get(), 5)
+        config = OwnerHarnessConfig(
+            Harness.ANTIGRAVITY,
+            home,
+            {"HOME": str(home)},
+            Path(sys.executable),
+            home,
+            antigravity_workspace_reads={
+                "primary": PinnedWorkspaceRead(Path("primary.txt"), sha256(content).digest()),
+                "supplement": PinnedWorkspaceRead(
+                    Path("supplement.txt"), sha256(supplement).digest()
+                ),
+            },
+        )
+        async with AsyncExitStack() as lifetime:
+            path = owner_sdk_socket_path(home, lifetime)
+            sdk = OwnerSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
+            _ = await lifetime.enter_async_context(serve_owner_sdk(sdk, euid=os.geteuid()))
+            caller = await lifetime.enter_async_context(_tool_process(path))
+            tools = sdk.tools(claim, config)
+            primary, secondary = tools.workspace_mcp
+            assert not primary.authorize(caller.pid, str(AGENT))
+            request = f"workspace primary {AGENT}".encode()
+            other_read = f"workspace supplement {AGENT}".encode()
+            with tools.register(caller.pid):
+                await _reject_unauthorized(caller, request)
+                assert primary.authorize(caller.pid, str(AGENT))
+                assert not primary.authorize(caller.pid, str(AGENT))
+                await _reject_unauthorized(caller, f"workspace primary {OTHER_AGENT}".encode())
+                await _reject_unauthorized(caller, other_read)
+                assert await _request(caller, request) == content.decode()
+                await _reject_unauthorized(caller, request)
+                assert secondary.authorize(caller.pid, str(AGENT))
+                assert await _request(caller, other_read) == supplement.decode()
+                await _reject_unauthorized(caller, other_read)
+            await _reject_unauthorized(caller, request)
+            with tools.register(caller.pid):
+                assert not primary.authorize(caller.pid, str(AGENT))
+                await _reject_unauthorized(caller, request)
+    finally:
+        _ = processing.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            _ = await processing
+
+
+def test_workspace_read_rejects_changed_bytes_and_symlink_components(tmp_path: Path) -> None:
+    directory = tmp_path / "notes"
+    directory.mkdir()
+    file = directory / "daily.txt"
+    text = b"approved text"
+    _ = file.write_bytes(text)
+    digest = sha256(text).digest()
+    scope = PinnedWorkspaceRead(Path("notes/daily.txt"), digest)
+    assert read_pinned_workspace_file(tmp_path, scope) == text.decode()
+    _ = file.write_bytes(b"changed text")
+    with pytest.raises(ValueError, match="configured digest"):
+        _ = read_pinned_workspace_file(tmp_path, scope)
+    _ = file.write_bytes(text)
+    (tmp_path / "alias").symlink_to(directory, target_is_directory=True)
+    with pytest.raises(OSError):
+        _ = read_pinned_workspace_file(
+            tmp_path, PinnedWorkspaceRead(Path("alias/daily.txt"), digest)
+        )

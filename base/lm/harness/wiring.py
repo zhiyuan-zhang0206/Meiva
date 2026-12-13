@@ -46,6 +46,7 @@ from base.lm.harness.events import UnsolicitedSink
 from base.lm.harness.handoff import ClusterFact, Handoff, HarnessContribution, refreshes_for
 from base.lm.harness.registration import HANDLE_ENV, CallerRegistry, RegistrationStore, SecureRandom
 from base.lm.harness.registry import SessionRecord, SessionRegistry
+from base.lm.harness.session.acp.transport import StdioMcpToolScope
 from base.lm.harness.session.evidence.fork import CloneUnknownError, PinnedFork
 from base.log import logger
 from base.paths import workspace_dir
@@ -227,6 +228,7 @@ def open_antigravity_session(
     environ: Mapping[str, str],
     binding: SessionBinding,
     clock: SessionClock,
+    mcp_scopes: tuple[StdioMcpToolScope, ...] = (),
 ) -> AgySession:
     owner_uid = os.getuid()
     return AgySession(
@@ -235,7 +237,12 @@ def open_antigravity_session(
         binding=binding,
         clock=clock,
         transport_factory=lambda: AgyTransport.create(
-            config, environ=environ, owner_uid=owner_uid, generation_id=uuid4().hex, clock=clock
+            config,
+            environ=environ,
+            owner_uid=owner_uid,
+            generation_id=uuid4().hex,
+            clock=clock,
+            mcp_scopes=mcp_scopes,
         ),
     )
 

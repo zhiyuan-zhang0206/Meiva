@@ -79,6 +79,22 @@ conversation UUID through `session/new` or confirms loading that UUID through
 `session/load`. The owner requires ACP v1 and the transport's configured minimum
 Antigravity version. It uses ordinary permission handling.
 
+An active Antigravity agent can register up to 16 `antigravity_workspace_reads`
+in its node profile with `enable_sdk` enabled. Each entry maps a lowercase tool
+name to a workspace-relative `path` and its `sha256` digest. For example,
+`"release_notes": {"path": "notes/current.md", "sha256": "<64 lowercase hex digits>"}`
+exposes `read_release_notes`. Its exact ACP permission summary is
+`Read workspace release_notes`. The owner selects only the matching ACP
+one-time option while the provider process holds the current local claim.
+
+The actual MCP call has an empty argument object and the approved root session.
+The existing owner SDK socket checks the caller's kernel identity and live
+provider ancestry. Each configured tool gets one read per claim. The SDK reads
+a regular file through the configured relative path without following symlinks.
+It returns up to 4096 bytes of UTF-8 only when the bytes match the configured
+digest. Newly claimed turns obtain their own grants, including after a cold
+resume. An empty allowlist leaves this server unavailable.
+
 The foreground owner proof requires one submitted input and a recognized ACP
 terminal response. The live adapter must attribute a span without relying on
 its degraded projection fallback. A span may include multiple planner rows

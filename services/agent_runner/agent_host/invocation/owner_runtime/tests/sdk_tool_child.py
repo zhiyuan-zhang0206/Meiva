@@ -10,8 +10,12 @@ def main() -> None:
     target = UUID(sys.argv[2])
     for line in sys.stdin:
         try:
-            if line.strip() == "identity":
+            action = line.strip()
+            if action == "identity":
                 reply = str(client.identity().agent)
+            elif action.startswith("workspace "):
+                _, name, session = action.split()
+                reply = client.read_workspace(name, UUID(session))
             else:
                 client.send(target, "stale owner write", operation_key="stale-owner")
                 reply = "accepted"

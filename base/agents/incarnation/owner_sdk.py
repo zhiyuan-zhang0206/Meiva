@@ -25,6 +25,15 @@ class IdentifyCaller(_Wire):
     action: Literal["identity"] = "identity"
 
 
+type WorkspaceReadName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
+
+
+class ReadWorkspace(_Wire):
+    action: Literal["workspace_read"] = "workspace_read"
+    tool: WorkspaceReadName
+    session: UUID
+
+
 class SendToAgent(_Wire):
     action: Literal["send"] = "send"
     target: UUID7 | LegacyAgentAlias
@@ -58,6 +67,11 @@ class SendAccepted(_Wire):
     result: Literal["accepted"] = "accepted"
 
 
+class WorkspaceRead(_Wire):
+    result: Literal["workspace_read"] = "workspace_read"
+    content: str
+
+
 class ReservedScheduleCall(_Wire):
     result: Literal["schedule_reserved"] = "schedule_reserved"
     ordinal: ScheduleCallOrdinal
@@ -70,8 +84,10 @@ class OwnerSDKRefusal(_Wire):
     ]
 
 
-type OwnerSDKRequest = IdentifyCaller | SendToAgent | ReserveScheduleCall | SendFromSchedule
-type OwnerSDKResult = CallerIdentity | SendAccepted | ReservedScheduleCall
+type OwnerSDKRequest = (
+    IdentifyCaller | SendToAgent | ReserveScheduleCall | SendFromSchedule | ReadWorkspace
+)
+type OwnerSDKResult = CallerIdentity | SendAccepted | ReservedScheduleCall | WorkspaceRead
 
 OWNER_SDK_REQUEST: TypeAdapter[OwnerSDKRequest] = TypeAdapter(
     Annotated[OwnerSDKRequest, Field(discriminator="action")]
@@ -90,6 +106,12 @@ class OwnerSDKClient:
         if not isinstance(reply, CallerIdentity):
             raise OwnerSDKError("Node owner SDK returned another response")
         return reply
+
+    def read_workspace(self, tool: str, session: UUID) -> str:
+        reply = self._request(ReadWorkspace(tool=tool, session=session))
+        if not isinstance(reply, WorkspaceRead):
+            raise OwnerSDKError("Node owner SDK returned another response")
+        return reply.content
 
     def send(self, target: UUID | int, content: str, *, operation_key: str) -> None:
         reply = self._request(

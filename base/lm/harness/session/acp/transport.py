@@ -9,7 +9,7 @@ from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.lm.harness.events import StreamEnd, StreamEndReason
 from base.lm.harness.process import (
@@ -51,6 +51,41 @@ class StdioMcpServer:
             "args": list(self.args),
             "env": [{"name": name, "value": value} for name, value in self.env],
         }
+
+
+@dataclass(frozen=True, slots=True)
+class StdioMcpToolScope:
+    server: StdioMcpServer
+    name: str
+    permission_input: tuple[tuple[str, str], ...]
+    authorize: Callable[[int, str], bool]
+
+    def option(self, params: dict[str, object], session_id: str) -> str | None:
+        if params.get("sessionId") != session_id:
+            return None
+        call, options = params.get("toolCall"), params.get("options")
+        if not self._matches_call(call) or not is_object_list(options):
+            return None
+        one_time = [
+            choice.get("optionId")
+            for choice in options
+            if is_object_dict(choice) and choice.get("kind") == "allow_once"
+        ]
+        if len(one_time) == 1 and isinstance(one_time[0], str) and one_time[0]:
+            return one_time[0]
+        return None
+
+    def _matches_call(self, call: object) -> bool:
+        if not is_object_dict(call):
+            return False
+        call_id = call.get("toolCallId")
+        return (
+            call.get("name") == self.name
+            and call.get("status", "pending") == "pending"
+            and isinstance(call_id, str)
+            and bool(call_id)
+            and call.get("rawInput") == dict(self.permission_input)
+        )
 
 
 class TransportClosedError(RuntimeError):
@@ -186,7 +221,11 @@ class AcpTransport:
         return result
 
     async def open_session(
-        self, *, resume: str | None, mcp_servers: tuple[StdioMcpServer, ...] = ()
+        self,
+        *,
+        resume: str | None,
+        mcp_servers: tuple[StdioMcpServer, ...] = (),
+        metadata: dict[str, object] | None = None,
     ) -> str:
         params: dict[str, object] = {
             "cwd": str(self._cwd),
@@ -194,6 +233,8 @@ class AcpTransport:
         }
         if resume is not None:
             params["sessionId"] = resume
+        if metadata is not None:
+            params["_meta"] = metadata
         result = await self.request("session/load" if resume else "session/new", params)
         session_id = result.get("sessionId", resume)
         if not isinstance(session_id, str) or not session_id or (resume and session_id != resume):
