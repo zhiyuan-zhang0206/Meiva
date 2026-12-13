@@ -40,6 +40,7 @@ from .agent_message_outbox import (
     AgentMessage,
     QueuedAgentMessage,
     enqueue_message,
+    has_pending_messages,
     install_outbox,
     pending_batch,
     settle_message,
@@ -186,6 +187,9 @@ class AgentMessageDelivery:
         )
 
     def _pending(self, source: UUID, limit: int) -> list[AgentMessage]:
+        with self._source_transaction(source, write=False) as (conn, _, _):
+            if not has_pending_messages(conn):
+                return []
         with self._source_transaction(source) as (conn, _, _):
             return pending_batch(conn, source, limit=limit)
 
@@ -362,7 +366,7 @@ class AgentMessageDelivery:
 
     @contextmanager
     def _source_transaction(
-        self, source: UUID
+        self, source: UUID, *, write: bool = True
     ) -> Generator[tuple[Connection, ClusterTrust, AgentAuthorityStore]]:
         with self.writes.node.commit_gate:
             trust = self._trust()
@@ -370,7 +374,12 @@ class AgentMessageDelivery:
             if not database.is_file():
                 raise NotCurrentOwnerError(f"no committed placement for agent {source}")
             store = self._authority(source)
-            with self._write(database) as conn:
+            transaction = (
+                self._write(database)
+                if write
+                else read_transaction(database, timeout_s=self.writes.node.timeout_s)
+            )
+            with transaction as conn:
                 state = store.read(conn)
                 if (
                     state.status is AuthorityStatus.FROZEN
@@ -379,7 +388,8 @@ class AgentMessageDelivery:
                     raise AgentFrozenError(f"agent {source} is frozen for transfer")
                 if not state.writable:
                     raise NotCurrentOwnerError(f"agent {source} has no active local owner")
-                install_outbox(conn)
+                if write:
+                    install_outbox(conn)
                 yield conn, trust, store
 
     def _database(self, agent: UUID) -> Path:

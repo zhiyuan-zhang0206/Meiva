@@ -60,7 +60,7 @@ class _Wake:
         assert agent == AGENT
 
 
-def _owner(home: Path) -> OwnerLocalWrites:
+def _owner(home: Path, *, pending: bool = True) -> OwnerLocalWrites:
     (home / str(AGENT)).mkdir()
     (home / "run").mkdir()
     genesis = signed_membership()
@@ -71,17 +71,34 @@ def _owner(home: Path) -> OwnerLocalWrites:
     writes = OwnerLocalWrites(node, lambda _origin, agent: agent == AGENT, _Wake())
     writes.append_membership(genesis)
     writes.activate(AGENT, (signed_origin(),))
-    _ = writes.accept(
-        InboundRequest(
-            AGENT,
-            0,
-            OriginPrincipal("operator:fixture"),
-            OperationKey("node-send-v2:65ef71b0-7228-41d7-a217-03231bdb2f94"),
-            "chat",
-            "request",
+    if pending:
+        _ = writes.accept(
+            InboundRequest(
+                AGENT,
+                0,
+                OriginPrincipal("operator:fixture"),
+                OperationKey("node-send-v2:65ef71b0-7228-41d7-a217-03231bdb2f94"),
+                "chat",
+                "request",
+            )
         )
-    )
     return writes
+
+
+async def test_empty_owner_turn_scan_leaves_journal_uninitialized(tmp_path: Path) -> None:
+    writes = _owner(tmp_path.resolve(), pending=False)
+
+    async def unexpected(_turn: OwnerTurnInput) -> OwnerTurnResult:
+        pytest.fail("an empty inbox cannot launch work")
+
+    turns = OwnerTurnExecutor(writes, unexpected, lambda: datetime(2026, 12, 13, tzinfo=UTC))
+    assert turns.recover(AGENT) is None
+    assert await turns.run_next(AGENT) is None
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _state):
+        assert (
+            conn.execute("SELECT 1 FROM sqlite_schema WHERE name = 'owner_turns'").fetchone()
+            is None
+        )
 
 
 def test_cold_provision_preserves_committed_legacy_aliases(tmp_path: Path) -> None:

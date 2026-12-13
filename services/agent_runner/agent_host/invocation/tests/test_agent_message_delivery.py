@@ -161,6 +161,22 @@ async def _serve(delivery: AgentMessageDelivery, *, port: int = 0) -> AsyncGener
         yield server
 
 
+async def test_empty_outbox_scan_does_not_install_outbox_schema(tmp_path: Path) -> None:
+    source, _ = _pair(tmp_path)
+
+    async def unexpected(_packet: AgentMessagePacket) -> AgentMessagePacket:
+        pytest.fail("an empty outbox cannot send")
+
+    assert await source.dispatch_pending(OTHER_AGENT, unexpected) == 0
+    with read_transaction(_database(source, OTHER_AGENT), timeout_s=2) as conn:
+        assert (
+            conn.execute(
+                "SELECT 1 FROM sqlite_schema WHERE name = 'agent_message_outbox'"
+            ).fetchone()
+            is None
+        )
+
+
 async def test_http_restart_partition_and_lost_ack_replay_from_durable_outbox(
     tmp_path: Path,
 ) -> None:

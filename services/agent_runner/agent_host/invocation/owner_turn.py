@@ -150,6 +150,8 @@ class OwnerTurnExecutor:
         return record
 
     def recover(self, agent: UUID) -> OwnerTurnRecord | None:
+        if self.is_drained(agent):
+            return None
         with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
             current = latest_turn(conn) if has_turn_schema(conn) else None
             if current is None or current.status is not OwnerTurnStatus.RUNNING:
@@ -278,29 +280,19 @@ class OwnerTurnExecutor:
         return await self.resolve_reply(agent, result)
 
     def _claim_next(self, agent: UUID) -> tuple[OwnerTurnRecord, OwnerTurnInput] | None:
+        with self.writes.local_turn_transaction(agent, write=False) as (conn, state):
+            if not state.writable or _claim_input(conn, agent, state.placement.generation) is None:
+                return None
         with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
             if not state.writable:
                 return None
-            ensure_turn_schema(conn)
-            generation = state.placement.generation
-            current = latest_turn(conn)
-            if current is not None:
-                _validate_claim(conn, agent, current, current_generation=generation)
-                if current.status in _BLOCKS_ADMISSION:
-                    return None
-            fact = _next_inbound(conn, agent, after_id=0 if current is None else current.inbox_id)
-            if fact is None:
+            claim = _claim_input(conn, agent, state.placement.generation)
+            if claim is None:
                 return None
-            if fact.receipt.generation > generation:
-                raise ValueError("inbox receipt belongs to a future owner generation")
-            previous = current if current is not None and current.result else latest_completed(conn)
-            if previous is not None and previous is not current:
-                _validate_claim(conn, agent, previous, current_generation=generation)
-            running = set_running(conn, fact, generation=generation)
+            ensure_turn_schema(conn)
+            running = set_running(conn, claim.inbound, generation=claim.generation)
             record_directory_activity(conn, self.now())
-            return running, OwnerTurnInput(
-                fact, generation, None if previous is None else previous.result
-            )
+            return running, claim
 
     def _settle(
         self, agent: UUID, running: OwnerTurnRecord, terminal: OwnerTurnRecord
@@ -407,3 +399,23 @@ def _next_inbound(conn: Connection, agent: UUID, *, after_id: int) -> OwnerInbou
                 return row
         after_id = rows[-1].receipt.inbox_id
     return None
+
+
+def _claim_input(conn: Connection, agent: UUID, generation: int) -> OwnerTurnInput | None:
+    existing = has_turn_schema(conn)
+    current = latest_turn(conn) if existing else None
+    if current is not None:
+        _validate_claim(conn, agent, current, current_generation=generation)
+        if current.status in _BLOCKS_ADMISSION:
+            return None
+    fact = _next_inbound(conn, agent, after_id=0 if current is None else current.inbox_id)
+    if fact is None:
+        return None
+    if fact.receipt.generation > generation:
+        raise ValueError("inbox receipt belongs to a future owner generation")
+    previous = current if current is not None and current.result else None
+    if previous is None and existing:
+        previous = latest_completed(conn)
+    if previous is not None and previous is not current:
+        _validate_claim(conn, agent, previous, current_generation=generation)
+    return OwnerTurnInput(fact, generation, None if previous is None else previous.result)
