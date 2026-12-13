@@ -476,13 +476,23 @@ async def test_native_process_restart_keeps_unproved_work_fenced(tmp_path: Path)
     assert (tmp_path / "synthetic-effect").read_text(encoding="utf-8") == "one invocation\n"
 
 
-@pytest.mark.parametrize("state", ["idle", "active", "pending", "wrong_head"])
+@pytest.mark.parametrize("state", ["idle", "active", "pending", "wrong_head", "legacy_owner_exit"])
 def test_import_resume_requires_matching_idle_head(tmp_path: Path, state: str) -> None:
     host = _host(tmp_path)
     host.activate(AGENT, (signed_origin(),))
     checkpoint = empty_checkpoint()
     checkpoint["v"] = 3
     checkpoint["channel_values"] = {"halted": True, "turn_active": state == "active"}
+    if state == "legacy_owner_exit":
+        checkpoint["v"] = 4
+        checkpoint["channel_values"] = {
+            "halted": False,
+            "turn_active": True,
+            "exit_requested": True,
+            "restart_requested": False,
+            "turn_idle": False,
+            "interrupted_by_restart": False,
+        }
     point = checkpoint["id"]
     with host.local_turn_transaction(AGENT, write=True) as (conn, _):
         ensure_native_checkpoint_schema(conn)
