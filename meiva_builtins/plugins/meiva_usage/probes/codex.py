@@ -130,7 +130,7 @@ def _communicate_codex_rpc(
     pending: list[bytes] = [b""]
 
     with selectors.DefaultSelector() as selector:
-        selector.register(proc.stdout, selectors.EVENT_READ)
+        _ = selector.register(proc.stdout, selectors.EVENT_READ)
 
         init_req = json.dumps(
             {
@@ -141,7 +141,7 @@ def _communicate_codex_rpc(
             }
         )
         try:
-            proc.stdin.write((init_req + "\n").encode("utf-8"))
+            _ = proc.stdin.write((init_req + "\n").encode("utf-8"))
             proc.stdin.flush()
         except OSError as exc:
             raise UsageProbeError(f"Failed to write to codex app-server: {exc}") from exc
@@ -163,7 +163,7 @@ def _communicate_codex_rpc(
             }
         )
         try:
-            proc.stdin.write((read_req + "\n").encode("utf-8"))
+            _ = proc.stdin.write((read_req + "\n").encode("utf-8"))
             proc.stdin.flush()
         except OSError as exc:
             raise UsageProbeError(f"Failed to write to codex app-server: {exc}") from exc
@@ -193,23 +193,26 @@ def default_codex_rpc_runner(
     *,
     user_home: Path | None = None,
     binary_finder: Callable[..., str | None] | None = None,
+    pinned_executable: Path | None = None,
 ) -> Mapping[str, object]:
-    finder = binary_finder or find_codex_binary
-    effective_home = (
-        user_home
-        if user_home is not None
-        else (home.parent if home.name.startswith(".codex") else None)
-    )
-    try:
-        codex_bin = finder(environ, user_home=effective_home)
-    except TypeError:
-        codex_bin = finder(environ)
+    if pinned_executable is None:
+        finder = binary_finder or find_codex_binary
+        effective_home = (
+            user_home
+            if user_home is not None
+            else (home.parent if home.name.startswith(".codex") else None)
+        )
+        try:
+            codex_bin = finder(environ, user_home=effective_home)
+        except TypeError:
+            codex_bin = finder(environ)
+    else:
+        codex_bin = str(pinned_executable)
     if not codex_bin:
         raise UsageProbeError("codex binary not found in PATH")
 
     env = dict(environ)
     env["CODEX_HOME"] = str(home)
-
     proc: subprocess.Popen[bytes] | None = None
     try:
         proc = subprocess.Popen(  # noqa: S603
@@ -226,7 +229,7 @@ def default_codex_rpc_runner(
         if proc is not None:
             with contextlib.suppress(OSError, subprocess.SubprocessError):
                 proc.kill()
-                proc.wait(timeout=2.0)
+                _ = proc.wait(timeout=2.0)
 
 
 def _collect_matching_homes(

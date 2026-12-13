@@ -1,5 +1,8 @@
+import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from shlex import quote
 
 import pytest
 
@@ -50,3 +53,73 @@ def test_publisher_writes_only_numeric_codex_quota(tmp_path: Path) -> None:
     with pytest.raises(UsageProbeError):
         publish_snapshot(home, account, "mini", b"{}", _NOW, 30)
     assert receipt.read_bytes() == raw
+
+
+def test_managed_codex_refresh_uses_only_the_bound_app_server(tmp_path: Path) -> None:
+    home = tmp_path.resolve() / "owner"
+    profile = tmp_path.resolve() / "provider"
+    home.mkdir()
+    profile.mkdir()
+    executable = tmp_path.resolve() / "codex"
+    fake = tmp_path.resolve() / "app_server.py"
+    _ = fake.write_text(
+        """
+import json
+import os
+import sys
+from pathlib import Path
+
+assert sys.argv[1:] == ["app-server"]
+assert not (set(os.environ) & {"OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL"})
+assert Path(os.environ["HOME"]).name == "owner"
+profile = Path(os.environ["CODEX_HOME"])
+assert profile.name == "provider"
+methods = []
+for expected in ("initialize", "account/rateLimits/read"):
+    call = json.loads(sys.stdin.readline())
+    assert call["method"] == expected
+    methods.append(call["method"])
+    (profile/"requests.json").write_text(json.dumps(methods))
+    result = {"rateLimitsByLimitId": {
+        "another": {"primary": {"usedPercent": 99}},
+        "codex": {"limitId": "codex", "secondary": {"usedPercent": 63, "windowDurationMins": 10080}},
+    }} if len(methods) == 2 else {}
+    print(json.dumps({"id": call["id"], "result": result}), flush=True)
+"""
+    )
+    _ = executable.write_text(f'#!/bin/sh\nexec {quote(sys.executable)} {quote(str(fake))} "$@"\n')
+    executable.chmod(0o700)
+    result = subprocess.run(  # noqa: S603
+        [
+            sys.executable,
+            "-m",
+            "meiva_builtins.plugins.meiva_usage.owner_snapshot",
+            "--owner-home",
+            str(home),
+            "--node",
+            "mini",
+            "--provider",
+            "codex",
+            "--account",
+            "fixture",
+            "--managed-codex-home",
+            str(profile),
+            "--managed-codex-executable",
+            str(executable),
+            "--valid-minutes",
+            "15",
+        ],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=15,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr.decode()
+    assert (profile / "requests.json").read_text() == '["initialize", "account/rateLimits/read"]'
+    observed = SubscriptionBalance.model_validate_json(
+        (home / "subscription-balances" / "codex-fixture.json").read_bytes()
+    )
+    [window] = observed.windows
+    assert window.name == "secondary" and window.remaining_percent == 37
+    assert observed.observed_at is not None and observed.expires_at is not None
+    assert observed.expires_at - observed.observed_at == timedelta(minutes=15)

@@ -21,7 +21,7 @@ from meiva_builtins.plugins.meiva_usage.types import (
 __all__ = (
     "parse_anthropic_cost_report_page",
     "parse_codex_primary_window",
-    "parse_codex_secondary_window",
+    "parse_codex_subscription_windows",
     "parse_openai_costs_page",
     "sanitize_codex_rpc_error",
 )
@@ -36,14 +36,14 @@ def _is_list(val: object) -> TypeGuard[list[object]]:
 
 
 def _find_codex_limits(payload: Mapping[str, object]) -> Mapping[str, object] | None:
-    rate_limits = payload.get("rateLimits")
-    if _is_mapping(rate_limits) and _is_mapping(rate_limits.get("primary")):
-        return rate_limits
     limits_by_id = payload.get("rateLimitsByLimitId")
     if _is_mapping(limits_by_id):
         codex_limits = limits_by_id.get("codex")
-        if _is_mapping(codex_limits) and _is_mapping(codex_limits.get("primary")):
+        if _is_mapping(codex_limits) and codex_limits.get("limitId") in (None, "codex"):
             return codex_limits
+    rate_limits = payload.get("rateLimits")
+    if _is_mapping(rate_limits) and rate_limits.get("limitId") in (None, "codex"):
+        return rate_limits
     return None
 
 
@@ -66,10 +66,21 @@ def parse_codex_primary_window(payload: Mapping[str, object]) -> RateWindow:
     return _parse_codex_window(candidate)
 
 
-def parse_codex_secondary_window(payload: Mapping[str, object]) -> RateWindow | None:
+def parse_codex_subscription_windows(
+    payload: Mapping[str, object],
+) -> tuple[RateWindow | None, RateWindow | None]:
     limits = _find_codex_limits(payload)
-    candidate = limits.get("secondary") if limits is not None else None
-    return _parse_codex_window(candidate) if _is_mapping(candidate) else None
+    if limits is None:
+        return None, None
+    return _optional_codex_window(limits.get("primary")), _optional_codex_window(
+        limits.get("secondary")
+    )
+
+
+def _optional_codex_window(candidate: object) -> RateWindow | None:
+    if _is_mapping(candidate) and candidate.get("usedPercent") is not None:
+        return _parse_codex_window(candidate)
+    return None
 
 
 def _parse_codex_window(candidate: Mapping[str, object]) -> RateWindow:

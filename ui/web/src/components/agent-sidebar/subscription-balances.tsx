@@ -6,7 +6,6 @@ import type { ComponentType } from "react";
 
 import { Spinner } from "@/components/ui/spinner";
 import type { SubscriptionBalance } from "@/lib/contracts/types";
-import { formatDuration } from "@/lib/format/item-summary";
 import type { PluginStatCard } from "@/lib/plugins/plugin-stats";
 import { useApi } from "@/lib/transport/transport-context";
 
@@ -18,6 +17,12 @@ const providerLabels = {
   claude: "statusClaudeBalance",
   antigravity: "statusAntigravityBalance",
 } as const;
+
+function windowDuration(minutes: number): string {
+  if (minutes % 1_440 === 0) return `${minutes / 1_440}d`;
+  if (minutes % 60 === 0) return `${minutes / 60}h`;
+  return `${minutes}m`;
+}
 
 function balanceCards(
   row: SubscriptionBalance, now: Date, t: Translate, fetchFailed: boolean, repeated: boolean,
@@ -40,7 +45,7 @@ function balanceCards(
     const resets: PluginStatCard["resets"] = [];
     for (const window of windows) {
       const name = window.duration_minutes !== null
-        ? formatDuration(window.duration_minutes * 60_000)
+        ? windowDuration(window.duration_minutes)
         : t(window.name === "secondary" || window.name === "weekly"
           ? "statusSecondaryWindow" : "statusPrimaryWindow");
       const percent = window.remaining_percent.toLocaleString(undefined, { maximumFractionDigits: 1 });

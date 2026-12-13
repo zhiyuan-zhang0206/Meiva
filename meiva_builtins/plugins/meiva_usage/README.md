@@ -156,6 +156,27 @@ collection path for each provider. Opening Balances only reads these receipts.
 It does not launch CLI processes, initiate login, or refresh provider
 credentials. An unconfigured source or missing receipt stays unavailable.
 
+For a Codex account already bound to an approved, file-backed local CLI
+profile, the managed job can collect without an intermediate capture file.
+Pin the original executable and profile directory in the authorized job.
+Confirm the effective profile already uses the file credential backend before
+enabling the job. The separate app-server keeps that profile's credential
+configuration and normal authorization lifecycle. It uses stdio and sends only
+initialization and `account/rateLimits/read`. The collector does not enumerate
+profiles, open credential files, or request login. An unsuccessful run
+preserves the preceding observation and its freshness timestamp.
+
+```bash
+.venv/bin/python -m meiva_builtins.plugins.meiva_usage.owner_snapshot \
+  --owner-home /absolute/node-home --node example-node --provider codex \
+  --account subscription-a --valid-minutes 15 \
+  --managed-codex-home /absolute/approved-codex-profile \
+  --managed-codex-executable /absolute/approved-codex
+```
+
+See the [Codex App Server protocol](https://learn.chatgpt.com/docs/app-server)
+and its [configuration reference](https://learn.chatgpt.com/docs/config-file/config-reference).
+
 ### 6. Organization admin cost probes (`openai`, `anthropic`)
 
 For providers without a direct balance endpoint, `meiva_usage` polls their official Organization Admin Cost APIs:

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
-from datetime import datetime, timedelta
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
@@ -19,11 +21,8 @@ from base.api_contracts.status import (
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.private_storage import write_private_bytes
-from meiva_builtins.plugins.meiva_usage.parsers import (
-    parse_codex_primary_window,
-    parse_codex_secondary_window,
-)
-from meiva_builtins.plugins.meiva_usage.probes import antigravity, claude
+from meiva_builtins.plugins.meiva_usage.parsers import parse_codex_subscription_windows
+from meiva_builtins.plugins.meiva_usage.probes import antigravity, claude, default_codex_rpc_runner
 from meiva_builtins.plugins.meiva_usage.types import RateWindow, UsageProbeError, WindowPair
 
 _MAX_CAPTURE = 262_144
@@ -35,7 +34,9 @@ class _Arguments(argparse.Namespace):
     node: str
     account: str
     provider: SubscriptionProvider
-    observed_at: datetime
+    observed_at: datetime | None
+    managed_codex_home: Path | None
+    managed_codex_executable: Path | None
     valid_minutes: int
 
 
@@ -63,6 +64,13 @@ def _pair(
     return (*short, *long)
 
 
+def _codex_windows(result: Mapping[str, object]) -> tuple[SubscriptionWindow, ...]:
+    primary, secondary = parse_codex_subscription_windows(result)
+    first = () if primary is None else (_window(primary, "default", "primary"),)
+    second = () if secondary is None else (_window(secondary, "default", "secondary"),)
+    return (*first, *second)
+
+
 def build_snapshot(
     account: SubscriptionAccount,
     node: str,
@@ -74,11 +82,7 @@ def build_snapshot(
         result = object_of(json.loads, capture)
         if not is_object_dict(result):
             raise UsageProbeError("Codex quota read returned an invalid result")
-        primary = parse_codex_primary_window(result)
-        secondary = parse_codex_secondary_window(result)
-        windows = (_window(primary, "default", "primary"),)
-        if secondary is not None:
-            windows += (_window(secondary, "default", "secondary"),)
+        windows = _codex_windows(result)
     else:
         if _CONTROL.search(capture):
             raise UsageProbeError("Expected the resolved usage panel text")
@@ -90,6 +94,16 @@ def build_snapshot(
                 *_pair(groups.get("GEMINI MODELS"), "gemini"),
                 *_pair(groups.get("CLAUDE AND GPT MODELS"), "claude_gpt"),
             )
+    return _snapshot(account, node, observed_at, valid_for, windows)
+
+
+def _snapshot(
+    account: SubscriptionAccount,
+    node: str,
+    observed_at: datetime,
+    valid_for: timedelta,
+    windows: tuple[SubscriptionWindow, ...],
+) -> SubscriptionBalance:
     if not windows:
         raise UsageProbeError("No subscription windows were present in the provider reading")
     return SubscriptionBalance(
@@ -110,23 +124,94 @@ def main() -> int:
     _ = parser.add_argument("--node", required=True)
     _ = parser.add_argument("--account", required=True)
     _ = parser.add_argument("--provider", choices=("codex", "claude", "antigravity"), required=True)
-    _ = parser.add_argument("--observed-at", type=datetime.fromisoformat, required=True)
+    _ = parser.add_argument("--observed-at", type=datetime.fromisoformat)
+    _ = parser.add_argument("--managed-codex-home", type=Path)
+    _ = parser.add_argument("--managed-codex-executable", type=Path)
     _ = parser.add_argument("--valid-minutes", type=int, default=30)
     args = parser.parse_args(namespace=_Arguments())
     try:
         account = SubscriptionAccount(account=args.account, provider=args.provider)
-        publish_snapshot(
-            args.owner_home,
+        _run(
+            args,
             account,
-            args.node,
-            sys.stdin.buffer.read(_MAX_CAPTURE + 1),
-            args.observed_at,
-            args.valid_minutes,
+            lambda: datetime.now(UTC),
+            sys.stdin.buffer.read,
+            os.environ.get("PATH", os.defpath),
         )
     except (OSError, ValueError, UsageProbeError):
         _ = sys.stderr.write("Unable to publish the subscription reading.\n")
         return 1
     return 0
+
+
+def _run(
+    args: _Arguments,
+    account: SubscriptionAccount,
+    clock: Callable[[], datetime],
+    read_capture: Callable[[int], bytes],
+    runtime_path: str,
+) -> None:
+    if args.managed_codex_home is not None or args.managed_codex_executable is not None:
+        if (
+            args.managed_codex_home is None
+            or args.managed_codex_executable is None
+            or args.observed_at is not None
+        ):
+            raise ValueError("Managed Codex collection requires its exact home and executable")
+        _collect_codex(
+            args.owner_home,
+            account,
+            args.node,
+            args.managed_codex_home,
+            args.managed_codex_executable,
+            clock,
+            args.valid_minutes,
+            runtime_path,
+        )
+        return
+    if args.observed_at is None:
+        raise ValueError("An imported capture requires its original observation time")
+    publish_snapshot(
+        args.owner_home,
+        account,
+        args.node,
+        read_capture(_MAX_CAPTURE + 1),
+        args.observed_at,
+        args.valid_minutes,
+    )
+
+
+def _collect_codex(
+    home: Path,
+    account: SubscriptionAccount,
+    node: str,
+    provider_home: Path,
+    executable: Path,
+    clock: Callable[[], datetime],
+    valid_minutes: int,
+    runtime_path: str,
+) -> None:
+    valid_for = _validate_destination(home, valid_minutes)
+    if account.provider != "codex":
+        raise ValueError("Managed app-server collection is only available for Codex")
+    if (
+        not provider_home.is_absolute()
+        or not provider_home.is_dir()
+        or provider_home.resolve() != provider_home
+    ):
+        raise ValueError("Expected the exact managed Codex profile directory")
+    if (
+        not executable.is_absolute()
+        or not executable.is_file()
+        or not os.access(executable, os.X_OK)
+    ):
+        raise ValueError("Expected the managed Codex executable")
+    result = default_codex_rpc_runner(
+        provider_home,
+        {"HOME": str(home), "PATH": runtime_path, "LANG": "C", "LC_ALL": "C"},
+        pinned_executable=executable,
+    )
+    _write_snapshot(home, _snapshot(account, node, clock(), valid_for, _codex_windows(result)))
 
 
 def publish_snapshot(
@@ -137,16 +222,23 @@ def publish_snapshot(
     observed_at: datetime,
     valid_minutes: int,
 ) -> None:
+    valid_for = _validate_destination(home, valid_minutes)
+    if len(capture) > _MAX_CAPTURE:
+        raise ValueError("Subscription capture is too large")
+    result = build_snapshot(account, node, capture.decode(), observed_at, valid_for)
+    _write_snapshot(home, result)
+
+
+def _validate_destination(home: Path, valid_minutes: int) -> timedelta:
     if not home.is_absolute() or home.resolve(strict=True) != home:
         raise ValueError("Invalid Owner home")
     if not 1 <= valid_minutes <= 1440:
         raise ValueError("Invalid subscription freshness period")
-    if len(capture) > _MAX_CAPTURE:
-        raise ValueError("Subscription capture is too large")
-    result = build_snapshot(
-        account, node, capture.decode(), observed_at, timedelta(minutes=valid_minutes)
-    )
-    destination = home / "subscription-balances" / f"{account.provider}-{account.account}.json"
+    return timedelta(minutes=valid_minutes)
+
+
+def _write_snapshot(home: Path, result: SubscriptionBalance) -> None:
+    destination = home / "subscription-balances" / f"{result.provider}-{result.account}.json"
     write_private_bytes(destination, result.model_dump_json().encode())
 
 
