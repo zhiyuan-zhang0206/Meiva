@@ -18,6 +18,7 @@ from services.agent_runner.agent_host.invocation.provider.agy_background_record 
     prove_agy_background_reply,
     read_agy_background_reply,
 )
+from services.agent_runner.agent_host.invocation.provider.agy_mcp_sdk import owner_action_scopes
 from services.agent_runner.agent_host.invocation.provider.agy_record import (
     AgyOwnerRecord,
     AgyOwnerRecordError,
@@ -194,3 +195,67 @@ async def test_resident_retirement_requires_terminal_foreground_evidence(
             assert result.status == status
         finally:
             assert await resident.close() == (retirement_confirmed, 0)
+
+
+def test_antigravity_sdk_scope_requires_known_tool_and_matching_single_use_review(
+    tmp_path: Path,
+) -> None:
+    scope = owner_action_scopes(
+        Path(sys.executable),
+        tmp_path / "owner.sock",
+        lambda pid, session: pid == 7 and session == "current",
+        allow_send=True,
+    )
+    identity, send = scope
+    assert identity.server is send.server
+    assert identity.server.as_wire()["command"] == sys.executable
+    params: dict[str, object] = {
+        "sessionId": "current",
+        "toolCall": {
+            "toolCallId": "call",
+            "name": "mcp_meiva_owner_send_message",
+            "rawInput": {
+                "toolSummary": "Send agent message",
+                "target": "0190a000-0000-7000-8000-000000000001",
+                "content": "fixture",
+                "operation_key": "operation",
+            },
+        },
+        "options": [{"kind": "allow_once", "optionId": "approved"}],
+    }
+    assert send.option(params, "current") == "approved"
+    assert send.authorize(7, "current")
+    assert not send.authorize(8, "current")
+    assert send.option(params, "old") is None
+    assert identity.option(params, "current") is None
+    assert (
+        send.option(
+            {**params, "options": [{"kind": "allow_always", "optionId": "approved"}]}, "current"
+        )
+        is None
+    )
+    other_call = {
+        "toolCallId": "call",
+        "name": send.name,
+        "rawInput": {"toolSummary": "Some other work"},
+    }
+    assert send.option({**params, "toolCall": other_call}, "current") is None
+    bad_args = {
+        "toolCallId": "call",
+        "name": send.name,
+        "rawInput": {
+            "toolSummary": "Send agent message",
+            "target": True,
+            "content": "fixture",
+            "operation_key": "operation",
+        },
+    }
+    assert send.option({**params, "toolCall": bad_args}, "current") is None
+    assert (
+        len(
+            owner_action_scopes(
+                Path(sys.executable), tmp_path / "owner.sock", send.authorize, allow_send=False
+            )
+        )
+        == 1
+    )

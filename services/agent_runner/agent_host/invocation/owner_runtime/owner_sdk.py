@@ -41,6 +41,7 @@ from base.agents.incarnation.owner_sdk import (
     SendToAgent,
     WorkspaceRead,
 )
+from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.cluster_read import ClusterReadError
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.trust import body_digest, canonical_json
@@ -54,6 +55,7 @@ from services.agent_runner.agent_host.invocation.agent_message_delivery import A
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_turn import require_running_claim
 from services.agent_runner.agent_host.invocation.owner_turn_types import OwnerTurnInput
+from services.agent_runner.agent_host.invocation.provider.agy_mcp_sdk import owner_action_scopes
 from services.agent_runner.agent_host.invocation.provider.agy_mcp_workspace import (
     PinnedWorkspaceRead,
     read_pinned_workspace_file,
@@ -144,11 +146,22 @@ class OwnerSDKServer:
             name: _WorkspaceReadPermit(scope)
             for name, scope in config.antigravity_workspace_reads.items()
         }
+        owner_mcp = (
+            owner_action_scopes(
+                self.interpreter,
+                self.path,
+                self._approve_current_provider,
+                allow_send=self._delivery is not None,
+            )
+            if config.harness is Harness.ANTIGRAVITY
+            else ()
+        )
         return OwnerToolLaunch(
             self.path,
             self.interpreter,
             partial(self._register, turn, config.workspace, reads),
             workspace_read_scopes(self.interpreter, self.path, reads, self._approve_workspace_read),
+            owner_mcp,
         )
 
     def has_schedule_read(self, owner: str | UUID, slot: OccurrenceKey) -> bool:
@@ -179,14 +192,23 @@ class OwnerSDKServer:
         permit = launch.workspace_reads.get(name)
         if permit is None or permit.session is not None:
             return False
+        if not self._approve_current_provider(pid, session):
+            return False
+        permit.session = UUID(session)
+        return True
+
+    def _approve_current_provider(self, pid: int, session: str) -> bool:
+        launch = self._launched.get(pid)
+        if not isinstance(launch, _Launch):
+            return False
         try:
-            identifier = UUID(session)
-            if str(identifier) != session or not launch.process.birth_matches(psutil.Process(pid)):
+            if str(UUID(session)) != session or not launch.process.birth_matches(
+                psutil.Process(pid)
+            ):
                 return False
             self._require_active(launch)
         except (AgentFrozenError, NotCurrentOwnerError, Error, OSError, psutil.Error, ValueError):
             return False
-        permit.session = identifier
         return True
 
     def _read_workspace(self, launch: _Launch, request: ReadWorkspace) -> WorkspaceRead:

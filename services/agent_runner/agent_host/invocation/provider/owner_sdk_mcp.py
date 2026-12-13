@@ -7,7 +7,7 @@ from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import CallToolRequestParams, CallToolResult, ListToolsResult, TextContent, Tool
 
-from base.agents.incarnation.owner_sdk import OwnerSDKClient, OwnerSDKError
+from base.agents.incarnation.owner_sdk import OwnerSDKClient, OwnerSDKError, SendToAgent
 from base.host.boundary.json_values import is_object_dict
 from base.host.env.agent_env import OWNER_SDK_SOCKET_ENV
 
@@ -23,20 +23,22 @@ def _description(operation: str, purpose: str) -> str:
     return f"{purpose} Use {dict(OWNER_TOOL_SUMMARIES)[operation]!r} as the tool summary."
 
 
-def _send(client: OwnerSDKClient, arguments: object) -> str:
+def parse_owner_send(arguments: object) -> SendToAgent:
     if not is_object_dict(arguments) or set(arguments) != {"target", "content", "operation_key"}:
         raise ValueError("The send requires a target, content, and operation key")
-    match arguments:
-        case {
-            "target": (str() | int()) as target,
-            "content": str() as content,
-            "operation_key": str() as key,
-        }:
-            client.send(
-                UUID(target) if isinstance(target, str) else target, content, operation_key=key
-            )
-        case _:
-            raise ValueError("The send requires a target, content, and operation key")
+    fields = dict(arguments)
+    target = fields["target"]
+    if isinstance(target, str):
+        identifier = UUID(target)
+        if str(identifier) != target:
+            raise ValueError("The Agent target UUID must be canonical")
+        fields["target"] = identifier
+    return SendToAgent.model_validate(fields)
+
+
+def _send(client: OwnerSDKClient, arguments: object) -> str:
+    request = parse_owner_send(arguments)
+    client.send(request.target, request.content, operation_key=request.operation_key)
     return "accepted"
 
 

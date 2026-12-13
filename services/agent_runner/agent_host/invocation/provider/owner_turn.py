@@ -77,6 +77,7 @@ class OwnerToolLaunch:
     python: Path
     register: Callable[[int | None], AbstractContextManager[None]]
     workspace_mcp: tuple[StdioMcpToolScope, ...] = ()
+    owner_mcp: tuple[StdioMcpToolScope, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -268,7 +269,9 @@ def _agy(config: OwnerHarnessConfig, clock: SessionClock) -> AgySession:
         environ=environ,
         binding=SessionBinding(),
         clock=clock,
-        mcp_scopes=() if config.tools is None else config.tools.workspace_mcp,
+        mcp_scopes=()
+        if config.tools is None
+        else (*config.tools.workspace_mcp, *config.tools.owner_mcp),
     )
 
 

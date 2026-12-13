@@ -59,6 +59,7 @@ class StdioMcpToolScope:
     name: str
     permission_input: tuple[tuple[str, str], ...]
     authorize: Callable[[int, str], bool]
+    validate_arguments: Callable[[dict[str, object]], bool] | None = None
 
     def option(self, params: dict[str, object], session_id: str) -> str | None:
         if params.get("sessionId") != session_id:
@@ -84,7 +85,17 @@ class StdioMcpToolScope:
             and call.get("status", "pending") == "pending"
             and isinstance(call_id, str)
             and bool(call_id)
-            and call.get("rawInput") == dict(self.permission_input)
+            and self._matches_input(call.get("rawInput"))
+        )
+
+    def _matches_input(self, raw: object) -> bool:
+        required = dict(self.permission_input)
+        if self.validate_arguments is None:
+            return raw == required
+        if not is_object_dict(raw) or any(raw.get(key) != value for key, value in required.items()):
+            return False
+        return self.validate_arguments(
+            {key: value for key, value in raw.items() if key not in required}
         )
 
 

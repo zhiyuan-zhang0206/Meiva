@@ -297,6 +297,13 @@ operator bearer, peer key, or Postgres credentials. Invoke the local SDK with
 - `meiva.self.AGENT_ID` gives the verified legacy number for an imported Agent.
   For Agents without an imported number, use `meiva.self.AGENT_UUID`.
 
+Antigravity can use the same local SDK through its native ACP MCP tools.
+Under `enable_sdk`, the Owner supplies the `meiva_owner` server directly to
+ACP. Its identity read and agent send keep the ordinary SDK rules. Native
+approval applies to the exact tool, current ACP session and process, and
+single-use option. Agent sends require configured Agent delivery. This does
+not grant native shell commands or any other MCP server.
+
 The socket derives the peer PID from the kernel. A request must come from the
 live provider process or one of its descendants and match the provider's
 registered native process birth, the exact running inbox claim, and the active
