@@ -149,7 +149,7 @@ def import_owner_schedule(conn: Connection, definition: OwnerScheduleDefinition)
 
 def advance_owner_schedule(
     conn: Connection, definition: OwnerScheduleDefinition, *, finished_at: datetime
-) -> None:
+) -> OwnerScheduleDefinition:
     if not conn.in_transaction:
         raise RuntimeError("schedule advancement must share the owner transaction")
     if definition.next_launch_at is None or finished_at.utcoffset() is None:
@@ -175,6 +175,7 @@ def advance_owner_schedule(
     )
     if cursor.rowcount != 1:
         raise RuntimeError("schedule definition changed before cursor advancement")
+    return updated
 
 
 def _has_schema(conn: Connection) -> bool:

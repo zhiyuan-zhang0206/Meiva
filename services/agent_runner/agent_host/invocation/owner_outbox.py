@@ -4,8 +4,11 @@ from dataclasses import dataclass, field
 from sqlite3 import Connection
 from uuid import UUID
 
+from pydantic import ValidationError
+
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.api_contracts.runtime_event import MAX_SEQ
+from base.api_contracts.user_delivery import PublicationReadResult
 from base.cluster.authority.peer_contract.trust import PeerContractError
 from base.cluster.authority.peer_contract.user_origin import AuthorizedUserOrigin, ReadStateAction
 from base.host.boundary.untyped import object_of, object_sequence
@@ -307,3 +310,12 @@ def settle_attempt(
             return False
         case _:
             raise RuntimeError("invalid outbox acknowledgement state")
+
+
+def validate_publication_read_result(raw: bytes) -> None:
+    try:
+        result = PublicationReadResult.model_validate_json(raw, strict=True)
+    except ValidationError as exc:
+        raise PublicationOutboxAttemptError("invalid committed publication read result") from exc
+    if not 0 <= result.seen_id <= MAX_SEQ or result.model_dump_json().encode("utf-8") != raw:
+        raise PublicationOutboxAttemptError("publication read result is not canonical")

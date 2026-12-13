@@ -127,7 +127,9 @@ class _MultiAgentHost:
         key: OccurrenceKey,
         *,
         start: Callable[[OccurrenceRecord], Run],
+        admitted_at: datetime | None = None,
     ) -> tuple[ClaimStoreResult, Run | None]:
+        del admitted_at
         with self._gate:
             store = _AgentOccurrenceStore(self._custody, self._gate, self._stores[agent])
             claim = store.claim_locked(key)

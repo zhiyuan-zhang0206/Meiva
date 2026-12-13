@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from sqlite3 import Connection
 
 from base.daemon.schedules.occurrence import (
@@ -15,6 +16,8 @@ from base.daemon.schedules.occurrence import (
     evaluate_transition,
 )
 from base.host.boundary.untyped import object_of
+
+from .owner_read_store import record_schedule_admission
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS schedule_occurrences (
@@ -119,7 +122,11 @@ def update_occurrence(conn: Connection, record: OccurrenceRecord) -> None:
 
 
 def claim_occurrence(
-    conn: Connection, key: OccurrenceKey, custody: CustodyGate
+    conn: Connection,
+    key: OccurrenceKey,
+    custody: CustodyGate,
+    *,
+    admitted_at: datetime | None = None,
 ) -> ClaimStoreResult:
     if not custody.is_owner or custody.frozen:
         return ClaimStoreResult(evaluate_claim(key, None, custody), None, inserted=False)
@@ -128,6 +135,7 @@ def claim_occurrence(
     if decision.next_record is None:
         return ClaimStoreResult(decision, current, inserted=False)
     insert_occurrence(conn, decision.next_record)
+    record_schedule_admission(conn, key, custody.owner_generation, admitted_at=admitted_at)
     return ClaimStoreResult(decision, decision.next_record, inserted=True)
 
 

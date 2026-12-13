@@ -347,6 +347,22 @@ fenced before enabling the converted schedule. Stage already paused machines wit
 `MachineScheduleScope(..., paused=True)`. Their stored scope refuses execution
 even if a launch profile was supplied.
 
+Seed each Agent or machine schedule read scope in its owner staging transaction
+with `seed_owner_schedule_reads` and the verified legacy metadata. The seed
+covers every definition and can attest an empty scope. Keep the verified
+numeric aliases and frozen cursor. Import an existing error as the fixed
+`ScheduleError.IMPORTED` category when source diagnostics were withheld. An
+old running status needs reconciled custody before it can enter the seed.
+
+Read through the verified local placement or machine scope in one SQLite read
+transaction. The projection returns SDK fields and the monotonic revision for
+that scope. A paused scope keeps its stored enabled values and cursors. Each
+admission records the legacy running status with its occurrence, and a settled
+occurrence advances the cursor with the available result. An incomplete scope,
+an unverified run, or a completed occurrence awaiting cursor advancement makes
+the projection unavailable. The read row carries bounded diagnostic messages.
+Scripts, environment names and values, and subprocess output stay outside it.
+
 Set `machine_schedules` to an object with the original `workspace` schedules
 directory, the enrolled `node_key_file` inside the node home, and
 `script_digests` containing the approved decimal schedule IDs and SHA-256

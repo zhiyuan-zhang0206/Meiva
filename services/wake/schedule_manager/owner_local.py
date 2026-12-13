@@ -23,6 +23,15 @@ from base.daemon.schedules.owner_definition import (
     advance_owner_schedule,
     read_owner_schedules,
 )
+from base.daemon.schedules.owner_read import (
+    advance_schedule_read,
+    record_schedule_configuration_error,
+)
+from base.daemon.schedules.owner_read_store import (
+    ScheduleOutcome,
+    ScheduleReadUnavailableError,
+    record_schedule_outcome,
+)
 from base.daemon.schedules.sqlite_store import read_occurrence
 from base.daemon.schedules.sqlite_wake import prepare_wake_intent
 from base.host.atomic_io import write_text_atomic
@@ -107,7 +116,11 @@ class OwnerScheduleRunner[Owner: UUID | str]:
             try:
                 dispatched = self._run_one(owner, workspace, definition)
             except OwnerScheduleConfigurationError as exc:
-                self._report_blocked(blocked_key, str(exc))
+                if self._report_blocked(blocked_key, str(exc)):
+                    self._record_configuration_error(owner, definition)
+                continue
+            except ScheduleReadUnavailableError as exc:
+                _ = self._report_blocked(blocked_key, str(exc))
                 continue
             with self._gate:
                 _ = self._blocked.pop(blocked_key, None)
@@ -115,12 +128,20 @@ class OwnerScheduleRunner[Owner: UUID | str]:
                 results.append(dispatched)
         return tuple(results)
 
-    def _report_blocked(self, key: tuple[Owner, int], reason: str) -> None:
+    def _record_configuration_error(
+        self, owner: Owner, definition: OwnerScheduleDefinition
+    ) -> None:
+        with self.host.schedule_transaction(owner, write=True) as (conn, authority):
+            if authority.is_owner and not authority.frozen:
+                record_schedule_configuration_error(conn, definition, observed_at=self.now())
+
+    def _report_blocked(self, key: tuple[Owner, int], reason: str) -> bool:
         with self._gate:
             if self._blocked.get(key) == reason:
-                return
+                return False
             self._blocked[key] = reason
         _log.warning("Owner-local schedule %s for owner %s is paused: %s", key[1], key[0], reason)
+        return True
 
     def _run_one(
         self, owner: Owner, workspace: Path, definition: OwnerScheduleDefinition
@@ -171,6 +192,9 @@ class OwnerScheduleRunner[Owner: UUID | str]:
                 effects_resolved=None
                 if self.effects_resolved is None
                 else lambda: self._effects_clear(key),
+                before_settlement=lambda outcome: self._record_outcome(
+                    owner, key, generation, outcome
+                ),
             )
         _ = self._admit_or_advance(owner, definition, key, self.now())
         return dispatched
@@ -187,9 +211,12 @@ class OwnerScheduleRunner[Owner: UUID | str]:
                 "schedule wake lacks approval for its destination and message"
             )
         with self.host.schedule_transaction(owner, write=True) as (conn, custody):
-            generation = prepare_wake_intent(conn, key, custody, approval_digest=approval)
+            generation = prepare_wake_intent(
+                conn, key, custody, approval_digest=approval, admitted_at=self.now()
+            )
         if generation is None or not send(owner, key, wake):
             return
+        self._record_outcome(owner, key, generation, ScheduleOutcome.SUCCEEDED)
         _ = settle_occurrence(
             self.host.occurrence_store(owner, settle_while_frozen=True),
             key,
@@ -214,7 +241,8 @@ class OwnerScheduleRunner[Owner: UUID | str]:
                 if existing.owner_generation > generation:
                     raise ValueError("schedule occurrence is from an uncommitted owner generation")
                 if existing.state is OccurrenceState.COMPLETED:
-                    advance_owner_schedule(conn, definition, finished_at=now)
+                    advanced = advance_owner_schedule(conn, definition, finished_at=now)
+                    advance_schedule_read(conn, definition, advanced, key, generation)
                     return None
             return generation, existing
 
@@ -236,6 +264,9 @@ class OwnerScheduleRunner[Owner: UUID | str]:
         )
         if ownership.group is not GroupLiveness.EMPTY:
             return
+        self._record_outcome(
+            owner, existing.key, existing.owner_generation, ScheduleOutcome.SUCCEEDED
+        )
         _ = settle_occurrence(
             self.host.occurrence_store(owner, settle_while_frozen=True),
             existing.key,
@@ -243,6 +274,14 @@ class OwnerScheduleRunner[Owner: UUID | str]:
             known_completed=True,
         )
         _ = self._admit_or_advance(owner, definition, existing.key, self.now())
+
+    def _record_outcome(
+        self, owner: Owner, key: OccurrenceKey, generation: int, outcome: ScheduleOutcome
+    ) -> None:
+        with self.host.schedule_transaction(owner, write=True) as (conn, authority):
+            if not authority.is_owner or authority.owner_generation != generation:
+                return
+            record_schedule_outcome(conn, key, generation, finished_at=self.now(), outcome=outcome)
 
     def _effects_clear(self, key: OccurrenceKey) -> bool:
         return self.effects_resolved is None or self.effects_resolved(key)
@@ -305,6 +344,7 @@ class OwnerScheduleRunner[Owner: UUID | str]:
             deadline,
             outcome_path,
             expected_generation=generation,
+            admitted_at=now,
         )
 
     def _environment(

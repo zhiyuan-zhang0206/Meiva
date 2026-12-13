@@ -39,6 +39,12 @@ from base.daemon.schedules.owner_definition import (
     install_owner_schedule_schema,
     read_owner_schedule,
 )
+from base.daemon.schedules.owner_read import (
+    ScheduleReadSeed,
+    read_local_schedule_rows,
+    seed_owner_schedule_reads,
+)
+from base.daemon.schedules.owner_read_store import ScheduleError, ScheduleReadUnavailableError
 from base.daemon.schedules.sqlite_store import (
     MachineScheduleScope,
     insert_occurrence,
@@ -264,6 +270,85 @@ def test_original_machine_cold_boot_preserves_due_slots_without_agent_identity(
             ] * 3
             assert not any((work / str(key) / "effects").exists() for key in (4, 5))
     assert list((home / "state" / "agents").iterdir()) == []
+
+
+def test_schedule_read_recovery_preserves_sanitized_status_through_cold_boot(
+    tmp_path: Path,
+) -> None:
+    home, workspace = tmp_path / "home", tmp_path / "workspace"
+    template = _definition(workspace, 1, _DUE_SLOT, "at")
+    fixture = (
+        "from pathlib import Path\n"
+        "from time import sleep\n"
+        "Path('started').touch()\n"
+        "while not Path('release').exists():\n"
+        "    sleep(0.02)\n"
+        "raise RuntimeError('fixture-private-diagnostic')\n"
+    )
+    definition = template.model_copy(update={"script": fixture})
+    port = _create_node(home, workspace, (definition,), ())
+    db = home / "state" / "node.db"
+    with write_transaction(db, darwin=False, timeout_s=2) as conn:
+        seed_owner_schedule_reads(
+            conn,
+            machine=_OWNER,
+            owner_agent_id=None,
+            generation=0,
+            rows=(
+                ScheduleReadSeed(
+                    id=1,
+                    name="name",
+                    description="description",
+                    enabled=True,
+                    status="scheduled",
+                    last_error=None,
+                    created_at=_DUE_SLOT,
+                    updated_at=_DUE_SLOT,
+                    created_by_agent_id=None,
+                    next_launch_at=_DUE_SLOT,
+                ),
+            ),
+        )
+
+    def snapshot():
+        with read_transaction(db, timeout_s=2) as conn:
+            _SCOPE.require(conn)
+            return read_local_schedule_rows(
+                conn,
+                machine=_OWNER,
+                owner_agent_id=None,
+                generation=0,
+                paused=False,
+            )
+
+    seeded = snapshot()
+    with _start(home) as daemon:
+        _ready(port, daemon, home)
+        for _ in range(160):
+            if (workspace / "1" / "started").exists():
+                break
+            sleep(0.05)
+        else:
+            raise AssertionError("schedule subprocess did not start")
+        running = snapshot()
+        assert running.revision > seeded.revision and running.rows[0].status == "running"
+        (workspace / "1" / "release").touch()
+        for _ in range(160):
+            with suppress(ScheduleReadUnavailableError):
+                settled = snapshot()
+                if settled.rows[0].status == "error":
+                    break
+            sleep(0.05)
+        else:
+            raise AssertionError("schedule subprocess did not settle")
+    assert settled.revision > running.revision
+    row = settled.rows[0]
+    assert row.last_error is ScheduleError.FAILED and not row.enabled and row.next_launch_at is None
+    assert "fixture-private-diagnostic" not in row.model_dump_json()
+    assert "script" not in row.model_dump()
+    with _start(home) as daemon:
+        _ready(port, daemon, home)
+        assert snapshot() == settled
 
 
 @pytest.mark.parametrize(

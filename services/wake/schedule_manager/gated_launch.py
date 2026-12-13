@@ -17,6 +17,7 @@ from base.daemon.schedules.occurrence import (
     OccurrenceStorePort,
     TransitionStoreResult,
 )
+from base.daemon.schedules.owner_read_store import ScheduleOutcome
 from base.native_process.process_control import ProcessControl
 from services.wake.schedule_manager.occurrence_consumer import settle_occurrence
 from services.wake.schedule_manager.run_custody import (
@@ -61,6 +62,7 @@ class FixedScheduleLaunchRequest[Owner: UUID | str]:
     deadline: datetime
     outcome_path: Path
     expected_generation: int | None = None
+    admitted_at: datetime | None = None
 
     def __post_init__(self) -> None:
         if isinstance(self.schedule_id, bool) or self.schedule_id < 1:
@@ -114,6 +116,7 @@ class OccurrenceHostPort[Owner: UUID | str](Protocol):
         key: OccurrenceKey,
         *,
         start: Callable[[OccurrenceRecord], Run],
+        admitted_at: datetime | None = None,
     ) -> tuple[ClaimStoreResult, Run | None]: ...
 
 
@@ -261,6 +264,7 @@ def _await_gated_child_and_settle(
     process_control: ProcessControl,
     identity_control: ProcessIdentityControl,
     effects_resolved: Callable[[], bool] | None,
+    before_settlement: Callable[[ScheduleOutcome], None] | None,
 ) -> GatedChildSettlement:
     timed_out = False
     returncode: int | None = None
@@ -282,6 +286,12 @@ def _await_gated_child_and_settle(
         == _read_outcome_exit_code(handle.outcome_path, expected_run_id=handle.run_claim.run_id)
         and (effects_resolved is None or effects_resolved())
     )
+    if before_settlement is not None:
+        if known_completed:
+            outcome = ScheduleOutcome.SUCCEEDED if returncode == 0 else ScheduleOutcome.FAILED
+        else:
+            outcome = ScheduleOutcome.TIMEOUT if timed_out else ScheduleOutcome.UNKNOWN
+        before_settlement(outcome)
     trans_res = settle_occurrence(
         store,
         handle.claim_record.key,
@@ -306,10 +316,12 @@ def dispatch_gated_occurrence[Owner: UUID | str](
     identity_control: ProcessIdentityControl = SYSTEM_PROCESS_IDENTITY_CONTROL,
     before_gate_release: Callable[[GatedChildHandle], None] | None = None,
     effects_resolved: Callable[[], bool] | None = None,
+    before_settlement: Callable[[ScheduleOutcome], None] | None = None,
 ) -> GatedOccurrenceDispatchResult:
     claim_res, handle = host.start_occurrence(
         request.owner,
         request.occurrence_key,
+        admitted_at=request.admitted_at,
         start=lambda record: _start_and_register_gated_child(
             request,
             record,
@@ -331,6 +343,7 @@ def dispatch_gated_occurrence[Owner: UUID | str](
         process_control=process_control,
         identity_control=identity_control,
         effects_resolved=effects_resolved,
+        before_settlement=before_settlement,
     )
     return GatedOccurrenceDispatchResult(
         launched=True,

@@ -1,3 +1,4 @@
+from datetime import datetime
 from sqlite3 import Connection
 
 from base.daemon.schedules.occurrence import CustodyGate, OccurrenceKey, OccurrenceState
@@ -6,7 +7,12 @@ from base.host.boundary.untyped import object_of
 
 
 def prepare_wake_intent(
-    conn: Connection, key: OccurrenceKey, custody: CustodyGate, *, approval_digest: str
+    conn: Connection,
+    key: OccurrenceKey,
+    custody: CustodyGate,
+    *,
+    approval_digest: str,
+    admitted_at: datetime | None = None,
 ) -> int | None:
     if not conn.in_transaction:
         raise ValueError("schedule wake intent must share the occurrence transaction")
@@ -36,7 +42,7 @@ def prepare_wake_intent(
         if object_of(held.fetchone) == (current.owner_generation, approval_digest):
             return current.owner_generation
         return None
-    claim = claim_occurrence(conn, key, custody)
+    claim = claim_occurrence(conn, key, custody, admitted_at=admitted_at)
     if not claim.inserted or claim.record is None:
         return None
     _ = conn.execute(

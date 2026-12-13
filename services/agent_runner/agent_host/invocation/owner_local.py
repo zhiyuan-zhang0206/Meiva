@@ -3,11 +3,10 @@ from __future__ import annotations
 from collections.abc import Callable, Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from sqlite3 import Connection
 from uuid import UUID
-
-from pydantic import ValidationError
 
 from base.agents.inbox.owner_write import (
     AgentFrozenError,
@@ -44,7 +43,6 @@ from base.agents.to_user.delivery.sqlite_store import (
     ensure_publication_schema,
     latest_publication_id,
 )
-from base.api_contracts.runtime_event import MAX_SEQ
 from base.api_contracts.user_delivery import PublicationReadResult
 from base.cluster.authority.peer_contract.authority import (
     AuthorityState,
@@ -114,6 +112,7 @@ from .owner_outbox import (
     read_pending,
     record_attempt,
     settle_attempt,
+    validate_publication_read_result,
 )
 
 
@@ -191,7 +190,7 @@ class OwnerLocalWrites:
                 attempt.request_digest,
             )
             verified = verify_publication_read_ack(trust, ack, expected=expected, result=result)
-            _validate_read_state_result(verified.result)
+            validate_publication_read_result(verified.result)
             return settle_attempt(
                 conn,
                 attempt,
@@ -628,13 +627,18 @@ class OwnerLocalWrites:
             return claim_occurrence(conn, key, self._custody(state))
 
     def start_occurrence[Run](
-        self, agent: UUID, key: OccurrenceKey, *, start: Callable[[OccurrenceRecord], Run]
+        self,
+        agent: UUID,
+        key: OccurrenceKey,
+        *,
+        start: Callable[[OccurrenceRecord], Run],
+        admitted_at: datetime | None = None,
     ) -> tuple[ClaimStoreResult, Run | None]:
         with self.node.commit_gate:
             _ = self._read_trust()
             with self._transaction(self._agent_database(agent)) as conn:
                 state = self._authority(agent).read(conn)
-                claim = claim_occurrence(conn, key, self._custody(state))
+                claim = claim_occurrence(conn, key, self._custody(state), admitted_at=admitted_at)
             if not claim.inserted or claim.record is None:
                 return claim, None
             return claim, start(claim.record)
@@ -761,15 +765,6 @@ def _sign_committed_publication_read_state(
         .encode("utf-8")
     )
     return sign_publication_read_ack(proof, result, sign=sign), result
-
-
-def _validate_read_state_result(raw: bytes) -> None:
-    try:
-        result = PublicationReadResult.model_validate_json(raw, strict=True)
-    except ValidationError as exc:
-        raise PublicationOutboxAttemptError("invalid committed publication read result") from exc
-    if not 0 <= result.seen_id <= MAX_SEQ or result.model_dump_json().encode("utf-8") != raw:
-        raise PublicationOutboxAttemptError("publication read result is not canonical")
 
 
 @dataclass(frozen=True, slots=True)

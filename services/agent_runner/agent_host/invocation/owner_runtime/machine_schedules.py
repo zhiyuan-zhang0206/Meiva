@@ -1,6 +1,7 @@
 from collections.abc import Callable, Generator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from sqlite3 import Connection
 
@@ -82,12 +83,18 @@ class MachineScheduleHost:
             raise ValueError("this host can only write schedules owned by its local node")
 
     def start_occurrence[Run](
-        self, owner: str, /, key: OccurrenceKey, *, start: Callable[[OccurrenceRecord], Run]
+        self,
+        owner: str,
+        /,
+        key: OccurrenceKey,
+        *,
+        start: Callable[[OccurrenceRecord], Run],
+        admitted_at: datetime | None = None,
     ) -> tuple[ClaimStoreResult, Run | None]:
         self._require_node(owner)
         with self.node.commit_gate:
             with self._transaction(write=True) as conn:
-                claim = claim_occurrence(conn, key, _LOCAL_CUSTODY)
+                claim = claim_occurrence(conn, key, _LOCAL_CUSTODY, admitted_at=admitted_at)
             if not claim.inserted or claim.record is None:
                 return claim, None
             return claim, start(claim.record)
