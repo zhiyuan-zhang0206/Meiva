@@ -231,7 +231,7 @@ class OwnerAgyResident:
         self._ready = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
         self._unconfirmed_background = 0
-        self._unconfirmed_foreground = False
+        self._unconfirmed_isolation = False
 
     async def _serve(self) -> None:
         background: TurnStarted | None = None
@@ -240,6 +240,8 @@ class OwnerAgyResident:
             self._identity = _opened_identity(self._session, self._resume)
             self._ready.set()
             async for event in self._session.events():
+                if isinstance(event, SessionFailed):
+                    self._unconfirmed_isolation = True
                 if isinstance(event, TurnStarted) and event.origin is TurnOrigin.HARNESS:
                     background = event
                 elif (
@@ -300,6 +302,12 @@ class OwnerAgyResident:
                     return OwnerHarnessOutcome(
                         "not_submitted", self._resume, "Antigravity process unavailable"
                     )
+                if self._isolation_unconfirmed():
+                    return OwnerHarnessOutcome(
+                        "unknown",
+                        self._identity,
+                        "Antigravity writer isolation requires reconciliation",
+                    )
                 if self._wanted is not None:
                     return OwnerHarnessOutcome(
                         "unknown", self._identity, "Antigravity already has a foreground input"
@@ -326,12 +334,18 @@ class OwnerAgyResident:
             )
         finally:
             if submitted and not confirmed:
-                self._unconfirmed_foreground = True
-            if events is not None and self._wanted is events:
+                self._unconfirmed_isolation = True
+            if events is not None:
                 self._wanted = None
+
+    def _isolation_unconfirmed(self) -> bool:
+        if self._session.transport_exit_unconfirmed():
+            self._unconfirmed_isolation = True
+        return self._unconfirmed_isolation
 
     async def close(self) -> tuple[bool, int]:
         pending = len(self._session.background_work().items)
+        _ = self._isolation_unconfirmed()
         try:
             await self._session.close()
         except BaseException:
@@ -341,7 +355,7 @@ class OwnerAgyResident:
             raise
         if self._task is not None:
             await self._task
-        confirmed = self._session.close_isolated is True and not self._unconfirmed_foreground
+        confirmed = self._session.close_isolated is True and not self._unconfirmed_isolation
         return confirmed, pending + self._unconfirmed_background
 
     @property

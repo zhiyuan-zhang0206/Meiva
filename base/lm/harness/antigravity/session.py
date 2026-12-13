@@ -95,10 +95,8 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         self._environ = dict(environ) if environ else None
         has_home = home is not None or bool(environ and environ.get("HOME"))
         self._home = agy_home(home, environ) if has_home else None
-        self._opening, self._closing = (
-            AgyOpening(transport_factory, self._home, count_prefix),
-            SessionCleanup(),
-        )
+        self._opening = AgyOpening(transport_factory, self._home, count_prefix)
+        self._closing = SessionCleanup()
         self._transport: AgyTransport | None = None
         self._transport_failed = self._recycle_when_idle = False
         self._retirement: asyncio.Task[None] | None = None
@@ -106,10 +104,8 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         self._prompt_turn: PromptTurn | None = None
         self._projection: OutputProjection | None = None
         self._tools, self._adopted = ToolUpdates(), set[str]()
-        self._idle_replies, self._subagents = (
-            IdleReplies(0, config.max_buffered_events),
-            SubagentReader(self._home, watch_record=config.require_output_attribution),
-        )
+        self._idle_replies = IdleReplies(0, config.max_buffered_events)
+        self._subagents = SubagentReader(self._home, watch_record=config.require_output_attribution)
         self._background = BackgroundTracker(
             BackgroundState.configured(
                 max_timer_seconds=config.max_schedule_timer_seconds,
@@ -225,6 +221,9 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             await transport.close(broken=broken, agent_id=self.agent_id)
         finally:
             self._exit_code, self._close_isolated = transport.returncode, transport.close_isolated
+
+    def transport_exit_unconfirmed(self) -> bool:
+        return self._transport_failed or (self._transport is not None and not self._transport.alive)
 
     @property
     def cli_pid(self) -> int | None:
