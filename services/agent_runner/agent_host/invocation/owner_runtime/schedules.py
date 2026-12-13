@@ -85,6 +85,7 @@ def start_schedule_tasks(
         process_control=launch.process_control,
         now=now,
         permit_script=permit,
+        preserve_unapproved=True,
         send_wake=wake_delivery.agent,
         register_script=_schedule_registration(
             sdk, {entry.agent: entry.schedule_message_targets for entry in config.agents}
@@ -133,6 +134,7 @@ def _machine_runner(
         process_control=launch.process_control,
         now=now,
         permit_script=permit,
+        preserve_unapproved=True,
         send_wake=wake_delivery.machine,
         resolve_secrets=resolve,
         effects_resolved=None

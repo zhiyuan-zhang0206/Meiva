@@ -76,6 +76,7 @@ class OwnerScheduleRunner[Owner: UUID | str]:
     now: Callable[[], datetime]
     process_control: ProcessControl
     permit_script: Callable[[Owner, int, str], bool]
+    preserve_unapproved: bool = False
     send_wake: Callable[[Owner, OccurrenceKey, ScheduleWake], bool] | None = None
     effects_resolved: Callable[[OccurrenceKey], bool] | None = None
     register_script: (
@@ -112,6 +113,10 @@ class OwnerScheduleRunner[Owner: UUID | str]:
     ) -> tuple[GatedOccurrenceDispatchResult, ...]:
         results: list[GatedOccurrenceDispatchResult] = []
         for definition in definitions:
+            if self.preserve_unapproved and not self.permit_script(
+                owner, definition.schedule_id, definition.approval_digest
+            ):
+                continue
             blocked_key = (owner, definition.schedule_id)
             try:
                 dispatched = self._run_one(owner, workspace, definition)

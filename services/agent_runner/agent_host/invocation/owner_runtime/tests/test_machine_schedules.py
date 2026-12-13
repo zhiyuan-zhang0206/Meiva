@@ -116,6 +116,7 @@ def _create_node(
     scope: MachineScheduleScope = _SCOPE,
     key_node: str = _OWNER,
     secret_env_files: dict[int, Path] | None = None,
+    script_digests: dict[int, str] | None = None,
 ) -> int:
     home.mkdir()
     workspace.mkdir()
@@ -147,7 +148,11 @@ def _create_node(
         "machine_schedules": {
             "workspace": str(workspace),
             "node_key_file": str(key),
-            "script_digests": {str(item.schedule_id): item.approval_digest for item in definitions},
+            "script_digests": (
+                {str(item.schedule_id): item.approval_digest for item in definitions}
+                if script_digests is None
+                else {str(key): digest for key, digest in script_digests.items()}
+            ),
             "secret_env_files": {
                 str(sid): str(path) for sid, path in (secret_env_files or {}).items()
             },
@@ -270,6 +275,68 @@ def test_original_machine_cold_boot_preserves_due_slots_without_agent_identity(
             ] * 3
             assert not any((work / str(key) / "effects").exists() for key in (4, 5))
     assert list((home / "state" / "agents").iterdir()) == []
+
+
+def test_machine_allowlist_holds_other_old_slots_and_read_metadata(tmp_path: Path) -> None:
+    home, work = tmp_path / "home", tmp_path / "workspace"
+    definitions = tuple(_definition(work, index, _DUE_SLOT, "at") for index in (1, 2, 3))
+    listed, omitted, changed = definitions
+    run = OccurrenceKey(str(listed.schedule_id), _DUE_SLOT)
+    old = OccurrenceKey(str(changed.schedule_id), _DUE_SLOT)
+    terminal = OccurrenceRecord(old, OccurrenceState.COMPLETED, 0)
+    port = _create_node(
+        home,
+        work,
+        definitions,
+        (terminal,),
+        script_digests={listed.schedule_id: listed.approval_digest, changed.schedule_id: "0" * 64},
+    )
+    db = home / "state" / "node.db"
+    seeds = tuple(
+        ScheduleReadSeed(
+            id=entry.schedule_id,
+            name="fixture",
+            description=None,
+            enabled=True,
+            status="scheduled",
+            last_error=None,
+            created_at=_DUE_SLOT,
+            updated_at=_DUE_SLOT,
+            created_by_agent_id=None,
+            next_launch_at=_DUE_SLOT,
+        )
+        for entry in definitions
+    )
+    with write_transaction(db, darwin=False, timeout_s=2) as conn:
+        seed_owner_schedule_reads(
+            conn, machine=_OWNER, owner_agent_id=None, generation=0, rows=seeds
+        )
+
+    def held_rows():
+        with read_transaction(db, timeout_s=2) as conn:
+            return conn.execute(
+                "SELECT schedule_id,payload FROM owner_schedule_read_entries "
+                "WHERE schedule_id IN (2,3) ORDER BY schedule_id"
+            ).fetchall()
+
+    before = held_rows()
+    for _ in range(2):
+        with _start(home) as owner:
+            _ready(port, owner, home)
+            for _ in range(160):
+                if _check_slots(db, (run,), completed=True):
+                    break
+                sleep(0.05)
+            else:
+                raise AssertionError("allowlisted schedule did not settle")
+    assert held_rows() == before
+    with read_transaction(db, timeout_s=2) as conn:
+        assert read_owner_schedule(conn, omitted.schedule_id) == omitted
+        assert read_owner_schedule(conn, changed.schedule_id) == changed
+        assert read_occurrence(conn, OccurrenceKey(str(omitted.schedule_id), _DUE_SLOT)) is None
+        assert read_occurrence(conn, old) == terminal
+    assert (work / "1" / "effects").read_text() == "once\n"
+    assert not (work / "2").exists() and not (work / "3").exists()
 
 
 def test_schedule_read_recovery_preserves_sanitized_status_through_cold_boot(

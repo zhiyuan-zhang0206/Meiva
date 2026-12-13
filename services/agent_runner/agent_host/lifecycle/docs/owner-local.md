@@ -482,6 +482,9 @@ identity. Keep unknown claims in the journal and leave the legacy runner
 fenced before enabling the converted schedule. Stage already paused machines with
 `MachineScheduleScope(..., paused=True)`. Their stored scope refuses execution
 even if a launch profile was supplied.
+Agent and machine profiles admit only exact ID and approval-digest matches
+before checking or reconciling occurrences. Other definitions and their read
+status remain as staged, including past cursors and old completed claims.
 
 Seed each Agent or machine schedule read scope in its owner staging transaction
 with `seed_owner_schedule_reads` and the verified legacy metadata. The seed
