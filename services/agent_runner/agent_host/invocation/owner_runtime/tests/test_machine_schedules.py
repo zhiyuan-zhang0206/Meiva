@@ -39,6 +39,7 @@ from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.boundary.untyped import object_of
 
 _OWNER = "mini"
+_SCOPE = MachineScheduleScope(CLUSTER, _OWNER)
 _ENTRY = "services.agent_runner.agent_host.invocation.owner_runtime"
 _WORKTREE = Path(__file__).resolve().parents[7]
 
@@ -88,7 +89,7 @@ def _create_node(
     definitions: tuple[OwnerScheduleDefinition, ...],
     prior: tuple[OccurrenceRecord, ...],
     *,
-    bound_node: str = _OWNER,
+    scope: MachineScheduleScope = _SCOPE,
     key_node: str = _OWNER,
 ) -> int:
     home.mkdir()
@@ -129,7 +130,7 @@ def _create_node(
         log = MembershipLog(CLUSTER, trust.operator_key, trust.revision.digest)
         log.create_schema(conn)
         log.append(conn, genesis)
-        MachineScheduleScope(CLUSTER, bound_node).bind(conn)
+        scope.bind(conn)
         install_occurrence_schema(conn)
         install_owner_schedule_schema(conn)
         for item in definitions:
@@ -244,15 +245,19 @@ def test_original_machine_cold_boot_preserves_due_slots_without_agent_identity(
 
 
 @pytest.mark.parametrize(
-    ("bound_node", "key_node", "reason"),
-    [("air", _OWNER, "different node or cluster"), (_OWNER, "air", "enrolled local node key")],
+    ("scope", "key_node", "reason"),
+    [
+        (MachineScheduleScope(CLUSTER, "air"), _OWNER, "different node or cluster"),
+        (MachineScheduleScope(CLUSTER, _OWNER), "air", "enrolled local node key"),
+        (MachineScheduleScope(CLUSTER, _OWNER, paused=True), _OWNER, "persisted pause state"),
+    ],
 )
 def test_machine_schedule_boot_refuses_other_owner_or_key(
-    tmp_path: Path, bound_node: str, key_node: str, reason: str
+    tmp_path: Path, scope: MachineScheduleScope, key_node: str, reason: str
 ) -> None:
     home, work = tmp_path / "home", tmp_path / "original-schedules"
     item = _definition(work, 1, datetime.now(UTC) - timedelta(minutes=3), "at")
-    _ = _create_node(home, work, (item,), (), bound_node=bound_node, key_node=key_node)
+    _ = _create_node(home, work, (item,), (), scope=scope, key_node=key_node)
     with _start(home) as process:
         assert process.wait(timeout=8) != 0
     assert reason in (home / "runtime.log").read_text()

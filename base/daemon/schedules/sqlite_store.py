@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS schedule_occurrences (
 class MachineScheduleScope:
     cluster_id: str
     node_id: str
+    paused: bool = False
 
     def bind(self, conn: Connection) -> None:
         if not conn.in_transaction:
@@ -39,21 +40,32 @@ class MachineScheduleScope:
             CREATE TABLE IF NOT EXISTS machine_schedule_scope (
                 singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
                 cluster_id TEXT NOT NULL,
-                node_id TEXT NOT NULL
+                node_id TEXT NOT NULL,
+                paused INTEGER NOT NULL CHECK(paused IN (0, 1))
             ) STRICT
             """)
         _ = conn.execute(
-            "INSERT OR IGNORE INTO machine_schedule_scope VALUES (1, ?, ?)",
-            (self.cluster_id, self.node_id),
+            "INSERT OR IGNORE INTO machine_schedule_scope VALUES (1, ?, ?, ?)",
+            (self.cluster_id, self.node_id, int(self.paused)),
         )
         self.require(conn)
 
     def require(self, conn: Connection) -> None:
         row = conn.execute(
-            "SELECT cluster_id, node_id FROM machine_schedule_scope WHERE singleton = 1"
+            "SELECT cluster_id, node_id, paused FROM machine_schedule_scope WHERE singleton = 1"
         )
-        if object_of(row.fetchone) != (self.cluster_id, self.node_id):
-            raise ValueError("machine schedule database belongs to a different node or cluster")
+        match object_of(row.fetchone):
+            case (str() as cluster, str() as node, int() as paused):
+                if (cluster, node) != (self.cluster_id, self.node_id):
+                    raise ValueError(
+                        "machine schedule database belongs to a different node or cluster"
+                    )
+                if paused != int(self.paused):
+                    raise ValueError(
+                        "machine schedule database has a different persisted pause state"
+                    )
+            case _:
+                raise ValueError("machine schedule database scope is absent or malformed")
 
 
 def install_occurrence_schema(conn: Connection) -> None:

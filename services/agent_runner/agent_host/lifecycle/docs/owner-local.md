@@ -179,7 +179,9 @@ staging, bind the database to its signed cluster and original node with
 keys in one transaction. An \`at\` definition keeps its configured \`run_at\` even
 if a legacy manual launch changed the next cursor. The cursor is the occurrence
 identity. Keep unknown claims in the journal and leave the legacy runner
-fenced before enabling the converted schedule.
+fenced before enabling the converted schedule. Stage already paused machines with
+\`MachineScheduleScope(..., paused=True)\`. Their stored scope refuses execution
+even if a launch profile was supplied.
 
 Set \`machine_schedules\` to an object with the original \`workspace\` schedules
 directory, the enrolled \`node_key_file\` inside the node home, and
