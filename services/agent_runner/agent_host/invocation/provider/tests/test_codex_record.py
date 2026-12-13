@@ -149,6 +149,72 @@ def test_codex_linux_resume_proves_only_exact_skills_context(
         assert read_codex_owner_reply(home, accepted) == "answer"
 
 
+@pytest.mark.parametrize("invalid", [None, "mixed_user_text", "foreign_turn", "wrong_namespace"])
+def test_codex_fresh_macos_native_context_and_tool_turn(
+    tmp_path: Path, invalid: str | None
+) -> None:
+    home = tmp_path.resolve()
+    path = home / "sessions" / "2026" / "12" / "12" / f"rollout-local-{_SESSION}.jsonl"
+    path.parent.mkdir(parents=True)
+    header, start, _, _, user_input, reply, stop = _messages()
+    harness = {"type": "harness", "hook": False}
+    skills = {"type": "skills"}
+    collaboration = {"type": "tool", "namespace": "collaboration"}
+    context = [
+        ("developer", ["model.base_instructions"], [harness]),
+        (
+            "developer",
+            [
+                "host_skills.instructions",
+                "permissions.instructions",
+                "collaboration_mode.instructions",
+            ],
+            [skills, harness, harness],
+        ),
+        ("developer", ["multi_agent.role_instructions"], [collaboration]),
+        (
+            "developer",
+            ["multi_agent.mode_instructions"],
+            [
+                {"type": "tool", "namespace": "mcp"}
+                if invalid == "wrong_namespace"
+                else collaboration
+            ],
+        ),
+        (
+            "user",
+            ["agents_md.instructions", "environments.environment_context"]
+            + (["user.text"] if invalid == "mixed_user_text" else []),
+            [{"type": "agents_md"}, harness]
+            + ([{"type": "user"}] if invalid == "mixed_user_text" else []),
+        ),
+    ]
+    records = [
+        _row(
+            "response_item",
+            type="message",
+            role=role,
+            content=[],
+            internal_chat_message_metadata_passthrough={
+                "turn_id": str(UUID(int=3)) if invalid == "foreign_turn" else _TURN,
+                "content_item_kinds": kinds,
+                "content_item_metadata": [{"provenance": item} for item in provenances],
+            },
+        )
+        for role, kinds, provenances in context
+    ]
+    tool = _row("response_item", type="custom_tool_call", call_id="shell-one", name="exec")
+    output = _row("response_item", type="custom_tool_call_output", call_id="shell-one")
+    rows = (header, start, *records, user_input, tool, output, reply, stop)
+    _ = path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    if invalid is None:
+        accepted = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY)
+        assert read_codex_owner_reply(home, accepted) == "answer"
+    else:
+        with pytest.raises(CodexOwnerRecordError, match="submitted input"):
+            _ = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY)
+
+
 def test_codex_long_archive_reads_new_span_and_legacy_reference(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     path = home / "sessions" / "2026" / "12" / "12" / f"rollout-local-{_SESSION}.jsonl"
