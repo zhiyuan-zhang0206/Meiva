@@ -33,6 +33,7 @@ from gateway.http.tests.node_fixture import (
     start_gateway,
     start_owner,
 )
+from gateway.http.tests.node_operator_fixture import configure_operator_relay, operator_grant
 
 _AGENT_ROUTE = f"/api/node/agents/{AGENT}"
 _VALUES: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
@@ -40,59 +41,6 @@ _ROWS: TypeAdapter[list[dict[str, JsonValue]]] = TypeAdapter(list[dict[str, Json
 _LOST_KEY = operator_key("operator-relay-lost-ack")
 _LIVE_AGENTS = "/api/node/chat/live/agents"
 _LIVE_TARGET = _AGENT_ROUTE
-
-
-def _operator_grant(ingress: str, actions: list[str]) -> dict[str, JsonValue]:
-    scope = canonical_json(
-        {
-            "domain": "meiva.operator-peer-grant.v1",
-            "cluster": CLUSTER,
-            "ingress": ingress,
-            "audience": "mini",
-            "agent": str(AGENT),
-            "generation": 0,
-            "actions": actions,
-        }
-    )
-    return {"payload": scope.decode(), "signature": KEYS["operator"].sign(scope).hex()}
-
-
-def _configs(
-    source: Path,
-    target: Path,
-    source_port: int,
-    target_port: int,
-    source_peer: int,
-    target_peer: int,
-    proxy_port: int,
-    *,
-    actions: list[str] | None = None,
-) -> tuple[Path, Path]:
-    grant = _operator_grant("air", ["timeline", "send", "cancel"] if actions is None else actions)
-    origin_config = configure_node(source, source_port, legacy_aliases=True)
-    owner_config = configure_node(target, target_port, legacy_aliases=True)
-    for home, path, node, peer, endpoints in (
-        (source, origin_config, "air", source_peer, {"mini": f"http://127.0.0.1:{proxy_port}"}),
-        (target, owner_config, "mini", target_peer, {}),
-    ):
-        keyfile = home / "node-key"
-        _ = keyfile.write_text(KEYS[node].private_bytes_raw().hex())
-        keyfile.chmod(0o600)
-        config = _VALUES.validate_json(path.read_bytes())
-        config["node"] = node
-        config["peer"] = {
-            "host": "127.0.0.1",
-            "port": peer,
-            "node_key_file": str(keyfile),
-            "endpoints": dict[str, JsonValue](endpoints),
-        }
-        config["operator_peer_grants"] = [grant]
-        if node == "air":
-            (fixture,) = _ROWS.validate_python(config["agents"])
-            config["routes"] = [{"agent": str(AGENT), "placement": fixture["placement"]}]
-            config["agents"] = []
-        _ = path.write_text(json.dumps(config), encoding="utf-8")
-    return origin_config, owner_config
 
 
 async def _send(client: httpx.AsyncClient, key: str, content: str) -> httpx.Response:
@@ -298,7 +246,7 @@ async def test_operator_relay_real_nodes_drop_ack_cold_retry_and_cancel(
     origin_port, owner_port, origin_peer, owner_peer, proxy_port, gateway_port = tuple(
         unused_tcp_port_factory() for _ in range(6)
     )
-    origin, owner = _configs(
+    origin, owner = configure_operator_relay(
         source, target, origin_port, owner_port, origin_peer, owner_peer, proxy_port
     )
     proxy = _FaultProxy(owner_peer)
@@ -361,7 +309,7 @@ async def test_operator_live_agents_requires_a_local_grant_and_reports_each_acti
         home, operator_port, legacy_aliases=legacy_aliases, birth=not legacy_aliases
     )
     candidate = _VALUES.validate_json(config.read_bytes())
-    candidate["operator_peer_grants"] = [_operator_grant("mini", ["timeline", "send"])]
+    candidate["operator_peer_grants"] = [operator_grant("mini", ["timeline", "send"])]
     _ = config.write_text(json.dumps(candidate))
     async with (
         serve_fixture(home, "owner.log", partial(start_owner, home, config)),
@@ -433,13 +381,13 @@ async def test_live_chat_stream_forwards_only_scoped_provider_drafts(
     origin_port, owner_port, origin_peer, owner_peer, source_gateway, target_gateway = (
         unused_tcp_port_factory() for _ in range(6)
     )
-    origin, owner = _configs(
+    origin, owner = configure_operator_relay(
         source, target, origin_port, owner_port, origin_peer, owner_peer, owner_peer
     )
     target_config = _VALUES.validate_json(owner.read_bytes())
     target_config["operator_peer_grants"] = [
-        _operator_grant("air", ["timeline", "send", "cancel"]),
-        _operator_grant("mini", ["timeline", "send", "cancel"]),
+        operator_grant("air", ["timeline", "send", "cancel"]),
+        operator_grant("mini", ["timeline", "send", "cancel"]),
     ]
     _ = owner.write_text(json.dumps(target_config))
     async with (
@@ -556,7 +504,7 @@ async def test_workspace_documents_use_the_exact_signed_grant_on_both_nodes(
         unused_tcp_port_factory() for _ in range(5)
     )
     granted = ["timeline", "workspace_document"]
-    origin, owner = _configs(
+    origin, owner = configure_operator_relay(
         source,
         target,
         origin_port,
@@ -583,12 +531,12 @@ async def test_workspace_documents_use_the_exact_signed_grant_on_both_nodes(
             _ = await get_when(client, "/api/node/agents", lambda r: r.status_code == 200)
             assert (await client.get(document)).status_code == 503
         config = _VALUES.validate_json(origin.read_bytes())
-        config["operator_peer_grants"] = [_operator_grant("air", ["timeline"])]
+        config["operator_peer_grants"] = [operator_grant("air", ["timeline"])]
         _ = origin.write_bytes(_VALUES.dump_json(config))
         async with serve_fixture(source, "ingress.log", ingress):
             _ = await get_when(client, "/api/node/agents", lambda r: r.status_code == 200)
             assert (await client.get(document)).status_code == 403
-        config["operator_peer_grants"] = [_operator_grant("air", granted)]
+        config["operator_peer_grants"] = [operator_grant("air", granted)]
         _ = origin.write_bytes(_VALUES.dump_json(config))
         async with (
             serve_fixture(source, "ingress.log", ingress),
@@ -605,7 +553,7 @@ async def test_workspace_documents_allow_local_granted_reads_without_a_peer(
     owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
     config = configure_node(home, owner_port)
     data = _VALUES.validate_json(config.read_bytes())
-    data["operator_peer_grants"] = [_operator_grant("mini", ["workspace_document"])]
+    data["operator_peer_grants"] = [operator_grant("mini", ["workspace_document"])]
     _ = config.write_bytes(_VALUES.dump_json(data))
     _ = (home / "workspace" / "to_user.md").write_text("local working document")
     document = f"{_AGENT_ROUTE}/workspace/to-user?generation=0"
@@ -754,7 +702,7 @@ async def test_operator_prior_chat_attaches_only_at_start_of_the_scoped_timeline
     origin_port, owner_port, origin_peer, owner_peer, gateway_port = (
         unused_tcp_port_factory() for _ in range(5)
     )
-    origin, owner = _configs(
+    origin, owner = configure_operator_relay(
         source,
         target,
         origin_port,

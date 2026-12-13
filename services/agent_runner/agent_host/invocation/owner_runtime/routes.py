@@ -34,7 +34,7 @@ from base.agents.incarnation.prior_messages import (
 from base.agents.to_user.document import read_workspace_document
 from base.agents.to_user.models import WorkspaceDocumentKind
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.live_chat import LiveWatch
+from base.api_contracts.live_chat import LiveWatch, is_chat_view_action
 from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq, Seq
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias, LegacyAgentAliases
 from base.daemon.health import RouteHandler
@@ -57,6 +57,7 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
 
 from .config import InboxID, ManagedBirthFacts, StrictJSON
 from .history import HistoryEvidenceUnavailableError, read_history
+from .peer.chat_view import ChatViewSubmission, read_chat_view, write_chat_view
 from .peer.live_chat import LiveChatWatch
 from .peer.operator_relay import OperatorRelay
 from .peer.operator_wire import LiveOperations, LiveOperatorAgent, OperatorAction
@@ -267,7 +268,7 @@ class LocalRoutes:
         if harness is None:
             return None
         with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
-            _,
+            conn,
             state,
         ):
             if not state.writable:
@@ -279,6 +280,18 @@ class LocalRoutes:
                 harness=harness,
                 node=self.writes.node.local_node,
                 capabilities=capabilities,
+                chat_view=(
+                    read_chat_view(conn, state.placement.generation)
+                    if any(
+                        (
+                            capabilities.set_chat_visibility,
+                            capabilities.advance_chat_seen,
+                            capabilities.mark_chat_unread,
+                            capabilities.clear_chat_unread,
+                        )
+                    )
+                    else None
+                ),
                 alias=None if alias is None else str(alias),
             )
 
@@ -290,6 +303,18 @@ class LocalRoutes:
         body: bytes,
         authorize: OwnerScopeCheck,
     ) -> JSONAnswer:
+        if is_chat_view_action(action):
+
+            async def change_view(raw: bytes) -> JSONAnswer:
+                request = ChatViewSubmission.model_validate_json(raw)
+                if request.agent != agent or request.command.action != action:
+                    raise ValueError("operator view change differs from its scoped action")
+                return await asyncio.to_thread(
+                    self._write_chat_view, request, generation, authorize
+                )
+
+            return await _errors(change_view)(body)
+
         async def call(raw: bytes) -> JSONAnswer:
             if action == "workspace_document":
                 query = _WorkspaceDocument.model_validate_json(raw)
@@ -321,6 +346,25 @@ class LocalRoutes:
             return await self._query_timeline(timeline, authorize=authorize)
 
         return await _errors(call)(body)
+
+    def _write_chat_view(
+        self, request: ChatViewSubmission, generation: int, authorize: OwnerScopeCheck
+    ) -> JSONAnswer:
+        agent = self.require_agent(request.agent)
+        with self.writes.local_turn_transaction(agent, write=True, authorize=authorize) as (
+            conn,
+            _,
+        ):
+            view = write_chat_view(conn, generation, self.local_principal, request.command)
+        return _json(
+            200,
+            {
+                "agent": str(agent),
+                "generation": generation,
+                "operation_key": request.command.operation_key,
+                "chat_view": view.model_dump(mode="json"),
+            },
+        )
 
     def _read_workspace_document(
         self, query: _WorkspaceDocument, authorize: OwnerScopeCheck
@@ -642,6 +686,9 @@ class LocalRoutes:
             "status": turn.status.value,
             "result": None if turn.result is None else turn.result.model_dump(mode="json"),
             "publication_id": turn.publication_id,
+            "publication_id_decimal": None
+            if turn.publication_id is None
+            else str(turn.publication_id),
             "failure_reason": turn.failure_reason,
         }
         if turn.result is None or turn.result.reply_ref is None:

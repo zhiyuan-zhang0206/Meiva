@@ -6,7 +6,8 @@ exports = ["auth", "config.py", "disconnect.py", "error_handlers.py", "ingress.p
 "error_handlers.py" = ["config.py", "middleware"]
 "ingress.py" = []
 "model_catalog.py" = ["config.py"]
-"node.py" = ["live_chat.py", "live_labels.py", "node_session.py", "node_status.py"]
+"node_chat_view.py" = ["node_session.py"]
+"node.py" = ["live_chat.py", "live_labels.py", "node_chat_view.py", "node_session.py", "node_status.py"]
 "tests" = ["config.py", "error_handlers.py", "ingress.py", "middleware", "node.py", "live_labels.py", "node_session.py"]
 
 [purity]

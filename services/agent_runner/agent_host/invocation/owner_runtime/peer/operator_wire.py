@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from pydantic import UUID7, AwareDatetime, BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.live_chat import ChatViewAction, ChatViewState
 from base.api_contracts.runtime_event import ConfirmedSeq
 from base.cluster.authority.peer_contract.placement import PlacementPrefix
 from base.cluster.authority.peer_contract.trust import (
@@ -30,8 +31,8 @@ MAX_OPERATOR_REPLY = 8 << 20
 _MAX_REQUEST_AGE = timedelta(seconds=30)
 _MAX_FUTURE_SKEW = timedelta(seconds=5)
 
-type OperatorAction = Literal["timeline", "send", "cancel", "workspace_document"]
-type OperatorQuery = Literal["timeline", "send", "cancel", "workspace_document", "capabilities"]
+type OperatorAction = Literal["timeline", "send", "cancel", "workspace_document"] | ChatViewAction
+type OperatorQuery = OperatorAction | Literal["capabilities"]
 type NodeID = Annotated[str, Field(min_length=1, max_length=128)]
 type Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 type Generation = Annotated[int, Field(ge=0, le=2**63 - 1)]
@@ -52,7 +53,7 @@ class OperatorPeerGrant(_Wire):
     audience: NodeID
     agent: UUID7
     generation: Generation
-    actions: Annotated[tuple[OperatorAction, ...], Field(min_length=1, max_length=4)]
+    actions: Annotated[tuple[OperatorAction, ...], Field(min_length=1)]
 
     @model_validator(mode="after")
     def validate_scope(self) -> "OperatorPeerGrant":
@@ -89,9 +90,17 @@ class OperatorReply(_Wire):
     values: dict[str, JsonValue]
 
 
+def _unset(value: object) -> bool:
+    return value is None
+
+
 class LiveOperations(_Wire):
     submit: bool
     stop: bool
+    set_chat_visibility: Literal[True] | None = Field(default=None, exclude_if=_unset)
+    advance_chat_seen: Literal[True] | None = Field(default=None, exclude_if=_unset)
+    mark_chat_unread: Literal[True] | None = Field(default=None, exclude_if=_unset)
+    clear_chat_unread: Literal[True] | None = Field(default=None, exclude_if=_unset)
 
 
 class ScopedOperatorCall(_Wire):
@@ -108,10 +117,18 @@ class LiveOperatorAgent(_Wire):
     node: NodeID
     capabilities: LiveOperations
     alias: ConfirmedSeq | None = None
+    chat_view: ChatViewState | None = Field(default=None, exclude_if=_unset)
 
 
 def live_operations(grant: OperatorPeerGrant) -> LiveOperations:
-    return LiveOperations(submit="send" in grant.actions, stop="cancel" in grant.actions)
+    return LiveOperations(
+        submit="send" in grant.actions,
+        stop="cancel" in grant.actions,
+        set_chat_visibility=True if "set_chat_visibility" in grant.actions else None,
+        advance_chat_seen=True if "advance_chat_seen" in grant.actions else None,
+        mark_chat_unread=True if "mark_chat_unread" in grant.actions else None,
+        clear_chat_unread=True if "clear_chat_unread" in grant.actions else None,
+    )
 
 
 class _Packet(_Wire):

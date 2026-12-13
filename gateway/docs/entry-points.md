@@ -201,6 +201,34 @@ non-regular or multiply linked files are refused. An absent file produces null
 content and modification time. An empty file has empty content and its UTC
 modification time. Reads do not open linked resources or persist output.
 
+### Chat visibility and unread state
+
+`POST /api/node/agents/{uuid}/view?generation=<generation>` sends a Chat view
+command to the current Owner. Include an `operation_key` and the action below.
+The Owner returns the committed display state and the operation key.
+
+| Action | Command fields | Effect |
+| --- | --- | --- |
+| `set_chat_visibility` | `hidden` | Change the sidebar display preference. Direct access, placement and in-flight work are unaffected. |
+| `advance_chat_seen` | `up_to_id` | Advance to an observed live publication ID, sent as a decimal string. Opening imported history does not move this cursor. |
+| `mark_chat_unread` | None | Add a manual unread marker, including when the conversation has no live reply yet. |
+| `clear_chat_unread` | `observed_revision` | Clear the observed manual marker without clearing a newer marker set elsewhere. |
+
+The same operator principal is used through any ingress. An Owner writes through
+its current placement transaction. SQLite retains the visibility preference and
+the existing publication read state and receipts across Owner restarts. The
+sidebar filters hidden conversations without rewriting lineage. The existing
+Display preference can show hidden rows and open their **Unhide** action.
+
+For a release, generate an updated signed `operator_peer_grants` document for
+each enrolled ingress, current Owner, Agent and placement generation that should
+offer these controls. Keep its previous actions and append only the approved
+actions from this table. Install the same signed scope at the ingress and the
+Owner after deploying compatible code at both ends. A timeline-only grant
+cannot mutate Chat view state. The live roster advertises only the new
+capabilities actually granted. This grant plan leaves Agent SDK permissions
+and notification delivery outside the Chat view path.
+
 ### Prior conversation messages
 
 The existing scoped Node timeline may include `prior_messages` before live

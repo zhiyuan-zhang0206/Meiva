@@ -27,6 +27,7 @@ from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 from base.host.net.auth import bearer_header, new_session_id
 from gateway.http.live_chat import stream_live_chat
 from gateway.http.live_labels import LiveChatLabels
+from gateway.http.node_chat_view import node_chat_view_router
 from gateway.http.node_session import NodeSessions
 from gateway.http.node_status import live_node_status_router
 
@@ -255,6 +256,7 @@ def create_app(
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.include_router(sessions.router())
     app.include_router(_agent_routes(sessions, call_owner))
+    app.include_router(node_chat_view_router(sessions, call_owner))
     app.include_router(live_node_status_router(sessions.authenticate, call_owner))
 
     @app.get("/api/node/chat/live/agents", dependencies=[Depends(sessions.authenticate)])

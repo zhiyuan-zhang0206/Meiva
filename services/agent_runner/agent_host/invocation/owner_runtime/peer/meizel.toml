@@ -1,4 +1,4 @@
-exports = ["cluster_read.py", "endpoint.py", "listener.py", "live_chat.py", "machine_peer.py", "machine_peer_wire.py", "operator_relay.py", "operator_wire.py", "owner_status.py", "queue_workers.py", "read_floor.py"]
+exports = ["chat_view.py", "cluster_read.py", "endpoint.py", "listener.py", "live_chat.py", "machine_peer.py", "machine_peer_wire.py", "operator_relay.py", "operator_wire.py", "owner_status.py", "queue_workers.py", "read_floor.py"]
 
 [uses]
 "cluster_read.py" = ["read_floor.py"]

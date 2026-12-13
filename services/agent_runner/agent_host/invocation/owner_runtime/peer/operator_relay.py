@@ -15,6 +15,7 @@ from base.agents.inbox.owner_write import (
     inbox_operation_id,
     request_digest,
 )
+from base.api_contracts.live_chat import ChatViewState, is_chat_view_action
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.placement import PlacementPrefix
 from base.cluster.authority.peer_contract.trust import (
@@ -102,8 +103,17 @@ def _verify_effect(
         raise PeerContractError("operator effect confirms an invalid generation")
     if action == "cancel":
         _verify_cancel_receipt(grant, request, reply.values, generation)
-    else:
+    elif action == "send":
         _verify_send_receipt(grant, request, reply.values, generation)
+    elif is_chat_view_action(action):
+        command = request.get("command")
+        if (
+            generation != grant.generation
+            or not isinstance(command, dict)
+            or reply.values.get("operation_key") != command.get("operation_key")
+        ):
+            raise PeerContractError("operator effect confirms a different Chat view change")
+        _ = ChatViewState.model_validate(reply.values.get("chat_view"))
 
 
 def _verify_cancel_receipt(

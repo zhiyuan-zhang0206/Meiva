@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .runtime_event import MAX_SEQ, ConfirmedSeq
+from .runtime_event import MAX_SEQ, ConfirmedSeq, Seq
 
 type LiveCursor = Annotated[str, Field(pattern=r"^[0-9a-f]{32}:(0|[1-9][0-9]{0,18})$")]
 MAX_DRAFT_CHARS = 2_048
@@ -38,3 +38,52 @@ class LiveWatchPage(_Wire):
     cursor: LiveCursor
     reset: bool = False
     events: Annotated[tuple[LiveChatEvent, ...], Field(max_length=MAX_WATCH_EVENTS)] = ()
+
+
+class ChatViewState(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    hidden: bool
+    unread: bool
+    seen_id: Seq
+    manual_unread_revision: ConfirmedSeq | None
+
+
+type ChatViewAction = Literal[
+    "set_chat_visibility", "advance_chat_seen", "mark_chat_unread", "clear_chat_unread"
+]
+
+
+def is_chat_view_action(action: str) -> bool:
+    return action in get_args(ChatViewAction.__value__)
+
+
+class _ChatViewWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    operation_key: Annotated[str, Field(min_length=1, max_length=256)]
+
+
+class SetChatVisibility(_ChatViewWrite):
+    action: Literal["set_chat_visibility"]
+    hidden: bool
+
+
+class AdvanceChatSeen(_ChatViewWrite):
+    action: Literal["advance_chat_seen"]
+    up_to_id: ConfirmedSeq
+
+
+class MarkChatUnread(_ChatViewWrite):
+    action: Literal["mark_chat_unread"]
+
+
+class ClearChatUnread(_ChatViewWrite):
+    action: Literal["clear_chat_unread"]
+    observed_revision: ConfirmedSeq
+
+
+type ChatViewWrite = Annotated[
+    SetChatVisibility | AdvanceChatSeen | MarkChatUnread | ClearChatUnread,
+    Field(discriminator="action"),
+]
