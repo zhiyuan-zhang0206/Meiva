@@ -18,7 +18,13 @@ from services.wake.schedule_manager.owner_local import (
     OwnerScheduleRunner,
 )
 
-from .config import MachineSchedulesConfig, NodeConfig, read_node_key, require_external_directory
+from .config import (
+    MachineSchedulesConfig,
+    NodeConfig,
+    read_node_key,
+    read_schedule_secret_env,
+    require_external_directory,
+)
 from .machine_schedules import MachineScheduleHost
 from .schedule_wakes import ScheduleWakeDelivery
 
@@ -31,6 +37,7 @@ class ScheduleLaunch:
     environment: Mapping[str, str]
     process_control: ProcessControl
     node_home: Path
+    effective_uid: int
 
 
 def start_schedule_tasks(
@@ -88,6 +95,19 @@ def _machine_runner(
     def permit(_owner: str, schedule_id: int, digest: str) -> bool:
         return config.script_digests.get(str(schedule_id)) == digest
 
+    def resolve(_owner: str, schedule_id: int, _names: tuple[str, ...]) -> Mapping[str, str]:
+        path = config.secret_env_files.get(str(schedule_id))
+        if path is None:
+            raise OwnerScheduleConfigurationError("machine schedule has no approved secret file")
+        try:
+            return read_schedule_secret_env(
+                path, home=launch.node_home, owner_uid=launch.effective_uid
+            )
+        except (OSError, ValueError):
+            raise OwnerScheduleConfigurationError(
+                "machine schedule secret file is invalid"
+            ) from None
+
     return OwnerScheduleRunner(
         host=host,
         interpreter=launch.interpreter,
@@ -96,6 +116,7 @@ def _machine_runner(
         now=now,
         permit_script=permit,
         send_wake=wake_delivery.machine,
+        resolve_secrets=resolve,
     ), workspace
 
 

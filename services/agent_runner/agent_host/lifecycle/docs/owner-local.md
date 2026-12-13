@@ -277,6 +277,13 @@ claim with no wake intent stays held. A machine wake requires a local target
 and uses the node's machine-schedule principal. An Agent wake uses its
 signed Agent message outbox and can wait for a remote committed receipt.
 
+`machine_schedules.secret_env_files` maps an approved machine schedule ID to a
+private JSON file inside the explicit node home. Each file must be a regular
+file owned by the node process user with no group or other permissions. Its
+string keys must exactly match the names requested by the stored definition.
+The node injects the values only into that schedule's subprocess. Reserved
+`MEIVA_*` and interpreter environment variables are refused.
+
 An imported external session starts from a provider binding selected in the
 Agent's own SQLite database during offline conversion. The host verifies the
 committed Agent placement and the selected record's sealed bytes at the

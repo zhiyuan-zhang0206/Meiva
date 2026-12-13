@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 from collections.abc import Sequence
 from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_address
 from pathlib import Path
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.api_contracts.agent_contract import Harness
@@ -24,6 +25,7 @@ type InboxID = Annotated[int, Field(gt=0, le=MAX_SEQ)]
 
 _PROTECTED_STATE = frozenset({"run", "state"})
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{32,256}")
+_SCHEDULE_SECRET_ENV = TypeAdapter(dict[str, str])
 
 
 class StrictJSON(BaseModel):
@@ -95,6 +97,13 @@ class MachineSchedulesConfig(StrictJSON):
     workspace: Path
     node_key_file: Path
     script_digests: Annotated[dict[ScheduleID, HexKey], Field(min_length=1)]
+    secret_env_files: dict[ScheduleID, Path] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_secret_scope(self) -> Self:
+        if not self.secret_env_files.keys() <= self.script_digests.keys():
+            raise ValueError("secret files require an approved machine schedule")
+        return self
 
 
 class NodeConfig(StrictJSON):
@@ -169,6 +178,14 @@ def read_node_key(path: Path, *, home: Path) -> bytes:
     return bytes.fromhex(key)
 
 
+def read_schedule_secret_env(path: Path, *, home: Path, owner_uid: int) -> dict[str, str]:
+    raw = _read_private_file(path, home=home, max_bytes=64 * 1024, owner_uid=owner_uid)
+    result = _SCHEDULE_SECRET_ENV.validate_json(raw, strict=True)
+    if any("\x00" in value for value in result.values()):
+        raise ValueError("schedule secret environment contains an invalid value")
+    return result
+
+
 def require_directory(path: Path) -> Path:
     if not path.is_absolute() or not path.is_dir():
         raise ValueError(f"an existing absolute directory is required: {path}")
@@ -203,12 +220,18 @@ def _file_in_home(path: Path, home: Path) -> Path:
     return resolved
 
 
-def _read_private_file(path: Path, *, home: Path) -> bytes:
+def _read_private_file(
+    path: Path, *, home: Path, max_bytes: int = 1024, owner_uid: int | None = None
+) -> bytes:
     source = _file_in_home(path, home)
-    with source.open("rb") as handle:
-        if os.fstat(handle.fileno()).st_mode & 0o077:
+    fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
             raise ValueError(f"credential file must be private to its owner: {path}")
-        data = handle.read(1025)
-        if len(data) > 1024:
+        if owner_uid is not None and info.st_uid != owner_uid:
+            raise ValueError(f"credential file must belong to the node process user: {path}")
+        data = handle.read(max_bytes + 1)
+        if len(data) > max_bytes:
             raise ValueError(f"credential file is too large: {path}")
         return data

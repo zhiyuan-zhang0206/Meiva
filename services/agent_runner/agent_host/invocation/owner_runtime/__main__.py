@@ -74,7 +74,11 @@ def main() -> None:
             sys.platform == "darwin",
             Clock(ClockConfig("UTC", None, message_timestamp_weekday=False), timers=SYSTEM_TIMERS),
             ScheduleLaunch(
-                Path(sys.executable), schedule_environment, SYSTEM_PROCESS_CONTROL, home
+                Path(sys.executable),
+                schedule_environment,
+                SYSTEM_PROCESS_CONTROL,
+                home,
+                os.geteuid(),
             ),
             os.geteuid(),
             os.getpid(),

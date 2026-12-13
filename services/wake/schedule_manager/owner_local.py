@@ -45,19 +45,7 @@ from services.wake.schedule_manager.run_custody import (
 
 _log = logging.getLogger(__name__)
 
-_RESERVED_ENV = frozenset(
-    {
-        "MEIVA_HOME",
-        "MEIVA_AGENT_ID",
-        "MEIVA_CONFIG_BOOT",
-        "MEIVA_CONFIG_FETCH",
-        "MEIVA_OWNER_AGENT_UUID",
-        "MEIVA_SCHEDULE_ID",
-        "MEIVA_SCHEDULED_FOR",
-        "PYTHONHOME",
-        "PYTHONPATH",
-    }
-)
+_RESERVED_ENV = frozenset({"PYTHONHOME", "PYTHONPATH"})
 
 
 class OwnerScheduleConfigurationError(RuntimeError): ...
@@ -80,7 +68,7 @@ class OwnerScheduleRunner[Owner: UUID | str]:
     process_control: ProcessControl
     permit_script: Callable[[Owner, int, str], bool]
     send_wake: Callable[[Owner, OccurrenceKey, ScheduleWake], bool] | None = None
-    resolve_secrets: Callable[[Owner, tuple[str, ...]], Mapping[str, str]] | None = None
+    resolve_secrets: Callable[[Owner, int, tuple[str, ...]], Mapping[str, str]] | None = None
     _gate: Lock = field(default_factory=Lock, init=False, repr=False, compare=False)
     _active: set[Owner] = field(default_factory=set, init=False, repr=False, compare=False)
     _blocked: dict[tuple[Owner, int], str] = field(
@@ -310,11 +298,15 @@ class OwnerScheduleRunner[Owner: UUID | str]:
         names = definition.secret_env_vars
         if names:
             resolver = self.resolve_secrets
-            if resolver is None or _RESERVED_ENV.intersection(names):
+            if (
+                resolver is None
+                or _RESERVED_ENV.intersection(names)
+                or any(name.startswith("MEIVA_") for name in names)
+            ):
                 raise OwnerScheduleConfigurationError(
                     "schedule secret environment cannot be resolved safely"
                 )
-            secrets = resolver(owner, names)
+            secrets = resolver(owner, definition.schedule_id, names)
             if set(secrets) != set(names):
                 raise OwnerScheduleConfigurationError("schedule secret environment is incomplete")
             env.update(secrets)

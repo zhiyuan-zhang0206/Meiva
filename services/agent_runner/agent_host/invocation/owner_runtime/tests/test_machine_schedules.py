@@ -96,6 +96,7 @@ def _create_node(
     *,
     scope: MachineScheduleScope = _SCOPE,
     key_node: str = _OWNER,
+    secret_env_files: dict[int, Path] | None = None,
 ) -> int:
     home.mkdir()
     workspace.mkdir()
@@ -128,6 +129,9 @@ def _create_node(
             "workspace": str(workspace),
             "node_key_file": str(key),
             "script_digests": {str(item.schedule_id): item.approval_digest for item in definitions},
+            "secret_env_files": {
+                str(sid): str(path) for sid, path in (secret_env_files or {}).items()
+            },
         },
     }
     _ = (home / "node.json").write_text(json.dumps(config))
@@ -391,3 +395,42 @@ def test_machine_wake_delivers_once_and_holds_unproved_legacy_claim(tmp_path: Pa
             assert effect.content == "synthetic wake"
             assert effect.receipt.principal.value == f"machine-schedule:{_OWNER}"
             assert effect.receipt.inbox_id == 1 and list(work.iterdir()) == []
+
+
+def test_machine_round_injects_only_approved_private_secret_file(tmp_path: Path) -> None:
+    home, work = tmp_path / "home", tmp_path / "original-schedules"
+    slot = datetime.now(UTC) - timedelta(minutes=3)
+    good, extra, symlink = (home / name for name in ("approved.json", "extra.json", "other.json"))
+    definitions = tuple(
+        item.model_copy(
+            update={
+                "script": "from os import environ\n"
+                "assert environ['ROUND_FIXTURE'] == 'synthetic-only'\n" + item.script,
+                "secret_env_vars": ("ROUND_FIXTURE",),
+            }
+        )
+        for item in (_definition(work, sid, slot, "at") for sid in range(20, 24))
+    )
+    port = _create_node(
+        home, work, definitions, (), secret_env_files={21: extra, 22: symlink, 23: good}
+    )
+    _ = good.write_text(json.dumps({"ROUND_FIXTURE": "synthetic-only"}))
+    _ = extra.write_text(json.dumps({"ROUND_FIXTURE": "synthetic-only", "EXTRA": "unapproved"}))
+    good.chmod(0o600)
+    extra.chmod(0o600)
+    symlink.symlink_to(good)
+    db = home / "state" / "node.db"
+    with _start(home) as process:
+        _ready(port, process, home)
+        for _ in range(160):
+            if _check_slots(db, (OccurrenceKey("23", slot),), completed=True):
+                break
+            sleep(0.06)
+        else:
+            raise AssertionError((home / "runtime.log").read_text())
+        assert (work / "23" / "effects").read_text() == "once\n"
+        with read_transaction(db, timeout_s=2) as conn:
+            for sid in ("20", "21", "22"):
+                assert (work / sid).exists() is False
+                assert read_occurrence(conn, OccurrenceKey(sid, slot)) is None
+        assert "synthetic-only" not in (home / "runtime.log").read_text()
