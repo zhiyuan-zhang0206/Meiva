@@ -125,3 +125,25 @@ through `hosted_native_stops`. `TurnCheckpoints` uses PostgreSQL for recovery
 and flush, and the Hosted turn driver uses PostgreSQL for abort settlement
 and timeline boundaries. The standalone owner's composition currently
 selects the External runtime.
+
+## Frozen PostgreSQL absence evidence
+
+The historical PostgreSQL saver joins a checkpoint's channel versions to the
+blob rows it actually has. A version with no row can therefore be absent in
+the original reconstructed state. The standard SQLite reader requires the
+blob except for its existing inline and delta cases.
+
+`read_frozen_native_checkpoint` reads a historical checkpoint with a pinned
+source receipt and the corresponding separate omission proof. The operator
+authenticates the expected receipt from the frozen migration manifest before
+passage to the reader. The reader checks the snapshot and thread, both
+digests, and each distinct omission in read-only SQLite transactions. It
+applies an omission to the same thread, namespace, channel and version.
+A proved omission that now has a stored value invalidates the proof. The
+ordinary reader and live writer still use the strict checkpoint path. The
+proof leaves the three frozen row sets and their import receipts intact.
+
+The read path can be used to compare a historical checkpoint to its
+PostgreSQL source. A missing parent, unrecognized codec, malformed stored
+blob or unproven missing version still fails. Live admission requires its
+own authority and pending-work reconciliation.

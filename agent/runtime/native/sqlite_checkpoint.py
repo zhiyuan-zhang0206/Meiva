@@ -24,6 +24,11 @@ from langgraph.checkpoint.postgres.base import BasePostgresSaver
 from langgraph.checkpoint.serde.types import TASKS, _DeltaSnapshot
 from pydantic import JsonValue, TypeAdapter, ValidatorFunctionWrapHandler, WrapValidator
 
+from agent.runtime.native.frozen_absences import (
+    FrozenNativeAbsenceLookup,
+    FrozenNativeAbsenceRef,
+    verify_frozen_native_absences,
+)
 from base.agents.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
 from base.agents.history.checkpoint_serializer import CheckpointSerializer
 from base.agents.history.delta_read_compat import (
@@ -273,12 +278,19 @@ def ensure_native_checkpoint_schema(conn: Connection) -> None:
 
 
 class SQLiteCheckpointStore(BasePostgresSaver):
-    def __init__(self, conn: Connection, serde: CheckpointSerializer | None) -> None:
+    def __init__(
+        self,
+        conn: Connection,
+        serde: CheckpointSerializer | None,
+        *,
+        frozen_absences: FrozenNativeAbsenceLookup | None = None,
+    ) -> None:
         super().__init__(
             serde=serde
             or CheckpointSerializer(allowed_msgpack_modules=STATIC_CHECKPOINT_MSGPACK_TYPES)
         )
         self._conn = conn
+        self._frozen_absences = frozen_absences
 
     def get_tuple(self, config: RunnableConfig) -> CheckpointTuple | None:
         thread_id, namespace, checkpoint_id = checkpoint_coordinates(config)
@@ -483,9 +495,9 @@ class SQLiteCheckpointStore(BasePostgresSaver):
             if tag is not None and tag != "empty" and blob is not None:
                 values.append((channel.encode(), tag.encode(), blob))
                 continue
-            inline = channel in checkpoint["channel_values"]
-            delta = channel == "messages" and isinstance(counters, Mapping) and channel in counters
-            if blob is None and (tag == "empty" or (tag is None and (inline or delta))):
+            if blob is None and self._allows_absence(
+                scope, channel, version, tag, checkpoint["channel_values"], counters
+            ):
                 continue
             raise InvalidNativeCheckpointError(
                 "checkpoint_blobs",
@@ -493,6 +505,27 @@ class SQLiteCheckpointStore(BasePostgresSaver):
                 "required blob is missing or malformed",
             )
         return values
+
+    def _allows_absence(
+        self,
+        scope: tuple[str, ...],
+        channel: str,
+        version: str,
+        tag: str | None,
+        inline: Mapping[str, object],
+        counters: object,
+    ) -> bool:
+        if tag is not None:
+            return tag == "empty"
+        if channel in inline or (
+            channel == "messages" and isinstance(counters, Mapping) and channel in counters
+        ):
+            return True
+        evidence = self._frozen_absences
+        thread, namespace = scope
+        return evidence is not None and evidence.contains(
+            self._conn, thread, namespace, channel, version
+        )
 
     def _writes(self, key: tuple[str, str, str]) -> list[tuple[str, str, str, bytes]]:
         rows = self._conn.execute(
@@ -529,6 +562,21 @@ def read_native_checkpoint(
     _require_transaction(conn)
     reader = SQLiteCheckpointStore(conn, serde)
     return _read_checkpoint(reader, _config(thread_id, checkpoint_ns, checkpoint_id))
+
+
+# meiva:link services/docs/agent_runner_side/checkpoint-writes.md
+def read_frozen_native_checkpoint(
+    data: Connection,
+    proof: Connection,
+    *,
+    expected: FrozenNativeAbsenceRef,
+    checkpoint_ns: str = "",
+    checkpoint_id: str | None = None,
+    serde: CheckpointSerializer | None = None,
+) -> CheckpointTuple | None:
+    absences = verify_frozen_native_absences(data, proof, expected=expected)
+    reader = SQLiteCheckpointStore(data, serde, frozen_absences=absences)
+    return _read_checkpoint(reader, _config(expected.thread_id, checkpoint_ns, checkpoint_id))
 
 
 def _read_checkpoint(
