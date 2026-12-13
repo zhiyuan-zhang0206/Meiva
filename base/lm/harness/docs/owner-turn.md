@@ -76,16 +76,21 @@ conversation UUID through `session/new` or confirms loading that UUID through
 `session/load`. The owner requires ACP v1 and the transport's configured minimum
 Antigravity version. It uses ordinary permission handling.
 
-The first supported owner proof is one submitted text input followed by one
-plain planner reply. The matched ACP prompt must complete with `end_turn`
-and emit one reply projected onto a native record offset. The owner verifies
-the local input journal, exactly one native user row and its adjacent completed
-planner row, and the text digest from the projected reply. Cold reads check
-the bounded sealed span in the native record. Ambiguous, interrupted or
-unattributed outcomes and turns with additional native rows, including tool
-execution and multi-step replies, require reconciliation. The provider may
-already have acted. The owner holds the original input and does not submit
-it again while its outcome is uncertain.
+The foreground owner proof requires one submitted input and a recognized ACP
+terminal response. The live adapter must attribute a span without relying on
+its degraded projection fallback. A span may include multiple planner rows
+and intervening native tool rows. The owner verifies the input journal and
+the live projection's file identity, row offsets and digests, then seals the
+native span through its last attributed row. Cold reads check the sealed bytes
+and join only the positively attributed planner text. Earlier single-planner
+proofs remain readable. Each proof is bounded to 16 MiB and 512 planner rows.
+
+A proved refusal, permission denial or limit response settles the inbox with
+an explicit `provider_status` and retains the provider session for the next
+input. Ambiguous, interrupted or unattributed outcomes require reconciliation.
+The provider may already have acted, so the owner holds the original input
+while its outcome is uncertain. Detached native work needs its own lifetime
+and publication independent of the foreground inbox operation.
 
 An imported conversation must have a proven current legacy Agent and epoch
 binding covering the complete native transcript. The migration must settle

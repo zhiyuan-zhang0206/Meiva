@@ -135,6 +135,14 @@ class Usage:
 
 
 @dataclass(frozen=True, slots=True)
+class ProviderRecordProjection:
+    file_id: tuple[int, int]
+    input_key: str
+    input_row: tuple[int, str]
+    planner_rows: tuple[tuple[int, str], ...]
+
+
+@dataclass(frozen=True, slots=True)
 class TurnCompleted:
     turn_id: str
     session_id: str | None
@@ -166,6 +174,7 @@ class TurnCompleted:
     # `subtype="success"`.
     error_code: str | None = None
     usage_uncertain: bool = False
+    record_projection: ProviderRecordProjection | None = None
 
 
 @dataclass(frozen=True, slots=True)

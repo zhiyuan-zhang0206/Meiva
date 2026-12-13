@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from collections.abc import Sequence
 from hashlib import sha256
 from pathlib import Path
 from stat import S_ISREG
@@ -9,9 +9,11 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from base.lm.harness import ProviderRecordProjection
 from base.lm.harness.antigravity.transcript.input_store import (
     SentInput,
     answers,
+    input_row_digest,
     inputs_path,
     load_ledger,
 )
@@ -26,27 +28,51 @@ from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 class AgyOwnerRecordError(RuntimeError): ...
 
 
-@dataclass(frozen=True, slots=True)
-class AgyReplyWitness:
-    offset: int
-    text_digest: str
+type AgyTerminalReason = Literal[
+    "end_turn", "refusal", "max_tokens", "max_turn_requests", "permission_denied"
+]
 
 
 class AgyOwnerRecord(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
-    version: Literal[1] = 1
+    version: Literal[1, 2] = 1
     session_id: str = Field(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
     turn_id: str = Field(pattern=r"^agy:[0-9]{1,19}$")
     start: int = Field(ge=0)
     end: int = Field(gt=0)
     digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    planner_offsets: tuple[int, ...] = Field(default=(), max_length=512)
+    stop_reason: AgyTerminalReason | None = None
+
+    @property
+    def provider_status(self) -> Literal["refused", "permission_denied", "limit_reached"] | None:
+        match self.stop_reason:
+            case "refusal":
+                return "refused"
+            case "permission_denied":
+                return "permission_denied"
+            case "max_tokens" | "max_turn_requests":
+                return "limit_reached"
+            case _:
+                return None
 
     @model_validator(mode="after")
     def check_span(self) -> Self:
         offset = int(self.turn_id.removeprefix("agy:"))
         if not 0 < self.end - self.start <= MAX_BLOCK_BYTES or not self.start < offset < self.end:
             raise ValueError("Antigravity reply is outside its sealed record span")
+        if self.version == 1:
+            if self.planner_offsets or self.stop_reason is not None:
+                raise ValueError("Legacy Antigravity evidence has unexpected terminal data")
+        elif (
+            self.stop_reason is None
+            or not self.planner_offsets
+            or tuple(sorted(set(self.planner_offsets))) != self.planner_offsets
+            or self.planner_offsets[0] <= self.start
+            or self.planner_offsets[-1] != offset
+        ):
+            raise ValueError("Antigravity evidence has an invalid planner projection")
         return self
 
 
@@ -57,19 +83,25 @@ def agy_owner_record_path(home: Path, session_id: str) -> Path:
     return path
 
 
-def _raw_span(path: Path, start: int, end: int | None) -> bytes:
+def _raw_span(path: Path, start: int, end: int, *, file_id: tuple[int, int] | None = None) -> bytes:
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
         opened = os.fstat(fd)
-        until = opened.st_size if end is None else end
-        if not S_ISREG(opened.st_mode) or not 0 < until - start <= MAX_BLOCK_BYTES:
+        if file_id is not None and file_id != (opened.st_dev, opened.st_ino):
+            raise AgyOwnerRecordError("Antigravity record changed after live attribution")
+        span_size = end - start
+        if not S_ISREG(opened.st_mode) or not 0 < span_size <= MAX_BLOCK_BYTES:
             raise AgyOwnerRecordError("Antigravity record span is unreadable or exceeds its budget")
         if start:
             _ = stream.seek(start - 1)
             if stream.read(1) != b"\n":
                 raise AgyOwnerRecordError("Antigravity record span starts inside a row")
-        data = stream.read(until - start)
-        if len(data) != until - start or file_signature(opened) != file_signature(os.fstat(fd)):
+        data = stream.read(span_size)
+        if len(data) != span_size:
+            raise AgyOwnerRecordError("Antigravity record ended before its projected row")
+        if file_id is not None:
+            data += stream.readline(MAX_BLOCK_BYTES - span_size + 1)
+        if len(data) > MAX_BLOCK_BYTES or file_signature(opened) != file_signature(os.fstat(fd)):
             raise AgyOwnerRecordError("Antigravity record changed while reading")
         return data
 
@@ -119,30 +151,78 @@ def _sent(path: Path, input_key: str) -> SentInput:
 
 
 def prove_agy_owner_turn(
-    home: Path, session_id: str, input_key: str, witness: AgyReplyWitness
+    home: Path,
+    session_id: str,
+    input_key: str,
+    witness: ProviderRecordProjection,
+    stop_reason: AgyTerminalReason,
 ) -> AgyOwnerRecord:
     path = agy_owner_record_path(home, session_id)
     sent = _sent(path, input_key)
-    span = _raw_span(path, sent.min_offset, None)
-    prompt, reply = _single_turn(span)
-    text = _body(prompt, reply)
-    if not answers(prompt.fields, sent) or sent.min_offset + reply.offset != witness.offset:
+    start, input_digest = witness.input_row
+    offsets = tuple(offset for offset, _digest in witness.planner_rows)
+    if witness.input_key != input_key or start < sent.min_offset or not offsets:
         raise AgyOwnerRecordError("Antigravity record does not match the attributed ACP turn")
-    if sha256(text.encode()).hexdigest() != witness.text_digest:
-        raise AgyOwnerRecordError("Antigravity record does not match the completed ACP reply")
+    span = _raw_span(path, start, offsets[-1], file_id=witness.file_id)
+    rows = _projection_rows(span, start, offsets)
+    prompt, *planners = rows
+    if not answers(prompt.fields, sent) or input_row_digest(prompt.fields) != input_digest:
+        raise AgyOwnerRecordError("Antigravity record does not match the attributed ACP input")
+    if tuple(input_row_digest(row.fields) for row in planners) != tuple(
+        digest for _offset, digest in witness.planner_rows
+    ):
+        raise AgyOwnerRecordError("Antigravity record does not match the completed ACP projection")
     return AgyOwnerRecord(
+        version=2,
         session_id=session_id,
-        turn_id=f"agy:{witness.offset}",
-        start=sent.min_offset,
-        end=sent.min_offset + len(span),
+        turn_id=f"agy:{offsets[-1]}",
+        start=start,
+        end=start + len(span),
         digest=sha256(span).hexdigest(),
+        planner_offsets=offsets,
+        stop_reason=stop_reason,
     )
+
+
+def _projection_rows(data: bytes, start: int, offsets: Sequence[int]) -> tuple[RecordRow, ...]:
+    rows = jsonl_rows(data)
+    if isinstance(rows, Indeterminate) or not rows:
+        raise AgyOwnerRecordError("Antigravity record projection is unreadable or unsealed")
+    native = {start + row.offset: row for row in rows}
+    if tuple(sorted(set(offsets))) != tuple(offsets) or any(
+        offset not in native for offset in offsets
+    ):
+        raise AgyOwnerRecordError("Antigravity projection does not name complete native rows")
+    selected = tuple(native[offset] for offset in offsets)
+    prompt = rows[0]
+    if not selected or selected[-1] is not rows[-1] or not _foreground_rows(rows, selected):
+        raise AgyOwnerRecordError("Antigravity projection does not seal one attributed input")
+    return (prompt, *selected)
+
+
+def _foreground_rows(rows: Sequence[RecordRow], planners: Sequence[RecordRow]) -> bool:
+    return (
+        _row_role(rows[0]) == ("USER_INPUT", "USER_EXPLICIT", "DONE")
+        and not any(row.fields.get("type") == "USER_INPUT" for row in rows[1:])
+        and all(_row_role(row) == ("PLANNER_RESPONSE", "MODEL", "DONE") for row in planners)
+    )
+
+
+def _row_role(row: RecordRow) -> tuple[object, object, object]:
+    return row.fields.get("type"), row.fields.get("source"), row.fields.get("status")
 
 
 def read_agy_owner_reply(home: Path, evidence: AgyOwnerRecord) -> str:
     span = _raw_span(agy_owner_record_path(home, evidence.session_id), evidence.start, evidence.end)
     if sha256(span).hexdigest() != evidence.digest:
         raise AgyOwnerRecordError("Antigravity reply record no longer matches its sealed span")
+    if evidence.version == 2:
+        _, *planners = _projection_rows(span, evidence.start, evidence.planner_offsets)
+        return "\n".join(
+            text.strip()
+            for row in planners
+            if isinstance(text := row.fields.get("content"), str) and text.strip()
+        )
     prompt, reply = _single_turn(span)
     if evidence.turn_id != f"agy:{evidence.start + reply.offset}":
         raise AgyOwnerRecordError("Antigravity reply record names a different planner row")

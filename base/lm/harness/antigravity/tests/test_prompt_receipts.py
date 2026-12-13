@@ -8,6 +8,7 @@ import pytest
 from base.lm.harness.antigravity.foreground import PromptTurn, PromptUsage, turn_usage
 from base.lm.harness.antigravity.mapping import OutputProjection
 from base.lm.harness.antigravity.session import ActiveTurn
+from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot
 from base.lm.harness.antigravity.transcript.window import EntryParser
 from base.lm.harness.events import Usage
 from base.lm.harness.session.transcript.entries import AgentText, ToolCall, ToolResult
@@ -74,7 +75,7 @@ def test_orchestrator_round_trip_stays_in_one_prompt(
     [reply] = projection.project(rows)
     assert reply.input_key == key and reply.notice is None
     assert turn.projection_ready(projection, rows)
-    done = turn.complete(rows, "end_turn", "conv", 0.0, 1)
+    done = turn.complete(TranscriptSnapshot(rows, ()), "end_turn", "conv", 0.0, 1)
     assert done.text == "LANTERN" and done.usage == Usage(64_048, 1_564, 0, 28_574)
     assert done.num_turns == len(done.steps) == 4 and not done.usage_uncertain
 

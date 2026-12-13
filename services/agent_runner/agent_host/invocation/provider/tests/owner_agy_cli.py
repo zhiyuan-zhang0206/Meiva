@@ -24,11 +24,11 @@ def _updated(kind: str, **fields: object) -> None:
     )
 
 
-def _prompt(record: Path, req: int, text: str, *, multi_step: bool) -> None:
+def _prompt(record: Path, req: int, text: str, home: Path) -> None:
     rows = record.read_text(encoding="utf-8").splitlines() if record.exists() else []
     step = len(rows)
     answer = f"reply {step // 2 + 1}: {text}"
-    rows_to_write = [
+    rows_to_write: list[dict[str, object]] = [
         {
             "step_index": step,
             "type": "USER_INPUT",
@@ -50,24 +50,71 @@ def _prompt(record: Path, req: int, text: str, *, multi_step: bool) -> None:
             "content": answer,
         },
     ]
+    multi_step = (home / "multi-step").exists()
     if multi_step:
         planner = rows_to_write[-1]
-        rows_to_write.insert(1, {**planner, "content": "intermediate planner step"})
-        planner["step_index"] = step + 2
+        call = {"name": "read_file", "args": {"path": "fixture.txt"}}
+        result = {"type": "GENERIC", "source": "MODEL", "status": "DONE", "content": "fixture"}
+        rows_to_write[1:1] = [
+            {**planner, "content": "intermediate planner step", "tool_calls": [call]},
+            {**result, "step_index": step + 2},
+        ]
+        planner["step_index"] = step + 3
+    if (home / "unattributed").exists():
+        _ = rows_to_write.pop()
+    blank = (home / "blank").exists()
+    if blank:
+        rows_to_write[-1]["content"] = ""
+        rows_to_write[-1]["output_tokens"] = 0
     with record.open("a", encoding="utf-8") as stream:
         for row in rows_to_write:
             _ = stream.write(json.dumps(row) + "\n")
-    _updated("agent_message_chunk", content={"type": "text", "text": answer})
-    _updated("usage_update", used=13, size=1024)
+    if multi_step:
+        _updated(
+            "tool_call",
+            toolCallId="fixture-read",
+            name="read_file",
+            rawInput={"path": "fixture.txt"},
+            status="pending",
+        )
+        _updated(
+            "tool_call_update", toolCallId="fixture-read", status="completed", rawOutput="fixture"
+        )
+    if not blank:
+        _updated("agent_message_chunk", content={"type": "text", "text": answer})
+    steps = 2 if multi_step else 1
+    output = 3 * (steps - int(blank))
+    _updated("usage_update", used=10 * steps + output, size=1024)
     _frame(
         {
             "id": req,
             "result": {
-                "stopReason": "end_turn",
-                "usage": {"inputTokens": 10, "outputTokens": 3, "totalTokens": 13},
+                "stopReason": "refusal" if (home / "refuse").exists() else "end_turn",
+                "usage": {
+                    "inputTokens": 10 * steps,
+                    "outputTokens": output,
+                    "totalTokens": 10 * steps + output,
+                },
             },
         }
     )
+
+
+def _expect_permission_denial() -> None:
+    _frame(
+        {
+            "id": "fixture-permission",
+            "method": "session/request_permission",
+            "params": {
+                "sessionId": SESSION,
+                "toolCall": {"title": "Fixture tool"},
+                "options": [{"kind": "reject_once", "optionId": "deny"}],
+            },
+        }
+    )
+    response = cast(dict[str, object], json.loads(sys.stdin.readline()))
+    if response.get("result") != {"outcome": {"outcome": "selected", "optionId": "deny"}}:
+        raise ValueError("expected the client to reject the fixture tool")
 
 
 def main() -> None:
@@ -103,9 +150,9 @@ def main() -> None:
             _frame({"id": req, "result": {}})
         elif method == "session/prompt":
             prompt = cast(list[dict[str, str]], parameters["prompt"])
-            _prompt(
-                record, cast(int, req), prompt[0]["text"], multi_step=(home / "multi-step").exists()
-            )
+            if (home / "reject-tool").exists():
+                _expect_permission_denial()
+            _prompt(record, cast(int, req), prompt[0]["text"], home)
 
 
 if __name__ == "__main__":
