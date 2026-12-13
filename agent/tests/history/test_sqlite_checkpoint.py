@@ -2,22 +2,26 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.checkpoint.serde.types import TASKS, _DeltaSnapshot
 
+from agent.runtime.native.frozen_absences import FrozenNativeAbsenceRef, NativeAbsenceProofError
 from agent.runtime.native.sqlite_checkpoint import (
     CheckpointBlobRow,
     CheckpointRow,
     CheckpointWriteRow,
     InvalidNativeCheckpointError,
+    ensure_native_checkpoint_schema,
     import_native_checkpoints,
+    read_frozen_native_checkpoint,
     read_native_checkpoint,
 )
 from base.agents.history.checkpoint_serializer import CheckpointSerializer
-from base.db.sqlite.write import write_transaction
+from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.boundary.untyped import object_mapping
 
 _THREAD = "42"
@@ -298,3 +302,87 @@ def test_import_visits_each_checkpoint_once_on_chain_and_fork(tmp_path: Path) ->
             )
             assert checkpoint is not None
             assert checkpoint.checkpoint["channel_values"]["messages"] == [seed, added]
+
+
+def _recorded_absence(path: Path) -> FrozenNativeAbsenceRef:
+    snapshot = "frozen-cut"
+    source = '{"native_source":"fixture receipt"}'
+    key_digest = sha256(b'meiva-native-absence-v1\0["","legacy_missing","1",2]\n').hexdigest()
+    with write_transaction(path, darwin=False, timeout_s=1) as proof:
+        _ = proof.execute(
+            """CREATE TABLE native_absence_receipt (
+                singleton INTEGER PRIMARY KEY, source_snapshot TEXT, thread_id TEXT,
+                source_tables_json TEXT, keys INTEGER, references_omitting_blob INTEGER,
+                source_confirmed_sha256 TEXT
+            ) STRICT"""
+        )
+        _ = proof.execute(
+            """CREATE TABLE native_absence_keys (
+                checkpoint_ns TEXT, channel TEXT, version TEXT, references_omitting_blob INTEGER,
+                PRIMARY KEY(checkpoint_ns, channel, version)
+            ) STRICT, WITHOUT ROWID"""
+        )
+        _ = proof.execute(
+            "INSERT INTO native_absence_receipt VALUES (1, ?, ?, ?, 1, 2, ?)",
+            (snapshot, _THREAD, source, key_digest),
+        )
+        _ = proof.execute("INSERT INTO native_absence_keys VALUES ('', 'legacy_missing', '1', 2)")
+    return FrozenNativeAbsenceRef(
+        source_snapshot=snapshot,
+        thread_id=_THREAD,
+        source_inventory_sha256=sha256(source.encode()).hexdigest(),
+        absence_keys_sha256=key_digest,
+    )
+
+
+@pytest.mark.parametrize(
+    "failure", ["none", "other_version", "proof_changed", "source_changed", "now_present", "parent"]
+)
+def test_frozen_absences_require_exact_read_only_evidence(tmp_path: Path, failure: str) -> None:
+    data_path = tmp_path / "agent.db"
+    proof_path = tmp_path / "proof.db"
+    expected = _recorded_absence(proof_path)
+    message = HumanMessage(content="message", id="from-old-checkpoint")
+    with write_transaction(data_path, darwin=False, timeout_s=1) as data:
+        ensure_native_checkpoint_schema(data)
+        version = "2" if failure == "other_version" else "1"
+        checkpoint = _checkpoint(
+            "02",
+            "01" if failure == "parent" else None,
+            versions={"messages": "1", "legacy_missing": version},
+        )
+        _ = data.execute("INSERT INTO native_checkpoints VALUES (?,?,?,?,?,?,?)", checkpoint)
+        _ = data.execute(
+            "INSERT INTO native_checkpoint_blobs VALUES (?,?,?,?,?,?)",
+            _blob("messages", "1", [message]),
+        )
+        if failure == "now_present":
+            _ = data.execute(
+                "INSERT INTO native_checkpoint_blobs VALUES (?,?,?,?,?,?)",
+                CheckpointBlobRow(_THREAD, "", "legacy_missing", "1", "empty", None),
+            )
+    if failure in {"proof_changed", "source_changed"}:
+        with write_transaction(proof_path, darwin=False, timeout_s=1) as proof:
+            if failure == "proof_changed":
+                _ = proof.execute("UPDATE native_absence_keys SET references_omitting_blob = 3")
+            else:
+                _ = proof.execute("UPDATE native_absence_receipt SET source_tables_json = '{}'")
+
+    with (
+        read_transaction(data_path, timeout_s=1) as data,
+        read_transaction(proof_path, timeout_s=1) as proof,
+    ):
+        if failure == "none":
+            with pytest.raises(InvalidNativeCheckpointError, match="required blob"):
+                _ = read_native_checkpoint(data, thread_id=_THREAD)
+            restored = read_frozen_native_checkpoint(data, proof, expected=expected)
+            assert restored is not None and restored.checkpoint["channel_values"] == {
+                "messages": [message]
+            }
+            assert data.execute("SELECT count(*) FROM native_checkpoint_blobs").fetchone() == (1,)
+        elif failure in {"proof_changed", "source_changed", "now_present"}:
+            with pytest.raises(NativeAbsenceProofError, match=r"differ|conflicts"):
+                _ = read_frozen_native_checkpoint(data, proof, expected=expected)
+        else:
+            with pytest.raises(InvalidNativeCheckpointError, match=r"required blob|missing parent"):
+                _ = read_frozen_native_checkpoint(data, proof, expected=expected)
