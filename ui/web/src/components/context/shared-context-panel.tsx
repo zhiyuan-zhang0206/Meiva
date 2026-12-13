@@ -152,7 +152,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
             ongoing={ongoing}
             document={document}
             failure={failure}
-            pending={docQuery.isFetching}
+            pending={docQuery.isPending || docQuery.isFetching}
           />
         </>
       )}
