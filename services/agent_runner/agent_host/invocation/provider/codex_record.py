@@ -21,6 +21,7 @@ from base.lm.harness.codex.transcript.window import (
     unique_resume_rollout,
 )
 from base.lm.harness.session.evidence.model import (
+    AbsentInSealedSegment,
     ConfirmedOutput,
     Indeterminate,
     InputAttempt,
@@ -162,9 +163,9 @@ def _rows(data: bytes, *, start: int = 0) -> tuple[RecordRow, ...]:
 
 def _verify(rows: Sequence[RecordRow], session_id: str, turn_id: str, input_key: str) -> None:
     attempt = InputAttempt(RecordBinding(session_id, session_id, 1), input_key, input_key)
-    reconciled = inspect_codex_rows(rows, attempt)
+    reconciled = inspect_codex_rows(rows, attempt, allow_empty_completion=True)
     if (
-        not isinstance(reconciled.output, ConfirmedOutput)
+        not isinstance(reconciled.output, (ConfirmedOutput, AbsentInSealedSegment))
         or reconciled.output.segment.segment_id != turn_id
     ):
         raise CodexOwnerRecordError(

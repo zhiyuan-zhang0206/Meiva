@@ -81,6 +81,14 @@ part of the sealed turn, and the closing row supplies the final reply.
 The owner cold-reads the reply from the task completion row when its prefix
 still verifies.
 
+Codex can also complete a root turn with an explicit empty final answer.
+The owner verifies the submitted client key, the root final item and its
+matching empty assistant response row, and a successful terminal
+`task_complete` with a null summary. This proof can reopen the same
+session without publishing a reply. Other assistant rows still need
+attributed output. The general delivery reconciliation scan keeps its
+successor requirement for an empty result.
+
 A resumed turn uses the app-server's restored plain rollout after opening
 the thread. The owner checks the previous local proof when present, captures
 the byte floor, and verifies the bounded append. Its SHA-256 covers only that

@@ -115,6 +115,142 @@ def test_codex_reply_proof_pins_native_input_turn_and_prefix(tmp_path: Path) -> 
         _ = read_codex_owner_reply(home, accepted)
 
 
+@pytest.mark.parametrize(
+    "fault",
+    [
+        None,
+        "wrong_client_id",
+        "missing_final",
+        "duplicate_final",
+        "missing_mirror",
+        "duplicate_mirror",
+        "unrelated_assistant_row",
+        "wrong_mirror_id",
+        "wrong_mirror_turn",
+        "wrong_mirror_status",
+        "nonempty_mirror",
+        "missing_item_id",
+        "input_item_id",
+        "foreign_final",
+        "whitespace",
+        "abort",
+        "cancelled",
+        "error",
+        "missing_stop_summary",
+        "missing_stop_time",
+    ],
+)
+def test_codex_owner_proves_only_an_explicit_empty_completion(
+    tmp_path: Path, fault: str | None
+) -> None:
+    home = tmp_path.resolve()
+    path = home / "sessions" / "2026" / "12" / "12" / f"rollout-local-{_SESSION}.jsonl"
+    path.parent.mkdir(parents=True)
+    header = _messages()[0]
+    _ = path.write_text(json.dumps(header) + "\n", encoding="utf-8")
+    floor = capture_codex_record_floor(home, _SESSION)
+    input_key = "different-client-key" if fault == "wrong_client_id" else _KEY
+    with path.open("a", encoding="utf-8") as out:
+        for row in _empty_completion_rows(fault):
+            _ = out.write(json.dumps(row) + "\n")
+
+    if fault is not None:
+        with pytest.raises(CodexOwnerRecordError):
+            _ = prove_codex_owner_turn(home, _SESSION, _TURN, input_key, floor=floor)
+        return
+
+    accepted = prove_codex_owner_turn(home, _SESSION, _TURN, input_key, floor=floor)
+    assert read_codex_owner_reply(home, accepted) == ""
+    with path.open("a", encoding="utf-8") as out:
+        _ = out.write(json.dumps(_row("turn_context")) + "\n")
+    assert read_codex_owner_reply(home, accepted) == ""
+
+
+def _empty_completion_rows(fault: str | None) -> list[dict[str, object]]:
+    _, start, *_, user_input, _, _ = _messages()
+    final = _empty_final_item(fault)
+    mirror = _empty_final_mirror(fault)
+    rows = [start, user_input]
+    if fault != "missing_final":
+        rows.append(final)
+    if fault != "missing_mirror":
+        rows.append(mirror)
+    if fault == "duplicate_final":
+        rows.append(final)
+    elif fault == "duplicate_mirror":
+        rows.append(mirror)
+    elif fault == "unrelated_assistant_row":
+        rows.append(_row("response_item", type="message", role="assistant"))
+    rows.append(_empty_completion_stop(fault))
+    return rows
+
+
+def _empty_final_item(fault: str | None) -> dict[str, object]:
+    item_ids = {"missing_item_id": "", "input_item_id": "input-1"}
+    return _event(
+        "item_completed",
+        started_at_ms=1797033600000,
+        completed_at_ms=1797033600001,
+        turn_id=str(UUID(int=3)) if fault == "foreign_final" else _TURN,
+        thread_id=_SESSION,
+        item={
+            "type": "AgentMessage",
+            "id": item_ids.get(fault or "", "final-1"),
+            "phase": "final_answer",
+            "content": [{"type": "Text", "text": " " if fault == "whitespace" else ""}],
+        },
+    )
+
+
+def _empty_final_mirror(fault: str | None) -> dict[str, object]:
+    item_ids = {"wrong_mirror_id": "foreign-id", "input_item_id": "input-1"}
+    content: list[dict[str, object]] = [
+        {
+            "type": "output_text",
+            "text": "unknown output" if fault == "nonempty_mirror" else "",
+            "annotations": [],
+            "logprobs": [],
+        }
+    ]
+    return _row(
+        "response_item",
+        type="message",
+        id=item_ids.get(fault or "", "final-1"),
+        role="assistant",
+        phase="final_answer",
+        status="in_progress" if fault == "wrong_mirror_status" else "completed",
+        content=content,
+        internal_chat_message_metadata_passthrough={
+            "turn_id": str(UUID(int=3)) if fault == "wrong_mirror_turn" else _TURN,
+            "create_time": 1797033600.1,
+            "content_item_kinds": ["unknown"],
+        },
+    )
+
+
+def _empty_completion_stop(fault: str | None) -> dict[str, object]:
+    stop = _event(
+        "turn_aborted" if fault == "abort" else "task_complete",
+        turn_id=_TURN,
+        root_turn_id=_TURN,
+        started_at=1797033600,
+        completed_at=1797033601,
+        duration_ms=1000,
+        last_agent_message=None,
+    )
+    terminal = stop["payload"]
+    assert isinstance(terminal, dict)
+    if fault == "error":
+        terminal["error"] = {"message": "provider failed"}
+    elif fault == "cancelled":
+        terminal["status"] = "cancelled"
+    elif fault == "missing_stop_summary":
+        del terminal["last_agent_message"]
+    elif fault == "missing_stop_time":
+        del terminal["completed_at"]
+    return stop
+
+
 @pytest.mark.parametrize("invalid", [None, "role", "provenance", "turn"])
 def test_codex_linux_resume_proves_only_exact_skills_context(
     tmp_path: Path, invalid: str | None

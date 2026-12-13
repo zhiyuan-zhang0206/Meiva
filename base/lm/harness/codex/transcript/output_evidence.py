@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import pairwise
 from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
@@ -79,7 +80,11 @@ def inspect_codex(
 
 
 def inspect_codex_rows(
-    rows: Sequence[RecordRow], attempt: InputAttempt, *, receipt: CodexInputReceipt | None = None
+    rows: Sequence[RecordRow],
+    attempt: InputAttempt,
+    *,
+    receipt: CodexInputReceipt | None = None,
+    allow_empty_completion: bool = False,
 ) -> ReconciledInput:
     if not any(row.fields.get("type") == "session_meta" for row in rows) or not all(
         rollout_row_matches_thread(row.fields, attempt.binding.session) for row in rows
@@ -89,7 +94,12 @@ def inspect_codex_rows(
     if anchor is None or (receipt is not None and anchor != receipt):
         return ReconciledInput(attempt, "unknown", Indeterminate("ambiguous"))
     attribution = VerifiedInputBinding("provider_key", attempt.input_key, anchor.item_id)
-    segment = _segment(rows, anchor)
+    empty_mirror = (
+        _explicit_empty_mirror(rows, anchor, attempt.binding.session)
+        if allow_empty_completion
+        else None
+    )
+    segment = _segment(rows, anchor, empty_mirror, allow_empty_completion=allow_empty_completion)
     if isinstance(segment, Indeterminate):
         return ReconciledInput(attempt, "in_context", segment, attribution)
     proof = SegmentProof(attempt.binding, anchor.turn_id, anchor.item_id, attribution)
@@ -147,6 +157,104 @@ def _is_parent_start(event: Mapping[str, object], turn: str) -> bool:
     )
 
 
+def _empty_task_complete(row: RecordRow, turn: str) -> bool:
+    event = _payload(row)
+    started, completed, duration = (
+        event.get("started_at"),
+        event.get("completed_at"),
+        event.get("duration_ms"),
+    )
+    return (
+        row.fields.get("type") == "event_msg"
+        and set(event) - {"thread_id"}
+        == {
+            "type",
+            "turn_id",
+            "root_turn_id",
+            "started_at",
+            "completed_at",
+            "duration_ms",
+            "last_agent_message",
+        }
+        and event.get("type") == "task_complete"
+        and event.get("turn_id") == event.get("root_turn_id") == turn
+        and event.get("last_agent_message") is None
+        and type(started) is int
+        and type(completed) is int
+        and 0 < started <= completed
+        and type(duration) is int
+        and duration >= 0
+    )
+
+
+def _empty_final_mirror(row: RecordRow, item_id: str, turn: str) -> bool:
+    payload = _payload(row)
+    metadata = payload.get("internal_chat_message_metadata_passthrough")
+    if not is_object_dict(metadata):
+        return False
+    created = metadata.get("create_time")
+    if (
+        not isinstance(created, (int, float))
+        or isinstance(created, bool)
+        or not 0 < created < float("inf")
+    ):
+        return False
+    return row.fields.get("type") == "response_item" and {
+        key: value for key, value in payload.items() if key != "thread_id"
+    } == {
+        "type": "message",
+        "role": "assistant",
+        "id": item_id,
+        "phase": "final_answer",
+        "status": "completed",
+        "content": [{"type": "output_text", "text": "", "annotations": [], "logprobs": []}],
+        "internal_chat_message_metadata_passthrough": {
+            "turn_id": turn,
+            "create_time": created,
+            "content_item_kinds": ["unknown"],
+        },
+    }
+
+
+def _explicit_empty_mirror(
+    rows: Sequence[RecordRow], anchor: CodexInputReceipt, thread: str
+) -> int | None:
+    if not _empty_task_complete(rows[-1], anchor.turn_id):
+        return None
+    match: int | None = None
+    for row, mirror in pairwise(rows):
+        event = _payload(row)
+        item = _item(event)
+        if (
+            row.fields.get("type"),
+            event.get("type"),
+            event.get("turn_id"),
+            item.get("type"),
+            item.get("phase"),
+        ) != ("event_msg", "item_completed", anchor.turn_id, "AgentMessage", "final_answer"):
+            continue
+        item_id = item.get("id")
+        if (
+            match is not None
+            or event.get("thread_id") != thread
+            or type(event.get("completed_at_ms")) is not int
+            or not isinstance(item_id, str)
+            or not item_id.strip()
+            or item_id == anchor.item_id
+            or item
+            != {
+                "type": "AgentMessage",
+                "id": item_id,
+                "phase": "final_answer",
+                "content": [{"type": "Text", "text": ""}],
+            }
+            or not _empty_final_mirror(mirror, item_id, anchor.turn_id)
+        ):
+            return None
+        match = mirror.offset
+    return match
+
+
 @dataclass(slots=True)
 class _Turn:
     started: bool = False
@@ -159,10 +267,17 @@ class _Turn:
     successor_cut: str | None = None
     raw_calls: set[tuple[str, str]] = field(default_factory=set)
     raw_results: set[tuple[str, str]] = field(default_factory=set)
+    empty_final_mirror: int | None = None
 
 
-def _segment(rows: Sequence[RecordRow], anchor: CodexInputReceipt) -> _Segment | Indeterminate:
-    turn = _Turn()
+def _segment(
+    rows: Sequence[RecordRow],
+    anchor: CodexInputReceipt,
+    empty_mirror: int | None,
+    *,
+    allow_empty_completion: bool,
+) -> _Segment | Indeterminate:
+    turn = _Turn(empty_final_mirror=empty_mirror)
     for row in rows:
         if not _observe(turn, row, anchor):
             return Indeterminate("ambiguous")
@@ -170,7 +285,10 @@ def _segment(rows: Sequence[RecordRow], anchor: CodexInputReceipt) -> _Segment |
         return Indeterminate("unsealed")
     if turn.raw_results - turn.raw_calls or (not turn.output and turn.unattributed_output):
         return Indeterminate("ambiguous")
-    if not turn.output and turn.successor_cut is None:
+    closed_empty = (
+        empty_mirror is not None if allow_empty_completion else turn.successor_cut is not None
+    )
+    if not turn.output and not closed_empty:
         return Indeterminate("unsealed")
     return _Segment(turn.output, turn.successor_cut or turn.seal)
 
@@ -252,7 +370,7 @@ def _observe_response(
         entries = parse_rollout_line({**row.fields, "ordinal": row.offset}, record=MAIN_RECORD)
         return not any(isinstance(entry, (Anomaly, Notice)) for entry in entries)
     if kind == "agent_message" or (kind == "message" and role == "assistant"):
-        turn.unattributed_output = True
+        turn.unattributed_output |= row.offset != turn.empty_final_mirror
         return True
     return kind in ("reasoning", "configuration_update", "additional_tools")
 
