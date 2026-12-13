@@ -192,7 +192,7 @@ runs in its original \`<workspace>/<schedule-id>\` directory without Agent
 identity variables. Its process claim and outcome live under
 \`state/schedule-runs\`. Cold restart uses the same outcome and native process
 custody checks as Agent schedules. Missing or uncertain proof holds the
-occurrence, and a completed occurrence advances its own cursor.
+occurrence, and a completed occurrence advances its own cursor. For a live\nround, a matching outcome and supervised exit also settle a known failure\nand advance recurrence. A failed result alone cannot settle after a crash.
 
 An imported Claude session starts from a provider binding selected in the
 Agent's own SQLite database during offline conversion. The host verifies the
