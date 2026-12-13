@@ -18,6 +18,7 @@ from base.paths.private_dir import foreign_owned
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 
 from .config import HexKey
+from .history_references import HistoryReferences, ReferenceManifest
 
 _MAX_RECEIPT_BYTES = 1024 * 1024
 
@@ -47,6 +48,7 @@ class _SourcePublication(BaseModel):
     content: str | None
     runtime_source_key: str | None
     created_at: datetime
+    mode: Literal["naive", "prefix", "sdk"] | None = None
 
 
 class HistoryEntry(TypedDict):
@@ -65,6 +67,7 @@ def read_history(
     after_id: int,
     limit: int,
     euid: int,
+    reference_digest: str | None = None,
 ) -> list[HistoryEntry]:
     digest = receipts.get(agent)
     if digest is None:
@@ -79,6 +82,7 @@ def read_history(
             after_id=after_id,
             limit=limit,
             euid=euid,
+            reference_digest=reference_digest,
         )
 
 
@@ -92,6 +96,7 @@ def read_verified_import(
     after_id: int,
     limit: int,
     euid: int,
+    reference_digest: str | None = None,
 ) -> list[HistoryEntry]:
     if not conn.in_transaction or not chain:
         raise HistoryEvidenceUnavailableError(
@@ -99,9 +104,12 @@ def read_verified_import(
         )
     try:
         receipt = _verified_receipt(conn, receipt_path, agent, chain, digest, euid=euid)
+        references = _references(
+            conn, receipt_path, receipt, digest, reference_digest, chain, euid=euid
+        )
         seen = read_state(conn).seen_id
         return [
-            _present_row(row, seen=seen, alias=receipt.alias)
+            _present_row(conn, row, seen=seen, alias=receipt.alias, references=references)
             for row in _read_rows(conn, after_id=after_id, limit=limit)
         ]
     except (OSError, ValueError, Error) as exc:
@@ -124,6 +132,32 @@ def _read_receipt(path: Path, *, euid: int) -> bytes:
                 "migration receipt must be a private regular file owned by the node account"
             )
         return opened.read(_MAX_RECEIPT_BYTES + 1)
+
+
+def _references(
+    conn: Connection,
+    receipt_path: Path,
+    receipt: _Receipt,
+    digest: str,
+    reference_digest: str | None,
+    chain: Sequence[PlacementLink],
+    *,
+    euid: int,
+) -> HistoryReferences | None:
+    if reference_digest is None or len(chain) != 1:
+        return None
+    try:
+        raw = _read_receipt(receipt_path.with_name("migration-references.json"), euid=euid)
+        if len(raw) > _MAX_RECEIPT_BYTES or sha256(raw).hexdigest() != reference_digest:
+            return None
+        manifest = ReferenceManifest.model_validate_json(raw)
+        if (manifest.agent_uuid, manifest.migration_receipt_sha256) != (receipt.agent_uuid, digest):
+            return None
+        return HistoryReferences.open(
+            conn, manifest, alias=receipt.alias, node=receipt.owner, euid=euid
+        )
+    except (OSError, ValueError, Error):
+        return None
 
 
 def _verified_receipt(
@@ -164,7 +198,7 @@ def _read_rows(conn: Connection, *, after_id: int, limit: int) -> Sequence[objec
     return object_sequence(
         conn.execute(
             """
-        SELECT p.id, p.created_at, p.source_key, p.content, p.runtime_source_key,
+        SELECT p.id, p.created_at, p.source_key, p.content, p.runtime_source_key, p.mode,
                f.source_sha256, f.source_json
         FROM agent_publications AS p
         JOIN legacy_offline_facts AS f ON f.source_key = json_array(p.id)
@@ -176,7 +210,9 @@ def _read_rows(conn: Connection, *, after_id: int, limit: int) -> Sequence[objec
     )
 
 
-def _present_row(row: object, *, seen: int, alias: int) -> HistoryEntry:
+def _present_row(
+    conn: Connection, row: object, *, seen: int, alias: int, references: HistoryReferences | None
+) -> HistoryEntry:
     match row:
         case (
             int() as publication_id,
@@ -184,12 +220,21 @@ def _present_row(row: object, *, seen: int, alias: int) -> HistoryEntry:
             str() as key,
             (str() | None) as content,
             (bytes() | None) as runtime_key,
+            str() as mode,
             str() as digest,
             str() as source,
         ):
-            text = _verified_content(
+            publication = _verified_publication(
                 publication_id, created, key, content, runtime_key, source, digest, alias
             )
+            text = publication.content
+            if (
+                text is None
+                and references is not None
+                and runtime_key is not None
+                and publication.mode == mode
+            ):
+                text = references.reply(conn, publication_id, runtime_key, mode)
             return {
                 "publication_id": str(publication_id),
                 "created_at": created,
@@ -201,7 +246,7 @@ def _present_row(row: object, *, seen: int, alias: int) -> HistoryEntry:
             raise ValueError("migration publication evidence is malformed")
 
 
-def _verified_content(
+def _verified_publication(
     publication_id: int,
     created: str,
     key: str,
@@ -210,7 +255,7 @@ def _verified_content(
     source: str,
     digest: str,
     alias: int,
-) -> str | None:
+) -> _SourcePublication:
     body = b'{"table":"agent_publications","row":' + source.encode() + b"}"
     if sha256(body).hexdigest() != digest:
         raise ValueError("migration publication source digest differs")
@@ -230,4 +275,4 @@ def _verified_content(
         expected_ref,
     ) or legacy.created_at != datetime.fromisoformat(created):
         raise ValueError("migration publication differs from its frozen source")
-    return content
+    return legacy

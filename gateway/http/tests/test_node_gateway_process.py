@@ -10,11 +10,24 @@ from functools import partial
 from hashlib import sha256
 from importlib.resources import files
 from pathlib import Path
+from sqlite3 import Connection
 from typing import BinaryIO, TypedDict
+from uuid import UUID
 
 import httpx
+import pytest
+import zstandard
 from pydantic import TypeAdapter
 
+from base.agents.history.runtime_locators import RecordBodyLocator, RecordHarness, anchor_digest
+from base.agents.messages.reply_intent import DISPLAY_TO_USER
+from base.agents.runtime_events.model import wire_key
+from base.agents.runtime_events.provider_binding import (
+    RecordBindingRange,
+    ensure_binding_schema,
+    import_record_bindings,
+    staged_record_binding_batches,
+)
 from base.agents.to_user.delivery.read_state import import_seen_position
 from base.agents.to_user.delivery.sqlite_store import (
     StoredPublication,
@@ -36,12 +49,17 @@ from base.cluster.authority.peer_contract.tests.signing import (
 )
 from base.cluster.authority.peer_contract.trust import body_digest
 from base.db.sqlite.write import write_transaction
+from base.lm.harness.session.transcript.record_file import extend_jsonl_anchor
 
 _AGENT_ROUTE = f"/api/node/agents/{AGENT}"
 
 _OWNER_TOKEN = "owner-fixture-token-owner-fixture-token"  # noqa: S105
 _GATEWAY_TOKEN = "gateway-fixture-token-gateway-fixture-token"  # noqa: S105
 _RECEIPT = TypeAdapter(dict[str, object])
+_OLD_REPLY = "A verified provider reply"
+_OLD_REPLY_ID = 9_007_199_254_740_993
+_OLD_SESSION = "2a38010f-0000-4000-8000-000000000001"
+_OLD_BINDING = UUID("0198c1a0-0000-7000-8000-000000000001")
 
 
 class _Result(TypedDict):
@@ -65,6 +83,20 @@ class _Page(TypedDict):
 _PAGE = TypeAdapter(_Page)
 
 
+class _ImportedEntry(TypedDict):
+    publication_id: str
+    content: str | None
+    reply_unavailable: bool
+
+
+class _ImportedPage(TypedDict):
+    entries: list[_ImportedEntry]
+    next_after_id: str | None
+
+
+_IMPORTED_PAGE = TypeAdapter(_ImportedPage)
+
+
 def _claude_executable(home: Path) -> Path:
     fixture = home / "claude_fixture.py"
     source = files("services.agent_runner.agent_host.invocation.provider.tests").joinpath(
@@ -80,7 +112,13 @@ def _claude_executable(home: Path) -> Path:
     return executable
 
 
-def _configure(home: Path, port: int, *, history_receipt: str | None = None) -> Path:
+def _configure(
+    home: Path,
+    port: int,
+    *,
+    history_receipt: str | None = None,
+    reference_receipt: str | None = None,
+) -> Path:
     workspace = home / "workspace"
     provider_home = home / "claude-config"
     for directory in (workspace, provider_home):
@@ -117,6 +155,7 @@ def _configure(home: Path, port: int, *, history_receipt: str | None = None) -> 
                         "workspace": str(workspace),
                         "activate": history_receipt is None,
                         "migration_receipt_sha256": history_receipt,
+                        "migration_references_sha256": reference_receipt,
                     }
                 ],
                 "claude": str(_claude_executable(home)),
@@ -399,6 +438,7 @@ def _seed_old_publications(home: Path) -> tuple[Path, Path]:
                     "agent_id": 28,
                     "created_at": created.isoformat(),
                     "source_key": publication.source_key,
+                    "mode": publication.mode,
                     "content": publication.content,
                     "runtime_source_key": None if ref is None else f"\\x{ref.hex()}",
                 }
@@ -427,6 +467,213 @@ def _seed_old_publications(home: Path) -> tuple[Path, Path]:
     )
     receipt.chmod(0o600)
     return database, receipt
+
+
+def _frozen_fact(conn: Connection, table: str, key: list[int], row: dict[str, object]) -> str:
+    content = json.dumps(row, separators=(",", ":"))
+    digest = body_digest(b'{"table":"' + table.encode() + b'","row":' + content.encode() + b"}")
+    _ = conn.execute(
+        "INSERT INTO legacy_offline_facts VALUES (?, ?, ?, ?)",
+        (table, json.dumps(key, separators=(",", ":")), digest, content),
+    )
+    return digest
+
+
+def _record_fixture(home: Path, harness: RecordHarness) -> tuple[Path, bytes, RecordBodyLocator]:
+    stamp = "2026-09-01T00:00:00.000Z"
+    text = f"{DISPLAY_TO_USER}\n{_OLD_REPLY}"
+    prefix = b""
+    match harness:
+        case "claude_code":
+            path = home / f"{_OLD_SESSION}.jsonl"
+            row = {
+                "uuid": "reply-row",
+                "type": "assistant",
+                "sessionId": _OLD_SESSION,
+                "timestamp": stamp,
+                "message": {
+                    "id": "reply-message",
+                    "role": "assistant",
+                    "stop_reason": "end_turn",
+                    "content": [{"type": "text", "text": text}],
+                },
+            }
+        case "codex":
+            path = home / f"rollout-fixture-{_OLD_SESSION}.jsonl.zst"
+            prefix = (
+                json.dumps({"type": "session_meta", "payload": {"id": _OLD_SESSION}}).encode()
+                + b"\n"
+            )
+            row = {
+                "type": "event_msg",
+                "timestamp": stamp,
+                "payload": {
+                    "type": "item_completed",
+                    "thread_id": _OLD_SESSION,
+                    "turn_id": "old-turn",
+                    "started_at_ms": 1797062400000,
+                    "completed_at_ms": 1797062400001,
+                    "item": {
+                        "type": "AgentMessage",
+                        "id": "old-message",
+                        "phase": "final_answer",
+                        "content": [{"type": "Text", "text": text}],
+                    },
+                },
+            }
+        case "antigravity":
+            path = home / _OLD_SESSION / ".system_generated" / "logs" / "transcript_full.jsonl"
+            path.parent.mkdir(parents=True)
+            row = {
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "created_at": stamp,
+                "content": text,
+                "step_index": 1,
+            }
+    native = prefix + json.dumps(row).encode() + b"\n"
+    _ = path.write_bytes(zstandard.compress(native) if path.suffix == ".zst" else native)
+    return (
+        path,
+        native,
+        RecordBodyLocator(
+            seq="3",
+            source_key=wire_key(b"A" * 32),
+            start=len(prefix),
+            end=len(native),
+            block=0,
+            anchor=anchor_digest(row),
+        ),
+    )
+
+
+def _seed_reference_manifest(
+    home: Path, database: Path, receipt: bytes, harness: RecordHarness, *, revision: int = 4
+) -> tuple[Path, Path]:
+    record, native, locator = _record_fixture(home, harness)
+    anchor = "00" * 32
+    scope = RecordBindingRange(
+        wire_version=1,
+        agent_id=28,
+        epoch=2,
+        harness=harness,
+        session_id=_OLD_SESSION,
+        binding_id=_OLD_BINDING,
+        binding_revision=3,
+        placement_revision=revision,
+        record_revision="fixture-origin",
+        floor=0,
+        sealed_end=len(native),
+        seal_anchor=extend_jsonl_anchor(anchor, native),
+        start_anchor=anchor,
+    )
+    with write_transaction(database, darwin=False, timeout_s=3) as conn:
+        ensure_binding_schema(conn)
+        _ = import_record_bindings(
+            conn, scope, staged_record_binding_batches(record, scope, (locator,))
+        )
+        placement_hash = _frozen_fact(
+            conn, "agents_meta", [28], {"id": 28, "machine": "mini", "transfer_revision": 4}
+        )
+        event_hash = _frozen_fact(
+            conn,
+            "agent_runtime_events",
+            [28, 3],
+            {
+                "agent_id": 28,
+                "seq": 3,
+                "epoch": 2,
+                "kind": "reply",
+                "visible": True,
+                "provenance": "provider",
+                "record_body_unavailable": False,
+                "source_key": f"\\x{(b'A' * 32).hex()}",
+                "binding_id": str(_OLD_BINDING),
+                "start_pos": locator.start,
+                "end_pos": locator.end,
+                "block_pos": locator.block,
+                "anchor_digest": f"\\x{locator.anchor}",
+            },
+        )
+    path = database.with_name("migration-references.json")
+    _ = path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "agent_uuid": str(AGENT),
+                "migration_receipt_sha256": sha256(receipt).hexdigest(),
+                "placement_fact_sha256": placement_hash,
+                "records": {str(_OLD_BINDING): str(record)},
+                "entries": [
+                    {
+                        "publication_id": _OLD_REPLY_ID,
+                        "event_seq": 3,
+                        "event_sha256": event_hash,
+                        "binding_id": str(_OLD_BINDING),
+                    }
+                ],
+            },
+        ),
+        encoding="utf-8",
+    )
+    path.chmod(0o600)
+    return path, record
+
+
+@pytest.mark.parametrize(
+    ("harness", "revision"),
+    [("claude_code", 4), ("codex", 4), ("antigravity", 4), ("claude_code", 3)],
+)
+async def test_import_history_resolves_only_frozen_locally_owned_provider_records(
+    tmp_path: Path,
+    unused_tcp_port_factory: Callable[[], int],
+    harness: RecordHarness,
+    revision: int,
+) -> None:
+    home = tmp_path.resolve()
+    owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+    database, receipt = _seed_old_publications(home)
+    proof, record = _seed_reference_manifest(
+        home, database, receipt.read_bytes(), harness, revision=revision
+    )
+    config = _configure(
+        home,
+        owner_port,
+        history_receipt=sha256(receipt.read_bytes()).hexdigest(),
+        reference_receipt=sha256(proof.read_bytes()).hexdigest(),
+    )
+    before = sha256(database.read_bytes()).hexdigest()
+    async with (
+        _serve(home, "owner.log", partial(_start_owner, home, config)),
+        _serve(home, "gateway.log", partial(_start_gateway, home, gateway_port, owner_port)),
+        httpx.AsyncClient(
+            base_url=f"http://127.0.0.1:{gateway_port}",
+            headers={"Authorization": f"Bearer {_GATEWAY_TOKEN}"},
+            trust_env=False,
+        ) as web,
+    ):
+        history = f"{_AGENT_ROUTE}/history"
+        first = await _get_when(web, f"{history}?limit=1", lambda reply: reply.status_code == 200)
+        assert _IMPORTED_PAGE.validate_json(first.content)["next_after_id"] == "12000"
+        page = await web.get(history, params={"after_id": "12000"})
+        [row] = _IMPORTED_PAGE.validate_json(page.content)["entries"]
+        assert row["publication_id"] == str(_OLD_REPLY_ID)
+        expected = _OLD_REPLY if revision == 4 else None
+        assert row["content"] == expected
+        assert row["reply_unavailable"] is (expected is None)
+        _ = record.write_bytes(b'{"different":"provider record"}\n')
+        missing = await web.get(history, params={"after_id": "12000"})
+        assert (
+            _IMPORTED_PAGE.validate_json(missing.content)["entries"][0]["reply_unavailable"] is True
+        )
+        tail = await web.get(history, params={"after_id": str(_OLD_REPLY_ID)})
+        assert _IMPORTED_PAGE.validate_json(tail.content) == {"entries": [], "next_after_id": None}
+        _ = proof.write_bytes(proof.read_bytes() + b" ")
+        stale = await web.get(history)
+        inline, reference = _IMPORTED_PAGE.validate_json(stale.content)["entries"]
+        assert inline["content"] == "A published answer"
+        assert reference["content"] is None
+    assert sha256(database.read_bytes()).hexdigest() == before
 
 
 async def test_node_import_history_requires_proof_and_local_ownership(

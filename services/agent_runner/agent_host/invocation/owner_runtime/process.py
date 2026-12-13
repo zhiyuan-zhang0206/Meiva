@@ -134,7 +134,13 @@ async def serve_owner(
         delivery = None if peer is None else peer.delivery
         provider_roster = {agent: entry.harness for agent, entry in harness_configs.items()}
         local_routes = LocalRoutes(
-            writes, turns, provider_roster, operator, config.history_receipts(), process.euid
+            writes,
+            turns,
+            provider_roster,
+            operator,
+            config.history_receipts(),
+            process.euid,
+            config.history_reference_receipts(),
         )
         server = await start_health_server(
             "agent_host",

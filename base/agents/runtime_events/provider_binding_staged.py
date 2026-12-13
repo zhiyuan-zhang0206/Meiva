@@ -43,7 +43,7 @@ def staged_record_binding_batches(
 ) -> Iterator[RecordBindingPart]:
     if not 1 < max_bytes <= MAX_BLOCK_BYTES:
         raise ValueError(f"The staged provider byte budget must be from 2 to {MAX_BLOCK_BYTES}")
-    if scope.harness == "antigravity" and not _antigravity_path_matches(path, scope):
+    if scope.harness == "antigravity" and not scope.identifies_record_path(path):
         raise StagedRecordBindingError(scope, BindingFailure("wrong_record"))
     if input_locations and scope.harness != "antigravity":
         raise ValueError("Only Antigravity provider history accepts input binding locations")
@@ -92,15 +92,6 @@ def _open_staged(path: Path) -> BufferedReader:
         handle.close()
         raise OSError("The staged provider path must name a regular file")
     return handle
-
-
-def _antigravity_path_matches(path: Path, scope: RecordBindingRange) -> bool:
-    return (
-        path.name in {"transcript_full.jsonl", "transcript.jsonl"}
-        and path.parent.name == "logs"
-        and path.parent.parent.name == ".system_generated"
-        and path.parent.parent.parent.name == scope.session_id
-    ) or (path.name == "record.jsonl" and path.parent.parent.name == scope.binding_id.hex)
 
 
 class _LogicalRecord(Protocol):
