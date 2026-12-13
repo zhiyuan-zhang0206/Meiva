@@ -260,3 +260,23 @@ returns 503 when the local host is unavailable. The owner remains responsible
 for persistent deduplication, resume, provider evidence, and the publication
 projection. The existing `python -m gateway` entry continues to serve the
 legacy API.
+
+### Frozen cluster usage
+
+`GET /api/node/status/usage` uses the Node operator bearer and serves an
+approved historical cluster snapshot. Enable it with
+`--frozen-status-usage-directory` and `--frozen-status-usage-manifest-sha256`.
+The reader uses the same operator key, cluster and cut as the Gateway's
+approved Frozen Chat. The private directory holds
+`manifest.json`, an Ed25519 envelope over canonical JSON with domain
+`meiva.frozen-status-usage.v1`. The payload binds the current cluster, frozen
+archive, original ledger label, cutoff, expiry and complete historical usage
+windows. The Gateway checks the authorization period on every read.
+
+The default window is 24 hours. The supported values are `0` (five minutes),
+`1`, `6`, `24`, `72`, `168` and `720`. Each response identifies its cutoff
+and usage manifest pin, and is served with `Cache-Control: no-store`. A
+subsequent request can provide `manifest_sha256` to require the same approved
+snapshot. The payload contains ledger costs and tokens. Vendor amounts may be
+unavailable, and live alerts, plugin statistics, attention and service status
+have independent sources.

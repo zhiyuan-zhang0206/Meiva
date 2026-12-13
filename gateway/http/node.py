@@ -38,6 +38,13 @@ from gateway.http.frozen_context import (
     load_frozen_context,
 )
 from gateway.http.node_status import NodeStatusPeer, node_status_router
+from gateway.http.node_usage import (
+    FrozenUsageArguments,
+    FrozenUsageStore,
+    frozen_usage_arguments,
+    frozen_usage_router,
+    load_frozen_usage,
+)
 
 
 class InboxSubmission(BaseModel):
@@ -94,11 +101,14 @@ def create_app(
     frozen_context_relay: FrozenContextRelay | None = None,
     status_peer: NodeStatusPeer | None = None,
     status_owner_home: Path | None = None,
+    frozen_usage: FrozenUsageStore | None = None,
 ) -> FastAPI:
     if frozen_context is not None and (
         frozen_context.chat is not frozen_chat or frozen_context_relay is None
     ):
         raise ValueError("Frozen context needs its original Chat store and local owner")
+    if frozen_usage is not None and frozen_usage.chat is not frozen_chat:
+        raise ValueError("Frozen usage requires its original trusted Chat store")
     if gateway_token == owner_token or not (gateway_token and owner_token):
         raise ValueError("The Node gateway and owner must use distinct, nonempty tokens")
     if status_owner_home is not None and not status_owner_home.is_absolute():
@@ -214,10 +224,12 @@ def create_app(
                 clock=lambda: datetime.now(UTC),
             )
         )
+    if frozen_usage is not None:
+        app.include_router(frozen_usage_router(frozen_usage, authenticate))
     return app
 
 
-class _Arguments(FrozenChatArguments, FrozenContextArguments):
+class _Arguments(FrozenChatArguments, FrozenContextArguments, FrozenUsageArguments):
     home: Path
     owner_url: str
     token_file: Path
@@ -244,6 +256,7 @@ def main() -> None:
     _ = parser.add_argument("--tls-key-file", type=Path)
     frozen_chat_arguments(parser)
     frozen_context_arguments(parser)
+    frozen_usage_arguments(parser)
     _ = parser.add_argument("--frozen-chat-relay-profile", type=Path)
     _ = parser.add_argument("--status-owner-home", type=Path)
     args = parser.parse_args(namespace=_Arguments())
@@ -257,6 +270,7 @@ def main() -> None:
         home = args.home.resolve(strict=True)
         frozen_chat = load_frozen_chat(args, euid=os.geteuid())
         context = load_frozen_context(args, frozen_chat, clock=lambda: datetime.now(UTC))
+        usage = load_frozen_usage(args, frozen_chat, clock=lambda: datetime.now(UTC))
         relay = None
         if args.frozen_chat_relay_profile is not None:
             if frozen_chat is None:
@@ -278,6 +292,7 @@ def main() -> None:
             frozen_context_relay=relay,
             status_peer=relay,
             status_owner_home=args.status_owner_home,
+            frozen_usage=usage,
         )
     except (OSError, ValueError) as exc:
         parser.error(str(exc))

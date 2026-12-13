@@ -71,7 +71,6 @@ from gateway.cluster.schemas import (
     ServicesStatus,
     StatsAttention,
     StatsDashboard,
-    StatsTokens,
     SystemStatus,
 )
 from gateway.http.config import (
@@ -87,7 +86,7 @@ from gateway.http.config import (
 from gateway.http.model_catalog import catalog_for_observation, request_catalog
 from gateway.routers.proxies.grafana import GrafanaAppState
 from gateway.schemas.alerts import FiringAlerts
-from gateway.schemas.stats import StatsWindowHours, window_delta
+from gateway.schemas.stats import StatsTokens, StatsWindowHours, window_delta
 from ops.cluster import rpc as cluster_rpc
 from ops.cluster.rpc import RpcClient
 from ops.cluster_status import ClusterStatus, check_pidfile, serving_gate_reason

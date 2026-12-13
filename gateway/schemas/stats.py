@@ -21,8 +21,22 @@ class StatsWindowHours(IntEnum):
 
 
 def window_delta(hours: StatsWindowHours) -> timedelta:
-    """Resolve the `?hours=` wire value to its actual aggregation duration."""
     return timedelta(minutes=5) if hours == StatsWindowHours.M5 else timedelta(hours=int(hours))
+
+
+class StatsTokens(BaseModel):
+    """`/api/stats/dashboard` token sub-section — windowed LLM usage aggregation.
+
+    `cache_hit_pct` uses only input with cache metering, rounded to 2 decimals;
+    nonzero input with no cache metering produces null.
+    input=0 degrades to 0 to avoid div-by-zero."""
+
+    model_config = ConfigDict(frozen=True)
+
+    input: NonNegativeInt
+    output: NonNegativeInt
+    cache_read: NonNegativeInt
+    cache_hit_pct: float | None = Field(ge=0, le=100)
 
 
 class AgentCost(BaseModel):

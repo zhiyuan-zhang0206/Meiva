@@ -30,7 +30,7 @@ from gateway.schemas.models import (
 from gateway.schemas.models import (
     HarnessModelOption as HarnessModelOption,
 )
-from gateway.schemas.stats import StatsWindowHours
+from gateway.schemas.stats import StatsTokens, StatsWindowHours
 
 
 class ServiceItem(BaseModel):
@@ -131,21 +131,6 @@ class MachineResumeResponse(BaseModel):
 
     name: str
     resumed: bool
-
-
-class StatsTokens(BaseModel):
-    """`/api/stats/dashboard` token sub-section — windowed LLM usage aggregation.
-
-    `cache_hit_pct` uses only input with cache metering, rounded to 2 decimals;
-    nonzero input with no cache metering produces null.
-    input=0 degrades to 0 to avoid div-by-zero."""
-
-    model_config = ConfigDict(frozen=True)
-
-    input: NonNegativeInt
-    output: NonNegativeInt
-    cache_read: NonNegativeInt
-    cache_hit_pct: float | None = Field(ge=0, le=100)
 
 
 # The plugin-stats status vocabulary, mirrored from `base.packages.plugins.surface.stats`

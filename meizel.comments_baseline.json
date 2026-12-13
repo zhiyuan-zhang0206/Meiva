@@ -2046,7 +2046,7 @@
   "gateway/cluster/roster/roster_rows.py": 10,
   "gateway/cluster/roster/snapshots.py": 6,
   "gateway/cluster/router.py": 16,
-  "gateway/cluster/schemas.py": 20,
+  "gateway/cluster/schemas.py": 19,
   "gateway/cluster/serve_plan.py": 8,
   "gateway/cluster/server.py": 14,
   "gateway/cluster/startup_warnings.py": 5,
