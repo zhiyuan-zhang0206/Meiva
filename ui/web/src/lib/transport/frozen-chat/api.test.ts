@@ -219,14 +219,10 @@ describe("Node Status adapter", () => {
       nodes: [...observation.nodes, { node: "node-b", state: "unavailable",
         observed_at: roster.snapshot_at, agent_count: null, up_since_at: null,
         services: [{ service: "agent_owner_peer", state: "unavailable", observed_at: roster.snapshot_at }] }] };
-    const { api, fetch } = setup((path) => Promise.resolve(Response.json(
-      path === "/api/node/chat/live/agents" ? { agents: [] } : live,
-    )), false);
+    const { api, fetch } = setup(() => Promise.resolve(Response.json(live)), false);
     await api.login("operator", "fixture");
     await expect(api.nodeStatus.read()).resolves.toEqual(live);
-    expect(fetch.mock.calls.map(([path]) => path)).toEqual([
-      "/api/node/chat/live/agents", "/api/node/status/live",
-    ]);
+    expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/node/status/live"]);
   });
 
   it("invalidates the browser session on an expired operator bearer", async () => {

@@ -10,7 +10,7 @@ import { readNodeBalances, readNodeUsage, readNodeStatus } from "./status";
 
 import { createLiveChatClient, INBOX_REJECTED_BEFORE_ADMISSION, LIVE_ROSTER, type LiveChatClient } from "./live";
 import { readLiveChatStream, type LiveChatFrame } from "./live-stream";
-import { readLiveRoster, type LiveChatAgent } from "./live-wire";
+import type { LiveChatAgent } from "./live-wire";
 
 type RuntimeTimelineSelector = Parameters<Api["getRuntimeTimeline"]>[1];
 
@@ -20,6 +20,7 @@ const CHAT = "/api/node/chat/agents";
 const STATUS = "/api/node/status";
 const AUTH = "/api/node/auth";
 const BROWSER_ORIGIN = "X-Meiva-Browser-Origin";
+const LIVE_ROSTER_TIMEOUT_MS = 12_000;
 export const FROZEN_CHAT_CHANGED_MESSAGE = "Frozen Chat changed. Reload the Chat history.";
 
 interface FrozenSession {
@@ -31,6 +32,11 @@ interface FrozenSession {
 
 function missingAction(): ApiError {
   return new ApiError(405, "This action is unavailable in the archived conversation.");
+}
+
+function rosterReadSignal(signal?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(LIVE_ROSTER_TIMEOUT_MS);
+  return signal === undefined ? timeout : AbortSignal.any([signal, timeout]);
 }
 
 async function readSigned(transport: HttpTransport, path: string, origin: string, signal?: AbortSignal, body?: unknown, login?: string): Promise<unknown> {
@@ -79,8 +85,7 @@ async function readSigned(transport: HttpTransport, path: string, origin: string
   return response.json();
 }
 
-async function authenticateArchive(transport: HttpTransport, origin: string, enabled: boolean) {
-  if (!enabled) return null;
+async function authenticateArchive(transport: HttpTransport, origin: string) {
   try {
     return readFrozenRoster(await readSigned(transport, CHAT, origin));
   } catch (error: unknown) {
@@ -119,7 +124,8 @@ export function createFrozenChatApi(transport: HttpTransport, adapt: FrozenChatT
 
   async function requestLive(path: string, signal?: AbortSignal, body?: unknown) {
     const current = authorized();
-    const payload = await readSigned(transport, path, current.origin, signal, body).catch((error: unknown) => {
+    const requestSignal = path === LIVE_ROSTER ? rosterReadSignal(signal) : signal;
+    const payload = await readSigned(transport, path, current.origin, requestSignal, body).catch((error: unknown) => {
       if (session === current && error instanceof ApiError && error.status === 401) {
         session = null;
         sessionInvalid();
@@ -127,6 +133,7 @@ export function createFrozenChatApi(transport: HttpTransport, adapt: FrozenChatT
       throw error;
     });
     if (session !== current || signal?.aborted) throw new DOMException("Chat request expired", "AbortError");
+    requestSignal?.throwIfAborted();
     return payload;
   }
 
@@ -240,14 +247,9 @@ export function createFrozenChatApi(transport: HttpTransport, adapt: FrozenChatT
       return null;
     }
     if (session?.origin === origin) return session;
-    const roster = await authenticateArchive(transport, origin, archiveEnabled);
-    const live = roster === null ? await readSigned(transport, LIVE_ROSTER, origin)
-      .then(readLiveRoster).catch((error: unknown) => {
-        if (error instanceof ApiError && error.status === 401) throw error;
-        return [];
-      }) : [];
+    const roster = archiveEnabled ? await authenticateArchive(transport, origin) : null;
     if (revision !== sessionRevision) throw new DOMException("Chat session changed", "AbortError");
-    session = { origin, roster, heads: new Map(), liveAgents: new Map(live.map((row) => [row.agent, row])) };
+    session = { origin, roster, heads: new Map(), liveAgents: new Map() };
     return session;
   }
 

@@ -46,7 +46,7 @@ import type { useUserSettings } from "@/lib/state/use-user-settings";
 import { timelineMaxWidthCss } from "@/lib/timeline/timeline-width";
 import type { UseTimelineResult } from "@/lib/timeline/timeline-view";
 import { MessageDeliveryUnknownError } from "@/lib/transport/api";
-import { type LiveContinuationView, useApi, useFrozenChat, useStreamHub, useWallNow } from "@/lib/transport/transport-context";
+import { type LiveContinuationView, type LiveRosterState, useApi, useFrozenChat, useStreamHub, useWallNow } from "@/lib/transport/transport-context";
 
 // meiva:note
 // The home route splits in two: `page.tsx` is the composition root that reads every hook and
@@ -122,8 +122,7 @@ export interface HomePageProps {
   switchingConversation: boolean;
   continuation?: LiveContinuationView;
   selectedAddress?: ConversationAddress | null;
-  liveLoading?: boolean;
-  liveUnavailable?: boolean;
+  liveRoster?: LiveRosterState;
   liveAgents?: readonly LiveConversationLink[];
   inspector: InspectorView;
   settings: SettingsView;
@@ -149,8 +148,7 @@ export function HomePageView(props: HomePageProps) {
     continuation,
     selectedAddress,
     liveAgents,
-    liveLoading,
-    liveUnavailable,
+    liveRoster,
     AgentSidebar,
     bfcacheId,
     breakpoint,
@@ -282,7 +280,7 @@ export function HomePageView(props: HomePageProps) {
         agents={roster}
         liveAgents={liveAgents}
         ancestors={agents.ancestors}
-        isLoading={agentsLoading || liveLoading === true}
+        isLoading={agentsLoading || liveRoster?.loading === true}
         pendingActions={pendingActions}
         pendingSpawnCount={pendingSpawnCount}
         onVisibility={setAgentVisibility}
@@ -318,8 +316,7 @@ export function HomePageView(props: HomePageProps) {
         timeline={timeline}
         continuation={continuation}
         selectedAddress={selectedAddress}
-        liveLoading={liveLoading}
-        liveUnavailable={liveUnavailable}
+        liveRoster={liveRoster}
         bfcacheId={bfcacheId}
         alerts={alerts}
         HeaderBar={HeaderBar}
@@ -405,8 +402,7 @@ interface HomeContentProps {
   timeline: TimelineViewState;
   continuation?: LiveContinuationView;
   selectedAddress?: ConversationAddress | null;
-  liveLoading?: boolean;
-  liveUnavailable?: boolean;
+  liveRoster?: LiveRosterState;
   bfcacheId: string;
   alerts: AlertsSignal;
   HeaderBar: HeaderBarSlot;
@@ -434,8 +430,7 @@ function HomeContent({
   timeline,
   continuation,
   selectedAddress = activeId,
-  liveLoading = false,
-  liveUnavailable = false,
+  liveRoster,
   bfcacheId,
   alerts,
   HeaderBar,
@@ -708,7 +703,13 @@ function HomeContent({
               {timelineText("historyUnmigrated")}
             </p>
           )}
-          {frozenChat && (liveUnavailable || (selectedAddress !== null && !liveLoading && !resumed && activeId === null)) && (
+          {frozenChat && liveRoster?.failure && (
+            <InlineError className="px-4 pt-2" onRetry={liveRoster.failure.retry}
+              retryDisabled={liveRoster.failure.retrying} retryLabel={t("retry")}>
+              {t("liveRosterUnavailable")}
+            </InlineError>
+          )}
+          {frozenChat && !liveRoster?.failure && selectedAddress !== null && !liveRoster?.loading && !resumed && activeId === null && (
             <p role="status" className="px-4 pt-2 text-sm text-muted-foreground">{t("liveConversationUnavailable")}</p>
           )}
           <TimelineView
@@ -729,7 +730,7 @@ function HomeContent({
             onLoadOlder={pageOlder}
             onLoadAround={timeline.loadAround}
             onCancelBackgroundLoadOlder={cancelBackgroundOlderLoad}
-            loading={(isLoading && !resumed?.available) || resumed?.loading === true || ((agentsLoading || liveLoading) && selectedAddress === null)}
+            loading={(isLoading && !resumed?.available) || resumed?.loading === true || ((agentsLoading || liveRoster?.loading === true) && selectedAddress === null)}
             maxWidthCss={contentColumnMaxWidth}
             onOpeningShown={onOpeningShown}
             onReadingTail={resumed?.onReadingTail}

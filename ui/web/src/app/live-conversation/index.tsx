@@ -30,9 +30,10 @@ export function LiveChat({ children, client, getJournal }: {
   const roster = useQuery({
     queryKey: ["live-chat", "roster"],
     queryFn: ({ signal }) => client.roster(signal),
-    refetchInterval: 5_000,
+    refetchInterval: (query) => query.state.status === "error" ? false : 5_000,
     retry: false,
   });
+  const { isError, isFetching, isPending, refetch } = roster;
   const selected = useStore((state) => state.activeId);
   const agents = roster.isSuccess && roster.isFetchedAfterMount ? roster.data : EMPTY_ROSTER;
   const continuing = agents.find((row) =>
@@ -81,7 +82,8 @@ export function LiveChat({ children, client, getJournal }: {
   }, [agents, client, newOperationKey, queryClient]);
   const onReadingTail = useLiveReadState(continuing, continuation.observedPublication, updateView);
   const value = useMemo(() => ({
-    agents, updateView, loading: roster.isPending, failed: roster.isError,
+    agents, updateView, loading: isPending,
+    failure: isError ? { retry: () => { void refetch({ cancelRefetch: false }); }, retrying: isFetching } : undefined,
     continuation: selected === null || continuing === undefined || readDocument === undefined ? undefined : {
       ...continuation, address: selected, agent: continuing.agent, generation: continuing.generation,
       label: continuing.alias === null ? liveConversationLabel(continuing) : `Agent ${liveConversationLabel(continuing)}`,
@@ -101,7 +103,7 @@ export function LiveChat({ children, client, getJournal }: {
     },
   }), [
     agents, attachmentUploads, closeWorkspaceTab, continuation, continuing, files.active, files.tabs, onReadingTail,
-    openWorkspaceFile, readAttachment, readDocument, roster.isError, roster.isPending, selected, t, updateView, workspace,
+    openWorkspaceFile, readAttachment, readDocument, isError, isFetching, isPending, refetch, selected, t, updateView, workspace,
   ]);
   return (
     <LiveChatViewProvider value={value}>

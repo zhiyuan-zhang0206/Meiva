@@ -106,12 +106,15 @@ export interface LiveContinuationView {
   readonly unhide?: () => void;
 }
 
-interface LiveChatView {
+export interface LiveRosterState {
+  readonly loading: boolean;
+  readonly failure?: { readonly retry: () => void; readonly retrying: boolean };
+}
+
+interface LiveChatView extends LiveRosterState {
   readonly agents: readonly LiveConversationLink[];
   readonly continuation?: LiveContinuationView;
   readonly updateView?: (agent: AgentUuid, change: LiveChatViewChange) => Promise<void>;
-  readonly loading: boolean;
-  readonly failed: boolean;
 }
 
 const LiveChatViewContext = createContext<LiveChatView | null>(null);
