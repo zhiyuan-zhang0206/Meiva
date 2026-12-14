@@ -359,12 +359,14 @@ in the send receipt's content digest.
 The current Owner serves workspace files through the Node gateway. A
 `workspace_files` action in the existing signed operator grant permits
 `GET /api/node/agents/{agent}/files/{list|content|raw}` for the exact Agent
-and generation. Listings are bounded, paths stay inside that Agent's
-configured workspace, and hidden entries, symbolic links, special files and
-hard-linked files are refused. Private upload assembly files do not appear in
-the tree. Text up to 1 MiB is available in the file viewer. Binary and larger
-files up to 50 MiB are downloaded in 3 MiB windows with a pinned file version.
-A file that changes between windows requires a fresh download.
+and generation. Directory listings are bounded and stay inside that Agent's
+configured workspace. File previews and downloads may follow symbolic links
+within the workspace. A verified Chat link can also open a local file outside
+the workspace when the operator can read the source. The Owner refuses protected
+paths, special files and hard-linked files. Private upload assembly files do
+not appear in the tree. Text up to 1 MiB is available in the file viewer. Binary
+and larger files up to 50 MiB are downloaded in 3 MiB windows with a pinned file
+version. A file that changes between windows requires a fresh download.
 
 Using Chat attachments requires both `attachment` and `send` in the signed
 operator grant. The browser sends bounded parts to

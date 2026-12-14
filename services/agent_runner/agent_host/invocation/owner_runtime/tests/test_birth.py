@@ -61,6 +61,7 @@ from services.agent_runner.agent_host.invocation.owner_runtime.config import (
 )
 from services.agent_runner.agent_host.invocation.owner_runtime.provider_settings import (
     harness_config,
+    linked_file_policy,
     live_handoff_models,
 )
 from services.agent_runner.agent_host.invocation.owner_runtime.provision import (
@@ -75,6 +76,46 @@ _BIRTH_AGENT = UUID("0190a000-0000-7000-8000-000000000003")
 
 def _commit(path: Path, body: str) -> None:
     write_text_atomic(path, body, encoding="utf-8", mode=0o600, sync_parent=True)
+
+
+def test_linked_file_policy_accepts_workspace_under_the_antigravity_account_home(
+    tmp_path: Path,
+) -> None:
+    account = tmp_path.resolve()
+    request, agent = birth_fixture(account)
+    original = read_config(request.config, home=request.home)
+    native = NativeConfig(thread_id=42, delivery="prefix", model_credentials_from_runner=True)
+    config = NodeConfig.model_validate(
+        {
+            **original.model_dump(),
+            "agents": [
+                {
+                    **agent.model_dump(),
+                    "harness": Harness.MEIVA,
+                    "model": "gpt-5.4",
+                    "native": native,
+                }
+            ],
+            "antigravity_home": account,
+        }
+    )
+    assert config.peer is None and config.codex_home is None
+    workspace = account / ".meiva" / "workspaces" / "405"
+    report = workspace / "reports" / "summary.md"
+    report.parent.mkdir(parents=True)
+    _ = report.write_text("Local fixture")
+
+    policy = linked_file_policy(config, request.home, account, request.config, darwin=True)
+    assert policy.target(workspace, "./reports/summary.md", legacy_alias=405) == report
+    for private in (
+        config.local_token_file,
+        request.config,
+        request.home / "provider" / "settings.txt",
+        account / ".gemini" / "antigravity-cli" / "account.txt",
+        request.home / "state" / "runtime.txt",
+    ):
+        with pytest.raises(ValueError, match="unavailable"):
+            _ = policy.target(workspace, private.as_uri(), legacy_alias=405)
 
 
 @pytest.mark.parametrize(

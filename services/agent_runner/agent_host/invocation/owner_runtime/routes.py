@@ -2,7 +2,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC
 from functools import partial
 from pathlib import Path
@@ -224,12 +224,6 @@ class LocalRoutes:
     async def refuse_scoped_operator(self, _body: bytes) -> JSONAnswer:
         return _json(404, {"error": "operator relay is not granted for this Agent"})
 
-    def _linked_policy(self, workspace: Path | None) -> LinkedFilePolicy | None:
-        if self.linked_files is None or workspace is None:
-            return None
-        roots = (path for path in self.workspaces.values() if path != workspace)
-        return replace(self.linked_files, sibling_workspaces=tuple(roots))
-
     async def apply_operator(
         self,
         action: OperatorAction,
@@ -264,7 +258,7 @@ class LocalRoutes:
                     generation,
                     workspace,
                     authorize,
-                    self._linked_policy(workspace),
+                    self.linked_files,
                     self.turns.read_reply,
                     alias,
                     partial(self._timeline_changed, agent, generation),

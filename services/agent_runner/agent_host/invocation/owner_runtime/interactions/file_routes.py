@@ -15,7 +15,6 @@ from base.agents.to_user.owner_workspace import (
     OwnerWorkspaceRead,
     WorkspaceDirectoryError,
     WorkspaceFileChangedError,
-    normalized_workspace_path,
     read_owner_linked_file,
     read_owner_workspace,
 )
@@ -141,7 +140,7 @@ class OperatorFiles:
                 )
                 source = read_owner_linked_file(
                     workspace,
-                    policy.user_home,
+                    policy,
                     document,
                     query.model_copy(update={"mode": "content"}),
                     alias=self.alias,
@@ -156,9 +155,7 @@ class OperatorFiles:
             target = verify_link_target(
                 policy, workspace, query.path, markdown, legacy_alias=self.alias, document=document
             )
-            result = read_owner_linked_file(
-                workspace, policy.user_home, target, query, alias=self.alias
-            )
+            result = read_owner_linked_file(workspace, policy, target, query, alias=self.alias)
         return 200, result.model_dump_json().encode(), "application/json"
 
     def _read_workspace(self, workspace: Path, query: OwnerWorkspaceRead) -> JSONAnswer:
@@ -168,10 +165,7 @@ class OperatorFiles:
             if state.placement.generation != self.generation:
                 return operator_json(409, {"code": "file_generation_changed"})
             try:
-                if self.policy is not None:
-                    parts = normalized_workspace_path(workspace, query.path)
-                    self.policy.require_ordinary(workspace.joinpath(*parts), workspace)
-                result = read_owner_workspace(workspace, query)
+                result = read_owner_workspace(workspace, query, policy=self.policy)
             except (OSError, ValueError) as error:
                 return _file_failure(error)
         return 200, result.model_dump_json().encode(), "application/json"

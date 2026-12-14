@@ -10,7 +10,6 @@ from base.agents.to_user.owner_links import LinkedFilePolicy
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.status import SubscriptionAccount
 from base.cluster.authority.peer_contract.trust import PeerContractError
-from base.paths import workspaces_path
 from services.agent_runner.agent_host.invocation.owner_turn_types import ExternalHarnessHandoff
 from services.agent_runner.agent_host.invocation.provider.agy_mcp_workspace import (
     PinnedWorkspaceRead,
@@ -129,11 +128,15 @@ def _claude_observer(
 def linked_file_policy(
     config: NodeConfig, home: Path, user_home: Path, config_file: Path, *, darwin: bool
 ) -> LinkedFilePolicy:
-    protected = [
+    protected: list[Path | None] = [
         home / "run",
         home / "state",
+        home / "db-authority",
+        home / "secrets",
         config_file,
         config.local_token_file,
+    ]
+    provider_roots = [
         config.claude_config_dir,
         config.codex_home,
         config.antigravity_home,
@@ -143,20 +146,21 @@ def linked_file_policy(
     if schedules := config.machine_schedules:
         protected.extend((schedules.node_key_file, *schedules.secret_env_files.values()))
     for entry in config.agents:
-        protected.extend((entry.provider_home, entry.claude_config_dir))
+        provider_roots.extend((entry.provider_home, entry.claude_config_dir))
         if entry.external_handoff is not None:
-            protected.append(entry.external_handoff.from_provider_home)
+            provider_roots.append(entry.external_handoff.from_provider_home)
         if entry.native is not None:
             protected.append(entry.native.key_file)
-    births = config.birth_scopes()
-    protected.extend(scope.profile.provider_home for scope in births)
-    return LinkedFilePolicy(
-        user_home,
-        tuple(path.resolve() for path in protected if path is not None),
-        darwin,
-        (workspaces_path(home), *(scope.profile.workspace_root for scope in births)),
-        (workspaces_path(home), workspaces_path(user_home / ".meiva")),
+    provider_roots.extend(scope.profile.provider_home for scope in config.birth_scopes())
+    account_home = user_home.resolve()
+    shared_homes = (account_home, home.resolve(), account_home / ".codex")
+    private_provider_roots = tuple(
+        resolved
+        for root in provider_roots
+        if root is not None and (resolved := root.resolve()) not in shared_homes
     )
+    private_paths = tuple(path.resolve() for path in protected if path is not None)
+    return LinkedFilePolicy(account_home, (*private_paths, *private_provider_roots), darwin)
 
 
 def validate_birth_workspace(

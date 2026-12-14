@@ -63,6 +63,7 @@ async def _relay(
         actions=actions,
     )
     cfg = _VALUES.validate_json(target.read_bytes())
+    cfg["antigravity_home"] = str(owner)
     [profile] = _AGENTS.validate_python(cfg["agents"])
     profile["user_delivery_mode"] = "prefix"
     cfg["agents"] = [profile]
@@ -209,13 +210,16 @@ async def test_message_file_sources_follow_the_owner_on_an_authenticated_relay(
     ) as (client, owner):
         artifacts = owner / "artifacts"
         artifacts.mkdir()
-        report = artifacts / f"prior report {chr(0x6D4B)}.md"
+        worktree = owner / ".codex" / "worktrees" / "fixture" / ".reports"
+        worktree.mkdir(parents=True)
+        report = worktree / f"prior report {chr(0x6D4B)}.md"
         current = artifacts / "live report.md"
         unlinked = artifacts / "unlinked.md"
         download = artifacts / "download.bin"
         data = b"downloaded from the owning node" * 110_000
-        for file in (report, current, unlinked):
+        for file in (report, current):
             _ = file.write_text(_SHOWN)
+        unlinked.symlink_to(report)
         _ = download.write_bytes(data)
         _seed_sources(owner, report, download)
         await _assert_prior_source(client, report, download, data)
@@ -256,14 +260,17 @@ async def test_owner_documents_authorize_nested_links_and_images(
         tmp_path.resolve(), unused_tcp_port_factory, ["workspace_document", "workspace_files"]
     ) as (client, owner):
         workspace = owner / "workspace"
-        external = owner / "repository"
-        external.mkdir()
+        external = owner / ".codex" / "visualizations" / "project"
+        external.mkdir(parents=True)
         report = external / "README.md"
         sibling = owner / "workspaces" / "1818" / "reports" / "shared.md"
         sibling.parent.mkdir(parents=True)
         _ = sibling.write_text(_SHOWN)
         nested = external / "review \u5de5\u4f5c.md"
-        _ = nested.write_text(_SHOWN)
+        detail = external / ".detail" / "more.md"
+        detail.parent.mkdir()
+        _ = detail.write_text("Nested fixture")
+        _ = nested.write_text(f"[More](.detail/{detail.name})")
         image = external / "plot.png"
         _ = image.write_bytes(b"image fixture")
         _ = report.write_text(
@@ -273,8 +280,13 @@ async def test_owner_documents_authorize_nested_links_and_images(
         _ = (workspace / "ongoing.md").write_text(f"[Sibling]({sibling.as_uri()}#summary)")
         secrets = owner / "state" / "report.md"
         _ = secrets.write_text("private")
+        safe_alias, forbidden_alias = workspace / "readme.md", workspace / "forbidden.md"
+        safe_alias.symlink_to(report)
+        forbidden_alias.symlink_to(secrets)
         _ = (workspace / "to_user.md").write_text(
-            (workspace / "to_user.md").read_text() + f"\n\n[Secret]({secrets.as_uri()})"
+            (workspace / "to_user.md").read_text()
+            + f"\n\n[Secret]({secrets.as_uri()})\n\n[Safe alias](./{safe_alias.name})"
+            + f"\n\n[Forbidden alias](./{forbidden_alias.name})"
         )
         source = f"owner-doc:{AGENT}:0:to-user"
         opened = await client.get(
@@ -293,9 +305,24 @@ async def test_owner_documents_authorize_nested_links_and_images(
         )
         assert png.status_code == 200, png.text
         assert WorkspaceFileChunk.model_validate_json(png.content).content_type == "image/png"
+        deepest = await client.get(
+            f"{_FILES}/content",
+            params={
+                "generation": 0,
+                "path": ".detail/more.md",
+                "source_item_id": source,
+                "via": [report.as_uri(), nested.name.replace(" ", "%20")],
+            },
+        )
+        assert deepest.status_code == 200, deepest.text
+        assert (
+            WorkspaceFileResponse.model_validate_json(deepest.content).content == "Nested fixture"
+        )
         for path, via, status in [
             (nested.name.replace(" ", "%20") + "#L10-20", report.as_uri(), 200),
             ("plot.png", nested.as_uri(), 403),
+            (f"./{safe_alias.name}", None, 200),
+            (f"./{forbidden_alias.name}", None, 403),
             (secrets.as_uri(), None, 403),
         ]:
             params: dict[str, int | str] = {"generation": 0, "path": path, "source_item_id": source}

@@ -3,6 +3,7 @@ import posixpath
 import re
 import unicodedata
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -16,6 +17,7 @@ _CREDENTIAL_NAMES = frozenset(
         "authorized_keys",
         "credentials",
         "credentials.json",
+        ".credentials.json",
         "known_hosts",
         "id_dsa",
         "id_ecdsa",
@@ -30,8 +32,13 @@ _CREDENTIAL_NAMES = frozenset(
         "node.json",
         "node-key",
         "node-key.hex",
+        "node-token",
         "gateway-token",
         "owner-token",
+        ".git-credentials",
+        ".netrc",
+        ".npmrc",
+        ".pypirc",
     }
 )
 _SAFE_DOT_DIRECTORIES = frozenset({".github", ".worktrees"})
@@ -39,11 +46,13 @@ _PROTECTED_DIRECTORIES = frozenset(
     {
         ".antigravity",
         ".aws",
+        ".azure",
         ".claude",
-        ".codex",
+        ".docker",
         ".gemini",
         ".git",
         ".gnupg",
+        ".kube",
         ".ssh",
     }
 )
@@ -57,24 +66,37 @@ _CREDENTIAL_SUFFIXES = (
     ".keychain",
     ".keychain-db",
 )
-_SYSTEM_ROOTS = frozenset(
+_PROTECTED_SYSTEM_PATHS = tuple(
+    Path(path)
+    for path in (
+        "/dev",
+        "/proc",
+        "/run",
+        "/sys",
+        "/System/Volumes/Data",
+        "/etc/ssh",
+        "/etc/ssl/private",
+        "/private/etc/ssh",
+        "/private/etc/ssl/private",
+        "/private/var/db",
+        "/private/var/run",
+        "/var/db",
+        "/var/run",
+    )
+)
+_CREDENTIAL_CONFIGS = frozenset({"gh", "gcloud", "op", "1password"})
+_CODEX_PRIVATE = frozenset(
     {
-        "bin",
-        "dev",
-        "etc",
-        "lib",
-        "lib64",
-        "library",
-        "proc",
-        "root",
-        "run",
-        "sbin",
-        "sys",
-        "system",
-        "usr",
-        "var",
+        "archived_sessions",
+        "auth.json",
+        "config.toml",
+        "history.jsonl",
+        "log",
+        "session_index.jsonl",
+        "sessions",
     }
 )
+_MEIVA_PRIVATE = frozenset({"db-authority", "run", "secrets", "state"})
 _MAC_TEMP = (
     ("/tmp", "/private/tmp"),  # noqa: S108 - a namespace alias, not a temporary-file creation
     ("/var/tmp", "/private/var/tmp"),  # noqa: S108 - a namespace alias
@@ -111,40 +133,20 @@ def _temporary_alias(target: Path, *, darwin: bool) -> Path:
     return target
 
 
-def _system_path(target: Path) -> bool:
-    parts = _key(target)
-    if len(parts) < 2 or parts[1] in _SYSTEM_ROOTS:
-        return True
-    if parts[1] != "private":
-        return False
-    return parts[:3] != ("/", "private", "tmp") and parts[:4] not in {
-        ("/", "private", "var", "tmp"),
-        ("/", "private", "var", "folders"),
-    }
-
-
 @dataclass(frozen=True, slots=True)
 class LinkedFilePolicy:
     user_home: Path
     protected: tuple[Path, ...]
     darwin: bool
-    workspace_parents: tuple[Path, ...]
-    sibling_roots: tuple[Path, ...] = ()
-    sibling_workspaces: tuple[Path, ...] = ()
 
     def target(
         self, workspace: Path, href: str, *, legacy_alias: int | None, document: Path | None = None
     ) -> Path:
         raw = written_path(href)
         explicit = _LEGACY_WORKSPACE.search(raw)
-        if explicit is not None and (
-            explicit[1] == str(legacy_alias)
-            or not any(_below(Path(raw), root) for root in self.sibling_roots)
-        ):
-            if explicit[1] != str(legacy_alias):
-                raise ValueError("The link names a different Agent workspace")
+        if explicit is not None and explicit[1] == str(legacy_alias):
             target = workspace / _workspace_name(explicit[2])
-            self.require_ordinary(target, workspace)
+            self.require_ordinary(target)
             return target
 
         if raw == "~" or raw.startswith("~/"):
@@ -154,62 +156,58 @@ class LinkedFilePolicy:
         else:
             located = (document.parent if document is not None else workspace) / raw
         target = _temporary_alias(Path(posixpath.normpath(located)), darwin=self.darwin)
-        self.require_ordinary(target, workspace)
+        self.require_ordinary(target)
         return target
 
-    def require_ordinary(self, target: Path, workspace: Path) -> None:
-        siblings = self._matching_siblings(target)
-        if any(_below(target, root) for root in self.protected) or self._outside_known_workspace(
-            target, workspace, siblings
-        ):
+    def require_ordinary(self, target: Path) -> None:
+        if target.anchor != "/" or not _ordinary_path(_key(target)[1:]):
             raise ValueError("The linked file is unavailable")
-        if _system_path(target) or _below(target, self.user_home / "Library"):
-            raise ValueError("The linked file is unavailable")
-        if any(part in _PROTECTED_DIRECTORIES or part.startswith(".env") for part in _key(target)):
-            raise ValueError("The linked file is unavailable")
-        parts = _visible_components(target, (workspace, *siblings))
-        if len(parts) > 48 or any(not ordinary_component(part) for part in parts):
+        if any(_below(target, root) for root in (*self.protected, *_PROTECTED_SYSTEM_PATHS)):
             raise ValueError("The linked file is unavailable")
 
-    def _matching_siblings(self, target: Path) -> tuple[Path, ...]:
-        explicit = tuple(root for root in self.sibling_workspaces if _below(target, root))
-        numbered = tuple(
-            root / target.parts[len(root.parts)]
-            for root in self.sibling_roots
-            if _below(target, root)
-            and len(target.parts) > len(root.parts) + 1
-            and re.fullmatch(r"[1-9][0-9]{0,18}", target.parts[len(root.parts)])
-        )
-        return explicit + numbered
-
-    def _outside_known_workspace(
-        self, target: Path, workspace: Path, siblings: tuple[Path, ...]
-    ) -> bool:
-        return (
-            any(_below(target, folder) for folder in self.workspace_parents)
-            and not _below(target, workspace)
-            and not siblings
-        )
+    def resolved_target(self, target: Path) -> Path:
+        self.require_ordinary(target)
+        try:
+            resolved = target.resolve(strict=True)
+        except RuntimeError as exc:
+            raise ValueError("The file has an invalid symbolic link") from exc
+        self.require_ordinary(resolved)
+        return resolved
 
 
 def ordinary_component(value: str) -> bool:
     part = unicodedata.normalize("NFC", value).casefold()
+    return _ordinary_component(part) and (not part.startswith(".") or part in _SAFE_DOT_DIRECTORIES)
+
+
+def _ordinary_component(part: str) -> bool:
     return (
         bool(part)
-        and (not part.startswith(".") or part in _SAFE_DOT_DIRECTORIES)
+        and part not in (".", "..")
         and part not in _CREDENTIAL_NAMES
+        and part not in _PROTECTED_DIRECTORIES
+        and not part.startswith((".env", ".meiva-upload-"))
         and not part.endswith(_CREDENTIAL_SUFFIXES)
         and "\\" not in part
         and part.isprintable()
     )
 
 
-def _visible_components(target: Path, known_roots: tuple[Path, ...]) -> tuple[str, ...]:
-    parts = _key(target)
-    for root in known_roots:
-        if _below(target, root):
-            return parts[len(root.parts) :]
-    return parts
+def _ordinary_path(parts: tuple[str, ...]) -> bool:
+    if not all(_ordinary_component(part) for part in parts):
+        return False
+    return all(
+        (
+            parent != ".codex"
+            or (
+                child not in _CODEX_PRIVATE
+                and not child.endswith((".sqlite", ".sqlite-shm", ".sqlite-wal"))
+            )
+        )
+        and (parent != ".config" or child not in _CREDENTIAL_CONFIGS)
+        and (parent != ".meiva" or child not in _MEIVA_PRIVATE)
+        for parent, child in pairwise((*parts, ""))
+    )
 
 
 def _workspace_name(relative: str) -> Path:

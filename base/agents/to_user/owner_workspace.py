@@ -19,7 +19,7 @@ from base.agents.to_user.models import (
     WorkspaceDirListing,
     WorkspaceFileResponse,
 )
-from base.agents.to_user.owner_links import ordinary_component, written_path
+from base.agents.to_user.owner_links import LinkedFilePolicy, ordinary_component, written_path
 from base.agents.to_user.resources import open_workspace_directory
 
 _FILE_LIMIT = 50 << 20
@@ -192,15 +192,18 @@ def normalized_workspace_path(workspace: Path, href: str) -> tuple[str, ...]:
 
 
 def read_owner_workspace(
-    workspace: Path, request: OwnerWorkspaceRead
+    workspace: Path, request: OwnerWorkspaceRead, *, policy: LinkedFilePolicy | None = None
 ) -> WorkspaceDirListing | WorkspaceFileResponse | WorkspaceFileChunk:
     if request.source_item_id is not None or request.via:
         raise ValueError("A linked file requires its verified message")
     parts = normalized_workspace_path(workspace, request.path)
     relative = "/".join(parts)
     root = FileRoot(kind="workspace", path="", agent_id=None)
+    target = workspace.joinpath(*parts)
     if request.mode == "list":
-        with open_workspace_directory(workspace.joinpath(*parts)) as directory:
+        if policy is not None:
+            policy.require_ordinary(target)
+        with open_workspace_directory(target) as directory:
             entries = nsmallest(
                 _ENTRY_LIMIT + 1,
                 _entries(directory, parts),
@@ -214,12 +217,15 @@ def read_owner_workspace(
             truncated=len(entries) > _ENTRY_LIMIT,
         )
 
+    if policy is not None:
+        resolved = policy.resolved_target(target)
+        parts = workspace_path(resolved.relative_to(workspace).as_posix())
     return _read_file(workspace, parts, relative, root, request)
 
 
 def read_owner_linked_file(
     workspace: Path,
-    user_home: Path,
+    policy: LinkedFilePolicy,
     target: Path,
     request: OwnerWorkspaceRead,
     *,
@@ -229,11 +235,12 @@ def read_owner_linked_file(
         raise ValueError("A linked file does not grant directory access")
     if target.is_relative_to(workspace):
         root = FileRoot(kind="workspace", path=str(workspace), agent_id=alias)
-    elif target.is_relative_to(user_home):
-        root = FileRoot(kind="home", path=str(user_home), agent_id=None)
+    elif target.is_relative_to(policy.user_home):
+        root = FileRoot(kind="home", path=str(policy.user_home), agent_id=None)
     else:
         root = FileRoot(kind="machine", path=target.anchor, agent_id=None)
-    return _read_file(Path(target.anchor), target.parts[1:], str(target), root, request)
+    resolved = policy.resolved_target(target)
+    return _read_file(Path(resolved.anchor), resolved.parts[1:], str(target), root, request)
 
 
 def _read_file(
@@ -243,14 +250,15 @@ def _read_file(
     root: FileRoot,
     request: OwnerWorkspaceRead,
 ) -> WorkspaceFileResponse | WorkspaceFileChunk:
-    with _open_file(workspace, parts) as (directory, handle, name, info):
+    name = Path(shown_path).name
+    with _open_file(workspace, parts) as (directory, handle, entry, info):
         version = _version(info)
         if request.mode == "raw":
             result = _chunk(handle, name, info, request, version)
-            _assert_unchanged(directory, name, version)
+            _assert_unchanged(directory, entry, version)
             return result
         content = _text(handle, info.st_size)
-        _assert_unchanged(directory, name, version)
+        _assert_unchanged(directory, entry, version)
         return WorkspaceFileResponse(
             path=shown_path,
             root=root,

@@ -875,19 +875,22 @@ cursor. Reusing the original operation key still returns its original receipt.
 ### Files linked in a Chat reply
 
 A Chat file request carries the current Agent generation, the original Markdown
-link destination, and its reply item ID. The existing operator relay requires
-both timeline and workspace file permissions. The Owner checks either a
-visible imported assistant row or a committed live publication and its public
-body. The selected reply must contain a Markdown link to the normalized
-target. Each download window rechecks the same source and target.
+link destination, and its source item ID. The operator relay requires workspace
+file permission and permission to read the source. Sources include visible
+imported assistant replies, committed live publications, and the current
+workspace documents. The source must contain the requested link. A nested
+Markdown file resolves its own relative links, and each download window
+rechecks the full chain.
 
-The current Owner resolves relative names against its configured Agent
-working directory and a leading tilde against its service account home. A
-line fragment changes the frontend selection only. Local file URIs and
-absolute paths use the same checks. The resulting path must identify a
-regular single-link file, with no traversed symlink other than normalizing
-the known macOS temporary-path aliases. Protected system locations, Owner
-configuration and state, provider credential roots, and other Agent
-workspaces are outside the linked-file read. The ordinary workspace tree
-retains its existing scope. The same Owner handles every read, including
-requests that enter through a different cluster Gateway.
+The current Owner resolves a reply's relative names against its configured
+Agent working directory and a leading tilde against its service account
+home. A line fragment changes the frontend selection only. Published links
+can name ordinary local files in other workspaces, hidden directories and
+system directories. For a symbolic link the Owner checks the published path
+and the resolved target before opening the canonical regular single-link file
+with the service account's permissions. Credential stores, private provider
+state, Owner configuration and runtime secrets, and special files remain
+outside the read scope. The workspace tree stays inside the configured
+workspace. A file opened without a source may follow a link within that
+workspace. The same Owner handles every read, including requests that enter
+through a different cluster Gateway.
