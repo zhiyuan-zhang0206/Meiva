@@ -37,6 +37,7 @@ def test_metadata_follows_only_the_same_uuid_alias_and_owner(tmp_path: Path) -> 
         "node": "mini",
         "generation": 7,
         "capabilities": {"submit": False, "stop": True},
+        "owner_model": {"model": "Verified Owner model", "reasoning_effort": None},
     }
     for agent, alias, node in (
         (str(AGENT), "405", "mini"),
