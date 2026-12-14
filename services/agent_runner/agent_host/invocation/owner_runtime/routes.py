@@ -80,7 +80,7 @@ from .interactions.operator_contracts import (
 from .interactions.prior_timeline import read_prior_messages, read_prior_window
 from .interactions.questions import OwnerQuestions, ResolvedQuestions
 from .interactions.quote_admission import valid_owner_quote
-from .interactions.timeline_turn import render_timeline_entry, render_turn
+from .interactions.timeline_turn import render_timeline_entries, render_turn
 from .peer.chat_view import ChatViewSubmission, write_chat_view
 from .peer.live_chat import LiveChatWatch
 from .peer.operator_activity import WorkerIdentity, directory_worker, managed_worker
@@ -615,11 +615,15 @@ class LocalRoutes:
             authorize=authorize,
             current_generation_only=authorize is not None and query.scope_generation is not None,
         )
-        entries = [
-            await render_timeline_entry(self.turns, agent, item, self.local_principal, authorize)
-            for item in page[: query.limit]
-        ]
-        next_id = page[query.limit - 1].fact.receipt.inbox_id if len(page) > query.limit else None
+        entries = await render_timeline_entries(
+            self.turns,
+            agent,
+            page[: query.limit],
+            self.local_principal,
+            authorize,
+            bounded=authorize is not None and descending and query.before_prior_id == "latest",
+        )
+        next_id = page[len(entries) - 1].fact.receipt.inbox_id if len(page) > len(entries) else None
         cursor = "next_before_id" if descending else "next_after_id"
         prior = await self._prior_page(agent, query, next_id, authorize)
         payload: dict[str, object] = {"entries": entries, cursor: next_id, **prior}

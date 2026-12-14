@@ -17,6 +17,7 @@ from base.agents.inbox.owner_write import (
     OperationKey,
     OriginPrincipal,
 )
+from base.agents.incarnation.prior_messages import install_prior_chat_schema
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import TimelineHead
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
@@ -36,6 +37,7 @@ from services.agent_runner.agent_host.invocation.owner_turn import (
     OwnerTurnGenerationMismatchError,
     OwnerTurnNotFoundError,
 )
+from services.agent_runner.agent_host.invocation.owner_turn_store import write_work_step
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnFailure,
     OwnerTurnInput,
@@ -393,3 +395,67 @@ async def test_legacy_completed_turn_uses_replayed_work_and_publication_time(
     assert rendered["input_created_at"] == received_at
     assert rendered["started_at"] == (start if native_start else work_start)
     assert rendered["ended_at"] == publication.isoformat()
+
+
+async def test_scoped_browser_timeline_paginates_work_bytes_without_losing_turns(
+    tmp_path: Path,
+) -> None:
+    writes = _owner(tmp_path)
+
+    async def execute(_turn: OwnerTurnInput) -> OwnerTurnResult:
+        return _reply("completed")
+
+    work_payloads = ("small", "x" * (640 << 10), "\u754c" * 80_000, "x" * (64 << 10))
+    turns = OwnerTurnExecutor(writes, execute, _now)
+    for inbox, payload in enumerate(work_payloads, start=1):
+        assert _submit(writes, f"input {inbox}") == inbox
+        assert await turns.run_next(AGENT) is not None
+        with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+            assert write_work_step(
+                conn, 0, inbox, TimelineItem(item_id="work", kind="code_output", payload=payload)
+            )
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        install_prior_chat_schema(conn)
+        _ = conn.execute(
+            "INSERT INTO owner_prior_chat_messages "
+            "(agent, generation, position, id, role, content, created_at) "
+            "VALUES (?, 0, 1, ?, 'user', 'original archive', ?)",
+            (str(AGENT), "1" * 64, _now().isoformat()),
+        )
+    routes = LocalRoutes(
+        writes,
+        turns,
+        {AGENT: Harness.CLAUDE_CODE},
+        OriginPrincipal("operator:fixture"),
+        {},
+        0,
+        {},
+        {},
+    )
+
+    cursor: int | None = None
+    for inbox in (4, 3, 2, 1):
+        request = {
+            "agent": str(AGENT),
+            "scope_generation": 0,
+            "order": "desc",
+            "limit": 32,
+            "before_id": cursor,
+            "before_prior_id": "latest",
+        }
+        status, raw, _ = await routes.apply_operator(
+            "timeline", AGENT, 0, json.dumps(request).encode(), lambda *_: None
+        )
+        assert status == 200
+        page = json.loads(raw)
+        (entry,) = page["entries"]
+        assert entry["inbox_id"] == inbox
+        assert entry["work_items"][0]["payload"] == work_payloads[inbox - 1]
+        cursor = page["next_before_id"]
+        if inbox > 1:
+            assert cursor == inbox and "prior_messages" not in page
+        else:
+            assert cursor is None and page["prior_messages"][0]["content"] == "original archive"
+
+    _, raw, _ = await routes.read_timeline(json.dumps({"agent": str(AGENT)}).encode())
+    assert [entry["inbox_id"] for entry in json.loads(raw)["entries"]] == [1, 2, 3, 4]

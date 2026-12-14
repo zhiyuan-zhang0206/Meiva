@@ -1,5 +1,7 @@
+import json
 import logging
 from collections import Counter
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -18,6 +20,30 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
 )
 
 _log = logging.getLogger(__name__)
+_LIVE_PAGE_ENTRY_BYTES = 512 << 10
+
+
+async def render_timeline_entries(
+    turns: OwnerTurnExecutor,
+    agent: UUID,
+    items: Sequence[OwnerTimelineEntry],
+    operator: OriginPrincipal,
+    authorize: OwnerScopeCheck | None,
+    *,
+    bounded: bool,
+) -> list[dict[str, object]]:
+    entries: list[dict[str, object]] = []
+    size = 0
+    for item in items:
+        entry = await render_timeline_entry(turns, agent, item, operator, authorize)
+        if bounded:
+            size += len(json.dumps(entry).encode()) + 2
+            if entries and size > _LIVE_PAGE_ENTRY_BYTES:
+                break
+        entries.append(entry)
+        if bounded and size >= _LIVE_PAGE_ENTRY_BYTES:
+            break
+    return entries
 
 
 async def render_timeline_entry(

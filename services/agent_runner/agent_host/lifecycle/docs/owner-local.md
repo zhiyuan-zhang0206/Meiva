@@ -296,6 +296,12 @@ snapshot per local batch. Each child contributes activity from its own committed
 read snapshot only while its placement is writable on that Owner. A missing or
 unreadable child leaves the other rows available.
 
+The scoped live Chat timeline with `before_prior_id=latest` caps each page at
+about 512 KiB of rendered live entries and returns the usual `next_before_id`
+cursor when more live entries remain. A turn larger than this target occupies
+its own page with its work items intact. Earlier imported messages become
+available when the last live page is reached.
+
 For an offline import, place its reviewed reconciled receipt at
 \`state/agents/<agent>/migration-receipt.json\` within the Node home. Use a private
 regular file owned by the service account and pin its SHA-256 as
