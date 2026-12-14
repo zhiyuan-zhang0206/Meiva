@@ -16,7 +16,7 @@ from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWr
 from services.agent_runner.agent_host.invocation.owner_turn_types import OwnerScopeCheck
 
 from .chat_view import read_chat_view
-from .operator_wire import ActiveSchedule, LiveOperations, LiveOperatorAgent
+from .operator_wire import ActiveSchedule, LiveOperations, LiveOperatorAgent, LiveOwnerModel
 
 _STATUS_ORDER = {"running": 0, "error": 1, "scheduled": 2, "stopped": 3}
 
@@ -29,6 +29,7 @@ class OperatorActivity:
     agents: Mapping[UUID, Harness]
     aliases: LegacyAgentAliases | None
     schedule_work: LiveScheduleWork
+    models: Mapping[UUID, LiveOwnerModel]
 
     async def read(
         self,
@@ -86,6 +87,7 @@ class OperatorActivity:
                     else None
                 ),
                 alias=None if alias is None else str(alias),
+                owner_model=self.models.get(agent),
                 active_schedules=(
                     _read_agent_schedules(conn, node, alias, generation)
                     if include_schedules and alias is not None

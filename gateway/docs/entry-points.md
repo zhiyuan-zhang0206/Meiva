@@ -177,6 +177,12 @@ and owner match. Ancestors without their own roster entry are display-only
 and metadata never changes Agent permissions.
 All live roster, send, read and stop operations require their existing grants.
 
+After an explicit external harness handoff, the current Owner can include an
+`owner_model` object with the model and reasoning effort from the active
+external profile. A null effort uses that profile's default. Current Chat
+uses this pair for display in preference to the imported model metadata. Rows
+without a handoff keep their existing metadata.
+
 The same roster entry can include `active_schedules` from its current Owner.
 Platform entries cover schedules owned by that Agent which are enabled and
 neither completed nor cancelled. Each entry carries its identifier, name,

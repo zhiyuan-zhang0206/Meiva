@@ -71,7 +71,7 @@ from .peer.operator_relay import OperatorRelay, load_operator_grants
 from .peer.operator_wire import MAX_OPERATOR_REQUEST, OPERATOR_PEER_PATH
 from .peer.owner_status import LiveOwnerStatusPeer, owner_status
 from .peer.queue_workers import QueueWake, monitor_residents, run_inbox, run_outbox, sweep_queues
-from .provider_settings import harness_config, harness_configs_for
+from .provider_settings import harness_config, harness_configs_for, live_handoff_models
 from .provision import ProvisionedNode, ensure_placement_directory, provision
 from .routes import LocalRoutes, local_operator_routes
 from .schedules import ScheduleLaunch, start_schedule_tasks
@@ -399,9 +399,7 @@ async def _run_live_services(
     config = process.config
     peer = _register_agent_calls(process, writes, turns, delivery, sdk, peer)
     births = {
-        entry.agent: entry.managed_birth
-        for entry in config.agents
-        if entry.managed_birth is not None
+        entry.agent: facts for entry in config.agents if (facts := entry.managed_birth) is not None
     }
     async with asyncio.TaskGroup() as tasks, AsyncExitStack() as listeners:
         workers = _BirthWorkers(
@@ -455,8 +453,9 @@ async def _run_live_services(
             linked_files=process.linked_files,
             questions=OwnerQuestions(writes, process.clock.now),
         )
+        models = live_handoff_models(harness_configs)
         operator_activity = OperatorActivity(
-            writes, provider_roster, provisioned.aliases, harness.schedule_work
+            writes, provider_roster, provisioned.aliases, harness.schedule_work, models
         )
         operator_relay = _operator_relay(
             process, writes, provisioned.trust, peer, local_routes, operator_activity

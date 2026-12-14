@@ -120,6 +120,7 @@ async def test_signed_live_roster_shows_current_agent_schedule_metadata(
         assert old_row["agent"] == str(AGENT)
         assert old_row["alias"] == "42"
         assert "active_schedules" not in old_row
+        assert "owner_model" not in old_row
 
         database = target / "state" / "agents" / str(AGENT) / "agent.db"
         _seed_rows(database, alias=42)
