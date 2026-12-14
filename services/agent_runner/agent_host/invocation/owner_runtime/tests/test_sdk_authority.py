@@ -246,6 +246,12 @@ async def _reject_unauthorized(process: asyncio.subprocess.Process, action: byte
     assert (await _request(process, action)).endswith("unauthorized")
 
 
+async def test_node_python_spawn_reports_missing_model_before_connecting(tmp_path: Path) -> None:
+    async with _tool_process(tmp_path / "absent.sock") as caller:
+        result = await _request(caller, b"spawn-without-model")
+    assert "config.llm_model must be explicitly provided" in result
+
+
 async def test_live_sdk_lease_refuses_writes_after_signed_handoff_and_revokes(
     tmp_path: Path,
 ) -> None:

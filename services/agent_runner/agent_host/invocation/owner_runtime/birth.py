@@ -548,12 +548,7 @@ class ManagedBirthService:
             or (request.label is not None and not request.label.strip())
         ):
             raise ValueError("Child birth differs from its approved local scope")
-        return select_birth_profile(
-            choices,
-            request,
-            self._harnesses.get(parent),
-            default_profile=self._state.config.chat_birth,
-        )
+        return select_birth_profile(choices, request, self._harnesses.get(parent))
 
     def _configure_child(
         self,

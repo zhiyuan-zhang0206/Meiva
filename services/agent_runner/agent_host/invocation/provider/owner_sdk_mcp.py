@@ -97,19 +97,19 @@ def _spawn_tool() -> Tool:
         name=OWNER_SPAWN_TOOL,
         description=_description(
             OWNER_SPAWN_TOOL,
-            "Create a local child with an approved profile. Select an approved harness, model, or effort if needed. Reuse the operation key after an uncertain result.",
+            "Create a local child with an approved profile. Specify its model. Specify the harness to use a different provider from the parent, and include the effort when required by the profile. Reuse the operation key after an uncertain result.",
         ),
         input_schema={
             "type": "object",
             "additionalProperties": False,
-            "required": ["operation_key"],
+            "required": ["operation_key", "model"],
             "properties": {
                 "operation_key": {"type": "string"},
                 "prompt": {"type": "string"},
                 "label": {"type": "string"},
                 "display_to_user": {"type": "boolean"},
                 "harness": {"type": "string", "enum": [item.value for item in _BIRTH_HARNESSES]},
-                "model": {"type": "string"},
+                "model": {"type": "string", "pattern": r"\S"},
                 "reasoning_effort": {"type": "string"},
             },
         },

@@ -51,7 +51,7 @@ class SpawnAgent(_Wire):
     prompt: Annotated[str, Field(min_length=1, max_length=16_384)] | None = None
     label: Annotated[str, Field(min_length=1, max_length=256)] | None = None
     harness: Harness | None = None
-    model: Annotated[str, Field(min_length=1)] | None = None
+    model: Annotated[str, Field(pattern=r"\S")]
     reasoning_effort: str | None = None
     machine: str | None = None
     display_to_user: bool = False

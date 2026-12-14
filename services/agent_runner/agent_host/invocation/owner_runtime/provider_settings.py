@@ -207,28 +207,16 @@ def _overlaps(one: Path, other: Path) -> bool:
 def select_birth_profile(
     profiles: tuple[ChatBirthConfig, ...],
     request: SpawnAgent,
-    preferred_harness: Harness | None,
-    *,
-    default_profile: ChatBirthConfig | None = None,
+    parent_harness: Harness | None,
 ) -> ChatBirthConfig:
+    harness = request.harness or parent_harness
     candidates = [
         profile
         for profile in profiles
-        if request.harness in (None, profile.harness)
-        and request.model in (None, profile.model)
+        if profile.harness is harness
+        and profile.model == request.model
         and request.reasoning_effort in (None, profile.reasoning_effort)
     ]
-    if request.harness is None:
-        preferred = [profile for profile in candidates if profile.harness is preferred_harness]
-        if preferred:
-            candidates = preferred
-        elif (
-            len(candidates) > 1
-            and (request.model, request.reasoning_effort) == (None, None)
-            and default_profile is not None
-            and default_profile in candidates
-        ):
-            return default_profile
     if len(candidates) != 1:
-        raise ValueError("Select one authorized local child profile by harness, model, or effort")
+        raise ValueError("Select one authorized local child profile for the model and harness")
     return candidates[0]

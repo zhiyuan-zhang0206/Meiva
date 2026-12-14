@@ -8,7 +8,7 @@ from threading import Lock
 from uuid import UUID
 
 import pytest
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 
 from base.agents.incarnation.owner_sdk import SpawnAgent
 from base.api_contracts.agent_contract import Harness
@@ -181,7 +181,9 @@ async def test_operator_live_agents_tracks_a_spawned_hidden_worker(tmp_path: Pat
     assert "subagents" not in await live_row()
     alias = await birth.create_child(
         parent.agent,
-        SpawnAgent(prompt="Run checks", label="Checks", operation_key="worker"),
+        SpawnAgent(
+            prompt="Run checks", label="Checks", operation_key="worker", model="child-model"
+        ),
         nullcontext,
     )
     running, finish = asyncio.Event(), asyncio.Event()
@@ -217,7 +219,12 @@ async def test_operator_live_agents_tracks_a_spawned_hidden_worker(tmp_path: Pat
 
     _ = await birth.create_child(
         parent.agent,
-        SpawnAgent(prompt="Review changes", label="Review", operation_key="second-worker"),
+        SpawnAgent(
+            prompt="Review changes",
+            label="Review",
+            operation_key="second-worker",
+            model="child-model",
+        ),
         nullcontext,
     )
     await _assert_parallel_worker_snapshots(activity, parent.agent)
@@ -258,21 +265,32 @@ def _signed_birth_scope(
 @pytest.mark.parametrize(
     ("default", "parent_harness", "spawn", "expected"),
     [
-        ("allowed", Harness.ANTIGRAVITY, SpawnAgent(), (Harness.CLAUDE_CODE, "child-model", None)),
+        ("allowed", Harness.ANTIGRAVITY, SpawnAgent(model="child-model"), None),
         (
             "allowed",
             Harness.ANTIGRAVITY,
             SpawnAgent(harness=Harness.CODEX, model="gpt-6.3-astra", reasoning_effort="xhigh"),
             (Harness.CODEX, "gpt-6.3-astra", "xhigh"),
         ),
-        ("allowed", Harness.CODEX, SpawnAgent(), (Harness.CODEX, "gpt-6.3-astra", "xhigh")),
+        (
+            "allowed",
+            Harness.CODEX,
+            SpawnAgent(model="gpt-6.3-astra"),
+            (Harness.CODEX, "gpt-6.3-astra", "xhigh"),
+        ),
+        (
+            "allowed",
+            Harness.CLAUDE_CODE,
+            SpawnAgent(model="child-model"),
+            (Harness.CLAUDE_CODE, "child-model", None),
+        ),
         ("allowed", Harness.ANTIGRAVITY, SpawnAgent(model="outside-scope"), None),
         ("shared-model", Harness.ANTIGRAVITY, SpawnAgent(model="child-model"), None),
-        ("absent", Harness.ANTIGRAVITY, SpawnAgent(), None),
-        ("ungranted", Harness.ANTIGRAVITY, SpawnAgent(), None),
+        ("absent", Harness.ANTIGRAVITY, SpawnAgent(model="child-model"), None),
+        ("ungranted", Harness.CLAUDE_CODE, SpawnAgent(model="child-model"), None),
     ],
 )
-async def test_birth_default_preserves_parent_and_explicit_selection(
+async def test_birth_selection_requires_the_parent_or_explicit_harness(
     tmp_path: Path,
     default: str,
     parent_harness: Harness,
@@ -331,7 +349,7 @@ async def test_birth_default_preserves_parent_and_explicit_selection(
         register,
         asyncio.Event(),
     )
-    assert not birth.permits_spawn(UUID(int=5), SpawnAgent())
+    assert not birth.permits_spawn(UUID(int=5), SpawnAgent(model="child-model"))
     if expected is None:
         assert not birth.permits_spawn(parent.agent, spawn)
         with pytest.raises(ValueError, match="Select one authorized"):
@@ -343,3 +361,9 @@ async def test_birth_default_preserves_parent_and_explicit_selection(
     _ = await birth.create_child(parent.agent, spawn, nullcontext)
     (child,) = registered
     assert (child.harness, child.model, child.reasoning_effort) == expected
+
+
+@pytest.mark.parametrize("fields", [{}, {"model": None}, {"model": ""}, {"model": " \t"}])
+def test_owner_spawn_request_requires_an_explicit_model(fields: dict[str, object]) -> None:
+    with pytest.raises(ValidationError, match="model"):
+        _ = SpawnAgent.model_validate(fields)

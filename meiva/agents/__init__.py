@@ -237,11 +237,10 @@ def spawn_impl(
     if owner is not None:
         if fork_from is not None or fields.keys() - {"llm_model", "reasoning_effort"}:
             raise ValueError("Node creation requires a fresh Agent and its approved child profile")
-        model, effort = fields.get("llm_model"), fields.get("reasoning_effort")
-        if (model is not None and not isinstance(model, str)) or (
-            effort is not None and not isinstance(effort, str)
-        ):
-            raise ValueError("Node child model and reasoning effort must be strings")
+        model = require_spawn_model(fields)
+        effort = fields.get("reasoning_effort")
+        if effort is not None and not isinstance(effort, str):
+            raise ValueError("Node child reasoning effort must be a string")
         return owner.spawn(
             SpawnAgent(
                 operation_key=operation_key,

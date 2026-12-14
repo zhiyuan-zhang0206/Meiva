@@ -15,7 +15,7 @@ def main() -> None:
             action = line.strip()
             if action == "identity":
                 reply = str(client.identity().agent)
-            elif action in {"list", "status", "last", "interrupt"}:
+            elif action in {"list", "status", "last", "interrupt", "spawn-without-model"}:
                 os.environ[OWNER_SDK_SOCKET_ENV] = str(client.path)
                 from meiva import agents
 
@@ -26,6 +26,8 @@ def main() -> None:
                         reply = agents.get_status(42)
                     case "last":
                         reply = str(agents.get_last_message(42))
+                    case "spawn-without-model":
+                        reply = str(agents.spawn(config_overlay={"harness": "codex"}))
                     case _:
                         reply = str(agents.interrupt(42, "fixture reason"))
             elif action.startswith("workspace "):
@@ -34,7 +36,7 @@ def main() -> None:
             else:
                 client.send(target, "stale owner write", operation_key="stale-owner")
                 reply = "accepted"
-        except OwnerSDKError as exc:
+        except (OwnerSDKError, ValueError) as exc:
             reply = str(exc)
         _ = sys.stdout.write(reply + "\n")
         _ = sys.stdout.flush()

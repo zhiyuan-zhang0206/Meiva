@@ -616,14 +616,12 @@ SDK uses the same frozen mapping after authenticating the local tool process.
 A local Agent with a current tool claim and an entry in the signed managed
 birth permit's `sdk_parents` can call `meiva.agents.spawn`. The owner derives
 the parent from the authenticated tool process and selects an authorized
-local provider profile. Use `chat_birth` and `chat_birth_permit` to name a
-signed default and `chat_birth_profiles` for additional signed profiles.
-The SDK filters by requested harness, model and effort. With no explicit
-harness, the Owner prefers the caller's harness among the matching profiles.
-If no profile matches the caller's harness and several candidates remain, a
-request with no harness, model or effort uses the default only when its active
-signed permit authorizes the caller. A sole matching candidate works without
-a default. Other ambiguous or unsupported choices fail before number reservation.
+local provider profile. Configure signed entries using `chat_birth_profiles`,
+the `chat_birth` and `chat_birth_permit` pair, or both. Every fresh SDK spawn
+requires an explicit model. If the caller omits the harness, the Owner filters
+profiles to the parent's harness. A caller can select another harness by naming
+it explicitly. The signed profiles must contain exactly one authorized match
+for the harness, model, and any supplied effort before number reservation.
 Birth uses the existing durable reservation and runner-signed BIRTH placement. The new Agent uses its own workspace and a fresh
 provider session. The default visibility is private to the Agent directory,
 with operator roster visibility controlled by `display_to_user`.
@@ -640,8 +638,8 @@ request using the same key is rejected. An SDK call without a key starts a
 fresh operation. A provider tool must supply its key before submitting a birth.
 
 Managed Codex and Antigravity expose `spawn_agent` through the ordinary Owner
-MCP server only for an approved parent. The tool accepts the operation key and
-optional prompt, label, visibility, harness, model and effort. The Owner
+MCP server only for an approved parent. The tool requires the operation key and
+model. The prompt, label, visibility, harness and effort are optional. The Owner
 derives the parent identity and checks the selected profile before reserving
 anything. Antigravity also checks that profile before granting its single
 ACP tool permission. The MCP tool returns the local numeric Agent alias.

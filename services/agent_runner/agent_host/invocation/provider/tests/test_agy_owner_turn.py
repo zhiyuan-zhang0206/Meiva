@@ -603,11 +603,18 @@ def test_managed_spawn_scope_requires_its_separate_parent_grant(tmp_path: Path) 
         }
 
     label: dict[str, object] = {"toolSummary": "Spawn managed agent"}
-    valid: dict[str, object] = {**label, "operation_key": "stable", "prompt": "fixture"}
+    valid: dict[str, object] = {
+        **label,
+        "operation_key": "stable",
+        "prompt": "fixture",
+        "model": "gpt-6.3-astra",
+    }
     assert spawn.option(request(valid), "current") == "yes"
     assert spawn.option(request(valid), "other-session") is None
     bad_inputs: tuple[dict[str, object], ...] = (
         label,
+        {**label, "operation_key": "stable"},
+        {**valid, "model": "  "},
         {**valid, "operation_key": None},
         {**valid, "parent": "caller-chosen"},
         {**valid, "harness": "meiva"},
@@ -617,5 +624,5 @@ def test_managed_spawn_scope_requires_its_separate_parent_grant(tmp_path: Path) 
     )
     for invalid in bad_inputs:
         assert spawn.option(request(invalid), "current") is None
-    selected = {**valid, "harness": "codex", "model": "fixture"}
+    selected = {**valid, "harness": "codex", "reasoning_effort": "xhigh"}
     assert spawn.option(request(selected), "current") == "yes"
