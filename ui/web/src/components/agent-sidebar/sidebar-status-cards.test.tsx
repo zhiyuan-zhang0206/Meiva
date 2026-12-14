@@ -631,4 +631,55 @@ describe("current Owner Usage popover", () => {
     expect(screen.queryByText(/Reset time unavailable/)).toBeNull();
     expect(screen.queryByText(/Stale reading/)).toBeNull();
   });
+
+  it("hides unavailable-node notice when all displayed subscriptions have fresh readings", async () => {
+    const now = new Date(SCENARIO_NOW);
+    const stamp = (offset: number) => new Date(now.getTime() + offset * 60_000).toISOString();
+    const balances = vi.fn<() => Promise<LiveSubscriptionBalances>>().mockResolvedValue({
+      observed_at: now.toISOString(),
+      unavailable_nodes: ["company-air"],
+      entries: [
+        {
+          node: "macmini", account: "managed", provider: "codex",
+          observed_at: stamp(-2), expires_at: stamp(28), windows: [
+            { group: "default", name: "primary", duration_minutes: 300, remaining_percent: 85, resets_at: stamp(120) },
+          ],
+        },
+        {
+          node: "macmini", account: "managed", provider: "claude",
+          observed_at: stamp(-1), expires_at: stamp(29), windows: [
+            { group: "default", name: "session", duration_minutes: 300, remaining_percent: 72, resets_at: stamp(90) },
+          ],
+        },
+        {
+          node: "macmini", account: "antigravity-388", provider: "antigravity",
+          observed_at: stamp(-1), expires_at: stamp(29), windows: [
+            { group: "gemini", name: "session", duration_minutes: 300, remaining_percent: 90, resets_at: stamp(180) },
+            { group: "claude_gpt", name: "session", duration_minutes: 300, remaining_percent: 100, resets_at: null },
+          ],
+        },
+      ],
+    });
+    const usage = vi.fn<(hours: LiveOwnerUsage["window_hours"]) => Promise<LiveOwnerUsage>>()
+      .mockImplementation((hours) => Promise.resolve({
+        scope: "live_owner_usage", node: "macmini", window_hours: hours, as_of: stamp(0),
+        recording_since: stamp(-120), activity: null, running: 0,
+        tokens: null, cost_usd: null, subscription_cost_usd: null,
+      }));
+    wrap(
+      <ApiProvider frozenChat api={{ ...transport, nodeStatus: { read: vi.fn(), usage, balances } }}>
+        <WallClockProvider wallNow={() => now.getTime()}>
+          <AgentSidebar {...handlers} />
+        </WallClockProvider>
+      </ApiProvider>,
+    );
+    openStatus();
+    await screen.findByRole("region", { name: "Balances" });
+    expect(await screen.findByText(/85% remaining/)).toBeTruthy();
+    expect(screen.getByText(/72% remaining/)).toBeTruthy();
+    expect(screen.getByText(/90% remaining/)).toBeTruthy();
+    expect(screen.queryByText(/Stale reading/)).toBeNull();
+    expect(screen.queryByText(/No reading available/)).toBeNull();
+    expect(screen.queryByText(/Readings unavailable from/)).toBeNull();
+  });
 });

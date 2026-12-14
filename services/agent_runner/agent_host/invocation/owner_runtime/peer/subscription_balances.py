@@ -42,6 +42,9 @@ class _AntigravityProbeCache:
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.last_failure: datetime | None = None
+        self.refreshing: bool = False
+        self.readings: dict[str, SubscriptionBalance] = {}
+        self.wake = threading.Event()
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,28 +81,88 @@ class LocalSubscriptionBalances:
                 rows.append(synthetic)
         return tuple(rows)
 
-    def _read_antigravity(self, account: SubscriptionAccount, now: datetime) -> SubscriptionBalance:
-        cached = self._read(account, now)
-        if _is_recent(cached, now):
-            return cached
+    def _antigravity_targets(self) -> list[SubscriptionAccount]:
+        return [account for account in self.accounts if account.provider == "antigravity"] or [
+            SubscriptionAccount(provider="antigravity", account="antigravity")
+        ]
+
+    def refresh_antigravity_once(self) -> bool:
+        if self.antigravity is None:
+            return False
+        self._agy_cache.wake.clear()
+        updated = False
+        for account in self._antigravity_targets():
+            now = self.clock()
+            if _is_recent(self._cached_antigravity(account, now), now):
+                continue
+            if self._probe_and_store_antigravity(account, now):
+                updated = True
+        return updated
+
+    async def refresh_loop(self, stop: asyncio.Event) -> None:
+        if self.antigravity is None:
+            return
+        interval_s = _AGY_REFRESH_AGE.total_seconds()
+        while not stop.is_set():
+            _ = await asyncio.to_thread(self.refresh_antigravity_once)
+            if not await self._wait_refresh_interval(stop, interval_s):
+                return
+
+    async def _wait_refresh_interval(self, stop: asyncio.Event, interval_s: float) -> bool:
+        deadline = asyncio.get_running_loop().time() + interval_s
+        while not stop.is_set():
+            if self._agy_cache.wake.is_set():
+                return True
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                return True
+            try:
+                _ = await asyncio.wait_for(stop.wait(), timeout=min(remaining, 0.5))
+            except TimeoutError:
+                continue
+        return False
+
+    def _cached_antigravity(
+        self, account: SubscriptionAccount, now: datetime
+    ) -> SubscriptionBalance:
+        disk = self._read(account, now)
         with self._agy_cache.lock:
-            cached = self._read(account, now)
-            if _is_recent(cached, now):
-                return cached
+            mem = self._agy_cache.readings.get(account.account)
+        if mem is None or (mem.observed_at is not None and mem.observed_at > now):
+            return disk
+        if disk.observed_at is None or (
+            mem.observed_at is not None and mem.observed_at >= disk.observed_at
+        ):
+            return mem
+        return disk
+
+    def _read_antigravity(self, account: SubscriptionAccount, now: datetime) -> SubscriptionBalance:
+        cached = self._cached_antigravity(account, now)
+        if not _is_recent(cached, now):
+            self._agy_cache.wake.set()
+        return cached
+
+    def _probe_and_store_antigravity(self, account: SubscriptionAccount, now: datetime) -> bool:
+        with self._agy_cache.lock:
+            if self._agy_cache.refreshing:
+                return False
             failed = self._agy_cache.last_failure
             if failed is not None and failed <= now and now - failed < _AGY_FAILURE_COOLDOWN:
-                return cached
+                return False
+            self._agy_cache.refreshing = True
+        try:
             windows = self._probe_antigravity_cli(now)
+            finished = self.clock()
             if not windows:
-                self._agy_cache.last_failure = now
-                return cached
-            self._agy_cache.last_failure = None
+                with self._agy_cache.lock:
+                    self._agy_cache.last_failure = finished
+                return False
             reading = SubscriptionBalance(
                 node=self.node,
                 provider="antigravity",
                 account=account.account,
-                observed_at=now,
-                expires_at=now + _AGY_FRESHNESS,
+                observed_at=finished,
+                expires_at=finished + _AGY_FRESHNESS,
                 windows=windows,
             )
             path = self.home / "subscription-balances" / f"antigravity-{account.account}.json"
@@ -107,7 +170,13 @@ class LocalSubscriptionBalances:
                 write_private_bytes(path, reading.model_dump_json().encode())
             except OSError:
                 logger.warning("Unable to persist an observed Antigravity subscription window")
-            return reading
+            with self._agy_cache.lock:
+                self._agy_cache.last_failure = None
+                self._agy_cache.readings[account.account] = reading
+            return True
+        finally:
+            with self._agy_cache.lock:
+                self._agy_cache.refreshing = False
 
     def _probe_antigravity_cli(self, now: datetime) -> tuple[SubscriptionWindow, ...]:
         if self.antigravity is None:

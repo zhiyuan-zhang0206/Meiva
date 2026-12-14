@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Coroutine, Sequence
+from contextlib import suppress
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
@@ -41,6 +42,7 @@ _BALANCES_REPLY_MAX = 32_768
 _BALANCES_DOMAIN = "meiva.subscription-balances.challenge.v1"
 _QUERY_TIMEOUT_S = 1.5
 _FRESHNESS = timedelta(seconds=10)
+_PEER_REFRESH_INTERVAL = timedelta(seconds=60)
 
 type _Answer = tuple[int, bytes, str]
 type _Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
@@ -213,6 +215,14 @@ class LiveOwnerStatusPeer:
         return payload
 
 
+class _PeerBalanceCache:
+    def __init__(self) -> None:
+        self.entries: dict[str, tuple[SubscriptionBalance, ...]] = {}
+        self.failed: set[str] = set()
+        self.last_refresh_started: datetime | None = None
+        self.wake = asyncio.Event()
+
+
 @dataclass(frozen=True, slots=True)
 class LocalOwnerStatus:
     node: str
@@ -220,6 +230,10 @@ class LocalOwnerStatus:
     clock: Callable[[], datetime]
     peer: LiveOwnerStatusPeer | None
     local_balances: Callable[[], tuple[SubscriptionBalance, ...]] = tuple
+    local_refresh: Callable[[asyncio.Event], Coroutine[object, object, None]] | None = None
+    _peer_cache: _PeerBalanceCache = field(
+        default_factory=_PeerBalanceCache, init=False, repr=False, compare=False
+    )
 
     def routes(self) -> dict[tuple[str, str], RouteHandler]:
         return {
@@ -254,6 +268,38 @@ class LocalOwnerStatus:
             if key.node_id != self.node and key.node_id not in trust.revoked
         )
 
+    async def sync_loop(self, stop: asyncio.Event) -> None:
+        async with asyncio.TaskGroup() as group:
+            if self.local_refresh is not None:
+                _ = group.create_task(self.local_refresh(stop))
+            if self.peer is not None:
+                _ = group.create_task(self._peer_sync_loop(stop))
+
+    async def _peer_sync_loop(self, stop: asyncio.Event) -> None:
+        interval_s = _PEER_REFRESH_INTERVAL.total_seconds()
+        while not stop.is_set():
+            self._peer_cache.wake.clear()
+            with suppress(OSError, ValueError, NotCurrentOwnerError, SQLiteError):
+                trust = await asyncio.to_thread(self.read_trust)
+                names = self._peer_names(trust)
+                if names:
+                    self._peer_cache.last_refresh_started = self.clock()
+                    await self._refresh_peers(names, trust)
+            if not await self._wait_peer_interval(stop, interval_s):
+                return
+
+    async def _wait_peer_interval(self, stop: asyncio.Event, interval_s: float) -> bool:
+        deadline = asyncio.get_running_loop().time() + interval_s
+        while not stop.is_set():
+            if self._peer_cache.wake.is_set():
+                return True
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                return True
+            with suppress(TimeoutError):
+                _ = await asyncio.wait_for(stop.wait(), timeout=min(remaining, 0.5))
+        return False
+
     async def read_balances(self, raw: bytes) -> _Answer:
         if raw != b"{}":
             return 400, b'{"error":"subscription balances take no parameters"}', "application/json"
@@ -261,74 +307,143 @@ class LocalOwnerStatus:
             trust = await asyncio.to_thread(self.read_trust)
             names = self._peer_names(trust)
             local = await asyncio.to_thread(self.local_balances)
-            if self.peer is None:
-                remote = [None for _ in names]
-            else:
-                remote = await asyncio.gather(*(self.peer.balances(node, trust) for node in names))
-            if (await asyncio.to_thread(self.read_trust)).revision != trust.revision:
-                raise PeerContractError("Owner membership changed during subscription observation")
-            result = self._merge_balances(names, local, remote)
+            now = self.clock()
+            remote, failed = self._cached_peers(names)
+            self._signal_peer_refresh(names, now)
+            result = self._merge_balances(names, local, remote, failed=failed)
         except (ValueError, OSError, NotCurrentOwnerError, SQLiteError):
             return 503, b'{"error":"subscription balances are unavailable"}', "application/json"
         return 200, result.model_dump_json().encode(), "application/json"
+
+    def _cached_peers(
+        self, names: list[str]
+    ) -> tuple[list[tuple[SubscriptionBalance, ...] | None], frozenset[str]]:
+        if self.peer is None:
+            return [None for _ in names], frozenset(names)
+        active = set(names)
+        for stale_node in tuple(self._peer_cache.entries):
+            if stale_node not in active:
+                _ = self._peer_cache.entries.pop(stale_node, None)
+        self._peer_cache.failed.intersection_update(active)
+        remote = [self._peer_cache.entries.get(node) for node in names]
+        return remote, frozenset(self._peer_cache.failed)
+
+    def _signal_peer_refresh(self, names: list[str], now: datetime) -> None:
+        if self.peer is None or not names:
+            return
+        started = self._peer_cache.last_refresh_started
+        if started is not None and started <= now and now - started < _PEER_REFRESH_INTERVAL:
+            return
+        self._peer_cache.wake.set()
+
+    async def _refresh_one_peer(self, node: str, trust: ClusterTrust) -> None:
+        peer = self.peer
+        if peer is None:
+            return
+        entries = await peer.balances(node, trust)
+        if entries is None:
+            self._peer_cache.failed.add(node)
+        else:
+            self._peer_cache.entries[node] = entries
+            self._peer_cache.failed.discard(node)
+
+    async def _refresh_peers(self, names: list[str], trust: ClusterTrust) -> None:
+        if self.peer is None or not names:
+            return
+        async with asyncio.TaskGroup() as group:
+            for node in names:
+                _ = group.create_task(self._refresh_one_peer(node, trust))
 
     def _merge_balances(
         self,
         names: list[str],
         local: tuple[SubscriptionBalance, ...],
         remote: Sequence[tuple[SubscriptionBalance, ...] | None],
+        *,
+        failed: frozenset[str] | None = None,
     ) -> LiveSubscriptionBalances:
         now = self.clock()
         values: dict[tuple[str, str], SubscriptionBalance] = {}
         synthetic_agy: list[SubscriptionBalance] = []
-        unavailable: set[str] = set()
-        conflicts: set[tuple[str, str]] = set()
+        unavailable: set[str] = set() if failed is None else set(failed)
         for node, entries in zip([self.node, *names], [local, *remote], strict=True):
-            if entries is None or any(
-                entry.observed_at is not None and entry.observed_at > now for entry in entries
-            ):
+            if entries is None:
+                if failed is None:
+                    unavailable.add(node)
+                continue
+            if any(entry.observed_at is not None and entry.observed_at > now for entry in entries):
                 unavailable.add(node)
                 continue
-            for entry in entries:
-                if (
-                    entry.provider == "antigravity"
-                    and entry.account == "antigravity"
-                    and entry.expires_at is not None
-                    and entry.expires_at > now
-                ):
-                    synthetic_agy.append(entry)
-                    continue
-                key = entry.provider, entry.account
-                if key in values:
-                    conflicts.add(key)
-                    unavailable.update((node, values[key].node))
-                else:
-                    values[key] = entry
-        _apply_synthetic_antigravity(values, conflicts, synthetic_agy, now)
+            _collect_node_balances(values, synthetic_agy, entries, now)
+        _apply_synthetic_antigravity(values, synthetic_agy, now)
+        all_satisfied = bool(values) and all(_is_fresh_balance(entry, now) for entry in values.values())
         return LiveSubscriptionBalances(
             observed_at=now,
-            entries=tuple(value for key, value in sorted(values.items()) if key not in conflicts),
-            unavailable_nodes=tuple(sorted(unavailable)),
+            entries=tuple(value for _, value in sorted(values.items())),
+            unavailable_nodes=() if all_satisfied else tuple(sorted(unavailable)),
         )
+
+
+def _is_fresh_balance(entry: SubscriptionBalance, now: datetime) -> bool:
+    return (
+        bool(entry.windows)
+        and entry.observed_at is not None
+        and entry.expires_at is not None
+        and entry.expires_at > now
+    )
+
+
+def _is_better_balance(
+    candidate: SubscriptionBalance, existing: SubscriptionBalance, now: datetime
+) -> bool:
+    cand_fresh = _is_fresh_balance(candidate, now)
+    exist_fresh = _is_fresh_balance(existing, now)
+    if cand_fresh != exist_fresh:
+        return cand_fresh
+    if candidate.observed_at is None:
+        return False
+    if existing.observed_at is None:
+        return True
+    if candidate.observed_at != existing.observed_at:
+        return candidate.observed_at > existing.observed_at
+    return len(candidate.windows) > len(existing.windows)
+
+
+def _collect_node_balances(
+    values: dict[tuple[str, str], SubscriptionBalance],
+    synthetic_agy: list[SubscriptionBalance],
+    entries: tuple[SubscriptionBalance, ...],
+    now: datetime,
+) -> None:
+    for entry in entries:
+        if (
+            entry.provider == "antigravity"
+            and entry.account == "antigravity"
+            and entry.expires_at is not None
+            and entry.expires_at > now
+        ):
+            synthetic_agy.append(entry)
+            continue
+        key = entry.provider, entry.account
+        existing = values.get(key)
+        if existing is None or _is_better_balance(entry, existing, now):
+            values[key] = entry
 
 
 def _apply_synthetic_antigravity(
     values: dict[tuple[str, str], SubscriptionBalance],
-    conflicts: set[tuple[str, str]],
     synthetic: list[SubscriptionBalance],
     now: datetime,
 ) -> None:
     if not synthetic:
         return
     best = max(synthetic, key=lambda entry: entry.observed_at or now)
-    explicit = [key for key in values if key[0] == "antigravity" and key not in conflicts]
+    explicit = [key for key in values if key[0] == "antigravity"]
     if not explicit:
         values[("antigravity", "antigravity")] = best
         return
-    if len(explicit) == 1:
-        existing = values[explicit[0]]
-        if existing.expires_at is None or existing.expires_at <= now:
-            values[explicit[0]] = best.model_copy(update={"account": explicit[0][1]})
+    if len(explicit) == 1 and _is_better_balance(best, values[explicit[0]], now):
+        values[explicit[0]] = best.model_copy(update={"account": explicit[0][1]})
 
 
 def owner_status(
@@ -348,4 +463,6 @@ def owner_status(
         home, config.node, uid, config.subscription_balances, clock, antigravity=antigravity
     )
     bound = None if peer is None else replace(peer, local_balances=balances.read)
-    return LocalOwnerStatus(config.node, read_trust, clock, bound, balances.read)
+    return LocalOwnerStatus(
+        config.node, read_trust, clock, bound, balances.read, balances.refresh_loop
+    )
