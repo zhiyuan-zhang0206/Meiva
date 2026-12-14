@@ -2,10 +2,12 @@ import asyncio
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from pathlib import Path
 from uuid import UUID
 
 from base.agents.inbox.sqlite_store import read_inbound_fact
 from base.agents.incarnation.prior_messages import read_prior_chat_reply
+from base.agents.to_user.document import read_workspace_document
 from base.api_contracts.runtime_event import MAX_SEQ
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_turn_store import has_published_reply
@@ -21,11 +23,16 @@ class LinkedReply:
     agent: UUID
     generation: int
     authorize: OwnerScopeCheck
-    read_reply: ReplyReader
+    read_reply: ReplyReader | None
 
-    async def text(self, source: str) -> str | None:
+    async def text(self, source: str, workspace: Path) -> str | None:
         parts = source.split(":")
         agent = str(self.agent)
+        if parts[:3] == ["owner-doc", agent, str(self.generation)] and len(parts) == 4:
+            kind = parts[3]
+            if kind in ("to-user", "ongoing"):
+                return await asyncio.to_thread(self._document, workspace, kind)
+            return None
         if (
             len(parts) == 3
             and parts[:2] == ["owner-prior", agent]
@@ -45,7 +52,18 @@ class LinkedReply:
             return None
         if not await asyncio.to_thread(self._published, inbox_id):
             return None
-        return await self.read_reply(self.agent, inbox_id)
+        return await self.read_reply(self.agent, inbox_id) if self.read_reply else None
+
+    def _document(self, workspace: Path, kind: str) -> str | None:
+        with self.writes.local_turn_transaction(
+            self.agent, write=False, authorize=self.authorize
+        ) as (_, state):
+            if state.placement.generation == self.generation:
+                content, _ = read_workspace_document(
+                    workspace, "ongoing" if kind == "ongoing" else "to-user", max_bytes=1 << 20
+                )
+                return content
+        return None
 
     def _prior(self, identity: str) -> str | None:
         with self.writes.local_turn_transaction(

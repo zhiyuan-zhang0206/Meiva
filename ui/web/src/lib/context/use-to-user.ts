@@ -48,11 +48,9 @@ export function useLiveWorkspaceDocument(conversation: Pick<LiveContinuationView
   return useQuery({
     queryKey: [...liveWorkspaceQueryKey(conversation.agent, node, conversation.generation), kind],
     queryFn: shown ? ({ signal }) => read(kind, signal) : skipToken,
-    gcTime: 0,
     retry: false,
     refetchOnMount: "always",
     refetchOnWindowFocus: "always",
-    // Edits made in the workspace can occur without a Chat event. Sample only the open document.
     refetchInterval: ({ state }) => shown &&
       !(state.error instanceof ApiError && !state.error.retryable) ? 5_000 : false,
   });

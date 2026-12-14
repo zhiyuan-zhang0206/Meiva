@@ -18,7 +18,7 @@ export const PUSHED_ENTRY = "meivaToUserEntry";
 export const VIEW_PARAM = "view";
 export const VIEW_AGENT_PARAM = "view_agent";
 export const VIEW_LINES_PARAM = "lines";
-export const VIEW_PARAMS: readonly string[] = [VIEW_PARAM, VIEW_AGENT_PARAM, VIEW_LINES_PARAM];
+export const VIEW_PARAMS: readonly string[] = [VIEW_PARAM, VIEW_AGENT_PARAM, VIEW_LINES_PARAM, "view_scope", "view_source", "view_via"];
 
 export interface ViewTarget {
   // meiva:note
@@ -56,6 +56,7 @@ export function fileQuery(files: readonly string[]): string {
 // The file the address names: `view`, or for a link from before the panel had tabs the last file of
 // its to-user `file` chain (each was a workspace file the document linked to).
 export function readView(url: URL): ViewTarget | null {
+  if (url.searchParams.has("view_scope")) return null;
   const chain = url.searchParams.getAll(FILE_PARAM);
   const path = url.searchParams.get(VIEW_PARAM) ?? chain.at(-1);
   const machines = url.searchParams.getAll(VIEW_AGENT_PARAM);

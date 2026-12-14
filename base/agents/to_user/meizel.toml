@@ -5,7 +5,7 @@ exports = ["delivery", "document.py", "errors.py", "limits.py", "models.py", "ow
 "document.py" = ["limits.py", "models.py", "resources.py"]
 "limits.py" = []
 "owner_links.py" = ["resources.py"]
-"owner_workspace.py" = ["models.py", "resources.py"]
+"owner_workspace.py" = ["models.py", "owner_links.py", "resources.py"]
 "resources.py" = ["errors.py", "limits.py", "models.py"]
 "validators.py" = []
 

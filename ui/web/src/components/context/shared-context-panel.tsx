@@ -9,10 +9,11 @@ import { SidebarIconButton } from "@/components/agent-sidebar/icon-button";
 import { attachNativeTitlebar } from "@/components/app/bridge";
 import { CurrentInspector, InspectorPanel } from "@/components/inspector/inspector-panel";
 import { FileTree, OwnerFileTree } from "./file-tree";
-import { ContextTab, ContextTabs, PanelBar, PanelBarChrome } from "./panel-bar";
-import { FixedDocumentPath, PathBar } from "./path-bar";
+import { ClosableFileTab, ContextTab, ContextTabs, fileName, PanelBar, PanelBarChrome } from "./panel-bar";
+import { FixedDocumentPath, OwnerWorkspacePathBar, PathBar } from "./path-bar";
 import { ToUserDocumentView } from "./to-user-document";
 import { WorkspaceFileView } from "./workspace-file-view";
+import { workspaceTabKey } from "@/lib/context/live-workspace-tab";
 import { isOngoingTab, machineOf, useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import { useLiveWorkspaceDocument, useOngoing, type useToUser } from "@/lib/context/use-to-user";
 import { useInspectorOpen } from "@/lib/inspector/inspector-panel-store";
@@ -110,7 +111,7 @@ export function SharedContextPanel({ agentId, document, mobile, onClose, onColla
 
 export function CurrentSharedContextPanel({ metadata, conversation, mobile, onClose, onOpenSidebar, ongoing, inspecting, onDocument, onInspect, onSchedulesFocused }: {
   metadata: LiveInspectorMetadata;
-  conversation: Pick<LiveContinuationView, "agent" | "generation" | "readDocument" | "workspace" | "workspaceFile" | "openWorkspaceFile">;
+  conversation: Pick<LiveContinuationView, "agent" | "generation" | "readDocument" | "workspace" | "workspaceFile" | "workspaceTabs" | "closeWorkspaceTab" | "openWorkspaceFile">;
   mobile: boolean;
   onClose: () => void;
   onOpenSidebar?: () => void;
@@ -125,21 +126,33 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
   const [browsing, setBrowsing] = useState(false);
   const operatorScope = `${conversation.agent}:${metadata.node}:${conversation.generation}`;
   const currentFile = conversation.workspaceFile;
-  const currentPath = currentFile?.path;
   const openWorkspace = conversation.openWorkspaceFile;
   const workspace = conversation.workspace;
-  const showFiles = workspace && openWorkspace && (browsing || currentPath !== undefined);
-  const showTree = showFiles && (maximized || currentPath === undefined);
+  const showFiles = currentFile === undefined && browsing;
+  const showTree = !inspecting && (maximized || showFiles);
   const showDocument = (value: boolean) => {
     setBrowsing(false);
     openWorkspace?.(undefined);
     onDocument(value);
   };
   const kind = ongoing ? "ongoing" : "to-user";
-  const docQuery = useLiveWorkspaceDocument(conversation, metadata.node, kind, !inspecting);
+  const sharedQuery = useLiveWorkspaceDocument(conversation, metadata.node, "to-user", true);
+  const ongoingQuery = useLiveWorkspaceDocument(conversation, metadata.node, "ongoing", true);
+  const docQuery = ongoing ? ongoingQuery : sharedQuery;
   const failure = docQuery.error;
   const rejected = failure instanceof ApiError && !failure.retryable;
-  const document = docQuery.isFetchedAfterMount && !rejected ? docQuery.data : undefined;
+  const document = rejected ? undefined : docQuery.data;
+  const documentKey = `${operatorScope}:${kind}`;
+  const readingPositions = useRef(new Map<string, number>());
+  const trackReadingPosition = useCallback((viewport: HTMLDivElement) => {
+    viewport.scrollTop = readingPositions.current.get(documentKey) ?? 0;
+    return () => { readingPositions.current.set(documentKey, viewport.scrollTop); };
+  }, [documentKey]);
+  const sourceItemId = `owner-doc:${conversation.agent}:${conversation.generation}:${kind}`;
+  const choose: NonNullable<typeof openWorkspace> = (path, lines, source, via) => {
+    setBrowsing(false);
+    openWorkspace?.(path, lines, source, via);
+  };
   return (
     <ContextFrame mobile={mobile} onClose={onClose} inspecting={inspecting} onInspect={onInspect}>
       <PanelBarChrome
@@ -152,36 +165,50 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
         onMaximize={() => useWorkspaceFileStore.getState().setMaximized(!maximized)}
         tabs={(
           <ContextTabs>
-            <ContextTab selected={!showFiles && !ongoing} onSelect={() => showDocument(false)}>{t("filesSharedContext")}</ContextTab>
-            <ContextTab selected={!showFiles && ongoing} onSelect={() => showDocument(true)}>{t("ongoing")}</ContextTab>
-            {workspace && <ContextTab selected={Boolean(showFiles)} onSelect={() => {
+            <ContextTab selected={!showFiles && !currentFile && !ongoing} onSelect={() => showDocument(false)}>{t("filesSharedContext")}</ContextTab>
+            <ContextTab selected={!showFiles && !currentFile && ongoing} onSelect={() => showDocument(true)}
+              marker={ongoingQuery.data?.content?.trim() && !ongoingQuery.isError
+                ? <span role="img" aria-label={t("ongoingPresent")} className="size-1.5 rounded-full bg-current opacity-60" /> : undefined}
+            >{t("ongoing")}</ContextTab>
+            {workspace && <ContextTab selected={showFiles} onSelect={() => {
               setBrowsing(true);
               openWorkspace?.(undefined);
-              onDocument(false);
             }}>{t("workspaceFiles")}</ContextTab>}
+            {conversation.workspaceTabs?.map((file) => {
+              const key = workspaceTabKey(file);
+              let name = fileName(file.path.split("#", 1)[0]);
+              try { name = decodeURIComponent(name); } catch { name = fileName(file.path); }
+              return <ClosableFileTab key={key} path={file.path} name={name}
+                selected={currentFile !== undefined && workspaceTabKey(currentFile) === key}
+                onSelect={() => choose(file.path, file.lineRange, file.sourceItemId, file.via)}
+                onClose={() => conversation.closeWorkspaceTab?.(file)} />;
+            })}
           </ContextTabs>
         )}
       />
-      {inspecting ? <CurrentInspector metadata={metadata} onSchedulesFocused={onSchedulesFocused} /> : showFiles ? (
-        <div className={cn(MIN_H_0, MIN_W_0, FLEX_1, FLEX)}>
-          {showTree && <OwnerFileTree workspace={workspace} scope={operatorScope} selected={currentPath} choose={openWorkspace} />}
-          {currentFile !== undefined && <WorkspaceFileView key={JSON.stringify([operatorScope, currentFile.path, currentFile.lineRange, currentFile.sourceItemId])}
-            target={currentFile}
-            operator={{ workspace, scope: operatorScope, choose: openWorkspace }} />}
-        </div>
-      ) : (
-        <>
-          {maximized ? null : <FixedDocumentPath ongoing={ongoing} documentModifiedAt={document?.modified_at} />}
-          <ToUserDocumentView
-            key={`${conversation.agent}:${conversation.generation}:${kind}`}
-            agentId={null}
-            ongoing={ongoing}
-            document={document}
-            failure={failure}
-            pending={docQuery.isPending || docQuery.isFetching}
-          />
-        </>
-      )}
+      {!inspecting && !maximized && !showFiles && (workspace && openWorkspace ? (
+        <OwnerWorkspacePathBar key={JSON.stringify([operatorScope, currentFile?.path, kind])}
+          workspace={workspace} scope={operatorScope} file={currentFile} ongoing={ongoing}
+          documentModifiedAt={document?.modified_at} choose={choose} />
+      ) : <FixedDocumentPath ongoing={ongoing} documentModifiedAt={document?.modified_at} />)}
+      <div className={cn(MIN_H_0, MIN_W_0, FLEX_1, FLEX)}>
+        {workspace && openWorkspace && (
+          <div hidden={!showTree} className={cn(showTree && FLEX, MIN_H_0)}>
+            <OwnerFileTree workspace={workspace} scope={operatorScope} visible={showTree} selected={currentFile?.path} choose={choose} />
+          </div>
+        )}
+        {inspecting ? <CurrentInspector metadata={metadata} onSchedulesFocused={onSchedulesFocused} /> : (
+          <div className={cn(MIN_W_0, MIN_H_0, FLEX_1, FLEX, FLEX_COL)}>
+            {currentFile && workspace && openWorkspace ? <WorkspaceFileView
+              key={JSON.stringify([operatorScope, currentFile])} target={currentFile}
+              operator={{ workspace, scope: operatorScope, choose }} />
+              : !showFiles && <ToUserDocumentView key={documentKey} agentId={null} ongoing={ongoing} document={document}
+                failure={failure} pending={docQuery.isPending || docQuery.isFetching} onViewportMount={trackReadingPosition}
+                operator={workspace && openWorkspace ? { workspace, scope: operatorScope, base: "", sourceItemId, replyReference: true } : undefined}
+                onOpenFile={(path, lines) => choose(path, lines, sourceItemId)} />}
+          </div>
+        )}
+      </div>
     </ContextFrame>
   );
 }

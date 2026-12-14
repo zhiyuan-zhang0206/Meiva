@@ -62,6 +62,7 @@ export interface LiveWorkspaceFile {
   readonly lineRange?: string;
   readonly sourceItemId?: string;
   readonly anchor?: string;
+  readonly via?: readonly string[];
 }
 
 export interface LiveContinuationView {
@@ -74,7 +75,9 @@ export interface LiveContinuationView {
   readonly attachmentUploads?: OwnerAttachmentUpload;
   readonly readAttachment?: (id: string, signal: AbortSignal) => Promise<Blob>;
   readonly workspaceFile?: LiveWorkspaceFile;
-  readonly openWorkspaceFile?: (path: string | undefined, lineRange?: string, sourceItemId?: string) => void;
+  readonly workspaceTabs?: readonly LiveWorkspaceFile[];
+  readonly closeWorkspaceTab?: (file: LiveWorkspaceFile) => void;
+  readonly openWorkspaceFile?: (path: string | undefined, lineRange?: string, sourceItemId?: string, via?: readonly string[]) => void;
   readonly readDocument: (kind: LiveWorkspaceDocumentKind, signal: AbortSignal) => Promise<LiveWorkspaceDocument>;
   readonly available: boolean;
   readonly loading: boolean;

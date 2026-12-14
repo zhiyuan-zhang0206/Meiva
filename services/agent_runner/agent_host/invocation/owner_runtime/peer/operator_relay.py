@@ -94,6 +94,10 @@ _SCOPE_REFUSED: JSONAnswer = (
 _PEER_REFUSED: JSONAnswer = (403, b'{"error":"operator peer proof refused"}', _JSON_CONTENT)
 
 
+class OperatorReplyVerificationError(PeerContractError):
+    pass
+
+
 def load_operator_grants(
     documents: tuple[tuple[bytes, bytes], ...], trust: ClusterTrust, *, node: str
 ) -> tuple[OperatorPeerGrant, ...]:
@@ -274,7 +278,12 @@ class OperatorRelay:
         )
         if target != current_target:
             raise NotCurrentOwnerError("operator relay placement changed while awaiting the reply")
-        return attempt.answer(current_trust, decode_operator_packet(reply))
+        try:
+            return attempt.answer(current_trust, decode_operator_packet(reply))
+        except ValueError as error:
+            raise OperatorReplyVerificationError(
+                "operator reply proof could not be verified"
+            ) from error
 
     async def scoped(self, raw: bytes) -> JSONAnswer:
         try:
@@ -326,7 +335,15 @@ class OperatorRelay:
             answer = await self._remote(grant, trust, target, action, values)
             _verify_effect(grant, action, values, answer)
             return answer.status, canonical_json(dict[str, object](answer.values)), _JSON_CONTENT
-        except (NotCurrentOwnerError, OSError, SQLiteError, ValueError):
+        except NotCurrentOwnerError:
+            if action == "workspace_files":
+                return 409, b'{"code":"file_generation_changed"}', _JSON_CONTENT
+            return _UNAVAILABLE
+        except OperatorReplyVerificationError:
+            if action == "workspace_files":
+                return _PEER_REFUSED
+            return _UNAVAILABLE
+        except (OSError, SQLiteError, ValueError):
             return _UNAVAILABLE
 
     @staticmethod

@@ -543,7 +543,7 @@ export const ItemView = memo(function ItemView({
     item.item_id.startsWith(`owner-prior:${current.agent}:`) ||
     (item.item_id.startsWith(`owner-live:${current.agent}:`) && item.item_id.endsWith(":1"))
   ) ? item.item_id : undefined;
-  const openReplyFile = replySource ? current?.openWorkspaceFile : undefined;
+  const openReplyFile = replySource || item.partial ? current?.openWorkspaceFile : undefined;
   const unavailableAttachment = item.frozenChat?.attachmentUnavailable
     ? <p className="text-xs text-muted-foreground">{t("frozenAttachmentUnavailable")}</p>
     : null;
@@ -626,12 +626,12 @@ export const ItemView = memo(function ItemView({
         <TimelineItemImageBatch>
           <div ref={bodyRef}>
             <ChatMarkdown content={markdownPayload}
-              onOpenFile={openReplyFile && replySource ?
+              onOpenFile={openReplyFile ?
                 (href, lineRange) => openReplyFile(href, lineRange, replySource) : undefined}
               operatorImages={liveChat ? {
                 scope: `${current?.agent}:${current?.inspector?.node}:${current?.generation}`,
                 workspace: openReplyFile ? current?.workspace : undefined,
-                base: "", replyReference: true,
+                base: "", replyReference: true, sourceItemId: replySource,
               } : undefined} />
             {unavailableAttachment}
           </div>

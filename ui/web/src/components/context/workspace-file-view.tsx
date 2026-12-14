@@ -82,7 +82,7 @@ const EXTENSION_LANGUAGE_MAP: Record<string, string> = {
 type WorkspaceFileViewProps =
   | { agentId: number; target: WorkspaceFileTarget; operator?: undefined }
   | { agentId?: undefined; target: LiveWorkspaceFile;
-      operator: { workspace: OwnerWorkspace; scope: string; choose: (file: string, lineRange?: string) => void } };
+      operator: { workspace: OwnerWorkspace; scope: string; choose: (file: string, lineRange?: string, sourceItemId?: string, via?: readonly string[]) => void } };
 
 // meiva:note
 // An open file follows its changes on its own (user ruling 2026-11-20: no refresh button): the file
@@ -104,11 +104,13 @@ export function WorkspaceFileView({ agentId, target, operator }: WorkspaceFileVi
     { preserveExplicit: isOngoingPath(target, agentId) }).requestPath : target.path;
 
   const sourceItemId = operator === undefined ? undefined : target.sourceItemId;
+  const via = operator === undefined ? undefined : target.via;
+  const nestedVia = sourceItemId ? [...(via ?? []), requestPath] : undefined;
   const fileKey = ["workspace-file", operator?.scope ?? ownerAgentId, requestPath];
   const query = useQuery({
-    queryKey: sourceItemId === undefined ? fileKey : [...fileKey, sourceItemId],
+    queryKey: sourceItemId === undefined ? fileKey : [...fileKey, sourceItemId, via],
     queryFn: ({ signal }) => {
-      if (operator) return operator.workspace.content(requestPath, signal, sourceItemId);
+      if (operator) return operator.workspace.content(requestPath, signal, sourceItemId, via);
       if (ownerAgentId === null) throw new Error("Missing workspace scope.");
       return client.getWorkspaceFile(ownerAgentId, requestPath, signal);
     },
@@ -151,9 +153,9 @@ export function WorkspaceFileView({ agentId, target, operator }: WorkspaceFileVi
   const isPdf = ext === ".pdf";
   const binary = data?.binary === true || isImage || isVideo || isAudio || isPdf;
   const [download, setDownload] = useState(false);
-  const preview = useOwnerFileUrl(operator?.scope ?? "", JSON.stringify([requestPath, sourceItemId, data?.modified_at]),
+  const preview = useOwnerFileUrl(operator?.scope ?? "", JSON.stringify([requestPath, sourceItemId, via, data?.modified_at]),
     operator && data && (binary || download) ?
-      (signal) => operator.workspace.file(requestPath, signal, sourceItemId) : undefined);
+      (signal) => operator.workspace.file(requestPath, signal, sourceItemId, via) : undefined);
   const save = useOwnerFileSave(preview.url);
   function requestDownload() {
     save.wait();
@@ -202,10 +204,10 @@ export function WorkspaceFileView({ agentId, target, operator }: WorkspaceFileVi
               resolveImageUrl={operator ? undefined : (src) =>
                 markdownImageUrl(resolveWorkspaceReference(target.path, src), ownerAgentId, API_BASE)
               }
-              operatorImages={operator ? { scope: operator.scope, workspace: operator.workspace, base: data.path } : undefined}
+              operatorImages={operator ? { scope: operator.scope, workspace: operator.workspace, base: data.path, sourceItemId, via: nestedVia, replyReference: true } : undefined}
               onOpenFile={(nextPath, nextLines) => {
                 const path = operator ? nextPath : resolveWorkspaceReference(target.path, nextPath);
-                if (operator) operator.choose(path, nextLines);
+                if (operator) operator.choose(path, nextLines, sourceItemId, nestedVia);
                 else if (ownerAgentId !== null) openFile({
                   agentId, machineAgentId: ownerAgentId, path, lineRange: nextLines,
                 });

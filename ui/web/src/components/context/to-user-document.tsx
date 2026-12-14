@@ -3,6 +3,7 @@
 import { useTranslations } from "next-intl";
 import { useLayoutEffect, useRef } from "react";
 
+import type { OperatorImages } from "@/components/content/chat-markdown/markdown-renderer";
 import { ChatMarkdown } from "@/components/content/markdown";
 import { isFilePath } from "@/components/content/file-path-utils";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
@@ -51,8 +52,10 @@ function refusalOf(error: unknown, frozenChat: boolean): { text: RefusalText; ra
 // another file of the workspace opens that file as a tab (Markdown included), so every file is a
 // browser history entry and the document itself is the one place Home leads to.
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-export function ToUserDocumentView({ agentId, document, failure, pending, bodyHidden = false, onViewportMount, ongoing = false }: {
+export function ToUserDocumentView({ agentId, document, failure, pending, bodyHidden = false, onViewportMount, operator, onOpenFile, ongoing = false }: {
   agentId: number | null;
+  operator?: OperatorImages;
+  onOpenFile?: (path: string, lineRange?: string) => void;
   document: OngoingDocument | ToUserDocument | LiveWorkspaceDocument | undefined;
   ongoing?: boolean;
   failure: unknown;
@@ -98,10 +101,10 @@ export function ToUserDocumentView({ agentId, document, failure, pending, bodyHi
               </DocumentEmpty>
             ) : (
               <div data-testid="document-content" className="px-5 py-3.5 text-[13px] leading-[21px] text-foreground/90 dark:text-[#dfdcd6] [&>.chat-md>:first-child]:mt-0">
-                <ChatMarkdown content={content} resolveUrl={fixedDocument ? fixedDocumentLink : ongoing ? undefined : (href) => {
+                <ChatMarkdown content={content} operatorImages={operator} onOpenFile={onOpenFile} resolveUrl={operator ? undefined : fixedDocument ? fixedDocumentLink : ongoing ? undefined : (href) => {
                   const resource = resources.get(href);
                   return resource?.url ?? (/^(https?:|mailto:|#)/i.test(href) ? href : "about:blank");
-                }} components={{
+                }} components={operator ? undefined : {
                   ...(frozenChat ? {
                     pre: ({ children }) => <pre className="overflow-x-auto">{children}</pre>,
                     code: ({ children, className }) => <code className={className}>{children}</code>,

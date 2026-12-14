@@ -175,7 +175,7 @@ export function isFilePath(text: string, { replyReference = false } = {}): FileP
   const hasKnownExt = COMMON_FILE_EXTENSIONS.includes(ext);
 
   const isValid = hasPathPrefix || (hasSeparators && (hasKnownExt || !ext)) || hasKnownExt ||
-    (replyReference && !schemeStripped.includes(":"));
+    (replyReference && !schemeStripped.includes(":") && (hasSeparators || Boolean(ext)));
 
   if (!isValid || !filename) return notPath;
 

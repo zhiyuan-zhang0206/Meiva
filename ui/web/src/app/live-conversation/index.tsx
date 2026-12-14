@@ -9,10 +9,11 @@ import { useStore } from "@/lib/state/store";
 import type { LiveChatClient } from "@/lib/transport/frozen-chat/live";
 import type { LiveChatAgent } from "@/lib/transport/frozen-chat/live-wire";
 import type { PendingSendIO } from "@/lib/transport/api";
-import { LiveChatViewProvider, useApi, type LiveWorkspaceFile } from "@/lib/transport/transport-context";
+import { LiveChatViewProvider, useApi } from "@/lib/transport/transport-context";
 
 import { useLiveReadState } from "./read-state";
 import { useLiveConversation } from "./view";
+import { useLiveWorkspaceTabs } from "./workspace-tabs";
 
 const EMPTY_ROSTER: readonly LiveChatAgent[] = [];
 
@@ -36,9 +37,9 @@ export function LiveChat({ children, client, getJournal }: {
   const agents = roster.isSuccess && roster.isFetchedAfterMount ? roster.data : EMPTY_ROSTER;
   const continuing = agents.find((row) =>
     typeof selected === "number" ? row.alias === String(selected) : row.agent === selected);
-  const [files, setFiles] = useState<ReadonlyMap<string, LiveWorkspaceFile>>(() => new Map());
   const fileScope = continuing === undefined ? undefined : `${continuing.agent}:${continuing.node}:${continuing.generation}`;
   const workspace = useMemo(() => continuing?.capabilities.workspace_files === true ? client.workspace(continuing) : undefined, [client, continuing]);
+  const files = useLiveWorkspaceTabs(workspace ? fileScope : undefined);
   const attachmentUploads = useMemo(() => continuing?.capabilities.attachments === true && journal !== null ? client.attachmentUploads(continuing, journal.subtle) : undefined, [client, continuing, journal]);
   const readAttachment = useMemo(() => continuing?.capabilities.attachments === true
     ? (id: string, signal: AbortSignal) => client.readAttachment(continuing, id, signal)
@@ -71,31 +72,16 @@ export function LiveChat({ children, client, getJournal }: {
           })
           : undefined,
         workspace, attachmentUploads, readAttachment,
-        workspaceFile: workspace === undefined || fileScope === undefined ? undefined : files.get(fileScope),
-        openWorkspaceFile: workspace === undefined || fileScope === undefined ? undefined : (path, lineRange, sourceItemId) => {
-          if (useStore.getState().activeId !== selected) return;
-          const anchor = path !== undefined && sourceItemId !== undefined && lineRange === undefined ? fileAnchor(path) : undefined;
-          setFiles((current) => {
-            const next = new Map(current);
-            if (path === undefined) next.delete(fileScope);
-            else next.set(fileScope, { path, lineRange, sourceItemId, anchor });
-            return next;
-          });
-        },
+        workspaceFile: files.active,
+        workspaceTabs: files.tabs,
+        closeWorkspaceTab: workspace ? files.close : undefined,
+        openWorkspaceFile: workspace ? (path, lineRange, sourceItemId, via) => {
+          if (useStore.getState().activeId === selected) files.open(path, lineRange, sourceItemId, via);
+        } : undefined,
         readDocument: (kind, signal) => client.workspaceDocument(continuing, kind, signal),
       },
     }}>
       {children}
     </LiveChatViewProvider>
   );
-}
-
-function fileAnchor(path: string): string | undefined {
-  const separator = path.indexOf("#");
-  if (separator === -1) return undefined;
-  try {
-    return decodeURIComponent(path.slice(separator + 1)) || undefined;
-  } catch {
-    return undefined;
-  }
 }
