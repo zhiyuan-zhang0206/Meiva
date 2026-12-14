@@ -30,7 +30,6 @@ _GATEWAY_SESSIONS = {
     "prometheus",
     "tempo",
     "grafana",
-    "gateway",
     "labeler",
     "heartbeat",
     "delivery-watchdog",
@@ -349,7 +348,7 @@ def test_labeler_is_the_only_service_that_opts_out_of_the_profile_marker() -> No
 
 def test_gateway_daemons_keep_the_gateway_marker() -> None:
     by_session = {s.session: s for s in composition.build_services(home=meiva_home())}
-    for sess in ("heartbeat", "events-maintenance", "memory-indexer", "gateway"):
+    for sess in ("heartbeat", "events-maintenance", "memory-indexer"):
         assert service_spec.profile_marker(by_session[sess]) == "gateway", sess
 
 

@@ -1,6 +1,5 @@
 # Additional agent fixture cleanup
 
-A test that directly creates an additional agent owns its termination before
-the function-scoped gateway closes. `tests/e2e/lifecycle/test_fork_identity.py`
-cannot rely on `spawned_agent` to clean up its extra fork; a survivor would keep
-DB connections and compete with the next test after gateway teardown.
+When a test creates an additional agent, its fixture or test body owns shutdown
+before the hosting fixture closes. Give each hosted agent and its test-owned
+processes a teardown path so the next test starts with independent state.

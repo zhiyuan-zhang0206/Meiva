@@ -15,7 +15,7 @@ and `usage_kind` for every metered LLM path.
 
 ## Key Dependencies
 - [Language Model Provider Layer](../../base/lm/docs/lm/lm.md) — `base/lm/usage.py` owns LangChain `AIMessage.usage_metadata` extraction and billing
-- [Gateway & CLI](../../gateway/docs/gateway-cli.md) — gateway stats dashboard consumes model info in logs for cost accounting
+- [Gateway & CLI](../../gateway/docs/gateway.md) — gateway stats dashboard consumes model info in logs for cost accounting
 
 ## Entry Points
 - `agent/llm/usage.py:log_llm_usage(msg, model, agent_id=...)` — called after each LLM invocation

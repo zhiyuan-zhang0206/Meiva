@@ -28,10 +28,9 @@ _SHAPES = {
         ("Unit tests (vitest run)", "vitest"),
         ("Flaky unit tests (vitest run, serial)", "vitest-flaky"),
     ],
-    "e2e-shard": [("Run e2e tests", "pytest-e2e")],
-    "e2e-hosted": [("Run hosted e2e tests", "pytest-hosted")],
-    "e2e-env-guard": [
-        ("Run env-guard warmup + home-isolation in one serial process", "pytest-env-guard")
+    "e2e": [
+        ("Exercise the Node gateway with its owner process fixtures", "pytest-node"),
+        ("Exercise browser layout with stubbed gateway responses", "pytest-visual"),
     ],
 }
 
@@ -41,27 +40,6 @@ def test_fanout_and_summaries_respect_workflow_cancellation(job: str) -> None:
     condition = _JOBS[job]["if"]
     assert condition.startswith("${{ !cancelled() && ")
     assert "always()" not in condition
-
-
-@pytest.mark.parametrize("dependency", ["e2e-shard", "e2e-hosted", "e2e-env-guard"])
-@pytest.mark.parametrize("outcome", ["success", "failure", "skipped", "cancelled"])
-def test_e2e_summary_requires_every_dependency_to_succeed(dependency: str, outcome: str) -> None:
-    job = _JOBS["e2e"]
-    assert job["needs"] == ["classify", "e2e-shard", "e2e-hosted", "e2e-env-guard"]
-    script = next(
-        step["run"] for step in job["steps"] if step.get("name") == "Verify shard results"
-    )
-    for name in job["needs"][1:]:
-        result = outcome if name == dependency else "success"
-        script = script.replace("${{ needs." + name + ".result }}", result)
-    assert "${{" not in script
-    actual = subprocess.run(  # noqa: S603 - checked-in verifier over test-owned dependency results
-        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert actual.returncode == (0 if outcome == "success" else 1), actual.stdout
 
 
 @pytest.mark.parametrize("job", _SHAPES)

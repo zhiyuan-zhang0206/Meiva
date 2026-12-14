@@ -48,7 +48,7 @@ Existing `$MEIVA_HOME/state/delivery-outbox/` JSON records are retained on disk 
 inspection; upgrading neither replays nor deletes them.
 
 ## Key Dependencies
-- [Gateway & CLI](../../../../../gateway/docs/gateway-cli.md) — Gateway issues ops commands to agent-runner via this service
+- [Gateway & CLI](../../../../../gateway/docs/gateway.md) — Gateway issues ops commands to agent-runner via this service
 - [Root deployment wiring](../../../../supervision/meiva_root_glue/docs/meiva_root_glue.md) — keeps alive every 60s (HTTP `/healthz`)
 - [Database Layer](../../../../../agent/db/docs/db.md) — ops directly reads/writes the cluster DB in-process
 

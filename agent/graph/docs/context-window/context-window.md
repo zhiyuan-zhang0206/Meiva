@@ -62,7 +62,7 @@ has no ordinary file-writing turn, so reminders are not appended there.
 - [System Prompt — System Prompt](../system-prompt/system-prompt.md) — the system prompt is the most stable part of the context
 - [Agent Graph (LangGraph Execution Graph)](../graph.md) — `init_context` is a graph node ahead of claim; `memory_recall.py` fires as a before_llm hook
 - [Language Model Provider Layer](../../../../base/lm/docs/lm/lm.md) — `ModelSpec.context_window` + `context_budget.py` are the single source of truth for soft/hard thresholds
-- [Gateway Routers](../../../../gateway/routers/docs/routers.md) — token-usage / context-breakdown display endpoints
+- Gateway Routers — token-usage / context-breakdown display endpoints
 
 ## Entry Points
 - `meiva/self/__init__.py:compact(summary)` — active compaction entry

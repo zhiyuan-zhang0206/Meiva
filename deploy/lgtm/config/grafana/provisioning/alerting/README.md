@@ -502,7 +502,7 @@ The retired IM channel's `notify_im` labels are inert.
 For an agent inbox destination, start with the [complete site policy example](../../contact.agent.example.yml).
 Copy it to `$MEIVA_HOME/lgtm/alerting/contact.yml`, replace the example agent ID, and converge the
 station, then reload Grafana alerting provisioning. Its error/critical route continues to the
-heartbeat route. The built-in policy notifies nobody. [Receiver setup](../../../../../../gateway/alerts/docs/alerts.md#alertmanager-agent-receiver)
+heartbeat route. The built-in policy notifies nobody. Receiver setup
 
 A planned outage is a silence, not a gate in the services: `meiva update down` creates
 one silence in this Grafana (matcher `alertname=~".+"`, disk alerts excepted: `metric="host_disk"`,

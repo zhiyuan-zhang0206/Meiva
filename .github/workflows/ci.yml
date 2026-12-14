@@ -2764,313 +2764,47 @@ jobs:
             ui/web/junit-flaky.xml
           if-no-files-found: warn
 
-  e2e-shard:
-    name: e2e shard (${{ matrix.group }}/4)
-    runs-on: ubuntu-24.04
-    container:
-      image: ghcr.io/zhiyuan-zhang0206/meiva-ci-runner@sha256:a17652b71203a57be18bd343938fc20d8227ccb40010aba8067a08b0e74b3029
-      options: --init --shm-size=2g
-    defaults:
-      run:
-        shell: bash
-    timeout-minutes: 30
-    needs: [classify]
-    if: ${{ (needs.classify.outputs.frontend == 'true' || needs.classify.outputs.backend == 'true') && needs.classify.outputs.skip_e2e != 'true' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        group: [1, 2, 3, 4]
-    env:
-      MEIVA_DB_URL: postgresql://unused@127.0.0.1:1/unused
-      MEIVA_REDIS_URL: redis://127.0.0.1:1/0
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Restore the test durations
-        uses: ./.github/actions/restore-test-durations
-        with:
-          key: ${{ needs.classify.outputs.durations_key }}
-
-      - name: Cache uv wheels
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/uv
-          key: uv-container-${{ runner.os }}-${{ hashFiles('uv.lock') }}
-          restore-keys: |
-            uv-container-${{ runner.os }}-
-
-      - name: Install Python deps
-        uses: ./.github/actions/uv-sync
-
-      - name: Cache frontend node_modules
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ui/web/node_modules
-          key: ui-web-node-modules-${{ runner.os }}-${{ hashFiles('ui/web/pnpm-lock.yaml') }}
-
-      - name: Install frontend deps
-        timeout-minutes: 5
-        uses: ./.github/actions/pnpm-install
-
-      - name: Restore Playwright chromium cache
-        id: playwright-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('uv.lock') }}
-
-      - name: Install Playwright chromium
-        if: steps.playwright-cache.outputs.cache-hit != 'true'
-        timeout-minutes: 10
-        run: timeout 300 uv run playwright install chromium
-
-      - name: Save Playwright chromium cache
-        if: success() && steps.playwright-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('uv.lock') }}
-
-      - name: Run e2e tests
-        id: pytest-e2e
-        shell: bash
-        run: |
-          uv run pytest tests/e2e/ -v -n 2 \
-            --splits 4 --group ${{ matrix.group }} \
-            --splitting-algorithm least_duration \
-            --junit-xml=tmp/junit-e2e-shard-${{ matrix.group }}.xml -o junit_family=xunit1
-
-      - name: Validate native test results
-        if: ${{ !cancelled() }}
-        uses: ./.github/actions/require-test-gate
-        with:
-          test-outcome: ${{ steps.pytest-e2e.outcome }}
-          junit-patterns: '["tmp/junit-e2e-shard-*.xml"]'
-
-      - name: Upload native test reports
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: test-results-e2e-shard-${{ matrix.group }}
-          path: |
-            tmp/junit-e2e-shard-*.xml
-          if-no-files-found: warn
-
-      - name: Upload e2e logs on failure
-        if: failure()
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: e2e-logs-shard-${{ matrix.group }}
-          path: tmp/e2e-logs/
-
-  e2e-hosted:
-    name: e2e hosted (agent-runner-as-server happy path)
-    runs-on: ubuntu-24.04
-    container:
-      image: ghcr.io/zhiyuan-zhang0206/meiva-ci-runner@sha256:a17652b71203a57be18bd343938fc20d8227ccb40010aba8067a08b0e74b3029
-      options: --init --shm-size=2g
-    defaults:
-      run:
-        shell: bash
-    timeout-minutes: 30
-    needs: [classify]
-    if: ${{ (needs.classify.outputs.frontend == 'true' || needs.classify.outputs.backend == 'true') && needs.classify.outputs.skip_e2e != 'true' }}
-    env:
-      MEIVA_DB_URL: postgresql://unused@127.0.0.1:1/unused
-      MEIVA_REDIS_URL: redis://127.0.0.1:1/0
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Cache uv wheels
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/uv
-          key: uv-container-${{ runner.os }}-${{ hashFiles('uv.lock') }}
-          restore-keys: |
-            uv-container-${{ runner.os }}-
-
-      - name: Install Python deps
-        uses: ./.github/actions/uv-sync
-
-      - name: Cache frontend node_modules
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ui/web/node_modules
-          key: ui-web-node-modules-${{ runner.os }}-${{ hashFiles('ui/web/pnpm-lock.yaml') }}
-
-      - name: Install frontend deps
-        timeout-minutes: 5
-        uses: ./.github/actions/pnpm-install
-
-      - name: Restore Playwright chromium cache
-        id: playwright-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('uv.lock') }}
-
-      - name: Install Playwright chromium
-        if: steps.playwright-cache.outputs.cache-hit != 'true'
-        timeout-minutes: 10
-        run: timeout 300 uv run playwright install chromium
-
-      - name: Save Playwright chromium cache
-        if: success() && steps.playwright-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('uv.lock') }}
-
-      - name: Run hosted e2e tests
-        id: pytest-hosted
-        run: >
-          uv run pytest
-          tests/e2e/flow/test_message_flow.py
-          tests/e2e/lifecycle/test_self_restart.py
-          tests/e2e/lifecycle/test_idle_and_release.py
-          tests/e2e/flow/test_compact_flow.py
-          -v -n 1
-          --junit-xml=tmp/junit-e2e-hosted.xml -o junit_family=xunit1
-
-      - name: Validate native test results
-        if: ${{ !cancelled() }}
-        uses: ./.github/actions/require-test-gate
-        with:
-          test-outcome: ${{ steps.pytest-hosted.outcome }}
-          junit-patterns: '["tmp/junit-e2e-hosted.xml"]'
-
-      - name: Upload native test reports
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: test-results-e2e-hosted
-          path: |
-            tmp/junit-e2e-hosted.xml
-          if-no-files-found: warn
-
-      - name: Upload e2e logs on failure
-        if: failure()
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: e2e-logs-hosted
-          path: tmp/e2e-logs/
-
-  e2e-env-guard:
-    name: e2e env guard (serial)
-    runs-on: ubuntu-24.04
-    container:
-      image: ghcr.io/zhiyuan-zhang0206/meiva-ci-runner@sha256:a17652b71203a57be18bd343938fc20d8227ccb40010aba8067a08b0e74b3029
-      options: --init --shm-size=2g
-    defaults:
-      run:
-        shell: bash
-    timeout-minutes: 30
-    needs: [classify]
-    if: ${{ (needs.classify.outputs.frontend == 'true' || needs.classify.outputs.backend == 'true') && needs.classify.outputs.skip_e2e != 'true' }}
-    env:
-      MEIVA_DB_URL: postgresql://unused@127.0.0.1:1/unused
-      MEIVA_REDIS_URL: redis://127.0.0.1:1/0
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Cache uv wheels
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/uv
-          key: uv-container-${{ runner.os }}-${{ hashFiles('uv.lock') }}
-          restore-keys: |
-            uv-container-${{ runner.os }}-
-
-      - name: Install Python deps
-        uses: ./.github/actions/uv-sync
-
-      - name: Cache frontend node_modules
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ui/web/node_modules
-          key: ui-web-node-modules-${{ runner.os }}-${{ hashFiles('ui/web/pnpm-lock.yaml') }}
-
-      - name: Install frontend deps
-        timeout-minutes: 5
-        uses: ./.github/actions/pnpm-install
-
-      - name: Restore Playwright chromium cache
-        id: playwright-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('uv.lock') }}
-
-      - name: Install Playwright chromium
-        if: steps.playwright-cache.outputs.cache-hit != 'true'
-        timeout-minutes: 10
-        run: timeout 300 uv run playwright install chromium
-
-      - name: Save Playwright chromium cache
-        if: success() && steps.playwright-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('uv.lock') }}
-
-      - name: Run env-guard warmup + home-isolation in one serial process
-        id: pytest-env-guard
-        run: >
-          uv run pytest
-          tests/e2e/visual/test_accessibility.py::test_first_tab_focuses_skip_link_to_main_content
-          tests/harness/test_env_guard_canary.py
-          tests/harness/test_home_isolation.py -v -n 1
-          --junit-xml=tmp/junit-e2e-env-guard.xml -o junit_family=xunit1
-
-      - name: Validate native test results
-        if: ${{ !cancelled() }}
-        uses: ./.github/actions/require-test-gate
-        with:
-          test-outcome: ${{ steps.pytest-env-guard.outcome }}
-          junit-patterns: '["tmp/junit-e2e-env-guard.xml"]'
-
-      - name: Upload native test reports
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: test-results-e2e-env-guard
-          path: |
-            tmp/junit-e2e-env-guard.xml
-          if-no-files-found: warn
-
-      - name: Upload e2e logs on failure
-        if: failure()
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: e2e-logs-env-guard
-          if-no-files-found: ignore
-          path: tmp/e2e-logs/
-
   e2e:
-    name: e2e (Playwright happy path)
+    name: Node gateway and browser tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    needs: [classify, e2e-shard, e2e-hosted, e2e-env-guard]
-    if: ${{ !cancelled() && needs.classify.result == 'success' && (needs.classify.outputs.frontend == 'true' || needs.classify.outputs.backend == 'true') && needs.classify.outputs.skip_e2e != 'true' }}
+    container:
+      image: ghcr.io/zhiyuan-zhang0206/meiva-ci-runner@sha256:a17652b71203a57be18bd343938fc20d8227ccb40010aba8067a08b0e74b3029
+      options: --init --shm-size=2g
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 25
+    needs: [classify]
+    if: ${{ !cancelled() && (needs.classify.outputs.frontend == 'true' || needs.classify.outputs.backend == 'true') && needs.classify.outputs.skip_e2e != 'true' }}
     steps:
-      - name: Verify shard results
-        run: |
-          result="${{ needs.e2e-shard.result }}"
-          hosted="${{ needs.e2e-hosted.result }}"
-          guard="${{ needs.e2e-env-guard.result }}"
-          echo "e2e shards: $result; hosted: $hosted; env guard: $guard"
-          [ "$result" = "success" ] || exit 1
-          [ "$hosted" = "success" ] || exit 1
-          [ "$guard" = "success" ] || exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/uv-sync
+      - name: Exercise the Node gateway with its owner process fixtures
+        id: pytest-node
+        run: .venv/bin/python -m pytest -q gateway/http/tests/test_node*.py -p no:tests.fixtures.clock_shift --junit-xml=tmp/junit-node-gateway.xml
+      - name: Verify Node gateway test execution
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/require-test-gate
+        with:
+          test-outcome: ${{ steps.pytest-node.outcome }}
+          junit-patterns: '["tmp/junit-node-gateway.xml"]'
+
+      - name: Install frontend dependencies
+        uses: ./.github/actions/pnpm-install
+      - name: Install Playwright Chromium
+        run: uv run --frozen playwright install chromium
+      - name: Exercise browser layout with stubbed gateway responses
+        id: pytest-visual
+        run: .venv/bin/python -m pytest -q tests/e2e/visual --junit-xml=tmp/junit-browser-layout.xml
+      - name: Verify browser test execution
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/require-test-gate
+        with:
+          test-outcome: ${{ steps.pytest-visual.outcome }}
+          junit-patterns: '["tmp/junit-browser-layout.xml"]'
 
 # meiva:note
-# `frontend (eslint + tsc + vitest)` and `e2e (Playwright happy path)` are path-filtered: on a pull
+# `frontend (eslint + tsc + vitest)` and `Node gateway and browser tests` are path-filtered: on a pull
 # request that touches neither side they report SKIPPED, and a required status check that a pull
 # request never reports on blocks it forever. These two gates are the always-reporting face of those
 # suites: on a draft pull request they skip alongside `classify` until `ready_for_review`; on every

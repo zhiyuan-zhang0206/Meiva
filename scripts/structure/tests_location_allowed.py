@@ -296,6 +296,10 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "keeps Python enums in step with the CHECK constraints in db/schema.sql",
     ),
+    "tests/harness/test_home_isolation.py": (
+        "contract",
+        "checks the process state established by the repository conftest and verifies that a nested conftest defers to it",
+    ),
     "tests/harness/test_e2e_residue_sweep.py": (
         "contract",
         "tests the e2e residue reaper, tests/e2e/process_support.py",
