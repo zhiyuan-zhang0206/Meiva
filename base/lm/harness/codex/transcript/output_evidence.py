@@ -38,6 +38,8 @@ _CONTEXT_FIELDS: dict[str, tuple[str, Mapping[str, object]]] = {
         {"provenance": {"type": "developer_instructions", "from_additional_requirements": False}},
     ),
     "host_skills.instructions": ("developer", {"provenance": {"type": "skills"}}),
+    "tools.incremental_update": ("developer", _HARNESS_PROVENANCE),
+    "tools.removed_definition": ("developer", _HARNESS_PROVENANCE),
     "permissions.instructions": ("developer", _HARNESS_PROVENANCE),
     "collaboration_mode.instructions": ("developer", _HARNESS_PROVENANCE),
     "multi_agent.role_instructions": ("developer", _COLLABORATION_PROVENANCE),
@@ -50,6 +52,8 @@ _CONTEXT_KINDS = tuple(_CONTEXT_FIELDS)
 _CONTEXT_SHAPES = (
     ("model.base_instructions",),
     ("host_skills.instructions",),
+    ("tools.incremental_update",),
+    ("tools.removed_definition",),
     ("host_skills.instructions", "permissions.instructions"),
     ("generic.developer_instructions", "host_skills.instructions", "permissions.instructions"),
     ("host_skills.instructions", "permissions.instructions", "collaboration_mode.instructions"),

@@ -403,6 +403,51 @@ def test_codex_fresh_macos_native_context_and_tool_turn(
             _ = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY)
 
 
+@pytest.mark.parametrize("kind", ["tools.incremental_update", "tools.removed_definition"])
+@pytest.mark.parametrize(
+    "fault", [None, "role", "provenance", "hook", "turn", "grouped", "after_input"]
+)
+def test_codex_proves_native_tool_context_before_the_bound_input(
+    tmp_path: Path, kind: str, fault: str | None
+) -> None:
+    home = tmp_path.resolve()
+    path = home / "sessions" / "2026" / "12" / "12" / f"rollout-local-{_SESSION}.jsonl"
+    path.parent.mkdir(parents=True)
+    header, start, _, _, user_input, reply, stop = _messages()
+    kinds = [kind]
+    provenance = [
+        {
+            "provenance": {
+                "type": "user" if fault == "provenance" else "harness",
+                "hook": fault == "hook",
+            }
+        }
+    ]
+    if fault == "grouped":
+        kinds.append("permissions.instructions")
+        provenance.append({"provenance": {"type": "harness", "hook": False}})
+    context = _row(
+        "response_item",
+        type="message",
+        role="user" if fault == "role" else "developer",
+        content=[],
+        internal_chat_message_metadata_passthrough={
+            "turn_id": str(UUID(int=3)) if fault == "turn" else _TURN,
+            "content_item_kinds": kinds,
+            "content_item_metadata": provenance,
+        },
+    )
+    middle = (user_input, context) if fault == "after_input" else (context, user_input)
+    rows = (header, start, *middle, reply, stop)
+    _ = path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    if fault is None:
+        proof = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY)
+        assert read_codex_owner_reply(home, proof) == "answer"
+    else:
+        with pytest.raises(CodexOwnerRecordError, match="submitted input"):
+            _ = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY)
+
+
 @pytest.mark.parametrize("additional_requirements", [False, True])
 def test_codex_seal_checks_the_native_chat_developer_context(
     tmp_path: Path, additional_requirements: bool
