@@ -30,6 +30,11 @@ async def render_timeline_entry(
     turn, fact = item.turn, item.fact
     input_source = "operator" if fact.receipt.principal == operator else "other"
     user_chat = fact.kind == "chat" and input_source == "operator"
+    work_steps = item.work_steps
+    if authorize is None:
+        work_steps = tuple(
+            step for step in work_steps if step.kind != "agent_chat" or step.user_facing
+        )
     details: dict[str, object] = (
         {
             "inbox_id": fact.receipt.inbox_id,
@@ -45,7 +50,7 @@ async def render_timeline_entry(
             turns,
             agent,
             turn,
-            work_steps=item.work_steps,
+            work_steps=work_steps,
             replay_scope=authorize if item.may_replay_work else None,
         )
     )

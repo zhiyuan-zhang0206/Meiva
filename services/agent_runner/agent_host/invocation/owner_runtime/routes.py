@@ -485,10 +485,7 @@ class LocalRoutes:
         prove = self.prove_reconciliation
         if prove is None or self.agents[agent] not in (Harness.CODEX, Harness.CLAUDE_CODE):
             return _json(409, {"error": "no recovery verifier for this harness"})
-        response = await asyncio.to_thread(self._reconcile_turn, query, agent, prove)
-        if response[0] == 200 and not query.dry_run and self.watch is not None:
-            self.watch.publish(agent, query.generation, TimelineHead())
-        return response
+        return await asyncio.to_thread(self._reconcile_turn, query, agent, prove)
 
     def _reconcile_turn(
         self,
