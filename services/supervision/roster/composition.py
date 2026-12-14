@@ -17,7 +17,7 @@ from base.cluster.dataplane.redis_bridge import (
 )
 from base.cluster.listener_plan import LOOPBACK_ALIASES, TcpBind
 from base.cluster.machine import MachineIdentityReader, MachineRoles
-from base.cluster.machine.application_listeners import gateway_bind_host, ops_address
+from base.cluster.machine.application_listeners import ops_address
 from base.cluster.port_preflight import resolve_go_tcp_bind
 from base.config import get_field
 from base.daemon.endpoints import ServiceEndpoints
@@ -29,16 +29,11 @@ from base.paths import otel_collector_active_config, otel_collector_binary, run_
 from services.supervision.roster import plugin_services
 from services.supervision.roster.embeddinggemma_settings import embeddinggemma_settings
 from services.supervision.roster.embeddinggemma_unit import embeddinggemma_service
-from services.supervision.roster.field_values import optional_text, real, text, texts, whole
+from services.supervision.roster.field_values import optional_text, text, texts, whole
 from services.supervision.roster.gate_plan import GateSettings
 from services.supervision.roster.healthz import healthz_daemon
 from services.supervision.roster.listeners import collector_binds
 from services.supervision.roster.service_spec import AGENT_RUNNER, BOTH, GATEWAY, ServiceSpec
-
-# meiva:note
-# After uvicorn drains connections, gateway lifespan cleanup still joins admitted
-# work and closes its pools before the interpreter exits. Root must allow that tail.
-_GATEWAY_LIFESPAN_ALLOWANCE_S = 10.0
 
 _TEMPO_STOP_CEILING_S = 45.0
 
@@ -149,7 +144,6 @@ def build_services(
     from services.desktop.browser.profile import profile_dir
     from services.entrypoints.gate.daemon import app_port, entry_port
     from services.supervision.healthchecks.gate import probe as probe_gate
-    from services.supervision.healthchecks.gateway import gateway_probe_at
     from services.supervision.healthchecks.memory_search import memory_search_probe
     from services.supervision.healthchecks.otel_collector import probe_collector_at
     from services.supervision.healthchecks.protocol_probe import probe as probe_protocol
@@ -160,11 +154,6 @@ def build_services(
     _entry_port = entry_port()
     _fe_url = f"http://localhost:{_fe_port}"
     _bridge_cmd, _bridge_host, _bridge_port = redis_bridge_command(home)
-    gateway_health_url = text(setting("gateway_health_url"), "gateway_health_url")
-    gateway_shutdown_timeout_s = real(
-        setting("gateway_graceful_shutdown_timeout_seconds"),
-        "gateway_graceful_shutdown_timeout_seconds",
-    )
     memory_search_port = whole(setting("memory_search_port"), "memory_search_port")
     memory_search_uri = text(setting("memory_search_uri"), "memory_search_uri")
     embedding_backend = text(setting("embedding_backend"), "embedding_backend")
@@ -185,12 +174,6 @@ def build_services(
             return machine.host()
         return text(setting("machine_host"), "machine_host").strip() or "localhost"
 
-    def gateway_binds() -> tuple[TcpBind, ...]:
-        host = gateway_bind_host(
-            serves_gateway=True, off_box=machine_host() not in LOOPBACK_ALIASES
-        )
-        return (TcpBind(host or "::", gateway_port),)
-
     gateway_services = (
         ServiceSpec(
             session="gate",
@@ -205,23 +188,6 @@ def build_services(
             # The gate names its home in /__meiva/healthz, so a foreign gate occupying the
             # entry port can be identified before this unit launches.
             home_healthz=True,
-        ),
-        ServiceSpec(
-            session="gateway",
-            cmd=".venv/bin/python -m gateway",
-            capabilities=GATEWAY,
-            requires_db=True,
-            # meiva:note
-            # Gateway reload can fork a serving worker whose pid differs from the recorded
-            # pidfile. Bind readiness to the answering home's HTTP identity instead.
-            curl_url=gateway_health_url,
-            listen_binds=gateway_binds,
-            identity_probe=partial(gateway_probe_at, gateway_health_url, home=home),
-            healthcheck_module="services.supervision.healthchecks.gateway",
-            # meiva:note
-            # Uvicorn drains requests before lifespan cleanup. Root's stop window must
-            # cover both serving shutdown and the application's admitted work.
-            stop_ceiling_s=(gateway_shutdown_timeout_s + _GATEWAY_LIFESPAN_ALLOWANCE_S),
         ),
         healthz_daemon(
             "labeler",

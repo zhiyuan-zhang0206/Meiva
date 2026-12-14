@@ -12,24 +12,19 @@ the gateway checks run the real app against the suite's database.
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import json
 import random
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from starlette.requests import Request
 
 from base.cluster.machine import (
     GatewayAccess,
     GatewayApiTokenMissing,
-    MachineIdentityReader,
     MachineRole,
     accepted_digests,
     gateway_auth_headers,
@@ -45,14 +40,8 @@ from base.paths import meiva_home
 from base.paths.tests.homes import point_home
 from cli.commands.data_plane import bringup
 from cli.commands.data_plane.instance.launch_delivery import LaunchDelivery
-from gateway.http.auth import request_principal
-from gateway.http.auth.login_password_store import LoginPasswords, login_password_path
-from gateway.http.auth.request_principal import cluster_credential
-from gateway.http.auth.webhook import authenticate_webhook
-from gateway.tests.auth.gateway_auth import LOGIN_PASSWORD, login_with_ticket
 from services.agent_runner.agent_ops import boot as ops_boot
 from services.supervision.roster.service_spec import ServiceSpec, api_access
-from tests.fixtures.gateway_config import anonymous_gateway_client, gateway_test_app
 
 _HUMAN = "human-" + "h" * 40
 _TELEMETRY = "telemetry-" + "t" * 40
@@ -131,135 +120,8 @@ def test_no_ledger_or_no_active_generation_accepts_no_machine_token(
     assert api.acceptance(gateway) == {}
 
 
-def test_cluster_credential_names_the_verifying_credential(gateway: Path) -> None:
-    tokens = _tokens(gateway).api
-    assert cluster_credential(_bearer(_HUMAN), _HUMAN, home=gateway) == "cluster_bearer"
-    assert (
-        cluster_credential(_bearer(tokens.gateway), _HUMAN, home=gateway) == "machine_token:gateway"
-    )
-    assert (
-        cluster_credential(_bearer(tokens.runner), _HUMAN, home=gateway) == "machine_token:runner"
-    )
-    for refused in (
-        None,
-        "",
-        tokens.runner,  # no scheme
-        _bearer("x" * 43),
-        _bearer(api.token_digest(tokens.runner)),  # a digest is not a bearer
-        _bearer(""),
-    ):
-        assert cluster_credential(refused, _HUMAN, home=gateway) is None
-    _unadmit(gateway)
-    assert cluster_credential(_bearer(tokens.gateway), _HUMAN, home=gateway) is None
-    assert cluster_credential(_bearer(tokens.runner), _HUMAN, home=gateway) is None
-    # A blank human secret never verifies as a bearer.
-    assert cluster_credential(_bearer(""), "", home=gateway) is None
-
-
-# ── the gateway app: middleware, bootstrap, login ───────────────────────────
-
-
-def test_gateway_api_admits_the_active_generation_and_the_human_secret(
-    gateway_data_plane: None, gateway: Path, machine_identity: MachineIdentityReader
-) -> None:
-    before = _tokens(gateway).api
-    with anonymous_gateway_client(machine=machine_identity) as client:
-        for token in (_HUMAN, before.gateway, before.runner):
-            assert client.get("/api/agents", headers=bearer_header(token)).status_code == 200
-        assert client.get("/api/agents").status_code == 401
-        assert client.get("/api/agents", headers=bearer_header("x" * 43)).status_code == 401
-        _unadmit(gateway)
-        for refused in (before.gateway, before.runner):
-            assert client.get("/api/agents", headers=bearer_header(refused)).status_code == 401
-        assert client.get("/api/agents", headers=bearer_header(_HUMAN)).status_code == 200
-
-
-def test_a_blank_human_secret_admits_only_the_active_generation(
-    gateway_data_plane: None,
-    gateway: Path,
-    machine_identity: MachineIdentityReader,
-) -> None:
-    tokens = _tokens(gateway).api
-    with anonymous_gateway_client(machine=machine_identity, cluster_secret="") as client:
-        assert client.get("/api/agents").status_code == 401
-        assert client.get("/api/agents", headers=bearer_header("")).status_code == 401
-        assert client.get("/api/agents", headers=bearer_header(tokens.runner)).status_code == 200
-
-
-def test_bootstrap_serves_a_runner_token_but_never_the_human_secret(
-    gateway_data_plane: None, gateway: Path, machine_identity: MachineIdentityReader
-) -> None:
-    runner = _tokens(gateway).api.runner
-    with anonymous_gateway_client(machine=machine_identity) as client:
-        served = client.get("/api/bootstrap", headers=bearer_header(runner))
-        assert served.status_code == 200
-        payload = served.json()
-        assert "MEIVA_CLUSTER_SECRET" not in payload
-        assert _HUMAN not in json.dumps(payload)
-        _unadmit(gateway)
-        assert client.get("/api/bootstrap", headers=bearer_header(runner)).status_code == 401
-
-
 def _login(client: TestClient, password: str) -> int:
     return client.post("/api/auth/login", json={"password": password}).status_code
-
-
-def test_login_admits_the_active_runner_token_for_the_managed_browser(
-    gateway_data_plane: None, gateway: Path, machine_identity: MachineIdentityReader
-) -> None:
-    tokens = _tokens(gateway).api
-    with anonymous_gateway_client(machine=machine_identity) as client:
-        assert _login(client, tokens.gateway) == 401
-        # meiva:note
-        # The human cluster secret is a bearer, never a login password.
-        assert _login(client, _HUMAN) == 401
-        response = client.post("/api/auth/login", json={"password": tokens.runner})
-        assert response.status_code == 200 and response.cookies[cookie_name()]
-        _unadmit(gateway)
-        assert _login(client, tokens.runner) == 401
-
-
-def test_only_the_human_secret_issues_a_login_ticket(
-    gateway_data_plane: None, gateway: Path, machine_identity: MachineIdentityReader
-) -> None:
-    """A write generation's tokens, and a managed-browser session one of them
-    minted, cannot issue a browser login ticket: the ticket would open a session
-    the generation's revocation could not be sure to end."""
-    tokens = _tokens(gateway).api
-    ticket_path = "/api/auth/login-ticket"
-    with anonymous_gateway_client(machine=machine_identity) as client:
-        for machine in (tokens.runner, tokens.gateway):
-            assert client.post(ticket_path, headers=bearer_header(machine)).status_code == 403
-        runner_cookie = client.post("/api/auth/login", json={"password": tokens.runner}).cookies[
-            cookie_name()
-        ]
-        client.cookies.clear()
-        cookie_headers = {"Cookie": f"{cookie_name()}={runner_cookie}"}
-        assert client.post(ticket_path, headers=cookie_headers).status_code == 403
-        assert client.post(ticket_path, headers=bearer_header(_HUMAN)).status_code == 200
-
-
-# meiva:note
-# A write generation's tokens, and a managed-browser session one of them minted,
-# cannot choose what a browser logs in with: the password outlives every generation.
-def test_only_a_human_credential_sets_the_login_password(
-    gateway_data_plane: None, gateway: Path, machine_identity: MachineIdentityReader
-) -> None:
-    tokens = _tokens(gateway).api
-    path = "/api/auth/password"
-    body = {"password": LOGIN_PASSWORD}
-    with anonymous_gateway_client(machine=machine_identity) as client:
-        for machine in (tokens.runner, tokens.gateway):
-            assert client.put(path, json=body, headers=bearer_header(machine)).status_code == 403
-        runner_cookie = client.post("/api/auth/login", json={"password": tokens.runner}).cookies[
-            cookie_name()
-        ]
-        client.cookies.clear()
-        cookie_headers = {"Cookie": f"{cookie_name()}={runner_cookie}"}
-        assert client.put(path, json=body, headers=cookie_headers).status_code == 403
-        assert not login_password_path(gateway).exists()
-        assert client.put(path, json=body, headers=bearer_header(_HUMAN)).status_code == 200
-        assert _login(client, LOGIN_PASSWORD) == 200
 
 
 def _cookie_authenticates(client: TestClient, cookie: str) -> tuple[int, bool]:
@@ -269,147 +131,6 @@ def _cookie_authenticates(client: TestClient, cookie: str) -> tuple[int, bool]:
     agents = client.get("/api/agents", headers=headers).status_code
     check = client.get("/api/auth/check", headers=headers).json()["authenticated"]
     return agents, check
-
-
-# meiva:note
-# A browser a ticket logged in as the human secret stays authenticated while the secret
-# holds, but not past a rotation of the secret itself: the restarted gateway admits
-# only sessions its current secret minted.
-def test_a_human_minted_session_dies_with_the_rotated_secret(
-    gateway_data_plane: None,
-    gateway: Path,
-    machine_identity: MachineIdentityReader,
-) -> None:
-    del gateway
-    with anonymous_gateway_client(machine=machine_identity) as client:
-        cookie = login_with_ticket(client, _HUMAN).cookies[cookie_name()]
-        assert _cookie_authenticates(client, cookie) == (200, True)
-    with anonymous_gateway_client(
-        machine=machine_identity, cluster_secret="rotated-" + "r" * 40
-    ) as rotated_client:
-        assert _cookie_authenticates(rotated_client, cookie) == (401, False)
-
-
-def test_a_session_cookie_names_its_credential_only_through_a_keyed_mac(
-    gateway_data_plane: None, gateway: Path, machine_identity: MachineIdentityReader
-) -> None:
-    """The cookie travels to the browser, so the mint in it must not let its
-    holder brute-force the human secret offline: it is an HMAC under the
-    gateway's private session key, never a plain digest of the credential."""
-    with anonymous_gateway_client(machine=machine_identity) as client:
-        cookie = login_with_ticket(client, _HUMAN).cookies[cookie_name()]
-        mint, _, _random = cookie.partition(".")
-        assert mint.startswith("human-")
-        digest = api.token_digest(_HUMAN)
-        unkeyed = hashlib.sha256(f"human\0{digest}".encode()).hexdigest()
-        for leaked in (_HUMAN, digest, unkeyed, hashlib.sha256(digest.encode()).hexdigest()):
-            assert leaked[:16] not in cookie
-        key = request_principal.session_key_path(gateway)
-        assert key.stat().st_mode & 0o777 == 0o600
-        # The mint depends on the key: a new key mints the same credential
-        # differently and ends every session the old key bound.
-        key.unlink()
-        renewed = login_with_ticket(client, _HUMAN).cookies[cookie_name()]
-        assert renewed.partition(".")[0] not in (mint, "")
-        assert _cookie_authenticates(client, cookie) == (401, False)
-        assert _cookie_authenticates(client, renewed) == (200, True)
-
-
-def test_a_session_records_which_credential_minted_it(
-    gateway_data_plane: None, gateway: Path, machine_identity: MachineIdentityReader
-) -> None:
-    """Inbound provenance tells a machine-minted browser session from a human one."""
-    runner = _tokens(gateway).api.runner
-    with anonymous_gateway_client(machine=machine_identity) as client:
-        human = login_with_ticket(client, _HUMAN).cookies[cookie_name()]
-        client.cookies.clear()
-        assert client.put(
-            "/api/auth/password", json={"password": LOGIN_PASSWORD}, headers=bearer_header(_HUMAN)
-        ).is_success
-        password = client.post("/api/auth/login", json={"password": LOGIN_PASSWORD}).cookies[
-            cookie_name()
-        ]
-        client.cookies.clear()
-        machine = client.post("/api/auth/login", json={"password": runner}).cookies[cookie_name()]
-        sessions = client.app.state.sessions
-        keys: request_principal.SessionKeys = client.app.state.session_keys
-        passwords: LoginPasswords = client.app.state.login_passwords
-        facts = {
-            name: request_principal.current_session_fact(
-                sessions, keys, passwords, cookie, _HUMAN, home=gateway, now=datetime.now(UTC)
-            )
-            for name, cookie in (("human", human), ("password", password), ("machine", machine))
-        }
-        assert facts == {
-            "human": "user_session",
-            "password": "user_session",
-            "machine": "machine_session:runner",
-        }
-
-
-def test_the_sessions_list_shows_only_sessions_that_authenticate(
-    gateway_data_plane: None, gateway: Path, machine_identity: MachineIdentityReader
-) -> None:
-    """`/api/auth/sessions` lists what the session check would still admit: an id
-    without a mint (the pre-mint format) never appears."""
-    from base.host.net.auth import new_session_id
-
-    runner = _tokens(gateway).api.runner
-    with anonymous_gateway_client(machine=machine_identity) as client:
-        machine = client.post("/api/auth/login", json={"password": runner}).cookies[cookie_name()]
-        client.cookies.clear()
-        human = login_with_ticket(client, _HUMAN).cookies[cookie_name()]
-        client.cookies.clear()
-        client.app.state.sessions.create(
-            new_session_id(random.SystemRandom()), 3600, "legacy-browser", "10.0.0.9"
-        )
-
-        def listed() -> set[str]:
-            response = client.get("/api/auth/sessions", headers=bearer_header(_HUMAN))
-            assert response.status_code == 200, response.text
-            return {row["id"] for row in response.json()}
-
-        assert listed() == {machine[-8:], human[-8:]}
-
-
-def test_a_machine_token_cannot_choose_the_human_secret(
-    gateway_data_plane: None,
-    gateway: Path,
-    machine_identity: ConfiguredMachineIdentity,
-) -> None:
-    """A runner token authenticates the administrator, but it must not turn a
-    generation-bound admission into a human bearer of its choosing."""
-    machine_identity.set(name="gateway-host")
-    runner = _tokens(gateway).api.runner
-    env_before = (gateway / ".env").read_bytes()
-    with anonymous_gateway_client(machine=machine_identity) as client:
-        resp = client.put(
-            "/api/config",
-            json={"cluster_secret": "chosen-" + "c" * 40},
-            headers=bearer_header(runner),
-        )
-    assert resp.status_code == 400, resp.text
-    assert (gateway / ".env").read_bytes() == env_before
-
-
-def _webhook_request(authorization: str | None) -> Request:
-    headers = [] if authorization is None else [(b"authorization", authorization.encode())]
-    return Request(
-        {
-            "type": "http",
-            "app": gateway_test_app(),
-            "headers": headers,
-            "client": ("10.0.0.9", 5000),
-        }
-    )
-
-
-def test_webhooks_admit_the_active_generation_off_loopback(gateway: Path) -> None:
-    runner = _tokens(gateway).api.runner
-    admitted = authenticate_webhook(_webhook_request(_bearer(runner)), provider="alerts")
-    assert admitted == (True, "machine_token:runner")
-    _unadmit(gateway)
-    assert not authenticate_webhook(_webhook_request(_bearer(runner)), provider="alerts")[0]
 
 
 # ── the runner's ops server ─────────────────────────────────────────────────
@@ -724,16 +445,3 @@ def test_changed_ledger_refusal_is_not_hidden_by_warm_acceptance(gateway: Path) 
     ledger.ledger_path(gateway).write_text("invalid ledger")
     with pytest.raises(ledger.LedgerRefusedError, match="corrupt"):
         api.acceptance(gateway, cache=cache)
-
-
-def test_gateway_lifespans_own_independent_machine_acceptance_caches(
-    gateway_data_plane: None, gateway: Path, machine_identity: MachineIdentityReader
-) -> None:
-    with anonymous_gateway_client(machine=machine_identity) as first_client:
-        first: api.AcceptanceCache = first_client.app.state.machine_token_acceptance
-        assert api.acceptance(gateway, cache=first)
-    with anonymous_gateway_client(machine=machine_identity) as second_client:
-        second: api.AcceptanceCache = second_client.app.state.machine_token_acceptance
-        assert second is not first
-        assert second == {}
-        assert api.acceptance(gateway, cache=second) == api.acceptance(gateway, cache=first)

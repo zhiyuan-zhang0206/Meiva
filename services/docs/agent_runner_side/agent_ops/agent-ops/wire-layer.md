@@ -54,4 +54,4 @@ success. The RPC client validates the response envelope before interpreting it.
 explicit integer version and actual native unit check before effects. Its own
 receiving reservation and create-only files own recovery; no transport key/cache
 or overwrite fallback is used. Ready retries verify actual objects. See
-[Delivered upload acceptance and recovery](../../../../../gateway/upload_delivery/docs/delivered-uploads/delivered-uploads.md).
+[Delivered upload acceptance and recovery](../../../../../base/agents/upload_delivery/docs/storage.md).

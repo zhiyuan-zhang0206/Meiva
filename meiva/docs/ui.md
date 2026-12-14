@@ -50,7 +50,7 @@ publications or pending questions; it remains an editable overview.
 
 The independent composer service combines agent candidates, explicit suggestion
 feedback and cross-agent Memory. Suggestions remain editable and send only on
-user submission. See [Reply Suggestion](../../gateway/agents/docs/reply-suggestion/reply-suggestion.md).
+user submission. See Reply Suggestion.
 
 The other modes are `naive` (ordinary assistant text) and `prefix` (explicit
 visibility markers, the compatibility default). Ask is available in every mode;

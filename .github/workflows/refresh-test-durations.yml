@@ -242,7 +242,7 @@ jobs:
         timeout-minutes: 5
         uses: ./.github/actions/pnpm-install
 
-      # Same restore/save split as the e2e-shard job's browser cache (see ci.yml).
+      # Restore and save the browser cache around installation.
       - name: Restore Playwright chromium cache
         id: playwright-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -251,7 +251,7 @@ jobs:
           key: playwright-${{ runner.os }}-${{ hashFiles('uv.lock') }}
 
       - name: Install Playwright chromium
-        # Same split + hardened apt pass as the e2e-shard job (see ci.yml).
+        # The runner image supplies the browser system libraries.
         timeout-minutes: 10
         run: timeout 300 uv run playwright install chromium
       - name: Save Playwright chromium cache

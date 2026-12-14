@@ -21,7 +21,7 @@ outcome settles as an error. `latest.log` remains in the schedule workspace.
 The payload executes once with only its script path in `sys.argv`. Its state is
 an ordinary workspace file, and its schedule and owner identity come from the
 launch environment. The state transitions and locality contract are documented in
-[Schedule Manager & Runner](../../../gateway/schedules/docs/schedules.md).
+[Schedule Manager & Runner](../../../schedules/README.md).
 
 ## Legacy queue retirement
 

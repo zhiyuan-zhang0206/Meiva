@@ -101,7 +101,7 @@ failure propagation are owned by
 ## Key Dependencies
 
 - [Agent Cross-Process Contract](../../../../docs/agents-contract.md) — the sibling agent ↔ gateway contract; lifecycle hints carry only `agent_id` and `role`, while authoritative state comes from roster/directory/detail reads.
-- [SSE (Server-Sent Events)](../../../../../gateway/events/docs/sse/sse.md) — the gateway leg that fans this channel out to browsers over SSE
+- SSE (Server-Sent Events) — the gateway leg that fans this channel out to browsers over SSE
 
 ## Compaction vocabulary
 

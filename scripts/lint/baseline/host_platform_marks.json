@@ -3,6 +3,6 @@
   "is_linux()": 1,
   "platform constant": 2,
   "platform default": 3,
-  "shutil.which(...)": 28,
+  "shutil.which(...)": 26,
   "sys.platform": 25
 }

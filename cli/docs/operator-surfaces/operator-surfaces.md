@@ -25,7 +25,7 @@
   owned shells and cancels owner-bound schedules according to their policy. A later message
   wakes the same agent. Retain the transfer key before sending. After a lost response, repeat the same transfer with
   the original `--operation-key KEY` to recover its result
-  ([agent transfer](../../../gateway/agents/docs/agent-transfer.md)).
+  (agent transfer).
 - `meiva questions list/answer/skip`: the gateway settles all of an agent's open questions in one
   submission, so `answer --agent N` takes one `--answer ID=TEXT` (a numbered reply) or `--skip ID`
   for every open question of that agent and posts them with the open set it just read; a partial

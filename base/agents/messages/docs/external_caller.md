@@ -28,7 +28,7 @@ cannot become its Meiva parent merely by inheriting `MEIVA_AGENT_ID`.
 
 `meiva agents send <id> <text> --source external_agent:<subject>[:<instance>]`
 delivers the message as coming from that external agent; `--source user` delivers
-it as the user. See [Asserted External Caller Identity](../../../api_contracts/docs/caller_identity.md) for
+it as the user. See [Asserted External Caller Identity](../../../docs/caller-identity.md) for
 when to use which. The SDK path (`meiva.agents.send_message` from a process whose
 environment carries the profile) stamps the profile's source the same way.
 

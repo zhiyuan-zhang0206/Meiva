@@ -65,4 +65,4 @@ available on `HTTPStatusError.response`.
 
 SDK and CLI transport retries reuse the logical key within the same send.
 A later send gets a new key by default. A caller that retained the original
-key can reconcile explicitly. See the [idempotency contract](../../../../gateway/docs/idempotency/idempotency.md).
+key can reconcile explicitly. See the idempotency contract.

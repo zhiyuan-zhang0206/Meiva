@@ -888,9 +888,6 @@ root = "cli/startup/tests"
 root = "cli/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "gateway/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "meiva/mcps/tests"
 
 [[tool.pyright.executionEnvironments]]

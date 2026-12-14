@@ -51,7 +51,7 @@ def test_fixture_json_is_valid_json() -> None:
 
 
 def test_runtime_timeline_i3_fixture_validates() -> None:
-    from gateway.agents.history.runtime_timeline import TimelinePage
+    from base.api_contracts.web.timeline import TimelinePage
     from scripts.codegen.dump_runtime_timeline_fixtures import DEFAULT_OUTPUT
 
     raw = DEFAULT_OUTPUT.read_text(encoding="utf-8")

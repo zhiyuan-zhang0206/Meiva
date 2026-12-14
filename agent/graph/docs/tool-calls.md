@@ -23,7 +23,7 @@ Meiva agent's tool invocation and code execution layer—including normalization
 
 - [LLM Interface](../llm/docs/llm.md) — LLM-generated tool_calls as input
 - [Agent State](../../docs/state.md) — Execution results written as ToolMessage into state
-- [SSE (Server-Sent Events)](../../../gateway/events/docs/sse/sse.md) — Redis streaming output push
+- SSE (Server-Sent Events) — Redis streaming output push
 
 ## Entry Points
 

@@ -1,9 +1,0 @@
-exports = ["attention.py", "commands.py", "configuration", "frontend_telemetry.py", "host_permissions.py", "memory_api", "notifications.py", "proxies", "receipts", "settings.py", "shell.py", "upload"]
-
-[uses]
-"configuration" = ["refusal.py"]
-"tests" = ["memory_api"]
-
-[purity]
-"__init__.py" = "strict"
-"refusal.py" = "strict"

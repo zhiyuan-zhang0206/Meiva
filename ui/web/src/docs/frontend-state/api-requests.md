@@ -95,7 +95,7 @@ context panel is the first reader that does — it names
 `to_user_document_too_large`, `to_user_reference_gone` and
 `to_user_document_unreadable` differently and offers a file too large to render
 as the file itself through the resource endpoint
-([classes](../../../../../gateway/agents/docs/to-user-read-failures.md)).
+(classes).
 
 Endpoint-shape cases assert the gateway path, method and payload rather than a
 particular test host. These cases do not establish runtime response-schema

@@ -1,6 +1,6 @@
 # Heartbeat — Gateway Liveness and Completion Notices
 
-The gateway runs `python -m services.wake.heartbeat.daemon` under root supervision. Its independent health trackers cover the liveness probe and the completion digest. Agents wake from delivered events and explicit [Schedules](../../../gateway/schedules/docs/schedules.md).
+The gateway runs `python -m services.wake.heartbeat.daemon` under root supervision. Its independent health trackers cover the liveness probe and the completion digest. Agents wake from delivered events and explicit [Schedules](../../../schedules/README.md).
 
 ## Cluster liveness
 

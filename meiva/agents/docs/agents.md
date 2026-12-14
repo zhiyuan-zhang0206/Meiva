@@ -26,7 +26,7 @@ Agents move between working and idle. Report results and end the turn when work 
 - `list_agents(*, display_to_user=None, query="", before_id=None, limit=100) → AgentDirectoryPage` — read one newest-first page, at most 200 rows; search by label substring or exact ID. `display_to_user=True` returns visible agents, `False` returns hidden agents, and `None` returns both. Continue with `next_cursor` and the same filters; no implicit traversal.
 - `get_status(agent_id) → Literal["running", "idling"]` — current status read directly by ID, independent of directory pages.
 Use `AgentRow.spawner` for the recorded spawner (`agent:<id>` for agent spawns).
-The [gateway relationship endpoint](../../../gateway/inspect/docs/inspect.md)
+The gateway relationship endpoint
 provides the birth chain and ranked ties.
 
 ### Owner runtime
@@ -49,7 +49,7 @@ runtime. When using `interrupt` across an uncertain response, retain the same
 ## Key Dependencies
 - [Agent State](../../../agent/docs/state.md) — agent state storage
 - [Agent Lifecycle](../../../agent/docs/lifecycle.md) — process lifecycle
-- [Gateway & CLI](../../../gateway/docs/gateway-cli.md) — gateway is the actual entry point for agent spawn
+- [Gateway & CLI](../../../gateway/docs/gateway.md) — gateway is the actual entry point for agent spawn
 
 ## Notes
 
@@ -62,7 +62,7 @@ The runtime assigns each creation or fork an operation UID and reuses it when re
 **Fork copy boundary.** What `fork_from` copies from the parent checkpoint and how an in-flight
 tool call settles in the child: [Fork copy boundary](fork-copy-boundary.md).
 
-Launch recovery for an accepted agent is handled by the [gateway](../../../gateway/agents/docs/launch-retry.md).
+Launch recovery for an accepted agent is handled by the gateway.
 
 Manage restarts and sidebar visibility from the CLI with `meiva agents restart`,
 `meiva agents hide`, and `meiva agents unhide`.

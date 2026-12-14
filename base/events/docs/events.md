@@ -11,7 +11,7 @@ it. `base.telemetry.emit` rejects undeclared event names.
 ## Documented components
 
 - [Live Event Channel (`meiva:events`)](../live/docs/live/live.md) — Live Event Channel (`meiva:events`).
-- [Asserted External Caller Identity](../../api_contracts/docs/caller_identity.md) — Asserted External Caller Identity.
+- [Asserted External Caller Identity](../../docs/caller-identity.md) — Asserted External Caller Identity.
 
 `tests/test_emit_sites_declared.py` inventories recognized callee spellings with
 literal category/name arguments. Dynamic or f-string names, pass-through values

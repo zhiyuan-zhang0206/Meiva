@@ -28,7 +28,6 @@ base/packages/tests
 base/sessions
 base/telemetry
 cli
-gateway/tests
 meiva/mcps/tests
 meiva/shell
 meiva_builtins/plugins/meiva_code

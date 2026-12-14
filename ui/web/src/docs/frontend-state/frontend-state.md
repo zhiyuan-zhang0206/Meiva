@@ -29,7 +29,7 @@ owns the port, its three-answer storage reads, and the fake.
 
 `inspector-panel-store.ts` is breakpoint-aware (task #793): on desktop (≥ lg) the inspector is the right panel's secondary view, so `display.inspector_open` stays a DB-backed workspace preference (default closed) that selects that view; on mobile (< lg) the reading surfaces are full-screen overlays that hide the timeline, so the inspector's open state is **per-session volatile state** (`mobileInspectorOpen` in `store.ts`, default closed) and mobile toggles never write the shared setting — opening or closing on a phone must not yank the desktop view. The statistics window select (`inspectorHours`) is session state and is not persisted.
 
-Server data is not mirrored into Zustand — the sidebar reads `useAgents → useQuery`. The composer's drafted-reply ghost text is hook-local volatile state with one writer ([Reply Suggestion](../../../../../gateway/agents/docs/reply-suggestion/reply-suggestion.md)).
+Server data is not mirrored into Zustand — the sidebar reads `useAgents → useQuery`. The composer's drafted-reply ghost text is hook-local volatile state with one writer (Reply Suggestion).
 
 The agent tree owns one coherent live snapshot plus minimal ancestor links.
 History is a separate paginated/searchable read with only its current page

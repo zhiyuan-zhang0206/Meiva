@@ -389,9 +389,10 @@ async def test_node_gateway_cold_boot_resume_and_replay(
 
 
 async def _operator_cli(home: Path, *args: str) -> tuple[int, str, str]:
-    executable = Path(sys.executable).with_name("meiva")
     process = await asyncio.create_subprocess_exec(
-        str(executable),
+        sys.executable,
+        "-m",
+        "cli",
         "agents",
         "--node-config",
         str(home / "operator.json"),
@@ -399,6 +400,7 @@ async def _operator_cli(home: Path, *args: str) -> tuple[int, str, str]:
         env={
             "HOME": str(home),
             "PATH": os.defpath,
+            "PYTHONPATH": os.environ.get("PYTHONPATH", ""),
             "MEIVA_HOME": str(home / "absent-legacy-home"),
             "MEIVA_GATEWAY_URL": "http://127.0.0.1:1",
             "MEIVA_DB_URL": "postgresql://unused@127.0.0.1:1/unused",
