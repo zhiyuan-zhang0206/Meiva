@@ -259,22 +259,28 @@ def _provider_environment(config: OwnerHarnessConfig) -> dict[str, str]:
     return environ
 
 
-def _claude_questions(tools: OwnerToolLaunch | None) -> LocalMcpTools | None:
+def _claude_sdk_tools(tools: OwnerToolLaunch | None, *, full_access: bool) -> LocalMcpTools | None:
     if tools is None:
         return None
-    allowed = tuple(
-        tool
-        for tool, enabled in (
-            (OWNER_ASK_TOOL, tools.may_ask),
-            (OWNER_CLOSE_QUESTION_TOOL, tools.may_close_question),
+    peer_tools = tools.peer_tools if full_access else ()
+    allowed = (
+        tuple(
+            tool
+            for tool, enabled in (
+                ("agent_identity", full_access and tools.may_identify),
+                ("send_message", full_access and tools.may_send),
+                (OWNER_ASK_TOOL, tools.may_ask),
+                (OWNER_CLOSE_QUESTION_TOOL, tools.may_close_question),
+            )
+            if enabled
         )
-        if enabled
+        + peer_tools
     )
     return (
         LocalMcpTools(
             OWNER_MCP_SERVER_NAME,
             tools.python,
-            ("-I", "-m", OWNER_MCP_MODULE),
+            ("-I", "-m", OWNER_MCP_MODULE, *peer_tool_arguments(peer_tools)),
             ((OWNER_SDK_SOCKET_ENV, str(tools.socket_path)),),
             allowed,
         )
@@ -301,7 +307,7 @@ def _claude(
         permission_mode="bypassPermissions" if bypass else "default",
         allowed_tools=_MANAGED_CLAUDE_WORK_TOOLS if approve_work_tools else (),
         new_session_id=fresh,
-        local_mcp=_claude_questions(config.tools),
+        local_mcp=_claude_sdk_tools(config.tools, full_access=config.harness_skip_permissions),
         system_prompt_append=REPLY_DRAFT_INSTRUCTION if live_reply else None,
     )
     if config.model is not None:

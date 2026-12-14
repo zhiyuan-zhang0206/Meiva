@@ -207,6 +207,12 @@ generation and running claim inside the write transaction. The SDK profile
 may disable either operation. Use a stable operation key if retrying a single
 ask after an uncertain result.
 
+For a full-permission Claude turn, the launcher also preapproves the Owner
+MCP identity, messaging, and collaborator tools granted by the SDK profile.
+The Owner verifies the same live claim, SDK capability, and target routing
+before taking action. These approvals add no provider accounts or MCP servers
+outside the local Owner SDK.
+
 The Owner stores the questions locally by Agent and generation. Browser
 answers and skips return as one ordinary chat input with a
 `Re: question #id` block for each question. The question panel updates on a

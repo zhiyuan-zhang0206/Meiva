@@ -166,10 +166,11 @@ async def test_turn_only_passes_configured_authentication_keys(config: OwnerHarn
     )
 
 
+@pytest.mark.parametrize("sdk_access", [False, True], ids=["sdk-disabled", "sdk-authorized"])
 @pytest.mark.parametrize("approved", [False, True], ids=["provider-approval", "node-authorized"])
 @pytest.mark.parametrize("managed", [False, True], ids=["ordinary", "managed"])
 async def test_claude_cli_uses_the_owner_permissions_on_start_and_resume(
-    config: OwnerHarnessConfig, approved: bool, managed: bool
+    config: OwnerHarnessConfig, approved: bool, managed: bool, sdk_access: bool
 ) -> None:
     ready = replace(
         config,
@@ -180,9 +181,21 @@ async def test_claude_cli_uses_the_owner_permissions_on_start_and_resume(
             Path(sys.executable),
             lambda _: nullcontext(),
             may_ask=True,
+            may_identify=sdk_access,
+            may_send=sdk_access,
+            may_spawn=True,
+            peer_tools=("get_status",) if sdk_access else (),
         ),
     )
     allowed = ["mcp__meiva_owner__ask_user"]
+    if approved and sdk_access:
+        allowed.extend(
+            (
+                "mcp__meiva_owner__agent_identity",
+                "mcp__meiva_owner__get_status",
+                "mcp__meiva_owner__send_message",
+            )
+        )
     if approved and managed:
         allowed.extend(
             (
@@ -211,6 +224,7 @@ async def test_claude_cli_uses_the_owner_permissions_on_start_and_resume(
         assert reply == {
             "mode": "bypassPermissions" if approved and not managed else "default",
             "allowed": sorted(allowed),
+            "owner_options": ["--peer-tool=get_status"] if approved and sdk_access else [],
             "managed": managed,
             "scrubbed": managed,
         }

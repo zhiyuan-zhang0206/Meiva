@@ -283,9 +283,14 @@ def _permission_reply() -> str:
         if "--allowedTools" in sys.argv
         else []
     )
+    mcp = cast(
+        dict[str, dict[str, dict[str, list[str]]]],
+        json.loads(sys.argv[sys.argv.index("--mcp-config") + 1]),
+    )
     return json.dumps(
         {
             "mode": "default" if scrubbed else mode,
+            "owner_options": mcp["mcpServers"]["meiva_owner"]["args"][3:],
             "allowed": sorted(allowed),
             "managed": managed,
             "scrubbed": scrubbed,
