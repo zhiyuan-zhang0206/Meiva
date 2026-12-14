@@ -1,8 +1,9 @@
-exports = ["__main__.py", "birth.py", "config.py"]
+exports = ["__main__.py", "birth.py", "config.py", "host_db"]
 
 [uses]
 "__main__.py" = ["config.py", "native.py", "process.py", "provider_settings.py", "schedules.py"]
 "birth.py" = ["config.py", "provider_settings.py", "provision.py"]
+"host_db" = ["peer"]
 "native.py" = ["config.py", "interactions", "owner_sdk.py"]
 "cluster_read.py" = ["config.py", "history.py", "peer"]
 "owner_sdk.py" = ["birth.py", "interactions", "machine_schedules.py", "peer"]
