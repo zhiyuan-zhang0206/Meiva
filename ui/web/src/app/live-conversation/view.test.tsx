@@ -70,7 +70,7 @@ function renderTurn(
       signal.addEventListener("abort", () => resolve(), { once: true });
     }),
   );
-  return renderWithProviders(<Surface client={client} />);
+  return renderWithProviders(<Surface client={client} />, { wallNow: Date.now });
 }
 
 it("shows the answer without a separate success status", async () => {
@@ -101,6 +101,74 @@ it("shows both Owner message times in the original hover and touch footers", asy
     expect(footer?.classList.contains("opacity-0")).toBe(true);
     fireEvent.pointerDown(screen.getByTestId(body), { pointerType: "touch" });
     expect(footer?.classList.contains("opacity-100")).toBe(true);
+  }
+});
+
+it("keeps counting Owner work across SSE updates and freezes the proven duration", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  const startedAt = "2026-12-14T03:10:00Z";
+  const clockSkewMs = 20_000;
+  vi.setSystemTime(Date.parse(startedAt) + clockSkewMs);
+  let entry: LiveTurn = { ...initial, status: "running", reply: null, started_at: startedAt };
+  let publish: ((frame: LiveChatFrame) => void) | undefined;
+  const scope = { roster: null, liveAgents: new Map([[agent.agent, agent]]) };
+  const client = createLiveChatClient(
+    () => scope,
+    (path) => Promise.resolve(path.includes("/questions?") ? { open: [] } : {
+      entries: [entry], next_before_id: null, server_now: new Date(Date.now() - clockSkewMs).toISOString(),
+    }),
+    (_path, signal, emit) => new Promise<void>((resolve) => {
+      publish = emit;
+      signal.addEventListener("abort", () => resolve(), { once: true });
+    }),
+  );
+
+  function ConversationTimeline() {
+    const turn = useLiveConversation(agent, client, null);
+    return <TimelineView items={turn.items} turnActive={turn.hasActiveWork}
+      activeTurnStartedAt={turn.activeTurnStartedAt} serverClockOffsetMs={turn.serverClockOffsetMs} />;
+  }
+
+  const { unmount } = renderWithProviders(<ConversationTimeline />, { wallNow: () => Date.now() });
+  try {
+    await screen.findByText("Working for 1s");
+    expect(screen.getByTestId("pending-live-activity-window")).toBeTruthy();
+    act(() => { vi.advanceTimersByTime(2_000); });
+    expect(screen.getByText("Working for 2s")).toBeTruthy();
+
+    for (const item of [
+      { item_id: "reasoning", kind: "agent_reasoning", payload: "Compare options" },
+      { item_id: "code", kind: "agent_code", payload: "Inspect fixture" },
+      { item_id: "note", kind: "agent_chat", payload: "Internal note", user_facing: false },
+    ] satisfies NonNullable<LiveTurn["work_items"]>) {
+      entry = { ...entry, work_items: [...(entry.work_items ?? []), item] };
+      act(() => publish?.({ kind: "timeline_head" }));
+      await waitFor(() => expect(screen.getByTestId("turn-toggle")).toBeTruthy());
+      await waitFor(() => expect(screen.getByTestId("turn-toggle").closest("[data-turn-id]")
+        ?.getAttribute("data-turn-member-ids")).toContain(item.item_id));
+      expect(screen.getByTestId("turn-toggle").textContent).toBe("Working for 2s");
+    }
+    act(() => { vi.advanceTimersByTime(1_000); });
+    expect(screen.getByTestId("turn-toggle").textContent).toBe("Working for 3s");
+
+    entry = { ...entry, status: "completed", reply: initial.reply, ended_at: "2026-12-14T03:10:04Z" };
+    act(() => publish?.({ kind: "timeline_head" }));
+    await screen.findByText("Worked for 4s");
+    act(() => { vi.advanceTimersByTime(2_000); });
+    expect(screen.getByTestId("turn-toggle").textContent).toBe("Worked for 4s");
+
+    entry = { ...entry, ended_at: null };
+    act(() => publish?.({ kind: "timeline_head" }));
+    await screen.findByText("Worked", { exact: true });
+
+    entry = { ...entry, status: "running", reply: null, started_at: null };
+    act(() => publish?.({ kind: "timeline_head" }));
+    await screen.findByText("Working", { exact: true });
+    act(() => { vi.advanceTimersByTime(2_000); });
+    expect(screen.getByTestId("turn-toggle").textContent).toBe("Working");
+  } finally {
+    unmount();
+    vi.useRealTimers();
   }
 });
 
@@ -209,7 +277,7 @@ it("uses a separate opaque cursor after the oldest live page and keeps earlier p
       signal.addEventListener("abort", () => resolve(), { once: true });
     }),
   );
-  const { queryClient } = renderWithProviders(<ConversationStatus client={client} />);
+  const { queryClient } = renderWithProviders(<ConversationStatus client={client} />, { wallNow: Date.now });
   await screen.findByText("Latest live question");
   expect(screen.queryByText("Newest old fixture message")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Load earlier test messages" }));
@@ -244,7 +312,7 @@ it("retains reply text across work updates and drops it on settle, reset or Agen
       signal.addEventListener("abort", () => resolve(), { once: true });
     }),
   );
-  const { rerender } = renderWithProviders(<ConversationStatus client={client} />);
+  const { rerender } = renderWithProviders(<ConversationStatus client={client} />, { wallNow: Date.now });
   await screen.findByText(initial.input);
   const emit = listeners.get(agent.agent);
   if (!emit) throw new Error("Missing test stream.");
@@ -252,7 +320,7 @@ it("retains reply text across work updates and drops it on settle, reset or Agen
   act(() => emit(draft));
   expect(screen.getByText("One")).toBeTruthy();
 
-  entry = { ...entry, work_steps: [{ id: "1", name: "Read file", status: "running" }] };
+  entry = { ...entry, work_items: [{ item_id: "read", kind: "agent_code", payload: "Read file" }] };
   act(() => emit({ kind: "timeline_head" }));
   await screen.findByText("Read file");
   expect(screen.getByText("One")).toBeTruthy();
@@ -263,7 +331,7 @@ it("retains reply text across work updates and drops it on settle, reset or Agen
   expect(screen.queryByText("One two")).toBeNull();
   act(() => emit({ ...draft, text: "Before settle" }));
   expect(screen.getByText("Before settle")).toBeTruthy();
-  entry = { ...initial, work_steps: [{ id: "1", name: "Read file", status: "completed" }] };
+  entry = { ...initial, work_items: [{ item_id: "read", kind: "agent_code", payload: "Read file" }] };
   act(() => emit({ kind: "timeline_head" }));
   await screen.findByText("The complete answer");
   expect(screen.queryByText("Before settle")).toBeNull();

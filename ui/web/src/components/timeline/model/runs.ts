@@ -153,7 +153,8 @@ export interface TurnSummary {
   // meiva:note
   // Server wall-clock span of this work block (epoch ms) under definition A:
   // `startedAtMs` is the first non-standing item's `started_at`; `endedAtMs`
-  // is the last non-standing item's `ended_at`.
+  // is the last non-standing item's `ended_at`. Owner blocks use the persisted
+  // turn span, whose endpoints may be unknown independently.
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
   readonly startedAtMs: number | null;
   readonly endedAtMs: number | null;
@@ -176,6 +177,13 @@ function summarizeBlockTiming(items: readonly BackendTimelineItem[]): {
   readonly startedAtMs: number | null;
   readonly endedAtMs: number | null;
 } {
+  const ownerWork = items[0]?.ownerWorkTurn;
+  if (ownerWork) {
+    return {
+      startedAtMs: parseServerTimestampMs(ownerWork.startedAt),
+      endedAtMs: parseServerTimestampMs(ownerWork.endedAt),
+    };
+  }
   let startedAtMs: number | null = null;
   let endedAtMs: number | null = null;
   for (const it of items) {
@@ -225,6 +233,8 @@ export function summarizeTurn(items: readonly BackendTimelineItem[]): TurnSummar
       const sender = inboundKind(it.source);
       if (sender === "agent" || sender === "external_agent") agentMessages += 1;
       else systemNotes += 1;
+    } else if (it.kind === "agent_chat" && it.ownerWorkTurn) {
+      agentMessages += 1;
     } else if (it.kind === "system_marker") {
       if (classifyMarker(it.source, it.payload).kind === "memory") memories += 1;
       else systemNotes += 1;

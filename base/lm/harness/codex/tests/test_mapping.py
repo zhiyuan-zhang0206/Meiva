@@ -60,7 +60,9 @@ def test_command_item_maps_to_one_tool_use_and_one_result() -> None:
         turn_id="turn-1",
     )
     assert completed == [
-        ToolResult(turn_id="turn-1", tool_use_id="exec-1", is_error=True, content="boom")
+        ToolResult(
+            turn_id="turn-1", tool_use_id="exec-1", is_error=True, content="Exit status 2\nboom"
+        )
     ]
 
 

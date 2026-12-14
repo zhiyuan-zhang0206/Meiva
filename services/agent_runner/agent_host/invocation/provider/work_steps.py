@@ -1,83 +1,50 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from hashlib import sha256
 
-from base.lm.harness import BridgeEvent, ToolResult, ToolUse, TurnStarted
-from services.agent_runner.agent_host.invocation.owner_turn_types import (
-    MAX_OWNER_WORK_STEPS,
-    OwnerWorkName,
-    OwnerWorkStep,
+from base.agents.history.timeline_item import TimelineItem
+from base.agents.history.transcript_timeline.items import ReplyPolicy, format_tool_use, item_of
+from base.agents.messages.reply_intent import parse_reply_visibility
+from base.lm.harness import (
+    AssistantText,
+    BridgeEvent,
+    ReasoningDelta,
+    ReasoningText,
+    TextBlockCompleted,
+    TextDelta,
+    ToolResult,
+    ToolUse,
+    TurnStarted,
 )
+from base.lm.harness.session.transcript.drafts import DraftKind, TimelineDraft
+from base.lm.harness.session.transcript.entries import Order
+from base.lm.harness.session.transcript.record_file import scrub
+from base.log.redaction import redact_text
 
-_PUBLIC_NAMES: dict[str, OwnerWorkName] = {
-    "read": "Read file",
-    "read_file": "Read file",
-    "view_file": "Read file",
-    "list_dir": "List files",
-    "list_files": "List files",
-    "ls": "List files",
-    "webfetch": "Read webpage",
-    "web_fetch": "Read webpage",
-    "read_url_content": "Read webpage",
-    "glob": "Search",
-    "grep": "Search",
-    "find_by_name": "Search",
-    "grep_search": "Search",
-    "toolsearch": "Search",
-    "tool_search": "Search",
-    "bash": "Run command",
-    "command": "Run command",
-    "run_command": "Run command",
-    "exec_command": "Run command",
-    "execute_code": "Run command",
-    "shell": "Run command",
-    "shell_command": "Run command",
-    "edit": "Edit file",
-    "multiedit": "Edit file",
-    "patch": "Edit file",
-    "apply_patch": "Edit file",
-    "replace_file_content": "Edit file",
-    "multi_replace_file_content": "Edit file",
-    "write": "Write file",
-    "write_file": "Write file",
-    "write_to_file": "Write file",
-    "websearch": "Web search",
-    "web_search": "Web search",
-    "search_web": "Web search",
-    "agent": "Delegate",
-    "task": "Delegate",
-    "spawnagent": "Delegate",
-    "spawn_agent": "Delegate",
-    "mcp__meiva_owner__spawn_agent": "Delegate",
-    "mcp:meiva_owner/spawn_agent": "Delegate",
-    "mcp_meiva_owner_spawn_agent": "Delegate",
-}
+_BODY_LIMIT = 32_768
 
 
-def safe_work_name(name: str) -> OwnerWorkName:
-    if len(name) > 256:
-        return "Tool"
-    normalized = name.casefold()
-    if public := _PUBLIC_NAMES.get(normalized):
-        return public
-    if normalized.startswith(("mcp__", "mcp:", "mcp_meiva_")):
-        return "Use MCP tool"
-    return "Tool"
+def work_item_id(kind: str, key: str) -> str:
+    return f"{kind}:{sha256(key.encode(errors='surrogatepass')).hexdigest()}"
 
 
-def _proves_current_tool(event: ToolUse | ToolResult, input_key: str | None) -> bool:
-    return (
-        isinstance(event, ToolUse)
-        and input_key is not None
-        and event.record_input_key == input_key
-        and bool(event.block)
-    )
+def bounded_work_item(item: TimelineItem) -> TimelineItem:
+    clean = scrub(item.payload)
+    if not isinstance(clean, str):
+        raise TypeError("Timeline work payload must be text")
+    clean = redact_text(clean)
+    payload = clean if len(clean) <= _BODY_LIMIT else clean[:_BODY_LIMIT] + "\n[Truncated]"
+    return item.model_copy(update={"payload": payload})
 
 
 @dataclass(slots=True)
 class ProviderWorkSteps:
-    publish: Callable[[OwnerWorkStep], Awaitable[None]]
-    _steps: dict[str, OwnerWorkStep] = field(default_factory=dict[str, OwnerWorkStep], init=False)
-    _recorded_tools: set[str] = field(default_factory=set[str], init=False)
+    publish: Callable[[TimelineItem], Awaitable[None]]
+    _items: dict[str, TimelineItem] = field(default_factory=dict, init=False)
+    _texts: dict[tuple[DraftKind, str], str] = field(default_factory=dict, init=False)
+    _tool_keys: dict[str, str] = field(default_factory=dict, init=False)
+    _unkeyed: int = field(default=0, init=False)
+    _proven: set[str] = field(default_factory=set, init=False)
     _confirmed: bool = field(default=False, init=False)
     _superseded: bool = field(default=False, init=False)
 
@@ -92,22 +59,21 @@ class ProviderWorkSteps:
     ) -> None:
         if not self._matches_origin(event, origin, current=current, admitted=admitted):
             self._superseded = True
-            self._steps.clear()
-            self._recorded_tools.clear()
+            self._items.clear()
+            self._texts.clear()
             return
-        if admitted and not self._confirmed:
-            self._confirmed = True
-            for tool_id, step in self._steps.items():
-                if tool_id not in self._recorded_tools:
-                    await self.publish(step)
-        if isinstance(event, (ToolUse, ToolResult)) and event.turn_id == origin[0]:
-            step = self._project(event)
-            if step is None:
-                return
-            if _proves_current_tool(event, input_key):
-                self._recorded_tools.add(event.tool_use_id)
-            if admitted or event.tool_use_id in self._recorded_tools:
-                await self.publish(step)
+        if admitted:
+            await self._confirm()
+        if getattr(event, "turn_id", None) != origin[0]:
+            return
+        if isinstance(event, (ToolUse, ToolResult)):
+            await self._tool(event, input_key)
+        elif isinstance(event, (ReasoningDelta, ReasoningText, TextDelta, AssistantText)):
+            await self._text(event)
+        elif isinstance(event, TextBlockCompleted) and event.kind == "reasoning":
+            text = self._texts.get((DraftKind.AGENT_REASONING, event.block))
+            if text:
+                await self._save(DraftKind.AGENT_REASONING, event.block, text)
 
     def _matches_origin(
         self, event: BridgeEvent, origin: tuple[str, int], *, current: bool, admitted: bool
@@ -123,22 +89,108 @@ class ProviderWorkSteps:
             )
         )
 
-    def _project(self, event: ToolUse | ToolResult) -> OwnerWorkStep | None:
-        key = event.tool_use_id
-        if not key or len(key) > 256 or event.parent_tool_use_id is not None:
-            return None
-        before = self._steps.get(key)
+    async def _confirm(self) -> None:
+        if self._confirmed:
+            return
+        self._confirmed = True
+        for key, item in self._items.items():
+            if key not in self._proven:
+                await self.publish(item)
+
+    async def _tool(self, event: ToolUse | ToolResult, input_key: str | None) -> None:
+        if not event.tool_use_id or event.parent_tool_use_id is not None:
+            return
         if isinstance(event, ToolUse):
-            if before is not None or len(self._steps) >= MAX_OWNER_WORK_STEPS:
-                return None
-            step = OwnerWorkStep(
-                id=str(len(self._steps) + 1), name=safe_work_name(event.name), status="running"
-            )
-        else:
-            if before is None or before.status != "running":
-                return None
-            step = OwnerWorkStep(
-                id=before.id, name=before.name, status="failed" if event.is_error else "completed"
-            )
-        self._steps[key] = step
-        return step
+            await self._open_tool(event, input_key)
+        elif (key := self._tool_keys.get(event.tool_use_id)) is not None:
+            await self._finish_tool(event, key)
+
+    async def _open_tool(self, event: ToolUse, input_key: str | None) -> None:
+        if event.tool_use_id in self._tool_keys:
+            return
+        if event.record_input_key is not None and event.record_input_key != input_key:
+            return
+        proven = event.record_input_key is not None and bool(event.block)
+        key = (event.block if proven else None) or event.tool_use_id
+        self._tool_keys[event.tool_use_id] = key
+        await self._save(DraftKind.AGENT_CODE, key, "", tool=event, pending=True, proven=proven)
+        await self._save(DraftKind.CODE_OUTPUT, key, "", pending=True, proven=proven)
+
+    async def _finish_tool(self, event: ToolResult, key: str) -> None:
+        call = work_item_id(DraftKind.AGENT_CODE, key)
+        item = self._items.get(call)
+        if item is None or not item.activity_pending:
+            return
+        settled = item.model_copy(update={"activity_pending": None})
+        self._items[call] = settled
+        proven = call in self._proven
+        if self._confirmed or proven:
+            await self.publish(settled)
+        await self._save(
+            DraftKind.CODE_OUTPUT,
+            key,
+            f"Error\n{event.content}" if event.is_error else event.content,
+            proven=proven,
+        )
+
+    async def _text(
+        self, event: ReasoningDelta | ReasoningText | TextDelta | AssistantText
+    ) -> None:
+        reasoning = isinstance(event, (ReasoningDelta, ReasoningText))
+        kind = DraftKind.AGENT_REASONING if reasoning else DraftKind.AGENT_CHAT
+        block = event.block
+        if not block:
+            if isinstance(event, (TextDelta, ReasoningDelta)) or event.already_streamed:
+                return
+            self._unkeyed += 1
+            block = f"unkeyed:{self._unkeyed}"
+        key = (kind, block)
+        text = event.text
+        if isinstance(event, (ReasoningDelta, TextDelta)):
+            text = self._texts.get(key, "") + text
+        elif event.already_streamed and key in self._texts:
+            return
+        text = text[: _BODY_LIMIT + 1]
+        self._texts[key] = text
+        if not reasoning:
+            visibility = parse_reply_visibility(text)
+            if visibility is None or visibility[1] or not visibility[0]:
+                return
+        if text.strip():
+            await self._save(kind, block, text, pending=isinstance(event, ReasoningDelta))
+
+    async def _save(
+        self,
+        kind: DraftKind,
+        key: str,
+        payload: str,
+        *,
+        tool: ToolUse | None = None,
+        pending: bool = False,
+        proven: bool = False,
+    ) -> None:
+        item_id = work_item_id(kind, key)
+        draft = TimelineDraft(
+            key=key,
+            kind=kind,
+            payload=payload,
+            order=Order(0),
+            record="",
+            turn=None,
+            tool_name=tool.name if tool else None,
+            tool_input=tool.tool_input if tool else None,
+        )
+        item = bounded_work_item(
+            item_of(
+                draft,
+                {},
+                non_human=False,
+                policy=ReplyPolicy(explicit_visibility=True, delivery_mode=None),
+                render_tool=format_tool_use,
+            ).model_copy(update={"item_id": item_id, "activity_pending": pending or None})
+        )
+        self._items[item_id] = item
+        if proven:
+            self._proven.add(item_id)
+        if self._confirmed or proven:
+            await self.publish(item)

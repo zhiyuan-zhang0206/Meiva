@@ -10,6 +10,7 @@ from pathlib import Path
 from sqlite3 import Error as SQLiteError
 from uuid import UUID, uuid5
 
+from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.owner_write import AgentFrozenError, NotCurrentOwnerError
 from base.agents.messages.quote import owner_chat_quote, quoted_context
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RULE
@@ -39,7 +40,6 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnInput,
     OwnerTurnNotSubmittedError,
     OwnerTurnResult,
-    OwnerWorkStep,
 )
 from services.agent_runner.agent_host.invocation.provider.agy_background_record import (
     AgyBackgroundRecord,
@@ -208,7 +208,7 @@ class OwnerHarnessAdapter:
     ) -> ProviderWorkSteps:
         unavailable = False
 
-        async def publish(step: OwnerWorkStep) -> None:
+        async def publish(step: TimelineItem) -> None:
             nonlocal unavailable
             if unavailable:
                 return
@@ -223,7 +223,7 @@ class OwnerHarnessAdapter:
 
         return ProviderWorkSteps(publish)
 
-    def _write_work(self, request: OwnerTurnInput, step: OwnerWorkStep) -> bool:
+    def _write_work(self, request: OwnerTurnInput, step: TimelineItem) -> bool:
         receipt = request.inbound.receipt
         with self._writes.local_turn_transaction(receipt.agent, write=True) as (conn, state):
             if not state.writable or state.placement.generation != request.generation:
@@ -436,9 +436,9 @@ class OwnerHarnessAdapter:
 
     def read_work_steps(
         self, agent: UUID, result: OwnerTurnResult, inbox_operation_id: str
-    ) -> tuple[str, tuple[OwnerWorkStep, ...]] | None:
+    ) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
         config = self._configs.get(agent)
-        if config is None or result.reply_ref != result.evidence_ref:
+        if config is None or result.reply_ref not in (None, result.evidence_ref):
             return None
         provider_home = config.record_provider_home(result.harness)
         if provider_home is None:

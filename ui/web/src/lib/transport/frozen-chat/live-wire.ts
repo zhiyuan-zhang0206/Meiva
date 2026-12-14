@@ -1,4 +1,4 @@
-import { isAgentUuid, type LiveChatCapabilities, type LiveConversationLink, type LiveSchedule, type LiveWorkspaceDocument, type OwnerQuoteInput } from "@/lib/contracts/types";
+import { isAgentUuid, type BackendTimelineItem, type LiveChatCapabilities, type LiveConversationLink, type LiveSchedule, type LiveWorkspaceDocument, type OwnerQuoteInput } from "@/lib/contracts/types";
 
 import { isChatView } from "./view-wire";
 import { isBrowserSendId, isChatAttachment, type ChatAttachment } from "./inbox-wire";
@@ -15,10 +15,17 @@ export interface LiveChatAgent extends LiveConversationLink {
 const STATUS = ["received", "running", "completed", "failed", "reconciliation_required"] as const;
 type TurnStatus = (typeof STATUS)[number];
 
-export interface LiveWorkStep {
-  readonly id: string;
-  readonly name: string;
-  readonly status: "running" | "completed" | "failed";
+type WorkKind = "agent_reasoning" | "agent_code" | "code_output" | "agent_chat";
+
+export interface LiveWorkItem {
+  readonly item_id: string;
+  readonly kind: WorkKind;
+  readonly payload: string;
+  readonly source?: string;
+  readonly created_at?: string;
+  readonly user_facing?: boolean;
+  readonly activity_pending?: boolean;
+  readonly sdk_calls?: BackendTimelineItem["sdk_calls"];
 }
 
 export interface LiveTurn {
@@ -38,7 +45,10 @@ export interface LiveTurn {
   readonly reply_unavailable?: boolean;
   readonly cancel_requested?: boolean;
   readonly attachments?: readonly ChatAttachment[];
-  readonly work_steps?: readonly LiveWorkStep[];
+  readonly input_origin?: string;
+  readonly started_at?: string | null;
+  readonly ended_at?: string | null;
+  readonly work_items?: readonly LiveWorkItem[];
 }
 
 export interface PriorChatMessage {
@@ -50,6 +60,7 @@ export interface PriorChatMessage {
 
 export interface LiveTimelinePage {
   readonly entries: LiveTurn[];
+  readonly server_now?: string;
   readonly next_before_id: number | null;
   readonly prior_messages?: readonly PriorChatMessage[];
   readonly next_before_prior_id?: string | null;
@@ -161,17 +172,21 @@ export function readLiveRoster(value: unknown): LiveChatAgent[] {
   return value.agents.map(withOwnerModel);
 }
 
-const MAX_WORK_STEPS = 64;
-
-function workStep(value: unknown): value is LiveWorkStep {
-  return record(value) && frozenId(value.id) && Number(value.id) <= MAX_WORK_STEPS &&
-    typeof value.name === "string" && value.name.length <= 64 && value.name.trim() !== "" &&
-    (value.status === "running" || value.status === "completed" || value.status === "failed");
+function workItem(value: unknown): value is LiveWorkItem {
+  return record(value) && typeof value.item_id === "string" && value.item_id.length > 0 &&
+    typeof value.payload === "string" &&
+    (value.kind === "agent_code" || value.kind === "code_output" ||
+     value.kind === "agent_reasoning" || (value.kind === "agent_chat" && value.user_facing === false)) &&
+    (value.source === undefined || typeof value.source === "string") &&
+    (value.created_at === undefined || utcMessageInstant(value.created_at)) &&
+    (value.activity_pending === undefined || typeof value.activity_pending === "boolean") &&
+    (value.sdk_calls === undefined || (Array.isArray(value.sdk_calls) && value.sdk_calls.every((call: unknown) =>
+      record(call) && typeof call.method === "string" && integer(call.count, 1))));
 }
 
-function workSteps(value: unknown): value is readonly LiveWorkStep[] {
-  return Array.isArray(value) && value.length <= MAX_WORK_STEPS && value.every(workStep) &&
-    new Set(value.map(({ id }) => id)).size === value.length;
+function workItems(value: unknown): value is readonly LiveWorkItem[] {
+  return Array.isArray(value) && value.every(workItem) &&
+    new Set(value.map(({ item_id }) => item_id)).size === value.length;
 }
 
 function utcMessageInstant(value: unknown): value is string {
@@ -194,7 +209,10 @@ function turn(value: unknown): value is LiveTurn {
     (value.reply_unavailable === undefined || typeof value.reply_unavailable === "boolean") &&
     (value.reply_unavailable !== true || value.reply === null) &&
     (value.cancel_requested === undefined || typeof value.cancel_requested === "boolean") &&
-    (value.work_steps === undefined || workSteps(value.work_steps)) &&
+    (value.input_origin === undefined || typeof value.input_origin === "string") &&
+    (value.started_at == null || utcMessageInstant(value.started_at)) &&
+    (value.ended_at == null || utcMessageInstant(value.ended_at)) &&
+    (value.work_items === undefined || workItems(value.work_items)) &&
     (value.attachments === undefined || (Array.isArray(value.attachments) && value.attachments.every(isChatAttachment)));
 }
 
@@ -247,6 +265,7 @@ export function readLiveTimeline(value: unknown, before: number | null): LiveTim
   }
   return {
     entries: value.entries,
+    ...(utcMessageInstant(value.server_now) ? { server_now: value.server_now } : {}),
     next_before_id: cursor,
     ...(prior === undefined ? {} : { prior_messages: prior }),
     ...(earlier === undefined ? {} : { next_before_prior_id: earlier }),

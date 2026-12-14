@@ -83,6 +83,7 @@ export interface LiveContinuationView {
   readonly hasActiveWork: boolean;
   readonly activeTurnStartedAt?: string | null;
   readonly pendingMessages?: readonly PendingChatMessage[];
+  readonly serverClockOffsetMs?: number;
   readonly canSend: boolean;
   readonly canStop: boolean;
   readonly pendingQuestions?: readonly QuestionDisplay[];

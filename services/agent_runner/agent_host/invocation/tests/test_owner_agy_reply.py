@@ -33,9 +33,9 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
     ExternalHarnessHandoff,
     OwnerTurnInput,
     OwnerTurnNotSubmittedError,
+    OwnerTurnRecord,
     OwnerTurnResult,
     OwnerTurnStatus,
-    OwnerWorkStep,
 )
 from services.agent_runner.agent_host.invocation.provider.codex_record import prove_codex_owner_turn
 from services.agent_runner.agent_host.invocation.provider.owner_turn import OwnerHarnessConfig
@@ -79,7 +79,13 @@ async def test_antigravity_publication_projects_each_sealed_planner_block(tmp_pa
     writes, config = _configured(home)
     clock = system_clock()
     adapter = OwnerHarnessAdapter({AGENT: config}, writes, clock=clock)
-    executor = OwnerTurnExecutor(writes, adapter.run_turn, clock.now, adapter.read_reply)
+    executor = OwnerTurnExecutor(
+        writes,
+        adapter.run_turn,
+        clock.now,
+        adapter.read_reply,
+        resolve_work_steps=adapter.read_work_steps,
+    )
 
     cases = (
         (f"{HIDE_FROM_USER}\nprivate", f"{DISPLAY_TO_USER}\r\nanswer", "answer"),
@@ -107,18 +113,43 @@ async def test_antigravity_publication_projects_each_sealed_planner_block(tmp_pa
         assert result is not None
         session_id = session_id or result.session_id
         assert result.session_id == session_id
+        await _assert_replayed_work(
+            executor,
+            record,
+            expected,
+            hidden=intermediate.startswith(HIDE_FROM_USER) or terminal.startswith(HIDE_FROM_USER),
+        )
         reopened = OwnerHarnessAdapter({AGENT: config}, writes, clock=clock)
         work = reopened.read_work_steps(AGENT, result, receipt.inbox_operation_id)
         if expected is None:
             assert result.reply_ref is None and record.publication_id is None
-            assert work is None
+            assert work is not None and work[0] is None
         else:
             assert result.reply_ref == result.evidence_ref and record.publication_id is not None
             assert await reopened.read_reply(AGENT, result) == expected
-            assert work == (
-                expected,
-                (OwnerWorkStep(id="1", name="Read file", status="completed"),),
-            )
+            assert work is not None and work[0] == expected
+            assert [item.source for item in work[1] if item.kind == "agent_code"] == ["read_file"]
+
+
+async def _assert_replayed_work(
+    executor: OwnerTurnExecutor, record: OwnerTurnRecord, reply: str | None, *, hidden: bool
+) -> None:
+    (entry,) = executor.read_page(
+        AGENT,
+        after_id=record.inbox_id - 1,
+        limit=1,
+        current_generation_only=True,
+    )
+    assert entry.may_replay_work and entry.timing is not None and entry.timing[1] is not None
+    replayed = await executor.replay_timeline_work(AGENT, record, authorize=lambda _, __: None)
+    assert replayed is not None and replayed[0] == reply
+    assert (
+        any(
+            item.kind == "agent_chat" and not item.user_facing and item.payload == "private"
+            for item in replayed[1]
+        )
+        == hidden
+    )
 
 
 async def test_legacy_antigravity_timestamp_requires_a_bound_input(tmp_path: Path) -> None:
@@ -293,10 +324,9 @@ async def test_harness_handoff_keeps_public_history_and_accepts_the_first_peer_c
         fact = read_inbound_fact(conn, AGENT, 1)
         assert fact is not None and has_published_reply(conn, fact, 0)
         _ = conn.execute("DELETE FROM owner_inbox_received WHERE inbox_id = ?", (1,))
-    assert adapter.read_work_steps(AGENT, previous, fact.receipt.inbox_operation_id) == (
-        "old answer",
-        (OwnerWorkStep(id="1", name="Web search", status="completed"),),
-    )
+    work = adapter.read_work_steps(AGENT, previous, fact.receipt.inbox_operation_id)
+    assert work is not None and work[0] == "old answer"
+    assert [item.source for item in work[1] if item.kind == "agent_code"] == ["web_search"]
 
     _receive_peer_chat(writes, "first new peer chat")
     rejected_config = replace(

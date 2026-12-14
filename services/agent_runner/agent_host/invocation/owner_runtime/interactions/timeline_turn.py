@@ -1,7 +1,9 @@
 import logging
+from collections import Counter
 from datetime import UTC, datetime
 from uuid import UUID
 
+from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.owner_write import OriginPrincipal
 from base.agents.messages.quote import owner_chat_quote
 from base.agents.upload_delivery.owner_attachments import inbound_attachments
@@ -13,7 +15,6 @@ from services.agent_runner.agent_host.invocation.owner_turn import (
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerScopeCheck,
     OwnerTurnRecord,
-    OwnerWorkStep,
 )
 
 _log = logging.getLogger(__name__)
@@ -44,11 +45,16 @@ async def render_timeline_entry(
             turns,
             agent,
             turn,
-            work_steps=item.work_steps if user_chat else (),
-            replay_scope=authorize if user_chat and item.may_replay_work else None,
+            work_steps=item.work_steps,
+            replay_scope=authorize if item.may_replay_work else None,
         )
     )
     details.update(await _timeline_times(turns, agent, item, authorize, user_chat=user_chat))
+    if item.timing is not None:
+        started_at, ended_at = item.timing
+        details["started_at"] = started_at
+        if ended_at is not None:
+            details["ended_at"] = ended_at
     quote = owner_chat_quote(fact.payload_json)
     attachments = inbound_attachments(fact.payload_json)
     if attachments:
@@ -63,6 +69,7 @@ async def render_timeline_entry(
         "input": fact.content,
         "kind": fact.kind,
         "input_source": input_source,
+        "input_origin": _input_origin(fact.receipt.principal),
         **({"quote": quote.model_dump(mode="json")} if quote is not None else {}),
     }
 
@@ -72,7 +79,7 @@ async def render_turn(
     agent: UUID,
     turn: OwnerTurnRecord,
     *,
-    work_steps: tuple[OwnerWorkStep, ...] = (),
+    work_steps: tuple[TimelineItem, ...] = (),
     replay_scope: OwnerScopeCheck | None = None,
 ) -> dict[str, object]:
     response: dict[str, object] = {
@@ -89,9 +96,14 @@ async def render_turn(
     if replay_scope is not None:
         restored = await turns.replay_timeline_work(agent, turn, authorize=replay_scope)
         if restored is not None:
-            reply, work_steps = restored
-            return {**response, "reply": reply, **_work_fields(work_steps)}
-    response.update(_work_fields(work_steps))
+            reply, replayed = restored
+            work_steps = _merge_work(work_steps, replayed)
+            return {
+                **response,
+                "reply": reply if turn.publication_id is not None else None,
+                **_work_fields(work_steps, active=False),
+            }
+    response.update(_work_fields(work_steps, active=turn.status.value == "running"))
     if turn.result is None or turn.result.reply_ref is None:
         return {**response, "reply": None}
     try:
@@ -104,10 +116,50 @@ async def render_turn(
     return {**response, "reply": reply}
 
 
-def _work_fields(work_steps: tuple[OwnerWorkStep, ...]) -> dict[str, object]:
+def _merge_work(
+    live: tuple[TimelineItem, ...], replay: tuple[TimelineItem, ...]
+) -> tuple[TimelineItem, ...]:
+    if not live:
+        return replay
+    merged = {item.item_id: item for item in live}
+    recorded_ids = {item.item_id for item in replay}
+    unmatched = Counter(
+        (item.kind, item.source, item.payload) for item in live if item.item_id not in recorded_ids
+    )
+    for item in replay:
+        observed = merged.get(item.item_id)
+        if observed is not None:
+            if item.payload and (not observed.payload or observed.activity_pending):
+                merged[item.item_id] = item
+            continue
+        shape = (item.kind, item.source, item.payload)
+        if unmatched[shape] > 0:
+            unmatched[shape] -= 1
+        else:
+            merged[item.item_id] = item
+    return tuple(merged.values())
+
+
+def _work_fields(work_steps: tuple[TimelineItem, ...], *, active: bool) -> dict[str, object]:
     if not work_steps:
         return {}
-    return {"work_steps": [step.model_dump(mode="json") for step in work_steps]}
+    return {
+        "work_items": [
+            (step if active else step.model_copy(update={"activity_pending": None}))
+            .model_copy(update={"created_at": _utc_iso(step.created_at)})
+            .model_dump(mode="json", exclude_none=True)
+            for step in work_steps
+            if active or step.kind != "code_output" or not step.activity_pending
+        ]
+    }
+
+
+def _input_origin(principal: OriginPrincipal) -> str:
+    if principal.value.startswith("agent:"):
+        return principal.value
+    if principal.value.startswith("machine-schedule:"):
+        return "schedule"
+    return "system"
 
 
 async def _timeline_times(

@@ -722,8 +722,8 @@ function HomeContent({
             reloadRestore={reloadRestore}
             streamingCode={streamingCode}
             turnActive={timelineWorking}
-            activeTurnStartedAt={resumed ? resumed.activeTurnStartedAt ?? null : timeline.activeTurnStartedAt}
-            serverClockOffsetMs={timeline.serverClockOffsetMs}
+            activeTurnStartedAt={frozenChat ? resumed?.activeTurnStartedAt : timeline.activeTurnStartedAt}
+            serverClockOffsetMs={frozenChat ? resumed?.serverClockOffsetMs : timeline.serverClockOffsetMs}
             hasMoreOlder={hasMoreOlder || resumed?.hasMoreOlder}
             loadingOlder={loadingOlder || (resumed?.hasMoreOlder && resumed.loadingOlder)}
             readerLoadingOlder={readerLoadingOlder || resumed?.readerLoadingOlder}

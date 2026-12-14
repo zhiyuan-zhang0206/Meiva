@@ -361,10 +361,9 @@ async def _next_event(lines: AsyncIterator[str]) -> tuple[str, dict[str, JsonVal
 async def _assert_visible_provider_chunks(lines: AsyncIterator[str]) -> None:
     name, body = await _next_event(lines)
     assert name == "timeline_head"
-    while name == "timeline_head":
-        name, body = await _next_event(lines)
     for index, text in enumerate(("first ", "second")):
-        if index:
+        while name == "timeline_head":
+            assert body == {"kind": "timeline_head"}
             name, body = await _next_event(lines)
         assert name == "runtime_draft"
         assert body == {
@@ -374,6 +373,8 @@ async def _assert_visible_provider_chunks(lines: AsyncIterator[str]) -> None:
             "index": index,
             "text": text,
         }
+        if index == 0:
+            name, body = await _next_event(lines)
 
 
 async def test_live_chat_stream_forwards_only_scoped_provider_drafts(
@@ -440,6 +441,8 @@ async def _exercise_live_chat(
                 await client.get(f"{ingress}{_AGENT_ROUTE}/timeline?generation=0")
             )
             assert before[0]["reply"] is None and before[0]["status"] == "running"
+            private_work = str(before[0]["work_items"])
+            assert "private plan" in private_work and "private child" not in private_work
             await _assert_queued_live_head(client, ingress, owner, local_lines, remote_lines)
         async with client.stream("GET", f"{owner}{watch}") as reconnected:
             local_lines = reconnected.aiter_lines()

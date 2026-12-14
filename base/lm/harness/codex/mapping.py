@@ -13,6 +13,7 @@ from base.lm.harness.events import (
     ToolResult,
     ToolUse,
     Usage,
+    command_output_text,
 )
 
 type JsonObject = dict[str, object]
@@ -169,7 +170,7 @@ def _command(item: RequestParams, phase: str, turn_id: str) -> list[BridgeEvent]
             turn_id=turn_id,
             tool_use_id=identifier,
             is_error=failed,
-            content=_as_text(item.get("aggregatedOutput")) or "",
+            content=command_output_text(_as_text(item.get("aggregatedOutput")) or "", exit_code),
         )
     ]
 

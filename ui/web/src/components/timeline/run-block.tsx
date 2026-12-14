@@ -44,6 +44,7 @@ interface TurnBlockProps {
   memberSources?: readonly string[];
   summary: TurnSummary;
   hasDetails?: boolean;
+  hasOwnerNote?: boolean;
   expanded: boolean;
   onToggle: (id: string, currentlyExpanded: boolean, button: HTMLButtonElement) => void;
   turnActive?: boolean;
@@ -72,6 +73,7 @@ function turnBlockPropsEqual(prev: TurnBlockProps, next: TurnBlockProps): boolea
     prev.toggleKey === next.toggleKey &&
     prev.expanded === next.expanded &&
     prev.hasDetails === next.hasDetails &&
+    prev.hasOwnerNote === next.hasOwnerNote &&
     prev.onToggle === next.onToggle &&
     prev.turnActive === next.turnActive &&
     prev.activeTurnStartedAtMs === next.activeTurnStartedAtMs &&
@@ -94,6 +96,7 @@ export const TurnBlock = memo(function TurnBlock({
   memberSources,
   summary,
   hasDetails = true,
+  hasOwnerNote = false,
   expanded,
   onToggle,
   turnActive,
@@ -115,7 +118,7 @@ export const TurnBlock = memo(function TurnBlock({
   const liveStartMs = turnActive ? (summary.startedAtMs ?? activeTurnStartedAtMs) : null;
   const liveNow = useNow(Boolean(turnActive) && liveStartMs !== null);
 
-  const hasWork = summary.thinking > 0 || summary.code > 0 || summary.output > 0;
+  const hasWork = hasOwnerNote || summary.thinking > 0 || summary.code > 0 || summary.output > 0;
   const liveDuration =
     liveStartMs !== null
       ? formatWholeSecondsDuration(Math.max(liveNow - liveStartMs, 0))

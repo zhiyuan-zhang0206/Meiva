@@ -13,10 +13,10 @@ from typing import BinaryIO, Literal, Self
 import zstandard
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from base.agents.history.timeline_item import TimelineItem
 from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.codex.transcript.output_evidence import (
     codex_input_timestamp,
-    codex_root_tool_outcomes,
     inspect_codex_rows,
 )
 from base.lm.harness.codex.transcript.window import (
@@ -32,15 +32,9 @@ from base.lm.harness.session.evidence.model import (
     RecordBinding,
 )
 from base.lm.harness.session.evidence.record import RecordRow, file_signature, jsonl_rows
-from base.lm.harness.session.transcript.entries import ToolStatus
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
-from services.agent_runner.agent_host.invocation.owner_turn_types import (
-    MAX_OWNER_WORK_STEPS,
-    OwnerWorkName,
-    OwnerWorkStep,
-)
 
-from .work_steps import safe_work_name
+from .work_record import project_work_record
 
 # meiva:link base/lm/harness/docs/owner-turn.md
 
@@ -358,34 +352,11 @@ def read_codex_reply_with_work(
     input_key: str,
     *,
     public_text: Callable[[str], str | None],
-) -> tuple[str, tuple[OwnerWorkStep, ...]] | None:
+) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
     raw, rows = _sealed_reply(home, evidence)
-    if (body := public_text(raw)) is None:
-        return None
     if input_key != evidence.input_key:
-        return body, ()
-    return body, _project_work(rows, evidence)
-
-
-def _project_work(
-    rows: tuple[RecordRow, ...], evidence: CodexOwnerRecord
-) -> tuple[OwnerWorkStep, ...]:
-    names: dict[str, tuple[OwnerWorkName, ToolStatus]] = {}
-    duplicates: set[str] = set()
-    for identifier, tool, status in codex_root_tool_outcomes(
-        rows, evidence.input_key, evidence.turn_id
-    ):
-        if identifier in names:
-            duplicates.add(identifier)
-        elif len(names) < MAX_OWNER_WORK_STEPS and status is not ToolStatus.BACKGROUND:
-            names[identifier] = (safe_work_name(tool), status)
-    visible = (feature for identifier, feature in names.items() if identifier not in duplicates)
-    return tuple(
-        OwnerWorkStep(
-            id=str(index), name=name, status="completed" if status is ToolStatus.OK else "failed"
-        )
-        for index, (name, status) in enumerate(visible, 1)
-    )
+        return None
+    return public_text(raw), project_work_record("codex", input_key, rows)
 
 
 def _sealed_reply(home: Path, evidence: CodexOwnerRecord) -> tuple[str, tuple[RecordRow, ...]]:
