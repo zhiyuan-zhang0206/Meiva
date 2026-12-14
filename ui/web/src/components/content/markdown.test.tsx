@@ -2,7 +2,7 @@ import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import { PresentedAgentContext } from "@/lib/state/presented-agent";
 import { useStore } from "@/lib/state/store";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
-import { renderWithBrowser } from "@/test-support/render";
+import { renderWithBrowser, renderWithProviders } from "@/test-support/render";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { PythonCodeHighlighterProvider } from "./python-code";
@@ -63,13 +63,39 @@ describe("ChatMarkdown", () => {
       useWorkspaceFileStore.setState({ activeFile: null, tabs: {}, recent: [] });
     }
   });
+  it("keeps an owner image mounted across renders and reuses its URL on remount", async () => {
+    const workspace = { list: vi.fn(), content: vi.fn(), file: vi.fn(() => Promise.resolve(new Blob(["plot"]))) };
+    const markdown = () => (
+      <ChatMarkdown
+        content="![plot](./plot.png)"
+        operatorImages={{ workspace, scope: "agent:node:1", base: "" }}
+        onOpenFile={() => undefined}
+      />
+    );
+    const view = renderWithProviders(markdown());
+    const image = await screen.findByRole("img", { name: "plot" });
+    const url = image.getAttribute("src");
+    expect(url).toMatch(/^blob:/);
+
+    view.rerender(markdown());
+    expect(screen.getByRole("img", { name: "plot" })).toBe(image);
+
+    view.rerender(<></>);
+    expect(screen.queryByRole("img", { name: "plot" })).toBeNull();
+    view.rerender(markdown());
+    expect(screen.getByRole("img", { name: "plot" }).getAttribute("src")).toBe(url);
+    expect(workspace.file).toHaveBeenCalledTimes(1);
+    expect(view.browser.actions.createdUrls).toEqual([url]);
+    expect(view.browser.actions.revokedUrls).toEqual([]);
+  });
+
   it("opens one reply-authored file in place with its original href and line range", () => {
     const onOpenFile = vi.fn();
     const workspace = { list: vi.fn(), content: vi.fn(), file: vi.fn() };
     const href = "file:///tmp/%E6%8A%A5%E5%91%8A%20draft.md#L2-L4";
     renderMarkdown(
       <ChatMarkdown
-        content={`[File](${href}) [Readme](README) [Website](https://example.com/docs.md) [Remote file](file://another-host/tmp/report.md)`}
+        content={`[File](${href}) [Readme](./README) [Website](https://example.com/docs.md) [Remote file](file://another-host/tmp/report.md)`}
         onOpenFile={onOpenFile}
         operatorImages={{ workspace, scope: "agent:node:1", base: "", replyReference: true }}
       />,
@@ -82,7 +108,7 @@ describe("ChatMarkdown", () => {
     expect(fireEvent.click(file, { button: 0 })).toBe(false);
     expect(onOpenFile).toHaveBeenLastCalledWith(href, "2-4");
     fireEvent.click(screen.getByRole("link", { name: "Readme" }));
-    expect(onOpenFile).toHaveBeenLastCalledWith("README", undefined);
+    expect(onOpenFile).toHaveBeenLastCalledWith("./README", undefined);
     const website = screen.getByRole("link", { name: "Website" });
     expect(website.getAttribute("target")).toBe("_blank");
     expect(website.getAttribute("href")).toBe("https://example.com/docs.md");
