@@ -18,6 +18,7 @@ from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.codex.transcript.output_evidence import (
     codex_input_timestamp,
     inspect_codex_rows,
+    rollout_event_is_causal,
 )
 from base.lm.harness.codex.transcript.window import (
     compressed_file,
@@ -265,16 +266,13 @@ def recover_codex_owner_turn(
 
 def _recovery_start(stream: BinaryIO, size: int, turn_id: str, input_key: str) -> int:
     start: int | None = None
-    matches = 0
+    matched = False
     while (offset := stream.tell()) < size:
-        line = stream.readline(min(MAX_BLOCK_BYTES + 1, size - offset))
-        if len(line) > MAX_BLOCK_BYTES:
-            raise CodexOwnerRecordError("Codex rollout row exceeds its read budget")
-        row = _rows(line)[0].fields
-        payload = row.get("payload")
-        if row.get("type") != "event_msg" or not is_object_dict(payload):
+        payload = _read_recovery_event(stream, size - offset)
+        if payload is None:
             continue
-        if start is None and payload.get("turn_id") == turn_id:
+        native_turn = payload.get("turn_id")
+        if start is None and native_turn == turn_id:
             if payload.get("type") != "task_started":
                 raise CodexOwnerRecordError("Codex recovery turn has no leading start")
             start = offset
@@ -285,10 +283,27 @@ def _recovery_start(stream: BinaryIO, size: int, turn_id: str, input_key: str) -
             and item.get("type") == "UserMessage"
             and item.get("client_id") == input_key
         ):
-            matches += 1
-    if start is None or matches != 1:
+            if native_turn != turn_id:
+                raise CodexOwnerRecordError("Codex recovery requires a unique submitted input")
+            matched = True
+    if start is None or not matched:
         raise CodexOwnerRecordError("Codex recovery requires a unique submitted input")
     return start
+
+
+def _read_recovery_event(stream: BinaryIO, remaining: int) -> Mapping[str, object] | None:
+    line = stream.readline(min(MAX_BLOCK_BYTES + 1, remaining))
+    if len(line) > MAX_BLOCK_BYTES:
+        raise CodexOwnerRecordError("Codex rollout row exceeds its read budget")
+    row = _rows(line)[0].fields
+    payload = row.get("payload")
+    if (
+        row.get("type") == "event_msg"
+        and is_object_dict(payload)
+        and rollout_event_is_causal(payload)
+    ):
+        return payload
+    return None
 
 
 def _skip_to(stream: BinaryIO, offset: int, *, current: int) -> None:

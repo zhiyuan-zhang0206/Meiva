@@ -204,14 +204,15 @@ def test_rows_the_cli_chains_after_the_final_row_do_not_unseal_the_turn(tmp_path
     assert sealed.output_row is not None and sealed.output_row.uuid == "seal"
 
 
-def _isolation_latch(side: str) -> dict[str, object]:
-    return {"type": "isolation-latch", "sessionId": SESSION, "side": side}
+def _isolation_latch(side: str, kind: str = "isolation-latch") -> dict[str, object]:
+    return {"type": kind, "sessionId": SESSION, "side": side}
 
 
-@pytest.mark.parametrize("side", ["connectors", "web"])
+@pytest.mark.parametrize("kind", ["isolation-latch", "isolation_latch"])
+@pytest.mark.parametrize("side", ["connectors", "web", "mcp", "ide"])
 @pytest.mark.parametrize("positions", [(0,), (1,), (2,), (3,), (0, 1, 2, 3)])
 def test_bound_isolation_latch_is_transparent_at_every_turn_position(
-    tmp_path: Path, positions: tuple[int, ...], side: str
+    tmp_path: Path, positions: tuple[int, ...], side: str, kind: str
 ) -> None:
     path = _record_path(tmp_path)
     message = {"role": "assistant", "id": "multi-block"}
@@ -242,7 +243,7 @@ def test_bound_isolation_latch_is_transparent_at_every_turn_position(
     _write_dicts(path, rows)
     before = _read(path, "A")
     for position in reversed(positions):
-        rows.insert(position, _isolation_latch(side))
+        rows.insert(position, _isolation_latch(side, kind))
     _write_dicts(path, [*rows, {"type": "file-history-delta"}])
     after = _read(path, "A")
     assert isinstance(after.reconciled.output, ConfirmedOutput)
@@ -252,29 +253,30 @@ def test_bound_isolation_latch_is_transparent_at_every_turn_position(
     assert after.record_end > before.record_end
 
 
-@pytest.mark.parametrize("side", ["connectors", "web"])
+@pytest.mark.parametrize("kind", ["isolation-latch", "isolation_latch"])
+@pytest.mark.parametrize("side", ["web", "mcp"])
 @pytest.mark.parametrize("position", [1, 2], ids=["before-seal", "after-seal"])
 @pytest.mark.parametrize(
     "variant",
     [
         {"sessionId": "04c0fdcd-f13a-4a50-bed6-c3418dca3c36"},
         {"sessionId": SESSION.upper()},
-        {"side": "connector"},
+        {"side": ""},
         {"side": None},
         {"side": ["web"]},
         {"message": {}},
         {"parentUuid": "seal"},
         {"uuid": None},
         {"isSidechain": True},
-        {"type": "isolation_latch"},
+        {"type": "unknown_latch"},
     ],
 )
 def test_unproven_isolation_latch_shapes_still_prevent_sealing(
-    tmp_path: Path, variant: dict[str, object], position: int, side: str
+    tmp_path: Path, variant: dict[str, object], position: int, side: str, kind: str
 ) -> None:
     path = _record_path(tmp_path)
     rows = _sealed_turn()
-    rows.insert(position, {**_isolation_latch(side), **variant})
+    rows.insert(position, {**_isolation_latch(side, kind), **variant})
     _write_dicts(path, rows)
     assert _read(path, "A").reconciled.output == Indeterminate("ambiguous")
 

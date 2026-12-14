@@ -6,7 +6,7 @@ from itertools import pairwise
 from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
-from base.lm.harness.codex.transcript.rollout import parse_rollout_line
+from base.lm.harness.codex.transcript.rollout import parse_rollout_line, user_response_mirrors
 from base.lm.harness.session.evidence.entries import output_key
 from base.lm.harness.session.evidence.model import (
     Indeterminate,
@@ -101,14 +101,21 @@ def inspect_codex_rows(
     matched = _input(rows, attempt.input_key)
     if matched is None or (receipt is not None and matched[0] != receipt):
         return ReconciledInput(attempt, "unknown", Indeterminate("ambiguous"))
-    anchor, _ = matched
+    anchor, submitted = matched
+    rows = tuple(row for row in rows if _contributes_evidence(row))
     attribution = VerifiedInputBinding("provider_key", attempt.input_key, anchor.item_id)
     empty_mirror = (
         _explicit_empty_mirror(rows, anchor, attempt.binding.session)
         if allow_empty_completion
         else None
     )
-    segment = _segment(rows, anchor, empty_mirror, allow_empty_completion=allow_empty_completion)
+    segment = _segment(
+        rows,
+        anchor,
+        _item(_payload(submitted)),
+        empty_mirror,
+        allow_empty_completion=allow_empty_completion,
+    )
     if isinstance(segment, Indeterminate):
         return ReconciledInput(attempt, "in_context", segment, attribution)
     proof = SegmentProof(attempt.binding, anchor.turn_id, anchor.item_id, attribution)
@@ -144,8 +151,29 @@ def _item(event: Mapping[str, object]) -> Mapping[str, object]:
     return item if is_object_dict(item) else {}
 
 
+def rollout_event_is_causal(event: Mapping[str, object]) -> bool:
+    return event.get("type") in ("task_started", "task_complete", "turn_aborted", "item_completed")
+
+
+def _contributes_evidence(row: RecordRow) -> bool:
+    match row.fields.get("type"):
+        case "event_msg":
+            return rollout_event_is_causal(_payload(row))
+        case "response_item":
+            return _payload(row).get("type") in (
+                "message",
+                "agent_message",
+                "function_call",
+                "function_call_output",
+                "custom_tool_call",
+                "custom_tool_call_output",
+            )
+        case kind:
+            return kind == "compacted" or not isinstance(kind, str) or not kind
+
+
 def _input(rows: Sequence[RecordRow], key: str) -> tuple[CodexInputReceipt, RecordRow] | None:
-    found: list[tuple[CodexInputReceipt, RecordRow]] = []
+    found: tuple[CodexInputReceipt, RecordRow] | None = None
     for row in rows:
         event = _payload(row)
         if row.fields.get("type") != "event_msg" or event.get("type") != "item_completed":
@@ -156,8 +184,12 @@ def _input(rows: Sequence[RecordRow], key: str) -> tuple[CodexInputReceipt, Reco
         turn, item_id = event.get("turn_id"), item.get("id")
         if not isinstance(turn, str) or not turn or not isinstance(item_id, str) or not item_id:
             return None
-        found.append((CodexInputReceipt(turn, item_id), row))
-    return found[0] if len(found) == 1 else None
+        receipt = CodexInputReceipt(turn, item_id)
+        if found is None:
+            found = receipt, row
+        elif receipt != found[0] or item != _item(_payload(found[1])):
+            return None
+    return found
 
 
 def _is_parent_start(event: Mapping[str, object], turn: str) -> bool:
@@ -274,12 +306,12 @@ def _explicit_empty_mirror(
 
 @dataclass(slots=True)
 class _Turn:
+    submitted: Mapping[str, object]
     started: bool = False
     input_seen: bool = False
     output: str | None = None
     seal: str | None = None
     unattributed_output: bool = False
-    raw_user_seen: bool = False
     foreign_roots: dict[str, str] = field(default_factory=dict)
     successor_cut: str | None = None
     raw_calls: set[tuple[str, str]] = field(default_factory=set)
@@ -290,11 +322,12 @@ class _Turn:
 def _segment(
     rows: Sequence[RecordRow],
     anchor: CodexInputReceipt,
+    submitted: Mapping[str, object],
     empty_mirror: int | None,
     *,
     allow_empty_completion: bool,
 ) -> _Segment | Indeterminate:
-    turn = _Turn(empty_final_mirror=empty_mirror)
+    turn = _Turn(submitted, empty_final_mirror=empty_mirror)
     for row in rows:
         if not _observe(turn, row, anchor):
             return Indeterminate("ambiguous")
@@ -325,11 +358,7 @@ def _observe(turn: _Turn, row: RecordRow, anchor: CodexInputReceipt) -> bool:
         return _observe_response(turn, row, payload, anchor.turn_id)
     if not turn.started or turn.successor_cut is not None:
         return True
-    if kind == "event_msg":
-        return payload.get("type") in ("token_count", "thread_settings_applied")
-    if kind == "compacted":
-        return _matches_compaction(payload, anchor.turn_id)
-    return kind in ("turn_context", "world_state", "token_usage_record")
+    return kind == "compacted" and _matches_compaction(payload, anchor.turn_id)
 
 
 def _matches_compaction(payload: Mapping[str, object], turn_id: str) -> bool:
@@ -396,15 +425,14 @@ def _observe_response(
     if turn.successor_cut is not None:
         return True
     if kind == "message" and role == "user":
-        if turn.input_seen or turn.raw_user_seen:
-            return False
-        turn.raw_user_seen = True
         entries = parse_rollout_line({**row.fields, "ordinal": row.offset}, record=MAIN_RECORD)
-        return not any(isinstance(entry, (Anomaly, Notice)) for entry in entries)
+        return not any(isinstance(entry, (Anomaly, Notice)) for entry in entries) and (
+            user_response_mirrors(payload, turn.submitted, native_turn)
+        )
     if kind == "agent_message" or (kind == "message" and role == "assistant"):
         turn.unattributed_output = True
         return True
-    return kind in ("reasoning", "configuration_update", "additional_tools")
+    return False
 
 
 def _provider_context(payload: Mapping[str, object], turn: str) -> bool | None:
@@ -453,12 +481,10 @@ def _turn_event(
         return False
     if kind in ("task_complete", "turn_aborted"):
         return _seal_turn(turn, row, event)
-    if kind != "item_completed":
-        return False
     item = _item(event)
-    if turn.seal and item.get("type") != "CommandExecution":
+    if turn.seal and item.get("type") not in ("CommandExecution", "UserMessage"):
         return False
-    return _turn_item(turn, row, item, anchor)
+    return _turn_item(turn, row, item)
 
 
 def _seal_turn(turn: _Turn, row: RecordRow, event: Mapping[str, object]) -> bool:
@@ -473,14 +499,12 @@ def _seal_turn(turn: _Turn, row: RecordRow, event: Mapping[str, object]) -> bool
     return True
 
 
-def _turn_item(
-    turn: _Turn, row: RecordRow, item: Mapping[str, object], anchor: CodexInputReceipt
-) -> bool:
+def _turn_item(turn: _Turn, row: RecordRow, item: Mapping[str, object]) -> bool:
     entries = parse_rollout_line({**row.fields, "ordinal": row.offset}, record=MAIN_RECORD)
     if any(isinstance(entry, Anomaly) for entry in entries):
         return False
     if item.get("type") == "UserMessage":
-        if turn.input_seen or item.get("id") != anchor.item_id:
+        if item != turn.submitted:
             return False
         turn.input_seen = True
         return True
