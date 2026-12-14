@@ -189,7 +189,13 @@ def _sdk_config(home: Path, port: int | None) -> tuple[dict[str, object], list[d
 
 
 async def start_gateway(
-    home: Path, port: int, owner_port: int, env: dict[str, str], log: BinaryIO
+    home: Path,
+    port: int,
+    owner_port: int,
+    env: dict[str, str],
+    log: BinaryIO,
+    *,
+    browser_origin: str | None = None,
 ) -> asyncio.subprocess.Process:
     return await asyncio.create_subprocess_exec(
         sys.executable,
@@ -205,6 +211,7 @@ async def start_gateway(
         "owner-token",
         "--token-file",
         "gateway-token",
+        *(("--browser-origin", browser_origin) if browser_origin else ()),
         env=env,
         stdout=log,
         stderr=asyncio.subprocess.STDOUT,

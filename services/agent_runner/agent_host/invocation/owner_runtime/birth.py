@@ -430,7 +430,7 @@ def prepare_managed_birth(
     *,
     home: Path,
     uid: int,
-    deployment: str | None,
+    deployment: str | None = None,
 ) -> ManagedBirthState | None:
     if any(entry.managed_birth is not None for entry in config.agents):
         raise ValueError("Managed births must belong to the private runtime state")

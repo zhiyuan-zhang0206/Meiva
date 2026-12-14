@@ -221,8 +221,9 @@ origin. Allow `Set-Cookie` on login and logout, and treat all three session
 resources as uncacheable.
 
 `GET /api/node/auth/check` restores the browser session after reload.
-`POST /api/node/auth/logout` revokes it on the Gateway. Each session expires
-24 hours after issuance or when the Gateway restarts. The opaque cookie
+`POST /api/node/auth/logout` revokes it on the Gateway. Browser sessions
+survive Gateway restarts and expire after 12 hours from login or two hours
+without activity. The opaque cookie
 cannot authorize another origin or be forwarded to the Owner. Existing CLI
 clients still authenticate with their normal Node bearer.
 

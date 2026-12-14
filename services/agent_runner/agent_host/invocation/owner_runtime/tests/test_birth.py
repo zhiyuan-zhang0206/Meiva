@@ -58,6 +58,7 @@ from services.agent_runner.agent_host.invocation.owner_runtime.config import (
     SignedDocument,
     managed_profile_digest,
     read_config,
+    verify_managed_permit,
 )
 from services.agent_runner.agent_host.invocation.owner_runtime.provider_settings import (
     harness_config,
@@ -280,14 +281,42 @@ def test_signed_birth_profiles_keep_private_separate_workspaces(
     if failure is not None:
         with pytest.raises(PeerContractError, match=failure):
             _ = prepare_managed_birth(
-                configured, home=request.home, uid=os.geteuid(), deployment=permit.deployment
+                configured, home=request.home, uid=os.geteuid(), deployment="2" * 40
             )
         assert not (request.home / "state" / "managed-chat-births.json").exists()
     else:
         state = prepare_managed_birth(
-            configured, home=request.home, uid=os.geteuid(), deployment=permit.deployment
+            configured, home=request.home, uid=os.geteuid(), deployment="2" * 40
         )
         assert state is not None and state.profiles == ((profile, permit),)
+
+        trust = verify_document(signed_membership())
+        assert verify_managed_permit(configured, scope, trust, None) == permit
+        for field, value in (
+            ("node", "other-node"),
+            ("node_public_key", "f" * 64),
+            ("profile_sha256", "f" * 64),
+            ("cluster", "other-cluster"),
+            ("genesis_digest", "f" * 64),
+        ):
+            changed_payload = permit.model_copy(update={field: value}).signing_bytes()
+            changed_scope = ScopedChatBirth(
+                profile=profile,
+                permit=SignedDocument(
+                    payload=changed_payload.decode(),
+                    signature=KEYS[OPERATOR].sign(changed_payload).hex(),
+                ),
+            )
+            with pytest.raises(PeerContractError, match="enrolled identity and profile"):
+                _ = verify_managed_permit(configured, changed_scope, trust)
+        invalid_signature = ScopedChatBirth(
+            profile=profile,
+            permit=SignedDocument(
+                payload=payload.decode(), signature=KEYS["mini"].sign(payload).hex()
+            ),
+        )
+        with pytest.raises(PeerContractError, match="enrolled identity and profile"):
+            _ = verify_managed_permit(configured, invalid_signature, trust)
 
 
 @pytest.mark.parametrize("enrolled", [True, False])

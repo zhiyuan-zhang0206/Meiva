@@ -28,7 +28,7 @@ from base.agents.upload_delivery.owner_attachments import (
 )
 from base.api_contracts.ask import AnswerQuestions
 from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq
-from base.clock import SYSTEM_TIMERS
+from base.clock import SYSTEM_TIMERS, utc_now
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 from base.host.net.auth import bearer_header, new_session_id
 from gateway.http.live_chat import stream_live_chat
@@ -372,6 +372,7 @@ def create_app(
     owner_token: str,
     live_chat_labels: LiveChatLabels | None = None,
     browser_origins: tuple[str, ...] = (),
+    session_db_path: Path | None = None,
 ) -> FastAPI:
     if gateway_token == owner_token or not (gateway_token and owner_token):
         raise ValueError("The Node gateway and owner must use distinct, nonempty tokens")
@@ -391,6 +392,8 @@ def create_app(
         browser_origins,
         SYSTEM_TIMERS.monotonic,
         lambda: new_session_id(random.SystemRandom()),
+        session_db_path=session_db_path,
+        wall_clock=lambda: utc_now().timestamp(),
     )
 
     async def call_owner(path: str, payload: dict[str, object]) -> Response:
@@ -487,6 +490,7 @@ def main() -> None:
             owner_token=_read_token(home, args.owner_token_file),
             live_chat_labels=labels,
             browser_origins=tuple(args.browser_origin),
+            session_db_path=home / "state" / "node-browser-sessions.sqlite3",
         )
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
