@@ -28,7 +28,7 @@ it("keeps unsupported actions off the network and closes the Node session on log
   await expect(api.logout()).resolves.toEqual({ ok: true });
   await expect(api.checkAuth()).resolves.toEqual({ authenticated: false });
   expect(() => api.getAgent(42)).toThrow("Sign in");
-  expect(fetch.mock.calls.map(([path]) => path)).toEqual([rosterPath]);
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual([]);
   expect(openUpload).not.toHaveBeenCalled();
 });
 
@@ -58,7 +58,7 @@ describe("Node Status adapter", () => {
     await expect(api.nodeStatus.balances?.()).resolves.toEqual(balances);
     await expect(api.getSystemStatus()).rejects.toMatchObject({ status: 405 });
     await expect(api.getStatsDashboard(0)).rejects.toMatchObject({ status: 405 });
-    expect(fetch.mock.calls.slice(1).map(([url, init]) => [url, new Headers(init.headers).get("X-Meiva-Browser-Origin")])).toEqual([
+    expect(fetch.mock.calls.map(([url, init]) => [url, new Headers(init.headers).get("X-Meiva-Browser-Origin")])).toEqual([
       ["/api/node/status/live", nodeBrowserOrigin()],
       ["/api/node/status/usage?hours=0", nodeBrowserOrigin()],
       ["/api/node/status/balances", nodeBrowserOrigin()],
@@ -90,9 +90,7 @@ describe("Node Status adapter", () => {
     const { api, fetch } = setup(() => Promise.resolve(Response.json(live)));
     await api.login("operator", "fixture");
     await expect(api.nodeStatus.read()).resolves.toEqual(live);
-    expect(fetch.mock.calls.map(([path]) => path)).toEqual([
-      "/api/node/chat/live/agents", "/api/node/status/live",
-    ]);
+    expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/node/status/live"]);
   });
 
   it("invalidates the browser session on an expired operator bearer", async () => {

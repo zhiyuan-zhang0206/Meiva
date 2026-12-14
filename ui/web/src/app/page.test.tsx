@@ -8,16 +8,55 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, screen } from "@testing-library/react";
 import {  } from "@/test-support/render";
 import { useState } from "react";
-import { WallClockProvider, type LiveContinuationView } from "@/lib/transport/transport-context";
+import { ApiProvider, useLiveChatView, WallClockProvider, type LiveContinuationView } from "@/lib/transport/transport-context";
+import { createFrozenChatApi } from "@/lib/transport/frozen-chat/api";
+import type { HttpTransport } from "@/lib/transport/transport";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0 } from "@/lib/layout/layout";
 import { LAYOUT_INVARIANTS, LAYOUT_VIEWPORT_TIERS } from "@/lib/layout/layout";
 import { transport } from "@/test-support/fake-api";
 import { deferred } from "@/test-support/deferred";
 import { cleanupHomePageTest, HomePageBound as HomePage, homePageProps, HomePageView, hooksState, inspectorMockState, makeAgent, makeItem, resetHomePageTestState, setReplySuggestions, setPendingQuestions, wrap } from "./page-test-mock";
+import { LiveChat } from "./live-conversation";
 
 afterEach(cleanupHomePageTest);
 beforeEach(resetHomePageTestState);
+
+it("shows a retry after an authenticated live roster fails and clears it on recovery", async () => {
+  const roster = vi.fn<() => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ detail: "Roster unavailable" }, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ agents: [] }));
+  const fetch = vi.fn<HttpTransport["fetch"]>((path) => {
+    if (path === "/api/node/auth/check") return Promise.resolve(Response.json({ authenticated: true }));
+    expect(path).toBe("/api/node/chat/live/agents");
+    return roster();
+  });
+  const api = createFrozenChatApi({
+    fetch, openUpload: vi.fn(), now: () => 0,
+    keys: { randomUUID: () => "fixture", getRandomValues: (data) => data },
+  }, vi.fn(), () => "http://localhost:3000");
+  await expect(api.checkAuth()).resolves.toEqual({ authenticated: true });
+
+  function SelectedChat() {
+    const live = useLiveChatView();
+    const props = homePageProps();
+    return <HomePageView {...props} agents={{ ...props.agents, activeId: null, activeAgent: undefined }}
+      selectedAddress={405} liveRoster={live ?? undefined} />;
+  }
+  wrap(<ApiProvider api={api} frozenChat>
+    <LiveChat client={api.liveChat} getJournal={() => null}><SelectedChat /></LiveChat>
+  </ApiProvider>);
+
+  expect(await screen.findByText("Could not load live conversations.")).toBeTruthy();
+  expect(roster).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("This conversation is unavailable.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(roster).toHaveBeenCalledTimes(2);
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual([
+    "/api/node/auth/check", "/api/node/chat/live/agents", "/api/node/chat/live/agents",
+  ]);
+});
 
 it("opens a reply file from Inspector and remembers it when toggling Inspector", async () => {
   const agent = "018f4a49-52fd-7afd-8291-c1e0ec45a121";

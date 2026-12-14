@@ -25,6 +25,7 @@
   "deliveringUploadsHint": "Delivering file(s) to agent…",
   "composerInput": "Message your agent",
   "liveConversationUnavailable": "This conversation is unavailable.",
+  "liveRosterUnavailable": "Could not load live conversations.",
   "composerPlaceholder": "Send a message",
   "replySuggestionKeys": "Up/Down to choose, Tab or Right Arrow to apply, then Enter to send.",
   "failed": "Failed",

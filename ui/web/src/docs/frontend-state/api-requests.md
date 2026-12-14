@@ -44,6 +44,12 @@ a module that cannot call a hook takes the client as a required parameter
 `use-harness-availability.ts:snapshotQuery`). All of them throw outside their provider;
 only the composition root itself imports `api.ts`.
 
+In live-only Node Chat, the browser cookie check establishes the session before
+the agent roster loads. Live Chat's query fetches the roster and installs the
+verified grants for per-agent actions. A stalled or failed roster read shows a
+retry in Chat and pauses automatic refresh until the next successful read. A
+401 still invalidates the browser session.
+
 ## Test boundary
 
 Plans are asserted as values: a path, an init, a verdict, the next delivery

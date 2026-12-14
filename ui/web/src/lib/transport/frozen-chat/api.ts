@@ -7,11 +7,12 @@ import { ApiError } from "../gateway/plans";
 import { readNodeBalances, readNodeUsage, readNodeStatus } from "./status";
 import { createLiveChatClient, INBOX_REJECTED_BEFORE_ADMISSION, LIVE_ROSTER, type LiveChatClient } from "./live";
 import { readLiveChatStream, type LiveChatFrame } from "./live-stream";
-import { readLiveRoster, type LiveChatAgent } from "./live-wire";
+import type { LiveChatAgent } from "./live-wire";
 
 const STATUS = "/api/node/status";
 const AUTH = "/api/node/auth";
 const BROWSER_ORIGIN = "X-Meiva-Browser-Origin";
+const LIVE_ROSTER_TIMEOUT_MS = 12_000;
 
 interface NodeSession {
   readonly origin: string;
@@ -24,6 +25,11 @@ function signInRequired(): ApiError {
 
 function missingAction(): ApiError {
   return new ApiError(405, "This action is unavailable in Node Chat.");
+}
+
+function rosterReadSignal(signal?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(LIVE_ROSTER_TIMEOUT_MS);
+  return signal === undefined ? timeout : AbortSignal.any([signal, timeout]);
 }
 
 async function readSigned(transport: HttpTransport, path: string, origin: string, signal?: AbortSignal, body?: unknown, login?: string): Promise<unknown> {
@@ -85,7 +91,8 @@ export function createFrozenChatApi(transport: HttpTransport, sessionInvalid: ()
 
   async function requestLive(path: string, signal?: AbortSignal, body?: unknown) {
     const current = authorized();
-    const payload = await readSigned(transport, path, current.origin, signal, body).catch((error: unknown) => {
+    const requestSignal = path === LIVE_ROSTER ? rosterReadSignal(signal) : signal;
+    const payload = await readSigned(transport, path, current.origin, requestSignal, body).catch((error: unknown) => {
       if (session === current && error instanceof ApiError && error.status === 401) {
         session = null;
         sessionInvalid();
@@ -93,6 +100,7 @@ export function createFrozenChatApi(transport: HttpTransport, sessionInvalid: ()
       throw error;
     });
     if (session !== current || signal?.aborted) throw new DOMException("Chat request expired", "AbortError");
+    requestSignal?.throwIfAborted();
     return payload;
   }
 
@@ -121,13 +129,8 @@ export function createFrozenChatApi(transport: HttpTransport, sessionInvalid: ()
       return null;
     }
     if (session?.origin === origin) return session;
-    const live = await readSigned(transport, LIVE_ROSTER, origin)
-      .then(readLiveRoster).catch((error: unknown) => {
-        if (error instanceof ApiError && error.status === 401) throw error;
-        return [];
-      });
     if (revision !== sessionRevision) throw new DOMException("Chat session changed", "AbortError");
-    session = { origin, liveAgents: new Map(live.map((row) => [row.agent, row])) };
+    session = { origin, liveAgents: new Map() };
     return session;
   }
 

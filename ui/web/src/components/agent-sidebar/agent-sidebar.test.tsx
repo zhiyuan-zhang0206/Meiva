@@ -126,7 +126,7 @@ it("shows live unread state and can unhide a parent without losing its visible c
   ] as const;
   const updateView = vi.fn().mockResolvedValue(undefined);
   const { container } = wrap(
-    <LiveChatViewProvider value={{ agents: roster, updateView, failed: false, loading: false }}>
+    <LiveChatViewProvider value={{ agents: roster, updateView, loading: false }}>
       <AgentSidebar {...handlers} agents={[]} liveAgents={roster} />
     </LiveChatViewProvider>,
   );

@@ -129,8 +129,7 @@ function HomePageWiring({ bfcacheId, agentId, agent, selectedAddress, switchingC
       continuation={live?.continuation}
       selectedAddress={selectedAddress}
       liveAgents={liveAgents}
-      liveLoading={live?.loading}
-      liveUnavailable={live?.failed}
+      liveRoster={live ?? undefined}
       inspector={inspector}
       settings={settings}
       timeline={timeline}

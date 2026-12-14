@@ -38,7 +38,7 @@ describe("live Chat transport", () => {
       await expect(client.timeline(live.agent, null, signalled)).rejects.toMatchObject({ status: 404 });
       expect(await api.checkAuth()).toEqual({ authenticated: true });
       expect(notify).not.toHaveBeenCalled();
-      expect(fetch.mock.calls.map(([path]) => path)).toEqual([rosterPath, rosterPath]);
+      expect(fetch.mock.calls.map(([path]) => path)).toEqual([rosterPath]);
     }
   });
 
@@ -395,6 +395,41 @@ it("rejects older and newer generations while keeping the Node session", async (
   }
 });
 
+it("signs in and restores a browser session while the live roster is held", async () => {
+  const requested = Promise.withResolvers<"roster requested">();
+  const response = Promise.withResolvers<Response>();
+  const fetch = vi.fn<HttpTransport["fetch"]>((path) => {
+    expect(path).toBe(rosterPath);
+    requested.resolve("roster requested");
+    return response.promise;
+  });
+  const transport: HttpTransport = {
+    fetch: nodeSessionFetch(fetch), openUpload: vi.fn(), now: () => 0,
+    keys: { randomUUID: () => "fixture", getRandomValues: (data) => data },
+  };
+  const open = () => createFrozenChatApi(transport, vi.fn(), nodeBrowserOrigin);
+  const first = open();
+  await expect(Promise.race([first.login("operator", "fixture"), requested.promise])).resolves.toEqual({ ok: true });
+
+  const reloaded = open();
+  await expect(Promise.race([reloaded.checkAuth(), requested.promise])).resolves.toEqual({ authenticated: true });
+  expect(fetch).not.toHaveBeenCalled();
+  expect(() => reloaded.liveChat.prepareSubmit(live)).toThrow("unavailable");
+
+  const roster = reloaded.liveChat.roster(signalled);
+  await requested.promise;
+  response.resolve(Response.json({ agents: [live] }));
+  await expect(roster).resolves.toEqual([live]);
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it("expires the browser session when the live roster rejects it", async () => {
+  const { api, client, notify } = await connected(() => Promise.resolve(new Response(null, { status: 401 })));
+  await expect(client.roster(signalled)).rejects.toMatchObject({ status: 401 });
+  expect(notify).toHaveBeenCalledTimes(1);
+  await expect(api.checkAuth()).resolves.toEqual({ authenticated: false });
+});
+
 it("signs in and sends to agents with and without numeric aliases", async () => {
   const uuidOnly: LiveChatAgent = {
     ...live, agent: "018f4a49-52fd-7afd-8291-c1e0ec45a122", alias: null, node: "node-y",
@@ -417,6 +452,7 @@ it("signs in and sends to agents with and without numeric aliases", async () => 
   await expect(api.login("operator", "fixture")).resolves.toEqual({ ok: true });
   expect(await api.checkAuth()).toEqual({ authenticated: true });
   expect(await api.getAgentRoster()).toEqual({ agents: [], ancestors: [] });
+  expect(await api.liveChat.roster(signalled)).toEqual([live, uuidOnly]);
   for (const row of [live, uuidOnly]) await api.liveChat.prepareSubmit(row)(key, "new input");
   expect(fetch.mock.calls.map(([path]) => path)).toEqual([
     rosterPath, ...[live, uuidOnly].map(({ agent, generation }) => `/api/node/agents/${agent}/inbox?generation=${generation}`),
