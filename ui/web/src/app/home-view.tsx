@@ -479,12 +479,7 @@ function HomeContent({
   const [stageQueue, setStageQueue] = useState<StageQueueBatch | null>(null);
   const [deliveringBatch, setDeliveringBatch] = useState<DeliveredUploadStatus | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const [sendingChat, setSendingChat] = useState<{
-    agentId: number;
-    browserSendId: string;
-    content: string;
-    quote?: Quote;
-  } | null>(null);
+  const [inFlightSends, setInFlightSends] = useState<ReadonlyMap<number, string>>(new Map());
 
   const uploadHandler = useCallback(
     (files: File[]): Promise<void> => {
@@ -516,17 +511,12 @@ function HomeContent({
   const { messages: legacyPendingMessages, refreshAfterSend } = usePendingMessages(frozenChat ? null : activeId, showError);
   const pendingMessages = resumed?.pendingMessages ?? legacyPendingMessages;
   const liveItemsForDedup = resumed?.items ?? items;
+  const inFlightSend = activeId == null ? undefined : inFlightSends.get(activeId);
   const visiblePendingMessages = useMemo(
-    () => withoutTimelineDuplicates(pendingMessages, liveItemsForDedup),
-    [pendingMessages, liveItemsForDedup],
+    () => withoutTimelineDuplicates(pendingMessages, liveItemsForDedup)
+      .filter((message) => inFlightSend === undefined || message.browser_send_id !== inFlightSend),
+    [pendingMessages, liveItemsForDedup, inFlightSend],
   );
-  const sendingForSelection = sendingChat?.agentId === activeId ? sendingChat : null;
-  const sendingSeen = sendingForSelection !== null && (
-    pendingMessages.some((item) => item.browser_send_id === sendingForSelection.browserSendId) ||
-    items.some((item) => item.browser_send_id === sendingForSelection.browserSendId)
-  );
-  if (sendingSeen) setSendingChat(null);
-  const visibleSendingChat = resumed ? resumed.sendingChat ?? null : sendingSeen ? null : sendingForSelection;
   const activeAgentRunning = isAgentRunning(activeAgent);
   const agentReportsRunning = activeAgent?.status === "running";
   const agentBusy = agentReportsRunning;
@@ -540,8 +530,7 @@ function HomeContent({
     ): Promise<boolean> => {
       if (activeId == null) return false;
       const submitMs = wallNow();
-      const sending = { agentId: activeId, browserSendId: clientMessageId, content, quote };
-      setSendingChat(sending);
+      setInFlightSends((current) => new Map(current).set(activeId, clientMessageId));
       try {
         const receipt = await client.sendMessage(activeId, content, clientMessageId, quote);
         const id = receipt.inbound_id;
@@ -560,7 +549,11 @@ function HomeContent({
         showError(`Send failed: ${errMsg(e)}`);
         return false;
       } finally {
-        setSendingChat((current) => current === sending ? null : current);
+        setInFlightSends((current) => {
+          const next = new Map(current);
+          if (next.get(activeId) === clientMessageId) next.delete(activeId);
+          return next;
+        });
       }
     },
     [activeId, client, refreshAfterSend, retryTimeline, showError, t, wallNow],
@@ -781,7 +774,6 @@ function HomeContent({
             >
               <PendingStrip
                 items={visiblePendingMessages}
-                sendingChat={visibleSendingChat}
                 owner={resumed}
                 deliveringBatch={deliveringBatch}
                 maxWidthCss={composerMaxWidth}
@@ -821,7 +813,7 @@ function HomeContent({
                   mode={composerMode}
                   emptyConversation={(resumed?.available === true || (activeId !== null && sourceReady && !timeline.historyUnmigrated && !timelineError)) &&
                     !timelineWorking && !hasMoreOlder && displayedItems.length === 0 &&
-                    visiblePendingMessages.length === 0 && visibleSendingChat === null && pendingQuestions.length === 0 && !resumed?.pendingQuestions?.length}
+                    visiblePendingMessages.length === 0 && pendingQuestions.length === 0 && !resumed?.pendingQuestions?.length}
                   onSend={resumed?.submit ?? ((content, files, key, quote) =>
                     handleSend(content, files, key, quote && !isOwnerQuote(quote) ? quote : undefined))}
                   onStop={resumed?.stop ?? handleStop}

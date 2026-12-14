@@ -90,15 +90,20 @@ it("keeps input and publication times independent of missing messages and Owner 
 });
 
 it("moves only unclaimed operator input into the pending queue and keeps its inbox identity", () => {
-  const operator = { ...fresh, status: "received", reply: null } as const;
+  const browserSendId = "web-send:d893592e-bbd0-4af6-9ea0-c95c15f05700";
+  const operator = { ...fresh, status: "received", reply: null, browser_send_id: browserSendId } as const;
   const other = { ...operator, inbox_id: 2, input_source: "other" } as const;
   const claimed = { ...operator, status: "running" } as const;
   expect(livePendingMessages([operator, other], agent)).toEqual([
-    expect.objectContaining({ id: operator.inbox_id, content: operator.input, sender: "user" }),
+    expect.objectContaining({
+      id: operator.inbox_id, content: operator.input, sender: "user", browser_send_id: browserSendId,
+    }),
   ]);
   expect(currentTimelineItems(undefined, [operator, other], "", agent).map((item) => item.inbound_id))
     .toEqual([other.inbox_id]);
   expect(livePendingMessages([claimed, other], agent)).toEqual([]);
-  expect(currentTimelineItems(undefined, [claimed, other], "", agent).map((item) => item.inbound_id))
-    .toEqual([operator.inbox_id, other.inbox_id]);
+  expect(currentTimelineItems(undefined, [claimed, other], "", agent)).toEqual([
+    expect.objectContaining({ inbound_id: operator.inbox_id, browser_send_id: browserSendId }),
+    expect.objectContaining({ inbound_id: other.inbox_id }),
+  ]);
 });

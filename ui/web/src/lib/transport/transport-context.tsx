@@ -83,7 +83,6 @@ export interface LiveContinuationView {
   readonly hasActiveWork: boolean;
   readonly activeTurnStartedAt?: string | null;
   readonly pendingMessages?: readonly PendingChatMessage[];
-  readonly sendingChat?: { content: string; quote?: ChatQuote } | null;
   readonly canSend: boolean;
   readonly canStop: boolean;
   readonly pendingQuestions?: readonly QuestionDisplay[];

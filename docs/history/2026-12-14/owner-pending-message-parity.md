@@ -12,3 +12,6 @@ The operator watch wakes after a durable mutation. An enqueue can commit while
 the executor is busy or fenced, so executor progress alone cannot keep another
 browser tab current. A fresh HTTP receipt bridges the sender to the next watch
 read. If the watch arrives first, the browser send ID identifies the same input.
+
+See [the send feedback decision](owner-pending-send-feedback.md) for the
+follow-up on when the sender sees the pending row.

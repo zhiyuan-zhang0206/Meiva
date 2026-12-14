@@ -19,13 +19,6 @@ function savedSend(journal: PendingSendIO | null, agent: string) {
   catch { return "sendJournalUnavailable"; }
 }
 
-interface SendingChat {
-  agentId: string;
-  browserSendId: string;
-  content: string;
-  quote?: ChatQuote;
-}
-
 interface PendingReceipt {
   scope: string;
   message: PendingChatMessage;
@@ -49,7 +42,7 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
   const t = useTranslations("node");
   const queryClient = useQueryClient();
   const [sendIssues, setSendIssues] = useState<ReadonlyMap<string, SendIssue>>(() => new Map());
-  const [sendingChat, setSendingChat] = useState<SendingChat | null>(null);
+  const [inFlightSends, setInFlightSends] = useState<ReadonlyMap<string, string>>(new Map());
   const [receipts, setReceipts] = useState<PendingReceipt[]>([]);
   const [readerPull, setReaderPull] = useState(false);
   const agent = row?.agent;
@@ -137,12 +130,12 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
   const unseenReceipts = receipts.filter(({ scope: target, message }) =>
     target !== scope || !observed.has(message.id));
   if (unseenReceipts.length !== receipts.length) setReceipts(unseenReceipts);
-  const sendingForAgent = sendingChat && sendingChat.agentId === agent ? sendingChat : null;
-  const observedSend = sendingForAgent && entries.some((entry) => entry.browser_send_id === sendingForAgent.browserSendId);
+  const inFlightSend = inFlightSends.get(scope);
   const pendingMessages = agent === undefined ? [] : [
     ...livePendingMessages(entries, agent),
     ...unseenReceipts.filter((receipt) => receipt.scope === scope).map(({ message }) => message),
-  ].sort((left, right) => left.id - right.id);
+  ].filter((message) => inFlightSend === undefined || message.browser_send_id !== inFlightSend)
+    .sort((left, right) => left.id - right.id);
   const stopNeedsReview = active === null && latest?.status === "reconciliation_required" &&
     latest.cancel_requested === true;
   const stopUnconfirmed = target?.isError === true && !requested;
@@ -167,14 +160,14 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
       setSendIssue(error instanceof RetryTextMismatch ? "retryTextMismatch" : "sendJournalUnavailable");
       return false;
     }
-    const sending = { agentId: row.agent, browserSendId: attempt.key.replace(/^node-send-v2:/, "web-send:"), content, quote };
-    setSendingChat(sending);
+    const browserSendId = attempt.key.replace(/^node-send-v2:/, "web-send:");
+    setInFlightSends((current) => new Map(current).set(scope, browserSendId));
     try {
       const receipt = await send(attempt.key, content, reference, files);
       if (receipt.inserted) {
         const message: PendingChatMessage = {
           id: receipt.inboxId, content, quote, images: null, source: "user", sender: "user",
-          browser_send_id: sending.browserSendId,
+          browser_send_id: browserSendId,
           files: ownerFiles({ attachments: receipt.attachments, generation: row.generation }, row.agent),
         };
         setReceipts((current) => [...current, { scope, message }]);
@@ -194,7 +187,11 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
       }
       return false;
     } finally {
-      setSendingChat((current) => current === sending ? null : current);
+      setInFlightSends((current) => {
+        const next = new Map(current);
+        if (next.get(scope) === browserSendId) next.delete(scope);
+        return next;
+      });
     }
     try {
       completeLiveSend(journal, row.agent, attempt.key);
@@ -209,7 +206,6 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
     hasActiveWork: active !== null,
     activeTurnStartedAt: active?.input_created_at ?? null,
     pendingMessages,
-    sendingChat: observedSend ? null : sendingForAgent,
     canSend, canStop,
     available,
     observedPublication: scopedData?.pages[0]?.entries.reduce<string | null>((latest, turn) => {
