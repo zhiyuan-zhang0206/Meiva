@@ -11,6 +11,7 @@ import pytest
 from pydantic import JsonValue, TypeAdapter
 
 from base.cluster.authority.peer_contract.tests.signing import AGENT, OTHER_AGENT
+from base.db.sqlite.write import write_transaction
 from gateway.http.tests.node_fixture import (
     GATEWAY_TOKEN,
     get_when,
@@ -36,8 +37,10 @@ def _rows(response: httpx.Response) -> list[dict[str, JsonValue]]:
     return _ROWS.validate_python(_OBJECT.validate_json(response.content)["entries"])
 
 
-def _expected(status: str) -> list[dict[str, str]]:
-    return [{"id": "1", "name": "Web search", "status": status}]
+def _expected(status: str, count: int = 1) -> list[dict[str, str]]:
+    return [
+        {"id": str(index), "name": "Web search", "status": status} for index in range(1, count + 1)
+    ]
 
 
 async def _head(lines: AsyncIterator[str]) -> None:
@@ -56,16 +59,19 @@ async def _send(client: httpx.AsyncClient, ingress: str, prompt: str) -> None:
     assert response.status_code == 200, response.text
 
 
-async def _live_transition(client: httpx.AsyncClient, ingress: str, target: Path) -> None:
+async def _live_transition(
+    client: httpx.AsyncClient, ingress: str, target: Path, *, long_work: bool
+) -> None:
+    count = 129 if long_work else 1
     async with client.stream("GET", f"{ingress}{_AGENT}/stream?generation=0") as stream:
         assert stream.status_code == 200
         lines = stream.aiter_lines()
         assert await anext(lines) == "event: reset"
-        await _send(client, ingress, "fixture work step")
+        await _send(client, ingress, "fixture long work" if long_work else "fixture work step")
         while True:
             await _head(lines)
             row = _rows(await client.get(f"{ingress}{_TIMELINE}"))[0]
-            if row.get("work_steps") == _expected("running"):
+            if row.get("work_steps") == _expected("running", count):
                 assert row["status"] == "running" and row["reply"] is None
                 break
         (project,) = (target / "claude-config" / "projects").iterdir()
@@ -75,7 +81,7 @@ async def _live_transition(client: httpx.AsyncClient, ingress: str, target: Path
             (terminal,) = _rows(await client.get(f"{ingress}{_TIMELINE}"))
             if terminal["status"] == "completed":
                 assert terminal["inbox_id"] == row["inbox_id"]
-                assert terminal["work_steps"] == _expected("completed")
+                assert terminal["work_steps"] == _expected("completed", count)
                 break
 
 
@@ -165,7 +171,26 @@ async def _agy_transition(
                 return
 
 
-@pytest.mark.parametrize("provider", ["claude", "agy-record-first", "agy-notification-first"])
+async def _check_legacy_work_prefix(client: httpx.AsyncClient, ingress: str, target: Path) -> None:
+    database = target / "state" / "agents" / str(AGENT) / "agent.db"
+    with write_transaction(database, darwin=False, timeout_s=3) as conn:
+        _ = conn.execute("DELETE FROM owner_turn_work_steps WHERE ordinal > 64")
+    (verified,) = _rows(await client.get(f"{ingress}{_TIMELINE}"))
+    assert verified["work_steps"] == _expected("completed", 129)
+    with write_transaction(database, darwin=False, timeout_s=3) as conn:
+        assert conn.execute("SELECT count(*) FROM owner_turn_work_steps").fetchone() == (64,)
+        _ = conn.execute("UPDATE owner_turn_work_steps SET status='running' WHERE ordinal=1")
+    (different_prefix,) = _rows(await client.get(f"{ingress}{_TIMELINE}"))
+    expected = _expected("completed", 64)
+    expected[0]["status"] = "running"
+    assert different_prefix["work_steps"] == expected
+    with write_transaction(database, darwin=False, timeout_s=3) as conn:
+        _ = conn.execute("UPDATE owner_turn_work_steps SET status='completed' WHERE ordinal=1")
+
+
+@pytest.mark.parametrize(
+    "provider", ["claude", "claude-long", "agy-record-first", "agy-notification-first"]
+)
 async def test_work_steps_use_scoped_sse_and_survive_owner_restart(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int], provider: str
 ) -> None:
@@ -185,7 +210,9 @@ async def test_work_steps_use_scoped_sse_and_survive_owner_restart(
     ]
     delayed = provider == "agy-notification-first"
     agy_home = (
-        _agy_fixture(config, target, record_delayed=delayed) if provider != "claude" else None
+        _agy_fixture(config, target, record_delayed=delayed)
+        if provider.startswith("agy-")
+        else None
     )
     _ = owner.write_text(json.dumps(config))
     ingress = f"http://127.0.0.1:{source_gateway}"
@@ -211,14 +238,18 @@ async def test_work_steps_use_scoped_sse_and_survive_owner_restart(
             )
             async with asyncio.timeout(15):
                 if agy_home is None:
-                    await _live_transition(client, ingress, target)
+                    await _live_transition(
+                        client, ingress, target, long_work=provider == "claude-long"
+                    )
                 else:
                     await _agy_transition(client, ingress, agy_home, record_delayed=delayed)
-            if agy_home is None:
+            if provider == "claude":
                 await _send(client, ingress, "fixture legacy work")
                 before = _rows(await get_when(client, f"{ingress}{_TIMELINE}", _settled))
                 assert [row.get("work_steps") for row in before] == [_expected("completed")] * 2
             else:
+                if provider == "claude-long":
+                    await _check_legacy_work_prefix(client, ingress, target)
                 before = _rows(await client.get(f"{ingress}{_TIMELINE}"))
 
         def settled(response: httpx.Response) -> bool:

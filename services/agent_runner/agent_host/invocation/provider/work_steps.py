@@ -3,7 +3,6 @@ from dataclasses import dataclass, field
 
 from base.lm.harness import BridgeEvent, ToolResult, ToolUse, TurnStarted
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
-    MAX_OWNER_WORK_STEPS,
     OwnerWorkName,
     OwnerWorkStep,
 )
@@ -129,7 +128,7 @@ class ProviderWorkSteps:
             return None
         before = self._steps.get(key)
         if isinstance(event, ToolUse):
-            if before is not None or len(self._steps) >= MAX_OWNER_WORK_STEPS:
+            if before is not None:
                 return None
             step = OwnerWorkStep(
                 id=str(len(self._steps) + 1), name=safe_work_name(event.name), status="running"

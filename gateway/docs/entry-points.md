@@ -146,15 +146,25 @@ legacy API.
 An operator Chat turn may include `work_steps` on the existing timeline entry.
 Each step has a turn-local string `id`, a fixed display `name`, and the last
 observed `status` (`running`, `completed`, or `failed`). A step without a proven
-result retains its observed status. The Owner keeps up to 64 steps for a turn.
-The step summaries carry neither provider identifiers nor payloads.
+result retains its observed status. The timeline page size applies to turns,
+and each turn carries all recorded steps. Step summaries contain only the
+public name, turn-local identity, and status.
 
 The current Owner uses the same scoped timeline grant for both steps and
 replies. The existing `timeline_head` SSE event asks clients to read the page
 again, including updates to an entry with the same inbox ID. The persisted
 page supplies the steps after browser or Owner restart, on either ingress.
-An older, completed Claude turn can also supply steps from its verified
-public reply record. Imported text-only messages keep their existing shape.
+A completed external turn can also supply steps from its verified public reply
+record. When a prior Owner recorded exactly 64 steps, the page adds a sealed
+tail only if the verified projection matches all recorded entries in order and
+status. This recovery leaves the journal intact. Imported text-only messages
+keep their existing shape.
+
+Deploy the Chat client before Owners can emit more than 64 steps. Keep that
+client when rolling Owners back. An Owner version that validates two-digit
+step IDs can only read an Agent journal with no three-digit step IDs yet.
+The first write beyond the old journal constraint upgrades the table in the
+same SQLite transaction as the new step.
 
 ### Live Chat roster metadata
 

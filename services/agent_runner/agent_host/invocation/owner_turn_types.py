@@ -10,13 +10,12 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from base.agents.history.runtime_locators import RecordHarness
 from base.agents.inbox.owner_write import DeliveryReceipt
 from base.agents.inbox.sqlite_store import OwnerInboundFact
-from base.api_contracts.runtime_event import MAX_SEQ
+from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.trust import ClusterTrust
 
 _Reference = Annotated[str, Field(min_length=1, max_length=16384, pattern=r"\S")]
 type OwnerProviderStatus = Literal["refused", "permission_denied", "limit_reached"]
-MAX_OWNER_WORK_STEPS = 64
 
 type OwnerWorkName = Literal[
     "Read file",
@@ -36,7 +35,7 @@ type OwnerWorkName = Literal[
 class OwnerWorkStep(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
 
-    id: str = Field(pattern=r"^[1-9][0-9]?$", max_length=2)
+    id: ConfirmedSeq
     name: OwnerWorkName
     status: Literal["running", "completed", "failed"]
 

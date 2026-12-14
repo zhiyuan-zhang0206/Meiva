@@ -104,12 +104,16 @@ async def test_antigravity_owner_pins_reply_bytes_across_a_new_process(
         _ = read_agy_owner_reply(home, second)
 
 
+@pytest.mark.parametrize("call_count", [1, 129])
 async def test_antigravity_owner_requires_current_projection_and_seals_multi_step_turn(
     tmp_path: Path,
+    call_count: int,
 ) -> None:
     root = tmp_path.resolve()
     (root / "multi-step").touch()
     (root / "refuse").touch()
+    if call_count > 1:
+        (root / "many-native-work-steps").touch()
     config = _fixture_config(root, root)
     steps: list[OwnerWorkStep] = []
 
@@ -142,7 +146,8 @@ async def test_antigravity_owner_requires_current_projection_and_seals_multi_ste
     text, recovered_steps = work
     assert text == "intermediate planner step\nreply 1: fixture text"
     assert [step.model_dump() for step in recovered_steps] == [
-        {"id": "1", "name": "Read file", "status": "completed"}
+        {"id": str(index), "name": "Read file", "status": "completed"}
+        for index in range(1, call_count + 1)
     ]
     assert read_agy_reply_with_work(root, verified, "other", project_reply="\n".join) == (
         text,

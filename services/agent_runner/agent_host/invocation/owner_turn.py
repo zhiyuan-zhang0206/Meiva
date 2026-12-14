@@ -26,6 +26,7 @@ from services.agent_runner.agent_host.invocation.owner_local import (
 )
 from services.agent_runner.agent_host.invocation.owner_native_stop import has_native_admission
 from services.agent_runner.agent_host.invocation.owner_turn_store import (
+    LEGACY_WORK_STEP_LIMIT,
     ensure_turn_schema,
     has_published_reply,
     has_turn_schema,
@@ -599,7 +600,7 @@ def _timeline_entries(
         published = None if turn is None else reply_publication_timestamp(conn, turn)
         replay = (
             may_replay_work
-            and not work
+            and (not work or len(work) == LEGACY_WORK_STEP_LIMIT)
             and turn is not None
             and turn.generation == generation
             and published is not None

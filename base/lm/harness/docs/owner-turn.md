@@ -77,7 +77,7 @@ open. Reasoning, tool content, child output, and unmarked commentary stay
 outside the stream. Native turns emit timeline updates on commit. Every
 durable reply still requires the sealed provider record or Native checkpoint.
 
-Owner Chat records up to 64 attributed tool steps per external turn. A step
+Owner Chat records attributed tool steps throughout an external turn. A step
 uses a public operation name, an ordinal scoped to the input and the observed
 phase. The Owner confirms the original foreground input before publishing
 steps and commits each change before sending a timeline notification. Tool

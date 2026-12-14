@@ -198,11 +198,12 @@ def _prompt(record: Path, req: int, text: str, home: Path, images: int) -> None:
         planner = rows_to_write[-1]
         call = {"name": "read_file", "args": {"path": "fixture.txt"}}
         result = {"type": "GENERIC", "source": "MODEL", "status": "DONE", "content": "fixture"}
+        call_count = 129 if (home / "many-native-work-steps").exists() else 1
         rows_to_write[1:1] = [
-            {**planner, "content": intermediate, "tool_calls": [call]},
-            {**result, "step_index": step + 2},
+            {**planner, "content": intermediate, "tool_calls": [call] * call_count},
+            *({**result, "step_index": step + offset} for offset in range(2, 2 + call_count)),
         ]
-        planner["step_index"] = step + 3
+        planner["step_index"] = step + 2 + call_count
     if (home / "unattributed").exists():
         _ = rows_to_write.pop()
     blank = (home / "blank").exists()

@@ -35,7 +35,6 @@ from base.lm.harness.session.evidence.record import RecordRow, file_signature, j
 from base.lm.harness.session.transcript.entries import ToolStatus
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
-    MAX_OWNER_WORK_STEPS,
     OwnerWorkName,
     OwnerWorkStep,
 )
@@ -327,7 +326,7 @@ def _project_work(
     ):
         if identifier in names:
             duplicates.add(identifier)
-        elif len(names) < MAX_OWNER_WORK_STEPS and status is not ToolStatus.BACKGROUND:
+        elif status is not ToolStatus.BACKGROUND:
             names[identifier] = (safe_work_name(tool), status)
     visible = (feature for identifier, feature in names.items() if identifier not in duplicates)
     return tuple(

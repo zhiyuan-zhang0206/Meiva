@@ -35,7 +35,6 @@ from base.lm.harness.session.transcript.entries import (
 )
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
-    MAX_OWNER_WORK_STEPS,
     OwnerWorkName,
     OwnerWorkStep,
 )
@@ -195,7 +194,7 @@ def _project_work(
         if isinstance(entry, ToolCall) and entry.call_id and entry.name:
             if entry.call_id in calls:
                 ambiguous.add(entry.call_id)
-            elif len(calls) < MAX_OWNER_WORK_STEPS:
+            else:
                 calls[entry.call_id] = safe_work_name(entry.name)
         elif isinstance(entry, ToolResult) and entry.call_id in calls:
             if entry.call_id in results:

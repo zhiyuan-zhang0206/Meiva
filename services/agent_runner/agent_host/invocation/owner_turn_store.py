@@ -3,12 +3,11 @@ from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from hashlib import sha256
-from sqlite3 import Connection
+from sqlite3 import SQLITE_CONSTRAINT_CHECK, Connection, Error, IntegrityError
 
 from base.agents.inbox.sqlite_store import OwnerInboundFact
 from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
-    MAX_OWNER_WORK_STEPS,
     OwnerTurnFailure,
     OwnerTurnRecord,
     OwnerTurnResult,
@@ -58,15 +57,28 @@ _SELECT = (
 )
 
 
-_WORK_SCHEMA = f"""
+LEGACY_WORK_STEP_LIMIT = 64
+_WORK_SCHEMA = """
 CREATE TABLE IF NOT EXISTS owner_turn_work_steps (
     inbox_id INTEGER NOT NULL REFERENCES owner_turns(inbox_id),
     generation INTEGER NOT NULL CHECK (generation >= 0),
-    ordinal INTEGER NOT NULL CHECK (ordinal BETWEEN 1 AND {MAX_OWNER_WORK_STEPS}),
+    ordinal INTEGER NOT NULL CHECK (ordinal > 0),
     name TEXT NOT NULL,
     status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'failed')),
     PRIMARY KEY (generation, inbox_id, ordinal)
 ) STRICT, WITHOUT ROWID
+"""
+_LEGACY_WORK_SCHEMA = (
+    _WORK_SCHEMA.strip()
+    .replace("CREATE TABLE IF NOT EXISTS", "CREATE TABLE", 1)
+    .replace("ordinal > 0", f"ordinal BETWEEN 1 AND {LEGACY_WORK_STEP_LIMIT}", 1)
+)
+_WORK_UPSERT = """
+INSERT INTO owner_turn_work_steps (inbox_id, generation, ordinal, name, status)
+VALUES (?, ?, ?, ?, ?)
+ON CONFLICT (generation, inbox_id, ordinal) DO UPDATE SET status = excluded.status
+WHERE owner_turn_work_steps.name = excluded.name
+  AND owner_turn_work_steps.status = 'running' AND excluded.status <> 'running'
 """
 
 
@@ -74,17 +86,80 @@ def write_work_step(conn: Connection, generation: int, inbox_id: int, step: Owne
     if not conn.in_transaction:
         raise ValueError("A Chat work step requires the current turn transaction")
     _ = conn.execute(_WORK_SCHEMA)
-    cursor = conn.execute(
-        """
-        INSERT INTO owner_turn_work_steps (inbox_id, generation, ordinal, name, status)
-        VALUES (?, ?, ?, ?, ?)
-        ON CONFLICT (generation, inbox_id, ordinal) DO UPDATE SET status = excluded.status
-        WHERE owner_turn_work_steps.name = excluded.name
-          AND owner_turn_work_steps.status = 'running' AND excluded.status <> 'running'
-        """,
-        (inbox_id, generation, int(step.id), step.name, step.status),
+    ordinal = int(step.id)
+    parameters = (inbox_id, generation, ordinal, step.name, step.status)
+    try:
+        return conn.execute(_WORK_UPSERT, parameters).rowcount == 1
+    except IntegrityError as error:
+        if (
+            ordinal <= LEGACY_WORK_STEP_LIMIT
+            or error.sqlite_errorcode != SQLITE_CONSTRAINT_CHECK
+            or not _has_legacy_work_step_schema(conn)
+        ):
+            raise
+        return _upgrade_and_write_work_step(conn, parameters)
+
+
+def _upgrade_and_write_work_step(
+    conn: Connection, parameters: tuple[int, int, int, str, str]
+) -> bool:
+    _ = conn.execute("SAVEPOINT work_steps_upgrade")
+    try:
+        _upgrade_work_step_schema(conn)
+        changed = conn.execute(_WORK_UPSERT, parameters).rowcount == 1
+        _ = conn.execute("RELEASE work_steps_upgrade")
+    except BaseException:
+        if conn.in_transaction:
+            try:
+                _ = conn.execute("ROLLBACK TO work_steps_upgrade")
+                _ = conn.execute("RELEASE work_steps_upgrade")
+            except Error:
+                conn.close()
+                raise
+        raise
+    return changed
+
+
+def _has_legacy_work_step_schema(conn: Connection) -> bool:
+    actual = object_of(
+        conn.execute(
+            "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'owner_turn_work_steps'"
+        ).fetchone
     )
-    return cursor.rowcount == 1
+    match actual:
+        case (str() as sql,):
+            return (
+                sql.strip().replace(
+                    'CREATE TABLE "owner_turn_work_steps"', "CREATE TABLE owner_turn_work_steps", 1
+                )
+                == _LEGACY_WORK_SCHEMA
+            )
+        case _:
+            return False
+
+
+def _upgrade_work_step_schema(conn: Connection) -> None:
+    objects = object_sequence(
+        conn.execute(
+            "SELECT sql FROM sqlite_schema WHERE tbl_name = 'owner_turn_work_steps' "
+            "AND type IN ('index', 'trigger') AND sql IS NOT NULL ORDER BY type, name"
+        ).fetchall()
+    )
+    _ = conn.execute(
+        _WORK_SCHEMA.replace("IF NOT EXISTS owner_turn_work_steps", "owner_turn_work_steps_new", 1)
+    )
+    _ = conn.execute("""
+        INSERT INTO owner_turn_work_steps_new (inbox_id, generation, ordinal, name, status)
+        SELECT inbox_id, generation, ordinal, name, status FROM owner_turn_work_steps
+        """)
+    _ = conn.execute("DROP TABLE owner_turn_work_steps")
+    _ = conn.execute("ALTER TABLE owner_turn_work_steps_new RENAME TO owner_turn_work_steps")
+    for row in objects:
+        match row:
+            case (str() as sql,):
+                _ = conn.execute(sql)
+            case _:
+                raise ValueError("Work steps have an invalid SQLite schema object")
 
 
 def read_work_steps(

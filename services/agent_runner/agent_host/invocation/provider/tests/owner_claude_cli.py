@@ -192,7 +192,11 @@ def _fixture_response(prompt: str, record: Path, session: str, key: str) -> str:
     return _sdk_ask() if prompt == "fixture ask user" else _stream_fixture(record, session, key)
 
 
-def _work_fixture(record: Path, common: dict[str, object], key: str, *, live: bool) -> str:
+def _work_fixture(record: Path, common: dict[str, object], key: str, prompt: str) -> str:
+    live = prompt != "fixture legacy work"
+    identifiers = tuple(
+        f"fixture-provider-secret-{i}" for i in range(129 if prompt == "fixture long work" else 1)
+    )
     use = f"tool-use-{key}"
     result = f"tool-result-{key}"
     call = {
@@ -203,10 +207,11 @@ def _work_fixture(record: Path, common: dict[str, object], key: str, *, live: bo
         "content": [
             {
                 "type": "tool_use",
-                "id": "fixture-provider-secret",
+                "id": identifier,
                 "name": "WebSearch",
                 "input": {"query": "fixture-private-query"},
             }
+            for identifier in identifiers
         ],
     }
     _append(record, dict(common, type="assistant", uuid=use, parentUuid=key, message=call))
@@ -222,10 +227,11 @@ def _work_fixture(record: Path, common: dict[str, object], key: str, *, live: bo
         "content": [
             {
                 "type": "tool_result",
-                "tool_use_id": "fixture-provider-secret",
+                "tool_use_id": identifier,
                 "is_error": False,
                 "content": "fixture-private-result",
             }
+            for identifier in identifiers
         ],
     }
     _append(record, dict(common, type="user", uuid=result, parentUuid=use, message=message))
@@ -389,8 +395,8 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
     if prompt == "read fixture permission mode":
         answer = _permission_reply()
     stop_parent = (
-        _work_fixture(record, common, key, live=prompt == "fixture work step")
-        if prompt in {"fixture work step", "fixture legacy work"}
+        _work_fixture(record, common, key, prompt)
+        if prompt in {"fixture work step", "fixture legacy work", "fixture long work"}
         else key
     )
     message = {

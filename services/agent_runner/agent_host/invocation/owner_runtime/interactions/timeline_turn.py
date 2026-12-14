@@ -83,7 +83,9 @@ async def render_turn(
     if replay_scope is not None:
         restored = await turns.replay_timeline_work(agent, turn, authorize=replay_scope)
         if restored is not None:
-            reply, work_steps = restored
+            reply, sealed_steps = restored
+            if sealed_steps[: len(work_steps)] == work_steps:
+                work_steps = sealed_steps
             return {**response, "reply": reply, **_work_fields(work_steps)}
     response.update(_work_fields(work_steps))
     if turn.result is None or turn.result.reply_ref is None:

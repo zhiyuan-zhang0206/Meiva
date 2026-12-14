@@ -139,6 +139,15 @@ def test_codex_work_projects_anchored_and_finished_native_items(tmp_path: Path) 
             "exit_code": 23,
         },
     )
+    extra_tools = tuple(
+        {
+            "type": "Extension",
+            "kind": "web.search",
+            "id": f"extra-{index}",
+            "query": "private query",
+        }
+        for index in range(127)
+    )
     events = [
         _event(
             "item_completed",
@@ -148,7 +157,7 @@ def test_codex_work_projects_anchored_and_finished_native_items(tmp_path: Path) 
             thread_id=_SESSION,
             item=item,
         )
-        for item in items
+        for item in (*items, *extra_tools)
     ]
     _ = path.write_text("".join(json.dumps(row) + "\n" for row in (*head, *events, answer, stop)))
     sealed = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY)
@@ -159,6 +168,7 @@ def test_codex_work_projects_anchored_and_finished_native_items(tmp_path: Path) 
     assert [step.model_dump() for step in steps] == [
         {"id": "1", "name": "Web search", "status": "completed"},
         {"id": "2", "name": "Run command", "status": "failed"},
+        *({"id": str(i), "name": "Web search", "status": "completed"} for i in range(3, 130)),
     ]
     assert read_codex_reply_with_work(home, sealed, "other-key", public_text=lambda body: body) == (
         "answer",

@@ -9,7 +9,6 @@ from base.lm.harness import (
     TurnStarted,
 )
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
-    MAX_OWNER_WORK_STEPS,
     OwnerWorkName,
     OwnerWorkStep,
 )
@@ -78,7 +77,7 @@ async def test_work_steps_wait_for_input_and_keep_only_parent_tool_state() -> No
     ]
 
 
-async def test_buffered_work_remains_bounded_and_a_reused_turn_cannot_cross_generations() -> None:
+async def test_all_buffered_steps_publish_without_crossing_generations() -> None:
     recorded: list[OwnerWorkStep] = []
 
     async def publish(step: OwnerWorkStep) -> None:
@@ -86,17 +85,20 @@ async def test_buffered_work_remains_bounded_and_a_reused_turn_cannot_cross_gene
 
     steps = ProviderWorkSteps(publish)
     origin = ("verified-front-turn", 5)
-    for index in range(MAX_OWNER_WORK_STEPS + 1):
+    for index in range(129):
         await steps.observe(ToolUse(origin[0], str(index), "Bash", {}), origin, admitted=False)
     await steps.observe(ToolResult(origin[0], "0", False, "private"), origin, admitted=False)
     await steps.observe(InputInContext("expected", *origin), origin, admitted=True)
-    assert len(recorded) == MAX_OWNER_WORK_STEPS
+    assert len(recorded) == 129
     assert recorded[0] == OwnerWorkStep(id="1", name="Run command", status="completed")
+    assert recorded[-1] == OwnerWorkStep(id="129", name="Run command", status="running")
+    await steps.observe(ToolResult(origin[0], "128", False, "private"), origin, admitted=True)
+    assert recorded[-1] == OwnerWorkStep(id="129", name="Run command", status="completed")
     await steps.observe(
         TurnStarted(origin[0], TurnOrigin.INPUT, ("expected",), 6), origin, admitted=True
     )
     await steps.observe(ToolResult(origin[0], "1", False, "private"), origin, admitted=True)
-    assert len(recorded) == MAX_OWNER_WORK_STEPS
+    assert len(recorded) == 130
 
 
 async def test_native_tool_evidence_releases_only_its_own_call_and_result() -> None:

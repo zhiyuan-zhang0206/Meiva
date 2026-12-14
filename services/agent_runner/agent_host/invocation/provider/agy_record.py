@@ -25,7 +25,6 @@ from base.lm.harness.session.evidence.model import Indeterminate
 from base.lm.harness.session.evidence.record import RecordRow, file_signature, jsonl_rows
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
-    MAX_OWNER_WORK_STEPS,
     OwnerWorkName,
     OwnerWorkStep,
 )
@@ -335,11 +334,7 @@ def _project_work(
     for row in rows:
         role, source, status = agy_row_role(row)
         if role == "PLANNER_RESPONSE":
-            current = (
-                _planner_tools(row, MAX_OWNER_WORK_STEPS - len(steps))
-                if row.offset in attributed_planners
-                else {}
-            )
+            current = _planner_tools(row) if row.offset in attributed_planners else {}
             _mark_repeated_slots(current, seen)
             steps.extend(current.values())
         elif role == "GENERIC" and source == "MODEL" and status in ("DONE", "ERROR", "INVALID"):
@@ -368,12 +363,12 @@ def _settled_work(steps: Sequence[_Work]) -> tuple[OwnerWorkStep, ...]:
     )
 
 
-def _planner_tools(row: RecordRow, budget: int) -> dict[int, _Work]:
+def _planner_tools(row: RecordRow) -> dict[int, _Work]:
     step, calls = row.fields.get("step_index"), row.fields.get("tool_calls")
     if type(step) is not int or step < 0 or not is_object_list(calls):
         return {}
     return {
         step + ordinal: _Work(safe_work_name(name))
-        for ordinal, call in enumerate(calls[:budget], 1)
+        for ordinal, call in enumerate(calls, 1)
         if is_object_dict(call) and isinstance(name := call.get("name"), str) and name
     }
