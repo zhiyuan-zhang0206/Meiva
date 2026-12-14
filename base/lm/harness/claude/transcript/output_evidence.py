@@ -88,10 +88,10 @@ def inspect_claude(path: Path | None, attempt: InputAttempt, *, max_bytes: int) 
     record = read_record(path, max_bytes=max_bytes)
     if isinstance(record, Indeterminate):
         return ReconciledInput(attempt, "unknown", record)
-    return _judge(record.rows, attempt).reconciled
+    return inspect_claude_rows(record.rows, attempt).reconciled
 
 
-def _judge(all_rows: Sequence[RecordRow], attempt: InputAttempt) -> ClaudeTurnRecord:
+def inspect_claude_rows(all_rows: Sequence[RecordRow], attempt: InputAttempt) -> ClaudeTurnRecord:
     rows = tuple(row for row in all_rows if row.fields.get("isSidechain") is not True)
     end = all_rows[-1].end if all_rows else 0
     anchor = _input(rows, attempt)
@@ -444,7 +444,7 @@ def read_claude_turn_record(
     rows = jsonl_rows(data)
     if isinstance(rows, Indeterminate):
         return _unread(attempt, rows)
-    judged = _judge(rows, attempt)
+    judged = inspect_claude_rows(rows, attempt)
     refs = (judged.input_row, judged.output_row, judged.cut_row, judged.seal_row)
     return replace(
         judged,
@@ -645,7 +645,11 @@ def read_claude_record_append(
 
 def inspect_claude_append(data: bytes, attempt: InputAttempt) -> ClaudeTurnRecord:
     rows = jsonl_rows(data)
-    return _unread(attempt, rows) if isinstance(rows, Indeterminate) else _judge(rows, attempt)
+    return (
+        _unread(attempt, rows)
+        if isinstance(rows, Indeterminate)
+        else inspect_claude_rows(rows, attempt)
+    )
 
 
 def read_record_span(

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from hashlib import sha256
 from pathlib import Path
 from typing import Literal, Self
@@ -13,6 +13,7 @@ from base.lm.harness.claude.transcript.output_evidence import (
     ClaudeRecordFloor,
     LocatorMiss,
     inspect_claude_append,
+    inspect_claude_rows,
     read_claude_record_append,
     read_record_span,
 )
@@ -24,8 +25,21 @@ from base.lm.harness.session.evidence.model import (
     RecordBinding,
 )
 from base.lm.harness.session.evidence.record import RecordRow, jsonl_rows
-from base.lm.harness.session.transcript.entries import AgentText, TurnEnd
+from base.lm.harness.session.transcript.entries import (
+    AgentText,
+    ToolCall,
+    ToolResult,
+    ToolStatus,
+    TurnEnd,
+)
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
+from services.agent_runner.agent_host.invocation.owner_turn_types import (
+    MAX_OWNER_WORK_STEPS,
+    OwnerWorkName,
+    OwnerWorkStep,
+)
+
+from .work_steps import safe_work_name
 
 # meiva:link base/lm/harness/docs/owner-turn.md
 
@@ -88,6 +102,26 @@ def prove_owner_turn(
 
 
 def read_owner_reply(home: Path, workspace: Path, evidence: ClaudeOwnerRecord) -> str:
+    rows = _sealed_rows(home, workspace, evidence)
+    return _reply_text(rows, evidence, _stop_message(rows[-1], evidence))
+
+
+def read_claude_reply_with_work(
+    home: Path,
+    workspace: Path,
+    evidence: ClaudeOwnerRecord,
+    input_key: str,
+    *,
+    public_text: Callable[[str], str | None],
+) -> tuple[str, tuple[OwnerWorkStep, ...]] | None:
+    rows = _sealed_rows(home, workspace, evidence)
+    body = public_text(_reply_text(rows, evidence, _stop_message(rows[-1], evidence)))
+    if body is None:
+        return None
+    return body, _sealed_work_steps(rows, evidence, input_key)
+
+
+def _sealed_rows(home: Path, workspace: Path, evidence: ClaudeOwnerRecord) -> tuple[RecordRow, ...]:
     read_start = max(0, evidence.start - 1)
     span = read_record_span(
         home,
@@ -105,8 +139,82 @@ def read_owner_reply(home: Path, workspace: Path, evidence: ClaudeOwnerRecord) -
     rows = jsonl_rows(data)
     if isinstance(rows, Indeterminate) or not rows:
         raise ClaudeOwnerRecordError("Claude reply record cannot be decoded")
-    message_id = _stop_message(rows[-1], evidence)
-    return _reply_text(rows, evidence, message_id)
+    return rows
+
+
+def _sealed_work_steps(
+    rows: tuple[RecordRow, ...], evidence: ClaudeOwnerRecord, input_key: str
+) -> tuple[OwnerWorkStep, ...]:
+    if key_uuid(input_key) != evidence.turn_id:
+        return ()
+    binding = RecordBinding(evidence.session_id, evidence.session_id, 1)
+    observed = inspect_claude_rows(rows, InputAttempt(binding, input_key, input_key))
+    anchor, stop = observed.input_row, observed.seal_row
+    if (
+        anchor is None
+        or anchor.uuid != evidence.turn_id
+        or stop is None
+        or stop.uuid != evidence.stop_id
+        or stop.end != rows[-1].end
+        or not isinstance(observed.reconciled.output, ConfirmedOutput)
+    ):
+        return ()
+    return _project_work(rows, evidence.session_id, anchor.end)
+
+
+def _project_work(
+    rows: Sequence[RecordRow], session: str, input_end: int
+) -> tuple[OwnerWorkStep, ...]:
+    calls: dict[str, OwnerWorkName] = {}
+    results: dict[str, ToolStatus] = {}
+    ambiguous: set[str] = set()
+    for entry in _root_tool_events(rows, session, input_end):
+        if isinstance(entry, ToolCall) and entry.call_id and entry.name:
+            if entry.call_id in calls:
+                ambiguous.add(entry.call_id)
+            elif len(calls) < MAX_OWNER_WORK_STEPS:
+                calls[entry.call_id] = safe_work_name(entry.name)
+        elif isinstance(entry, ToolResult) and entry.call_id in calls:
+            if entry.call_id in results:
+                ambiguous.add(entry.call_id)
+            results[entry.call_id] = entry.status
+    return _settled_steps(calls, results, ambiguous)
+
+
+def _settled_steps(
+    calls: Mapping[str, OwnerWorkName], results: Mapping[str, ToolStatus], ambiguous: set[str]
+) -> tuple[OwnerWorkStep, ...]:
+    settled: list[tuple[OwnerWorkName, ToolStatus]] = [
+        (name, status)
+        for call, name in calls.items()
+        if call not in ambiguous
+        and (status := results.get(call)) is not None
+        and status is not ToolStatus.BACKGROUND
+    ]
+    return tuple(
+        OwnerWorkStep(
+            id=str(index), name=name, status="completed" if status is ToolStatus.OK else "failed"
+        )
+        for index, (name, status) in enumerate(settled, 1)
+    )
+
+
+def _root_tool_events(
+    rows: Sequence[RecordRow], session: str, input_end: int
+) -> Iterator[ToolCall | ToolResult]:
+    for row in rows:
+        fields = row.fields
+        if (
+            row.offset < input_end
+            or fields.get("sessionId") != session
+            or fields.get("isSidechain") is not False
+            or fields.get("type") not in ("assistant", "user")
+        ):
+            continue
+        _, entries = parse_row(ParseState(), fields, line=row.offset)
+        for entry in entries:
+            if isinstance(entry, ToolCall | ToolResult):
+                yield entry
 
 
 def _stop_message(stop: RecordRow, evidence: ClaudeOwnerRecord) -> str:

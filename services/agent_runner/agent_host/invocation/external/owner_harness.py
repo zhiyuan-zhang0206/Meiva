@@ -33,6 +33,7 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnInput,
     OwnerTurnNotSubmittedError,
     OwnerTurnResult,
+    OwnerWorkStep,
 )
 from services.agent_runner.agent_host.invocation.provider.agy_background_record import (
     AgyBackgroundRecord,
@@ -45,6 +46,7 @@ from services.agent_runner.agent_host.invocation.provider.agy_record import (
 from services.agent_runner.agent_host.invocation.provider.claude_record import (
     ClaudeOwnerRecord,
     prove_owner_turn,
+    read_claude_reply_with_work,
     read_owner_reply,
 )
 from services.agent_runner.agent_host.invocation.provider.codex_record import (
@@ -314,6 +316,27 @@ class OwnerHarnessAdapter:
         if body is None:
             raise ValueError("Provider record does not carry a public reply")
         return body
+
+    def read_work_steps(
+        self, agent: UUID, result: OwnerTurnResult, inbox_operation_id: str
+    ) -> tuple[str, tuple[OwnerWorkStep, ...]] | None:
+        config = self._configs.get(agent)
+        if (
+            config is None
+            or result.harness != config.harness.value
+            or result.harness != "claude_code"
+            or result.reply_ref != result.evidence_ref
+        ):
+            return None
+        claude = ClaudeOwnerRecord.model_validate_json(result.evidence_ref)
+        _check_identity(result, claude.session_id, claude.turn_id)
+        return read_claude_reply_with_work(
+            config.provider_home,
+            config.workspace,
+            claude,
+            inbox_operation_id,
+            public_text=lambda raw: public_reply(raw, result.reply_mode or "naive"),
+        )
 
 
 def _owner_input(

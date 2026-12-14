@@ -44,6 +44,11 @@ span and its SHA-256. The provider record supplies the final assistant message.
 Its bytes remain in that record. Later appends preserve earlier references.
 A transferred copy verifies under the new canonical workspace when that copy
 preserves the sealed bytes and is staged at the provider's project path.
+For a published reply, the same span can supply completed Work steps when its
+root chain still proves the exact inbox operation. Each displayed step pairs a
+tool call with its own terminal result. It exposes only a fixed tool label,
+an ordinal and completion status. Unmatched results and sidechain steps
+are omitted, and unavailable work evidence leaves the reply available.
 
 The Owner waits for a provider terminal event without a wall-clock limit on
 the foreground turn. Provider request and interrupt timeouts still bound
