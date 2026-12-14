@@ -1,10 +1,12 @@
 # meiva:link docs/future/runner-local-authority.md
 
 import asyncio
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from sqlite3 import Connection
+from threading import Lock
 from typing import Literal
 from uuid import UUID
 
@@ -70,6 +72,49 @@ class OwnerTurnGenerationMismatchError(ValueError): ...
 type OwnerWorkOutput = tuple[str | None, tuple[TimelineItem, ...]]
 
 
+type _ReplayKey = tuple[UUID, int, int, str, OwnerTurnResult]
+
+
+@dataclass(frozen=True, slots=True)
+class _Replay:
+    work: OwnerWorkOutput | None = None
+    reply: str | None = None
+    timestamp: tuple[str | None] | None = None
+
+
+class _SettledReplayCache:
+    def __init__(self) -> None:
+        self._entries: OrderedDict[_ReplayKey, _Replay] = OrderedDict()
+        self._lock = Lock()
+
+    def get(self, key: _ReplayKey | None) -> _Replay:
+        with self._lock:
+            if key is not None and key in self._entries:
+                self._entries.move_to_end(key)
+                return self._entries[key]
+            return _Replay()
+
+    def put(self, key: _ReplayKey | None, value: _Replay) -> None:
+        if key is None:
+            return
+        with self._lock:
+            prior = self._entries.get(key, _Replay())
+            self._entries[key] = _Replay(
+                value.work if value.work is not None else prior.work,
+                value.reply if value.reply is not None else prior.reply,
+                value.timestamp if value.timestamp is not None else prior.timestamp,
+            )
+            self._entries.move_to_end(key)
+            if len(self._entries) > 512:
+                _ = self._entries.popitem(last=False)
+
+
+def _replay_key(agent: UUID, turn: OwnerTurnRecord) -> _ReplayKey | None:
+    if turn.status is OwnerTurnStatus.COMPLETED and turn.result is not None:
+        return agent, turn.generation, turn.inbox_id, turn.inbox_operation_id, turn.result
+    return None
+
+
 @dataclass(frozen=True, slots=True)
 class OwnerTimelineEntry:
     turn: OwnerTurnRecord | None
@@ -118,6 +163,10 @@ class OwnerTurnExecutor:
     )
     _executions: dict[UUID, _TurnExecution] = field(
         default_factory=dict[UUID, _TurnExecution], init=False, compare=False
+    )
+
+    _replay_cache: _SettledReplayCache = field(
+        default_factory=_SettledReplayCache, init=False, compare=False, repr=False
     )
 
     async def run_next(self, agent: UUID) -> OwnerTurnRecord | None:
@@ -339,8 +388,20 @@ class OwnerTurnExecutor:
                 _validate_claim(conn, agent, record, current_generation=state.placement.generation)
             return record
 
-    async def read_reply(self, agent: UUID, inbox_id: int) -> str | None:
-        return await self._reply(agent, self.read(agent, inbox_id))
+    async def read_reply(
+        self, agent: UUID, inbox_id: int, *, authorize: OwnerScopeCheck | None = None
+    ) -> str | None:
+        turn = self.read(agent, inbox_id)
+        if turn is None:
+            return None
+        key = _replay_key(agent, turn)
+        cached = self._replay_cache.get(key).reply
+        reply = cached if cached is not None else await self._reply(agent, turn)
+        if authorize is not None:
+            await asyncio.to_thread(self._recheck_timeline_input, agent, turn, authorize)
+        if cached is None and reply is not None:
+            self._replay_cache.put(key, _Replay(reply=reply))
+        return reply
 
     async def read_latest_reply(self, agent: UUID, *, authorize: OwnerScopeCheck) -> str | None:
         def snapshot() -> tuple[OwnerTurnRecord | None, str | None]:
@@ -407,10 +468,18 @@ class OwnerTurnExecutor:
         resolve, result = self.resolve_input_timestamp, turn.result
         if resolve is None or result is None:
             return None
+        key = _replay_key(agent, turn)
+        cached = self._replay_cache.get(key).timestamp
         try:
-            timestamp = await asyncio.to_thread(resolve, agent, result, turn.inbox_operation_id)
-            if timestamp is not None and authorize is not None:
+            timestamp = (
+                await asyncio.to_thread(resolve, agent, result, turn.inbox_operation_id)
+                if cached is None
+                else cached[0]
+            )
+            if (cached is not None or timestamp is not None) and authorize is not None:
                 await asyncio.to_thread(self._recheck_timeline_input, agent, turn, authorize)
+            if cached is None:
+                self._replay_cache.put(key, _Replay(timestamp=(timestamp,)))
             return timestamp
         except (LookupError, OSError, RuntimeError, ValueError) as error:
             logger.debug("Owner input timestamp evidence is unavailable: {}", type(error).__name__)
@@ -433,13 +502,21 @@ class OwnerTurnExecutor:
         resolve, result = self.resolve_work_steps, turn.result
         if resolve is None or result is None:
             return None
+        key = _replay_key(agent, turn)
+        cached = self._replay_cache.get(key).work
         try:
-            output = await asyncio.to_thread(resolve, agent, result, turn.inbox_operation_id)
+            output = (
+                cached
+                if cached is not None
+                else await asyncio.to_thread(resolve, agent, result, turn.inbox_operation_id)
+            )
         except (LookupError, OSError, RuntimeError, ValueError) as error:
             logger.debug("Owner work evidence is unavailable: {}", type(error).__name__)
             return None
         if output is not None:
             await asyncio.to_thread(self._recheck_timeline_work, agent, turn, authorize)
+            if cached is None:
+                self._replay_cache.put(key, _Replay(work=output))
         return output
 
     def _recheck_timeline_work(

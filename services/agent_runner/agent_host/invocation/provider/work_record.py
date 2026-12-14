@@ -6,11 +6,10 @@ from base.agents.history.timeline_item import TimelineItem
 from base.agents.history.transcript_timeline.items import ReplyPolicy, format_tool_use
 from base.agents.history.transcript_timeline.project import ProjectedItem, RecordProjector
 from base.agents.history.transcript_timeline.record.harness import entry_reader, wire_id
-from base.agents.messages.reply_intent import parse_reply_visibility
 from base.lm.harness.session.evidence.record import RecordRow
 from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows, scrub
 
-from .work_steps import bounded_work_item, work_item_id
+from .work_steps import bounded_work_item, work_chat_visibility, work_item_id
 
 
 def project_work_record(
@@ -92,8 +91,8 @@ def _call_starts(
 def _is_work(row: ProjectedItem, calls: set[str | None]) -> bool:
     kind = row.item.kind
     if kind == "agent_chat":
-        visibility = parse_reply_visibility(row.text)
-        return visibility is not None and not visibility[1] and bool(visibility[0])
+        visibility = work_chat_visibility(row.text)
+        return visibility is not None and bool(visibility[0])
     if kind in {"agent_code", "code_output"}:
         return row.call_id in calls
     return kind == "agent_reasoning"

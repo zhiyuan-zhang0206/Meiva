@@ -143,6 +143,9 @@ async def _assert_replayed_work(
     assert entry.may_replay_work and entry.timing is not None and entry.timing[1] is not None
     replayed = await executor.replay_timeline_work(AGENT, record, authorize=lambda _, __: None)
     assert replayed is not None and replayed[0] == reply
+    assert [
+        item.payload for item in replayed[1] if item.kind == "agent_chat" and item.user_facing
+    ] == ([] if reply is None else reply.splitlines())
     assert (
         any(
             item.kind == "agent_chat" and not item.user_facing and item.payload == "private"

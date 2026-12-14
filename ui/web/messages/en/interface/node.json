@@ -8,5 +8,6 @@
   "sendJournalUnavailable": "Retry information could not be saved in this tab.",
   "stopUnconfirmed": "The stop request could not be confirmed. You can retry it.",
   "stopNeedsReview": "The stop was requested. This turn may have produced effects and needs reconciliation.",
+  "turnNeedsReview": "This turn may have produced effects and needs reconciliation.",
   "replyUnavailable": "Provider evidence for this reply is currently unavailable."
 }

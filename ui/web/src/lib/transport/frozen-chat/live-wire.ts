@@ -193,7 +193,7 @@ function workItem(value: unknown): value is LiveWorkItem {
   return record(value) && typeof value.item_id === "string" && value.item_id.length > 0 &&
     typeof value.payload === "string" &&
     (value.kind === "agent_code" || value.kind === "code_output" ||
-     value.kind === "agent_reasoning" || (value.kind === "agent_chat" && value.user_facing === false)) &&
+     value.kind === "agent_reasoning" || (value.kind === "agent_chat" && typeof value.user_facing === "boolean")) &&
     (value.source === undefined || typeof value.source === "string") &&
     (value.created_at === undefined || utcMessageInstant(value.created_at)) &&
     (value.started_at === undefined || utcMessageInstant(value.started_at)) &&

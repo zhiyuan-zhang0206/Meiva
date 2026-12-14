@@ -73,9 +73,11 @@ instruction through their provider configuration. Codex also requires a
 matched explicit final-answer item. Antigravity requires a block attributed
 to this foreground input by the native planner record. Antigravity releases
 only portions that satisfy the input acknowledgement gate while the turn is
-open. Reasoning, tool content, child output, and unmarked commentary stay
+open, including buffered text once the same block gains planner evidence. Reasoning, tool content, child output, and unmarked commentary stay
 outside the stream. Native turns emit timeline updates on commit. Every
-durable reply still requires the sealed provider record or Native checkpoint.
+durable final reply still requires the sealed provider record or Native checkpoint.
+Completed public progress blocks are visible after reconnect during an external
+turn. Once the final reply is available, it represents the full public response.
 
 Owner Chat records attributed tool steps throughout an external turn. A step
 uses a public operation name, an ordinal scoped to the input and the observed

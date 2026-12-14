@@ -1,13 +1,12 @@
 "use client";
 
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type InfiniteData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { isOwnerQuote, type AnswerQuestions, type ChatQuote, type PendingChatMessage, type QuestionDisplay } from "@/lib/contracts/types";
-import { liveWorkspaceQueryKey } from "@/lib/context/use-to-user";
 import { INBOX_REJECTED_BEFORE_ADMISSION, type LiveChatClient } from "@/lib/transport/frozen-chat/live";
-import type { LiveChatAgent, LiveTurn } from "@/lib/transport/frozen-chat/live-wire";
+import type { LiveChatAgent, LiveTimelinePage, LiveTurn } from "@/lib/transport/frozen-chat/live-wire";
 import { ApiError, loadPendingSends, type PendingSendIO } from "@/lib/transport/api";
 import { useWallNow } from "@/lib/transport/transport-context";
 
@@ -63,23 +62,23 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
     [agent, node, generation, alias]);
   const scope = JSON.stringify(key);
   const bestClock = useRef<{ scope: string; rttMs: number; offsetMs: number } | null>(null);
+  const olderRead = useRef<{ scope: string; done: Promise<unknown> } | null>(null);
+  const readPage = useCallback(async (before: number | null, signal: AbortSignal) => {
+    if (!row) throw new Error("Missing live Chat grant.");
+    const { page, offsetSample, rttMs } = await readLivePage(client, row, before, signal, wallNow);
+    const previous = bestClock.current;
+    const best = previous?.scope === scope ? previous : null;
+    if (before === null && !signal.aborted && offsetSample !== undefined && Number.isFinite(offsetSample) &&
+      (!best || rttMs <= best.rttMs || Math.abs(offsetSample - best.offsetMs) > 5_000)) {
+      bestClock.current = { scope, rttMs, offsetMs: offsetSample };
+      return { ...page, serverClockOffsetMs: offsetSample };
+    }
+    return { ...page, serverClockOffsetMs: best?.offsetMs };
+  }, [row, client, wallNow, scope]);
   const timeline = useInfiniteQuery({
     queryKey: key,
     enabled: row !== undefined,
-    queryFn: async ({ pageParam, signal }) => {
-      if (!row) throw new Error("Missing live Chat grant.");
-      const { page, offsetSample, rttMs } = await readLivePage(
-        client, row, pageParam === 0 ? null : pageParam, signal, wallNow,
-      );
-      const previous = bestClock.current;
-      const best = previous?.scope === scope ? previous : null;
-      if (pageParam === 0 && !signal.aborted && offsetSample !== undefined && Number.isFinite(offsetSample) &&
-        (!best || rttMs <= best.rttMs || Math.abs(offsetSample - best.offsetMs) > 5_000)) {
-        bestClock.current = { scope, rttMs, offsetMs: offsetSample };
-        return { ...page, serverClockOffsetMs: offsetSample };
-      }
-      return { ...page, serverClockOffsetMs: best?.offsetMs };
-    },
+    queryFn: ({ pageParam, signal }) => readPage(pageParam === 0 ? null : pageParam, signal),
     initialPageParam: 0,
     getNextPageParam: (page) => page.next_before_id,
     retry: false,
@@ -94,23 +93,50 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
     },
     retry: false,
   });
+  const refreshQuestions = useCallback(async () => {
+    await queryClient.invalidateQueries({ queryKey: questionKey, exact: true });
+  }, [queryClient, questionKey]);
   const refresh = useCallback(async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: key }),
-      queryClient.invalidateQueries({ queryKey: questionKey }),
-      queryClient.invalidateQueries({ queryKey: liveWorkspaceQueryKey(agent, node, generation) }),
-    ]);
-  }, [queryClient, key, questionKey, agent, node, generation]);
+    if (!row) return;
+    if (!queryClient.getQueryData(key)) {
+      await queryClient.invalidateQueries({ queryKey: key, exact: true }, { cancelRefetch: false });
+      return;
+    }
+    const head = await queryClient.query({
+      queryKey: [...key, "head"],
+      queryFn: ({ signal }) => readPage(null, signal),
+      retry: false,
+    }).catch(() => undefined);
+    if (!head) return;
+    const loadingOlder = olderRead.current;
+    if (loadingOlder?.scope === scope) await loadingOlder.done;
+    queryClient.setQueryData<InfiniteData<LiveTimelinePage & { serverClockOffsetMs?: number }>>(key, (current) => {
+      if (!current) return current;
+      const [previous, ...older] = current.pages;
+      const tail = head.entries.at(-1)?.inbox_id;
+      const bridge = older.length > 0 && tail !== undefined
+        ? previous.entries.filter((entry) => entry.inbox_id < tail)
+        : [];
+      const first = {
+        ...head,
+        entries: [...head.entries, ...bridge],
+        next_before_id: older.length > 0 ? previous.next_before_id : head.next_before_id,
+      };
+      return { ...current, pages: [first, ...older] };
+    });
+  }, [queryClient, key, row, readPage, scope]);
   const stop = useMutation({
     mutationFn: ({ grant, turn }: { grant: LiveChatAgent; turn: LiveTurn }) => client.stop(grant, turn),
     onSettled: refresh,
     retry: false,
   });
 
-  const scopedData = !timeline.isFetchedAfterMount ? undefined : timeline.data;
-  const available = timeline.isSuccess && scopedData !== undefined;
+  const scopedData = timeline.data;
+  const available = !timeline.isError && scopedData !== undefined;
   const entries = useMemo(() =>
-    scopedData?.pages.toReversed().flatMap((page) => page.entries.toReversed()) ?? [],
+    Array.from(new Map(scopedData?.pages.toReversed().flatMap((page) =>
+      page.entries.toReversed().map((entry) => [entry.inbox_id, entry] as const)
+    )).values()).sort((left, right) => left.inbox_id - right.inbox_id),
   [scopedData]);
   const settledInboxes = useMemo(() => new Set(entries.flatMap((entry) =>
     (entry.status === "running" || entry.status === "received") && entry.reply === null ? [] : [String(entry.inbox_id)]
@@ -147,6 +173,14 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
   const canSend = available && row?.capabilities.submit === true && journal !== null &&
     sendIssue !== "sendJournalUnavailable";
   const latest = entries.findLast((entry) => entry.status !== "received");
+  const latestTurn = scopedData === undefined ? undefined : latest ? `${latest.inbox_id}:${latest.status}` : null;
+  const lastQuestionTurn = useRef<{ scope: string; turn: typeof latestTurn } | null>(null);
+  useEffect(() => {
+    const previous = lastQuestionTurn.current;
+    lastQuestionTurn.current = { scope, turn: latestTurn };
+    if (previous?.scope === scope && previous.turn !== undefined &&
+      latestTurn !== undefined && previous.turn !== latestTurn) void refreshQuestions();
+  }, [latestTurn, refreshQuestions, scope]);
   const observed = new Set(entries.map((entry) => entry.inbox_id));
   const unseenReceipts = receipts.filter(({ scope: target, message }) =>
     target !== scope || !observed.has(message.id));
@@ -157,8 +191,7 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
     ...unseenReceipts.filter((receipt) => receipt.scope === scope).map(({ message }) => message),
   ].filter((message) => inFlightSend === undefined || message.browser_send_id !== inFlightSend)
     .sort((left, right) => left.id - right.id);
-  const stopNeedsReview = active === null && latest?.status === "reconciliation_required" &&
-    latest.cancel_requested === true;
+  const needsReview = active === null && latest?.status === "reconciliation_required";
   const stopUnconfirmed = target?.isError === true && !requested;
 
   async function submit(content: string, files: string[], composerKey: string, quote?: ChatQuote) {
@@ -224,8 +257,10 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
 
   const activeInbox = active?.reply === null ? active.inbox_id_decimal : undefined;
   const resumedItems = useMemo(
-    () => [...items, ...draftTimelineItems(drafts, activeInbox)],
-    [items, drafts, activeInbox],
+    () => [...items, ...draftTimelineItems(drafts, activeInbox, active?.work_items?.flatMap((item) =>
+      item.kind === "agent_chat" && item.user_facing === true ? [item.payload] : []
+    ))],
+    [items, drafts, activeInbox, active?.work_items],
   );
 
   return {
@@ -247,8 +282,13 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
     readerLoadingOlder: readerPull && (timeline.isFetchingNextPage || prior.isFetching),
     loadOlder(reader: boolean) {
       setReaderPull(reader);
-      if (timeline.hasNextPage) void timeline.fetchNextPage({ cancelRefetch: false });
-      else if (priorChanged) void refresh();
+      if (timeline.hasNextPage) {
+        const request = { scope, done: timeline.fetchNextPage({ cancelRefetch: false }) };
+        olderRead.current = request;
+        void request.done.finally(() => {
+          if (olderRead.current === request) olderRead.current = null;
+        });
+      } else if (priorChanged) void refresh();
       else if (hasOlderPrior) void prior.fetchNextPage({ cancelRefetch: false });
     },
     submit,
@@ -259,7 +299,7 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
       if (!row) throw new Error("Missing live Chat grant.");
       return client.answerQuestions(row, body, operationKey);
     },
-    refreshQuestions: refresh,
+    refreshQuestions,
     stop: () => {
       if (row && active && canStop) stop.mutate({ grant: row, turn: active });
     },
@@ -267,9 +307,9 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
       <>
         {timeline.isError && <p role="alert" className="px-4 pt-2 text-sm text-destructive">{t("timelineUnavailable")}</p>}
         {prior.isError && <p role="alert" className="px-4 pt-2 text-sm text-destructive">{t("earlierTimelineUnavailable")}</p>}
-        {(stopNeedsReview || latest?.reply_unavailable === true || sendIssue != null || stopUnconfirmed) && (
+        {(needsReview || latest?.reply_unavailable === true || sendIssue != null || stopUnconfirmed) && (
           <div className="px-4 py-1 text-sm text-muted-foreground">
-            {stopNeedsReview && <p role="alert">{t("stopNeedsReview")}</p>}
+            {needsReview && <p role="alert">{t(latest.cancel_requested ? "stopNeedsReview" : "turnNeedsReview")}</p>}
             {latest?.reply_unavailable && <p>{unavailable}</p>}
             {stopUnconfirmed && <p role="alert">{t("stopUnconfirmed")}</p>}
             {sendIssue && <p role="alert">{t(sendIssue)}</p>}

@@ -5,7 +5,7 @@ from hashlib import sha256
 
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.history.transcript_timeline.items import ReplyPolicy, format_tool_use, item_of
-from base.agents.messages.reply_intent import parse_reply_visibility
+from base.agents.messages.reply_intent import DISPLAY_TO_USER, parse_reply_visibility
 from base.clock import utc_now
 from base.lm.harness import (
     AssistantText,
@@ -39,6 +39,15 @@ def bounded_work_item(item: TimelineItem) -> TimelineItem:
     return item.model_copy(update={"payload": payload})
 
 
+def work_chat_visibility(text: str) -> tuple[str, bool] | None:
+    visibility = parse_reply_visibility(text)
+    if visibility is not None and visibility[1]:
+        header, newline, _ = text.lstrip().partition("\n")
+        if not newline or header.rstrip() != DISPLAY_TO_USER:
+            return None
+    return visibility
+
+
 @dataclass(slots=True)
 class ProviderWorkSteps:
     publish: Callable[[TimelineItem], Awaitable[None]]
@@ -61,6 +70,7 @@ class ProviderWorkSteps:
         admitted: bool,
         current: bool = True,
         input_key: str | None = None,
+        reply_proven: bool = False,
     ) -> None:
         if not self._matches_origin(event, origin, current=current, admitted=admitted):
             self._superseded = True
@@ -80,9 +90,13 @@ class ProviderWorkSteps:
         if isinstance(event, (ToolUse, ToolResult)):
             await self._tool(event, input_key)
         elif isinstance(event, (ReasoningDelta, ReasoningText, TextDelta, AssistantText)):
-            await self._text(event)
-        elif isinstance(event, TextBlockCompleted) and event.kind == "reasoning":
-            _ = await self._settle(work_item_id(DraftKind.AGENT_REASONING, event.block))
+            await self._text(event, public_complete=admitted and reply_proven)
+        elif isinstance(event, TextBlockCompleted):
+            if event.kind == "reasoning":
+                _ = await self._settle(work_item_id(DraftKind.AGENT_REASONING, event.block))
+            elif admitted and reply_proven:
+                text = self._texts.get((DraftKind.AGENT_CHAT, event.block), "")
+                await self._chat(event.block, text, public_complete=True)
 
     async def _settle_reasoning(self) -> None:
         for item_id, item in self._items.items():
@@ -155,7 +169,10 @@ class ProviderWorkSteps:
         )
 
     async def _text(
-        self, event: ReasoningDelta | ReasoningText | TextDelta | AssistantText
+        self,
+        event: ReasoningDelta | ReasoningText | TextDelta | AssistantText,
+        *,
+        public_complete: bool,
     ) -> None:
         reasoning = isinstance(event, (ReasoningDelta, ReasoningText))
         kind = DraftKind.AGENT_REASONING if reasoning else DraftKind.AGENT_CHAT
@@ -170,19 +187,32 @@ class ProviderWorkSteps:
         if isinstance(event, (ReasoningDelta, TextDelta)):
             text = self._texts.get(key, "") + text
         elif event.already_streamed and key in self._texts:
-            return
+            if not public_complete:
+                return
+            text = self._texts[key]
         text = text[: _BODY_LIMIT + 1]
         self._texts[key] = text
         if not reasoning:
-            visibility = parse_reply_visibility(text)
-            if visibility is None or visibility[1] or not visibility[0]:
-                return
-        if text.strip():
+            await self._chat(
+                block, text, public_complete=public_complete and isinstance(event, AssistantText)
+            )
+        elif text.strip():
             await self._save(kind, block, text, pending=isinstance(event, ReasoningDelta))
+
+    async def _chat(self, block: str, text: str, *, public_complete: bool) -> None:
+        visibility = work_chat_visibility(text)
+        if visibility is not None and visibility[0] and (not visibility[1] or public_complete):
+            await self._save(DraftKind.AGENT_CHAT, block, text)
 
     def _timing(self, kind: DraftKind, item_id: str, *, pending: bool) -> dict[str, object]:
         if kind == DraftKind.AGENT_CHAT:
-            return {}
+            previous = self._items.get(item_id)
+            stamp = (
+                self.clock().astimezone(UTC).isoformat()
+                if previous is None
+                else previous.created_at
+            )
+            return {"created_at": stamp}
         if item_id not in self._started_at:
             self._started_at[item_id] = self.clock().astimezone(UTC).isoformat()
         if not pending and item_id not in self._ended_at:

@@ -204,24 +204,29 @@ class _Observed:
                 and event.session_id == expected_session
             ):
                 await observe_claude_rate_limit(event)
-            origin = self.draft_origin
-            if self.drafts is not None and origin is not None:
+            if (origin := self.draft_origin) is None:
+                continue
+            if self.drafts is not None and self.turn_id == origin[0]:
                 self.drafts.observe(event, origin[0], admitted=self.draft_input == origin)
-            if self.work is not None and origin is not None:
+            if self.work is not None:
                 await self.work.observe(
                     event,
                     origin,
                     admitted=self.draft_input == origin,
                     current=self.turn_id == origin[0],
                     input_key=key,
+                    reply_proven=self.drafts is not None and self.drafts.proves_reply(event),
                 )
         raise RuntimeError("Provider closed without a matching result")
 
     def _observe(
         self, event: BridgeEvent, key: str, expected_session: str, workspace: Path
     ) -> None:
-        if isinstance(event, SessionStarted):
-            _verify_opened(event, expected_session, workspace)
+        if isinstance(event, SessionStarted) and (
+            event.session_id != expected_session
+            or (event.cwd is not None and Path(event.cwd) != workspace)
+        ):
+            raise RuntimeError("Provider reported an unexpected session or workspace")
         if isinstance(event, (SessionFailed, TurnFaulted)):
             raise OwnerHarnessStreamError("Provider event stream reported a failure")
         if isinstance(event, TurnStarted) and key in event.keys:
@@ -238,11 +243,6 @@ class _Observed:
         if not self.in_context or event.session_id != expected_session:
             raise RuntimeError("The provider did not attribute the result to the submitted input")
         return event
-
-
-def _verify_opened(event: SessionStarted, session_id: str, workspace: Path) -> None:
-    if event.session_id != session_id or (event.cwd is not None and Path(event.cwd) != workspace):
-        raise RuntimeError("Provider reported an unexpected session or workspace")
 
 
 def _require_session_id(value: str) -> str:
@@ -613,7 +613,7 @@ async def run_owner_turn(
     _validate_directories(config)
     if resume is not None:
         _ = _require_session_id(resume)
-    drafts = None if draft is None else ProviderReplyDrafts(config.harness, draft)
+    drafts = None if draft is None and work is None else ProviderReplyDrafts(config.harness, draft)
     match config.harness:
         case Harness.CLAUDE_CODE:
             return await _run_claude(config, input, resume, clock, drafts=drafts, work=work)
