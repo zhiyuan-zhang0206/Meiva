@@ -46,6 +46,7 @@ from .work_steps import safe_work_name
 
 _BOUNDARY_BYTES = 64
 _DISCARD_BYTES = 128 * 1024
+_MAX_RECOVERY_BYTES = 128 * 1024 * 1024
 
 
 class CodexOwnerRecordError(RuntimeError): ...
@@ -245,6 +246,55 @@ def prove_codex_owner_turn(
         digest=sha256(data[: stops[0] - start]).hexdigest(),
         header_digest=floor.header_digest if floor is not None else None,
     )
+
+
+def recover_codex_owner_turn(
+    home: Path, session_id: str, turn_id: str, input_key: str
+) -> CodexOwnerRecord:
+    path = _plain_rollout(home, session_id)
+    if path is None:
+        raise CodexOwnerRecordError("Codex rollout is missing from its provider home")
+    with _open_record(path) as (stream, opened):
+        if opened.st_size > _MAX_RECOVERY_BYTES:
+            raise CodexOwnerRecordError("Codex rollout exceeds its recovery read budget")
+        header = _head(stream, session_id)
+        start = _recovery_start(stream, opened.st_size, turn_id, input_key)
+        floor = CodexRecordFloor(
+            start,
+            opened.st_dev,
+            opened.st_ino,
+            sha256(header).hexdigest(),
+            _boundary(stream, start),
+        )
+        return prove_codex_owner_turn(home, session_id, turn_id, input_key, floor=floor)
+
+
+def _recovery_start(stream: BinaryIO, size: int, turn_id: str, input_key: str) -> int:
+    start: int | None = None
+    matches = 0
+    while (offset := stream.tell()) < size:
+        line = stream.readline(min(MAX_BLOCK_BYTES + 1, size - offset))
+        if len(line) > MAX_BLOCK_BYTES:
+            raise CodexOwnerRecordError("Codex rollout row exceeds its read budget")
+        row = _rows(line)[0].fields
+        payload = row.get("payload")
+        if row.get("type") != "event_msg" or not is_object_dict(payload):
+            continue
+        if start is None and payload.get("turn_id") == turn_id:
+            if payload.get("type") != "task_started":
+                raise CodexOwnerRecordError("Codex recovery turn has no leading start")
+            start = offset
+        item = payload.get("item")
+        if (
+            payload.get("type") == "item_completed"
+            and is_object_dict(item)
+            and item.get("type") == "UserMessage"
+            and item.get("client_id") == input_key
+        ):
+            matches += 1
+    if start is None or matches != 1:
+        raise CodexOwnerRecordError("Codex recovery requires a unique submitted input")
+    return start
 
 
 def _skip_to(stream: BinaryIO, offset: int, *, current: int) -> None:

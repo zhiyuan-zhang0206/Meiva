@@ -14,6 +14,7 @@ from services.agent_runner.agent_host.invocation.provider.codex_record import (
     read_codex_input_timestamp,
     read_codex_owner_reply,
     read_codex_reply_with_work,
+    recover_codex_owner_turn,
 )
 
 _SESSION = str(UUID(int=1))
@@ -545,3 +546,52 @@ def test_codex_refuses_the_app_servers_unexpected_resume_path(tmp_path: Path) ->
         capture_codex_record_floor(home, _SESSION, opened_rollout_path=str(rollout)).offset
         == rollout.stat().st_size
     )
+
+
+@pytest.mark.parametrize("position", [1, 2, 5, 6, 7])
+def test_compaction_snapshot_does_not_change_codex_owner_attribution(
+    tmp_path: Path, position: int
+) -> None:
+    home = tmp_path.resolve()
+    path = home / "sessions" / "2026" / "12" / "12" / f"rollout-local-{_SESSION}.jsonl"
+    path.parent.mkdir(parents=True)
+    rows = _messages()
+    snapshot = _row("compacted", message="", replacement_history=[rows[4], rows[-2], rows[-1]])
+    _ = path.write_text(
+        "".join(json.dumps(row) + "\n" for row in (*rows[:position], snapshot, *rows[position:]))
+    )
+
+    direct = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY)
+    recovered = recover_codex_owner_turn(home, _SESSION, _TURN, _KEY)
+    assert direct.end == recovered.end
+    assert (
+        read_codex_owner_reply(home, direct) == read_codex_owner_reply(home, recovered) == "answer"
+    )
+
+
+@pytest.mark.parametrize(
+    "fault", ["missing_stop", "missing_input", "foreign_stamp", "duplicate_input"]
+)
+def test_compaction_does_not_override_owner_proof_failures(tmp_path: Path, fault: str) -> None:
+    home = tmp_path.resolve()
+    path = home / "sessions" / "2026" / "12" / "12" / f"rollout-local-{_SESSION}.jsonl"
+    path.parent.mkdir(parents=True)
+    header, start, *context, user_input, answer, stop = _messages()
+    stamp = {"turn_id": str(UUID(int=3))} if fault == "foreign_stamp" else {}
+    snapshot = _row(
+        "compacted", message="", replacement_history=[user_input, answer, stop], **stamp
+    )
+    rows = [header, start, *context, snapshot]
+    if fault != "missing_input":
+        rows.append(user_input)
+    if fault == "duplicate_input":
+        rows.append(user_input)
+    rows.append(answer)
+    if fault != "missing_stop":
+        rows.append(stop)
+    _ = path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+    with pytest.raises(CodexOwnerRecordError):
+        _ = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY)
+    with pytest.raises(CodexOwnerRecordError):
+        _ = recover_codex_owner_turn(home, _SESSION, _TURN, _KEY)

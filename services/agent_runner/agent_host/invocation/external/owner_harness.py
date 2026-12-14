@@ -64,6 +64,7 @@ from services.agent_runner.agent_host.invocation.provider.codex_record import (
     read_codex_input_timestamp,
     read_codex_owner_reply,
     read_codex_reply_with_work,
+    recover_codex_owner_turn,
 )
 from services.agent_runner.agent_host.invocation.provider.owner_turn import (
     OwnerAgyResident,
@@ -387,6 +388,18 @@ class OwnerHarnessAdapter:
             except (OSError, ValueError, RuntimeError):
                 logger.opt(exception=True).warning("Could not retire Antigravity provider writer")
 
+    def prove_reconciliation(
+        self, agent: UUID, session_id: str, provider_turn_id: str | None, input_key: str
+    ) -> OwnerTurnResult:
+        config = self._configs[agent]
+        if config.harness not in (Harness.CODEX, Harness.CLAUDE_CODE):
+            raise ValueError("This harness requires a retained live terminal witness")
+        outcome = OwnerHarnessOutcome("completed", session_id, provider_turn_id=provider_turn_id)
+        result = _verified_result(config, outcome, input_key, recovery=True)
+        if provider_turn_id is not None and result.provider_turn_id != provider_turn_id:
+            raise ValueError("Provider record belongs to a different turn")
+        return result
+
     async def read_reply(self, agent: UUID, result: OwnerTurnResult) -> str:
         config = self._configs[agent]
         provider_home = config.record_provider_home(result.harness)
@@ -485,7 +498,11 @@ def _require_managed_subscription(config: OwnerHarnessConfig) -> None:
 
 
 def _verified_result(
-    config: OwnerHarnessConfig, outcome: OwnerHarnessOutcome, input_key: str
+    config: OwnerHarnessConfig,
+    outcome: OwnerHarnessOutcome,
+    input_key: str,
+    *,
+    recovery: bool = False,
 ) -> OwnerTurnResult:
     if outcome.session_id is None:
         raise RuntimeError("Provider outcome has no session identity")
@@ -493,12 +510,11 @@ def _verified_result(
     if config.harness is Harness.CODEX:
         if outcome.provider_turn_id is None:
             raise RuntimeError("Codex result has no native turn identity")
-        codex = prove_codex_owner_turn(
-            config.provider_home,
-            outcome.session_id,
-            outcome.provider_turn_id,
-            input_key,
-            floor=outcome.codex_floor,
+        identity = (config.provider_home, outcome.session_id, outcome.provider_turn_id, input_key)
+        codex = (
+            recover_codex_owner_turn(*identity)
+            if recovery
+            else prove_codex_owner_turn(*identity, floor=outcome.codex_floor)
         )
         blocks = (read_codex_owner_reply(config.provider_home, codex),)
         evidence, harness = codex, "codex"

@@ -315,7 +315,11 @@ class OwnerTurnExecutor:
                     result=result,
                     failure_reason=None,
                 )
-            return self._finish(conn, current, terminal)
+            settled = self._finish(conn, current, terminal)
+        if self.observe_activity is not None:
+            self.observe_activity(agent, settled)
+        self.writes.waker.wake(agent)
+        return settled
 
     def read(self, agent: UUID, inbox_id: int) -> OwnerTurnRecord | None:
         if type(inbox_id) is not int or not 0 < inbox_id <= MAX_SEQ:

@@ -359,7 +359,20 @@ def _observe(turn: _Turn, row: RecordRow, anchor: CodexInputReceipt) -> bool:
         return True
     if kind == "event_msg":
         return payload.get("type") in ("token_count", "thread_settings_applied")
+    if kind == "compacted":
+        return _matches_compaction(payload, anchor.turn_id)
     return kind in ("turn_context", "world_state", "token_usage_record")
+
+
+def _matches_compaction(payload: Mapping[str, object], turn_id: str) -> bool:
+    # meiva:link docs/history/2026-12-14/codex-owner-turn-reconciliation.md
+    history = payload.get("replacement_history")
+    return (
+        isinstance(payload.get("message"), str)
+        and (history is None or is_object_list(history))
+        and payload.get("turn_id", turn_id) == turn_id
+        and payload.get("root_turn_id", turn_id) == turn_id
+    )
 
 
 def _foreign_event(turn: _Turn, row: RecordRow, native_turn: str, target: str) -> bool:
