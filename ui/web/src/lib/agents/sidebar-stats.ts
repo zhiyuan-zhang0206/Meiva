@@ -128,7 +128,7 @@ export function useStatsDashboard(windowHours: StatsWindowHours, open = true): {
     queryKey: frozen ? ["node", "status", "usage", windowHours] : ["stats", "dashboard", windowHours],
     queryFn: ({ signal }) => {
       if (!frozen) return client.getStatsDashboard(windowHours, signal);
-      if (!client.nodeStatus) throw new Error("Current Owner usage is unavailable.");
+      if (!client.nodeStatus) throw new Error("Current Agent Host usage is unavailable.");
       return client.nodeStatus.usage(windowHours, signal);
     },
     retry: frozen ? 0 : 1,

@@ -1,0 +1,17 @@
+exports = [
+    "app.py",
+    "chat_view.py",
+    "live_chat.py",
+    "live_labels.py",
+    "server.py",
+    "session.py",
+    "status.py",
+]
+
+[uses]
+"app.py" = ["chat_view.py", "live_chat.py", "live_labels.py", "session.py", "status.py"]
+"chat_view.py" = ["session.py"]
+"server.py" = ["app.py", "live_labels.py"]
+
+[purity]
+"__init__.py" = "strict"

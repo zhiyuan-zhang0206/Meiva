@@ -23,6 +23,7 @@ from scripts.host_ops.metaharness_cluster_deploy import (
     run_on_fleet,
     running_turns,
     switch_launchd,
+    verify_listeners,
 )
 
 _AGENT = "019ef286-a2b1-7f5c-adda-257d2288b956"
@@ -213,3 +214,47 @@ def test_managed_cutover_stops_jobs_before_switching_the_release_pointer(tmp_pat
     ]
     switch_launchd(launchd, release, rollback=True, run=run)
     assert current.readlink() == original
+
+
+def test_consolidated_agent_host_deploy_plan_accepts_two_plists(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    _ = (tmp_path / "REVISION").write_text(commit)
+    inventory = tmp_path / "inventory.json"
+    record: dict[str, object] = dict.fromkeys(
+        ("stage_root", "source_basis", "owner_db", "httpd_conf"), "/unused"
+    )
+    record["launchd"] = {
+        "domain": "gui/501",
+        "current": "/unused/current",
+        "plists": ["/unused/agent-host.plist", "/unused/web.plist"],
+    }
+    _ = inventory.write_text(json.dumps(dict.fromkeys(HOSTS, record)))
+    assert (
+        main(
+            [
+                "deploy",
+                "--inventory",
+                str(inventory),
+                "--revision",
+                commit,
+                "--web",
+                str(tmp_path),
+                "--consolidated-agent-host",
+            ]
+        )
+        == 0
+    )
+    plan = json.loads(capsys.readouterr().out)
+    assert plan["consolidated_agent_host"] is True
+    assert plan["hosts"] == list(HOSTS)
+
+
+def test_verify_listeners_enforces_shared_pid_for_consolidated_agent_host() -> None:
+    rev = "a" * 40
+    shared = {18281: 101, 18282: 101, 8280: 101, 8290: 202}
+    split = {18281: 101, 18282: 101, 8280: 303, 8290: 202}
+    assert verify_listeners(rev, consolidated=True, listener=shared.get, commit=lambda _: rev)
+    assert not verify_listeners(rev, consolidated=True, listener=split.get, commit=lambda _: rev)
+    assert verify_listeners(rev, consolidated=False, listener=split.get, commit=lambda _: rev)

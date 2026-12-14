@@ -141,13 +141,13 @@ from .lifecycle.graceful_exit import (
 from .lifecycle.instance import HeldInstanceLock, take_instance_lock
 from .lifecycle.native_checkpoints import build_checkpointer as build_checkpointer
 from .lifecycle.native_checkpoints import build_native_checkpoints
+from .lifecycle.stdout_log import rotate_stdout_log_forever, stdout_log_path
 from .pools import build_control_pool, build_shared_pool
 from .pools import close_host_pools as close_host_pools
 from .process_shutdown import close_host_runtime
 from .process_shutdown import close_joined_host_pools as close_joined_host_pools
 from .process_shutdown import close_process_owners as close_process_owners
 from .runtime_timeline import PostCommitHeads
-from .stdout_log import rotate_stdout_log_forever, stdout_log_path
 from .timeline.runtime_timeline_effects import run_publication_worker
 from .timeline.usage_effects import run_usage_worker
 

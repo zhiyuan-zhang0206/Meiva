@@ -1,10 +1,8 @@
 [uses]
-"node_chat_view.py" = ["node_session.py"]
-"node.py" = ["live_chat.py", "live_labels.py", "node_chat_view.py", "node_session.py", "node_status.py"]
 "tests" = ["node.py", "live_labels.py", "node_session.py"]
 
 [purity]
 "__init__.py" = "strict"
 
 [roots]
-"node.py" = { kinds = ["argv", "clock", "pid", "random"], why = "the standalone Node gateway reads its listener options, loopback owner and effective account" }
+"node.py" = { kinds = ["argv", "clock", "pid", "random"], why = "the standalone Node gateway reads its listener options, loopback agent host and effective account" }

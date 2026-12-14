@@ -259,8 +259,8 @@ describe("StatusPanel Node observations", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
     const card = await screen.findByTestId("status-machines-card");
     expect(within(card).getByText("Entry gateway · responding")).toBeTruthy();
-    expect(within(card).getByText("Agent owner · degraded")).toBeTruthy();
-    expect(within(card).getByText("Agent owner peer · probe unavailable")).toBeTruthy();
+    expect(within(card).getByText("Agent Host · degraded")).toBeTruthy();
+    expect(within(card).getByText("Agent Host peer · probe unavailable")).toBeTruthy();
     expect(within(card).getAllByText("—")).toHaveLength(4);
     expect(screen.getByText(/Full cluster health, agent counts, and uptime are unavailable/)).toBeTruthy();
     expect(screen.queryByTestId("status-all-healthy")).toBeNull();

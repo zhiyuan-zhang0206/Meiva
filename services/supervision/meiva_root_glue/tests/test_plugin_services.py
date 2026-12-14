@@ -73,10 +73,10 @@ def test_session_collision_fails_fast() -> None:
     """A plugin service whose session collides with a core service is rejected —
     the roster is keyed on `session`, a duplicate would silently shadow one."""
     collider = service_spec.ServiceSpec(
-        session="gateway",  # collides with the core gateway service
+        session="gate",  # collides with the core gate service
         cmd="noop",
         capabilities=frozenset({"gateway"}),
-        requires_db=True,
+        requires_db=False,
     )
     with pytest.raises(roster_plugins.PluginServiceError, match="collides"):
         composition.build_services(plugins=(collider,), home=meiva_home())

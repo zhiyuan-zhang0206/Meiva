@@ -18,11 +18,15 @@ from base.host.db_authority.unit import UnitCapabilityError, require_unit_capabi
 from base.host.env.boot_policy import serve_flag
 from base.host.env.bootstrap import config_source_is_local, launcher_context, read_config_mirror
 from base.host.env.dotenv_boot import load_meiva_env
+from base.host.net.auth import new_session_id
 from base.lm.harness.claude import OAUTH_TOKEN_ENV
 from base.log import guard_default_logging
 from base.native_process.loaded_commit import LoadedCommit
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from base.paths.home import home_from_env, is_default_home_of
+from services.agent_runner.browser_http.app import read_gateway_token
+from services.agent_runner.browser_http.live_labels import LiveChatLabels
+from services.agent_runner.browser_http.server import BrowserListenerConfig, build_browser_listener
 
 from ...lifecycle.instance import HeldInstanceLock, take_instance_lock
 from ..provider.owner_turn import OWNER_HARNESS_ENV_KEYS
@@ -39,6 +43,14 @@ class _OwnerArguments(argparse.Namespace):
     config: Path
     managed_provider_credentials: bool
     check_managed_provider_credentials: bool
+    browser_host: str
+    browser_port: int | None
+    browser_origin: list[str]
+    browser_session_db: Path | None
+    browser_token_file: Path | None
+    browser_tls_cert_file: Path | None
+    browser_tls_key_file: Path | None
+    live_chat_labels_file: Path | None
 
 
 async def _run(instance: HeldInstanceLock, process: OwnerProcess) -> None:
@@ -163,9 +175,42 @@ def _harness_environment(
     return environment
 
 
+def _browser_listener(
+    args: _OwnerArguments, *, home: Path, fallback_token_digest: str
+) -> BrowserListenerConfig | None:
+    if args.browser_port is None:
+        return None
+    token_digest = (
+        fallback_token_digest
+        if args.browser_token_file is None
+        else digest_local_token(read_gateway_token(home, args.browser_token_file))
+    )
+    labels = (
+        None
+        if args.live_chat_labels_file is None
+        else LiveChatLabels.load(home, args.live_chat_labels_file, euid=os.geteuid())
+    )
+    session_db = (
+        args.browser_session_db
+        if args.browser_session_db is not None
+        else home / "state" / "node-browser-sessions.sqlite3"
+    )
+    return build_browser_listener(
+        host=args.browser_host,
+        port=args.browser_port,
+        token_digest=token_digest,
+        mint_session=lambda: new_session_id(random.SystemRandom()),
+        browser_origins=tuple(args.browser_origin),
+        session_db_path=session_db,
+        live_chat_labels=labels,
+        tls_cert_file=args.browser_tls_cert_file,
+        tls_key_file=args.browser_tls_key_file,
+    )
+
+
 def main() -> None:
     guard_default_logging()
-    parser = argparse.ArgumentParser(description="Run an owner-local MetaHarness agent host.")
+    parser = argparse.ArgumentParser(description="Run a MetaHarness Agent Host.")
     _ = parser.add_argument("--home", type=Path, required=True, help="Absolute node home")
     _ = parser.add_argument(
         "--config", type=Path, required=True, help="Node JSON config in the node home"
@@ -178,8 +223,16 @@ def main() -> None:
     _ = parser.add_argument(
         "--check-managed-provider-credentials",
         action="store_true",
-        help="Report credential availability without starting the Owner or its providers",
+        help="Report credential availability without starting the Agent Host or its providers",
     )
+    _ = parser.add_argument("--browser-host", default="127.0.0.1")
+    _ = parser.add_argument("--browser-port", type=int, default=None)
+    _ = parser.add_argument("--browser-origin", action="append", default=[])
+    _ = parser.add_argument("--browser-session-db", type=Path, default=None)
+    _ = parser.add_argument("--browser-token-file", type=Path, default=None)
+    _ = parser.add_argument("--browser-tls-cert-file", type=Path, default=None)
+    _ = parser.add_argument("--browser-tls-key-file", type=Path, default=None)
+    _ = parser.add_argument("--live-chat-labels-file", type=Path, default=None)
     args = _OwnerArguments()
     _ = parser.parse_args(namespace=args)
     logging.basicConfig(level=logging.INFO)
@@ -209,6 +262,7 @@ def main() -> None:
     instance = take_instance_lock(home)
     try:
         token_digest = digest_local_token(read_local_token(config.local_token_file, home=home))
+        browser = _browser_listener(args, home=home, fallback_token_digest=token_digest)
         environment = _harness_environment(
             config, home, os.environ, projection if managed else None
         )
@@ -255,6 +309,7 @@ def main() -> None:
             linked_files=linked_file_policy(
                 config, home, user_home.resolve(), args.config, darwin=sys.platform == "darwin"
             ),
+            browser=browser,
         )
         asyncio.run(_run(instance, process))
     finally:

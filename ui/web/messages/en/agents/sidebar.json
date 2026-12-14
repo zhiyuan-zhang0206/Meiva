@@ -16,7 +16,7 @@
   "statusPanelWindow": "Status time window",
   "statusUsageSection": "Usage",
   "statusArchiveAsOf": "Usage through {time}",
-  "statusLiveUsageUnavailable": "Current Owner usage is unavailable.",
+  "statusLiveUsageUnavailable": "Current Agent Host usage is unavailable.",
   "statusLiveUsageSource": "Observed on {node} since {since}. Provider tokens and costs are unavailable.",
   "statusObservedAgents": "Agents with activity",
   "statusStartedTurns": "Turns started",

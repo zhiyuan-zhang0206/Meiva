@@ -288,13 +288,15 @@ def _send(client: httpx.Client, config: _Config, opts: _SendOptions) -> None:
 def add_runtime_parser(
     sub: argparse._SubParsersAction[argparse.ArgumentParser], target: Callable[[str], int | UUID]
 ) -> None:
-    parser = sub.add_parser("configure", help="change the local Owner runtime for subsequent turns")
+    parser = sub.add_parser(
+        "configure", help="change the local Agent Host runtime for subsequent turns"
+    )
     _ = parser.add_argument("agent_id", type=target)
     _ = parser.add_argument(
         "--owner-config",
         type=Path,
         default=Path("~/.meiva-node/node.json"),
-        help="local Owner node.json used to find its loopback port and credential",
+        help="local Agent Host node.json used to find its loopback port and credential",
     )
     action = parser.add_mutually_exclusive_group(required=True)
     _ = action.add_argument("--model", help="explicit provider model")
@@ -358,7 +360,7 @@ def run_runtime_command(args: argparse.Namespace) -> int:
         if response.is_error:
             error = _NODE_ERROR.validate_json(response.content).get("error")
             print(
-                f"meiva agents configure: Owner HTTP {response.status_code} ({error})",
+                f"meiva agents configure: Agent Host HTTP {response.status_code} ({error})",
                 file=sys.stderr,
             )
             return 1
