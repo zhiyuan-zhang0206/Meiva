@@ -124,6 +124,7 @@ def _write_claude_closed_turn(path: Path, receipt: DeliveryReceipt) -> bytes:
     )
     assistant = {**common, "type": "assistant"}
     message = {"role": "assistant", "id": "msg_fixture_terminal", "model": "claude-fixture"}
+    latch = {"type": "isolation-latch", "sessionId": _SESSION, "side": "connectors"}
     rows = (
         {
             **common,
@@ -132,6 +133,7 @@ def _write_claude_closed_turn(path: Path, receipt: DeliveryReceipt) -> bytes:
             "parentUuid": None,
             "message": {"role": "user", "content": "Recover this public reply"},
         },
+        latch,
         {
             **assistant,
             "uuid": final_id,
@@ -143,6 +145,7 @@ def _write_claude_closed_turn(path: Path, receipt: DeliveryReceipt) -> bytes:
                 "content": [{"type": "text", "text": f"{DISPLAY_TO_USER}\nRecovered reply"}],
             },
         },
+        latch,
         {
             **assistant,
             "uuid": end_id,
@@ -154,7 +157,7 @@ def _write_claude_closed_turn(path: Path, receipt: DeliveryReceipt) -> bytes:
                 "content": [{"type": "thinking", "thinking": "fixture-private"}],
             },
         },
-        {"type": "isolation-latch", "sessionId": _SESSION, "side": "connectors"},
+        latch,
         {"type": "file-history-delta"},
     )
     original = b"".join(json.dumps(row).encode() + b"\n" for row in rows)

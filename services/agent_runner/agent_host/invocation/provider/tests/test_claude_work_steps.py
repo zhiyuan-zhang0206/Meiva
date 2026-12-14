@@ -64,9 +64,11 @@ def test_sealed_claude_projects_only_paired_root_tools(tmp_path: Path) -> None:
     path = project_record_path(home, workspace, _SESSION)
     path.parent.mkdir(parents=True)
     input_id = key_uuid(_KEY)
+    latch = {"type": "isolation-latch", "sessionId": _SESSION, "side": "connectors"}
     rows = (
         _row("prior-call", None, "assistant", [_called("prior", "Bash")], stop="tool_use"),
         _row(input_id, "prior-call", "user", "ordinary input"),
+        latch,
         _row(
             "root-calls",
             input_id,
@@ -83,12 +85,14 @@ def test_sealed_claude_projects_only_paired_root_tools(tmp_path: Path) -> None:
             "sidechain-call", "root-calls", "assistant", [_called("side", "Bash")], sidechain=True
         ),
         _row("sidechain-result", "sidechain-call", "user", [_result("side")], sidechain=True),
+        latch,
         _row(
             "root-results",
             "root-calls",
             "user",
             [_result("read", error=True), _result("prior"), _result("search"), _result("custom")],
         ),
+        latch,
         _row(
             "seal",
             "root-results",
@@ -96,6 +100,7 @@ def test_sealed_claude_projects_only_paired_root_tools(tmp_path: Path) -> None:
             [{"type": "text", "text": "Public reply"}],
             stop="end_turn",
         ),
+        latch,
     )
     _ = path.write_bytes(b"".join(json.dumps(row).encode() + b"\n" for row in rows))
     evidence = prove_owner_turn(home, workspace, _SESSION, _KEY)

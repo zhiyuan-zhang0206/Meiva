@@ -8,6 +8,7 @@ import pytest
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.output_evidence import (
     ClaudeTurnRecord,
+    inspect_claude_append,
     read_claude_turn_record,
 )
 from base.lm.harness.claude.transcript.window import project_record_path
@@ -210,18 +211,50 @@ _CONNECTOR_LATCH: dict[str, object] = {
 }
 
 
-def test_bound_connector_latch_after_native_end_keeps_the_same_seal(tmp_path: Path) -> None:
+@pytest.mark.parametrize("positions", [(0,), (1,), (2,), (3,), (0, 1, 2, 3)])
+def test_bound_connector_latch_is_transparent_at_every_turn_position(
+    tmp_path: Path, positions: tuple[int, ...]
+) -> None:
     path = _record_path(tmp_path)
-    _write_dicts(path, _sealed_turn())
+    message = {"role": "assistant", "id": "multi-block"}
+    rows = [
+        _input_row("A", None),
+        _row(
+            "assistant",
+            "text",
+            key_uuid("A"),
+            apiBlockIndex=0,
+            message={
+                **message,
+                "content": [{"type": "text", "text": "answer"}],
+            },
+        ),
+        _row(
+            "assistant",
+            "seal",
+            "text",
+            apiBlockIndex=1,
+            message={
+                **message,
+                "stop_reason": "end_turn",
+                "content": [{"type": "thinking"}],
+            },
+        ),
+    ]
+    _write_dicts(path, rows)
     before = _read(path, "A")
-    _write_dicts(path, [*_sealed_turn(), _CONNECTOR_LATCH, {"type": "file-history-delta"}])
+    for position in reversed(positions):
+        rows.insert(position, _CONNECTOR_LATCH)
+    _write_dicts(path, [*rows, {"type": "file-history-delta"}])
     after = _read(path, "A")
     assert isinstance(after.reconciled.output, ConfirmedOutput)
     assert after.reconciled == before.reconciled
-    assert after.seal_row == before.seal_row
+    assert after.output_row is not None and after.output_row.uuid == "text"
+    assert after.seal_row is not None and after.seal_row.uuid == "seal"
     assert after.record_end > before.record_end
 
 
+@pytest.mark.parametrize("position", [1, 2], ids=["before-seal", "after-seal"])
 @pytest.mark.parametrize(
     "variant",
     [
@@ -230,23 +263,47 @@ def test_bound_connector_latch_after_native_end_keeps_the_same_seal(tmp_path: Pa
         {"side": "connector"},
         {"side": None},
         {"message": {}},
+        {"parentUuid": "seal"},
         {"uuid": None},
         {"isSidechain": True},
         {"type": "isolation_latch"},
     ],
 )
 def test_unproven_connector_latch_shapes_still_prevent_sealing(
-    tmp_path: Path, variant: dict[str, object]
+    tmp_path: Path, variant: dict[str, object], position: int
 ) -> None:
     path = _record_path(tmp_path)
-    _write_dicts(path, [*_sealed_turn(), {**_CONNECTOR_LATCH, **variant}])
+    rows = _sealed_turn()
+    rows.insert(position, {**_CONNECTOR_LATCH, **variant})
+    _write_dicts(path, rows)
     assert _read(path, "A").reconciled.output == Indeterminate("ambiguous")
 
 
-def test_connector_latch_does_not_replace_a_native_assistant_end(tmp_path: Path) -> None:
+@pytest.mark.parametrize("session", ["not-a-uuid", SESSION.upper()])
+def test_connector_latch_requires_canonical_uuid_even_when_it_matches_binding(session: str) -> None:
+    attempt = InputAttempt(RecordBinding("binding-1", session, 1), "attempt-A", "A")
+    rows = [*_sealed_turn(), _CONNECTOR_LATCH]
+    data = b"".join(json.dumps({**row, "sessionId": session}).encode() + b"\n" for row in rows)
+    assert inspect_claude_append(data, attempt).reconciled.output == Indeterminate("ambiguous")
+
+
+@pytest.mark.parametrize("missing", ["end", "output"])
+def test_connector_latch_cannot_supply_missing_turn_evidence(tmp_path: Path, missing: str) -> None:
+    path = _record_path(tmp_path)
+    message: dict[str, object] = {"role": "assistant", "id": "msg-fixture"}
+    if missing == "end":
+        message["content"] = [{"type": "text", "text": "answer"}]
+    else:
+        message.update(stop_reason="end_turn", content=[{"type": "thinking"}])
+    assistant = _row("assistant", "final", key_uuid("A"), message=message)
+    _write_dicts(path, [_input_row("A", None), _CONNECTOR_LATCH, assistant, _CONNECTOR_LATCH])
+    assert _read(path, "A").reconciled.output == Indeterminate("unsealed")
+
+
+def test_connector_latch_preserves_the_parent_check(tmp_path: Path) -> None:
     path = _record_path(tmp_path)
     opening, seal = _sealed_turn()
-    _write_dicts(path, [opening, _CONNECTOR_LATCH, seal])
+    _write_dicts(path, [opening, _CONNECTOR_LATCH, {**seal, "parentUuid": "unrelated-parent"}])
     assert _read(path, "A").reconciled.output == Indeterminate("ambiguous")
 
 

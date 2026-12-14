@@ -261,7 +261,7 @@ def _observe(
     fields = row.fields
     uuid = fields.get("uuid")
     if uuid is None:
-        return _unlinked_metadata(chain, fields, entries, session)
+        return _unlinked_metadata(fields, entries, session)
     if not isinstance(uuid, str) or any(isinstance(entry, Anomaly) for entry in entries):
         return False
     if not _observe_parent(chain, fields, entries, session, uuid):
@@ -286,11 +286,11 @@ def _observe(
 
 
 def _unlinked_metadata(
-    chain: _ParentChain, fields: Mapping[str, object], entries: Sequence[AnyEntry], session: str
+    fields: Mapping[str, object], entries: Sequence[AnyEntry], session: str
 ) -> bool:
     if fields.get("type") != _ISOLATION_LATCH:
         return not entries and fields.get("isCompactSummary") is not True
-    if chain.seal is None or fields != {
+    if fields != {
         "type": _ISOLATION_LATCH,
         "sessionId": session,
         "side": "connectors",
