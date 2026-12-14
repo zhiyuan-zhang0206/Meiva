@@ -1,3 +1,4 @@
+import { QueryClient } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ComponentType } from "react";
 import { expect, it, vi } from "vitest";
@@ -622,4 +623,54 @@ it("reads through a queue-filled head page to the active turn", async () => {
   expect(await screen.findByText("1 pending")).toBeTruthy();
   expect(screen.getByTestId("conversation-item").textContent).toBe(initial.input);
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "Stop test turn" }).disabled).toBe(false);
+});
+
+it("fetches fresh /timeline pages on consecutive timeline_head wakeups even with 5-minute default staleTime", async () => {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { staleTime: 5 * 60_000, retry: false } },
+  });
+  let entry: LiveTurn = { ...initial, status: "running", reply: null, work_items: [] };
+  let timelineFetches = 0;
+  let publish: ((frame: LiveChatFrame) => void) | undefined;
+  const scope = { roster: null, liveAgents: new Map([[agent.agent, agent]]) };
+  const client = createLiveChatClient(
+    () => scope,
+    (path) => {
+      if (path.includes("/questions?")) return Promise.resolve({ open: [] });
+      timelineFetches += 1;
+      return Promise.resolve({ entries: [entry], next_before_id: null });
+    },
+    (_path, signal, emit) => new Promise<void>((resolve) => {
+      publish = emit;
+      signal.addEventListener("abort", () => resolve(), { once: true });
+    }),
+  );
+
+  renderWithProviders(<ConversationStatus client={client} />, { queryClient, wallNow: Date.now });
+  await screen.findByText(initial.input);
+  expect(timelineFetches).toBe(1);
+
+  entry = {
+    ...entry,
+    work_items: [{ item_id: "step-1", kind: "agent_reasoning", payload: "First live thought" }],
+  };
+  act(() => publish?.({ kind: "timeline_head" }));
+  await screen.findByText("First live thought");
+  expect(timelineFetches).toBe(2);
+
+  entry = {
+    ...entry,
+    work_items: [
+      ...(entry.work_items ?? []),
+      { item_id: "step-2", kind: "agent_code", payload: "Read config" },
+    ],
+  };
+  act(() => publish?.({ kind: "timeline_head" }));
+  await screen.findByText("Read config");
+  expect(timelineFetches).toBe(3);
+
+  entry = { ...entry, status: "completed", reply: "All live work finished" };
+  act(() => publish?.({ kind: "timeline_head" }));
+  await screen.findByText("All live work finished");
+  expect(timelineFetches).toBe(4);
 });

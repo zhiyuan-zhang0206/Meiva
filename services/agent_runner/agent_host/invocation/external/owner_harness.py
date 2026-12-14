@@ -263,13 +263,15 @@ class OwnerHarnessAdapter:
         self, request: OwnerTurnInput, on_work_step: Callable[[], None] | None
     ) -> ProviderWorkSteps:
         unavailable = False
+        work: ProviderWorkSteps | None = None
 
         async def publish(step: TimelineItem) -> None:
             nonlocal unavailable
             if unavailable:
                 return
+            ordinal = None if work is None else work.ordinal_of(step.item_id)
             try:
-                changed = await asyncio.to_thread(self._write_work, request, step)
+                changed = await asyncio.to_thread(self._write_work, request, step, ordinal)
             except (AgentFrozenError, NotCurrentOwnerError, OSError, SQLiteError, ValueError):
                 unavailable = True
                 logger.warning("Owner could not record a Chat work step")
@@ -277,15 +279,20 @@ class OwnerHarnessAdapter:
             if changed and on_work_step is not None:
                 on_work_step()
 
-        return ProviderWorkSteps(publish, clock=self._clock.now)
+        work = ProviderWorkSteps(publish, clock=self._clock.now)
+        return work
 
-    def _write_work(self, request: OwnerTurnInput, step: TimelineItem) -> bool:
+    def _write_work(
+        self, request: OwnerTurnInput, step: TimelineItem, ordinal: int | None = None
+    ) -> bool:
         receipt = request.inbound.receipt
         with self._writes.local_turn_transaction(receipt.agent, write=True) as (conn, state):
             if not state.writable or state.placement.generation != request.generation:
                 raise NotCurrentOwnerError("Chat work step requires the current owner claim")
             _ = require_running_claim(conn, request)
-            return write_work_step(conn, request.generation, receipt.inbox_id, step)
+            return write_work_step(
+                conn, request.generation, receipt.inbox_id, step, ordinal=ordinal
+            )
 
     async def _inline_images(
         self, request: OwnerTurnInput, harness: Harness, files: list[AttachmentInfo]
@@ -302,7 +309,7 @@ class OwnerHarnessAdapter:
     def _read_claim_images(
         self, request: OwnerTurnInput, files: tuple[AttachmentInfo, ...], harness: Harness
     ) -> tuple[ImageBlock, ...]:
-        # meiva:link gateway/docs/entry-points.md
+        # meiva:link base/docs/entry-points.md
         remaining = min(MAX_INPUT_IMAGE_BYTES, MAX_BLOCK_BYTES * 3 // 8)
         if harness is Harness.ANTIGRAVITY:
             remaining = min(remaining, MAX_SCAN_BYTES // 2)

@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS owner_turn_work_items (
     generation INTEGER NOT NULL,
     item_id TEXT NOT NULL,
     item_json TEXT NOT NULL,
+    ordinal INTEGER,
     UNIQUE (generation, inbox_id, item_id)
 ) STRICT
 """
@@ -75,18 +76,43 @@ CREATE TABLE IF NOT EXISTS owner_turn_timing (
 """
 
 
-def write_work_step(conn: Connection, generation: int, inbox_id: int, item: TimelineItem) -> bool:
+def _has_column(conn: Connection, table: str, column: str) -> bool:
+    return (
+        conn.execute(
+            "SELECT 1 FROM pragma_table_info(?) WHERE name = ?", (table, column)
+        ).fetchone()
+        is not None
+    )
+
+
+def _ensure_work_schema(conn: Connection) -> None:
+    _ = conn.execute(_WORK_SCHEMA)
+    if not _has_column(conn, "owner_turn_work_items", "ordinal"):
+        _ = conn.execute("ALTER TABLE owner_turn_work_items ADD COLUMN ordinal INTEGER")
+
+
+def write_work_step(
+    conn: Connection,
+    generation: int,
+    inbox_id: int,
+    item: TimelineItem,
+    *,
+    ordinal: int | None = None,
+) -> bool:
     if not conn.in_transaction:
         raise ValueError("A Chat work item requires the current turn transaction")
-    _ = conn.execute(_WORK_SCHEMA)
+    _ensure_work_schema(conn)
     cursor = conn.execute(
         """
-        INSERT INTO owner_turn_work_items (inbox_id, generation, item_id, item_json)
-        VALUES (?, ?, ?, ?)
-        ON CONFLICT (generation, inbox_id, item_id) DO UPDATE SET item_json = excluded.item_json
+        INSERT INTO owner_turn_work_items (inbox_id, generation, item_id, item_json, ordinal)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT (generation, inbox_id, item_id) DO UPDATE SET
+            item_json = excluded.item_json,
+            ordinal = COALESCE(owner_turn_work_items.ordinal, excluded.ordinal)
         WHERE owner_turn_work_items.item_json <> excluded.item_json
+           OR (owner_turn_work_items.ordinal IS NULL AND excluded.ordinal IS NOT NULL)
         """,
-        (inbox_id, generation, item.item_id, item.model_dump_json(exclude_none=True)),
+        (inbox_id, generation, item.item_id, item.model_dump_json(exclude_none=True), ordinal),
     )
     return cursor.rowcount == 1
 
@@ -96,13 +122,18 @@ def read_work_steps(
 ) -> dict[int, tuple[TimelineItem, ...]]:
     if not inbox_ids or not _table_exists(conn, "owner_turn_work_items"):
         return {}
+    order_clause = (
+        "ORDER BY inbox_id, COALESCE(ordinal, rowid), rowid"
+        if _has_column(conn, "owner_turn_work_items", "ordinal")
+        else "ORDER BY inbox_id, rowid"
+    )
     rows = object_sequence(
         conn.execute(
-            """
+            f"""
         SELECT inbox_id, item_json FROM owner_turn_work_items
         WHERE generation = ? AND inbox_id IN (SELECT value FROM json_each(?))
-        ORDER BY inbox_id, rowid
-        """,
+        {order_clause}
+        """,  # noqa: S608
             (generation, json.dumps(tuple(inbox_ids))),
         ).fetchall()
     )

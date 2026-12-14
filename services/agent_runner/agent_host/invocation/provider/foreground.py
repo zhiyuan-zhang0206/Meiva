@@ -214,12 +214,18 @@ class ObservedOwnerTurn:
         if self.drafts is not None and self.turn_id == origin[0]:
             self.drafts.observe(event, origin[0], admitted=self.draft_input == origin)
         if self.work is not None:
+            accepted_keys = (
+                key,
+                *self.inputs,
+                *((self.pending,) if self.pending is not None else ()),
+            )
             await self.work.observe(
                 event,
                 origin,
                 admitted=self.draft_input == origin,
                 current=self.turn_id == origin[0],
                 input_key=key,
+                input_keys=accepted_keys,
                 reply_proven=self.drafts is not None and self.drafts.proves_reply(event),
             )
 

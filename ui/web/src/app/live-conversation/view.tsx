@@ -105,6 +105,8 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
     const head = await queryClient.query({
       queryKey: [...key, "head"],
       queryFn: ({ signal }) => readPage(null, signal),
+      staleTime: 0,
+      gcTime: 0,
       retry: false,
     }).catch(() => undefined);
     if (!head) return;

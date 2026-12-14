@@ -1,4 +1,4 @@
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -55,12 +55,55 @@ class ProviderWorkSteps:
     _started_at: dict[str, str] = field(default_factory=dict, init=False)
     _ended_at: dict[str, str] = field(default_factory=dict, init=False)
     _items: dict[str, TimelineItem] = field(default_factory=dict, init=False)
+    _ordinals: dict[str, int] = field(default_factory=dict, init=False)
+    _next_ordinal: int = field(default=0, init=False)
+    _thinking_since: str | None = field(default=None, init=False)
+    _turn_seen: bool = field(default=False, init=False)
     _texts: dict[tuple[DraftKind, str], str] = field(default_factory=dict, init=False)
     _tool_keys: dict[str, str] = field(default_factory=dict, init=False)
     _unkeyed: int = field(default=0, init=False)
     _proven: set[str] = field(default_factory=set, init=False)
     _confirmed: bool = field(default=False, init=False)
     _superseded: bool = field(default=False, init=False)
+
+    def ordinal_of(self, item_id: str) -> int | None:
+        return self._ordinals.get(item_id)
+
+    def _reset_superseded(self) -> None:
+        self._superseded = True
+        self._items.clear()
+        self._ordinals.clear()
+        self._texts.clear()
+        self._started_at.clear()
+        self._ended_at.clear()
+        self._thinking_since = None
+        self._turn_seen = False
+
+    def _note_turn_start(self, event: BridgeEvent) -> None:
+        if isinstance(event, TurnStarted) or not self._turn_seen:
+            self._turn_seen = True
+            if self._thinking_since is None:
+                self._thinking_since = self.clock().astimezone(UTC).isoformat()
+
+    async def _dispatch_event(
+        self,
+        event: BridgeEvent,
+        *,
+        admitted: bool,
+        input_key: str | None,
+        input_keys: Collection[str] | None,
+        reply_proven: bool,
+    ) -> None:
+        if isinstance(event, (ToolUse, ToolResult)):
+            await self._tool(event, input_key, input_keys)
+        elif isinstance(event, (ReasoningDelta, ReasoningText, TextDelta, AssistantText)):
+            await self._text(event, public_complete=admitted and reply_proven)
+        elif isinstance(event, TextBlockCompleted):
+            if event.kind == "reasoning":
+                _ = await self._settle(work_item_id(DraftKind.AGENT_REASONING, event.block))
+            elif admitted and reply_proven:
+                text = self._texts.get((DraftKind.AGENT_CHAT, event.block), "")
+                await self._chat(event.block, text, public_complete=True)
 
     async def observe(
         self,
@@ -70,33 +113,28 @@ class ProviderWorkSteps:
         admitted: bool,
         current: bool = True,
         input_key: str | None = None,
+        input_keys: Collection[str] | None = None,
         reply_proven: bool = False,
     ) -> None:
         if not self._matches_origin(event, origin, current=current, admitted=admitted):
-            self._superseded = True
-            self._items.clear()
-            self._texts.clear()
-            self._started_at.clear()
-            self._ended_at.clear()
+            self._reset_superseded()
             return
         if admitted:
             await self._confirm()
         if getattr(event, "turn_id", None) != origin[0]:
             return
+        self._note_turn_start(event)
         if isinstance(event, (ToolUse, ToolResult, TextDelta, AssistantText)) or (
             isinstance(event, TextBlockCompleted) and event.kind != "reasoning"
         ):
             await self._settle_reasoning()
-        if isinstance(event, (ToolUse, ToolResult)):
-            await self._tool(event, input_key)
-        elif isinstance(event, (ReasoningDelta, ReasoningText, TextDelta, AssistantText)):
-            await self._text(event, public_complete=admitted and reply_proven)
-        elif isinstance(event, TextBlockCompleted):
-            if event.kind == "reasoning":
-                _ = await self._settle(work_item_id(DraftKind.AGENT_REASONING, event.block))
-            elif admitted and reply_proven:
-                text = self._texts.get((DraftKind.AGENT_CHAT, event.block), "")
-                await self._chat(event.block, text, public_complete=True)
+        await self._dispatch_event(
+            event,
+            admitted=admitted,
+            input_key=input_key,
+            input_keys=input_keys,
+            reply_proven=reply_proven,
+        )
 
     async def _settle_reasoning(self) -> None:
         for item_id, item in self._items.items():
@@ -111,6 +149,7 @@ class ProviderWorkSteps:
         self._ended_at[item_id] = ended_at
         settled = item.model_copy(update={"activity_pending": None, "ended_at": ended_at})
         self._items[item_id] = settled
+        self._thinking_since = ended_at
         if self._confirmed or item_id in self._proven:
             await self.publish(settled)
         return True
@@ -137,22 +176,45 @@ class ProviderWorkSteps:
             if key not in self._proven:
                 await self.publish(item)
 
-    async def _tool(self, event: ToolUse | ToolResult, input_key: str | None) -> None:
+    async def _tool(
+        self,
+        event: ToolUse | ToolResult,
+        input_key: str | None,
+        input_keys: Collection[str] | None,
+    ) -> None:
         if not event.tool_use_id or event.parent_tool_use_id is not None:
             return
         if isinstance(event, ToolUse):
-            await self._open_tool(event, input_key)
+            await self._open_tool(event, input_key, input_keys)
         elif (key := self._tool_keys.get(event.tool_use_id)) is not None:
             await self._finish_tool(event, key)
 
-    async def _open_tool(self, event: ToolUse, input_key: str | None) -> None:
+    @staticmethod
+    def _accepts_input_key(
+        record_input_key: str | None,
+        input_key: str | None,
+        input_keys: Collection[str] | None,
+    ) -> bool:
+        if record_input_key is None:
+            return True
+        if input_keys is not None:
+            return record_input_key in input_keys or record_input_key == input_key
+        return record_input_key == input_key
+
+    async def _open_tool(
+        self,
+        event: ToolUse,
+        input_key: str | None,
+        input_keys: Collection[str] | None,
+    ) -> None:
         if event.tool_use_id in self._tool_keys:
             return
-        if event.record_input_key is not None and event.record_input_key != input_key:
+        if not self._accepts_input_key(event.record_input_key, input_key, input_keys):
             return
         proven = event.record_input_key is not None and bool(event.block)
         key = (event.block if proven else None) or event.tool_use_id
         self._tool_keys[event.tool_use_id] = key
+        self._thinking_since = None
         await self._save(DraftKind.AGENT_CODE, key, "", tool=event, pending=True, proven=proven)
         await self._save(DraftKind.CODE_OUTPUT, key, "", pending=True, proven=proven)
 
@@ -213,10 +275,16 @@ class ProviderWorkSteps:
                 else previous.created_at
             )
             return {"created_at": stamp}
+        now = self.clock().astimezone(UTC).isoformat()
         if item_id not in self._started_at:
-            self._started_at[item_id] = self.clock().astimezone(UTC).isoformat()
+            if kind == DraftKind.AGENT_REASONING:
+                self._started_at[item_id] = self._thinking_since or now
+                self._thinking_since = None
+            else:
+                self._started_at[item_id] = now
         if not pending and item_id not in self._ended_at:
-            self._ended_at[item_id] = self.clock().astimezone(UTC).isoformat()
+            self._ended_at[item_id] = now
+            self._thinking_since = now
         ended_at = self._ended_at.get(item_id)
         return {
             "started_at": self._started_at[item_id],
@@ -235,6 +303,9 @@ class ProviderWorkSteps:
         proven: bool = False,
     ) -> None:
         item_id = work_item_id(kind, key)
+        if item_id not in self._ordinals:
+            self._ordinals[item_id] = self._next_ordinal
+            self._next_ordinal += 1
         draft = TimelineDraft(
             key=key,
             kind=kind,

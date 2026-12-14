@@ -26,7 +26,36 @@ function frameOf(raw: string): LiveChatFrame | null {
   return { kind: eventName, inbox_id: value.inbox_id, block: value.block, index: value.index, text: value.text };
 }
 
-export async function readLiveChatStream(response: Response, emit: (frame: LiveChatFrame) => void): Promise<void> {
+async function readWithIdleTimeout(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  idleTimeoutMs: number,
+): Promise<ReadableStreamReadResult<Uint8Array>> {
+  if (!Number.isFinite(idleTimeoutMs)) return reader.read();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const readPromise = reader.read();
+  try {
+    return await Promise.race([
+      readPromise,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error("Live Chat stream idle timeout."));
+          void reader.cancel().catch(() => undefined);
+        }, idleTimeoutMs);
+      }),
+    ]);
+  } catch (error: unknown) {
+    void readPromise.catch(() => undefined);
+    throw error;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+export async function readLiveChatStream(
+  response: Response,
+  emit: (frame: LiveChatFrame) => void,
+  idleTimeoutMs = 45_000,
+): Promise<void> {
   if (!response.ok) throw new ApiError(response.status, "The live Chat stream is unavailable.");
   if (response.headers.get("content-type")?.split(";")[0] !== "text/event-stream" || !response.body) {
     throw new ApiError(503, "The live Chat stream is unavailable.");
@@ -36,7 +65,7 @@ export async function readLiveChatStream(response: Response, emit: (frame: LiveC
   let tail = "";
   try {
     for (;;) {
-      const next = await reader.read();
+      const next = await readWithIdleTimeout(reader, idleTimeoutMs);
       if (next.done) return;
       tail += decoder.decode(next.value, { stream: true });
       let end = tail.indexOf("\n\n");

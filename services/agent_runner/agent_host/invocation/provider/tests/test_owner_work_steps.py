@@ -129,3 +129,163 @@ async def test_owner_work_items_record_start_and_settlement() -> None:
     now += timedelta(seconds=4)
     await work.observe(TextBlockCompleted("turn", "second", "reasoning"), origin, admitted=True)
     assert recorded["agent_reasoning"].ended_at == now.isoformat()
+
+
+async def test_proven_tools_before_confirm_preserve_chronological_ordinal_order() -> None:
+    recorded: dict[str, tuple[int, TimelineItem]] = {}
+    work: ProviderWorkSteps | None = None
+
+    async def publish(item: TimelineItem) -> None:
+        ordinal = None if work is None else work.ordinal_of(item.item_id)
+        assert ordinal is not None
+        recorded[item.item_id] = (ordinal, item)
+
+    work = ProviderWorkSteps(publish)
+    turn, generation, key = "turn-66", 1, "initial-key"
+    origin = (turn, generation)
+    await work.observe(
+        ReasoningDelta(turn, "First thought", "thought-1"),
+        origin,
+        admitted=False,
+        input_key=key,
+    )
+    await work.observe(
+        ToolUse(turn, "t1", "Read", {}, block="agy:1:call:0", record_input_key=key),
+        origin,
+        admitted=False,
+        input_key=key,
+    )
+    await work.observe(
+        ToolResult(turn, "t1", False, "file-contents"),
+        origin,
+        admitted=False,
+        input_key=key,
+    )
+    await work.observe(
+        ReasoningDelta(turn, "Second thought", "thought-2"),
+        origin,
+        admitted=False,
+        input_key=key,
+    )
+    await work.observe(
+        ToolUse(turn, "t2", "Bash", {"command": "ls"}, block="agy:2:call:0", record_input_key=key),
+        origin,
+        admitted=False,
+        input_key=key,
+    )
+    await work.observe(
+        ToolResult(turn, "t2", False, "ok"),
+        origin,
+        admitted=False,
+        input_key=key,
+    )
+    await work.observe(InputInContext(key, turn, generation), origin, admitted=True, input_key=key)
+    ordered = [item for _, item in sorted(recorded.values(), key=lambda pair: pair[0])]
+    assert [(item.kind, item.payload) for item in ordered] == [
+        ("agent_reasoning", "First thought"),
+        ("agent_code", "Read"),
+        ("code_output", "file-contents"),
+        ("agent_reasoning", "Second thought"),
+        ("agent_code", "ls"),
+        ("code_output", "ok"),
+    ]
+
+
+async def test_post_steering_tool_calls_with_steered_input_key_are_preserved() -> None:
+    recorded: dict[str, TimelineItem] = {}
+
+    async def publish(item: TimelineItem) -> None:
+        recorded[item.item_id] = item
+
+    work = ProviderWorkSteps(publish)
+    turn, generation = "turn-66", 1
+    origin = (turn, generation)
+    initial_key, steered_key = "initial-key", "steered-key"
+    accepted = (initial_key, steered_key)
+    await work.observe(
+        ToolUse(turn, "t-before", "Read", {}, block="agy:1:call:0", record_input_key=initial_key),
+        origin,
+        admitted=True,
+        input_key=initial_key,
+        input_keys=accepted,
+    )
+    await work.observe(
+        ToolResult(turn, "t-before", False, "before"),
+        origin,
+        admitted=True,
+        input_key=initial_key,
+        input_keys=accepted,
+    )
+    await work.observe(
+        ToolUse(
+            turn,
+            "t-after",
+            "Bash",
+            {"command": "pwd"},
+            block="agy:2:call:0",
+            record_input_key=steered_key,
+        ),
+        origin,
+        admitted=True,
+        input_key=initial_key,
+        input_keys=accepted,
+    )
+    await work.observe(
+        ToolResult(turn, "t-after", False, "/workspace"),
+        origin,
+        admitted=True,
+        input_key=initial_key,
+        input_keys=accepted,
+    )
+    await work.observe(
+        ToolUse(
+            turn,
+            "t-foreign",
+            "Bash",
+            {"command": "rm -rf /"},
+            block="agy:3:call:0",
+            record_input_key="other-turn-key",
+        ),
+        origin,
+        admitted=True,
+        input_key=initial_key,
+        input_keys=accepted,
+    )
+    assert [(item.kind, item.payload) for item in recorded.values()] == [
+        ("agent_code", "Read"),
+        ("code_output", "before"),
+        ("agent_code", "pwd"),
+        ("code_output", "/workspace"),
+    ]
+
+
+async def test_summary_burst_reasoning_measures_full_thinking_gap() -> None:
+    recorded: dict[str, TimelineItem] = {}
+    t0 = datetime(2026, 12, 14, 12, 0, 0, tzinfo=UTC)
+    now = t0
+
+    async def publish(item: TimelineItem) -> None:
+        recorded[item.item_id] = item
+
+    work = ProviderWorkSteps(publish, clock=lambda: now)
+    origin = ("turn-burst", 1)
+    await work.observe(
+        TurnStarted("turn-burst", TurnOrigin.INPUT, ("k1",), 1), origin, admitted=True
+    )
+    now = t0 + timedelta(seconds=10)
+    await work.observe(ReasoningDelta("turn-burst", "Summary burst 1", "r1"), origin, admitted=True)
+    now = t0 + timedelta(seconds=10, milliseconds=1)
+    await work.observe(ToolUse("turn-burst", "tool-1", "Read", {}), origin, admitted=True)
+    now = t0 + timedelta(seconds=13)
+    await work.observe(ToolResult("turn-burst", "tool-1", False, "ok"), origin, admitted=True)
+    now = t0 + timedelta(seconds=25)
+    await work.observe(ReasoningDelta("turn-burst", "Summary burst 2", "r2"), origin, admitted=True)
+    now = t0 + timedelta(seconds=25, milliseconds=1)
+    await work.observe(ToolUse("turn-burst", "tool-2", "Bash", {}), origin, admitted=True)
+
+    reasoning_items = [item for item in recorded.values() if item.kind == "agent_reasoning"]
+    assert len(reasoning_items) == 2
+    assert reasoning_items[0].started_at == t0.isoformat()
+    assert reasoning_items[0].ended_at == (t0 + timedelta(seconds=10, milliseconds=1)).isoformat()
+    assert reasoning_items[1].started_at == (t0 + timedelta(seconds=13)).isoformat()
+    assert reasoning_items[1].ended_at == (t0 + timedelta(seconds=25, milliseconds=1)).isoformat()
