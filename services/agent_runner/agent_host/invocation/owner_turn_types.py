@@ -36,6 +36,9 @@ class OwnerTurnFailure(StrEnum):
 class OwnerTurnNotSubmittedError(RuntimeError): ...
 
 
+class OwnerAgyStopWithoutProjectionError(RuntimeError): ...
+
+
 def _omit_unset_mode(value: object) -> bool:
     return value is None
 

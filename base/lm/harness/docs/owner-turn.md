@@ -170,9 +170,14 @@ before command output. Missing or ambiguous steps are omitted.
 
 A proved refusal, permission denial or limit response settles the inbox with
 an explicit `provider_status` and retains the provider session for the next
-input. Ambiguous, interrupted or unattributed outcomes require reconciliation.
-The provider may already have acted, so the owner holds the original input
-while its outcome is uncertain.
+input. If the current input receives a recognized ACP stop in the same
+session as a previously sealed turn, the owner can end the turn even when
+the native projection is missing. It records the turn as interrupted, with
+no reply or replay of that input. The previous seal anchors the next input,
+and a resident keeps its writer for background work and subsequent turns.
+A cancellation or disconnect after dispatch still requires reconciliation.
+A missing projection on a session without a prior seal also holds the queue
+for reconciliation, since the owner has no durable anchor for the next input.
 
 The standalone owner retains Antigravity's ACP session while native
 background work runs. It watches the provider transcript even when a wake

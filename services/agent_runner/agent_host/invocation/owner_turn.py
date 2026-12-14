@@ -5,6 +5,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from sqlite3 import Connection
+from sqlite3 import Error as SQLiteError
 from typing import Literal
 from uuid import UUID
 
@@ -45,8 +46,10 @@ from services.agent_runner.agent_host.invocation.owner_turn_store import (
     set_running,
     settle_turn,
     start_turn_timing,
+    upgrade_turn_schema_for_interruption,
 )
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
+    OwnerAgyStopWithoutProjectionError,
     OwnerScopeCheck,
     OwnerTurnFailure,
     OwnerTurnInput,
@@ -169,6 +172,13 @@ class OwnerTurnExecutor:
                 running,
                 status=OwnerTurnStatus.FAILED,
                 failure_reason=OwnerTurnFailure.NOT_SUBMITTED,
+            )
+        except OwnerAgyStopWithoutProjectionError as error:
+            logger.warning("Owner-local turn {}: {}", running.inbox_operation_id, error)
+            terminal = replace(
+                running,
+                status=OwnerTurnStatus.FAILED,
+                failure_reason=OwnerTurnFailure.INTERRUPTED,
             )
         except Exception:
             logger.opt(exception=True).warning(
@@ -525,6 +535,8 @@ class OwnerTurnExecutor:
         self, conn: Connection, claim: OwnerTurnRecord, record: OwnerTurnRecord
     ) -> OwnerTurnRecord:
         now = self.now()
+        if record.failure_reason is OwnerTurnFailure.INTERRUPTED and not _allow_interruption(conn):
+            record = _uncertain(claim)
         if record.status is not OwnerTurnStatus.RECONCILIATION_REQUIRED:
             end_turn_timing(conn, claim.inbox_id, now)
         record_directory_activity(conn, now)
@@ -552,6 +564,21 @@ def require_running_claim(conn: Connection, request: OwnerTurnInput) -> OwnerTur
     ):
         raise NotCurrentOwnerError("No matching owner turn claim")
     return claim
+
+
+def _allow_interruption(conn: Connection) -> bool:
+    _ = conn.execute("SAVEPOINT owner_turn_interruption")
+    try:
+        upgrade_turn_schema_for_interruption(conn)
+    except (SQLiteError, ValueError):
+        _ = conn.execute("ROLLBACK TO owner_turn_interruption")
+        logger.opt(exception=True).warning(
+            "Could not upgrade the owner turn journal for interruption"
+        )
+        return False
+    finally:
+        _ = conn.execute("RELEASE owner_turn_interruption")
+    return True
 
 
 def _uncertain(running: OwnerTurnRecord) -> OwnerTurnRecord:
