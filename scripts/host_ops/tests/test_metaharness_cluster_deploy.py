@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.metaharness_cluster_deploy import (
+from scripts.host_ops.metaharness_cluster_deploy import (
     HOSTS,
     Host,
     Launchd,
