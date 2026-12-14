@@ -25,6 +25,12 @@ from base.clock.configuration import clock_config_from_boot
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.config import ConfigBoot
+from base.host.env.agent_env import (
+    CHROME_MCP_SOCKET_ENV,
+    COMPUTER_MCP_SOCKET_ENV,
+    MEIVA_HOME_ENV,
+    OWNER_SDK_SOCKET_ENV,
+)
 from base.log import guard_default_logging
 from base.packages.plugins.loading import StateGate
 from meiva.boot import clients_over, database_factory, initialize_context
@@ -83,6 +89,41 @@ class OwnedBoot:
 
 
 type ExternalBoot = BorrowedBoot | OwnedBoot
+
+
+def node_home_from_environ(environ: Mapping[str, str]) -> Path | None:
+    raw_home = environ.get(MEIVA_HOME_ENV)
+    if raw_home:
+        return Path(raw_home).expanduser()
+    raw_owner = environ.get(OWNER_SDK_SOCKET_ENV)
+    if not raw_owner:
+        return None
+    owner_sock = Path(raw_owner).expanduser()
+    return owner_sock.parent.parent if owner_sock.parent.name == "run" else owner_sock.parent
+
+
+def desktop_mcp_socket_from_environ(server: str, environ: Mapping[str, str]) -> Path | None:
+    if server == "chrome":
+        if explicit := environ.get(CHROME_MCP_SOCKET_ENV):
+            return Path(explicit).expanduser()
+        home = node_home_from_environ(environ)
+        if home is None:
+            return None
+        run_dir = home / "run"
+        if run_dir.is_dir():
+            matches = sorted(run_dir.glob("chrome-mcp.*.sock"))
+            if matches:
+                return matches[0]
+        return None
+    if server == "computer_use":
+        if explicit := environ.get(COMPUTER_MCP_SOCKET_ENV):
+            return Path(explicit).expanduser()
+        home = node_home_from_environ(environ)
+        if home is None:
+            return None
+        candidate = home / "run" / "computer-mcp.sock"
+        return candidate if candidate.exists() else None
+    return None
 
 
 def borrow_external_process(bound: MeivaContext) -> BorrowedBoot:

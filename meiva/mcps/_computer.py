@@ -13,14 +13,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+import socket
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AsyncExitStack, suppress
+from pathlib import Path
 
 from mcp.types import CallToolResult, ListToolsResult, Tool
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.host.net.resilience import Policy, aretry, retry_asleep
+from meiva.mcps.config import MCPCallError, MCPConnectError, ToolInfo
 
 # Snapshot results stay small (PNG metadata), but keep the same generous line
 # cap as the browser direct-dial so a future inline-image tier fits.
@@ -158,3 +161,106 @@ async def connect_computer_direct(
 ) -> tuple[ComputerLineSession, AsyncExitStack]:
     reader, writer = await dial_computer_mcp(sock, asleep=asleep)
     return ComputerLineSession(reader, writer, sock=sock, asleep=asleep), AsyncExitStack()
+
+
+def _sync_computer_request(
+    sock_path: Path, payload: Mapping[str, object], *, timeout_seconds: float
+) -> object:
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(timeout_seconds)
+            conn.connect(str(sock_path))
+            conn.sendall((json.dumps({"id": 1, **payload}, ensure_ascii=False) + "\n").encode())
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                chunk = conn.recv(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+                if b"\n" in chunk or total > LINE_LIMIT:
+                    break
+    except OSError as exc:
+        raise MCPConnectError(f"computer-mcp daemon not reachable at {sock_path}: {exc}") from exc
+    line = b"".join(chunks).split(b"\n", 1)[0]
+    if not line:
+        raise MCPConnectError(f"computer-mcp daemon at {sock_path} closed the connection")
+    try:
+        resp = object_of(json.loads, line)
+    except json.JSONDecodeError as exc:
+        raise MCPCallError(f"computer-mcp daemon returned invalid JSON: {exc}") from exc
+    if not is_object_dict(resp):
+        raise MCPCallError("computer-mcp daemon returned a non-object response")
+    if resp.get("ok") is False:
+        raise MCPCallError(str(resp.get("error", "computer-mcp daemon error")))
+    return resp.get("result")
+
+
+class DirectComputerClient:
+    def __init__(
+        self,
+        socket_path: Path,
+        *,
+        timeout_seconds: float = 60.0,
+        agent_id_resolver: Callable[[], int | None] | None = None,
+    ) -> None:
+        self.socket_path = socket_path
+        self.timeout_seconds = timeout_seconds
+        self._agent_id_resolver = agent_id_resolver
+
+    def list_tools(
+        self, server: str, *, timeout_seconds: float, agent_id: int | None
+    ) -> list[ToolInfo]:
+        del server, agent_id
+        raw = _sync_computer_request(
+            self.socket_path, {"method": "list_tools"}, timeout_seconds=timeout_seconds
+        )
+        if not is_object_list(raw):
+            raise MCPCallError("computer-mcp daemon returned a tool list that is not a list")
+        tools: list[ToolInfo] = []
+        for entry in raw:
+            if not is_object_dict(entry) or not isinstance(entry.get("name"), str):
+                continue
+            raw_schema = entry.get("inputSchema")
+            raw_alt = entry.get("input_schema")
+            schema: dict[str, object] = (
+                raw_schema
+                if is_object_dict(raw_schema)
+                else (raw_alt if is_object_dict(raw_alt) else {})
+            )
+            desc = entry.get("description")
+            tools.append(
+                ToolInfo(
+                    name=str(entry["name"]),
+                    description=desc if isinstance(desc, str) else "",
+                    input_schema=schema,
+                )
+            )
+        return tools
+
+    def call_tool(
+        self,
+        server: str,
+        tool: str,
+        args: Mapping[str, object],
+        *,
+        timeout_seconds: float,
+        agent_id: int | None,
+    ) -> dict[str, object]:
+        del server
+        effective_agent_id = (
+            agent_id
+            if agent_id is not None
+            else (None if self._agent_id_resolver is None else self._agent_id_resolver())
+        )
+        payload: dict[str, object] = {
+            "method": "call_tool",
+            "tool": tool,
+            "args": dict(args),
+            "agent_id": effective_agent_id,
+        }
+        raw = _sync_computer_request(self.socket_path, payload, timeout_seconds=timeout_seconds)
+        if not is_object_dict(raw):
+            raise MCPCallError("computer-mcp daemon returned a non-object tool result")
+        return raw

@@ -38,10 +38,19 @@ _SESSION_REFRESH_INTERVAL_S = 6 * 3600
 # meiva:note
 # Resolve `(gateway_url, login credential)` from explicit `GatewayAccess`.
 def resolve_gateway_session_params(access: GatewayAccess) -> tuple[str, str] | None:
+    if not access.gateway_url.strip():
+        return None
     try:
         gateway_url = gateway_api_base(access.gateway_url)
     except Exception as e:
         logger.warning(f"[browser-mcp] gateway session injection disabled: {e}")
+        return None
+    if (
+        access.launcher_profile is None
+        and not access.gateway_home
+        and not access.machine_token
+        and not access.cluster_secret
+    ):
         return None
     try:
         credential = gateway_bearer(access)
