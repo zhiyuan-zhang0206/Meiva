@@ -44,6 +44,21 @@ export interface LiveInspectorMetadata {
   readonly llm_model?: string;
   readonly reasoning_effort?: string;
   readonly spawned_at?: string;
+  readonly active_schedules?: readonly LiveSchedule[];
+}
+
+export interface LiveSchedule {
+  readonly id: number | null;
+  readonly external_id: string | null;
+  readonly source: "platform" | "harness";
+  readonly name: string;
+  readonly status: "scheduled" | "running" | "stopped" | "error";
+  readonly trigger_kind: "at" | "cron" | "every";
+  readonly cron_expr: string | null;
+  readonly interval_seconds: number | null;
+  readonly run_at: string | null;
+  readonly timezone: string | null;
+  readonly next_launch_at: string | null;
 }
 
 export function liveConversationLabel({ agent, alias, label }: LiveConversationLink): string {

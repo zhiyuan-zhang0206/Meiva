@@ -1,4 +1,4 @@
-import { isAgentUuid, type LiveChatCapabilities, type LiveConversationLink, type LiveWorkspaceDocument, type OwnerQuoteInput } from "@/lib/contracts/types";
+import { isAgentUuid, type LiveChatCapabilities, type LiveConversationLink, type LiveSchedule, type LiveWorkspaceDocument, type OwnerQuoteInput } from "@/lib/contracts/types";
 
 import { isChatAttachment, type ChatAttachment } from "./owner-files";
 import { isChatView } from "./view-wire";
@@ -91,6 +91,26 @@ function lineage(value: Record<string, unknown>): boolean {
   return record(first) && first.alias === parent;
 }
 
+function scheduleInstant(value: unknown): boolean {
+  return value === null || (typeof value === "string" && /(?:Z|[+-]\d{2}:\d{2})$/.test(value) &&
+    Number.isFinite(Date.parse(value)));
+}
+
+function schedule(value: unknown): value is LiveSchedule {
+  if (!record(value)) return false;
+  const identity = value.source === "platform"
+    ? integer(value.id, 1) && value.external_id === null
+    : value.source === "harness" && value.id === null &&
+      typeof value.external_id === "string" && value.external_id.length > 0;
+  return identity && typeof value.name === "string" && value.name.trim().length > 0 &&
+    (value.status === "scheduled" || value.status === "running" || value.status === "stopped" || value.status === "error") &&
+    (value.trigger_kind === "at" || value.trigger_kind === "cron" || value.trigger_kind === "every") &&
+    (value.cron_expr === null || typeof value.cron_expr === "string") &&
+    (value.interval_seconds === null || integer(value.interval_seconds, 1)) &&
+    (value.timezone === null || typeof value.timezone === "string") &&
+    scheduleInstant(value.run_at) && scheduleInstant(value.next_launch_at);
+}
+
 function agent(value: unknown): value is LiveChatAgent {
   return record(value) && isAgentUuid(value.agent) && integer(value.generation, 0) &&
     typeof value.node === "string" && value.node.length > 0 &&
@@ -100,6 +120,7 @@ function agent(value: unknown): value is LiveChatAgent {
     displayText(value.reasoning_effort) &&
     (value.spawned_at === undefined || (typeof value.spawned_at === "string" &&
       /(?:Z|\+00:00)$/.test(value.spawned_at) && Number.isFinite(Date.parse(value.spawned_at)))) &&
+    (value.active_schedules === undefined || (Array.isArray(value.active_schedules) && value.active_schedules.every(schedule))) &&
     lineage(value) && (value.chat_view == null || isChatView(value.chat_view)) &&
     record(value.capabilities) && typeof value.capabilities.submit === "boolean" &&
     typeof value.capabilities.stop === "boolean" &&

@@ -108,7 +108,7 @@ export function SharedContextPanel({ agentId, document, mobile, onClose, onColla
 }
 
 
-export function CurrentSharedContextPanel({ metadata, conversation, mobile, onClose, onOpenSidebar, ongoing, inspecting, onDocument, onInspect }: {
+export function CurrentSharedContextPanel({ metadata, conversation, mobile, onClose, onOpenSidebar, ongoing, inspecting, onDocument, onInspect, onSchedulesFocused }: {
   metadata: LiveInspectorMetadata;
   conversation: Pick<LiveContinuationView, "agent" | "generation" | "readDocument" | "workspace" | "workspaceFile" | "openWorkspaceFile">;
   mobile: boolean;
@@ -118,6 +118,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
   inspecting: boolean;
   onDocument: (ongoing: boolean) => void;
   onInspect: () => void;
+  onSchedulesFocused?: () => void;
 }) {
   const t = useTranslations("toUser");
   const maximized = useWorkspaceFileStore((state) => state.maximized) && !mobile;
@@ -161,7 +162,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
           </ContextTabs>
         )}
       />
-      {inspecting ? <CurrentInspector metadata={metadata} /> : showFiles ? (
+      {inspecting ? <CurrentInspector metadata={metadata} onSchedulesFocused={onSchedulesFocused} /> : showFiles ? (
         <div className={cn(MIN_H_0, MIN_W_0, FLEX_1, FLEX)}>
           {showTree && <OwnerFileTree workspace={workspace} scope={operatorScope} selected={currentPath} choose={openWorkspace} />}
           {currentFile !== undefined && <WorkspaceFileView key={JSON.stringify([operatorScope, currentFile.path, currentFile.lineRange, currentFile.sourceItemId])}

@@ -30,7 +30,7 @@ import { useReplySuggestion } from "@/lib/composer/use-reply-suggestion";
 import { useToUser } from "@/lib/context/use-to-user";
 import { useWorkspaceFileHistory } from "@/lib/context/workspace-file-history";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
-import type { AgentRow, ConversationAddress, DeliveredUploadStatus, LiveConversationLink, UserMessage } from "@/lib/contracts/types";
+import type { AgentRow, AgentUuid, ConversationAddress, DeliveredUploadStatus, LiveConversationLink, UserMessage } from "@/lib/contracts/types";
 import { errMsg } from "@/lib/contracts/errors";
 import { noteMessageReceipt } from "@/lib/format/interaction-timing";
 import { cn } from "@/lib/format/utils";
@@ -184,6 +184,7 @@ export function HomePageView(props: HomePageProps) {
   const [mobileContextOpen, setMobileContextOpen] = useState(false);
   const session = useBrowser().session;
   const [currentChoices, setCurrentChoices] = useState<Record<string, string>>({});
+  const [scheduleFocus, setScheduleFocus] = useState<AgentUuid | null>(null);
   const current = continuation?.address === selectedAddress && continuation?.inspector ? continuation : undefined;
   const choiceKey = current && `meiva.live-chat.context:${current.agent}`;
   const storedChoice = choiceKey ? session.read(choiceKey) : undefined;
@@ -191,12 +192,14 @@ export function HomePageView(props: HomePageProps) {
     (storedChoice?.state === "found" ? storedChoice.value : "");
   const currentOngoing = currentChoice.startsWith("ongoing");
   const currentInspecting = currentChoice.endsWith(":inspector");
-  const setCurrentChoice = useCallback((ongoing: boolean, inspecting: boolean) => {
-    if (!choiceKey) return;
+  const saveContextChoice = useCallback((key: string, ongoing: boolean, inspecting: boolean) => {
     const choice = `${ongoing ? "ongoing" : "context"}${inspecting ? ":inspector" : ""}`;
-    session.write(choiceKey, choice);
-    setCurrentChoices((previous) => ({ ...previous, [choiceKey]: choice }));
-  }, [choiceKey, session]);
+    session.write(key, choice);
+    setCurrentChoices((previous) => ({ ...previous, [key]: choice }));
+  }, [session]);
+  const setCurrentChoice = useCallback((ongoing: boolean, inspecting: boolean) => {
+    if (choiceKey) saveContextChoice(choiceKey, ongoing, inspecting);
+  }, [choiceKey, saveContextChoice]);
   const sidebarEntryResetDone = useRef(false);
 
   // meiva:note
@@ -216,6 +219,14 @@ export function HomePageView(props: HomePageProps) {
     if (isLarge) contextPanel.setOpen(true);
     else setMobileContextOpen(true);
   }, [isLarge, contextPanel]);
+  const inspectLiveSchedules = (agent: AgentUuid) => {
+    const key = `meiva.live-chat.context:${agent}`;
+    const saved = session.read(key);
+    const choice = currentChoices[key] ?? (saved.state === "found" ? saved.value : "");
+    saveContextChoice(key, choice.startsWith("ongoing"), true);
+    setScheduleFocus(agent);
+    openContext();
+  };
   const workspaceFile = current?.workspaceFile;
   const openedWorkspaceFiles = useRef(new WeakSet<NonNullable<typeof workspaceFile>>());
   useEffect(() => {
@@ -286,6 +297,7 @@ export function HomePageView(props: HomePageProps) {
         onFork={agents.fork}
         onCompact={agents.compact}
         onOpenInspector={openContext}
+        onInspectLiveSchedules={inspectLiveSchedules}
       />
     </ErrorBoundary>
   );
@@ -334,6 +346,7 @@ export function HomePageView(props: HomePageProps) {
         onOpenSidebar={maximizeContext && sidebar.collapsed ? () => sidebar.setCollapsed(false) : undefined}
         ongoing={currentOngoing}
         inspecting={currentInspecting}
+        onSchedulesFocused={scheduleFocus === current.agent ? () => setScheduleFocus(null) : undefined}
         onDocument={(ongoing) => setCurrentChoice(ongoing, false)}
         onInspect={() => setCurrentChoice(currentOngoing, !currentInspecting)}
       />

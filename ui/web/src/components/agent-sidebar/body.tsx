@@ -81,6 +81,7 @@ export function SidebarBody(props: InnerProps) {
               showHidden={showHidden}
               active={treeProps.activeId}
               onSelect={(address) => props.onSelectLive?.(address)}
+              onInspectSchedules={props.onInspectLiveSchedules}
             />
           </ul>
         )}

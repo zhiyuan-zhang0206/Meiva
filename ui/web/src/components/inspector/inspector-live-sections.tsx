@@ -55,7 +55,11 @@ function formatCronFrequency(expr: string | null | undefined): string {
   return expr.trim();
 }
 
-function formatScheduleFrequency(schedule: InspectorScheduleInfo): string {
+type ScheduleRow = Omit<InspectorScheduleInfo, "placement_status"> & {
+  placement_status?: InspectorScheduleInfo["placement_status"];
+};
+
+function formatScheduleFrequency(schedule: ScheduleRow): string {
   if (schedule.trigger_kind === "at") return "once";
   if (schedule.trigger_kind === "every" && schedule.interval_seconds != null) {
     return `every ${formatInterval(schedule.interval_seconds)}`;
@@ -66,7 +70,7 @@ function formatScheduleFrequency(schedule: InspectorScheduleInfo): string {
   return schedule.trigger_kind;
 }
 
-function scheduleTriggerLabel(schedule: InspectorScheduleInfo): string {
+function scheduleTriggerLabel(schedule: ScheduleRow): string {
   if (schedule.trigger_kind === "cron" && schedule.cron_expr) {
     return `cron ${schedule.cron_expr}`;
   }
@@ -79,11 +83,14 @@ function scheduleTriggerLabel(schedule: InspectorScheduleInfo): string {
   return schedule.trigger_kind;
 }
 
-export function SchedulesSection({ inspect }: { inspect: AgentInspectLive }) {
-  const schedules = inspect.schedules ?? [];
+export function SchedulesSection({ schedules, currentOwner = false }: {
+  schedules: readonly ScheduleRow[] | undefined;
+  currentOwner?: boolean;
+}) {
   const now = useNow(1_000, useWallNow());
   const t = useTranslations("inspector");
-  if (schedules.length === 0) return null;
+  const { formatAbsolute } = useTimeFormat();
+  if (!schedules?.length) return null;
   const { Icon, section, title } = AGENT_ACTIVITIES.schedules;
 
   return (
@@ -99,6 +106,8 @@ export function SchedulesSection({ inspect }: { inspect: AgentInspectLive }) {
             key={s.source === "harness" ? `harness:${s.external_id ?? index}` : `platform:${s.id ?? index}`}
             schedule={s}
             now={now}
+            currentOwner={currentOwner}
+            formatAbsolute={formatAbsolute}
           />
         ))}
       </ul>
@@ -109,30 +118,32 @@ export function SchedulesSection({ inspect }: { inspect: AgentInspectLive }) {
 function ScheduleItemRow({
   schedule,
   now,
+  currentOwner,
+  formatAbsolute,
 }: {
-  schedule: InspectorScheduleInfo;
+  schedule: ScheduleRow;
   now: Date;
+  currentOwner: boolean;
+  formatAbsolute: (instant: string) => string;
 }) {
   const t = useTranslations("inspector");
   const openSettingsModal = useStore((s) => s.openSettingsModal);
   const isHarness = schedule.source === "harness";
   const scheduleId =
-    !isHarness && schedule.id != null && Number.isFinite(schedule.id) && schedule.id > 0
+    !currentOwner && !isHarness && schedule.id != null && Number.isFinite(schedule.id) && schedule.id > 0
       ? schedule.id
       : null;
-  const isCluster = !isHarness && schedule.owner_agent_id == null;
+  const isCluster = !currentOwner && !isHarness && schedule.owner_agent_id == null;
   const running = schedule.status === "running";
   const titleRef = useSyncedShimmer(running);
   const harnessName = schedule.harness ? harnessLabel(schedule.harness) : t("sourceHarness");
-  const hostOffline = schedule.enabled && schedule.placement_status !== "ok";
-  const frequency = formatScheduleFrequency(schedule);
+  const hostOffline = schedule.enabled && schedule.placement_status != null && schedule.placement_status !== "ok";
+  const next = schedule.enabled && !hostOffline ? schedule.next_launch_at : null;
   const rightLabel = !schedule.enabled
     ? t("scheduleStatusPaused")
     : hostOffline
       ? t("scheduleStatusHostOffline")
-      : schedule.next_launch_at != null
-        ? `${frequency} · ${formatRelative(schedule.next_launch_at, now)}`
-        : frequency;
+      : formatScheduleFrequency(schedule);
   const tooltipParts = [
     schedule.name,
     scheduleTriggerLabel(schedule),
@@ -178,6 +189,7 @@ function ScheduleItemRow({
         )}
       >
         {rightLabel}
+        {next && <> · <time dateTime={next} title={formatAbsolute(next)}>{formatRelative(next, now)}</time></>}
       </span>
     </>
   );

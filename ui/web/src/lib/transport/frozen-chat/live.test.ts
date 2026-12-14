@@ -81,6 +81,30 @@ describe("live Chat transport", () => {
     }
   });
 
+  it("accepts the Owner's active platform and harness schedules on their Agent row", () => {
+    const platform = {
+      id: 7, external_id: null, source: "platform", name: "Check status",
+      status: "scheduled", trigger_kind: "every", interval_seconds: 600,
+      cron_expr: null, run_at: null, timezone: null, next_launch_at: "2026-12-13T09:00:00Z",
+    };
+    const harness = {
+      id: null, external_id: "fixture:ping", source: "harness", name: "Check queue",
+      status: "running", trigger_kind: "cron", interval_seconds: null,
+      cron_expr: null, run_at: null, timezone: null, next_launch_at: null,
+    };
+    const row = { ...live, active_schedules: [platform, harness] };
+    expect(readLiveRoster({ agents: [row] })).toEqual([row]);
+    expect(readLiveRoster({ agents: [live] })).toEqual([live]);
+    for (const invalid of [
+      { ...platform, status: "unknown" },
+      { ...platform, external_id: harness.external_id },
+      { ...harness, id: platform.id },
+      { ...harness, next_launch_at: "2026-12-13" },
+    ]) {
+      expect(() => readLiveRoster({ agents: [{ ...live, active_schedules: [invalid] }] })).toThrow("Invalid live Chat roster");
+    }
+  });
+
   it("uses the same authenticated origin and requires the exact send and cancel receipts", async () => {
     const typed = { ...live, capabilities: { submit: true, stop: true } };
     const base = `/api/node/agents/${live.agent}`;

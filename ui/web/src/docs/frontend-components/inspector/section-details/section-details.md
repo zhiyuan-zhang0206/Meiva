@@ -49,6 +49,11 @@ the truncated name with full trigger/status/machine tooltip, a compact `Cluster`
 badge whenever `owner_agent_id` is null, and either the next fire time (for
 scheduled rows) or the localized status label on the right.
 
+Current Chat uses the same section and schedule rows for the active schedules
+reported by the selected Agent's Owner. The sidebar clock and the section use
+the same roster data, and rows show the trigger frequency and known next launch
+without opening Settings.
+
 **Configuration.** Harness and Model lead this section, even when there are no
 other configuration entries. Harness comes from the agent summary and Model from
 `config_overlay.llm_model`. Each displays an em dash when unavailable. The remaining

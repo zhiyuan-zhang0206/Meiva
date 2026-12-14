@@ -132,7 +132,11 @@ padding, keeping activity icons horizontally aligned whether or not the row has
 an attention bar.
 Only Sub-Agents (`Bot`) displays its numeric count as a lower-right corner badge, while Background Shells and Schedules render icon-only and keep their exact counts in hover/accessibility labels (`title`, `aria-label`, `sr-only`).
 They select the agent, open the Inspector and focus the matching subsection
-after the live snapshot arrives. Attention state is decided by `agentAttention`
+after the live snapshot arrives. Current Chat renders the clock only when the
+Agent's Owner reports active schedules in the live roster. Clicking the clock
+selects that Agent, closes the mobile drawer when present and focuses Schedules
+in the Inspector. Receiving a machine schedule's work does not add a clock.
+Attention state is decided by `agentAttention`
 (`lib/agents/agent-attention.ts`): on the sidebar row itself, both an unresolved
 structured question and `has_unread_user_messages` render a unified pending visual —
 a Sunset Orange (`--meiva-sunset-orange`, `#ED8755`) `2.5px × 14px` vertical bar

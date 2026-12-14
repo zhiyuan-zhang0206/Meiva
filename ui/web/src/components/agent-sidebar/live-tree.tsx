@@ -6,10 +6,12 @@ import { useTranslations } from "next-intl";
 import { useMemo, useState } from "react";
 
 import { AGENT_ROW_SELECTION_CLASS, AgentRowPill, CurrentAgentHoverCard, useAgentRowHover } from "@/components/agents/agent-row";
+import { RowActivity } from "@/components/agents/row-activity";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
 import {
   liveConversationAddress,
   liveConversationLabel,
+  type AgentUuid,
   type ConversationAddress,
   type LiveChatViewChange,
   type LiveConversationLink,
@@ -70,6 +72,7 @@ function visibleTree(agents: readonly LiveConversationLink[]): LiveNode[] {
 interface TreeActions {
   active: ConversationAddress | null;
   onSelect: (address: ConversationAddress) => void;
+  onInspectSchedules?: (address: ConversationAddress, agent: AgentUuid) => void;
 }
 
 function withoutHidden(rows: readonly LiveNode[]): LiveNode[] {
@@ -93,7 +96,7 @@ export function LiveAgentTree({ agents, showHidden, ...actions }: TreeActions & 
   return tree.map((node) => render(node, 0));
 }
 
-function LiveSidebarRow({ node, depth, renderChild, active, onSelect }: TreeActions & {
+function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectSchedules }: TreeActions & {
   node: LiveNode;
   depth: number;
   renderChild: (node: LiveNode, depth: number) => React.ReactNode;
@@ -145,6 +148,12 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect }: TreeActi
                     >
                       <span className={cn("truncate", MIN_W_0, view?.hidden && "opacity-60")}>{label}</span>
                     </button>
+                  )}
+                  {link && address !== null && onInspectSchedules && (
+                    <RowActivity agent={{ active_schedules_count: link.active_schedules?.length }} onInspect={() => {
+                      dismissHover();
+                      onInspectSchedules(address, link.agent);
+                    }} />
                   )}
                   {view?.unread && (
                     <span
