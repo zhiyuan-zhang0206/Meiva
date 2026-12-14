@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -33,24 +34,30 @@ def _integer_or_uuid(value: str) -> int | UUID:
     return agent
 
 
-def _h_node(args: argparse.Namespace) -> int:
-    from cli.commands.agents.node_client import run_node_command
-
-    return run_node_command(args)
+_NODE_COMMANDS = {"ls", "send", "timeline"}
 
 
-def select_agent_mode(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
-    if raw(args, "cmd") != "agents":
-        return
-    if raw(args, "node_config") is not None:
-        if raw(args, "agents_cmd") not in {"ls", "send", "timeline"}:
-            parser.error("--node-config supports agents ls, send and timeline")
-        args.func = _h_node
-    elif (
-        isinstance(getattr(args, "agent_id", None), UUID)
-        or getattr(args, "after_id", None) is not None
-    ):
-        parser.error("UUID targets and --after-id require --node-config")
+def node_connection(
+    argv: list[str], env: Mapping[str, str], *, user_home: Path
+) -> tuple[list[str], Path | None] | None:
+    if len(argv) < 2 or argv[0] != "agents":
+        return None
+    if argv[1].partition("=")[0] == "--node-config":
+        return argv, None
+    if argv[1] not in _NODE_COMMANDS:
+        return None
+    from cli.commands.agents.node_client import discover_node_connection
+
+    return discover_node_connection(argv, env, user_home=user_home)
+
+
+def select_agent_mode(
+    parser: argparse.ArgumentParser, args: argparse.Namespace, *, node_token_file: Path | None
+) -> None:
+    if raw(args, "cmd") == "agents":
+        from cli.commands.agents.node_client import select_agent_mode as select_node_mode
+
+        select_node_mode(parser, args, node_token_file=node_token_file, commands=_NODE_COMMANDS)
 
 
 def _validated_source(value: str) -> str:
@@ -152,7 +159,6 @@ class _SendOptions:
     tail_file: str | None
     completion: bool
     client_message_id: str | None
-    new_operation: bool
 
 
 @dataclass(frozen=True)
@@ -275,8 +281,8 @@ def h_agents_send(args: argparse.Namespace) -> int:
     from cli.database.runtime import runtime_of
 
     opts = options(args, _SendOptions)
-    if opts.new_operation:
-        print("meiva: --new-operation requires --node-config", file=sys.stderr)
+    if getattr(args, "new_operation", False) is True:
+        print("meiva: --new-operation requires a Node connection", file=sys.stderr)
         return 2
     runtime = runtime_of(args)
     try:
