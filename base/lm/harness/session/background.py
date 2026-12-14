@@ -36,7 +36,8 @@ _DESCRIPTION_LIMIT = 120
 # due, a recurring cron past its seven-day expiry. None means the adapter knows no end.
 # `item_id`, `started_at`, and `active_workers_count` are optional observation metadata carried
 # through Redis snapshots to the Inspector panel without breaking older records or callers that
-# omit them.
+# omit them. `scheduled_at` is a known actual fire time for a live timer, separate from the
+# observation expiry in `until`.
 @dataclass(frozen=True, slots=True)
 class BackgroundItem:
     kind: BackgroundKind
@@ -45,6 +46,7 @@ class BackgroundItem:
     item_id: str | None = None
     started_at: float | None = None
     active_workers_count: int = 0
+    scheduled_at: float | None = None
 
     def pending_at(self, now: float) -> bool:
         return self.until is None or self.until > now

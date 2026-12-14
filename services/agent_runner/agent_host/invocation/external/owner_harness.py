@@ -23,6 +23,7 @@ from base.lm.harness.antigravity.transcript.input_store import MAX_SCAN_BYTES
 from base.lm.harness.base_session import SessionClock
 from base.lm.harness.claude import OAUTH_TOKEN_ENV
 from base.lm.harness.delivery import IMAGE_MIME_TYPES, MAX_IMAGE_BYTES, MAX_INPUT_IMAGE_BYTES
+from base.lm.harness.session import BackgroundItem
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from base.log import logger
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
@@ -260,6 +261,13 @@ class OwnerHarnessAdapter:
                 await reservation
                 await asyncio.to_thread(background.retired, agent, generation, writer)
                 raise
+
+    def schedule_work(self, agent: UUID, generation: int) -> tuple[BackgroundItem, ...]:
+        resident = self._residents.get(agent)
+        if resident is None or resident.generation != generation:
+            return ()
+        now = self._clock.now().timestamp()
+        return tuple(item for item in resident.process.schedule_work() if item.pending_at(now))
 
     async def quiesce_frozen(self, agent: UUID) -> None:
         resident = self._residents.get(agent)

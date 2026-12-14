@@ -1,0 +1,147 @@
+from collections.abc import Callable
+from datetime import UTC, datetime
+from functools import partial
+from pathlib import Path
+
+import httpx
+from pydantic import JsonValue, TypeAdapter
+
+from base.cluster.authority.peer_contract.tests.signing import AGENT
+from base.daemon.schedules.owner_definition import (
+    OwnerScheduleDefinition,
+    ScheduleWake,
+    import_owner_schedule,
+    install_owner_schedule_schema,
+)
+from base.daemon.schedules.owner_read import (
+    ScheduleReadSeed,
+    ScheduleStatus,
+    seed_owner_schedule_reads,
+)
+from base.db.sqlite.write import write_transaction
+
+from .node_fixture import GATEWAY_TOKEN, get_when, serve_fixture, start_gateway, start_owner
+from .node_operator_fixture import configure_operator_relay
+
+_LIVE_AGENTS = "/api/node/chat/live/agents"
+_ROWS = TypeAdapter(list[dict[str, JsonValue]])
+_VALUES = TypeAdapter(dict[str, JsonValue])
+_DUE = datetime(2099, 12, 13, 17, 0, tzinfo=UTC)
+
+
+def _seed_rows(database: Path, *, alias: int) -> None:
+    definitions: tuple[tuple[int, bool, ScheduleStatus], ...] = (
+        (17, True, "scheduled"),
+        (18, False, "stopped"),
+        (19, True, "cancelled"),
+        (20, True, "completed"),
+    )
+    rows: list[ScheduleReadSeed] = []
+    with write_transaction(database, darwin=False, timeout_s=3) as conn:
+        install_owner_schedule_schema(conn)
+        for schedule_id, enabled, status in definitions:
+            next_launch = _DUE if enabled else None
+            import_owner_schedule(
+                conn,
+                OwnerScheduleDefinition(
+                    schedule_id=schedule_id,
+                    trigger_kind="at",
+                    script="raise AssertionError('PRIVATE_SCRIPT')",
+                    enabled=enabled,
+                    next_launch_at=next_launch,
+                    run_at=_DUE,
+                    timeout_seconds=30,
+                    timezone="UTC",
+                    cron_expr=None,
+                    interval_seconds=None,
+                    secret_env_vars=("PRIVATE_SECRET_NAME",),
+                    wake=ScheduleWake(agent=AGENT, content="PRIVATE_WAKE_TEXT"),
+                ),
+            )
+            rows.append(
+                ScheduleReadSeed(
+                    id=schedule_id,
+                    name=f"Planning {schedule_id}",
+                    description="PRIVATE_DESCRIPTION",
+                    enabled=enabled,
+                    status=status,
+                    last_error=None,
+                    created_at=_DUE,
+                    updated_at=_DUE,
+                    created_by_agent_id=None,
+                    next_launch_at=next_launch,
+                )
+            )
+        seed_owner_schedule_reads(
+            conn, machine="mini", owner_agent_id=alias, generation=0, rows=tuple(rows)
+        )
+
+
+async def test_signed_live_roster_shows_current_agent_schedule_metadata(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    source, target = tmp_path.resolve() / "source", tmp_path.resolve() / "target"
+    source.mkdir()
+    target.mkdir()
+    ingress_port, owner_port, ingress_peer, owner_peer, gateway_port = (
+        unused_tcp_port_factory() for _ in range(5)
+    )
+    ingress, owner = configure_operator_relay(
+        source,
+        target,
+        ingress_port,
+        owner_port,
+        ingress_peer,
+        owner_peer,
+        owner_peer,
+        actions=["timeline"],
+    )
+    async with (
+        serve_fixture(source, "ingress.log", partial(start_owner, source, ingress)),
+        serve_fixture(target, "owner.log", partial(start_owner, target, owner)),
+        serve_fixture(
+            source, "gateway.log", partial(start_gateway, source, gateway_port, ingress_port)
+        ),
+        httpx.AsyncClient(
+            base_url=f"http://127.0.0.1:{gateway_port}",
+            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+            trust_env=False,
+        ) as client,
+    ):
+        available = await get_when(
+            client,
+            _LIVE_AGENTS,
+            lambda response: (
+                response.status_code == 200
+                and bool(_VALUES.validate_json(response.content)["agents"])
+            ),
+        )
+        (old_row,) = _ROWS.validate_python(_VALUES.validate_json(available.content)["agents"])
+        assert old_row["agent"] == str(AGENT)
+        assert old_row["alias"] == "42"
+        assert "active_schedules" not in old_row
+
+        database = target / "state" / "agents" / str(AGENT) / "agent.db"
+        _seed_rows(database, alias=42)
+
+        response = await client.get(_LIVE_AGENTS)
+        assert response.status_code == 200
+        assert response.headers["Cache-Control"] == "no-store"
+        (row,) = _ROWS.validate_python(_VALUES.validate_json(response.content)["agents"])
+        assert row["active_schedules"] == [
+            {
+                "id": 17,
+                "external_id": None,
+                "source": "platform",
+                "name": "Planning 17",
+                "status": "scheduled",
+                "trigger_kind": "at",
+                "cron_expr": None,
+                "interval_seconds": None,
+                "run_at": "2099-12-13T17:00:00Z",
+                "timezone": "UTC",
+                "next_launch_at": "2099-12-13T17:00:00Z",
+            }
+        ]
+        assert "PRIVATE_" not in response.text
+        assert {key: value for key, value in row.items() if key != "active_schedules"} == old_row

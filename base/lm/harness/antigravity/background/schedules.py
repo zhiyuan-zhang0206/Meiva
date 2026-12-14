@@ -240,6 +240,7 @@ class Schedules:
             BackgroundKind.SCHEDULE,
             _schedule_label(params),
             until=due + self.reply_wait_seconds,
+            scheduled_at=due,
             item_id=timer.task_id or timer.tool_use_id,
         )
         prompt = next((value for key, value in params.items() if key.lower() == "prompt"), None)

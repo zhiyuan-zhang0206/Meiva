@@ -80,10 +80,10 @@ from .interactions.operator_contracts import (
 )
 from .interactions.questions import OwnerQuestions, ResolvedQuestions
 from .interactions.quote_admission import valid_owner_quote
-from .peer.chat_view import ChatViewSubmission, read_chat_view, write_chat_view
+from .peer.chat_view import ChatViewSubmission, write_chat_view
 from .peer.live_chat import LiveChatWatch
 from .peer.operator_relay import OperatorRelay
-from .peer.operator_wire import LiveOperations, LiveOperatorAgent, OperatorAction
+from .peer.operator_wire import OperatorAction
 
 _log = logging.getLogger(__name__)
 type JSONAnswer = tuple[int, bytes, str]
@@ -217,43 +217,6 @@ class LocalRoutes:
 
     async def refuse_scoped_operator(self, _body: bytes) -> JSONAnswer:
         return _json(404, {"error": "operator relay is not granted for this Agent"})
-
-    def operator_activity(
-        self,
-        agent: UUID,
-        capabilities: LiveOperations,
-        authorize: OwnerScopeCheck,
-    ) -> LiveOperatorAgent | None:
-        harness = self.agents.get(agent)
-        if harness is None:
-            return None
-        with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
-            conn,
-            state,
-        ):
-            if not state.writable:
-                return None
-            alias = None if self.aliases is None else self.aliases.by_agent.get(agent)
-            return LiveOperatorAgent(
-                agent=agent,
-                generation=state.placement.generation,
-                harness=harness,
-                node=self.writes.node.local_node,
-                capabilities=capabilities,
-                chat_view=(
-                    read_chat_view(conn, state.placement.generation)
-                    if any(
-                        (
-                            capabilities.set_chat_visibility,
-                            capabilities.advance_chat_seen,
-                            capabilities.mark_chat_unread,
-                            capabilities.clear_chat_unread,
-                        )
-                    )
-                    else None
-                ),
-                alias=None if alias is None else str(alias),
-            )
 
     def _linked_policy(self, workspace: Path | None) -> LinkedFilePolicy | None:
         if self.linked_files is None or workspace is None:

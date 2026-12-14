@@ -3,6 +3,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from sqlite3 import Error as SQLiteError
+from typing import Protocol
 from uuid import UUID
 
 from pydantic import JsonValue, TypeAdapter
@@ -64,11 +65,22 @@ type ApplyOperator = Callable[
     [OperatorAction, UUID, int, bytes, OwnerScopeCheck], Awaitable[JSONAnswer]
 ]
 
-type ReadActivity = Callable[[UUID, LiveOperations, OwnerScopeCheck], LiveOperatorAgent | None]
+
+class ReadActivity(Protocol):
+    async def __call__(
+        self,
+        agent: UUID,
+        capabilities: LiveOperations,
+        authorize: OwnerScopeCheck,
+        *,
+        include_schedules: bool,
+    ) -> LiveOperatorAgent | None: ...
+
 
 _JSON_OBJECT: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 _JSON_CONTENT = "application/json"
 _EXCHANGE_TIMEOUT = 5.0
+_SCHEDULE_CAPABILITY: dict[str, JsonValue] = {"active_schedules": True}
 _UNAVAILABLE: JSONAnswer = (
     503,
     b'{"error":"operator peer unavailable; operation outcome may be unconfirmed"}',
@@ -374,13 +386,15 @@ class OperatorRelay:
             trust, target, _ = await asyncio.to_thread(self.writes.read_route_snapshot, grant.agent)
             require_operator_scope(grant, target, "capabilities")
             if grant.audience == self.writes.node.local_node:
-                return await asyncio.to_thread(
-                    self.activity,
+                return await self.activity(
                     grant.agent,
                     live_operations(grant),
                     self._bound_scope(grant, target, "capabilities"),
+                    include_schedules=True,
                 )
-            reply = await self._remote(grant, trust, target, "capabilities", {})
+            reply = await self._remote(grant, trust, target, "capabilities", _SCHEDULE_CAPABILITY)
+            if reply.status == 400:
+                reply = await self._remote(grant, trust, target, "capabilities", {})
             if reply.status != 200:
                 return None
             row = LiveOperatorAgent.model_validate_json(
@@ -469,11 +483,12 @@ class OperatorRelay:
                 canonical_json(dict[str, object](call.values)),
                 authorize,
             )
-        if call.values:
-            return 400, b'{"error":"operator activity takes no parameters"}', _JSON_CONTENT
+        requested = call.values.get("active_schedules") is True
+        if call.values and (not requested or call.values.keys() != _SCHEDULE_CAPABILITY.keys()):
+            return 400, b'{"error":"invalid operator activity options"}', _JSON_CONTENT
         try:
-            row = await asyncio.to_thread(
-                self.activity, grant.agent, live_operations(grant), authorize
+            row = await self.activity(
+                grant.agent, live_operations(grant), authorize, include_schedules=requested
             )
         except (NotCurrentOwnerError, OSError, SQLiteError, ValueError):
             return _UNAVAILABLE

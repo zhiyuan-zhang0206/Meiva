@@ -128,6 +128,29 @@ class ScopedOperatorCall(_Wire):
     values: dict[str, JsonValue]
 
 
+class ActiveSchedule(_Wire):
+    id: Annotated[int, Field(gt=0, le=2**63 - 1)] | None
+    external_id: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None
+    source: Literal["platform", "harness"]
+    name: Annotated[str, Field(min_length=1, max_length=1024)]
+    status: Literal["scheduled", "running", "stopped", "error"]
+    trigger_kind: Literal["at", "cron", "every"]
+    cron_expr: Annotated[str, Field(max_length=1024)] | None
+    interval_seconds: Annotated[int, Field(gt=0)] | None
+    run_at: AwareDatetime | None
+    timezone: Annotated[str, Field(max_length=128)] | None
+    next_launch_at: AwareDatetime | None
+
+    @model_validator(mode="after")
+    def validate_identity(self) -> "ActiveSchedule":
+        if (self.source == "platform", self.source == "harness") != (
+            self.id is not None,
+            self.external_id is not None,
+        ):
+            raise ValueError("active schedule identity differs from its source")
+        return self
+
+
 class LiveOperatorAgent(_Wire):
     agent: UUID7
     generation: Generation
@@ -136,6 +159,7 @@ class LiveOperatorAgent(_Wire):
     capabilities: LiveOperations
     alias: ConfirmedSeq | None = None
     chat_view: ChatViewState | None = Field(default=None, exclude_if=_unset)
+    active_schedules: tuple[ActiveSchedule, ...] | None = Field(default=None, exclude_if=_unset)
 
 
 def live_operations(grant: OperatorPeerGrant) -> LiveOperations:

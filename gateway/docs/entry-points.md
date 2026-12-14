@@ -162,6 +162,22 @@ and owner match. Ancestors without their own roster entry are display-only
 and metadata never changes Agent permissions.
 All live roster, send, read and stop operations require their existing grants.
 
+The same roster entry can include `active_schedules` from its current Owner.
+Platform entries cover schedules owned by that Agent which are enabled and
+neither completed nor cancelled. Each entry carries its identifier, name,
+status, trigger, and known next launch. Verified live Harness timers use
+an opaque external identifier and a generic display name. The payload
+contains only display metadata. Machine schedules are outside this read,
+even if they send messages to the Agent.
+
+An empty list means the current Owner has a verified empty Agent schedule
+projection and no observed live timers. When platform coverage is unavailable,
+the Owner can still return verified live Harness timers. When neither source
+can provide evidence, the field is omitted and the roster entry remains
+available. Existing signed grants govern the field. Updated ingress Owners
+request it on the current capabilities operation and fall back to the old
+capabilities shape when speaking to an older Owner.
+
 Live actions use the ordinary `/api/node/agents/{uuid}` routes with the expected
 current generation query on timeline, inbox and cancel. The Owner uses its ordinary
 transaction, current signed placement, and operator grant on each action. The

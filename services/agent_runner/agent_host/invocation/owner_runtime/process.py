@@ -69,6 +69,7 @@ from .peer.machine_peer_wire import (
     MachineScheduleGrant,
     verify_machine_schedule_grant,
 )
+from .peer.operator_activity import OperatorActivity
 from .peer.operator_relay import OperatorRelay, load_operator_grants
 from .peer.operator_wire import MAX_OPERATOR_REQUEST, OPERATOR_PEER_PATH
 from .peer.owner_status import LiveOwnerStatusPeer, owner_status
@@ -451,7 +452,12 @@ async def _run_live_services(
             linked_files=process.linked_files,
             questions=OwnerQuestions(writes, process.clock.now),
         )
-        operator_relay = _operator_relay(process, writes, provisioned.trust, peer, local_routes)
+        operator_activity = OperatorActivity(
+            writes, provider_roster, provisioned.aliases, harness.schedule_work
+        )
+        operator_relay = _operator_relay(
+            process, writes, provisioned.trust, peer, local_routes, operator_activity
+        )
         live_status = owner_status(
             config,
             home,
@@ -509,6 +515,7 @@ def _operator_relay(
     trust: ClusterTrust,
     peer: "_PeerWorker | None",
     routes: LocalRoutes,
+    activity: OperatorActivity,
 ) -> OperatorRelay | None:
     config = process.config
     if not config.operator_peer_grants:
@@ -536,7 +543,7 @@ def _operator_relay(
         None if peer is None else peer.sign,
         process.read_nonce,
         process.clock.now,
-        routes.operator_activity,
+        activity.read,
     )
 
 
