@@ -590,7 +590,7 @@ function HomeContent({
   const activeLabel = activeAgent
     ? `Agent #${activeAgent.agent_id}${activeAgent.label ? ` \u00b7 ${activeAgent.label}` : ""}`
     : resumed?.label ?? (selectedAddress !== null ? String(selectedAddress) : "\u2026");
-  const timelineWorking = resumed?.active === true || (turnActive && activeAgentRunning);
+  const timelineWorking = frozenChat ? resumed?.hasActiveWork === true : turnActive && activeAgentRunning;
   const composerMode: "disabled" | "idle" | "busy" = frozenChat
     ? resumed?.canStop ? "busy" : resumed?.canSend ? "idle" : "disabled"
     : activeId == null ? "disabled" : agentBusy ? "busy" : "idle";

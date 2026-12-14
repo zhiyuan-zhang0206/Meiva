@@ -105,6 +105,22 @@ describe("live Chat transport", () => {
     }
   });
 
+  it("bounds Owner work projections and accepts older pages without work", () => {
+    const step = { id: "1", name: "Read file", status: "running" } as const;
+    const page = { entries: [turn], next_before_id: null };
+    const workPage = { ...page, entries: [{ ...turn, work_steps: [step] }] };
+    expect(readLiveTimeline(page, null)).toEqual(page);
+    expect(readLiveTimeline(workPage, null)).toEqual(workPage);
+    for (const work_steps of [
+      [step, step], [{ ...step, id: "65" }], [{ ...step, id: "01" }],
+      [{ ...step, status: "cancelled" }], [{ ...step, name: "" }],
+      Array.from({ length: 65 }, (_, index) => ({ ...step, id: String(index + 1) })),
+    ]) {
+      expect(() => readLiveTimeline({ ...page, entries: [{ ...turn, work_steps }] }, null))
+        .toThrow("Invalid live Chat timeline");
+    }
+  });
+
   it("uses the same authenticated origin and requires the exact send and cancel receipts", async () => {
     const typed = { ...live, capabilities: { submit: true, stop: true } };
     const base = `/api/node/agents/${live.agent}`;

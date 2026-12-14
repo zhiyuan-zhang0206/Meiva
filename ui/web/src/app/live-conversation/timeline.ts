@@ -62,16 +62,25 @@ function liveTimelineItems(entries: readonly LiveTurn[], unavailable: string, ag
         ...file, url: `owner-attachment:${agent}:${entry.generation}:${id}`,
       })) }),
     };
+    const work = (entry.work_steps ?? []).map((step): BackendTimelineItem => ({
+      ...base,
+      item_id: `owner-work:${agent}:${entry.generation}:${entry.inbox_id}:${step.id}`,
+      kind: "agent_code",
+      payload: step.name,
+      source: null,
+      inbound_id: null,
+      ownerWorkStep: { turn: origin, status: step.status, active: entry.status === "running" && entry.reply === null },
+    }));
     if (entry.reply !== null) {
-      return [input, {
+      return [input, ...work, {
         ...base, ...identityFor(1), kind: "agent_chat", payload: entry.reply,
         source: null, inbound_id: null, user_facing: true, runtimeQuoteEligible: true,
       }];
     }
-    return entry.reply_unavailable ? [input, {
+    return entry.reply_unavailable ? [input, ...work, {
       ...base, ...identityFor(1), kind: "system_marker", payload: `status:${unavailable}`,
       source: "system", inbound_id: null,
-    }] : [input];
+    }] : [input, ...work];
   });
 }
 

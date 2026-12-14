@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { expect, it } from "vitest";
 
-import { createLiveChatClient, type LiveChatClient } from "@/lib/transport/frozen-chat/live";
+import { createLiveChatClient, type LiveChatClient, type LiveChatFrame } from "@/lib/transport/frozen-chat/live";
 import { ApiError } from "@/lib/transport/api";
 import type { LiveChatAgent, LiveTurn } from "@/lib/transport/frozen-chat/live-wire";
 import { renderWithProviders } from "@/test-support/render";
@@ -28,8 +28,8 @@ const initial: LiveTurn = {
   cancel_requested: false,
 };
 
-function ConversationStatus({ client }: { client: LiveChatClient }) {
-  const turn = useLiveConversation(agent, client, { storage: window.sessionStorage, subtle: crypto.subtle });
+function ConversationStatus({ client, row = agent }: { client: LiveChatClient; row?: LiveChatAgent }) {
+  const turn = useLiveConversation(row, client, { storage: window.sessionStorage, subtle: crypto.subtle });
   return (
     <>
       {turn.items.map(({ item_id, payload }) => <div key={item_id} data-testid="conversation-item">{payload}</div>)}
@@ -181,4 +181,58 @@ it("uses a separate opaque cursor after the oldest live page and keeps earlier p
   await act(() => queryClient.invalidateQueries({ queryKey: ["original-chat", "live-timeline"] }));
   expect(screen.getAllByText("Oldest fixture message")).toHaveLength(1);
   expect(queries.filter((query) => query.get("before_prior_id") === "older:1")).toHaveLength(1);
+});
+
+it("retains reply text across work updates and drops it on settle, reset or Agent switch", async () => {
+  const nextAgent: LiveChatAgent = { ...agent, agent: "0190a000-0000-7000-8000-000000000002", alias: "229" };
+  const scope = { roster: null, liveAgents: new Map([[agent.agent, agent], [nextAgent.agent, nextAgent]]) };
+  let entry: LiveTurn = { ...initial, status: "running", reply: null };
+  const listeners = new Map<string, (frame: LiveChatFrame) => void>();
+  const client = createLiveChatClient(
+    () => scope,
+    (path) => Promise.resolve(path.includes("/questions?")
+      ? { open: [] }
+      : { entries: path.includes(agent.agent) ? [entry] : [], next_before_id: null }),
+    (path, signal, emit) => new Promise<void>((resolve) => {
+      const key = path.includes(agent.agent) ? agent.agent : nextAgent.agent;
+      listeners.set(key, emit);
+      signal.addEventListener("abort", () => resolve(), { once: true });
+    }),
+  );
+  const { rerender } = renderWithProviders(<ConversationStatus client={client} />);
+  await screen.findByText(initial.input);
+  const emit = listeners.get(agent.agent);
+  if (!emit) throw new Error("Missing test stream.");
+  const draft = { kind: "runtime_draft", inbox_id: "1", block: 0, index: 0, text: "One " } as const;
+  act(() => emit(draft));
+  expect(screen.getByText("One")).toBeTruthy();
+
+  entry = { ...entry, work_steps: [{ id: "1", name: "Read file", status: "running" }] };
+  act(() => emit({ kind: "timeline_head" }));
+  await screen.findByText("Read file");
+  expect(screen.getByText("One")).toBeTruthy();
+  act(() => emit({ ...draft, index: 1, text: "two" }));
+  expect(screen.getByText("One two")).toBeTruthy();
+
+  act(() => emit({ kind: "reset" }));
+  expect(screen.queryByText("One two")).toBeNull();
+  act(() => emit({ ...draft, text: "Before settle" }));
+  expect(screen.getByText("Before settle")).toBeTruthy();
+  entry = { ...initial, work_steps: [{ id: "1", name: "Read file", status: "completed" }] };
+  act(() => emit({ kind: "timeline_head" }));
+  await screen.findByText("The complete answer");
+  expect(screen.queryByText("Before settle")).toBeNull();
+
+  entry = { ...entry, status: "running", reply: null };
+  act(() => emit({ kind: "timeline_head" }));
+  await waitFor(() => expect(screen.queryByText("The complete answer")).toBeNull());
+  act(() => emit({ ...draft, text: "Before switch" }));
+  expect(screen.getByText("Before switch")).toBeTruthy();
+  rerender(<ConversationStatus client={client} row={nextAgent} />);
+  expect(screen.queryByText("Before switch")).toBeNull();
+  act(() => emit({ ...draft, text: "Late from old owner" }));
+  expect(screen.queryByText("Late from old owner")).toBeNull();
+  rerender(<ConversationStatus client={client} />);
+  await screen.findByText(initial.input);
+  expect(screen.queryByText("Before switch")).toBeNull();
 });

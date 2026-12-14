@@ -132,6 +132,8 @@ export function groupTimelineSegments(
     const { item } = member;
     if (!item.runtimeTurnBoundary && isSilentTimelineItem(item, isMetadataOnly)) continue;
     if (item.runtimeTurnBoundary || classifyItem(item) === "secondary") {
+      const previous = run.at(-1);
+      if (previous && previous.item.ownerWorkStep?.turn !== item.ownerWorkStep?.turn) flush();
       if (run.length === 0) runStartIndex = groups.length;
       run.push(member);
       continue;

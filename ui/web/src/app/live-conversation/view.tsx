@@ -62,7 +62,6 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
       queryClient.invalidateQueries({ queryKey: liveWorkspaceQueryKey(agent, node, generation) }),
     ]);
   }, [queryClient, key, questionKey, agent, node, generation]);
-  const drafts = useLiveStream(row, client, refresh);
   const stop = useMutation({
     mutationFn: ({ grant, turn }: { grant: LiveChatAgent; turn: LiveTurn }) => client.stop(grant, turn),
     onSettled: refresh,
@@ -74,6 +73,10 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
   const entries = useMemo(() =>
     scopedData?.pages.toReversed().flatMap((page) => page.entries.toReversed()) ?? [],
   [scopedData]);
+  const settledInboxes = useMemo(() => new Set(entries.flatMap((entry) =>
+    (entry.status === "running" || entry.status === "received") && entry.reply === null ? [] : [String(entry.inbox_id)]
+  )), [entries]);
+  const drafts = useLiveStream(row, client, refresh, settledInboxes);
   const priorStart = scopedData?.pages.at(-1)?.next_before_prior_id;
   const prior = useInfiniteQuery({
     queryKey: ["original-chat", "prior-timeline", agent, node, generation, alias, priorStart],
@@ -153,7 +156,9 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
   }
 
   return {
-    items: [...items, ...draftTimelineItems(drafts, active?.inbox_id_decimal)], active: active !== null, canSend, canStop,
+    items: [...items, ...draftTimelineItems(drafts, active?.reply === null ? active.inbox_id_decimal : undefined)],
+    hasActiveWork: items.some((item) => item.ownerWorkStep?.active === true),
+    canSend, canStop,
     available,
     observedPublication: scopedData?.pages[0]?.entries.reduce<string | null>((latest, turn) => {
       const published = turn.publication_id_decimal;

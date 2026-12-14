@@ -35,7 +35,7 @@ it("opens a reply file from Inspector and remembers it when toggling Inspector",
     },
     openWorkspaceFile,
     readDocument: () => Promise.resolve({ content: null, modified_at: null }),
-    available: true, loading: false, items: [], status: null, active: false, canSend: false, canStop: false,
+    available: true, loading: false, items: [], status: null, hasActiveWork: false, canSend: false, canStop: false,
     hasMoreOlder: false, loadingOlder: false, readerLoadingOlder: false, loadOlder: vi.fn(),
     submit: () => Promise.resolve(false), stop: vi.fn(),
   };

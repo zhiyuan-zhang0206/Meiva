@@ -1,5 +1,7 @@
 "use client";
 
+import { Check, CircleX, LoaderCircle } from "lucide-react";
+import { useTranslations } from "next-intl";
 import { memo, useContext, useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 
 import { cn } from "@/lib/format/utils";
@@ -41,6 +43,29 @@ export function cardConfigFor(item: BackendTimelineItem): CardConfig | null {
   const config = messageCardConfig(item);
   configCache.set(item, config);
   return config;
+}
+
+function OwnerWorkRow({ name, step }: {
+  name: string;
+  step: NonNullable<BackendTimelineItem["ownerWorkStep"]>;
+}) {
+  const t = useTranslations("timeline");
+  const label = step.status === "running" ? t(step.active ? "workStepRunning" : "workStepStarted")
+    : step.status === "completed" ? t("workStepCompleted") : t("workStepFailed");
+  const Icon = step.status === "running" ? LoaderCircle : step.status === "completed" ? Check : CircleX;
+  return (
+    <div
+      title={label}
+      data-work-step-status={step.status}
+      className={cn(FLEX, MIN_W_0, "items-start gap-1.5 py-0.5 text-[12.5px] leading-relaxed text-muted-foreground")}
+    >
+      <Icon aria-hidden="true" className={cn("mt-0.5 size-3.5 shrink-0",
+        step.status === "running" && step.active && "motion-safe:animate-spin",
+        step.status === "failed" && "text-destructive")} />
+      <span className="break-all">{name}</span>
+      <span className="sr-only">{label}</span>
+    </div>
+  );
 }
 
 // meiva:note
@@ -110,6 +135,14 @@ export const TimelineRow = memo(function TimelineRow({
   }
   if (isSilentTimelineItem(item)) {
     return null;
+  }
+
+  if (item.ownerWorkStep) {
+    return (
+      <div ref={rowRef} data-item-id={item.item_id} data-timeline-source={timelineSource} data-display-rank={displayRank} className="timeline-item">
+        <OwnerWorkRow name={item.payload} step={item.ownerWorkStep} />
+      </div>
+    );
   }
 
   if (config === null) {

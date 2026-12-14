@@ -20,7 +20,8 @@ const EMPTY: Drafts = new Map();
 const MAX_BLOCK_CHARS = 64_000;
 
 export function foldLiveDraft(drafts: Drafts, frame: LiveChatFrame): Drafts {
-  if (frame.kind !== "runtime_draft") return EMPTY;
+  if (frame.kind === "reset") return EMPTY;
+  if (frame.kind !== "runtime_draft") return drafts;
   const key = `${frame.inbox_id}:${frame.block}`;
   const before = drafts.get(key);
   if (frame.index === 0 && !before && drafts.size < 64) {
@@ -36,36 +37,45 @@ export function foldLiveDraft(drafts: Drafts, frame: LiveChatFrame): Drafts {
   return next;
 }
 
-export function useLiveStream(row: LiveChatAgent | undefined, client: LiveChatClient, refresh: () => Promise<void>) {
-  const [sample, setSample] = useState<{ row: LiveChatAgent; drafts: Drafts }>();
+export function useLiveStream(
+  row: LiveChatAgent | undefined,
+  client: LiveChatClient,
+  refresh: () => Promise<void>,
+  settledInboxes: ReadonlySet<string>,
+) {
+  const [sample, setSample] = useState(() => ({ row, drafts: EMPTY }));
+  const current = sample.row === row ? sample.drafts : EMPTY;
+  const drafts = Array.from(current.values()).some(({ inbox }) => settledInboxes.has(inbox))
+    ? new Map([...current].filter(([, { inbox }]) => !settledInboxes.has(inbox)))
+    : current;
+  if (sample.row !== row || drafts !== current) setSample({ row, drafts });
+
   useEffect(() => {
     if (!row) return;
     const abort = new AbortController();
     let failures = 0;
     let retry: ReturnType<typeof setTimeout> | undefined;
-    let drafts = EMPTY;
-
-    function discard() {
-      drafts = EMPTY;
-      setSample(undefined);
-    }
-
     async function connect(grant: LiveChatAgent) {
       let reconnect = true;
       const connection = { opened: false };
       try {
         await client.watch(grant, abort.signal, (frame) => {
+          if (abort.signal.aborted) return;
           connection.opened = true;
           failures = 0;
           if (frame.kind !== "runtime_draft") void refresh();
-          drafts = foldLiveDraft(drafts, frame);
-          setSample({ row: grant, drafts });
+          if (frame.kind === "timeline_head") return;
+          setSample((previous) => {
+            if (previous.row !== grant) return previous;
+            const next = foldLiveDraft(previous.drafts, frame);
+            return next === previous.drafts ? previous : { row: grant, drafts: next };
+          });
         });
       } catch (error: unknown) {
         reconnect = !(error instanceof ApiError && [401, 403, 404, 405, 409].includes(error.status));
       }
       if (abort.signal.aborted) return;
-      discard();
+      setSample((previous) => previous.row === grant ? { row: grant, drafts: EMPTY } : previous);
       if (connection.opened) void refresh();
       if (reconnect) {
         retry = setTimeout(() => void connect(grant), reconnectDelay(failures++, 1_000, 20_000));
@@ -79,7 +89,7 @@ export function useLiveStream(row: LiveChatAgent | undefined, client: LiveChatCl
     };
   }, [row, client, refresh]);
 
-  return sample?.row === row ? sample?.drafts ?? EMPTY : EMPTY;
+  return drafts;
 }
 
 export function draftTimelineItems(drafts: Drafts, activeInbox: string | undefined): BackendTimelineItem[] {

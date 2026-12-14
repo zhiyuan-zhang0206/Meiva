@@ -15,6 +15,12 @@ export interface LiveChatAgent extends LiveConversationLink {
 const STATUS = ["received", "running", "completed", "failed", "reconciliation_required"] as const;
 type TurnStatus = (typeof STATUS)[number];
 
+export interface LiveWorkStep {
+  readonly id: string;
+  readonly name: string;
+  readonly status: "running" | "completed" | "failed";
+}
+
 export interface LiveTurn {
   readonly inbox_id: number;
   readonly inbox_id_decimal?: string;
@@ -29,6 +35,7 @@ export interface LiveTurn {
   readonly reply_unavailable?: boolean;
   readonly cancel_requested?: boolean;
   readonly attachments?: readonly ChatAttachment[];
+  readonly work_steps?: readonly LiveWorkStep[];
 }
 
 export interface PriorChatMessage {
@@ -141,6 +148,19 @@ export function readLiveRoster(value: unknown): LiveChatAgent[] {
   return value.agents;
 }
 
+const MAX_WORK_STEPS = 64;
+
+function workStep(value: unknown): value is LiveWorkStep {
+  return record(value) && frozenId(value.id) && Number(value.id) <= MAX_WORK_STEPS &&
+    typeof value.name === "string" && value.name.length <= 64 && value.name.trim() !== "" &&
+    (value.status === "running" || value.status === "completed" || value.status === "failed");
+}
+
+function workSteps(value: unknown): value is readonly LiveWorkStep[] {
+  return Array.isArray(value) && value.length <= MAX_WORK_STEPS && value.every(workStep) &&
+    new Set(value.map(({ id }) => id)).size === value.length;
+}
+
 function turn(value: unknown): value is LiveTurn {
   return record(value) && integer(value.inbox_id, 1) &&
     (value.inbox_id_decimal === undefined || value.inbox_id_decimal === String(value.inbox_id)) &&
@@ -153,6 +173,7 @@ function turn(value: unknown): value is LiveTurn {
     (value.reply_unavailable === undefined || typeof value.reply_unavailable === "boolean") &&
     (value.reply_unavailable !== true || value.reply === null) &&
     (value.cancel_requested === undefined || typeof value.cancel_requested === "boolean") &&
+    (value.work_steps === undefined || workSteps(value.work_steps)) &&
     (value.attachments === undefined || (Array.isArray(value.attachments) && value.attachments.every(isChatAttachment)));
 }
 

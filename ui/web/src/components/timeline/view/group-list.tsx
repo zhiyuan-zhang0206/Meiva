@@ -208,6 +208,8 @@ export function useTimelineGroupWindow({
   }
 
   const activeGroup = groups.length - 1;
+  const hasActiveOwnerWork = groups.some((group) => group.kind === "turn" &&
+    group.members[0]?.item.ownerWorkStep?.active === true);
   const groupEntries = useMemo<GroupEntry[]>(() => groups.map((group, index) => {
     const groupKey = activeTurnKeys.turnOverrideKeys[index];
     const virtualKey = activeTurnKeys.virtualKeys[index];
@@ -215,12 +217,14 @@ export function useTimelineGroupWindow({
     // Manual toggles take precedence over the live expansion preference,
     // including when the turn settles.
     // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
-    const isLiveTurn = group.kind === "turn" && index === activeGroup && turnActive;
+    const ownerWork = group.kind === "turn" ? group.members[0]?.item.ownerWorkStep : undefined;
+    const isLiveTurn = group.kind === "turn" && turnActive &&
+      (ownerWork?.active ?? (!hasActiveOwnerWork && index === activeGroup));
     const runExpanded = group.kind === "turn" && group.hasDetails && (turnOverrides.has(groupKey)
       ? (turnOverrides.get(groupKey) ?? false)
       : isLiveTurn && expandWorkingBlock);
     return { group, groupKey, virtualKey, isLiveTurn, runExpanded };
-  }), [groups, activeTurnKeys, turnOverrides, turnActive, expandWorkingBlock, activeGroup]);
+  }), [groups, activeTurnKeys, turnOverrides, turnActive, expandWorkingBlock, activeGroup, hasActiveOwnerWork]);
 
   const renderedRows = groupEntries.reduce(
     (total, { group, runExpanded }) =>
@@ -302,7 +306,7 @@ export function TimelineGroupList({
       : `canonical:${item.item_id}`;
     const config = cardConfigFor(item);
     const streaming =
-      streamingCode && index === items.length - 1 && item.kind === "agent_code";
+      streamingCode && index === items.length - 1 && item.kind === "agent_code" && !item.ownerWorkStep;
 
     if (config === null) {
       return (
@@ -344,7 +348,7 @@ export function TimelineGroupList({
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/loading-ring.md
   const lastGroup = groups.length > 0 ? groups[groups.length - 1] : null;
   const showPendingActivityWindow =
-    !loading && turnActive &&
+    !loading && turnActive && !groupEntries.some(({ isLiveTurn }) => isLiveTurn) &&
     (lastGroup === null || isHumanMessageGroup(lastGroup));
   const activeTurnStartedAtMs = parseServerTimestampMs(activeTurnStartedAt);
   const lastItemTimeMs = useMemo(() => {
@@ -390,7 +394,7 @@ export function TimelineGroupList({
                 expanded={runExpanded}
                 onToggle={toggleTurn}
                 turnActive={isLiveTurn}
-                activeTurnStartedAtMs={isLiveTurn ? emptyBlockStartMs : null}
+                activeTurnStartedAtMs={isLiveTurn && !first?.item.ownerWorkStep ? emptyBlockStartMs : null}
                 liveWindow={isLiveTurn}
                 timelineSource={anchor.source}
                 displayRank={anchor.rank}

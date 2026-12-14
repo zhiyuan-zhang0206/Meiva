@@ -52,3 +52,20 @@ it("does not offer a quote from an unpublished reply or non-operator input", () 
   const items = currentTimelineItems(undefined, [{ ...fresh, input_source: "other", reply: null, reply_unavailable: true }], "Unavailable", agent);
   expect(items.every(({ runtimeQuoteEligible }) => runtimeQuoteEligible === false)).toBe(true);
 });
+
+it("keeps real Owner work between the prompt and reply with stable, non-quotable IDs", () => {
+  const workSteps = [
+    { id: "1", name: "Read", status: "completed" },
+    { id: "2", name: "Write", status: "running" },
+  ] as const;
+  const running = currentTimelineItems(undefined, [{ ...fresh, status: "running", reply: null, work_steps: workSteps }], "", agent);
+  const complete = currentTimelineItems(undefined, [{
+    ...fresh, work_steps: [workSteps[0], { ...workSteps[1], status: "failed" }],
+  }], "", agent);
+  expect(running.map(({ payload }) => payload)).toEqual(["New question", "Read", "Write"]);
+  expect(complete.map(({ payload }) => payload)).toEqual(["New question", "Read", "Write", "New answer"]);
+  expect(complete.slice(0, 3).map(({ item_id }) => item_id)).toEqual(running.map(({ item_id }) => item_id));
+  expect(running[2].ownerWorkStep).toMatchObject({ status: "running", active: true });
+  expect(complete[2]).toMatchObject({ ownerWorkStep: { status: "failed", active: false }, runtimeQuoteEligible: false });
+  expect(complete[2]).not.toHaveProperty("reading_locator");
+});
