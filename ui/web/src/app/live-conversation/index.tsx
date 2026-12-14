@@ -2,14 +2,14 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { liveConversationLabel, type AgentUuid, type LiveChatViewChange } from "@/lib/contracts/types";
+import { liveConversationLabel, type AgentUuid, type LiveChatViewChange, type LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
 import { useStore } from "@/lib/state/store";
 import type { LiveChatClient } from "@/lib/transport/frozen-chat/live";
 import type { LiveChatAgent } from "@/lib/transport/frozen-chat/live-wire";
 import type { PendingSendIO } from "@/lib/transport/api";
-import { LiveChatViewProvider, useApi } from "@/lib/transport/transport-context";
+import { LiveChatViewProvider, useApi, type LiveContinuationView } from "@/lib/transport/transport-context";
 
 import { useLiveReadState } from "./read-state";
 import { useLiveConversation } from "./view";
@@ -37,14 +37,36 @@ export function LiveChat({ children, client, getJournal }: {
   const agents = roster.isSuccess && roster.isFetchedAfterMount ? roster.data : EMPTY_ROSTER;
   const continuing = agents.find((row) =>
     typeof selected === "number" ? row.alias === String(selected) : row.agent === selected);
-  const fileScope = continuing === undefined ? undefined : `${continuing.agent}:${continuing.node}:${continuing.generation}`;
-  const workspace = useMemo(() => continuing?.capabilities.workspace_files === true ? client.workspace(continuing) : undefined, [client, continuing]);
+  const { agent, node, generation, harness, alias } = continuing ?? {};
+  const { submit, stop, attachments, workspace_files: workspaceFiles } = continuing?.capabilities ?? {};
+  const grant = useMemo<LiveChatAgent | undefined>(() => {
+    if (agent === undefined || node === undefined || generation === undefined || harness === undefined ||
+        alias === undefined || submit === undefined || stop === undefined) return undefined;
+    return { agent, node, generation, harness, alias, capabilities: { submit, stop, attachments, workspace_files: workspaceFiles } };
+  }, [agent, alias, attachments, generation, harness, node, stop, submit, workspaceFiles]);
+  const fileScope = grant && `${grant.agent}:${grant.node}:${grant.generation}`;
+  const workspace = useMemo(() => grant?.capabilities.workspace_files ? client.workspace(grant) : undefined, [client, grant]);
   const files = useLiveWorkspaceTabs(workspace ? fileScope : undefined);
-  const attachmentUploads = useMemo(() => continuing?.capabilities.attachments === true && journal !== null ? client.attachmentUploads(continuing, journal.subtle) : undefined, [client, continuing, journal]);
-  const readAttachment = useMemo(() => continuing?.capabilities.attachments === true
-    ? (id: string, signal: AbortSignal) => client.readAttachment(continuing, id, signal)
-    : undefined, [client, continuing]);
-  const continuation = useLiveConversation(continuing, client, journal);
+  const fileActions = useRef({ workspace, open: files.open, close: files.close });
+  useLayoutEffect(() => {
+    fileActions.current = { workspace, open: files.open, close: files.close };
+  }, [files.open, files.close, workspace]);
+  const openWorkspaceFile = useCallback<NonNullable<LiveContinuationView["openWorkspaceFile"]>>((...args) => {
+    if (fileActions.current.workspace === workspace && useStore.getState().activeId === selected) {
+      fileActions.current.open(...args);
+    }
+  }, [selected, workspace]);
+  const closeWorkspaceTab = useCallback<NonNullable<LiveContinuationView["closeWorkspaceTab"]>>((...args) => {
+    if (fileActions.current.workspace === workspace) fileActions.current.close(...args);
+  }, [workspace]);
+  const readDocument = useMemo(() => grant
+    ? (kind: LiveWorkspaceDocumentKind, signal: AbortSignal) => client.workspaceDocument(grant, kind, signal)
+    : undefined, [client, grant]);
+  const attachmentUploads = useMemo(() => grant?.capabilities.attachments && journal !== null ? client.attachmentUploads(grant, journal.subtle) : undefined, [client, grant, journal]);
+  const readAttachment = useMemo(() => grant?.capabilities.attachments
+    ? (id: string, signal: AbortSignal) => client.readAttachment(grant, id, signal)
+    : undefined, [client, grant]);
+  const continuation = useLiveConversation(grant, client, journal);
   const updateView = useCallback(async (agent: AgentUuid, change: LiveChatViewChange) => {
     const row = agents.find((candidate) => candidate.agent === agent);
     if (!row) throw new Error("The Chat view is unavailable.");
@@ -58,29 +80,31 @@ export function LiveChat({ children, client, getJournal }: {
     await queryClient.invalidateQueries({ queryKey: ["live-chat", "roster"] });
   }, [agents, client, newOperationKey, queryClient]);
   const onReadingTail = useLiveReadState(continuing, continuation.observedPublication, updateView);
+  const value = useMemo(() => ({
+    agents, updateView, loading: roster.isPending, failed: roster.isError,
+    continuation: selected === null || continuing === undefined || readDocument === undefined ? undefined : {
+      ...continuation, address: selected, agent: continuing.agent, generation: continuing.generation,
+      label: continuing.alias === null ? liveConversationLabel(continuing) : `Agent ${liveConversationLabel(continuing)}`,
+      inspector: continuing,
+      onReadingTail,
+      unhide: continuing.chat_view?.hidden && continuing.capabilities.set_chat_visibility
+        ? () => void updateView(continuing.agent, { action: "set_chat_visibility", hidden: false }).catch((error: unknown) => {
+          useStore.getState().showToast(t("visibilityFailed", { error: String(error) }));
+        })
+        : undefined,
+      workspace, attachmentUploads, readAttachment,
+      workspaceFile: files.active,
+      workspaceTabs: files.tabs,
+      closeWorkspaceTab: workspace ? closeWorkspaceTab : undefined,
+      openWorkspaceFile: workspace ? openWorkspaceFile : undefined,
+      readDocument,
+    },
+  }), [
+    agents, attachmentUploads, closeWorkspaceTab, continuation, continuing, files.active, files.tabs, onReadingTail,
+    openWorkspaceFile, readAttachment, readDocument, roster.isError, roster.isPending, selected, t, updateView, workspace,
+  ]);
   return (
-    <LiveChatViewProvider value={{
-      agents, updateView, loading: roster.isPending, failed: roster.isError,
-      continuation: selected === null || continuing === undefined ? undefined : {
-        ...continuation, address: selected, agent: continuing.agent, generation: continuing.generation,
-        label: continuing.alias === null ? liveConversationLabel(continuing) : `Agent ${liveConversationLabel(continuing)}`,
-        inspector: continuing,
-        onReadingTail,
-        unhide: continuing.chat_view?.hidden && continuing.capabilities.set_chat_visibility
-          ? () => void updateView(continuing.agent, { action: "set_chat_visibility", hidden: false }).catch((error: unknown) => {
-            useStore.getState().showToast(t("visibilityFailed", { error: String(error) }));
-          })
-          : undefined,
-        workspace, attachmentUploads, readAttachment,
-        workspaceFile: files.active,
-        workspaceTabs: files.tabs,
-        closeWorkspaceTab: workspace ? files.close : undefined,
-        openWorkspaceFile: workspace ? (path, lineRange, sourceItemId, via) => {
-          if (useStore.getState().activeId === selected) files.open(path, lineRange, sourceItemId, via);
-        } : undefined,
-        readDocument: (kind, signal) => client.workspaceDocument(continuing, kind, signal),
-      },
-    }}>
+    <LiveChatViewProvider value={value}>
       {children}
     </LiveChatViewProvider>
   );

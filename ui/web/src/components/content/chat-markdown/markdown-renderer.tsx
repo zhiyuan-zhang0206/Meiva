@@ -191,12 +191,22 @@ function ownerResourcePath(operator: OperatorImages, reference: string): string 
   return encodeFile(operator.base.slice(0, slash + 1)) + reference;
 }
 
-const createDefaultComponents = (onOpenFile: (path: string, lineRange?: string) => void, imageUrl: (src: string) => string, operator?: OperatorImages): Components => ({
-  img: ({ node: _node, src, alt, ...props }) => operator && typeof src === "string"
-    ? <OperatorImage src={src} alt={alt} operator={operator} />
-    : <MarkdownZoomableImage {...props} src={typeof src === "string" ? imageUrl(src) : undefined} alt={alt} />,
+const MarkdownRenderEnvContext = createContext<{
+  onOpenFile: NonNullable<ChatMarkdownProps["onOpenFile"]>;
+  imageUrl: (src: string) => string;
+  operator?: OperatorImages;
+}>({ onOpenFile: () => undefined, imageUrl: (src) => src });
+
+const DEFAULT_COMPONENTS: Components = {
+  img: function MarkdownImage({ node: _node, src, alt, ...props }) {
+    const { imageUrl, operator } = useContext(MarkdownRenderEnvContext);
+    return operator && typeof src === "string"
+      ? <OperatorImage src={src} alt={alt} operator={operator} />
+      : <MarkdownZoomableImage {...props} src={typeof src === "string" ? imageUrl(src) : undefined} alt={alt} />;
+  },
   pre: ({ node: _node, children }) => <>{children}</>,
-  a: ({ node: _node, href, children, ...props }) => {
+  a: function MarkdownLink({ node: _node, href, children, ...props }) {
+    const { onOpenFile, operator } = useContext(MarkdownRenderEnvContext);
     const external = /^https?:/i.test(href ?? "");
     const fileMatch = href ? isFilePath(href, { replyReference: operator?.replyReference }) : null;
     const isFile = Boolean(fileMatch?.isPath);
@@ -266,7 +276,7 @@ const createDefaultComponents = (onOpenFile: (path: string, lineRange?: string) 
     ) : (
       <span className={className} {...props} />
     ),
-});
+};
 
 const inlineComponents: Components = {
   p: ({ children }) => <>{children}</>,
@@ -307,16 +317,11 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
     [workspaceAgentId],
   );
 
-  const effectiveOpenFile = onOpenFile ?? defaultOpenFile;
-
-  const defaultComponents = useMemo(
-    () =>
-      createDefaultComponents(effectiveOpenFile, (src) => {
-        if (resolveImageUrl) return resolveImageUrl(src);
-        return resolveUrl ? src : markdownImageUrl(src, workspaceAgentId, API_BASE);
-      }, operatorImages),
-    [effectiveOpenFile, operatorImages, resolveImageUrl, resolveUrl, workspaceAgentId],
-  );
+  const renderEnv = useMemo(() => ({
+    onOpenFile: onOpenFile ?? defaultOpenFile,
+    imageUrl: (src: string) => resolveImageUrl?.(src) ?? (resolveUrl ? src : markdownImageUrl(src, workspaceAgentId, API_BASE)),
+    operator: operatorImages,
+  }), [defaultOpenFile, onOpenFile, operatorImages, resolveImageUrl, resolveUrl, workspaceAgentId]);
 
   const needsMath = hasMathSyntax(content);
   useEffect(() => {
@@ -336,23 +341,25 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
   const activeComponents = useMemo(() => {
     if (inline) {
       return overrides
-        ? { ...defaultComponents, ...inlineComponents, ...overrides }
-        : { ...defaultComponents, ...inlineComponents };
+        ? { ...DEFAULT_COMPONENTS, ...inlineComponents, ...overrides }
+        : { ...DEFAULT_COMPONENTS, ...inlineComponents };
     }
-    return overrides ? { ...defaultComponents, ...overrides } : defaultComponents;
-  }, [inline, overrides, defaultComponents]);
+    return overrides ? { ...DEFAULT_COMPONENTS, ...overrides } : DEFAULT_COMPONENTS;
+  }, [inline, overrides]);
 
   const Wrapper = inline ? "span" : "div";
   return (
     <Wrapper className={cn("chat-md font-sans", MIN_W_0)}>
-      <ReactMarkdown
-        remarkPlugins={[...baseRemarkPlugins, ...(math?.remark ?? [])]}
-        rehypePlugins={[...baseRehypePlugins(resolveUrl ?? urlTransform, inline), ...(math?.rehype ?? [])]}
-        urlTransform={resolveUrl ?? urlTransform}
-        components={activeComponents}
-      >
-        {content}
-      </ReactMarkdown>
+      <MarkdownRenderEnvContext.Provider value={renderEnv}>
+        <ReactMarkdown
+          remarkPlugins={[...baseRemarkPlugins, ...(math?.remark ?? [])]}
+          rehypePlugins={[...baseRehypePlugins(resolveUrl ?? urlTransform, inline), ...(math?.rehype ?? [])]}
+          urlTransform={resolveUrl ?? urlTransform}
+          components={activeComponents}
+        >
+          {content}
+        </ReactMarkdown>
+      </MarkdownRenderEnvContext.Provider>
     </Wrapper>
   );
 });
