@@ -1,3 +1,4 @@
+import asyncio
 import json
 from asyncio import CancelledError, Event, create_task, sleep, wait_for
 from dataclasses import replace
@@ -21,11 +22,13 @@ from base.agents.inbox.owner_write import (
 from base.agents.incarnation.prior_messages import install_prior_chat_schema
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import TimelineHead
+from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.tests.signing import (
     AGENT,
     CLUSTER,
     KEYS,
+    OTHER_AGENT,
     public_key,
     signed_handoff,
     signed_membership,
@@ -33,6 +36,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     verify_document,
 )
 from base.lm.harness import AssistantText
+from services.agent_runner.agent_host.invocation.external.owner_harness import OwnerHarnessAdapter
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_turn import (
     OwnerTurnExecutor,
@@ -50,6 +54,7 @@ from services.agent_runner.agent_host.invocation.provider.work_steps import Prov
 
 from ..interactions.timeline_turn import render_timeline_entry
 from ..peer.live_chat import LiveChatWatch
+from ..peer.queue_workers import QueueWake, run_inbox
 from ..routes import LocalRoutes
 
 
@@ -568,3 +573,133 @@ async def test_scoped_timeline_reconnect_recovers_completed_progress_until_settl
     assert settled["status"] == "completed" and settled["reply"] == "Working on it.\n\nDone."
     (note,) = rows.validate_python(settled["work_items"])
     assert note["payload"] == "Private note" and note["user_facing"] is False
+
+
+def _peer_chat(writes: OwnerLocalWrites, text: str) -> int:
+    return writes.accept(
+        InboundRequest(
+            AGENT, 0, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey(text), "chat", text
+        )
+    ).receipt.inbox_id
+
+
+async def _take_steered(turn: OwnerTurnInput) -> OwnerTurnInput:
+    steering = turn.steering
+    assert steering is not None
+    while True:
+        _ = await steering.wake.wait()
+        steering.wake.clear()
+        if entry := steering.reserve():
+            steering.acknowledge(entry.inbound.receipt.inbox_operation_id)
+            steering.wake.set()
+            return entry
+
+
+@pytest.mark.parametrize("end", ["complete", "cancel", "restart"])
+async def test_owner_offers_peer_chat_while_the_first_provider_turn_is_held(
+    tmp_path: Path, end: str
+) -> None:
+    wakes = QueueWake(asyncio.get_running_loop())
+    wake, stop = wakes.register(AGENT), Event()
+    owner = replace(_owner(tmp_path), waker=wakes)
+    first = _submit(owner, "hold the running turn")
+    started, delivered, release = Event(), Event(), Event()
+    attempts: list[int] = []
+
+    async def execute(turn: OwnerTurnInput) -> OwnerTurnResult:
+        assert turn.steering is not None
+        attempts.append(turn.inbound.receipt.inbox_id)
+        started.set()
+        children = [await _take_steered(turn), await _take_steered(turn)]
+        delivered.set()
+        _ = await release.wait()
+        keys = (
+            turn.inbound.receipt.inbox_operation_id,
+            *(item.inbound.receipt.inbox_operation_id for item in children),
+        )
+        answer = _reply("one final answer").model_copy(update={"input_keys": keys})
+        silent = answer.model_copy(update={"reply_ref": None})
+        turn.steering.results.update({keys[0]: silent, keys[1]: silent, keys[2]: answer})
+        return silent
+
+    turns = OwnerTurnExecutor(owner, execute, _now)
+    harness = OwnerHarnessAdapter({}, owner, clock=system_clock())
+    worker = create_task(run_inbox(turns, harness, AGENT, wake, stop))
+    try:
+        async with asyncio.timeout(5):
+            _ = await started.wait()
+            second = _peer_chat(owner, "add a second request")
+            third = _peer_chat(owner, "and one more request")
+            _ = await delivered.wait()
+            assert attempts == [first]
+            assert await turns.run_next(AGENT) is None
+            for inbox_id in (first, second, third):
+                running = turns.read(AGENT, inbox_id)
+                assert running is not None and running.status is OwnerTurnStatus.RUNNING
+            stop.set()
+            settled = await _end_steering_fixture(end, worker, turns, release, third)
+            rows = [settled.read(AGENT, inbox_id) for inbox_id in (first, second, third)]
+            assert all(row is not None for row in rows)
+            assert [row.inbox_id for row in rows if row and row.publication_id] == (
+                [third] if end == "complete" else []
+            )
+            if end == "restart":
+                assert all(
+                    row and row.failure_reason is OwnerTurnFailure.DAEMON_RESTART for row in rows
+                )
+    finally:
+        release.set()
+        stop.set()
+        wake.set()
+        _ = await asyncio.gather(worker, return_exceptions=True)
+
+
+async def _end_steering_fixture(
+    end: str, worker: asyncio.Task[None], turns: OwnerTurnExecutor, release: Event, latest: int
+) -> OwnerTurnExecutor:
+    if end == "restart":
+        _ = worker.cancel()
+        with pytest.raises(CancelledError):
+            await worker
+        cold = replace(turns)
+        assert cold.recover(AGENT) is not None
+        assert await cold.run_next(AGENT) is None
+        return cold
+    if end == "cancel":
+        row = turns.request_cancel(AGENT, latest, generation=0)
+        assert row.inbox_id == latest and row.cancel_requested
+    else:
+        release.set()
+    await worker
+    return turns
+
+
+async def test_boundary_refusal_releases_the_original_receipt_for_the_next_owner_turn(
+    tmp_path: Path,
+) -> None:
+    writes = _owner(tmp_path)
+    first, second = _submit(writes, "running"), _peer_chat(writes, "arrived at the boundary")
+    wake = Event()
+    refused: list[str] = []
+    started: list[str] = []
+
+    async def execute(turn: OwnerTurnInput) -> OwnerTurnResult:
+        started.append(turn.inbound.receipt.inbox_operation_id)
+        if turn.inbound.receipt.inbox_id == first:
+            steering = turn.steering
+            assert steering is not None
+            entry = steering.reserve()
+            assert entry is not None and entry.inbound.receipt.inbox_id == second
+            key = entry.inbound.receipt.inbox_operation_id
+            steering.reject(key)
+            refused.append(key)
+        return _reply(f"answer {turn.inbound.receipt.inbox_id}")
+
+    turns = OwnerTurnExecutor(writes, execute, _now)
+    opening = await turns.run_next(AGENT, wake=wake)
+    assert opening is not None and opening.inbox_id == first
+    assert turns.read(AGENT, second) is None
+    following = await turns.run_next(AGENT, wake=wake)
+    assert following is not None and following.inbox_id == second
+    assert following.publication_id != opening.publication_id
+    assert refused == started[1:]

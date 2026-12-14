@@ -18,6 +18,7 @@ from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_native_stop import has_native_admission
 from services.agent_runner.agent_host.invocation.owner_turn_store import (
+    finish_steered_group,
     has_turn_schema,
     latest_completed,
     latest_turn,
@@ -78,7 +79,7 @@ def interrupt_unknown_agy_turn(
         if verify_isolation(interruption) != interruption.isolation_sha256:
             raise ValueError("Antigravity writer isolation evidence does not match")
         upgrade_turn_schema_for_interruption(conn)
-        terminal = settle_turn(
+        terminal = finish_steered_group(
             conn,
             current,
             replace(
@@ -86,6 +87,7 @@ def interrupt_unknown_agy_turn(
                 status=OwnerTurnStatus.FAILED,
                 failure_reason=OwnerTurnFailure.INTERRUPTED,
             ),
+            settle_turn,
         )
         release_provider_writer(
             conn, writer=interruption.writer, generation=interruption.generation

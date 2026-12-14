@@ -696,3 +696,35 @@ def test_codex_0177_owner_rejects_conflicting_submissions(tmp_path: Path, fault:
         _ = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY)
     with pytest.raises(CodexOwnerRecordError, match="submitted input"):
         _ = recover_codex_owner_turn(home, _SESSION, _TURN, _KEY)
+
+
+def test_codex_seal_requires_each_steered_receipt_in_native_order(tmp_path: Path) -> None:
+    path = tmp_path / "sessions" / "2026" / "12" / "12" / f"rollout-local-{_SESSION}.jsonl"
+    path.parent.mkdir(parents=True)
+    *opening, answer, stop = _messages()
+    extras = [
+        _event(
+            "item_completed",
+            started_at_ms=1797033600000,
+            completed_at_ms=1797033600001,
+            turn_id=_TURN,
+            thread_id=_SESSION,
+            item={
+                "type": "UserMessage",
+                "id": f"input-{i}",
+                "client_id": key,
+                "content": [{"type": "text", "text": f"request {i}"}],
+            },
+        )
+        for i, key in enumerate(("second", "third"), 2)
+    ]
+    _ = path.write_text(
+        "".join(json.dumps(row) + "\n" for row in (*opening, *extras, answer, stop))
+    )
+    keys = (_KEY, "second", "third")
+    proof = prove_codex_owner_turn(tmp_path, _SESSION, _TURN, _KEY, input_keys=keys)
+    assert proof.input_keys == keys and read_codex_owner_reply(tmp_path, proof) == "answer"
+    assert read_codex_input_timestamp(tmp_path, proof, "second") is not None
+    for wrong in ((_KEY, "third", "second"), (_KEY, "second")):
+        with pytest.raises(CodexOwnerRecordError):
+            _ = prove_codex_owner_turn(tmp_path, _SESSION, _TURN, _KEY, input_keys=wrong)

@@ -94,7 +94,9 @@ def inspect_claude(path: Path | None, attempt: InputAttempt, *, max_bytes: int) 
     return inspect_claude_rows(record.rows, attempt).reconciled
 
 
-def inspect_claude_rows(all_rows: Sequence[RecordRow], attempt: InputAttempt) -> ClaudeTurnRecord:
+def inspect_claude_rows(
+    all_rows: Sequence[RecordRow], attempt: InputAttempt, *, steered: tuple[str, ...] = ()
+) -> ClaudeTurnRecord:
     rows = tuple(
         row
         for row in all_rows
@@ -112,7 +114,12 @@ def inspect_claude_rows(all_rows: Sequence[RecordRow], attempt: InputAttempt) ->
         joined = ReconciledInput(attempt, "in_context", Indeterminate("ambiguous"), attribution)
         return ClaudeTurnRecord(joined, anchor.ref, None, None, end)
     try:
-        segment = _segment(rows[anchor.position + 1 :], anchor, attempt.binding.session)
+        segment = _segment(
+            rows[anchor.position + 1 :],
+            anchor,
+            attempt.binding.session,
+            tuple(key_uuid(key) for key in steered),
+        )
     except (TypeError, ValueError, OverflowError):
         unreadable = ReconciledInput(attempt, "unknown", Indeterminate("unreadable"))
         return ClaudeTurnRecord(unreadable, None, None, None, end)
@@ -176,24 +183,52 @@ class _ParentChain:
     awaiting_compact_summary: bool = False
 
 
-def _segment(rows: Sequence[RecordRow], anchor: _Input, session: str) -> _Segment | Indeterminate:
+def _segment(
+    rows: Sequence[RecordRow], anchor: _Input, session: str, steered: tuple[str, ...]
+) -> _Segment | Indeterminate:
     chain = _ParentChain(anchor.uuid, {anchor.uuid})
+    accepted: list[str] = []
     for position, row in enumerate(rows):
         fields = row.fields
         _, entries = parse_row(ParseState(), fields, line=row.offset)
         successor = next((entry for entry in entries if isinstance(entry, HumanInput)), None)
-        if successor is not None:
-            if not _independent_successor(
-                chain, fields, successor, anchor, session
-            ) or _has_late_rows(chain, rows[position + 1 :], successor.wire_id, session):
+        if successor is not None and successor.joined_running_turn and chain.seal is None:
+            key = successor.wire_id
+            if key is None or steered[len(accepted) : len(accepted) + 1] != (key,):
                 return Indeterminate("ambiguous")
-            break
+            accepted.append(key)
+        elif successor is not None:
+            return _successor_segment(
+                chain, anchor, rows, position, successor, session, steered, accepted
+            )
         if not _observe(chain, row, entries, session):
             return Indeterminate("ambiguous")
-    else:
-        if chain.output is None:
-            return Indeterminate("unsealed")
-    if chain.seal is None or chain.seal_ref is None:
+    if chain.output is None:
+        return Indeterminate("unsealed")
+    return _sealed_segment(chain, steered, accepted)
+
+
+def _successor_segment(
+    chain: _ParentChain,
+    anchor: _Input,
+    rows: Sequence[RecordRow],
+    position: int,
+    successor: HumanInput,
+    session: str,
+    steered: tuple[str, ...],
+    accepted: list[str],
+) -> _Segment | Indeterminate:
+    if not _independent_successor(
+        chain, rows[position].fields, successor, anchor, session
+    ) or _has_late_rows(chain, rows[position + 1 :], successor.wire_id, session):
+        return Indeterminate("ambiguous")
+    return _sealed_segment(chain, steered, accepted)
+
+
+def _sealed_segment(
+    chain: _ParentChain, steered: tuple[str, ...], accepted: list[str]
+) -> _Segment | Indeterminate:
+    if chain.seal is None or chain.seal_ref is None or tuple(accepted) != steered:
         return Indeterminate("unsealed")
     if chain.compacted_messages is not None and chain.output is None:
         return Indeterminate("ambiguous")
@@ -675,12 +710,14 @@ def read_claude_record_append(
         return LocatorMiss("unreadable")
 
 
-def inspect_claude_append(data: bytes, attempt: InputAttempt) -> ClaudeTurnRecord:
+def inspect_claude_append(
+    data: bytes, attempt: InputAttempt, *, steered: tuple[str, ...] = ()
+) -> ClaudeTurnRecord:
     rows = jsonl_rows(data)
     return (
         _unread(attempt, rows)
         if isinstance(rows, Indeterminate)
-        else inspect_claude_rows(rows, attempt)
+        else inspect_claude_rows(rows, attempt, steered=steered)
     )
 
 

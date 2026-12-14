@@ -380,16 +380,20 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
                 return name
         return None
 
-    def _steer_target(self) -> tuple[str, str] | None:
+    def _steer_target(self, expected: str | None = None) -> tuple[str, str] | None:
         thread_id = self._session_id
         if self._closed or self._starting or not thread_id:
             return None
         ticket = self._active
         if ticket is not None:
-            if ticket.interrupt_requested or not ticket.provider_turn_id:
+            if (
+                expected not in (None, ticket.turn_id)
+                or ticket.interrupt_requested
+                or not ticket.provider_turn_id
+            ):
                 return None
             return thread_id, ticket.provider_turn_id
-        name = self._observed_name()
+        name = self._observed_name() if expected is None else None
         if name is None or name in self._interrupting:
             return None
         return thread_id, name
@@ -417,6 +421,13 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
                             self._ledger.rejected(later.key, "an earlier input was rejected")
                         )
                     return
+
+    async def steer(self, entry: HarnessInput, turn_id: str, generation: int) -> bool:
+        async with self._delivery_lock:
+            if self.generation != generation or (target := self._steer_target(turn_id)) is None:
+                return False
+            self._ledger = self._ledger.sent(entry.key)
+            return await self._steer_input(entry, *target)
 
     async def _deliver_one(self, item: HarnessInput) -> bool:
         ticket = self._active

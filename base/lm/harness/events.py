@@ -149,6 +149,7 @@ class ProviderRecordProjection:
     input_key: str
     input_row: tuple[int, str]
     planner_rows: tuple[tuple[int, str], ...]
+    steered_rows: tuple[tuple[str, int, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

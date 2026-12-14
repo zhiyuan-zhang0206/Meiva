@@ -10,7 +10,7 @@ import pytest
 from base.agents.history.timeline_item import TimelineItem
 from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
-from base.lm.harness import TurnCompleted, TurnOrigin, TurnStarted
+from base.lm.harness import ProviderRecordProjection, TurnCompleted, TurnOrigin, TurnStarted
 from base.lm.harness.antigravity import AntigravityConfig
 from base.lm.harness.antigravity.transcript.input_store import (
     BoundInput,
@@ -33,6 +33,7 @@ from services.agent_runner.agent_host.invocation.provider.agy_record import (
     AgyOwnerRecordError,
     agy_owner_record_path,
     prove_agy_owner_turn,
+    read_agy_input_timestamp,
     read_agy_owner_reply,
     read_agy_reply_blocks,
     read_agy_reply_with_work,
@@ -626,3 +627,53 @@ def test_managed_spawn_scope_requires_its_separate_parent_grant(tmp_path: Path) 
         assert spawn.option(request(invalid), "current") is None
     selected = {**valid, "harness": "codex", "reasoning_effort": "xhigh"}
     assert spawn.option(request(selected), "current") == "yes"
+
+
+def test_agy_seals_two_journal_bound_inputs_with_one_final_planner(tmp_path: Path) -> None:
+    ledger = inputs_path_for(tmp_path, _WORK_SESSION)
+    ledger.parent.mkdir(parents=True)
+    path = ledger.with_name("transcript_full.jsonl")
+    data = bytearray()
+    inputs: list[tuple[str, int, str]] = []
+    for key in ("initial", "steered"):
+        row = {
+            "type": "USER_INPUT",
+            "source": "USER_EXPLICIT",
+            "status": "DONE",
+            "content": f"<USER_REQUEST>\n{key}\n</USER_REQUEST>",
+            "created_at": "2026-12-14T04:10:05Z",
+        }
+        offset, digest = len(data), input_row_digest(row)
+        record_sent_input(
+            ledger,
+            key=key,
+            min_offset=offset,
+            text_sha256=sha256(key.encode()).hexdigest(),
+            image_count=0,
+        )
+        record_bound_inputs(ledger, {offset: BoundInput(key, offset, digest)})
+        inputs.append((key, offset, digest))
+        data.extend(json.dumps(row).encode() + b"\n")
+    planner = {
+        "type": "PLANNER_RESPONSE",
+        "source": "MODEL",
+        "status": "DONE",
+        "content": "one reply",
+    }
+    witness_planner = (len(data), input_row_digest(planner))
+    data.extend(json.dumps(planner).encode() + b"\n")
+    _ = path.write_bytes(data)
+    stat = path.stat()
+    (key, start, digest), steered = inputs
+    witness = ProviderRecordProjection(
+        (stat.st_dev, stat.st_ino), key, (start, digest), (witness_planner,), (steered,)
+    )
+    proof = prove_agy_owner_turn(
+        tmp_path, _WORK_SESSION, key, witness, "end_turn", input_keys=(key, steered[0])
+    )
+    assert read_agy_reply_blocks(tmp_path, proof) == ("one reply",)
+    assert read_agy_input_timestamp(tmp_path, proof, steered[0]) == "2026-12-14T04:10:05Z"
+    with pytest.raises(AgyOwnerRecordError):
+        _ = prove_agy_owner_turn(
+            tmp_path, _WORK_SESSION, key, witness, "end_turn", input_keys=(key,)
+        )

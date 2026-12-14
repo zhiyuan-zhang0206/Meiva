@@ -93,6 +93,7 @@ def inspect_codex_rows(
     *,
     receipt: CodexInputReceipt | None = None,
     allow_empty_completion: bool = False,
+    steered: tuple[str, ...] = (),
 ) -> ReconciledInput:
     if not any(row.fields.get("type") == "session_meta" for row in rows) or not all(
         rollout_row_matches_thread(row.fields, attempt.binding.session) for row in rows
@@ -102,6 +103,9 @@ def inspect_codex_rows(
     if matched is None or (receipt is not None and matched[0] != receipt):
         return ReconciledInput(attempt, "unknown", Indeterminate("ambiguous"))
     anchor, submitted = matched
+    joined = _steered_inputs(rows, steered, anchor.turn_id, submitted.offset)
+    if joined is None:
+        return ReconciledInput(attempt, "unknown", Indeterminate("ambiguous"))
     rows = tuple(row for row in rows if _contributes_evidence(row))
     attribution = VerifiedInputBinding("provider_key", attempt.input_key, anchor.item_id)
     empty_mirror = (
@@ -115,11 +119,26 @@ def inspect_codex_rows(
         _item(_payload(submitted)),
         empty_mirror,
         allow_empty_completion=allow_empty_completion,
+        steered=joined,
     )
     if isinstance(segment, Indeterminate):
         return ReconciledInput(attempt, "in_context", segment, attribution)
     proof = SegmentProof(attempt.binding, anchor.turn_id, anchor.item_id, attribution)
     return in_segment(attempt, proof, segment.output, segment.seal)
+
+
+def _steered_inputs(
+    rows: Sequence[RecordRow], keys: tuple[str, ...], turn: str, after: int
+) -> tuple[Mapping[str, object], ...] | None:
+    items: list[Mapping[str, object]] = []
+    for key in keys:
+        match = _input(rows, key)
+        if match is None or match[0].turn_id != turn or match[1].offset <= after:
+            return None
+        row = match[1]
+        items.append(_item(_payload(row)))
+        after = row.offset
+    return tuple(items)
 
 
 def rollout_row_matches_thread(row: Mapping[str, object], thread: str) -> bool:
@@ -307,6 +326,8 @@ def _explicit_empty_mirror(
 @dataclass(slots=True)
 class _Turn:
     submitted: Mapping[str, object]
+    steered: tuple[Mapping[str, object], ...] = ()
+    admitted: int = 0
     started: bool = False
     input_seen: bool = False
     output: str | None = None
@@ -326,12 +347,13 @@ def _segment(
     empty_mirror: int | None,
     *,
     allow_empty_completion: bool,
+    steered: tuple[Mapping[str, object], ...],
 ) -> _Segment | Indeterminate:
-    turn = _Turn(submitted, empty_final_mirror=empty_mirror)
+    turn = _Turn(submitted, steered=steered, empty_final_mirror=empty_mirror)
     for row in rows:
         if not _observe(turn, row, anchor):
             return Indeterminate("ambiguous")
-    if not turn.seal:
+    if not turn.seal or turn.admitted != len(steered):
         return Indeterminate("unsealed")
     if turn.raw_results - turn.raw_calls or (not turn.output and turn.unattributed_output):
         return Indeterminate("ambiguous")
@@ -427,7 +449,10 @@ def _observe_response(
     if kind == "message" and role == "user":
         entries = parse_rollout_line({**row.fields, "ordinal": row.offset}, record=MAIN_RECORD)
         return not any(isinstance(entry, (Anomaly, Notice)) for entry in entries) and (
-            user_response_mirrors(payload, turn.submitted, native_turn)
+            any(
+                user_response_mirrors(payload, item, native_turn)
+                for item in (turn.submitted, *turn.steered)
+            )
         )
     if kind == "agent_message" or (kind == "message" and role == "assistant"):
         turn.unattributed_output = True
@@ -504,9 +529,15 @@ def _turn_item(turn: _Turn, row: RecordRow, item: Mapping[str, object]) -> bool:
     if any(isinstance(entry, Anomaly) for entry in entries):
         return False
     if item.get("type") == "UserMessage":
-        if item != turn.submitted:
+        if item == turn.submitted:
+            turn.input_seen = True
+            return True
+        if not turn.input_seen or turn.seal or item not in turn.steered:
             return False
-        turn.input_seen = True
+        if turn.admitted == len(turn.steered) or item != turn.steered[turn.admitted]:
+            return False
+        turn.admitted += 1
+        turn.output = None
         return True
     if key := output_key(entries):
         if not turn.input_seen:

@@ -55,7 +55,7 @@ async def run_inbox(
         with suppress(AgentFrozenError, NotCurrentOwnerError):
             while not stop.is_set():
                 await harness.quiesce_frozen(agent)
-                if await turns.run_next(agent) is None:
+                if await turns.run_next(agent, wake=wake) is None:
                     break
 
 
