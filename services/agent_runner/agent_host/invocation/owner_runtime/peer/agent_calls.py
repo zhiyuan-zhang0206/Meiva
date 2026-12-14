@@ -1,17 +1,21 @@
 import asyncio
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from hashlib import sha256
 from sqlite3 import Connection
+from typing import Protocol
 from uuid import UUID
 
 from base.agents.inbox.owner_write import (
     InboundRequest,
     NotCurrentOwnerError,
     OperationKey,
+    OperationKeyConflictError,
     OriginPrincipal,
     PrincipalNotAuthorizedError,
 )
+from base.agents.incarnation.identity import parse_agent_uuid
 from base.agents.incarnation.owner_sdk import (
     AgentInterruptResult,
     AgentLastMessageRead,
@@ -20,13 +24,21 @@ from base.agents.incarnation.owner_sdk import (
     OwnerAgentCall,
     OwnerAgentResult,
     ReadAgentStatus,
+    SpawnAgent,
 )
 from base.cluster.authority.peer_contract.authority import AuthorityState
+from base.cluster.authority.peer_contract.placement import (
+    LinkKind,
+    PlacementLink,
+    PlacementPrefix,
+    verify_placement_chain,
+)
 from base.cluster.authority.peer_contract.trust import (
     ClusterTrust,
     PeerContractError,
     authenticate_peer,
 )
+from base.host.net.peer_exchange import PeerHTTPStatusError
 
 from ...agent_message_delivery import AgentMessageDelivery, PeerMessageExchange
 from ...agent_message_wire import AgentMessagePacket, AgentMessageScope, signed_message_packet
@@ -37,12 +49,16 @@ from ...owner_turn_types import OwnerScopeCheck, OwnerTurnStatus
 from .agent_call_wire import (
     AGENT_CALL,
     AGENT_CALL_REPLY,
+    AGENT_SPAWN,
+    AGENT_SPAWN_REPLY,
     AgentCall,
     AgentCallReply,
     Interrupt,
     InterruptResult,
     LastMessage,
     LastMessageResult,
+    RemoteSpawnCall,
+    RemoteSpawnReply,
     Selection,
     Snapshot,
     TurnSnapshot,
@@ -54,6 +70,16 @@ type _Reply = TurnSnapshot | LastMessageResult | InterruptResult
 type _SourceClaim = Callable[[Connection, int], None]
 
 
+class RemoteBirthHandler(Protocol):
+    async def __call__(
+        self,
+        parent: UUID,
+        parent_alias: int | None,
+        request: SpawnAgent,
+        scope: Callable[[], AbstractContextManager[None]],
+    ) -> tuple[UUID, int, tuple[PlacementLink, ...]]: ...
+
+
 @dataclass(frozen=True, slots=True)
 class AgentPeerCalls:
     writes: OwnerLocalWrites
@@ -61,6 +87,8 @@ class AgentPeerCalls:
     nonce: Callable[[], str]
     delivery: AgentMessageDelivery | None = None
     exchange: PeerMessageExchange | None = None
+    remote_birth: RemoteBirthHandler | None = None
+    on_remote_child: Callable[[UUID, int], None] | None = None
 
     async def call(
         self, source: UUID, target: UUID, request: OwnerAgentCall, authorize_source: _SourceClaim
@@ -173,10 +201,106 @@ class AgentPeerCalls:
             raise PeerContractError("Agent operation reply belongs to a different request")
         return verified.value
 
-    def peer_handler(self) -> tuple[str, PeerMessageExchange]:
-        return AGENT_CALL, self.receive
+    async def spawn_remote(
+        self,
+        source: UUID,
+        source_alias: int | None,
+        target_node: str,
+        request: SpawnAgent,
+        authorize_source: _SourceClaim,
+    ) -> int:
+        op_key = OperationKey(request.operation_key or self.nonce()).value
+        local = self.writes.node.local_node
+        if target_node == local:
+            raise ValueError("Remote spawn requires a distinct target node")
+
+        def prepare() -> AgentMessagePacket:
+            delivery = self.delivery
+            if delivery is None:
+                raise NotCurrentOwnerError("Remote spawn has no enrolled peer signer")
+            trust, origin, chain = self.writes.read_route_snapshot(source)
+            _ = trust.require_active(target_node)
+            with self.writes.local_turn_transaction(source, write=False) as (conn, state):
+                if not state.writable or state.placement != origin:
+                    raise NotCurrentOwnerError("Remote spawn source placement changed")
+                authorize_source(conn, origin.generation)
+                body = (
+                    RemoteSpawnCall(
+                        nonce=self.nonce(),
+                        operation_key=op_key,
+                        parent_alias=source_alias,
+                        prompt=request.prompt,
+                        label=request.label,
+                        harness=request.harness,
+                        model=request.model,
+                        reasoning_effort=request.reasoning_effort,
+                        display_to_user=request.display_to_user,
+                    )
+                    .model_dump_json()
+                    .encode()
+                )
+                return signed_message_packet(
+                    delivery.sign,
+                    AgentMessageScope(
+                        trust.cluster_id, local, target_node, source, origin.generation
+                    ),
+                    action=AGENT_SPAWN,
+                    body=body,
+                    placement=chain,
+                )
+
+        packet = await asyncio.to_thread(prepare)
+        if self.exchange is None:
+            raise ConnectionError("Remote spawn has no configured peer route")
+        try:
+            reply = await self.exchange(packet)
+        except PeerHTTPStatusError as exc:
+            if exc.status == 409:
+                raise OperationKeyConflictError("Remote spawn operation key conflict") from exc
+            if exc.status == 403:
+                raise PrincipalNotAuthorizedError("Remote spawn refused by target node") from exc
+            if exc.status == 422:
+                raise ValueError("Remote spawn request refused by target node") from exc
+            raise
+
+        def verify_and_record() -> int:
+            trust = self.writes.read_membership_snapshot()
+            if (
+                reply.envelope.sender_node != target_node
+                or reply.envelope.generation != 0
+                or not reply.placement
+            ):
+                raise PeerContractError("Remote spawn reply has an invalid child placement")
+            _ = authenticate_peer(
+                trust,
+                reply.envelope,
+                audience_node=local,
+                action=AGENT_SPAWN_REPLY,
+                body=reply.body,
+            )
+            verified = RemoteSpawnReply.model_validate_json(reply.body)
+            if verified.attempt != packet.attempt_digest or verified.agent != reply.envelope.agent:
+                raise PeerContractError("Remote spawn reply does not match the request")
+            held = _known_placement(self.writes, verified.agent)
+            offered = verify_placement_chain(trust, held=held, chain=reply.placement)
+            if reply.placement[0].kind is not LinkKind.BIRTH or (
+                offered.owner_node,
+                offered.generation,
+            ) != (target_node, 0):
+                raise PeerContractError("Remote spawn reply does not prove a valid child birth")
+            _observe_placement(self.writes, verified.agent, reply.placement)
+            if self.on_remote_child is not None:
+                self.on_remote_child(verified.agent, verified.alias)
+            return verified.alias
+
+        return await asyncio.to_thread(verify_and_record)
+
+    def peer_handler(self) -> tuple[frozenset[str], PeerMessageExchange]:
+        return frozenset({AGENT_CALL, AGENT_SPAWN}), self.receive
 
     async def receive(self, packet: AgentMessagePacket) -> AgentMessagePacket:
+        if packet.envelope.action == AGENT_SPAWN:
+            return await self.receive_spawn(packet)
         delivery = self.delivery
         if delivery is None:
             raise NotCurrentOwnerError("Agent operation has no enrolled peer receiver")
@@ -204,6 +328,68 @@ class AgentPeerCalls:
             body=AgentCallReply(attempt=packet.attempt_digest, value=result)
             .model_dump_json()
             .encode(),
+        )
+
+    async def receive_spawn(self, packet: AgentMessagePacket) -> AgentMessagePacket:
+        delivery, remote_birth = self.delivery, self.remote_birth
+        if delivery is None or remote_birth is None:
+            raise NotCurrentOwnerError("Remote spawn is unavailable on this node")
+        local = self.writes.node.local_node
+        if packet.envelope.sender_node == local:
+            raise PeerContractError("Remote spawn must originate from another node")
+        call = RemoteSpawnCall.model_validate_json(packet.body)
+
+        def authenticate_parent() -> UUID:
+            trust = self.writes.read_membership_snapshot()
+            _ = authenticate_peer(
+                trust,
+                packet.envelope,
+                audience_node=local,
+                action=AGENT_SPAWN,
+                body=packet.body,
+            )
+            parent = parse_agent_uuid(packet.envelope.agent)
+            held = _known_placement(self.writes, parent)
+            offered = verify_placement_chain(trust, held=held, chain=packet.placement)
+            if offered.generation < held.generation or (
+                offered.generation,
+                offered.owner_node,
+            ) != (packet.envelope.generation, packet.envelope.sender_node):
+                raise PeerContractError("Signed remote parent does not hold the current generation")
+            if offered.generation > held.generation:
+                _observe_placement(self.writes, parent, packet.placement)
+            return parent
+
+        parent = await asyncio.to_thread(authenticate_parent)
+        spawn_request = SpawnAgent(
+            operation_key=call.operation_key,
+            prompt=call.prompt,
+            label=call.label,
+            harness=call.harness,
+            model=call.model,
+            reasoning_effort=call.reasoning_effort,
+            machine=local,
+            display_to_user=call.display_to_user,
+        )
+        child_agent, child_alias, child_chain = await remote_birth(
+            parent, call.parent_alias, spawn_request, nullcontext
+        )
+        return signed_message_packet(
+            delivery.sign,
+            AgentMessageScope(
+                packet.envelope.cluster_id,
+                local,
+                packet.envelope.sender_node,
+                child_agent,
+                0,
+            ),
+            action=AGENT_SPAWN_REPLY,
+            body=RemoteSpawnReply(
+                attempt=packet.attempt_digest, agent=child_agent, alias=child_alias
+            )
+            .model_dump_json()
+            .encode(),
+            placement=child_chain,
         )
 
     def _target_scope(self, query: AgentCall, principal: OriginPrincipal) -> OwnerScopeCheck:
@@ -258,3 +444,18 @@ class AgentPeerCalls:
                 inbox_id = turn.inbox_id
             selection = Selection(generation=state.placement.generation, inbox_id=inbox_id)
             return TurnSnapshot(selection=selection)
+
+
+def _known_placement(writes: OwnerLocalWrites, agent: UUID) -> PlacementPrefix:
+    try:
+        placement, _ = writes.read_route_evidence(agent)
+    except NotCurrentOwnerError:
+        return PlacementPrefix(writes.node.membership.cluster_id, agent)
+    return placement
+
+
+def _observe_placement(
+    writes: OwnerLocalWrites, agent: UUID, chain: tuple[PlacementLink, ...]
+) -> None:
+    (writes.node.agent_state_dir / str(agent)).mkdir(parents=True, exist_ok=True)
+    writes.observe(agent, chain)

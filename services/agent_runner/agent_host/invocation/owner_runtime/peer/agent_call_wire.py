@@ -2,10 +2,14 @@ from typing import Annotated, Literal
 
 from pydantic import UUID7, BaseModel, ConfigDict, Field
 
+from base.api_contracts.agent_contract import Harness
 from base.api_contracts.runtime_event import MAX_SEQ
+from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 
 AGENT_CALL = "agent.sdk.call"
 AGENT_CALL_REPLY = "agent.sdk.reply"
+AGENT_SPAWN = "agent.sdk.spawn"
+AGENT_SPAWN_REPLY = "agent.sdk.spawn.reply"
 
 type InboxID = Annotated[int, Field(gt=0, le=MAX_SEQ)]
 type Generation = Annotated[int, Field(ge=0, le=MAX_SEQ)]
@@ -63,3 +67,21 @@ class AgentCallReply(_Wire):
     value: Annotated[
         TurnSnapshot | LastMessageResult | InterruptResult, Field(discriminator="kind")
     ]
+
+
+class RemoteSpawnCall(_Wire):
+    nonce: Token
+    operation_key: Token
+    parent_alias: LegacyAgentAlias | None = None
+    prompt: Annotated[str, Field(min_length=1, max_length=16_384)] | None = None
+    label: Annotated[str, Field(min_length=1, max_length=256)] | None = None
+    harness: Harness | None = None
+    model: Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")]
+    reasoning_effort: Annotated[str, Field(min_length=1, max_length=64)] | None = None
+    display_to_user: bool = False
+
+
+class RemoteSpawnReply(_Wire):
+    attempt: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+    agent: UUID7
+    alias: LegacyAgentAlias

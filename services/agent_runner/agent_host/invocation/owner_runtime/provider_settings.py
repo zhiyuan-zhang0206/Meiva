@@ -1,3 +1,4 @@
+import re
 import stat
 from collections.abc import Callable, Mapping, Set
 from datetime import datetime
@@ -5,6 +6,7 @@ from functools import partial
 from pathlib import Path
 from uuid import UUID
 
+from base.agents.inbox.owner_write import OriginPrincipal, machine_schedule_principal
 from base.agents.incarnation.owner_sdk import SpawnAgent
 from base.agents.to_user.owner_links import LinkedFilePolicy
 from base.api_contracts.agent_contract import Harness
@@ -22,7 +24,9 @@ from services.agent_runner.agent_host.invocation.provider.owner_turn import (
 from .config import (
     AgentConfig,
     ChatBirthConfig,
+    ManagedChatPermit,
     NodeConfig,
+    managed_profile_digest,
     require_executable,
     require_external_directory,
 )
@@ -206,12 +210,16 @@ def validate_birth_isolation(config: NodeConfig, profiles: tuple[ChatBirthConfig
         for profile in profiles
         if not _is_shared_antigravity_home(config, profile)
     }
-    if any(_overlaps(ws, home) for ws in new_workspaces for home in provider_homes):
+    if _any_overlap(new_workspaces, provider_homes) or _any_overlap(
+        existing_workspaces, private_homes
+    ):
         raise PeerContractError("Managed child workspaces and provider homes must be separate")
-    if any(_overlaps(ws, home) for ws in existing_workspaces for home in private_homes):
-        raise PeerContractError("Managed child workspaces and provider homes must be separate")
-    if any(_overlaps(ws, existing) for ws in new_workspaces for existing in existing_workspaces):
+    if _any_overlap(new_workspaces, existing_workspaces):
         raise PeerContractError("Managed birth root overlaps an existing Agent workspace")
+
+
+def _any_overlap(left: Set[Path], right: Set[Path]) -> bool:
+    return any(_overlaps(one, other) for one in left for other in right)
 
 
 def _overlaps(one: Path, other: Path) -> bool:
@@ -244,6 +252,72 @@ def select_birth_profile(
         }
     )
     return profile
+
+
+def initial_known_principals(config: NodeConfig, operator: OriginPrincipal) -> set[OriginPrincipal]:
+    known = {OriginPrincipal(f"agent:{entry.agent}") for entry in (*config.agents, *config.routes)}
+    known.update(
+        OriginPrincipal(f"agent:{entry.managed_birth.parent}")
+        for entry in config.agents
+        if entry.managed_birth is not None and entry.managed_birth.parent is not None
+    )
+    known.update((operator, OriginPrincipal("system")))
+    if config.machine_schedules is not None:
+        known.add(machine_schedule_principal(config.node))
+    return known
+
+
+def with_antigravity_birth_profile(
+    config: NodeConfig,
+    profiles: tuple[tuple[ChatBirthConfig, ManagedChatPermit], ...],
+) -> tuple[tuple[ChatBirthConfig, ManagedChatPermit], ...]:
+    if (
+        not profiles
+        or config.antigravity is None
+        or config.antigravity_home is None
+        or any(profile.harness is Harness.ANTIGRAVITY for profile, _ in profiles)
+    ):
+        return profiles
+    base_profile, base_permit = profiles[0]
+    agy_profile = ChatBirthConfig(
+        harness=Harness.ANTIGRAVITY,
+        executable=config.antigravity,
+        provider_home=config.antigravity_home,
+        workspace_root=base_profile.workspace_root,
+        node_key_file=base_profile.node_key_file,
+        model="gemini-4-neon",
+        reasoning_effort="medium",
+        codex_workspace_tools=False,
+        sdk_disable=base_profile.sdk_disable,
+    )
+    agy_permit = base_permit.model_copy(
+        update={"profile_sha256": managed_profile_digest(agy_profile)}
+    )
+    return (*profiles, (agy_profile, agy_permit))
+
+
+def resolve_target_machine(raw: str | None, *, local_node: str, peer_nodes: Set[str]) -> str:
+    if raw is None:
+        return local_node
+    stripped = raw.strip()
+    if not stripped:
+        raise ValueError("Target machine must not be blank")
+    known = (local_node, *sorted(peer_nodes - {local_node}))
+    if stripped in known:
+        return stripped
+    dash_target = re.sub(r"[\s_]+", "-", stripped.casefold())
+    dash_matches = [
+        node for node in known if re.sub(r"[\s_]+", "-", node.casefold()) == dash_target
+    ]
+    if len(dash_matches) == 1:
+        return dash_matches[0]
+    compact_target = re.sub(r"[\s_-]+", "", stripped.casefold())
+    compact_matches = [
+        node for node in known if re.sub(r"[\s_-]+", "", node.casefold()) == compact_target
+    ]
+    if len(compact_matches) == 1:
+        return compact_matches[0]
+    raise ValueError(f"Unknown target machine: {raw!r}")
 
 
 def _model_family_profiles(

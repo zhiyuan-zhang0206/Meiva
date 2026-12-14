@@ -56,6 +56,12 @@ class AgentNumberStore:
                 alias INTEGER UNIQUE NOT NULL CHECK (alias > 0)
             ) STRICT
         """)
+        _ = conn.execute("""
+            CREATE TABLE IF NOT EXISTS owner_remote_agent_numbers (
+                agent TEXT PRIMARY KEY,
+                alias INTEGER UNIQUE NOT NULL CHECK (alias > 0)
+            ) STRICT
+        """)
         namespace = body_digest(
             f"{self.node}:{self.source.source_sha256}:{self.source.alias(self.node, 0)}".encode()
         )
@@ -114,26 +120,57 @@ class AgentNumberStore:
         )
         return AgentNumberReservation(agent, alias)
 
+    def record_remote(self, conn: Connection, agent: UUID, alias: int) -> None:
+        if not conn.in_transaction:
+            raise PeerContractError("Agent numbers require a local write transaction")
+        if agent.version != 7 or type(alias) is not int or alias <= 0:
+            raise PeerContractError("Remote Agent number requires a UUIDv7 and positive alias")
+        existing_alias = self.number(conn, agent)
+        existing_agent = self.agent(conn, alias)
+        if existing_alias == alias and existing_agent == agent:
+            return
+        if existing_alias is not None or existing_agent is not None:
+            raise AgentNumberConflictError("Remote Agent number conflicts with an existing binding")
+        _ = conn.execute(
+            "INSERT INTO owner_remote_agent_numbers VALUES (?, ?)",
+            (str(agent), alias),
+        )
+
+    def remote_agents(self, conn: Connection) -> tuple[UUID, ...]:
+        cursor = conn.execute("SELECT agent FROM owner_remote_agent_numbers")
+        result: list[UUID] = []
+        while (row := object_of(cursor.fetchone)) is not None:
+            match row:
+                case (str() as agent,):
+                    result.append(UUID(agent))
+                case _:
+                    raise PeerContractError("Malformed durable remote Agent UUID")
+        return tuple(result)
+
     def number(self, conn: Connection, agent: UUID) -> int | None:
-        match object_of(
-            conn.execute(
-                "SELECT alias FROM owner_agent_numbers WHERE agent = ?", (str(agent),)
-            ).fetchone
+        for query in (
+            "SELECT alias FROM owner_agent_numbers WHERE agent = ?",
+            "SELECT alias FROM owner_remote_agent_numbers WHERE agent = ?",
         ):
-            case (int() as alias,):
-                return alias
-            case None:
-                return None
-            case _:
-                raise PeerContractError("Malformed durable Agent number")
+            match object_of(conn.execute(query, (str(agent),)).fetchone):
+                case (int() as alias,):
+                    return alias
+                case None:
+                    continue
+                case _:
+                    raise PeerContractError("Malformed durable Agent number")
+        return None
 
     def agent(self, conn: Connection, alias: int) -> UUID | None:
-        match object_of(
-            conn.execute("SELECT agent FROM owner_agent_numbers WHERE alias = ?", (alias,)).fetchone
+        for query in (
+            "SELECT agent FROM owner_agent_numbers WHERE alias = ?",
+            "SELECT agent FROM owner_remote_agent_numbers WHERE alias = ?",
         ):
-            case (str() as agent,):
-                return UUID(agent)
-            case None:
-                return None
-            case _:
-                raise PeerContractError("Malformed durable Agent UUID for number")
+            match object_of(conn.execute(query, (alias,)).fetchone):
+                case (str() as agent,):
+                    return UUID(agent)
+                case None:
+                    continue
+                case _:
+                    raise PeerContractError("Malformed durable Agent UUID for number")
+        return None
