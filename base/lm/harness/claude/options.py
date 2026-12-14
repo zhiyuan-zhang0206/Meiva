@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping
 
 from base.lm.harness.claude.auth import build_env
-from base.lm.harness.claude.config import BridgeConfig, LocalMcpTools
+from base.lm.harness.claude.config import BridgeConfig
 
 
 def telemetry_env(endpoint: str, agent_id: int, *, trace_enabled: bool) -> dict[str, str]:
@@ -41,24 +41,26 @@ def telemetry_env(endpoint: str, agent_id: int, *, trace_enabled: bool) -> dict[
     }
 
 
-def _local_tool_options(
-    local: LocalMcpTools | None, option_fields: Collection[str]
-) -> dict[str, object]:
-    if local is None:
-        return {}
-    if not {"mcp_servers", "allowed_tools"}.issubset(option_fields):
-        raise ValueError("The installed Claude SDK cannot connect approved local tools")
-    return {
-        "mcp_servers": {
+def _tool_options(config: BridgeConfig, option_fields: Collection[str]) -> dict[str, object]:
+    values: dict[str, object] = {}
+    allowed = list(config.allowed_tools)
+    if (local := config.local_mcp) is not None:
+        if not {"mcp_servers", "allowed_tools"}.issubset(option_fields):
+            raise ValueError("The installed Claude SDK cannot connect approved local tools")
+        values["mcp_servers"] = {
             local.name: {
                 "type": "stdio",
                 "command": str(local.command),
                 "args": list(local.arguments),
                 "env": dict(local.environment),
             },
-        },
-        "allowed_tools": [f"mcp__{local.name}__{tool}" for tool in local.allowed],
-    }
+        }
+        allowed.extend(f"mcp__{local.name}__{tool}" for tool in local.allowed)
+    if allowed or local is not None:
+        if "allowed_tools" not in option_fields:
+            raise ValueError("the installed Claude SDK does not support explicit tool approvals")
+        values["allowed_tools"] = allowed
+    return values
 
 
 # meiva:note
@@ -104,7 +106,7 @@ def option_values(
         values["effort"] = config.reasoning_effort
     if "system_prompt" not in option_fields:
         raise ValueError("the installed Claude SDK does not support the system prompt preset")
-    values.update(_local_tool_options(config.local_mcp, option_fields))
+    values.update(_tool_options(config, option_fields))
     env = build_env(environ, config.auth, host=environ)
     env.update(TRACEPARENT="", TRACESTATE="", CLAUDE_CODE_ENABLE_TELEMETRY="0")
     if config.otlp_endpoint is not None and config.agent_id is not None:

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 
@@ -26,6 +27,7 @@ from services.agent_runner.agent_host.invocation.provider.claude_record import (
 from services.agent_runner.agent_host.invocation.provider.owner_turn import (
     OwnerHarnessConfig,
     OwnerHarnessOutcome,
+    OwnerToolLaunch,
     run_owner_turn,
 )
 
@@ -161,18 +163,53 @@ async def test_turn_only_passes_configured_authentication_keys(config: OwnerHarn
 
 
 @pytest.mark.parametrize("approved", [False, True], ids=["provider-approval", "node-authorized"])
-async def test_claude_cli_uses_the_owner_permission_mode(
-    config: OwnerHarnessConfig, approved: bool
+@pytest.mark.parametrize("managed", [False, True], ids=["ordinary", "managed"])
+async def test_claude_cli_uses_the_owner_permissions_on_start_and_resume(
+    config: OwnerHarnessConfig, approved: bool, managed: bool
 ) -> None:
-    ready = replace(config, harness_skip_permissions=True) if approved else config
-    result = await _run(ready, "permission-mode", "read fixture permission mode")
-    assert result.status == "completed" and result.session_id is not None
-    evidence = prove_owner_turn(
-        config.provider_home, config.workspace, result.session_id, "permission-mode"
+    ready = replace(
+        config,
+        harness_skip_permissions=approved,
+        managed_claude_credentials=managed,
+        tools=OwnerToolLaunch(
+            config.provider_home / "fixture.sock",
+            Path(sys.executable),
+            lambda _: nullcontext(),
+            may_ask=True,
+        ),
     )
-    assert read_owner_reply(config.provider_home, config.workspace, evidence) == (
-        "bypassPermissions" if approved else "default"
-    )
+    allowed = ["mcp__meiva_owner__ask_user"]
+    if approved and managed:
+        allowed.extend(
+            (
+                "Bash",
+                "Edit",
+                "Glob",
+                "Grep",
+                "NotebookEdit",
+                "Read",
+                "WebFetch",
+                "WebSearch",
+                "Write",
+            )
+        )
+    session = None
+    for key in ("permission-start", "permission-resume"):
+        result = await _run(ready, key, "read fixture permission mode", session)
+        assert result.status == "completed" and result.session_id is not None
+        session = result.session_id
+        evidence = prove_owner_turn(
+            config.provider_home, config.workspace, session, key, floor=result.record_floor
+        )
+        reply: object = json.loads(
+            read_owner_reply(config.provider_home, config.workspace, evidence)
+        )
+        assert reply == {
+            "mode": "bypassPermissions" if approved and not managed else "default",
+            "allowed": sorted(allowed),
+            "managed": managed,
+            "scrubbed": managed,
+        }
 
 
 async def test_resume_verifies_only_new_records_when_history_exceeds_budget(

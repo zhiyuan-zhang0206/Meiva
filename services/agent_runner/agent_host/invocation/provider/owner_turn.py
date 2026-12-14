@@ -78,6 +78,17 @@ OWNER_HARNESS_ENV_KEYS = NETWORK_PROXY_KEYS | frozenset(
         OAUTH_TOKEN_ENV,
     }
 )
+_MANAGED_CLAUDE_WORK_TOOLS = (
+    "Bash",
+    "Edit",
+    "Glob",
+    "Grep",
+    "NotebookEdit",
+    "Read",
+    "WebFetch",
+    "WebSearch",
+    "Write",
+)
 type _Session = ClaudeSession | CodexSession | AgySession
 
 type OwnerHarnessStatus = Literal["completed", "not_submitted", "unknown"]
@@ -263,6 +274,8 @@ def _claude(
     config: OwnerHarnessConfig, clock: SessionClock, *, fresh: str | None, live_reply: bool
 ) -> ClaudeSession:
     environ = _provider_environment(config)
+    bypass = config.harness_skip_permissions and not config.managed_claude_credentials
+    approve_work_tools = config.harness_skip_permissions and config.managed_claude_credentials
     settings = BridgeConfig(
         cwd=config.workspace,
         auth=AuthConfig(
@@ -272,7 +285,8 @@ def _claude(
         cli_path=resolve_harness_binary(str(config.executable), path_env=environ.get("PATH")),
         cron_timezone=cli_timezone(environ),
         reasoning_effort=config.reasoning_effort,
-        permission_mode="bypassPermissions" if config.harness_skip_permissions else "default",
+        permission_mode="bypassPermissions" if bypass else "default",
+        allowed_tools=_MANAGED_CLAUDE_WORK_TOOLS if approve_work_tools else (),
         new_session_id=fresh,
         local_mcp=_claude_questions(config.tools),
         system_prompt_append=REPLY_DRAFT_INSTRUCTION if live_reply else None,

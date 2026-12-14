@@ -115,12 +115,18 @@ survives an Owner restart.
 
 `harness_skip_permissions` is an optional boolean on the Owner Node config
 and on each Agent entry, defaulting to `false`. Setting it at either level
-requests the external provider's native full-permission mode for the Agent's
-normal starts, resumes, and resident sessions. Managed births inherit the
-Node setting. This mode allows the provider's tools to act with the operating
-system permissions of the service account. Established Owner SDK grants,
-placement, and publication rules still apply. Native execution keeps its own
-policy.
+activates the corresponding provider permission profile for normal starts,
+resumes, and resident sessions. Managed births inherit the Node setting.
+Established Owner SDK grants, placement, and publication rules still apply.
+Native execution keeps its own policy.
+
+Claude Code normally uses `bypassPermissions` for this profile. With
+[offline managed provider credentials](#offline-managed-provider-credentials),
+Claude's credential isolation forces `default` mode. The Owner then uses
+Claude's explicit tool approvals for Bash, Edit, Glob, Grep, NotebookEdit,
+Read, WebFetch, WebSearch, and Write. Claude's deny and ask rules, tool
+sandbox, and platform safeguards still apply. Meiva MCP approvals are limited
+to the Agent's enabled tools.
 
 Antigravity uses its `--dangerously-skip-permissions` option. ACP requests
 that the provider delegates to the Owner still require a current ACP session,

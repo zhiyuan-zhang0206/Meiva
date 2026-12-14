@@ -268,6 +268,25 @@ def _environment_reply() -> str:
     )
 
 
+def _permission_reply() -> str:
+    mode = sys.argv[sys.argv.index("--permission-mode") + 1]
+    managed = os.environ.get("CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST") == "1"
+    scrubbed = os.environ.get("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB") == "1"
+    allowed = (
+        sys.argv[sys.argv.index("--allowedTools") + 1].split(",")
+        if "--allowedTools" in sys.argv
+        else []
+    )
+    return json.dumps(
+        {
+            "mode": "default" if scrubbed else mode,
+            "allowed": sorted(allowed),
+            "managed": managed,
+            "scrubbed": scrubbed,
+        }
+    )
+
+
 def _reply_with_file_link(prompt: str) -> str | None:
     request = prompt.rsplit("\n\n", 1)[-1]
     if request not in {"publish a file link", "keep a file link private"}:
@@ -368,7 +387,7 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
     if prompt == "check provider environment":
         answer = _environment_reply()
     if prompt == "read fixture permission mode":
-        answer = sys.argv[sys.argv.index("--permission-mode") + 1]
+        answer = _permission_reply()
     stop_parent = (
         _work_fixture(record, common, key, live=prompt == "fixture work step")
         if prompt in {"fixture work step", "fixture legacy work"}

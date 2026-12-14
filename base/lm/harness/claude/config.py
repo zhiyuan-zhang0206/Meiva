@@ -49,6 +49,7 @@ class BridgeConfig:
     new_session_id: str | None = None
     system_prompt_append: str | None = None
     local_mcp: LocalMcpTools | None = None
+    allowed_tools: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.oom_score_adj is not None and (
