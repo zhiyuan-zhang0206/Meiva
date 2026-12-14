@@ -574,9 +574,7 @@ def test_compaction_snapshot_does_not_change_codex_owner_attribution(
     )
 
 
-@pytest.mark.parametrize(
-    "fault", ["missing_stop", "missing_input", "foreign_stamp", "duplicate_input"]
-)
+@pytest.mark.parametrize("fault", ["missing_stop", "missing_input", "foreign_stamp"])
 def test_compaction_does_not_override_owner_proof_failures(tmp_path: Path, fault: str) -> None:
     home = tmp_path.resolve()
     path = home / "sessions" / "2026" / "12" / "12" / f"rollout-local-{_SESSION}.jsonl"
@@ -589,8 +587,6 @@ def test_compaction_does_not_override_owner_proof_failures(tmp_path: Path, fault
     rows = [header, start, *context, snapshot]
     if fault != "missing_input":
         rows.append(user_input)
-    if fault == "duplicate_input":
-        rows.append(user_input)
     rows.append(answer)
     if fault != "missing_stop":
         rows.append(stop)
@@ -599,4 +595,104 @@ def test_compaction_does_not_override_owner_proof_failures(tmp_path: Path, fault
     with pytest.raises(CodexOwnerRecordError):
         _ = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY)
     with pytest.raises(CodexOwnerRecordError):
+        _ = recover_codex_owner_turn(home, _SESSION, _TURN, _KEY)
+
+
+def _rollout_0177_representations() -> tuple[dict[str, object], ...]:
+    user = {
+        "type": "message",
+        "id": "msg-user-1",
+        "role": "user",
+        "content": [{"type": "input_text", "text": "question"}],
+        "internal_chat_message_metadata_passthrough": {
+            "turn_id": _TURN,
+            "create_time": 1797033600.0,
+            "content_item_kinds": ["user.text"],
+            "content_item_metadata": [{"provenance": {"type": "user"}}],
+        },
+    }
+    return (
+        _event("user_message", turn_id=_TURN, message="question", images=[], local_images=[]),
+        _row("response_item", **user),
+        _row("compacted", message="", replacement_history=[user]),
+        _row("world_state", full=False, state={"history": [user]}),
+        _row(
+            "token_usage_record",
+            turn_id=_TURN,
+            response_id="response-1",
+            usage={"input_tokens": 12, "output_tokens": 5},
+        ),
+    )
+
+
+def _rollout_0177_turn() -> tuple[dict[str, object], ...]:
+    _, start, *context, user, reply, stop = _messages()
+    return (
+        _row("session_meta", id=_SESSION, cli_version="0.177.4", history_mode="paginated"),
+        _event("thread_settings_applied", thread_id=_SESSION, turn_id=_TURN, model="gpt-6.3-astra"),
+        start,
+        _row("world_state", full=True, state={}),
+        _row("turn_context", turn_id=_TURN, root_turn_id=_TURN, model="gpt-6.3-astra"),
+        *context,
+        _row("response_item", type="additional_tools", tools=[]),
+        _row("response_item", type="configuration_update", model="gpt-6.3-astra"),
+        user,
+        _row("response_item", type="custom_tool_call", call_id="shell-one", name="exec"),
+        _row("response_item", type="custom_tool_call_output", call_id="shell-one", output="ok"),
+        *_rollout_0177_representations(),
+        user,
+        _event("token_count", turn_id=_TURN, info=None, rate_limits=None),
+        _event("future_telemetry", turn_id=str(UUID(int=3))),
+        _row("future_metadata", turn_id=_TURN),
+        _row("response_item", type="future_metadata"),
+        reply,
+        stop,
+    )
+
+
+def test_codex_0177_owner_verifies_and_recovers_a_compacted_rollout(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    path = home / "sessions" / "2026" / "12" / "12" / f"rollout-local-{_SESSION}.jsonl"
+    path.parent.mkdir(parents=True)
+    rows = _rollout_0177_turn()
+    _ = path.write_text("".join(json.dumps(row) + "\n" for row in rows[:1]))
+    floor = capture_codex_record_floor(home, _SESSION)
+    with path.open("a", encoding="utf-8") as rollout:
+        _ = rollout.writelines(json.dumps(row) + "\n" for row in rows[1:])
+
+    direct = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY, floor=floor)
+    recovered = recover_codex_owner_turn(home, _SESSION, _TURN, _KEY)
+    assert direct.start < recovered.start
+    assert direct.end == recovered.end == path.stat().st_size
+    for proof in (direct, recovered):
+        assert read_codex_owner_reply(home, proof) == "answer"
+        assert read_codex_input_timestamp(home, proof, _KEY) == "2026-12-12T00:00:00Z"
+
+
+@pytest.mark.parametrize("fault", ["other_turn", "other_key", "other_item", "other_content"])
+def test_codex_0177_owner_rejects_conflicting_submissions(tmp_path: Path, fault: str) -> None:
+    home = tmp_path.resolve()
+    path = home / "sessions" / "2026" / "12" / "12" / f"rollout-local-{_SESSION}.jsonl"
+    path.parent.mkdir(parents=True)
+    rows = _rollout_0177_turn()
+    extra = _event(
+        "item_completed",
+        thread_id=_SESSION,
+        turn_id=str(UUID(int=3)) if fault == "other_turn" else _TURN,
+        started_at_ms=1797033600000,
+        completed_at_ms=1797033600001,
+        item={
+            "type": "UserMessage",
+            "id": "steer-1" if fault == "other_item" else "input-1",
+            "client_id": "steer-key" if fault == "other_key" else _KEY,
+            "content": [
+                {"type": "text", "text": "different" if fault == "other_content" else "question"}
+            ],
+        },
+    )
+    _ = path.write_text("".join(json.dumps(row) + "\n" for row in (*rows[:-2], extra, *rows[-2:])))
+
+    with pytest.raises(CodexOwnerRecordError, match="submitted input"):
+        _ = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY)
+    with pytest.raises(CodexOwnerRecordError, match="submitted input"):
         _ = recover_codex_owner_turn(home, _SESSION, _TURN, _KEY)

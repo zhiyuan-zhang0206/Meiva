@@ -39,7 +39,7 @@ from base.lm.harness.session.transcript.entries import (
 
 # meiva:link base/lm/harness/docs/input-output-evidence.md
 
-_ISOLATION_LATCH = "isolation-latch"
+_ISOLATION_LATCH_TYPES = ("isolation-latch", "isolation_latch")
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,7 +98,8 @@ def inspect_claude_rows(all_rows: Sequence[RecordRow], attempt: InputAttempt) ->
     rows = tuple(
         row
         for row in all_rows
-        if row.fields.get("isSidechain") is not True or row.fields.get("type") == _ISOLATION_LATCH
+        if row.fields.get("isSidechain") is not True
+        or row.fields.get("type") in _ISOLATION_LATCH_TYPES
     )
     end = all_rows[-1].end if all_rows else 0
     anchor = _input(rows, attempt)
@@ -260,7 +261,7 @@ def _observe(
 ) -> bool:
     fields = row.fields
     uuid = fields.get("uuid")
-    if uuid is None:
+    if uuid is None or fields.get("type") in _ISOLATION_LATCH_TYPES:
         return _unlinked_metadata(fields, entries, session)
     if not isinstance(uuid, str) or any(isinstance(entry, Anomaly) for entry in entries):
         return False
@@ -288,14 +289,20 @@ def _observe(
 def _unlinked_metadata(
     fields: Mapping[str, object], entries: Sequence[AnyEntry], session: str
 ) -> bool:
-    if fields.get("type") != _ISOLATION_LATCH:
+    kind = fields.get("type")
+    if kind not in _ISOLATION_LATCH_TYPES:
         return not entries and fields.get("isCompactSummary") is not True
     side = fields.get("side")
-    if side not in ("connectors", "web") or fields != {
-        "type": _ISOLATION_LATCH,
-        "sessionId": session,
-        "side": side,
-    }:
+    if (
+        not isinstance(side, str)
+        or not side
+        or fields
+        != {
+            "type": kind,
+            "sessionId": session,
+            "side": side,
+        }
+    ):
         return False
     try:
         return str(UUID(session)) == session
