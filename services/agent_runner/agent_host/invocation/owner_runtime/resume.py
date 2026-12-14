@@ -141,13 +141,13 @@ def _verify_external_handoff(
     handoff = resolved_external_handoff(config, home, entry)
     if handoff is None or handoff.from_provider_home is None or not has_turn_schema(connection):
         raise ResumeEvidenceError("The external handoff lacks a local source journal")
-    anchor = _verified_handoff_anchor(connection, entry.agent, handoff)
+    anchor, source_result = _verified_handoff_anchor(connection, entry.agent, handoff)
     previous = latest_completed(connection)
-    if previous == anchor[0]:
+    if previous == anchor:
         if provider_writer_pending(connection):
             raise ResumeEvidenceError("The external handoff still has a retained provider writer")
         workspace = require_external_directory(entry.workspace, home=home)
-        _ = read_external_reply_blocks(handoff.from_provider_home, workspace, anchor[1])
+        _ = read_external_reply_blocks(handoff.from_provider_home, workspace, source_result)
         return
     if previous is None or previous.result is None or previous.inbox_id <= anchor.inbox_id:
         raise ResumeEvidenceError("The external handoff is not on the current provider boundary")
