@@ -56,7 +56,13 @@ class ToolCall:
 
     @classmethod
     def from_update(
-        cls, update: dict[str, object], *, turn_id: str, tool_id: str, block: str | None = None
+        cls,
+        update: dict[str, object],
+        *,
+        turn_id: str,
+        tool_id: str,
+        block: str | None = None,
+        input_key: str | None = None,
     ) -> ToolCall:
         name = update.get("name") or update.get("title")
         raw = update.get("rawInput", update.get("args"))
@@ -67,6 +73,7 @@ class ToolCall:
                 name if isinstance(name, str) else "unknown",
                 raw if is_object_dict(raw) else {},
                 block=block,
+                record_input_key=input_key,
             )
         )
 

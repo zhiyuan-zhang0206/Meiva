@@ -64,27 +64,49 @@ def safe_work_name(name: str) -> OwnerWorkName:
     return "Tool"
 
 
+def _proves_current_tool(event: ToolUse | ToolResult, input_key: str | None) -> bool:
+    return (
+        isinstance(event, ToolUse)
+        and input_key is not None
+        and event.record_input_key == input_key
+        and bool(event.block)
+    )
+
+
 @dataclass(slots=True)
 class ProviderWorkSteps:
     publish: Callable[[OwnerWorkStep], Awaitable[None]]
     _steps: dict[str, OwnerWorkStep] = field(default_factory=dict[str, OwnerWorkStep], init=False)
+    _recorded_tools: set[str] = field(default_factory=set[str], init=False)
     _confirmed: bool = field(default=False, init=False)
     _superseded: bool = field(default=False, init=False)
 
     async def observe(
-        self, event: BridgeEvent, origin: tuple[str, int], *, admitted: bool, current: bool = True
+        self,
+        event: BridgeEvent,
+        origin: tuple[str, int],
+        *,
+        admitted: bool,
+        current: bool = True,
+        input_key: str | None = None,
     ) -> None:
         if not self._matches_origin(event, origin, current=current, admitted=admitted):
             self._superseded = True
             self._steps.clear()
+            self._recorded_tools.clear()
             return
         if admitted and not self._confirmed:
             self._confirmed = True
-            for step in self._steps.values():
-                await self.publish(step)
+            for tool_id, step in self._steps.items():
+                if tool_id not in self._recorded_tools:
+                    await self.publish(step)
         if isinstance(event, (ToolUse, ToolResult)) and event.turn_id == origin[0]:
             step = self._project(event)
-            if admitted and step is not None:
+            if step is None:
+                return
+            if _proves_current_tool(event, input_key):
+                self._recorded_tools.add(event.tool_use_id)
+            if admitted or event.tool_use_id in self._recorded_tools:
                 await self.publish(step)
 
     def _matches_origin(

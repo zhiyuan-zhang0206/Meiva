@@ -1,10 +1,13 @@
 import asyncio
 import json
+import sys
 from collections.abc import AsyncIterator, Callable
 from functools import partial
+from importlib.resources import files
 from pathlib import Path
 
 import httpx
+import pytest
 from pydantic import JsonValue, TypeAdapter
 
 from base.cluster.authority.peer_contract.tests.signing import AGENT, OTHER_AGENT
@@ -29,6 +32,7 @@ def _rows(response: httpx.Response) -> list[dict[str, JsonValue]]:
     assert "fixture-provider-secret" not in response.text
     assert "fixture-private-query" not in response.text
     assert "fixture-private-result" not in response.text
+    assert "fixture-private-thinking" not in response.text
     return _ROWS.validate_python(_OBJECT.validate_json(response.content)["entries"])
 
 
@@ -83,8 +87,87 @@ def _settled(response: httpx.Response) -> bool:
     )
 
 
+def _agy_fixture(config: dict[str, JsonValue], target: Path, *, record_delayed: bool) -> Path:
+    home = target / "agy-home"
+    home.mkdir()
+    executable = home / "agy"
+    fixture = files("services.agent_runner.agent_host.invocation.provider.tests").joinpath(
+        "owner_agy_cli.py"
+    )
+    _ = executable.write_text(f"#!{sys.executable}\n{fixture.read_text(encoding='utf-8')}")
+    executable.chmod(0o700)
+    if record_delayed:
+        (home / "delay-agy-work-record").touch()
+    else:
+        (home / "burst-agy-work").touch()
+    (agent,) = _ROWS.validate_python(config["agents"])
+    agent.update(harness="antigravity", user_delivery_mode="prefix")
+    config.update(agents=[agent], antigravity=str(executable), antigravity_home=str(home))
+    return home
+
+
+async def _agy_state(
+    client: httpx.AsyncClient, ingress: str, lines: AsyncIterator[str], steps: list[dict[str, str]]
+) -> dict[str, JsonValue]:
+    while True:
+        await _head(lines)
+        (row,) = _rows(await client.get(f"{ingress}{_TIMELINE}"))
+        if row.get("work_steps") == steps:
+            return row
+
+
+async def _release_agy_evidence(client: httpx.AsyncClient, ingress: str, home: Path) -> None:
+    for marker, release in (
+        ("agy-work-call-emitted", "release-agy-work-record"),
+        ("agy-work-input-recorded", "release-agy-work-planner"),
+    ):
+        while not (home / marker).is_file():
+            await asyncio.sleep(0.025)
+        await asyncio.sleep(0.6)
+        (unbound,) = _rows(await client.get(f"{ingress}{_TIMELINE}"))
+        assert unbound["status"] == "running" and not unbound.get("work_steps")
+        (home / release).touch()
+
+
+async def _agy_transition(
+    client: httpx.AsyncClient, ingress: str, home: Path, *, record_delayed: bool
+) -> None:
+    async with client.stream("GET", f"{ingress}{_AGENT}/stream?generation=0") as stream:
+        assert stream.status_code == 200
+        lines = stream.aiter_lines()
+        assert await anext(lines) == "event: reset"
+        await _send(client, ingress, "fixture agy work step")
+        if record_delayed:
+            await _release_agy_evidence(client, ingress, home)
+        running = await _agy_state(
+            client, ingress, lines, [{"id": "1", "name": "Read file", "status": "running"}]
+        )
+        assert running["status"] == "running" and running["reply"] is None
+        (home / "release-agy-work-result").touch()
+        steps = [{"id": "1", "name": "Read file", "status": "completed"}]
+        if not record_delayed:
+            steps += [
+                {"id": "2", "name": "List files", "status": "completed"},
+                {"id": "3", "name": "Read file", "status": "completed"},
+            ]
+        worked = await _agy_state(client, ingress, lines, steps)
+        assert worked["status"] == "running" and worked["reply"] is None
+        assert running["inbox_id"] == worked["inbox_id"]
+        (home / "release-agy-work-turn").touch()
+        while True:
+            await _head(lines)
+            response = await client.get(f"{ingress}{_TIMELINE}")
+            (terminal,) = _rows(response)
+            if terminal["status"] == "completed":
+                assert terminal["inbox_id"] == running["inbox_id"]
+                assert terminal["work_steps"] == worked["work_steps"]
+                assert "fixture AGY final reply" in response.text
+                return
+
+
+@pytest.mark.parametrize("provider", ["claude", "agy-record-first", "agy-notification-first"])
 async def test_work_steps_use_scoped_sse_and_survive_owner_restart(
-    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int], provider: str
 ) -> None:
     source, target = (tmp_path / "source").resolve(), (tmp_path / "target").resolve()
     source.mkdir()
@@ -100,6 +183,10 @@ async def test_work_steps_use_scoped_sse_and_survive_owner_restart(
         operator_grant("air", ["timeline", "send"]),
         operator_grant("mini", ["timeline"]),
     ]
+    delayed = provider == "agy-notification-first"
+    agy_home = (
+        _agy_fixture(config, target, record_delayed=delayed) if provider != "claude" else None
+    )
     _ = owner.write_text(json.dumps(config))
     ingress = f"http://127.0.0.1:{source_gateway}"
     local = f"http://127.0.0.1:{target_gateway}"
@@ -123,13 +210,23 @@ async def test_work_steps_use_scoped_sse_and_survive_owner_restart(
                 client, f"{ingress}{_TIMELINE}", lambda response: response.status_code == 200
             )
             async with asyncio.timeout(15):
-                await _live_transition(client, ingress, target)
-            await _send(client, ingress, "fixture legacy work")
-            before = _rows(await get_when(client, f"{ingress}{_TIMELINE}", _settled))
-            assert [row.get("work_steps") for row in before] == [_expected("completed")] * 2
+                if agy_home is None:
+                    await _live_transition(client, ingress, target)
+                else:
+                    await _agy_transition(client, ingress, agy_home, record_delayed=delayed)
+            if agy_home is None:
+                await _send(client, ingress, "fixture legacy work")
+                before = _rows(await get_when(client, f"{ingress}{_TIMELINE}", _settled))
+                assert [row.get("work_steps") for row in before] == [_expected("completed")] * 2
+            else:
+                before = _rows(await client.get(f"{ingress}{_TIMELINE}"))
+
+        def settled(response: httpx.Response) -> bool:
+            return response.status_code == 200 and _rows(response) == before
+
         async with serve_fixture(target, "reopened.log", partial(start_owner, target, owner)):
-            assert _rows(await get_when(client, f"{local}{_TIMELINE}", _settled)) == before
-            assert _rows(await get_when(client, f"{ingress}{_TIMELINE}", _settled)) == before
+            assert _rows(await get_when(client, f"{local}{_TIMELINE}", settled)) == before
+            assert _rows(await get_when(client, f"{ingress}{_TIMELINE}", settled)) == before
             assert (await client.get(f"{ingress}{_AGENT}/timeline?generation=1")).status_code == 409
             assert (
                 await client.get(f"{ingress}/api/node/agents/{OTHER_AGENT}/timeline?generation=0")

@@ -201,6 +201,7 @@ class _Observed:
                     origin,
                     admitted=self.draft_input == origin,
                     current=self.turn_id == origin[0],
+                    input_key=key,
                 )
         raise RuntimeError("Provider closed without a matching result")
 

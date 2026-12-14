@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Literal
 
@@ -87,6 +87,7 @@ class ToolUse:
     tool_input: dict[str, object]
     parent_tool_use_id: str | None = None
     block: str | None = None
+    record_input_key: str | None = field(default=None, kw_only=True, repr=False)
 
 
 @dataclass(frozen=True, slots=True)

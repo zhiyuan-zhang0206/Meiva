@@ -523,13 +523,12 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         *,
         allow_unbound: bool = False,
     ) -> None:
-        update_tool = partial(self._tool_update, turn)
-        for frame, finished, block, foreground_record in turn.projected_frames(
+        for frame, finished, block, foreground_record, input_key in turn.projected_frames(
             projection, transcript
         ):
             for event in turn.project_output(
                 frame,
-                update_tool,
+                partial(self._tool_update, turn, input_key=input_key),
                 finished=finished,
                 block=block,
                 foreground_record=foreground_record,
@@ -547,7 +546,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
                 self._emit(event)
         if allow_unbound and not turn.requires_output_attribution:
             for frame in turn.unbound_frames(projection, include_text=True):
-                for event in turn.project_output(frame, update_tool):
+                for event in turn.project_output(frame, partial(self._tool_update, turn)):
                     self._emit(event)
         if reason:
             self._finish_turn(turn, reason, transcript)
@@ -569,9 +568,14 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         )
 
     def _tool_update(
-        self, turn: PromptTurn | None, update: dict[str, object], block: str | None = None
+        self,
+        turn: PromptTurn | None,
+        update: dict[str, object],
+        block: str | None = None,
+        input_key: str | None = None,
     ) -> None:
-        for event in self._tools.update(update, turn.ticket.turn_id if turn else None, block=block):
+        turn_id = turn.ticket.turn_id if turn else None
+        for event in self._tools.update(update, turn_id, block=block, input_key=input_key):
             if isinstance(event, ToolUse) and turn is not None:
                 self._flush_text(turn)
             self._emit(event)

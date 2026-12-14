@@ -30,7 +30,10 @@ from base.lm.harness.antigravity.transcript.input_store import (
     received_keys,
     row_input_key,
 )
-from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot, projected_block_key
+from base.lm.harness.antigravity.transcript.snapshot import (
+    TranscriptSnapshot,
+    projected_block_key,
+)
 from base.lm.harness.antigravity.transport import AgyTransport
 from base.lm.harness.base_session import ActiveTurn
 from base.lm.harness.delivery import DeliveryLedger, InputPhase
@@ -391,9 +394,11 @@ class PromptTurn:
 
     def projected_frames(
         self, projection: OutputProjection, transcript: TranscriptSnapshot
-    ) -> Iterator[tuple[dict[str, object], bool, str | None, bool]]:
+    ) -> Iterator[tuple[dict[str, object], bool, str | None, bool, str | None]]:
         rows = transcript.rows
         offsets = transcript.offsets[projection.offset :]
+        if self.capture_record_projection:
+            transcript.persist_bindings()
         self.prove_projection(projection, rows)
         for item in projection.project(rows):
             if item.input_key in self.keys:
@@ -401,7 +406,8 @@ class PromptTurn:
                 foreground_record = (
                     self.requires_output_attribution and block is not None and item.direct_reply
                 )
-                yield item.frame, item.text_finished, block, foreground_record
+                record_input_key = item.record_input_key if self.capture_record_projection else None
+                yield item.frame, item.text_finished, block, foreground_record, record_input_key
 
     def needs_output_proof(self, projection: OutputProjection, reason: str) -> bool:
         return self.requires_output_attribution or (

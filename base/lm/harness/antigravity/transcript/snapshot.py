@@ -19,6 +19,7 @@ from base.lm.harness.antigravity.transcript.input_store import (
     input_ledger_signature,
     inputs_path,
     load_ledger,
+    record_bound_inputs,
     resolve_inputs,
     unbound_inputs,
     verified_bound_inputs,
@@ -91,6 +92,10 @@ class TranscriptSnapshot:
     fresh: FreshInputBindings | None = None
     file_id: tuple[int, int] | None = None
     matches_prefix: bool = False
+
+    def persist_bindings(self) -> None:
+        if self.fresh is not None:
+            record_bound_inputs(*self.fresh)
 
     @classmethod
     def for_session(cls, session_id: str | None, *, home: Path | None) -> TranscriptSnapshot:

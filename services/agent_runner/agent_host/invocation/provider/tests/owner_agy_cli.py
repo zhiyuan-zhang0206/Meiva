@@ -9,6 +9,7 @@ from typing import cast
 
 SESSION = "0b5a7b88-d3c7-49c0-89e8-1ba4de1d92d0"
 STAMP = "2026-12-12T12:00:00Z"
+WORK_INPUT = "fixture agy work step"
 
 
 def _frame(values: dict[str, object]) -> None:
@@ -25,12 +26,119 @@ def _updated(kind: str, **fields: object) -> None:
     )
 
 
-def _background(record: Path, release: Path) -> None:
-    deadline = time.monotonic() + 8
-    while not release.exists():
+def _wait_for_marker(marker: Path, *, seconds: float = 10) -> None:
+    deadline = time.monotonic() + seconds
+    while not marker.exists():
         if time.monotonic() > deadline:
-            raise TimeoutError("fixture foreground was never confirmed")
+            raise TimeoutError("fixture was not released")
         time.sleep(0.025)
+
+
+def _append_rows(record: Path, *rows: dict[str, object]) -> None:
+    with record.open("a", encoding="utf-8") as stream:
+        for row in rows:
+            _ = stream.write(json.dumps(row) + "\n")
+
+
+def _live_work_prompt(record: Path, req: int, home: Path, prompt: str) -> None:
+    args = {"path": "fixture-private-query"}
+    tool_id = "fixture-provider-secret"
+    input_row: dict[str, object] = {
+        "step_index": 0,
+        "type": "USER_INPUT",
+        "source": "USER_EXPLICIT",
+        "status": "DONE",
+        "content": f"<USER_REQUEST>\n{prompt}\n</USER_REQUEST>",
+    }
+    planner: dict[str, object] = {
+        "step_index": 1,
+        "type": "PLANNER_RESPONSE",
+        "source": "MODEL",
+        "status": "DONE",
+        "input_tokens": 10,
+        "output_tokens": 4,
+        "content": "MEIVA_HIDE_FROM_USER\nfixture-private-thinking",
+        "tool_calls": [{"name": "read_file", "args": args}],
+    }
+    delayed = (home / "delay-agy-work-record").exists()
+    if not delayed:
+        _append_rows(record, input_row, planner)
+    _updated("tool_call", toolCallId=tool_id, name="read_file", rawInput=args, status="in_progress")
+    if delayed:
+        (home / "agy-work-call-emitted").touch()
+        _wait_for_marker(home / "release-agy-work-record")
+        _append_rows(record, input_row)
+        (home / "agy-work-input-recorded").touch()
+        _wait_for_marker(home / "release-agy-work-planner")
+        _append_rows(record, planner)
+    _wait_for_marker(home / "release-agy-work-result")
+    _append_rows(
+        record,
+        {
+            "step_index": 2,
+            "type": "GENERIC",
+            "source": "MODEL",
+            "status": "DONE",
+            "content": "fixture-private-result",
+        },
+    )
+    _updated(
+        "tool_call_update",
+        toolCallId=tool_id,
+        status="completed",
+        rawOutput="fixture-private-result",
+    )
+    next_step = 3
+    if (home / "burst-agy-work").exists():
+        next_step = _live_work_burst(record, next_step)
+    _wait_for_marker(home / "release-agy-work-turn")
+    answer = "MEIVA_DISPLAY_TO_USER\nfixture AGY final reply"
+    _append_rows(
+        record,
+        {
+            "step_index": next_step,
+            "type": "PLANNER_RESPONSE",
+            "source": "MODEL",
+            "status": "DONE",
+            "content": answer,
+            "input_tokens": 10,
+            "output_tokens": 3,
+        },
+    )
+    _updated("agent_message_chunk", content={"type": "text", "text": answer})
+    _frame({"id": req, "result": {"stopReason": "end_turn"}})
+
+
+def _live_work_burst(record: Path, step: int) -> int:
+    calls = [
+        {"name": "list_dir", "args": {"path": "fixture-private-query"}},
+        {"name": "read_file", "args": {"path": "fixture-private-query"}},
+    ]
+    result = {"type": "GENERIC", "source": "MODEL", "status": "DONE"}
+    _append_rows(
+        record,
+        {
+            "step_index": step,
+            "type": "PLANNER_RESPONSE",
+            "source": "MODEL",
+            "status": "DONE",
+            "content": "",
+            "input_tokens": 10,
+            "output_tokens": 4,
+            "tool_calls": calls,
+        },
+        {**result, "step_index": step + 1, "content": "fixture-private-result"},
+        {**result, "step_index": step + 2, "content": "fixture-private-result"},
+    )
+    for i, call in enumerate(calls):
+        tool_id = f"fixture-provider-secret-{i}"
+        _updated("tool_call", toolCallId=tool_id, name=call["name"], rawInput=call["args"])
+        _updated("tool_call_update", toolCallId=tool_id, status="completed")
+    return step + 3
+
+
+def _background(record: Path, release: Path) -> None:
+    _wait_for_marker(release, seconds=8)
     text = "detached fixture reply"
     rows: list[dict[str, object]] = [
         {
@@ -157,6 +265,9 @@ def _expect_permission_denial() -> None:
 
 def _handle_prompt(record: Path, req: int, params: dict[str, object], home: Path) -> bool:
     prompt = cast(list[dict[str, str]], params["prompt"])
+    if prompt[0]["text"].splitlines()[-1:] == [WORK_INPUT]:
+        _live_work_prompt(record, req, home, prompt[0]["text"])
+        return True
     if (home / "reject-tool").exists():
         _expect_permission_denial()
     if (home / "exit-before-terminal").exists():

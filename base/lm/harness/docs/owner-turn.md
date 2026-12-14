@@ -156,9 +156,13 @@ the owner applies the timeline visibility rule to each attributed planner
 text block before joining visible bodies in order. Cold reads check the sealed
 bytes and apply the same projection. Earlier single-planner proofs remain readable.
 Each proof is bounded to 16 MiB and 512 planner rows.
-Work steps require a current input journal binding at the sealed input, with
-its row digest, and a unique terminal result at the native step of a tool
-declared by an attributed planner. Missing or ambiguous steps are omitted.
+During a turn, a tool can appear as soon as its ACP call matches an attributed
+native planner and the planner's foreground input has an exact durable journal
+binding. Only that call and its paired result use this evidence. Antigravity's
+ACP prompt result still supplies its normal delivery acknowledgement.
+Cold work step replay requires a current input journal binding at the sealed
+input, with its row digest, and a unique terminal result at the native step of a
+tool declared by an attributed planner. Missing or ambiguous steps are omitted.
 
 A proved refusal, permission denial or limit response settles the inbox with
 an explicit `provider_status` and retains the provider session for the next

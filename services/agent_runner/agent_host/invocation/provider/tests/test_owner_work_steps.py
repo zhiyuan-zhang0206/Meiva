@@ -97,3 +97,57 @@ async def test_buffered_work_remains_bounded_and_a_reused_turn_cannot_cross_gene
     )
     await steps.observe(ToolResult(origin[0], "1", False, "private"), origin, admitted=True)
     assert len(recorded) == MAX_OWNER_WORK_STEPS
+
+
+async def test_native_tool_evidence_releases_only_its_own_call_and_result() -> None:
+    recorded: list[OwnerWorkStep] = []
+
+    async def publish(step: OwnerWorkStep) -> None:
+        recorded.append(step)
+
+    steps = ProviderWorkSteps(publish)
+    turn, generation, key = "current-turn", 5, "current-input"
+    origin = (turn, generation)
+    for event in (
+        ToolUse(turn, "unproven", "Bash", {}, block="agy:23:call:0"),
+        ToolUse(turn, "blank-block", "Grep", {}, block="", record_input_key=key),
+        ToolUse(turn, "wrong-input", "ls", {}, block="agy:24:call:0", record_input_key="prior"),
+        ToolUse("other-turn", "foreign", "Grep", {}, block="agy:25:call:0", record_input_key=key),
+        ToolUse(
+            turn,
+            "child",
+            "Read",
+            {},
+            parent_tool_use_id="parent",
+            block="agy:26:call:0",
+            record_input_key=key,
+        ),
+    ):
+        await steps.observe(event, origin, admitted=False, input_key=key)
+    assert recorded == []
+    projected = ToolUse(turn, "proven", "Read", {}, block="agy:27:call:0", record_input_key=key)
+    await steps.observe(projected, origin, admitted=False, input_key=key)
+    await steps.observe(
+        ToolResult(turn, "unproven", False, "private"), origin, admitted=False, input_key=key
+    )
+    await steps.observe(
+        ToolResult("other-turn", "proven", False, "private"), origin, admitted=False, input_key=key
+    )
+    await steps.observe(
+        ToolResult(turn, "proven", False, "private", parent_tool_use_id="parent"),
+        origin,
+        admitted=False,
+        input_key=key,
+    )
+    assert recorded == [OwnerWorkStep(id="4", name="Read file", status="running")]
+    await steps.observe(
+        ToolResult(turn, "proven", True, "private"), origin, admitted=False, input_key=key
+    )
+    await steps.observe(InputInContext(key, turn, generation), origin, admitted=True, input_key=key)
+    assert recorded == [
+        OwnerWorkStep(id="4", name="Read file", status="running"),
+        OwnerWorkStep(id="4", name="Read file", status="failed"),
+        OwnerWorkStep(id="1", name="Run command", status="completed"),
+        OwnerWorkStep(id="2", name="Search", status="running"),
+        OwnerWorkStep(id="3", name="List files", status="running"),
+    ]

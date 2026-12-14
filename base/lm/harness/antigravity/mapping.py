@@ -17,7 +17,7 @@ from base.lm.harness.antigravity.acp import (
 )
 from base.lm.harness.antigravity.subagents import INVOKE_SUBAGENT, addressed_child
 from base.lm.harness.antigravity.transcript import snapshot as transcript_snapshot
-from base.lm.harness.antigravity.transcript.input_store import row_input_key
+from base.lm.harness.antigravity.transcript.input_store import ROW_KEY, row_input_key
 from base.lm.harness.events import (
     AssistantText,
     HarnessCause,
@@ -45,6 +45,7 @@ class PlannerRow:
     input_key: str | None
     notice: BackgroundNotice | None
     input_index: int
+    bound_input: bool = False
 
     @property
     def carries_notice(self) -> bool:
@@ -75,6 +76,7 @@ class _AttributionCursor:
     answered_at: Mapping[int, int]
     carry_scheduled_notices: bool
     foreground: str | None = None
+    bound_input: bool = False
     input_index: int = -1
     background: BackgroundNotice | None = None
     notice_boundary: ForegroundBoundary | None = None
@@ -92,6 +94,12 @@ class _AttributionCursor:
         )
         self.input_index = index
         self.foreground = row_input_key(row, self.keys)
+        native_binding = (row.get(ROW_KEY), row.get("source"), row.get("status"))
+        self.bound_input = self.foreground is not None and native_binding == (
+            self.foreground,
+            "USER_EXPLICIT",
+            "DONE",
+        )
         self.boundary = self.boundaries.get(self.foreground or "")
         if self.foreground is None:
             self.foreground_senders = None
@@ -167,7 +175,9 @@ class _AttributionCursor:
             and is_object_list(calls)
         ):
             self._calls.update(enumerate(calls))
-        return PlannerRow(index, row, self.foreground, self.background, self.input_index)
+        return PlannerRow(
+            index, row, self.foreground, self.background, self.input_index, self.bound_input
+        )
 
 
 def _valid_step(value: object) -> TypeGuard[int]:
@@ -286,6 +296,7 @@ class ProjectedFrame:
     text_finished: bool = False
     evidence: Evidence | None = None
     direct_reply: bool = False
+    record_input_key: str | None = None
 
     def native_notice(
         self, session_id: str | None, subagents: ChildLookup | None = None
@@ -543,7 +554,10 @@ class OutputProjection:
             return None
         owner = self._owner(step, frame)
         if owner is not None:
-            owner = replace(owner, evidence=evidence)
+            key = (
+                owner.input_key if step.bound_input and step.row.get("source") == "MODEL" else None
+            )
+            owner = replace(owner, evidence=evidence, record_input_key=key)
             self.seen.add(evidence)
             self._native_echoes.discard(evidence)
             self._tool_owners[tool_id] = owner
@@ -746,7 +760,12 @@ class ToolUpdates:
         self.calls.clear()
 
     def update(
-        self, frame: dict[str, object], turn_id: str | None, *, block: str | None = None
+        self,
+        frame: dict[str, object],
+        turn_id: str | None,
+        *,
+        block: str | None = None,
+        input_key: str | None = None,
     ) -> Iterator[ToolUse | ToolResult]:
         tool_id = frame.get("toolCallId")
         if not isinstance(tool_id, str) or frame.get("name") == INVOKE_SUBAGENT:
@@ -755,7 +774,9 @@ class ToolUpdates:
         if call is None:
             if turn_id is None or frame.get("sessionUpdate") != "tool_call":
                 return
-            call = ToolCall.from_update(frame, turn_id=turn_id, tool_id=tool_id, block=block)
+            call = ToolCall.from_update(
+                frame, turn_id=turn_id, tool_id=tool_id, block=block, input_key=input_key
+            )
             self.calls[tool_id] = call
             yield call.use
         if (result := call.result(frame)) is not None:
