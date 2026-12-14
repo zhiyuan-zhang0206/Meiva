@@ -569,12 +569,7 @@ class ManagedBirthService:
             or any(item in ("agents", "agents.spawn") for item in entry.sdk_disable)
         ):
             return ()
-        now = self._now()
-        return tuple(
-            profile
-            for profile, permit in self._state.profiles
-            if permit.not_before <= now < permit.expires_at
-        )
+        return tuple(profile for profile, _permit in self._state.profiles)
 
     def allows_parent(self, parent: UUID) -> bool:
         return bool(self._parent_profiles(parent))

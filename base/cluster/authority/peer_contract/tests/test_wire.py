@@ -29,16 +29,13 @@ from base.cluster.authority.peer_contract.trust import (
     PeerContractError,
     RevokedNodeError,
     authenticate_peer,
-    body_digest,
     canonical_json,
 )
-from base.cluster.authority.peer_contract.user_origin import ReadStateAction, UserOriginRequest
 from base.cluster.authority.peer_contract.wire import (
     PeerWireError,
     decode_membership_document,
     decode_peer_request,
     decode_placement_link,
-    decode_user_origin_request,
 )
 from base.db.sqlite.write import write_transaction
 
@@ -148,29 +145,6 @@ def test_placement_and_peer_codecs_preserve_existing_signed_payloads() -> None:
         _ = authenticate_peer(
             cluster_trust(), forgery, audience_node="mini", action="inbox.accept", body=b"{}"
         )
-
-
-def test_user_origin_codec_does_not_verify_or_reframe_the_existing_envelope() -> None:
-    trust = cluster_trust()
-    suggestion = UserOriginRequest(
-        cluster_id=CLUSTER,
-        ingress_node="mba",
-        audience_node="mini",
-        principal_kind="cluster",
-        principal_subject="administrator",
-        target_agent=AGENT,
-        routed_generation=0,
-        action=ReadStateAction.MARK,
-        operation_key="read-state-op",
-        body_digest=body_digest(b'{"action":"mark"}'),
-        membership_version=trust.revision.version,
-        membership_digest=trust.revision.digest,
-        signature=b"",
-    )
-    request = replace(suggestion, signature=KEYS["mba"].sign(suggestion.signing_bytes()))
-    assert decode_user_origin_request(request.signing_bytes(), request.signature) == request
-    with pytest.raises(PeerWireError):
-        _ = decode_peer_request(request.signing_bytes(), request.signature)
 
 
 @pytest.mark.parametrize(

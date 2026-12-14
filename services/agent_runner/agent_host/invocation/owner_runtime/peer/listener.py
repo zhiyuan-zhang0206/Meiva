@@ -30,9 +30,11 @@ async def serve_peer_listener(
     routes: tuple[PeerRoute | None, ...],
     *,
     poll_s: float,
+    cluster_token_digest: str | None = None,
 ) -> None:
     handlers = {("POST", entry.path): entry.handler for entry in routes if entry is not None}
     limits = {("POST", entry.path): entry.limit for entry in routes if entry is not None}
+    auth_digests = None if cluster_token_digest is None else frozenset({cluster_token_digest})
     waiting_for_interface = False
     while not stop.is_set():
         try:
@@ -44,6 +46,7 @@ async def serve_peer_listener(
                 host=config.host,
                 extra_routes=handlers,
                 body_limits=limits,
+                auth_digests=auth_digests,
             )
         except OSError as exc:
             # meiva:link services/agent_runner/agent_host/lifecycle/docs/owner-local.md

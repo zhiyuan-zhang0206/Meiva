@@ -169,19 +169,17 @@ class ManagedChatPermit(StrictJSON):
     profile_sha256: HexKey
     generation: Literal[0]
     kind: Literal[LinkKind.BIRTH]
-    not_before: AwareDatetime
-    expires_at: AwareDatetime
+    not_before: AwareDatetime | None = None
+    expires_at: AwareDatetime | None = None
     actions: Annotated[tuple[Literal["submit", "stop"], ...], Field(min_length=1, max_length=2)]
     sdk_parents: tuple[UUID7, ...] = ()
 
     @model_validator(mode="after")
     def bounded_scope(self) -> ManagedChatPermit:
-        if (
-            self.expires_at <= self.not_before
-            or len(self.actions) != len(set(self.actions))
-            or len(self.sdk_parents) != len(set(self.sdk_parents))
+        if len(self.actions) != len(set(self.actions)) or len(self.sdk_parents) != len(
+            set(self.sdk_parents)
         ):
-            raise ValueError("Managed birth permit has invalid lifetime or duplicate authority")
+            raise ValueError("Managed birth permit has duplicate authority")
         return self
 
     def signing_bytes(self) -> bytes:
@@ -402,6 +400,7 @@ class PeerConfig(StrictJSON):
     port: Port
     node_key_file: Path
     node_key_home: Path | None = None
+    cluster_token_file: Path | None = None
     endpoints: dict[str, str]
     protected_peer_network: IPv4Network | IPv6Network | None = None
 
@@ -442,17 +441,6 @@ class MachineSchedulesConfig(StrictJSON):
         return self
 
 
-type DirectoryCapability = Literal["agents", "schedules"]
-type DirectoryReaders = dict[ScheduleID, frozenset[DirectoryCapability]]
-
-
-class ClusterReadConfig(StrictJSON):
-    expected_nodes: Annotated[frozenset[str], Field(min_length=1)]
-    machine_paused: bool = False
-    machine_readers: DirectoryReaders = Field(default_factory=dict)
-    agent_readers: dict[UUID, DirectoryReaders] = Field(default_factory=dict)
-
-
 class ClaudeBalanceSource(StrictJSON):
     account: SubscriptionAccountID
     agent: UUID
@@ -482,7 +470,7 @@ class NodeConfig(StrictJSON):
     machine_schedule_peer_grants: list[SignedDocument] = Field(default_factory=list)
     operator_peer_grants: list[SignedDocument] = Field(default_factory=list)
     legacy_aliases: LegacyAliasConfig | None = None
-    cluster_read: ClusterReadConfig | None = None
+    cluster_read: object | None = Field(default=None, exclude=True)
     subscription_balances: Annotated[tuple[SubscriptionAccount, ...], Field(max_length=16)] = ()
     claude_balance_source: ClaudeBalanceSource | None = None
     enable_sdk: bool = False
@@ -511,7 +499,6 @@ class NodeConfig(StrictJSON):
     @model_validator(mode="after")
     def validate_roster(self) -> Self:
         self._validate_schedule_roster()
-        self._validate_cluster_read()
         ids = [parse_agent_uuid(entry.agent) for entry in (*self.agents, *self.routes)]
         if len(set(ids)) != len(ids):
             raise ValueError("agent IDs in agents and routes must be unique")
@@ -562,30 +549,6 @@ class NodeConfig(StrictJSON):
         ):
             raise ValueError("blocked history requires the signed legacy alias inventory")
         return self
-
-    def _validate_cluster_read(self) -> None:
-        read = self.cluster_read
-        if read is None:
-            return
-        if self.peer is None or self.legacy_aliases is None or self.node not in read.expected_nodes:
-            raise ValueError("cluster reads require signed peers, aliases, and the local node")
-        machine_scripts = (
-            {} if self.machine_schedules is None else self.machine_schedules.script_digests
-        )
-        if not read.machine_readers.keys() <= machine_scripts.keys() or (
-            read.machine_paused and self.machine_schedules is not None
-        ):
-            raise ValueError("machine read grants require an approved active schedule")
-        approved = {
-            entry.agent: entry.schedule_script_digests
-            for entry in self.agents
-            if entry.enable_schedules and entry.activate
-        }
-        if any(
-            not grants.keys() <= approved.get(agent, {}).keys()
-            for agent, grants in read.agent_readers.items()
-        ):
-            raise ValueError("Agent read grants require approved active schedules")
 
     def _validate_schedule_roster(self) -> None:
         targets = self.approved_schedule_targets()

@@ -172,7 +172,6 @@ def _pending_directory_work(conn: Connection) -> bool:
             "schedule_occurrences",
             "SELECT 1 FROM schedule_occurrences WHERE state <> 'completed' LIMIT 1",
         ),
-        ("handoff_intent", "SELECT 1 FROM handoff_intent LIMIT 1"),
     )
     if provider_writer_pending(conn) or any(row.enabled for row in read_owner_schedules(conn)):
         return True
