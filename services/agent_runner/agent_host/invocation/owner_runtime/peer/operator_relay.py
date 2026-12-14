@@ -322,24 +322,9 @@ class OperatorRelay:
         if not configured:
             return None
         try:
-            trust, target, _ = await asyncio.to_thread(self.writes.read_route_snapshot, agent)
-            grant = self._matching_route(configured, target)
-            if expected_generation is not None and target.generation != expected_generation:
-                return 409, b'{"error":"operator placement has changed"}', _JSON_CONTENT
-            if grant is None and target.owner_node == node:
-                return None
-            if grant is None or operator_permission(action) not in grant.actions:
-                return _SCOPE_REFUSED
-            values = _JSON_OBJECT.validate_json(raw)
-            if not permits_operator_payload(grant, action, values):
-                return _SCOPE_REFUSED
-            if grant.audience == node:
-                return await self.apply(
-                    action, agent, grant.generation, raw, self._bound_scope(grant, target, action)
-                )
-            answer = await self._remote(grant, trust, target, action, values)
-            _verify_effect(grant, action, values, answer)
-            return answer.status, canonical_json(dict[str, object](answer.values)), _JSON_CONTENT
+            return await self._forward_configured(
+                action, agent, raw, configured, expected_generation
+            )
         except NotCurrentOwnerError:
             if action == "workspace_files":
                 return 409, b'{"code":"file_generation_changed"}', _JSON_CONTENT
@@ -350,6 +335,43 @@ class OperatorRelay:
             return _UNAVAILABLE
         except (OSError, SQLiteError, ValueError):
             return _UNAVAILABLE
+
+    async def _forward_configured(
+        self,
+        action: OperatorAction,
+        agent: UUID,
+        raw: bytes,
+        configured: list[OperatorPeerGrant],
+        expected_generation: int | None,
+    ) -> JSONAnswer | None:
+        trust, target, _ = await asyncio.to_thread(self.writes.read_route_snapshot, agent)
+        grant = self._matching_route(configured, target)
+        if expected_generation is not None and target.generation != expected_generation:
+            return 409, b'{"error":"operator placement has changed"}', _JSON_CONTENT
+        if grant is None and target.owner_node == self.writes.node.local_node:
+            return None
+        if grant is None or operator_permission(action) not in grant.actions:
+            return _SCOPE_REFUSED
+        return await self._dispatch(grant, trust, target, action, raw)
+
+    async def _dispatch(
+        self,
+        grant: OperatorPeerGrant,
+        trust: ClusterTrust,
+        target: PlacementPrefix,
+        action: OperatorAction,
+        raw: bytes,
+    ) -> JSONAnswer:
+        values = _JSON_OBJECT.validate_json(raw)
+        if not permits_operator_payload(grant, action, values):
+            return _SCOPE_REFUSED
+        if grant.audience == self.writes.node.local_node:
+            return await self.apply(
+                action, grant.agent, grant.generation, raw, self._bound_scope(grant, target, action)
+            )
+        answer = await self._remote(grant, trust, target, action, values)
+        _verify_effect(grant, action, values, answer)
+        return answer.status, canonical_json(dict[str, object](answer.values)), _JSON_CONTENT
 
     @staticmethod
     def _matching_route(

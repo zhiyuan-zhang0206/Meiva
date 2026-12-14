@@ -263,9 +263,7 @@ export function WorkspaceFileView({ agentId, target, operator }: WorkspaceFileVi
           </div>
         ) : (
           <div className="group relative p-2">
-            <div className="absolute right-4 top-4 z-10">
-              <CopyButton text={data.content} label={data.name} />
-            </div>
+            <CopyButton text={data.content} label={data.name} position="top" />
             <Highlight theme={theme} code={data.content} language={language}>
               {({ tokens, getTokenProps }) => (
                 <ScrollArea showVerticalScrollbar={false} showHorizontalScrollbar viewportTestId="workspace-code-content">

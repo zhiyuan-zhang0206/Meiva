@@ -16,6 +16,7 @@ interface Props {
    * so it stays accessible while the tail scrolls. When false (default),
    * pin to bottom-right — consistent with completed blocks. */
   streaming?: boolean;
+  position?: "top" | "bottom";
 }
 
 // meiva:note
@@ -25,7 +26,7 @@ interface Props {
 // `navigator.clipboard`. On success the button briefly shows a Check icon and a "Copied!" tooltip
 // before resetting. It is positioned inside a `group` container that reveals it on hover.
 // meiva:link ui/web/src/docs/frontend-state/browser-port.md
-export function CopyButton({ text, label = "code", streaming = false }: Props) {
+export function CopyButton({ text, label = "code", streaming = false, position = streaming ? "top" : "bottom" }: Props) {
   const t = useTranslations("common");
   const browser = useBrowser();
   const [copied, setCopied] = useState(false);
@@ -59,7 +60,7 @@ export function CopyButton({ text, label = "code", streaming = false }: Props) {
       aria-label={copied ? t("copied") : `${t("copy")} ${label}`}
       className={cn(
         "absolute right-1.5 z-10",
-        streaming ? "top-1.5" : "bottom-1.5",
+        position === "top" ? "top-1.5" : "bottom-1.5",
         "bg-muted/80 hover:bg-muted text-muted-foreground hover:text-foreground",
         "opacity-0 pointer-coarse:opacity-80 group-hover:opacity-100 transition-opacity",
         "focus-visible:opacity-100",

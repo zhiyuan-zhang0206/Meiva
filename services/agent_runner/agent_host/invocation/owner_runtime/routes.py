@@ -6,7 +6,6 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC
 from functools import partial
 from pathlib import Path
-from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
 from pydantic import ValidationError
@@ -29,8 +28,6 @@ from base.agents.incarnation.prior_messages import (
     PriorChatCursorStaleError,
     PriorChatPage,
     PriorChatPageUnavailableError,
-    read_prior_chat,
-    read_prior_chat_page,
 )
 from base.agents.messages.quote import owner_chat_payload
 from base.agents.to_user.owner_links import LinkedFilePolicy
@@ -80,6 +77,7 @@ from .interactions.operator_contracts import (
 from .interactions.operator_contracts import (
     operator_receipt as _receipt,
 )
+from .interactions.prior_timeline import read_prior_messages, read_prior_window
 from .interactions.questions import OwnerQuestions, ResolvedQuestions
 from .interactions.quote_admission import valid_owner_quote
 from .interactions.timeline_turn import render_timeline_entry, render_turn
@@ -648,7 +646,7 @@ class LocalRoutes:
         if query.before_prior_id is not None:
             return dict(await self._prior_window(agent, query, authorize))
         messages = await asyncio.to_thread(
-            self._read_prior, agent, query.scope_generation, authorize
+            read_prior_messages, self.writes, agent, query.scope_generation, authorize
         )
         return {"prior_messages": messages} if messages else {}
 
@@ -670,39 +668,8 @@ class LocalRoutes:
         if generation is None or cursor is None or authorize is None:
             raise ValueError("prior message page requires an authorized cursor scope")
         return await asyncio.to_thread(
-            self._read_prior_window, agent, generation, authorize, cursor
+            read_prior_window, self.writes, agent, generation, authorize, cursor
         )
-
-    def _read_prior_window(
-        self, agent: UUID, generation: int, authorize: OwnerScopeCheck, cursor: str
-    ) -> PriorChatPage:
-        with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
-            conn,
-            state,
-        ):
-            if state.placement.generation != generation:
-                raise OwnerTurnGenerationMismatchError("prior conversation placement changed")
-            try:
-                return read_prior_chat_page(conn, agent, generation, cursor)
-            except SQLiteError as error:
-                raise PriorChatPageUnavailableError(
-                    "Prior message storage is unavailable"
-                ) from error
-
-    def _read_prior(
-        self, agent: UUID, generation: int, authorize: OwnerScopeCheck
-    ) -> list[dict[str, str]]:
-        with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
-            conn,
-            state,
-        ):
-            if state.placement.generation != generation:
-                raise OwnerTurnGenerationMismatchError("prior conversation placement changed")
-            try:
-                return read_prior_chat(conn, agent, generation)
-            except (ValueError, SQLiteError) as error:
-                _log.warning("Operator prior conversation unavailable: %s", type(error).__name__)
-                return []
 
     async def read_history(self, body: bytes) -> JSONAnswer:
         query = OperatorHistory.model_validate_json(body)

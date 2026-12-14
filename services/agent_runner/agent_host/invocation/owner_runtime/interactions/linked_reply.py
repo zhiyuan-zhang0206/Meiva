@@ -33,15 +33,19 @@ class LinkedReply:
             if kind in ("to-user", "ongoing"):
                 return await asyncio.to_thread(self._document, workspace, kind)
             return None
-        if (
-            len(parts) == 3
-            and parts[:2] == ["owner-prior", agent]
-            and _IMPORT_ID.fullmatch(parts[2])
-        ):
-            return await asyncio.to_thread(self._prior, parts[2])
+        if parts[:2] == ["owner-prior", agent]:
+            return await self._prior_text(parts)
+        return await self._live_text(parts)
+
+    async def _prior_text(self, parts: list[str]) -> str | None:
+        if len(parts) != 3 or not _IMPORT_ID.fullmatch(parts[2]):
+            return None
+        return await asyncio.to_thread(self._prior, parts[2])
+
+    async def _live_text(self, parts: list[str]) -> str | None:
         if (
             len(parts) != 5
-            or parts[:3] != ["owner-live", agent, str(self.generation)]
+            or parts[:3] != ["owner-live", str(self.agent), str(self.generation)]
             or parts[4] != "1"
             or not parts[3].isascii()
             or not parts[3].isdecimal()

@@ -1,3 +1,4 @@
+import logging
 import posixpath
 import re
 import unicodedata
@@ -7,6 +8,7 @@ from urllib.parse import unquote, urlsplit
 
 from base.agents.to_user.resources import markdown_links
 
+_log = logging.getLogger(__name__)
 _LINK_BODY_BYTES = 2 << 20
 _LEGACY_WORKSPACE = re.compile(r"(?:^|/)\.meiva/workspaces/([1-9][0-9]{0,18})/(.+)$")
 _CREDENTIAL_NAMES = frozenset(
@@ -156,17 +158,9 @@ class LinkedFilePolicy:
         return target
 
     def require_ordinary(self, target: Path, workspace: Path) -> None:
-        siblings = tuple(root for root in self.sibling_workspaces if _below(target, root)) + tuple(
-            root / target.parts[len(root.parts)]
-            for root in self.sibling_roots
-            if _below(target, root)
-            and len(target.parts) > len(root.parts) + 1
-            and re.fullmatch(r"[1-9][0-9]{0,18}", target.parts[len(root.parts)])
-        )
-        if any(_below(target, root) for root in self.protected) or (
-            any(_below(target, folder) for folder in self.workspace_parents)
-            and not _below(target, workspace)
-            and not siblings
+        siblings = self._matching_siblings(target)
+        if any(_below(target, root) for root in self.protected) or self._outside_known_workspace(
+            target, workspace, siblings
         ):
             raise ValueError("The linked file is unavailable")
         if _system_path(target) or _below(target, self.user_home / "Library"):
@@ -176,6 +170,26 @@ class LinkedFilePolicy:
         parts = _visible_components(target, (workspace, *siblings))
         if len(parts) > 48 or any(not ordinary_component(part) for part in parts):
             raise ValueError("The linked file is unavailable")
+
+    def _matching_siblings(self, target: Path) -> tuple[Path, ...]:
+        explicit = tuple(root for root in self.sibling_workspaces if _below(target, root))
+        numbered = tuple(
+            root / target.parts[len(root.parts)]
+            for root in self.sibling_roots
+            if _below(target, root)
+            and len(target.parts) > len(root.parts) + 1
+            and re.fullmatch(r"[1-9][0-9]{0,18}", target.parts[len(root.parts)])
+        )
+        return explicit + numbered
+
+    def _outside_known_workspace(
+        self, target: Path, workspace: Path, siblings: tuple[Path, ...]
+    ) -> bool:
+        return (
+            any(_below(target, folder) for folder in self.workspace_parents)
+            and not _below(target, workspace)
+            and not siblings
+        )
 
 
 def ordinary_component(value: str) -> bool:
@@ -223,6 +237,7 @@ def verify_link_target(
                 workspace, published, legacy_alias=legacy_alias, document=document
             )
         except ValueError:
+            _log.debug("Skipping an unavailable published file link")
             continue
         if target == verified:
             return target

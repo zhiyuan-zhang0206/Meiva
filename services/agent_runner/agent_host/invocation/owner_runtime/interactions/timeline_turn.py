@@ -55,12 +55,33 @@ async def render_timeline_entry(
         )
     )
     details.update(await _timeline_times(turns, agent, item, authorize, user_chat=user_chat))
+    details.update(_work_timing_fields(item))
+    details.update(_input_metadata_fields(item, user_chat=user_chat))
+    return {
+        **details,
+        "input": fact.content,
+        "kind": fact.kind,
+        "input_source": input_source,
+        "input_origin": _input_origin(fact.receipt.principal),
+    }
+
+
+def _work_timing_fields(item: OwnerTimelineEntry) -> dict[str, str]:
+    details: dict[str, str] = {}
     if item.timing is not None:
         started_at, ended_at = item.timing
         details["started_at"] = started_at
         if ended_at is not None:
             details["ended_at"] = ended_at
+    return details
+
+
+def _input_metadata_fields(item: OwnerTimelineEntry, *, user_chat: bool) -> dict[str, object]:
+    fact = item.fact
+    details: dict[str, object] = {}
     quote = owner_chat_quote(fact.payload_json)
+    if quote is not None:
+        details["quote"] = quote.model_dump(mode="json")
     attachments = inbound_attachments(fact.payload_json)
     if attachments:
         details["attachments"] = [file.model_dump(mode="json") for file in attachments]
@@ -69,14 +90,7 @@ async def render_timeline_entry(
         send_id = browser_send_id(f"web-send:{key.removeprefix(NODE_SEND_OPERATION_PREFIX)}")
         if send_id is not None:
             details["browser_send_id"] = send_id
-    return {
-        **details,
-        "input": fact.content,
-        "kind": fact.kind,
-        "input_source": input_source,
-        "input_origin": _input_origin(fact.receipt.principal),
-        **({"quote": quote.model_dump(mode="json")} if quote is not None else {}),
-    }
+    return details
 
 
 async def render_turn(
