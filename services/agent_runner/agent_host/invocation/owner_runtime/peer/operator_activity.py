@@ -7,14 +7,25 @@ from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
+from base.agents.inbox.owner_write import NotCurrentOwnerError
+from base.api_contracts.agent_contract import Harness, parse_spawner_agent_id
+from base.api_contracts.live_chat import LiveSubagent
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.daemon.schedules.owner_read import ScheduleReadRow, read_local_schedule_rows
 from base.daemon.schedules.owner_read_store import ScheduleReadUnavailableError
 from base.lm.harness.session import BackgroundItem, BackgroundKind
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
-from services.agent_runner.agent_host.invocation.owner_turn_types import OwnerScopeCheck
+from services.agent_runner.agent_host.invocation.owner_turn_store import (
+    has_turn_schema,
+    latest_turn,
+    read_directory_activity,
+)
+from services.agent_runner.agent_host.invocation.owner_turn_types import (
+    OwnerScopeCheck,
+    OwnerTurnStatus,
+)
 
+from ..config import AgentConfig, DirectoryFacts, ManagedBirthFacts
 from .chat_view import read_chat_view
 from .operator_wire import ActiveSchedule, LiveOperations, LiveOperatorAgent, LiveOwnerModel
 
@@ -24,12 +35,46 @@ type LiveScheduleWork = Callable[[UUID, int], tuple[BackgroundItem, ...]]
 
 
 @dataclass(frozen=True, slots=True)
+class WorkerIdentity:
+    parent: UUID
+    alias: int | None
+    label: str | None
+    display_to_user: bool
+    model: str | None
+    last_active_at: datetime | None = None
+
+
+def directory_worker(
+    entry: AgentConfig, facts: DirectoryFacts, aliases: LegacyAgentAliases
+) -> WorkerIdentity | None:
+    parent_alias = parse_spawner_agent_id(facts.spawner)
+    parent = None if parent_alias is None else aliases.by_alias.get(parent_alias)
+    if parent is None:
+        return None
+    return WorkerIdentity(
+        parent,
+        aliases.by_agent.get(entry.agent),
+        facts.label,
+        facts.display_to_user,
+        entry.model,
+        facts.last_active_at,
+    )
+
+
+def managed_worker(facts: ManagedBirthFacts, model: str | None) -> WorkerIdentity | None:
+    if facts.parent is None:
+        return None
+    return WorkerIdentity(facts.parent, facts.alias, facts.label, facts.display_to_user, model)
+
+
+@dataclass(frozen=True, slots=True)
 class OperatorActivity:
     writes: OwnerLocalWrites
     agents: Mapping[UUID, Harness]
     aliases: LegacyAgentAliases | None
     schedule_work: LiveScheduleWork
     models: Mapping[UUID, LiveOwnerModel]
+    workers: Mapping[UUID, WorkerIdentity]
 
     async def read(
         self,
@@ -38,15 +83,83 @@ class OperatorActivity:
         authorize: OwnerScopeCheck,
         *,
         include_schedules: bool,
+        include_workers: bool = False,
     ) -> LiveOperatorAgent | None:
         row = await asyncio.to_thread(
             self._read, agent, capabilities, authorize, include_schedules=include_schedules
         )
-        if row is None or not include_schedules:
-            return row
-        native = self.schedule_work(agent, row.generation)
-        schedules = _combine_schedules(row.active_schedules, native)
-        return row.model_copy(update={"active_schedules": schedules})
+        if row is None:
+            return None
+        if include_schedules:
+            native = self.schedule_work(agent, row.generation)
+            schedules = _combine_schedules(row.active_schedules, native)
+            row = row.model_copy(update={"active_schedules": schedules})
+        if include_workers:
+            return await asyncio.to_thread(self._with_workers, row)
+        return row
+
+    def _with_workers(self, row: LiveOperatorAgent) -> LiveOperatorAgent:
+        children = self._children(row.agent)
+        own_identity = self.workers.get(row.agent)
+        own_worker = (
+            None
+            if own_identity is None
+            else self._worker(row.agent, own_identity, generation=row.generation)
+        )
+        return row.model_copy(
+            update={
+                "subagents": children or None,
+                "worker": own_worker,
+                "worker_parent": own_identity.parent if own_identity and own_worker else None,
+            }
+        )
+
+    async def children(self, parent: UUID) -> tuple[LiveSubagent, ...]:
+        return await asyncio.to_thread(self._children, parent)
+
+    def _children(self, parent: UUID) -> tuple[LiveSubagent, ...]:
+        identities = tuple(self.workers.items())
+        return tuple(
+            child
+            for agent, identity in identities
+            if identity.parent == parent and agent != parent
+            if (child := self._worker(agent, identity)) is not None
+        )
+
+    def _worker(
+        self, agent: UUID, identity: WorkerIdentity, *, generation: int | None = None
+    ) -> LiveSubagent | None:
+        harness = self.agents.get(agent)
+        if harness is None:
+            return None
+        try:
+            with self.writes.local_turn_transaction(agent, write=False) as (conn, state):
+                current = state.placement.generation
+                if not state.writable or (generation is not None and generation != current):
+                    return None
+                activity = read_directory_activity(conn)
+                turn = latest_turn(conn) if has_turn_schema(conn) else None
+        except (NotCurrentOwnerError, OSError, SQLiteError, ValueError):
+            return None
+        running = (
+            turn is not None
+            and turn.generation == current
+            and turn.status is OwnerTurnStatus.RUNNING
+        )
+        last_active = identity.last_active_at
+        if activity is not None:
+            last_active = activity[1] if last_active is None else max(last_active, activity[1])
+        return LiveSubagent(
+            agent=agent,
+            alias=None if identity.alias is None else str(identity.alias),
+            label=identity.label,
+            status="running" if running else "idling",
+            harness=harness,
+            node=self.writes.node.local_node,
+            model=identity.model,
+            last_active_at=last_active,
+            display_to_user=identity.display_to_user,
+        )
 
     def _read(
         self,

@@ -7,7 +7,7 @@ import { useCallback, useRef, useState, type ReactNode } from "react";
 
 import { SidebarIconButton } from "@/components/agent-sidebar/icon-button";
 import { attachNativeTitlebar } from "@/components/app/bridge";
-import { CurrentInspector, InspectorPanel } from "@/components/inspector/inspector-panel";
+import { type CurrentInspectorProps, CurrentInspector, InspectorPanel } from "@/components/inspector/inspector-panel";
 import { FileTree, OwnerFileTree } from "./file-tree";
 import { ContextTab, ContextTabs, PanelBar, PanelBarChrome } from "./panel-bar";
 import { FixedDocumentPath, PathBar } from "./path-bar";
@@ -108,7 +108,7 @@ export function SharedContextPanel({ agentId, document, mobile, onClose, onColla
 }
 
 
-export function CurrentSharedContextPanel({ metadata, conversation, mobile, onClose, onOpenSidebar, ongoing, inspecting, onDocument, onInspect, onSchedulesFocused }: {
+export function CurrentSharedContextPanel({ metadata, conversation, mobile, onClose, onOpenSidebar, ongoing, inspecting, onDocument, onInspect, focusSection, onSectionFocused, workerAddress }: {
   metadata: LiveInspectorMetadata;
   conversation: Pick<LiveContinuationView, "agent" | "generation" | "readDocument" | "workspace" | "workspaceFile" | "openWorkspaceFile">;
   mobile: boolean;
@@ -118,8 +118,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
   inspecting: boolean;
   onDocument: (ongoing: boolean) => void;
   onInspect: () => void;
-  onSchedulesFocused?: () => void;
-}) {
+} & Pick<CurrentInspectorProps, "focusSection" | "onSectionFocused" | "workerAddress">) {
   const t = useTranslations("toUser");
   const maximized = useWorkspaceFileStore((state) => state.maximized) && !mobile;
   const [browsing, setBrowsing] = useState(false);
@@ -162,7 +161,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
           </ContextTabs>
         )}
       />
-      {inspecting ? <CurrentInspector metadata={metadata} onSchedulesFocused={onSchedulesFocused} /> : showFiles ? (
+      {inspecting ? <CurrentInspector metadata={metadata} focusSection={focusSection} onSectionFocused={onSectionFocused} workerAddress={workerAddress} /> : showFiles ? (
         <div className={cn(MIN_H_0, MIN_W_0, FLEX_1, FLEX)}>
           {showTree && <OwnerFileTree workspace={workspace} scope={operatorScope} selected={currentPath} choose={openWorkspace} />}
           {currentFile !== undefined && <WorkspaceFileView key={JSON.stringify([operatorScope, currentFile.path, currentFile.lineRange, currentFile.sourceItemId])}

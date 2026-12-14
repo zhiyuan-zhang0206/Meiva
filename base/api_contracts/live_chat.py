@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from typing import Annotated, Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import UUID7, AwareDatetime, BaseModel, ConfigDict, Field
 
+from .agent_contract import Harness
 from .runtime_event import MAX_SEQ, ConfirmedSeq, Seq
 
 type LiveCursor = Annotated[str, Field(pattern=r"^[0-9a-f]{32}:(0|[1-9][0-9]{0,18})$")]
@@ -13,6 +14,18 @@ MAX_WATCH_EVENTS = 16
 
 class _Wire(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", frozen=True, hide_input_in_errors=True)
+
+
+class LiveSubagent(_Wire):
+    agent: UUID7
+    alias: ConfirmedSeq | None
+    label: str | None
+    status: Literal["running", "idling"]
+    harness: Harness
+    node: str
+    model: str | None
+    last_active_at: AwareDatetime | None
+    display_to_user: bool
 
 
 class LiveWatch(_Wire):

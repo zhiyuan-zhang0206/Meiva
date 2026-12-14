@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeBrowser } from "@/lib/browser/testing";
 import { useStore } from "@/lib/state/store";
 import { transport } from "@/test-support/fake-api";
-import { ApiProvider } from "@/lib/transport/transport-context";
+import { ApiProvider, WallClockProvider } from "@/lib/transport/transport-context";
 
 import {
   INSPECTOR_ACTIVITY_WINDOWS,
@@ -31,7 +31,7 @@ import {
   setTokenUsage,
 } from "./inspector-test-mock";
 
-import { InspectorPanel } from "./inspector-panel";
+import { CurrentInspector, InspectorPanel } from "./inspector-panel";
 
 beforeEach(setupInspectorTest);
 afterEach(cleanupInspectorTest);
@@ -477,4 +477,26 @@ it("renders the five issued Activity windows through the original metrics withou
   } finally {
     act(() => useStore.setState({ activeId: null }));
   }
+});
+
+
+it("focuses current Subagents and links only visible roster conversations", () => {
+  const hidden = "0190a000-0000-7000-8000-000000000010";
+  const visible = "0190a000-0000-7000-8000-000000000011";
+  const focused = vi.fn();
+  const common = { harness: "codex", node: "mini", model: "worker-model", last_active_at: null } as const;
+  const { container } = render(<WallClockProvider wallNow={() => 0}><CurrentInspector
+    focusSection="subagents"
+    onSectionFocused={focused}
+    workerAddress={(agent) => agent === visible ? 9710 : undefined}
+    metadata={{ node: "mini", harness: "codex", subagents: [
+      { ...common, agent: hidden, alias: "9694", status: "running", label: "Hidden checks", display_to_user: false },
+      { ...common, agent: visible, alias: "9710", status: "idling", label: "Visible checks", display_to_user: true },
+    ] }}
+  /></WallClockProvider>);
+  const section = container.querySelector('[data-inspector-section="subagents"]');
+  expect(section).toBe(document.activeElement);
+  expect(focused).toHaveBeenCalledOnce();
+  expect(screen.getByText("#9694 · Hidden checks").closest("a")).toBeNull();
+  expect(screen.getByRole("link", { name: /#9710 · Visible checks/ }).getAttribute("href")).toBe("/?agent_id=9710");
 });

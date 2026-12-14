@@ -1,3 +1,5 @@
+import type { components } from "./types-generated";
+
 export type AgentUuid = `${string}-${string}-${string}-${string}-${string}`;
 export type ConversationAddress = number | AgentUuid;
 
@@ -45,6 +47,20 @@ export interface LiveInspectorMetadata {
   readonly reasoning_effort?: string;
   readonly spawned_at?: string;
   readonly active_schedules?: readonly LiveSchedule[];
+  readonly active_workers_count?: number;
+  readonly subagents?: readonly LiveSubagent[];
+}
+
+export interface LiveSubagent {
+  readonly agent: AgentUuid;
+  readonly alias: string | null;
+  readonly label: string | null;
+  readonly status: "running" | "idling";
+  readonly harness: components["schemas"]["Harness"];
+  readonly node: string;
+  readonly model: string | null;
+  readonly last_active_at: string | null;
+  readonly display_to_user: boolean;
 }
 
 export interface LiveSchedule {

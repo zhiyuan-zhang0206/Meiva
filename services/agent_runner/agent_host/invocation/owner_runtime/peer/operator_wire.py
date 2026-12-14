@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from pydantic import UUID7, AwareDatetime, BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.live_chat import ChatViewAction, ChatViewState
+from base.api_contracts.live_chat import ChatViewAction, ChatViewState, LiveSubagent
 from base.api_contracts.runtime_event import ConfirmedSeq
 from base.cluster.authority.peer_contract.placement import PlacementPrefix
 from base.cluster.authority.peer_contract.trust import (
@@ -169,6 +169,9 @@ class LiveOperatorAgent(_Wire):
     chat_view: ChatViewState | None = Field(default=None, exclude_if=_unset)
     active_schedules: tuple[ActiveSchedule, ...] | None = Field(default=None, exclude_if=_unset)
     owner_model: LiveOwnerModel | None = Field(default=None, exclude_if=_unset)
+    subagents: tuple[LiveSubagent, ...] | None = Field(default=None, exclude_if=_unset)
+    worker_parent: UUID7 | None = Field(default=None, exclude_if=_unset)
+    worker: LiveSubagent | None = Field(default=None, exclude_if=_unset)
 
 
 def live_operations(grant: OperatorPeerGrant) -> LiveOperations:

@@ -7,7 +7,7 @@ import { useId, useState } from "react";
 import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
 import { Section } from "@/components/inspector/inspector-section";
 import { useSyncedShimmer } from "@/components/ui/use-synced-shimmer";
-import type { AgentInspectLive, BackgroundTask } from "@/lib/contracts/types";
+import type { AgentInspectLive, AgentUuid, BackgroundTask, ConversationAddress, LiveSubagent } from "@/lib/contracts/types";
 import { useNow } from "@/lib/format/now/use-now";
 import { formatUptime } from "@/lib/format/time";
 import { cn } from "@/lib/format/utils";
@@ -18,13 +18,15 @@ import { useWallNow } from "@/lib/transport/transport-context";
 import { MeivaWorkerRow } from "./meiva-worker-row";
 import { BackgroundTaskDetails } from "./background-task-details";
 
-export function SubagentsSection({ inspect, onWorkerNavigate }: {
-  inspect: AgentInspectLive;
+export function SubagentsSection({ inspect, workers: liveWorkers, onWorkerNavigate, workerAddress }: {
+  inspect?: AgentInspectLive;
+  workers?: readonly LiveSubagent[];
+  workerAddress?: (agent: AgentUuid) => ConversationAddress | undefined;
   onWorkerNavigate?: () => void;
 }) {
   const t = useTranslations("inspector");
   const now = useNow(1_000, useWallNow());
-  const workers = (inspect.background_work.meiva_workers ?? [])
+  const workers = (liveWorkers ?? inspect?.background_work.meiva_workers ?? [])
     .toSorted((a, b) => Number(b.status === "running") - Number(a.status === "running"));
   if (workers.length === 0) return null;
   const { Icon, section, title } = AGENT_ACTIVITIES.subagents;
@@ -33,9 +35,10 @@ export function SubagentsSection({ inspect, onWorkerNavigate }: {
       <ul className="space-y-1">
         {workers.map((worker, index) => (
           <MeivaWorkerRow
-            key={worker.source === "harness" ? `harness:${worker.external_id ?? index}` : `platform:${worker.id ?? index}`}
+            key={"agent" in worker ? worker.agent : worker.source === "harness" ? `harness:${worker.external_id ?? index}` : `platform:${worker.id ?? index}`}
             worker={worker}
             now={now}
+            liveAddress={"agent" in worker && worker.display_to_user ? workerAddress?.(worker.agent) : undefined}
             onNavigate={onWorkerNavigate}
           />
         ))}
