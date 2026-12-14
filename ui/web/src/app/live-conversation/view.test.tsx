@@ -32,7 +32,9 @@ function ConversationStatus({ client, row = agent }: { client: LiveChatClient; r
   const turn = useLiveConversation(row, client, { storage: window.sessionStorage, subtle: crypto.subtle });
   return (
     <>
-      {turn.items.map(({ item_id, payload }) => <div key={item_id} data-testid="conversation-item">{payload}</div>)}
+      {turn.items.map(({ item_id, ownerSendNotSubmitted, payload }) => (
+        <div key={item_id} data-testid="conversation-item" data-not-submitted={ownerSendNotSubmitted}>{payload}</div>
+      ))}
       <div data-testid="turn-notice">{turn.status}</div>
       <button type="button" disabled={!turn.canStop} onClick={turn.stop}>Stop test turn</button>
       <button type="button" disabled={!turn.canSend}>Send test message</button>
@@ -80,12 +82,19 @@ it.each([
 
 it.each([
   { status: "failed", failure_reason: "interrupted" },
-  { status: "failed", failure_reason: "not_submitted" },
   { status: "reconciliation_required", failure_reason: "execution_uncertain" },
+  { status: "failed", failure_reason: "not_submitted", input_source: "other" },
 ] as const)("keeps the message and composer without showing $failure_reason", async (terminal) => {
   renderTurn({ ...initial, ...terminal, reply: null });
-  expect(await screen.findByText(initial.input)).toBeTruthy();
+  expect((await screen.findByText(initial.input)).getAttribute("data-not-submitted")).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByTestId("turn-notice").childElementCount).toBe(0);
+  expect(screen.getByRole("button", { name: "Send test message" }).hasAttribute("disabled")).toBe(false);
+});
+
+it("flags the operator message that did not reach the harness and keeps sending available", async () => {
+  renderTurn({ ...initial, status: "failed", failure_reason: "not_submitted", reply: null });
+  expect((await screen.findByText(initial.input)).getAttribute("data-not-submitted")).toBe("true");
   expect(screen.getByTestId("turn-notice").childElementCount).toBe(0);
   expect(screen.getByRole("button", { name: "Send test message" }).hasAttribute("disabled")).toBe(false);
 });

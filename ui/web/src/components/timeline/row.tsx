@@ -1,5 +1,6 @@
 "use client";
 
+import * as Popover from "@radix-ui/react-popover";
 import { Check, CircleX, LoaderCircle } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { memo, useContext, useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
@@ -65,6 +66,37 @@ function OwnerWorkRow({ name, step }: {
       <span className="break-all">{name}</span>
       <span className="sr-only">{label}</span>
     </div>
+  );
+}
+
+function MessageDeliveryFailure() {
+  const t = useTranslations("timeline");
+  const detail = t("messageNotSubmittedDetail");
+  return (
+    <Popover.Root>
+      <Popover.Trigger asChild>
+        <button
+          type="button"
+          aria-label={t("messageNotSubmitted")}
+          title={detail}
+          className="mr-1 inline-flex size-11 shrink-0 items-center justify-center self-start rounded-md text-destructive hover:bg-destructive/10 focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <CircleX aria-hidden="true" className="size-4" />
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          aria-label={t("messageNotSubmitted")}
+          side="top"
+          align="start"
+          sideOffset={4}
+          collisionPadding={8}
+          className="z-50 max-w-64 rounded-md border border-destructive/40 bg-popover px-3 py-2 text-xs text-destructive shadow-md"
+        >
+          {detail}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 
@@ -196,6 +228,7 @@ export const TimelineRow = memo(function TimelineRow({
         className="timeline-item"
       >
         <div className={cn("justify-end", FLEX, MIN_W_0)}>
+          {item.ownerSendNotSubmitted && <MessageDeliveryFailure />}
           <div
             data-testid="user-message-hover-scope"
             className={cn(

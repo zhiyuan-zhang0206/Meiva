@@ -14,6 +14,8 @@ does not enter the live conversation through this surface.
 Node Chat keeps inbox turn outcomes in its runtime data. The conversation shows
 accepted messages and replies with delivery, reading, or Stop feedback when it
 affects the operator. The composer stays clear of routine turn status labels.
+An operator message whose submission to the harness failed has an error icon
+beside its bubble with a resend prompt on hover or activation.
 
 - **AgentSidebar** — one header row of icons over the list, with display settings and creation behind popovers: [Agent Sidebar](agent-sidebar.md).
 - **TimelineView** (`components/timeline/`) — the conversation timeline renderer; item kinds, dividers, cross-compact paging and deep collapse have their own node: [Timeline View](timeline-view/timeline-view.md).

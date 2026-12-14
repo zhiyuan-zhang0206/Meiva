@@ -53,6 +53,8 @@ function liveTimelineItems(entries: readonly LiveTurn[], unavailable: string, ag
       source: entry.input_source === "operator" ? "user" : null,
       inbound_id: entry.inbox_id,
       runtimeQuoteEligible: entry.input_source === "operator",
+      ...(entry.input_source === "operator" && entry.status === "failed" && entry.failure_reason === "not_submitted"
+        ? { ownerSendNotSubmitted: true } : {}),
       ...(entry.quote ? { quote: {
         source_agent_id: agent, source_item_id: entry.quote.source_item_id,
         source_role: entry.quote.role, author: entry.quote.role === "user" ? "User" : "Agent",

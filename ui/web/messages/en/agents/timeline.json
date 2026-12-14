@@ -18,6 +18,8 @@
   "workStepRunning": "In progress",
   "workStepCompleted": "Completed",
   "workStepFailed": "Failed",
+  "messageNotSubmitted": "Message not delivered",
+  "messageNotSubmittedDetail": "This message did not reach the agent. Please send it again.",
   "workedFor": "Worked for {duration}",
   "ranFor": "Ran for {duration}",
   "compactSummaries": "{count} {unit}",
