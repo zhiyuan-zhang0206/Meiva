@@ -7,6 +7,7 @@ from hashlib import sha256
 from pathlib import Path
 from stat import S_ISREG
 from typing import Literal
+from uuid import UUID
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.claude.delivery import key_uuid
@@ -37,6 +38,8 @@ from base.lm.harness.session.transcript.entries import (
 )
 
 # meiva:link base/lm/harness/docs/input-output-evidence.md
+
+_ISOLATION_LATCH = "isolation-latch"
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,7 +95,11 @@ def inspect_claude(path: Path | None, attempt: InputAttempt, *, max_bytes: int) 
 
 
 def inspect_claude_rows(all_rows: Sequence[RecordRow], attempt: InputAttempt) -> ClaudeTurnRecord:
-    rows = tuple(row for row in all_rows if row.fields.get("isSidechain") is not True)
+    rows = tuple(
+        row
+        for row in all_rows
+        if row.fields.get("isSidechain") is not True or row.fields.get("type") == _ISOLATION_LATCH
+    )
     end = all_rows[-1].end if all_rows else 0
     anchor = _input(rows, attempt)
     if anchor is None:
@@ -253,8 +260,8 @@ def _observe(
 ) -> bool:
     fields = row.fields
     uuid = fields.get("uuid")
-    if not entries and uuid is None:
-        return fields.get("isCompactSummary") is not True
+    if uuid is None:
+        return _unlinked_metadata(chain, fields, entries, session)
     if not isinstance(uuid, str) or any(isinstance(entry, Anomaly) for entry in entries):
         return False
     if not _observe_parent(chain, fields, entries, session, uuid):
@@ -276,6 +283,23 @@ def _observe(
         chain.output, chain.output_ref = key, _row_ref(row, uuid)
     _observe_end(chain, row, entries, uuid, message_id)
     return True
+
+
+def _unlinked_metadata(
+    chain: _ParentChain, fields: Mapping[str, object], entries: Sequence[AnyEntry], session: str
+) -> bool:
+    if fields.get("type") != _ISOLATION_LATCH:
+        return not entries and fields.get("isCompactSummary") is not True
+    if chain.seal is None or fields != {
+        "type": _ISOLATION_LATCH,
+        "sessionId": session,
+        "side": "connectors",
+    }:
+        return False
+    try:
+        return str(UUID(session)) == session
+    except ValueError:
+        return False
 
 
 def _observe_parent(

@@ -42,7 +42,9 @@ count. The comparison runs against the existing projection-based scanner in
   parent chain or message IDs, so interleaved blocks leave the verdict
   indeterminate. A queued command attachment identifies delivery while leaving
   the shared turn's output ownership unresolved. Sidechain records are outside
-  the parent chain.
+  the parent chain. After a native closure, a connector isolation latch with
+  exactly the bound canonical session UUID and observed metadata fields leaves
+  the existing chain and seal unchanged.
 - **Antigravity** reports heuristic input candidates from the transcript. The
   current transport lacks a verifiable chain from the attempt and generation to
   a continuous, uniquely owned planner span and its closed cut. A caller

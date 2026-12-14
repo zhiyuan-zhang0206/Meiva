@@ -203,6 +203,49 @@ def test_rows_the_cli_chains_after_the_final_row_do_not_unseal_the_turn(tmp_path
     assert sealed.output_row is not None and sealed.output_row.uuid == "seal"
 
 
+_CONNECTOR_LATCH = {"type": "isolation-latch", "sessionId": SESSION, "side": "connectors"}
+
+
+def test_bound_connector_latch_after_native_end_keeps_the_same_seal(tmp_path: Path) -> None:
+    path = _record_path(tmp_path)
+    _write_dicts(path, _sealed_turn())
+    before = _read(path, "A")
+    _write_dicts(path, [*_sealed_turn(), _CONNECTOR_LATCH, {"type": "file-history-delta"}])
+    after = _read(path, "A")
+    assert isinstance(after.reconciled.output, ConfirmedOutput)
+    assert after.reconciled == before.reconciled
+    assert after.seal_row == before.seal_row
+    assert after.record_end > before.record_end
+
+
+@pytest.mark.parametrize(
+    "variant",
+    [
+        {"sessionId": "04c0fdcd-f13a-4a50-bed6-c3418dca3c36"},
+        {"sessionId": SESSION.upper()},
+        {"side": "connector"},
+        {"side": None},
+        {"message": {}},
+        {"uuid": None},
+        {"isSidechain": True},
+        {"type": "isolation_latch"},
+    ],
+)
+def test_unproven_connector_latch_shapes_still_prevent_sealing(
+    tmp_path: Path, variant: dict[str, object]
+) -> None:
+    path = _record_path(tmp_path)
+    _write_dicts(path, [*_sealed_turn(), {**_CONNECTOR_LATCH, **variant}])
+    assert _read(path, "A").reconciled.output == Indeterminate("ambiguous")
+
+
+def test_connector_latch_does_not_replace_a_native_assistant_end(tmp_path: Path) -> None:
+    path = _record_path(tmp_path)
+    opening, seal = _sealed_turn()
+    _write_dicts(path, [opening, _CONNECTOR_LATCH, seal])
+    assert _read(path, "A").reconciled.output == Indeterminate("ambiguous")
+
+
 def test_a_successor_after_the_trailing_rows_closes_the_turn(tmp_path: Path) -> None:
     path = _record_path(tmp_path)
     _write_dicts(
