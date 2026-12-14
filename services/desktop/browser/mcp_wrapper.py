@@ -42,7 +42,7 @@ from base.host.env.agent_env import (
 from base.host.net.resilience import retry_asleep
 from base.host.system.hostport import Host
 from base.lm.harness.registration import HANDLE_ENV
-from base.paths import chrome_mcp_socket, meiva_home
+from base.paths import chrome_mcp_socket, chrome_mcp_socket_candidates, meiva_home
 from services.desktop.browser.routing.mcp_socket_bridge import (
     ReconnectingLink,
     SocketLink,
@@ -184,11 +184,9 @@ def direct_socket_path(
             )
     if home is None:
         return None
-    run_dir = home / "run"
-    if run_dir.is_dir():
-        matches = sorted(run_dir.glob("chrome-mcp.*.sock"))
-        if matches:
-            return matches[0]
+    matches = chrome_mcp_socket_candidates(home)
+    if matches:
+        return matches[0]
     return chrome_mcp_socket(home, int(env.get("MEIVA_BROWSER_CDP_PORT", "9222")))
 
 

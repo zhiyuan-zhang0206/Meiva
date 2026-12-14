@@ -13,11 +13,54 @@
 # The package holds only this door; its doc nodes (`docs/paths.meiva.okf.md`,
 # `docs/lock-discipline.meiva.okf.md`) sit beside it.
 
+import hashlib
+import os
+from contextlib import suppress
 from pathlib import Path
 from uuid import UUID
 
 from base.paths.home import home_checkout_error, resolve_meiva_home
 from base.paths.private_dir import ensure_private_dir
+
+MCP_SUN_PATH_MAX = 100
+
+
+def mcp_socket_fallback_dir() -> Path:
+    return Path("/tmp") / f"meiva-mcp-{os.getuid()}"  # noqa: S108
+
+
+def ensure_mcp_socket_parent(socket_path: Path) -> Path:
+    parent = socket_path.parent
+    if parent == mcp_socket_fallback_dir():
+        return ensure_private_dir(parent)
+    parent.mkdir(parents=True, exist_ok=True)
+    return parent
+
+
+def _mcp_home_digest(home: Path) -> str:
+    resolved = os.path.normpath(str(home.expanduser().resolve()))
+    return hashlib.sha256(resolved.encode("utf-8")).hexdigest()[:12]
+
+
+def _mcp_socket_path(home: Path, natural_name: str, fallback_prefix: str) -> Path:
+    natural = run_dir(home) / natural_name
+    if len(str(natural).encode("utf-8")) <= MCP_SUN_PATH_MAX:
+        return natural
+    return mcp_socket_fallback_dir() / f"{fallback_prefix}-{_mcp_home_digest(home)}.sock"
+
+
+def chrome_mcp_socket_candidates(home: Path) -> tuple[Path, ...]:
+    found: list[Path] = []
+    natural_dir = run_dir(home)
+    with suppress(OSError):
+        if natural_dir.is_dir():
+            found.extend(sorted(natural_dir.glob("chrome-mcp.*.sock")))
+    fallback = mcp_socket_fallback_dir()
+    digest = _mcp_home_digest(home)
+    with suppress(OSError):
+        if fallback.is_dir():
+            found.extend(sorted(fallback.glob(f"chrome-*-{digest}.sock")))
+    return tuple(found)
 
 
 def meiva_home() -> Path:
@@ -97,10 +140,11 @@ def logs_dir(*, home: Path) -> Path:
 
 def chrome_mcp_socket(home: Path, cdp_port: int) -> Path:
     """Unix socket of the per-machine shared chrome MCP service
-    (`<home>/run/chrome-mcp.<cdp_port>.sock`). Keyed by the CDP port so
+    (`<home>/run/chrome-mcp.<cdp_port>.sock`, or `/tmp/meiva-mcp-<uid>/chrome-<cdp_port>-<digest>.sock`
+    when the natural path exceeds `MCP_SUN_PATH_MAX`). Keyed by the CDP port so
     co-hosted clusters (each with its own browser_cdp_port) get distinct
     sockets; the per-agent chrome bridge dials this, the daemon listens on it."""
-    return run_dir(home) / f"chrome-mcp.{cdp_port}.sock"
+    return _mcp_socket_path(home, f"chrome-mcp.{cdp_port}.sock", f"chrome-{cdp_port}")
 
 
 def permissions_helper_socket(home: Path, port: int) -> Path:
@@ -355,10 +399,11 @@ def running_sha_path(home: Path) -> Path:
 
 def computer_mcp_socket(home: Path) -> Path:
     """Unix socket of the per-machine shared computer MCP service
-    (`<home>/run/computer-mcp.sock`). The per-agent bridge / the MCP daemon's
+    (`<home>/run/computer-mcp.sock`, or `/tmp/meiva-mcp-<uid>/computer-<digest>.sock`
+    when the natural path exceeds `MCP_SUN_PATH_MAX`). The per-agent bridge / the MCP daemon's
     direct dial connect here; the computer-mcp daemon listens on it. One
     service per machine (the desktop is one shared screen), so no port key."""
-    return run_dir(home) / "computer-mcp.sock"
+    return _mcp_socket_path(home, "computer-mcp.sock", "computer")
 
 
 def remote_hosts_path(home: Path) -> Path:
@@ -367,11 +412,12 @@ def remote_hosts_path(home: Path) -> Path:
 
 def mcp_daemon_shared_socket(home: Path) -> str:
     """Filesystem path of the per-machine shared MCP daemon socket — one
-    socket under `<home>/run` serving every agent on the machine (the daemon
+    socket under `<home>/run` (or `mcp_socket_fallback_dir()` when `<home>/run/mcp_daemon.sock`
+    exceeds `MCP_SUN_PATH_MAX`) serving every agent on the machine (the daemon
     isolates sessions per client connection; see meiva/mcps/_daemon.py). The
     single source of truth for the naming convention: the daemon binds here and
     the client (meiva.mcps) connects here. Lives in base/ so the agent kernel
     can import it without going through the agent-facing `meiva.mcps`, which
     MEIVA_SDK_DISABLE may replace with a stub. Run as an agent-runner service
     (ops roster session "mcp-daemon"), watchdog-managed like browser-mcp."""
-    return str(run_dir(home) / "mcp_daemon.sock")
+    return str(_mcp_socket_path(home, "mcp_daemon.sock", "mcp-daemon"))

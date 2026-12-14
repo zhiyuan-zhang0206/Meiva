@@ -11,6 +11,11 @@ from base.host.env.agent_env import (
     OWNER_SDK_SOCKET_ENV,
 )
 from base.lm.harness.session.acp.transport import StdioMcpServer, StdioMcpToolScope
+from base.paths import (
+    chrome_mcp_socket,
+    chrome_mcp_socket_candidates,
+    computer_mcp_socket,
+)
 
 _DEFAULT_CDP_PORT = "9222"
 
@@ -24,23 +29,40 @@ def resolve_run_dir(socket_path: Path | None, environ: Mapping[str, str]) -> Pat
     return None
 
 
+def _resolve_node_home(run_dir: Path | None, environ: Mapping[str, str]) -> Path | None:
+    if raw_home := environ.get(MEIVA_HOME_ENV):
+        return Path(raw_home).expanduser()
+    if run_dir is None:
+        return None
+    if run_dir.name == "run":
+        return run_dir.parent
+    return None
+
+
 def _resolve_chrome_socket(run_dir: Path | None, environ: Mapping[str, str]) -> Path | None:
     if explicit := environ.get(CHROME_MCP_SOCKET_ENV):
         return Path(explicit).expanduser()
+    raw_port = environ.get("MEIVA_BROWSER_CDP_PORT", _DEFAULT_CDP_PORT).strip()
+    port = int(raw_port) if raw_port.isdigit() else int(_DEFAULT_CDP_PORT)
+    if (home := _resolve_node_home(run_dir, environ)) is not None:
+        active = [p for p in chrome_mcp_socket_candidates(home) if is_active_socket(p)]
+        if active:
+            return active[0]
+        return chrome_mcp_socket(home, port)
     if run_dir is None:
         return None
     if run_dir.is_dir():
         active = [p for p in sorted(run_dir.glob("chrome-mcp.*.sock")) if is_active_socket(p)]
         if active:
             return active[0]
-    raw_port = environ.get("MEIVA_BROWSER_CDP_PORT", _DEFAULT_CDP_PORT).strip()
-    port = raw_port if raw_port.isdigit() else _DEFAULT_CDP_PORT
     return run_dir / f"chrome-mcp.{port}.sock"
 
 
 def _resolve_computer_socket(run_dir: Path | None, environ: Mapping[str, str]) -> Path | None:
     if explicit := environ.get(COMPUTER_MCP_SOCKET_ENV):
         return Path(explicit).expanduser()
+    if (home := _resolve_node_home(run_dir, environ)) is not None:
+        return computer_mcp_socket(home)
     if run_dir is None:
         return None
     return run_dir / "computer-mcp.sock"

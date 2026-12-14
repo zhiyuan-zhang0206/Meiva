@@ -99,22 +99,22 @@ def _direct_node_home(environ: Mapping[str, str] | None = None) -> Path | None:
 
 
 def _direct_desktop_socket(name: str, environ: Mapping[str, str] | None = None) -> Path | None:
+    from base.paths import chrome_mcp_socket_candidates, computer_mcp_socket
+
     env = os.environ if environ is None else environ
     if name == "chrome":
         if explicit := env.get(CHROME_MCP_SOCKET_ENV):
             return Path(explicit)
         if env.get(OWNER_SDK_SOCKET_ENV) and (home := _direct_node_home(env)) is not None:
-            run_dir = home / "run"
-            if run_dir.is_dir():
-                matches = sorted(run_dir.glob("chrome-mcp.*.sock"))
-                if matches:
-                    return matches[0]
+            matches = chrome_mcp_socket_candidates(home)
+            if matches:
+                return matches[0]
         return None
     if name == "computer_use":
         if explicit := env.get(COMPUTER_MCP_SOCKET_ENV):
             return Path(explicit)
         if env.get(OWNER_SDK_SOCKET_ENV) and (home := _direct_node_home(env)) is not None:
-            candidate = home / "run" / "computer-mcp.sock"
+            candidate = computer_mcp_socket(home)
             if candidate.exists():
                 return candidate
         return None

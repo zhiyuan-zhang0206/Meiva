@@ -103,25 +103,23 @@ def node_home_from_environ(environ: Mapping[str, str]) -> Path | None:
 
 
 def desktop_mcp_socket_from_environ(server: str, environ: Mapping[str, str]) -> Path | None:
+    from base.paths import chrome_mcp_socket_candidates, computer_mcp_socket
+
     if server == "chrome":
         if explicit := environ.get(CHROME_MCP_SOCKET_ENV):
             return Path(explicit).expanduser()
         home = node_home_from_environ(environ)
         if home is None:
             return None
-        run_dir = home / "run"
-        if run_dir.is_dir():
-            matches = sorted(run_dir.glob("chrome-mcp.*.sock"))
-            if matches:
-                return matches[0]
-        return None
+        matches = chrome_mcp_socket_candidates(home)
+        return matches[0] if matches else None
     if server == "computer_use":
         if explicit := environ.get(COMPUTER_MCP_SOCKET_ENV):
             return Path(explicit).expanduser()
         home = node_home_from_environ(environ)
         if home is None:
             return None
-        candidate = home / "run" / "computer-mcp.sock"
+        candidate = computer_mcp_socket(home)
         return candidate if candidate.exists() else None
     return None
 

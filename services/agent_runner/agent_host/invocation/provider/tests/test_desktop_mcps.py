@@ -8,9 +8,19 @@ from pathlib import Path
 from base.host.env.agent_env import (
     CHROME_MCP_SOCKET_ENV,
     COMPUTER_MCP_SOCKET_ENV,
+    MEIVA_HOME_ENV,
     OWNER_SDK_SOCKET_ENV,
 )
+from base.paths import (
+    MCP_SUN_PATH_MAX,
+    chrome_mcp_socket,
+    computer_mcp_socket,
+    ensure_mcp_socket_parent,
+)
+from meiva import boot_external, mcps
 from services.agent_runner.agent_host.invocation.provider import desktop_mcps
+from services.desktop.browser import mcp_wrapper as browser_wrapper
+from services.desktop.computer import mcp_wrapper as computer_wrapper
 
 
 def _bind_unix_socket(path: Path) -> socket.socket:
@@ -22,13 +32,66 @@ def _bind_unix_socket(path: Path) -> socket.socket:
 
 
 def test_desktop_mcp_environment_injects_node_run_socket_paths(tmp_path: Path) -> None:
-    run_dir = tmp_path / "node" / "run"
+    node_home = tmp_path / "node"
+    run_dir = node_home / "run"
     run_dir.mkdir(parents=True)
     owner_sock = run_dir / "owner-sdk.sock"
 
     env = desktop_mcps.desktop_mcp_environment(owner_sock, {"HOME": str(tmp_path)})
-    assert env[CHROME_MCP_SOCKET_ENV] == str(run_dir / "chrome-mcp.9222.sock")
-    assert env[COMPUTER_MCP_SOCKET_ENV] == str(run_dir / "computer-mcp.sock")
+    assert env[CHROME_MCP_SOCKET_ENV] == str(chrome_mcp_socket(node_home, 9222))
+    assert env[COMPUTER_MCP_SOCKET_ENV] == str(computer_mcp_socket(node_home))
+
+
+def test_desktop_mcp_long_node_home_server_client_parity(tmp_path: Path) -> None:
+    long_home = tmp_path / ("cutover-" + "z" * 85) / "node-home"
+    run_dir = long_home / "run"
+    run_dir.mkdir(parents=True)
+    owner_sock = run_dir / "owner-sdk.sock"
+
+    chrome_sock = chrome_mcp_socket(long_home, 9222)
+    comp_sock = computer_mcp_socket(long_home)
+    assert len(str(chrome_sock).encode("utf-8")) <= MCP_SUN_PATH_MAX
+    assert len(str(comp_sock).encode("utf-8")) <= MCP_SUN_PATH_MAX
+
+    ensure_mcp_socket_parent(chrome_sock)
+    ensure_mcp_socket_parent(comp_sock)
+    s_chrome = _bind_unix_socket(chrome_sock)
+    s_comp = _bind_unix_socket(comp_sock)
+    try:
+        base_env = {
+            MEIVA_HOME_ENV: str(long_home),
+            OWNER_SDK_SOCKET_ENV: str(owner_sock),
+        }
+        injected = desktop_mcps.desktop_mcp_environment(owner_sock, base_env)
+        assert injected[CHROME_MCP_SOCKET_ENV] == str(chrome_sock)
+        assert injected[COMPUTER_MCP_SOCKET_ENV] == str(comp_sock)
+
+        scopes = desktop_mcps.desktop_mcp_scopes(
+            python=Path(sys.executable),
+            socket_path=owner_sock,
+            environ=base_env,
+        )
+        assert [scope.server.name for scope in scopes] == ["chrome", "computer-use"]
+        assert dict(scopes[0].server.env)[CHROME_MCP_SOCKET_ENV] == str(chrome_sock)
+        assert dict(scopes[1].server.env)[COMPUTER_MCP_SOCKET_ENV] == str(comp_sock)
+
+        assert boot_external.desktop_mcp_socket_from_environ("chrome", base_env) == chrome_sock
+        assert boot_external.desktop_mcp_socket_from_environ("computer_use", base_env) == comp_sock
+        assert mcps.direct_desktop_proxy("chrome", base_env) is not None
+        assert mcps.direct_desktop_proxy("computer_use", base_env) is not None
+        assert (
+            browser_wrapper.direct_socket_path(browser_wrapper.parse_args([]), environ=base_env)
+            == chrome_sock
+        )
+        assert (
+            computer_wrapper.direct_socket_path(computer_wrapper.parse_args([]), environ=base_env)
+            == comp_sock
+        )
+    finally:
+        s_chrome.close()
+        s_comp.close()
+        chrome_sock.unlink(missing_ok=True)
+        comp_sock.unlink(missing_ok=True)
 
 
 def test_desktop_mcp_scopes_mount_only_active_sockets_and_never_meiva_owner() -> None:

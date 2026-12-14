@@ -26,7 +26,7 @@ from base.config import CONFIG_FETCH_ENV, ConfigBoot
 from base.host.env.agent_env import MEIVA_HOME_ENV
 from base.log import logger
 from base.native_process.loaded_commit import LoadedCommit
-from base.paths import chrome_mcp_socket, meiva_home
+from base.paths import chrome_mcp_socket, ensure_mcp_socket_parent, meiva_home
 from base.telemetry import build_pipeline
 from base.telemetry.process_logging import init_gateway_process
 from services.desktop.browser import page_lifecycle, session_restore
@@ -423,7 +423,7 @@ async def _open_daemon_socket(
 ) -> tuple[Path, asyncio.Server]:
     browser_url = f"http://127.0.0.1:{browser_cdp_port}"
     sock = chrome_mcp_socket(home, browser_cdp_port)
-    sock.parent.mkdir(parents=True, exist_ok=True)
+    ensure_mcp_socket_parent(sock)
     # meiva:note
     # Single-instance guard: probe before unlinking so a live daemon's socket is never stolen.
     if await socket_in_use(sock):

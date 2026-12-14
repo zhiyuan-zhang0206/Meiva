@@ -51,7 +51,7 @@ from base.host.system.probes import permissions_helper_incapability
 from base.log import logger
 from base.native_process.code_version import CodeVersion
 from base.native_process.loaded_commit import LoadedCommit
-from base.paths import computer_mcp_socket, meiva_home
+from base.paths import computer_mcp_socket, ensure_mcp_socket_parent, meiva_home
 from base.sessions.helperproc import helper_client
 from base.telemetry import build_pipeline
 from base.telemetry.process_logging import init_gateway_process
@@ -631,7 +631,7 @@ async def run(
         darwin_sqlite=darwin_sqlite,
     )
     path = Path(daemon._sock)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    ensure_mcp_socket_parent(path)
     if await socket_in_use(path):
         logger.error(
             "[computer-mcp] socket {} already served by a live daemon; refusing to start", path
