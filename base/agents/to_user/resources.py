@@ -57,7 +57,11 @@ def markdown_links(content: str) -> Generator[str]:
     while pending:
         token = pending.pop()
         pending.extend(token.children or [])
-        if token.type == "link_open" and isinstance(href := token.attrGet("href"), str):
+        if token.type in ("html_inline", "html_block"):
+            scanner = _RawHtmlReferences()
+            scanner.feed(token.content)
+            yield from scanner.hrefs
+        elif isinstance(href := token.attrGet("href" if token.type == "link_open" else "src"), str):
             yield href
 
 

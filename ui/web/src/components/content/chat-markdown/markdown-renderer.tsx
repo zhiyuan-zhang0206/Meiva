@@ -14,7 +14,8 @@ import type { Plugin, PluggableList } from "unified";
 
 import { CopyButton } from "@/components/content/copy-button";
 import { isFilePath } from "@/components/content/file-path-utils";
-import { markdownImageUrl, resolveWorkspaceReference } from "../markdown-image-url";
+import { encodeFile } from "@/lib/context/reference-url";
+import { markdownImageUrl } from "../markdown-image-url";
 import { mayBeMarkdownMetadata } from "@/lib/markdown/streaming-repair";
 import { API_BASE } from "@/lib/transport/api-base";
 import { MermaidCode, ScrollCodeBlock } from "../mermaid-code";
@@ -163,29 +164,31 @@ export function isMarkdownMetadataOnly(content: string): boolean {
   return !hasVisibleContent;
 }
 
-interface OperatorImages {
+export interface OperatorImages {
   scope: string;
   workspace?: OwnerWorkspace;
   base: string;
   replyReference?: boolean;
+  sourceItemId?: string;
+  via?: readonly string[];
 }
 
 function OperatorImage({ src, alt, operator }: { src: string; alt?: string; operator: OperatorImages }) {
-  const path = ownerResourcePath(operator.base, src);
+  const path = ownerResourcePath(operator, src);
   const workspace = operator.workspace;
-  const preview = useOwnerFileUrl(operator.scope, path ?? "", path !== null && workspace
-    ? (signal) => workspace.file(path, signal) : undefined);
+  const preview = useOwnerFileUrl(operator.scope, JSON.stringify([path, operator.sourceItemId, operator.via]), path !== null && workspace
+    ? (signal) => workspace.file(path, signal, operator.sourceItemId, operator.via) : undefined);
   return preview.url ? <MarkdownZoomableImage src={preview.url} alt={alt} /> : <span>{alt}</span>;
 }
 
-function ownerResourcePath(base: string, reference: string): string | null {
-  if (/^(?:[a-z][a-z+.-]*:|\/\/)/i.test(reference) && !reference.startsWith("file://")) return null;
-  try {
-    const target = decodeURIComponent(reference.replace(/^file:\/\//, ""));
-    return base ? resolveWorkspaceReference(base, target) : target.replace(/^\.\//, "");
-  } catch {
-    return null;
-  }
+function ownerResourcePath(operator: OperatorImages, reference: string): string | null {
+  const fileUri = /^file:\/\/(?:localhost)?(?=\/)/i;
+  if (reference.startsWith("#") ||
+      (/^(?:[a-z][a-z+.-]*:|\/\/)/i.test(reference) && !fileUri.test(reference))) return null;
+  if (operator.sourceItemId || !operator.base || fileUri.test(reference)) return reference;
+  if (reference.startsWith("/") || reference.startsWith("~/")) return reference;
+  const slash = operator.base.lastIndexOf("/");
+  return encodeFile(operator.base.slice(0, slash + 1)) + reference;
 }
 
 const createDefaultComponents = (onOpenFile: (path: string, lineRange?: string) => void, imageUrl: (src: string) => string, operator?: OperatorImages): Components => ({
@@ -208,8 +211,7 @@ const createDefaultComponents = (onOpenFile: (path: string, lineRange?: string) 
           onClick={(e) => {
             if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
             e.preventDefault();
-            const path = operator?.replyReference ? href :
-              operator ? ownerResourcePath(operator.base, fileMatch.path) : fileMatch.path;
+            const path = operator && href ? ownerResourcePath(operator, href) : fileMatch.path;
             if (path) onOpenFile(path, fileMatch.lineRange);
           }}
           className={cn("cursor-pointer", props.className)}
@@ -218,6 +220,7 @@ const createDefaultComponents = (onOpenFile: (path: string, lineRange?: string) 
         </a>
       );
     }
+    if (operator && href && !/^(?:https?:|mailto:|#)/i.test(href)) return <span>{children}</span>;
     return external ? (
       <a href={href} {...props} target="_blank" rel="noopener noreferrer">
         {children}

@@ -25,6 +25,7 @@ from base.agents.to_user.owner_workspace import (
     WorkspaceFileChangedError,
     WorkspaceFileChunk,
     read_owner_linked_file,
+    read_owner_workspace,
 )
 from base.agents.to_user.resources import resource_path
 from base.config import settings
@@ -299,7 +300,7 @@ def test_owner_file_link_visits_an_external_development_worktree(tmp_path: Path)
     home = tmp_path.resolve()
     workspace = home / "workspace"
     workspace.mkdir()
-    target = home / ".codex" / "worktrees" / "a project" / "repo" / "docs" / "\u6d4b\u8bd5 notes.md"
+    target = home / ".worktrees" / "a project" / "repo" / "docs" / "\u6d4b\u8bd5 notes.md"
     target.parent.mkdir(parents=True)
     text = "Only the published document."
     _ = target.write_text(text)
@@ -349,6 +350,7 @@ def test_owner_file_link_normalizes_agent_cwd_and_platform_paths(tmp_path: Path)
         "/dev/urandom",
         "~/Library/Keychains/login.keychain-db",
         "~/.ssh/id_ed25519",
+        "~/.codex/worktrees/report.md",
         "~/authority/public-name.md",
         "other.pem",
         "/previous/.meiva/workspaces/43/notes.md",
@@ -370,7 +372,6 @@ def test_owner_file_link_rejects_protected_or_foreign_paths(tmp_path: Path, href
         "[different](other.md)",
         "`[hidden](report.md)`",
         "```text\n[hidden](report.md)\n```",
-        '<a href="report.md">HTML only</a>',
     ],
 )
 def test_owner_file_link_requires_a_rendered_markdown_link(tmp_path: Path, markdown: str) -> None:
@@ -408,3 +409,39 @@ def test_owner_linked_file_rechecks_the_exact_regular_file(tmp_path: Path) -> No
     os.link(target, alias.with_suffix(".hardlink"))
     with pytest.raises(ValueError, match="single-link"):
         _ = read_owner_linked_file(workspace, home, target, request, alias=None)
+
+
+@pytest.mark.parametrize("folder", [".github/workflows", ".worktrees/check"])
+def test_owner_workspace_normalizes_markdown_targets(tmp_path: Path, folder: str) -> None:
+    workspace = tmp_path.resolve()
+    target = workspace / folder / "review \u5de5\u4f5c.md"
+    target.parent.mkdir(parents=True)
+    _ = target.write_text("review")
+    relative = quote(target.relative_to(workspace).as_posix())
+    for href in (
+        f"./scratch/../{relative}#section",
+        f"file://localhost{quote(str(target))}#L10-20",
+    ):
+        file = read_owner_workspace(
+            workspace, OwnerWorkspaceRead(agent=_AGENT, mode="content", path=href)
+        )
+        assert isinstance(file, WorkspaceFileResponse)
+        assert file.content == "review"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "../note.md",
+        ".git/config",
+        ".env.local",
+        "work/node.json",
+        "work/credentials.json",
+        "client.pem",
+    ],
+)
+def test_owner_workspace_rejects_protected_targets(tmp_path: Path, path: str) -> None:
+    with pytest.raises(ValueError):
+        _ = read_owner_workspace(
+            tmp_path.resolve(), OwnerWorkspaceRead(agent=_AGENT, mode="content", path=path)
+        )

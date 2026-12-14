@@ -259,10 +259,15 @@ class OperatorAttempt:
 def permits_operator_payload(
     grant: OperatorPeerGrant, action: OperatorAction, values: dict[str, JsonValue]
 ) -> bool:
-    needs_timeline = (action in {"send", "attachment"} and values.get("quote") is not None) or (
-        action == "workspace_files" and values.get("source_item_id") is not None
+    if action == "workspace_files" and (source := values.get("source_item_id")) is not None:
+        if isinstance(source, str) and source.startswith("owner-doc:"):
+            return "workspace_document" in grant.actions
+        return "timeline" in grant.actions
+    return (
+        action not in {"send", "attachment"}
+        or values.get("quote") is None
+        or "timeline" in grant.actions
     )
-    return not needs_timeline or "timeline" in grant.actions
 
 
 def operator_attempt(

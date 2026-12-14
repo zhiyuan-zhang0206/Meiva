@@ -229,7 +229,7 @@ class LocalRoutes:
         if self.linked_files is None or workspace is None:
             return None
         roots = (path for path in self.workspaces.values() if path != workspace)
-        return replace(self.linked_files, protected=(*self.linked_files.protected, *roots))
+        return replace(self.linked_files, sibling_workspaces=tuple(roots))
 
     async def apply_operator(
         self,

@@ -18,7 +18,7 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from pydantic import UUID7, BaseModel, ConfigDict, Field, model_validator
+from pydantic import UUID7, BaseModel, ConfigDict, Field, JsonValue, TypeAdapter, model_validator
 
 from base.agents.messages.quote import OwnerChatQuote
 from base.agents.to_user.models import WorkspaceDocumentKind
@@ -108,6 +108,21 @@ def _owner_origin(value: str) -> str:
 
 type CallOwner = Callable[[str, dict[str, object]], Awaitable[Response]]
 type RequestedGeneration = Annotated[int | None, Query(ge=0, le=MAX_SEQ)]
+_FILE_VALUES = TypeAdapter(dict[str, JsonValue])
+
+
+async def _workspace_read(read: Awaitable[Response]) -> Response:
+    try:
+        response = await read
+    except HTTPException as error:
+        if error.status_code != 503:
+            raise
+        return JSONResponse({"code": "file_host_unreachable"}, status_code=503)
+    if response.status_code == 400:
+        values = _FILE_VALUES.validate_json(bytes(response.body))
+        if values.get("code") == "file_outside_scope":
+            response.status_code = 403
+    return response
 
 
 def _agent_routes(sessions: NodeSessions, call_owner: CallOwner) -> APIRouter:
@@ -218,20 +233,26 @@ def _agent_routes(sessions: NodeSessions, call_owner: CallOwner) -> APIRouter:
         offset: Annotated[int, Query(ge=0, le=50 << 20)] = 0,
         version: Annotated[str | None, Query(pattern=r"^[0-9a-f]{64}$")] = None,
         source_item_id: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
+        via: Annotated[
+            list[Annotated[str, Field(min_length=1, max_length=2048)]] | None, Query(max_length=8)
+        ] = None,
     ) -> Response:
         if mode == "list" and source_item_id is not None:
-            raise HTTPException(400, "Message file links do not grant directory listing")
-        return await invoke(
-            "workspace_files",
-            agent,
-            generation,
-            {
-                "mode": mode,
-                "path": path,
-                "offset": offset,
-                "version": version,
-                **({"source_item_id": source_item_id} if source_item_id is not None else {}),
-            },
+            return JSONResponse({"code": "file_outside_scope"}, status_code=403)
+        return await _workspace_read(
+            invoke(
+                "workspace_files",
+                agent,
+                generation,
+                {
+                    "mode": mode,
+                    "path": path,
+                    "offset": offset,
+                    "version": version,
+                    **({"source_item_id": source_item_id} if source_item_id is not None else {}),
+                    **({"via": via} if via else {}),
+                },
+            )
         )
 
     @router.post("/{agent}/attachments/{attachment}/parts")
@@ -377,6 +398,8 @@ def create_app(
             reply = await owner.post(path, json=payload)
         except httpx.RequestError as exc:
             raise HTTPException(503, "Local agent owner is unavailable") from exc
+        if reply.status_code == 403 and reply.content == b'{"error":"operator peer proof refused"}':
+            return JSONResponse({"code": "request_verification_failed"}, status_code=403)
         content_types = reply.headers.get_list("content-type")
         if (
             len(content_types) != 1

@@ -2,6 +2,7 @@ import base64
 import hashlib
 import mimetypes
 import os
+import posixpath
 import stat
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
@@ -18,6 +19,7 @@ from base.agents.to_user.models import (
     WorkspaceDirListing,
     WorkspaceFileResponse,
 )
+from base.agents.to_user.owner_links import ordinary_component, written_path
 from base.agents.to_user.resources import open_workspace_directory
 
 _FILE_LIMIT = 50 << 20
@@ -44,6 +46,10 @@ class WorkspaceFileChangedError(ValueError):
     pass
 
 
+class WorkspaceDirectoryError(ValueError):
+    pass
+
+
 class OwnerWorkspaceRead(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     agent: UUID7
@@ -52,6 +58,10 @@ class OwnerWorkspaceRead(BaseModel):
     offset: Annotated[int, Field(ge=0, le=_FILE_LIMIT)] = 0
     version: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None = None
     source_item_id: Annotated[str, Field(min_length=1, max_length=200)] | None = None
+
+    via: Annotated[
+        list[Annotated[str, Field(min_length=1, max_length=2048)]], Field(max_length=8)
+    ] = Field(default_factory=list)
 
 
 class WorkspaceFileChunk(BaseModel):
@@ -73,7 +83,7 @@ def workspace_path(value: str) -> tuple[str, ...]:
 
 
 def _valid_component(value: str) -> bool:
-    return bool(value and not value.startswith(".") and "\\" not in value and value.isprintable())
+    return ordinary_component(value)
 
 
 def passive_content_type(name: str) -> str:
@@ -120,6 +130,8 @@ def _open_file(
         handle = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
         try:
             info = os.fstat(handle)
+            if stat.S_ISDIR(info.st_mode):
+                raise WorkspaceDirectoryError("Directories cannot be opened as a file")
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                 raise ValueError("Workspace entries must be single-link regular files")
             yield directory, handle, name, info
@@ -171,15 +183,20 @@ def _chunk(
     )
 
 
+def normalized_workspace_path(workspace: Path, href: str) -> tuple[str, ...]:
+    supplied = written_path(href) if href else ""
+    clean = Path(posixpath.normpath(supplied))
+    if clean.is_absolute():
+        clean = clean.relative_to(workspace)
+    return workspace_path("/".join(clean.parts))
+
+
 def read_owner_workspace(
     workspace: Path, request: OwnerWorkspaceRead
 ) -> WorkspaceDirListing | WorkspaceFileResponse | WorkspaceFileChunk:
-    if request.source_item_id is not None:
+    if request.source_item_id is not None or request.via:
         raise ValueError("A linked file requires its verified message")
-    supplied = request.path
-    if supplied.startswith("/"):
-        supplied = Path(supplied).relative_to(workspace).as_posix()
-    parts = workspace_path(supplied)
+    parts = normalized_workspace_path(workspace, request.path)
     relative = "/".join(parts)
     root = FileRoot(kind="workspace", path="", agent_id=None)
     if request.mode == "list":

@@ -65,22 +65,29 @@ export function PanelBar({ agentId, mobile, inspecting, hasOngoing = false, onIn
               const active = !showingOngoing && sameFile(shownFile, tab);
               const name = fileName(tab.path);
               return (
-                <div key={`${machineOf(tab)}:${tab.path}`} className={cn(tabClass(active), "pr-0")}>
-                  <button type="button" role="tab" aria-selected={active} onClick={() => selectTab(tab)} className={cn("items-center self-stretch", MIN_W_0, FLEX)}>
-                    <span className="max-w-40 truncate" title={tab.path}>{name}</span>
-                  </button>
-                  <SidebarIconButton
-                    label={t("filesClose", { name })}
-                    onClick={() => closeTab(tab)}
-                  >
-                    <X aria-hidden className={ICON_SIZE_CLASS} />
-                  </SidebarIconButton>
-                </div>
+                <ClosableFileTab key={`${machineOf(tab)}:${tab.path}`} selected={active} name={name} path={tab.path}
+                  onSelect={() => selectTab(tab)} onClose={() => closeTab(tab)} />
               );
             })}
         </ContextTabs>
       )}
     />
+  );
+}
+
+export function ClosableFileTab({ selected, name, path, onSelect, onClose }: {
+  selected: boolean; name: string; path: string; onSelect: () => void; onClose: () => void;
+}) {
+  const t = useTranslations("toUser");
+  return (
+    <div className={cn(tabClass(selected), "pr-0")}>
+      <button type="button" role="tab" aria-selected={selected} onClick={onSelect} className={cn("items-center self-stretch", MIN_W_0, FLEX)}>
+        <span className="max-w-40 truncate" title={path}>{name}</span>
+      </button>
+      <SidebarIconButton label={t("filesClose", { name })} onClick={onClose}>
+        <X aria-hidden className={ICON_SIZE_CLASS} />
+      </SidebarIconButton>
+    </div>
   );
 }
 

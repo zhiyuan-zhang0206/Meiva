@@ -243,6 +243,21 @@ describe("live Chat transport", () => {
     ]);
   });
 
+  it.each([
+    [404, "file_not_found", "File not found."],
+    [403, "file_outside_scope", "This file is outside the permitted access scope."],
+    [409, "file_generation_changed", "The agent's placement changed. Refresh the conversation and try again."],
+    [503, "file_host_unreachable", "The agent's host is temporarily unreachable."],
+    [403, "request_verification_failed", "The node could not verify the Chat request."],
+  ])("reports workspace error %s %s", async (status, code, message) => {
+    const agent = { ...live, capabilities: { ...live.capabilities, workspace_files: true } };
+    const { client } = await connected((path) => Promise.resolve(path === rosterPath
+      ? Response.json({ agents: [agent] })
+      : Response.json({ code }, { status })));
+    const [row] = await client.roster(signalled);
+    await expect(client.workspace(row).content("report.md", signalled)).rejects.toMatchObject({ status, code, message });
+  });
+
   it("keeps earlier completed messages on the terminal page outside the inbox cursor", async () => {
     const prior = [
       { id: "a".repeat(64), role: "user", content: "An earlier question", created_at: "2026-01-15T08:00:00Z" },

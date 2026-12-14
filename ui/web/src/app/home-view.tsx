@@ -229,27 +229,21 @@ export function HomePageView(props: HomePageProps) {
   };
   const workspaceFile = current?.workspaceFile;
   const openedWorkspaceFiles = useRef(new WeakSet<NonNullable<typeof workspaceFile>>());
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (workspaceFile === undefined || openedWorkspaceFiles.current.has(workspaceFile)) return;
-    let active = true;
-    queueMicrotask(() => {
-      if (!active) return;
-      openedWorkspaceFiles.current.add(workspaceFile);
-      if (currentInspecting) setCurrentChoice(currentOngoing, false);
-      openContext();
-    });
-    return () => { active = false; };
+    openedWorkspaceFiles.current.add(workspaceFile);
+    // Exit Inspector before paint when a file is opened or restored from browser history.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (currentInspecting) setCurrentChoice(currentOngoing, false);
+    openContext();
   }, [workspaceFile, currentInspecting, currentOngoing, openContext, setCurrentChoice]);
   useWorkspaceFileHistory(activeId, (agentId) => {
     openContext();
     inspector.setOpen(false, agentId);
   });
-  // meiva:note
-  // The file viewer fills the page in place of the conversation (desktop only); the sidebar stays.
   const viewerMaximized = useWorkspaceFileStore((s) => s.maximized);
   const maximizeContext = isLarge && showContext && viewerMaximized;
   const dismissContext = () => {
-    current?.openWorkspaceFile?.(undefined);
     const files = useWorkspaceFileStore.getState();
     if (files.activeFile?.agentId === activeId && useStore.getState().activeId === activeId) {
       files.closeFile();

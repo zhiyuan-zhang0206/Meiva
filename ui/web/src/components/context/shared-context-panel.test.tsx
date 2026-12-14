@@ -173,18 +173,18 @@ it.each([false, true])("renders current workspace documents and separates absenc
   expect(await screen.findByRole("heading", { name: "Current work" })).toBeTruthy();
   expect(screen.queryByRole("link", { name: "Private" })).toBeNull();
   expect(screen.getByTestId("path-bar").textContent).toContain("to_user.md");
-  expect(readDocument).toHaveBeenCalledTimes(1);
+  expect(readDocument.mock.calls.map(([kind]) => kind)).toEqual(["to-user", "ongoing"]);
   fireEvent.click(screen.getByRole("tab", { name: "Ongoing" }));
   expect(await screen.findByText("No ongoing items")).toBeTruthy();
   expect(screen.getByTestId("path-bar").textContent).toContain("ongoing.md");
   expect(readDocument.mock.calls.at(-1)?.[0]).toBe("ongoing");
   readDocument.mockRejectedValueOnce(new ApiError(403, "Denied"));
-  await act(() => qc.invalidateQueries({ queryKey: liveWorkspaceQueryKey(agent, node, generation) }));
+  await act(() => qc.invalidateQueries({ queryKey: [...liveWorkspaceQueryKey(agent, node, generation), "ongoing"] }));
   expect(await screen.findByTestId("document-failure")).toBeTruthy();
   expect(screen.queryByText("No ongoing items")).toBeNull();
 
   readDocument.mockResolvedValueOnce({ content: "## New work", modified_at: "2026-12-13T09:00:00Z" });
-  await act(() => qc.invalidateQueries({ queryKey: liveWorkspaceQueryKey(agent, node, generation) }));
+  await act(() => qc.invalidateQueries({ queryKey: [...liveWorkspaceQueryKey(agent, node, generation), "ongoing"] }));
   expect(await screen.findByRole("heading", { name: "New work" })).toBeTruthy();
   expect(transport.getWorkspaceFile).not.toHaveBeenCalled();
   expect(transport.getToUser).not.toHaveBeenCalled();
@@ -536,4 +536,82 @@ it("switches the archived panel from Ongoing to an authorized Inspector and back
   } finally {
     act(() => useStore.setState({ activeId: null }));
   }
+});
+
+it("opens Owner document references, keeps tree folders and file tabs, and restores document scroll", async () => {
+  const agent = "0190a000-0000-7000-8000-000000000001";
+  const generation = 3;
+  const node = "mini";
+  const modified_at = "2026-12-13T08:00:00Z";
+  const root = { kind: "workspace", path: "", agent_id: null } as const;
+  const source = `owner-doc:${agent}:${generation}:to-user`;
+  const report = { path: "reports/a.md", name: "a.md", kind: "file", size: 11, modified_at } as const;
+  const loadImage = vi.fn(() => Promise.resolve(new Blob(["image"], { type: "image/png" })));
+  const workspace: NonNullable<LiveContinuationView["workspace"]> = {
+    list: (path) => Promise.resolve({ path: path ?? "", root, parent: path ? "" : null, truncated: false,
+      entries: path ? [report] : [{ path: "reports", name: "reports", kind: "dir", size: null, modified_at }] }),
+    content: (path) => Promise.resolve({ path: path.replace(/^\.\//, "").split("#", 1)[0], root,
+      name: "a.md", extension: ".md", size: 11, binary: false, content: "# Report", modified_at }),
+    file: loadImage,
+  };
+  const readDocument: LiveContinuationView["readDocument"] = (kind) => Promise.resolve({
+    modified_at,
+    content: kind === "ongoing" ? "# In progress" : "# Shared notes\n[Read report](./reports/a.md#L2)\n![Plot](./plot.png)",
+  });
+  const open = vi.fn();
+  function Panel() {
+    const [ongoing, setOngoing] = useState(false);
+    const [active, select] = useState<LiveContinuationView["workspaceFile"]>();
+    const [tabs, setTabs] = useState<NonNullable<LiveContinuationView["workspaceTabs"]>>([]);
+    return <CurrentSharedContextPanel metadata={{ node, harness: "codex" }}
+      conversation={{ agent, generation, workspace, readDocument, workspaceFile: active, workspaceTabs: tabs,
+        openWorkspaceFile: (path, lineRange, sourceItemId, via) => {
+          open(path, lineRange, sourceItemId, via);
+          const next = path ? { path, lineRange, sourceItemId, via } : undefined;
+          select(next);
+          if (next) setTabs((old) => [...old.filter((file) => file.path !== path), next]);
+        },
+        closeWorkspaceTab: (file) => { setTabs((old) => old.filter((tab) => tab !== file)); select(undefined); },
+      }}
+      mobile={false} inspecting={false} ongoing={ongoing}
+      onDocument={setOngoing} onClose={vi.fn()} onInspect={vi.fn()} />;
+  }
+  renderPanel(<ApiProvider api={transport} frozenChat><Panel /></ApiProvider>);
+  expect(await screen.findByRole("img", { name: "Has ongoing items" })).toBeTruthy();
+  const image = await screen.findByRole("img", { name: "Plot" });
+  expect(image.className).toContain("cursor-zoom-in");
+  expect(loadImage).toHaveBeenCalledWith("./plot.png", expect.anything(), source, undefined);
+  readingArea().scrollTop = 240;
+  fireEvent.click(screen.getByRole("link", { name: "Read report" }));
+  expect(open).toHaveBeenLastCalledWith("./reports/a.md#L2", "2", source, undefined);
+  expect(await screen.findByTestId("workspace-code-content")).toBeTruthy();
+  expect(screen.getByTestId("file-line-range-badge").textContent).toBe("#L2");
+  const fileBar = screen.getByTestId("path-bar");
+  expect(fileBar.className).toContain("h-8");
+  fireEvent.click(screen.getByRole("button", { name: "Edit the path" }));
+  const pathInput = screen.getByRole("textbox", { name: "Path" });
+  expect(screen.getByTestId("path-bar").className).toContain("h-8");
+  fireEvent.keyDown(pathInput, { key: "Escape" });
+  expect(screen.queryByRole("textbox", { name: "Path" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Workspace" }));
+  expect(await screen.findByRole("menuitem", { name: "reports" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("menuitem", { name: "reports" }));
+  expect(await screen.findByRole("menuitem", { name: "a.md" })).toBeTruthy();
+  fireEvent.keyDown(document, { key: "Escape" });
+
+  fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+  fireEvent.click(await screen.findByRole("button", { name: "reports" }));
+  fireEvent.click(await screen.findByRole("button", { name: "a.md" }));
+  expect(await screen.findByRole("heading", { name: "Report" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("tab", { name: "Shared context" }));
+  expect(readingArea().scrollTop).toBe(240);
+  expect(screen.getAllByRole("tab", { name: "a.md" })).toHaveLength(2);
+
+  act(() => useWorkspaceFileStore.getState().setMaximized(true));
+  expect(screen.getByRole("tree")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "a.md" })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Shared notes" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("tab", { name: /Ongoing/ }));
+  expect(await screen.findByRole("heading", { name: "In progress" })).toBeTruthy();
+  expect(screen.getByRole("tree")).toBeTruthy();
 });

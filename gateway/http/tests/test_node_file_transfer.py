@@ -103,7 +103,8 @@ async def _exercise_workspace(client: httpx.AsyncClient, directory: Path) -> Non
     assert inspected.content == "# Agent report" and inspected.path == "artifact.md"
     for forbidden in ("../outside.md", ".internal", "external.md"):
         refused = await client.get(f"{route}/content", params={"generation": 0, "path": forbidden})
-        assert refused.status_code == 404
+        assert refused.status_code == 403
+        assert refused.json()["code"] == "file_outside_scope"
     data = b"report content\0" * 230_000
     _ = (directory / "download.bin").write_bytes(data)
     path = f"{route}/raw"

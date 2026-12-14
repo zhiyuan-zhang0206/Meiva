@@ -9,8 +9,8 @@ export type FileRequest = (path: string, signal?: AbortSignal, body?: unknown) =
 
 export interface OwnerWorkspace {
   list(path: string | undefined, signal: AbortSignal): Promise<WorkspaceDirListing>;
-  content(path: string, signal: AbortSignal, sourceItemId?: string): Promise<WorkspaceFileResponse>;
-  file(path: string, signal: AbortSignal, sourceItemId?: string): Promise<Blob>;
+  content(path: string, signal: AbortSignal, sourceItemId?: string, via?: readonly string[]): Promise<WorkspaceFileResponse>;
+  file(path: string, signal: AbortSignal, sourceItemId?: string, via?: readonly string[]): Promise<Blob>;
 }
 
 export interface OwnerAttachmentUpload {

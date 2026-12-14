@@ -155,6 +155,7 @@ def linked_file_policy(
         tuple(path.resolve() for path in protected if path is not None),
         darwin,
         (workspaces_path(home), *(scope.profile.workspace_root for scope in births)),
+        (workspaces_path(home), workspaces_path(user_home / ".meiva")),
     )
 
 
