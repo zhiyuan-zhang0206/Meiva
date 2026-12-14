@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from sqlite3 import Connection
+from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
 from base.agents.inbox import sqlite_store
@@ -242,6 +243,22 @@ class OwnerLocalWrites:
             if state.placement.owner_node is None:
                 raise NotCurrentOwnerError(f"no known placement for agent {target}")
             return trust, state.placement, chain
+
+    def read_roster_placements(self, agents: Sequence[UUID]) -> Generator[PlacementPrefix]:
+        if not agents:
+            return
+        _ = self.read_membership_snapshot()
+        for agent in agents:
+            try:
+                database = self._agent_database(agent)
+                if not database.is_file():
+                    continue
+                with read_transaction(database, timeout_s=self.node.timeout_s) as conn:
+                    placement = self._authority(agent).read(conn).placement
+            except (OSError, SQLiteError, ValueError):
+                continue
+            if placement.owner_node == self.node.local_node:
+                yield placement
 
     def update_publication_read_state(
         self,

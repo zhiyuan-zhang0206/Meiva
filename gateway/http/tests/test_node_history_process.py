@@ -340,6 +340,15 @@ async def test_node_import_history_requires_proof_and_local_ownership(
         assert sha256(database.read_bytes()).digest() == before
         assert not (home / "claude-config" / "launches").exists()
 
+        saved = database.rename(database.with_suffix(".saved"))
+        try:
+            roster = await web.get("/api/node/agents")
+            assert roster.status_code == 200
+            assert _RECEIPT.validate_json(roster.content) == {"agents": []}
+            assert not database.exists()
+        finally:
+            _ = saved.rename(database)
+
         origin = signed_origin()
         authority = AgentAuthorityStore(CLUSTER, AGENT, "mini")
         with write_transaction(database, darwin=False, timeout_s=3) as conn:
@@ -349,6 +358,9 @@ async def test_node_import_history_requires_proof_and_local_ownership(
                 chain=[origin, signed_handoff(origin, "air")],
             )
         assert (await web.get(history)).status_code == 503
+        roster = await web.get("/api/node/agents")
+        assert roster.status_code == 200
+        assert _RECEIPT.validate_json(roster.content) == {"agents": []}
 
 
 def _blocked_proof(database: Path, receipt: Path, *, case: str) -> tuple[str, Path]:
