@@ -72,38 +72,42 @@ class ObservedOwnerTurn:
     draft_origin: tuple[str, int] | None = None
     draft_input: tuple[str, int] | None = None
     steering: ProviderChatSteering | None = None
-    pending: str | None = None
+    pending: dict[str, None] = field(default_factory=dict[str, None])
     inputs: list[str] = field(default_factory=list[str])
     defer: bool = False
+    batch_steering: bool = False
 
     async def _offer(self, session: _Session, target: tuple[str, int]) -> None:
         if (steering := self.steering) is None:
             return
         steering.wake.clear()
-        entry = await steering.prepare()
-        if entry is None:
-            return
-        if not await session.steer(entry, *target):
-            steering.reject(entry.key)
-            self.defer = True
-            return
-        self.pending = entry.key
+        while True:
+            entry = await steering.prepare()
+            if entry is None:
+                return
+            if not await session.steer(entry, *target):
+                steering.reject(entry.key)
+                self.defer = True
+                return
+            self.pending[entry.key] = None
+            if not self.batch_steering:
+                return
 
     def _observe_steering(self, event: BridgeEvent) -> None:
         steering, pending = self.steering, self.pending
-        if steering is None or pending is None:
+        if steering is None or not pending:
             return
-        if isinstance(event, InputInContext) and event.key == pending:
+        if isinstance(event, InputInContext) and event.key in pending:
             if event.turn_id != self.turn_id:
                 raise OwnerHarnessStreamError("Steered input was attributed outside its foreground")
-            steering.acknowledge(pending)
-            self.inputs.append(pending)
-            self.pending = None
+            steering.acknowledge(event.key)
+            self.inputs.append(event.key)
+            del pending[event.key]
             steering.wake.set()
-        elif isinstance(event, (InputRejected, InputLost)) and event.key == pending:
+        elif isinstance(event, (InputRejected, InputLost)) and event.key in pending:
             if isinstance(event, InputRejected):
-                steering.reject(pending)
-                self.pending = None
+                steering.reject(event.key)
+                del pending[event.key]
             self.defer = True
 
     async def _events(
@@ -124,7 +128,7 @@ class ObservedOwnerTurn:
                 if (
                     target is not None
                     and self.turn_id == target[0]
-                    and self.pending is None
+                    and (self.batch_steering or not self.pending)
                     and not self.defer
                     and not reader.done()
                 ):
@@ -157,6 +161,7 @@ class ObservedOwnerTurn:
     ) -> OwnerHarnessOutcome:
         completed: list[OwnerHarnessOutcome] = []
         source = session.events() if events is None else events
+        self.batch_steering = isinstance(session, AgySession)
         async with (
             asyncio.TaskGroup() as tasks,
             aclosing(self._events(session, source, tasks)) as stream,
@@ -172,12 +177,12 @@ class ObservedOwnerTurn:
                     self.inputs.insert(0, key)
                     completed.append(replace(outcome, input_keys=tuple(self.inputs)))
                     if (
-                        self.pending is None
+                        not self.pending
                         or not isinstance(session, ClaudeSession)
                         or outcome.status != "completed"
                     ):
                         return replace(completed[0], following=tuple(completed[1:]))
-                    key = self.pending
+                    key = next(iter(self.pending))
                     self.turn_id = self.draft_origin = self.draft_input = None
                     self.in_context = False
                     self.inputs.clear()
@@ -197,10 +202,10 @@ class ObservedOwnerTurn:
         observe_claude_rate_limit: ClaudeRateLimitObserver | None,
     ) -> None:
         self._observe(event, key, expected_session, workspace)
-        if self.pending == key and isinstance(event, InputInContext) and event.key == key:
+        if key in self.pending and isinstance(event, InputInContext) and event.key == key:
             if self.steering is not None:
                 self.steering.acknowledge(key)
-            self.pending = None
+            self.pending.pop(key, None)
         else:
             self._observe_steering(event)
         if (
@@ -214,11 +219,7 @@ class ObservedOwnerTurn:
         if self.drafts is not None and self.turn_id == origin[0]:
             self.drafts.observe(event, origin[0], admitted=self.draft_input == origin)
         if self.work is not None:
-            accepted_keys = (
-                key,
-                *self.inputs,
-                *((self.pending,) if self.pending is not None else ()),
-            )
+            accepted_keys = (key, *self.inputs, *self.pending)
             await self.work.observe(
                 event,
                 origin,

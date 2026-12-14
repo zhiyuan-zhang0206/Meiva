@@ -1,18 +1,27 @@
 import asyncio
 import json
 import sys
-from contextlib import nullcontext
+from collections.abc import AsyncIterator
+from contextlib import aclosing, nullcontext
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
+from typing import cast
 
 import pytest
 
 from base.agents.history.timeline_item import TimelineItem
 from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
-from base.lm.harness import ProviderRecordProjection, TurnCompleted, TurnOrigin, TurnStarted
-from base.lm.harness.antigravity import AntigravityConfig
+from base.lm.harness import (
+    BridgeEvent,
+    InputInContext,
+    ProviderRecordProjection,
+    TurnCompleted,
+    TurnOrigin,
+    TurnStarted,
+)
+from base.lm.harness.antigravity import AgySession, AntigravityConfig
 from base.lm.harness.antigravity.transcript.input_store import (
     BoundInput,
     input_row_digest,
@@ -37,6 +46,10 @@ from services.agent_runner.agent_host.invocation.provider.agy_record import (
     read_agy_owner_reply,
     read_agy_reply_blocks,
     read_agy_reply_with_work,
+)
+from services.agent_runner.agent_host.invocation.provider.foreground import (
+    ObservedOwnerTurn,
+    ProviderChatSteering,
 )
 from services.agent_runner.agent_host.invocation.provider.owner_turn import (
     OwnerAgyResident,
@@ -596,3 +609,75 @@ def test_agy_seals_two_journal_bound_inputs_with_one_final_planner(tmp_path: Pat
         _ = prove_agy_owner_turn(
             tmp_path, _WORK_SESSION, key, witness, "end_turn", input_keys=(key,)
         )
+
+
+class _SteeringSession:
+    def __init__(self) -> None:
+        self.steered: list[str] = []
+
+    async def steer(self, entry: HarnessInput, turn_id: str, generation: int) -> bool:
+        del turn_id, generation
+        self.steered.append(entry.key)
+        return True
+
+
+async def test_antigravity_foreground_batches_new_steers_while_prior_inputs_are_pending() -> None:
+    wake = asyncio.Event()
+    prepared: list[HarnessInput] = []
+    acknowledgements: list[str] = []
+    rejected: list[str] = []
+    queued: asyncio.Queue[BridgeEvent | None] = asyncio.Queue()
+
+    async def prepare() -> HarnessInput | None:
+        return prepared.pop(0) if prepared else None
+
+    async def source() -> AsyncIterator[BridgeEvent]:
+        while (event := await queued.get()) is not None:
+            yield event
+
+    steering_session = _SteeringSession()
+    session = cast(AgySession, steering_session)
+    turn = ObservedOwnerTurn(
+        turn_id="turn-1",
+        draft_origin=("turn-1", 0),
+        steering=ProviderChatSteering(wake, prepare, acknowledgements.append, rejected.append),
+        batch_steering=True,
+    )
+
+    async def consume() -> None:
+        async with (
+            asyncio.TaskGroup() as tasks,
+            aclosing(turn._events(session, source(), tasks)) as events,
+        ):
+            async for _ in events:
+                pass
+
+    async def await_steered(expected: list[str]) -> None:
+        async with asyncio.timeout(5):
+            while steering_session.steered != expected:
+                await asyncio.sleep(0.001)
+
+    consumer = asyncio.create_task(consume())
+    try:
+        prepared.append(HarnessInput.of("first", "first"))
+        wake.set()
+        await await_steered(["first"])
+        assert list(turn.pending) == ["first"]
+
+        prepared.append(HarnessInput.of("second", "second"))
+        wake.set()
+        await await_steered(["first", "second"])
+        assert list(turn.pending) == ["first", "second"]
+        assert acknowledgements == []
+    finally:
+        queued.put_nowait(None)
+        await consumer
+
+    turn._observe_steering(InputInContext("first", "turn-1", 1))
+    assert acknowledgements == ["first"]
+    assert list(turn.pending) == ["second"]
+    turn._observe_steering(InputInContext("second", "turn-1", 1))
+    assert acknowledgements == ["first", "second"]
+    assert turn.inputs == ["first", "second"]
+    assert not turn.pending
+    assert not rejected

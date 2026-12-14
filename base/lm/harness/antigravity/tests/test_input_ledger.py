@@ -87,30 +87,29 @@ async def test_a_provider_error_without_a_receipt_drops_the_projection_candidate
         await harness.stop()
 
 
-async def test_steered_input_waits_for_its_own_result_without_legacy_marker(
+async def test_steered_input_settles_in_context_during_running_turn_without_legacy_marker(
     tmp_path: Path,
 ) -> None:
     harness = await start(tmp_path)
     try:
         await harness.session.deliver([HarnessInput.of("first", "hold")])
         tool = await harness.wait_for(lambda e: isinstance(e, ToolUse))
-        assert not any(isinstance(event, InputInContext) for event in harness.events)
-
-        await harness.session.deliver([HarnessInput.of("steer-live", "steer")])
         first_ack = await harness.wait_for(
             lambda e: isinstance(e, InputInContext) and e.key == "first"
         )
         assert first_ack.turn_id == tool.turn_id
-        assert [e.key for e in harness.events if isinstance(e, InputInContext)] == ["first"]
+
+        await harness.session.deliver([HarnessInput.of("steer-live", "steer")])
+        steer_ack = await harness.wait_for(
+            lambda e: isinstance(e, InputInContext) and e.key == "steer-live"
+        )
+        assert steer_ack.turn_id == tool.turn_id
         assert not any(isinstance(e, TurnCompleted) for e in harness.events)
         ledger = load_ledger(harness.home / LOGS / "meiva-inputs.jsonl")
         assert set(ledger.bound.values()) == {"first", "steer-live"}
 
         harness.release()
-        steer_ack = await harness.wait_for(
-            lambda e: isinstance(e, InputInContext) and e.key == "steer-live"
-        )
         done = await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
-        assert done.turn_id == tool.turn_id == steer_ack.turn_id
+        assert done.turn_id == tool.turn_id
     finally:
         await harness.stop()

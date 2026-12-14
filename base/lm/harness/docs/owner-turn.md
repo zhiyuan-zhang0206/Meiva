@@ -16,10 +16,15 @@ configuration belong in the provider profile or configured executable.
 
 ## Chat steering
 
-The Owner offers newly committed local and peer Chat receipts to the running
-foreground. The next eligible receipt is reserved before delivery and becomes
-visible when the provider confirms it in context. Explicit refusals return to
-the queue at the original position. A Claude input that the provider revives
+The agent host offers newly committed local and peer Chat receipts to the
+running foreground. The next eligible receipt is reserved before delivery and
+becomes visible when the provider confirms it in context. Antigravity drains
+every queued receipt into the active turn as steering prompts, so a later
+receipt does not wait for an earlier prompt result; the exact transcript row
+bound to a steered input key can confirm its in-context state during the active
+turn. Claude and Codex keep one outstanding steering input; Claude's reader
+stays with an input that revives as a successor turn. Explicit refusals return
+to the queue at the original position. A Claude input that the provider revives
 at a turn boundary stays with the same provider process and event reader.
 
 A provider answer receives one publication after the attributed inputs in
