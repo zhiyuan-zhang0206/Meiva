@@ -5,6 +5,7 @@ from collections.abc import Callable, Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
@@ -611,7 +612,12 @@ class OwnerLocalWrites:
     def occurrence_store(
         self, agent: UUID, *, settle_while_frozen: bool = False
     ) -> OccurrenceStorePort:
-        return _AgentOccurrences(self, parse_agent_uuid(agent), settle_while_frozen)
+        agent = parse_agent_uuid(agent)
+        return _AgentOccurrences(
+            partial(self._read_occurrence, agent),
+            partial(self.claim_occurrence, agent),
+            partial(self.transition_occurrence, agent, settle_while_frozen=settle_while_frozen),
+        )
 
     @contextmanager
     def schedule_transaction(
@@ -772,27 +778,6 @@ class OwnerLocalWrites:
 
 @dataclass(frozen=True, slots=True)
 class _AgentOccurrences:
-    writer: OwnerLocalWrites
-    agent: UUID
-    settle_while_frozen: bool
-
-    def read_occurrence(self, key: OccurrenceKey) -> OccurrenceRecord | None:
-        return self.writer._read_occurrence(self.agent, key)
-
-    def claim_occurrence(self, key: OccurrenceKey) -> ClaimStoreResult:
-        return self.writer.claim_occurrence(self.agent, key)
-
-    def transition_occurrence(
-        self,
-        key: OccurrenceKey,
-        transition: OccurrenceTransition,
-        *,
-        expected_generation: int,
-    ) -> TransitionStoreResult:
-        return self.writer.transition_occurrence(
-            self.agent,
-            key,
-            transition,
-            expected_generation=expected_generation,
-            settle_while_frozen=self.settle_while_frozen,
-        )
+    read_occurrence: partial[OccurrenceRecord | None]
+    claim_occurrence: partial[ClaimStoreResult]
+    transition_occurrence: partial[TransitionStoreResult]

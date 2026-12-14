@@ -34,10 +34,6 @@ from services.agent_runner.agent_host.invocation.agent_message_http import (
     agent_message_peer_route,
     unconfigured_exchange,
 )
-from services.agent_runner.agent_host.invocation.external.owner_agy_background import (
-    OwnerAgyBackground,
-)
-from services.agent_runner.agent_host.invocation.external.owner_harness import OwnerHarnessAdapter
 from services.agent_runner.agent_host.invocation.owner_boot import OwnerLocalBoot
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_turn import OwnerTurnExecutor
@@ -53,6 +49,13 @@ from .birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_
 from .config import AgentConfig, ManagedBirthFacts, NodeConfig, PeerConfig
 from .interactions.activity import OWNER_ACTIVITY_PATH, LocalOwnerActivity
 from .interactions.questions import OwnerQuestions
+from .interactions.runtime_overrides import (
+    RUNTIME_PATH,
+    RuntimeHarnesses,
+    RuntimeStore,
+    open_runtime_harnesses,
+    runtime_route,
+)
 from .interactions.timeline_turn import timeline_sender_lookup
 from .owner_sdk import OwnerSDKServer, owner_sdk_socket_path, serve_owner_sdk
 from .peer.agent_calls import AgentPeerCalls
@@ -75,8 +78,8 @@ from .peer.operator_activity import (
 from .peer.operator_relay import OperatorRelay, configure_operator_relay
 from .peer.operator_wire import MAX_OPERATOR_REQUEST, OPERATOR_PEER_PATH
 from .peer.owner_status import LiveOwnerStatusPeer, owner_status
-from .peer.queue_workers import QueueWake, monitor_residents, run_inbox, run_outbox, sweep_queues
-from .provider_settings import harness_config, harness_configs_for, live_handoff_models
+from .peer.queue_workers import QueueWake, run_outbox, sweep_queues
+from .provider_settings import harness_config, harness_configs_for
 from .provision import ProvisionedNode, ensure_placement_directory, provision
 from .routes import LocalRoutes, local_operator_routes, operator_worker_identities
 from .schedules import ScheduleLaunch, start_schedule_tasks
@@ -119,15 +122,14 @@ def _owner_turns(
     writes: OwnerLocalWrites,
     process: OwnerProcess,
     home: Path,
-    harness_configs: Mapping[UUID, OwnerHarnessConfig],
     active: set[UUID],
-    harness: OwnerHarnessAdapter,
+    harness: RuntimeHarnesses,
     sdk: OwnerSDKServer | None,
     watch: LiveChatWatch | None,
     activity: LocalOwnerActivity,
 ) -> tuple[OwnerTurnExecutor, dict[UUID, Harness]]:
     native = {agent: graph for agent, graph in process.native.items() if agent in active}
-    if active != harness_configs.keys() | native.keys():
+    if active != harness.settings.keys() | native.keys():
         raise RuntimeError("An active agent is missing its configured runtime")
 
     async def execute(request: OwnerTurnInput) -> OwnerTurnResult:
@@ -186,9 +188,20 @@ def _owner_turns(
         on_timeline_head=timeline_changed,
         observe_activity=activity.record,
     )
-    provider_roster = {agent: entry.harness for agent, entry in harness_configs.items()}
+    provider_roster = {agent: entry.harness for agent, entry in harness.settings.items()}
     provider_roster.update(dict.fromkeys(native, Harness.MEIVA))
     return turns, provider_roster
+
+
+def _agent_harness(process: OwnerProcess, home: Path, entry: AgentConfig) -> OwnerHarnessConfig:
+    return harness_config(
+        process.config,
+        home,
+        entry,
+        process.environ,
+        clock=process.clock.now,
+        managed_claude_credentials=process.managed_claude_credentials,
+    )
 
 
 def _start_live_chat(process: OwnerProcess, active: set[UUID]) -> LiveChatWatch | None:
@@ -231,7 +244,11 @@ async def serve_owner(
         lambda _: {},
     )
     writes = boot.open_writer(instance, local_node=config.node, darwin=process.darwin)
-    provisioned = await asyncio.to_thread(provision, writes, config, home=home, euid=process.euid)
+    runtime = RuntimeStore(writes, config)
+    resume_config = await asyncio.to_thread(runtime.load)
+    provisioned = await asyncio.to_thread(
+        provision, writes, resume_config, home=home, euid=process.euid
+    )
     grants = _machine_grants(config, provisioned.trust)
     remote_machines.update(
         (machine_schedule_principal(grant.source), grant.target)
@@ -239,11 +256,17 @@ async def serve_owner(
         if grant.audience == config.node
     )
     active.update(provisioned.local_agents)
+    effective = [
+        runtime.effective(e.agent, saved.pin)
+        if e.agent in active and (saved := runtime.saved.get(e.agent)) is not None
+        else e
+        for e in config.agents
+    ]
     harness_configs = harness_configs_for(
-        config,
+        config.model_copy(update={"agents": effective}),
         home,
         process.environ,
-        provisioned.local_agents,
+        active,
         clock=process.clock.now,
         managed_claude_credentials=process.managed_claude_credentials,
     )
@@ -280,14 +303,20 @@ async def serve_owner(
         sdk = await _start_sdk(
             serving, process, writes, peer, home, provisioned.aliases, delivery, watch
         )
-        harness, agy_background = _harness_runner(process, writes, harness_configs, sdk)
-        _ = await serving.enter_async_context(harness.resident_scope())
+        harness = await open_runtime_harnesses(
+            runtime,
+            harness_configs,
+            partial(_agent_harness, process, home),
+            process.clock,
+            sdk.tools if sdk is not None and config.enable_sdk else None,
+            serving,
+        )
         activity = LocalOwnerActivity(
             home / "turn-activity.sqlite3", config.node, process.darwin, process.clock.now
         )
         await asyncio.to_thread(activity.initialize)
         turns, provider_roster = _owner_turns(
-            writes, process, home, harness_configs, active, harness, sdk, watch, activity
+            writes, process, home, active, harness, sdk, watch, activity
         )
         for agent in active:
             _ = await asyncio.to_thread(turns.recover, agent)
@@ -309,8 +338,6 @@ async def serve_owner(
             harness,
             turns,
             provider_roster,
-            agy_background,
-            harness_configs,
             watch,
             activity,
         )
@@ -329,7 +356,7 @@ class _BirthWorkers:
     outbox: QueueWake
     delivery: AgentMessageDelivery | None
     peer: "_PeerWorker | None"
-    harness: OwnerHarnessAdapter
+    harness: RuntimeHarnesses
     turns: OwnerTurnExecutor
     roster: dict[UUID, Harness]
     births: dict[UUID, ManagedBirthFacts]
@@ -338,7 +365,7 @@ class _BirthWorkers:
     def start(self, agent: UUID) -> None:
         poll_s = self.process.config.poll_s
         _ = self.tasks.create_task(
-            run_inbox(self.turns, self.harness, agent, self.inbox.register(agent), self.stop)
+            self.harness.run_inbox(self.turns, agent, self.inbox.register(agent), self.stop)
         )
         if self.delivery is not None:
             exchange = unconfigured_exchange if self.peer is None else self.peer.exchange
@@ -361,18 +388,11 @@ class _BirthWorkers:
         facts = entry.managed_birth
         if facts is None:
             raise ValueError("New Agent has no permitted managed birth")
-        settings = harness_config(
-            self.process.config,
-            self.home,
-            entry,
-            self.process.environ,
-            clock=self.process.clock.now,
-            managed_claude_credentials=self.process.managed_claude_credentials,
-        )
+        settings = self.harness.make_settings(entry)
         _ = await asyncio.to_thread(ensure_placement_directory, self.writes, entry.agent)
         await asyncio.to_thread(self.writes.activate, entry.agent, entry.chain())
         _ = await asyncio.to_thread(self.turns.recover, entry.agent)
-        self.harness.register_birth(entry.agent, settings)
+        self.harness.register_birth(entry, settings)
         self.roster[entry.agent] = entry.harness
         self.births[entry.agent] = facts
         worker = managed_worker(facts, settings.model)
@@ -398,11 +418,9 @@ async def _run_live_services(
     delivery: AgentMessageDelivery | None,
     sdk: OwnerSDKServer | None,
     peer: "_PeerWorker | None",
-    harness: OwnerHarnessAdapter,
+    harness: RuntimeHarnesses,
     turns: OwnerTurnExecutor,
     provider_roster: dict[UUID, Harness],
-    agy_background: OwnerAgyBackground,
-    harness_configs: Mapping[UUID, OwnerHarnessConfig],
     watch: LiveChatWatch | None,
     activity: LocalOwnerActivity,
 ) -> None:
@@ -452,6 +470,7 @@ async def _run_live_services(
                 partial(fresh_agent, process.clock),
                 workers.register,
                 stop,
+                active=active,
             )
             sdk.register_managed_births(birth_service)
         local_routes = LocalRoutes(
@@ -463,7 +482,7 @@ async def _run_live_services(
             process.euid,
             config.history_reference_receipts(),
             config.blocked_history_receipts(),
-            agy_background,
+            harness.background,
             aliases=provisioned.aliases,
             managed_births=births,
             lookup_number=None if birth_service is None else birth_service.lookup,
@@ -474,15 +493,15 @@ async def _run_live_services(
             workspaces={entry.agent: entry.workspace for entry in config.agents},
             linked_files=process.linked_files,
             questions=OwnerQuestions(writes, process.clock.now),
+            models=harness.models,
             prove_reconciliation=harness.prove_reconciliation,
         )
-        models = live_handoff_models(harness_configs)
         operator_activity = OperatorActivity(
             writes,
             provider_roster,
             provisioned.aliases,
             harness.schedule_work,
-            models,
+            harness.models,
             worker_identities,
         )
         operator_relay = configure_operator_relay(
@@ -518,6 +537,9 @@ async def _run_live_services(
             extra_routes={
                 **local_operator_routes(local_routes, delivery, operator_relay),
                 ("POST", OWNER_ACTIVITY_PATH): read_usage,
+                ("POST", RUNTIME_PATH): runtime_route(
+                    harness, provider_roster, worker_identities, provisioned.aliases, birth_service
+                ),
                 **live_status.routes(),
             },
         )
@@ -526,14 +548,14 @@ async def _run_live_services(
         for agent in active:
             workers.start(agent)
         _ = tasks.create_task(sweep_queues(inbox, outbox, stop))
-        _ = tasks.create_task(monitor_residents(harness, stop, poll_s=config.poll_s))
+        _ = tasks.create_task(harness.monitor(stop, poll_s=config.poll_s))
         start_schedule_tasks(
             tasks,
             writes,
             config,
             process.schedules,
             process.clock.now,
-            {agent: entry.workspace for agent, entry in harness_configs.items()},
+            {agent: entry.workspace for agent, entry in harness.settings.items()},
             stop,
             delivery=delivery,
             sdk=sdk,
@@ -659,27 +681,6 @@ def _send_machine_schedule(
             "machine schedule receipt remains unknown"
         ) from None
     return True
-
-
-def _harness_runner(
-    process: OwnerProcess,
-    writes: OwnerLocalWrites,
-    configs: Mapping[UUID, OwnerHarnessConfig],
-    sdk: OwnerSDKServer | None,
-) -> tuple[OwnerHarnessAdapter, OwnerAgyBackground]:
-    agy_homes = {
-        agent: entry.provider_home
-        for agent, entry in configs.items()
-        if entry.harness is Harness.ANTIGRAVITY
-    }
-    background = OwnerAgyBackground(writes, process.clock.now, agy_homes)
-    return OwnerHarnessAdapter(
-        configs,
-        writes,
-        clock=process.clock,
-        background=background,
-        register_tools=sdk.tools if sdk is not None and process.config.enable_sdk else None,
-    ), background
 
 
 @dataclass(frozen=True, slots=True)

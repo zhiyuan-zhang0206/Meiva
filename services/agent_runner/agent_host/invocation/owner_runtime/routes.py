@@ -85,7 +85,7 @@ from .peer.chat_view import ChatViewSubmission, write_chat_view
 from .peer.live_chat import LiveChatWatch
 from .peer.operator_activity import WorkerIdentity, directory_worker, managed_worker
 from .peer.operator_relay import OperatorRelay
-from .peer.operator_wire import OperatorAction
+from .peer.operator_wire import LiveOwnerModel, OperatorAction
 
 _log = logging.getLogger(__name__)
 type JSONAnswer = tuple[int, bytes, str]
@@ -158,6 +158,7 @@ class LocalRoutes:
     workspaces: Mapping[UUID, Path] = field(default_factory=dict[UUID, Path])
     linked_files: LinkedFilePolicy | None = None
     questions: OwnerQuestions | None = None
+    models: Mapping[UUID, LiveOwnerModel] = field(default_factory=dict[UUID, LiveOwnerModel])
 
     sender_lookup: SenderLookup | None = None
 
@@ -561,12 +562,14 @@ class LocalRoutes:
                         if not birth.display_to_user:
                             continue
                         alias = birth.alias
+                    model = self.models.get(agent)
                     agents.append(
                         {
                             "agent": str(agent),
                             "generation": placement.generation,
                             "harness": harness.value,
                             "node": placement.owner_node,
+                            **({"owner_model": model.model_dump()} if model else {}),
                             **({"alias": alias} if alias is not None else {}),
                         }
                     )

@@ -6,7 +6,7 @@ import os
 import re
 import stat
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
@@ -176,7 +176,7 @@ def select_agent_mode(
     node_token_file: Path | None,
     commands: set[str],
 ) -> None:
-    if raw(args, "cmd") != "agents":
+    if raw(args, "cmd") != "agents" or raw(args, "agents_cmd") == "configure":
         return
     if raw(args, "node_config") is not None or node_token_file is not None:
         if raw(args, "agents_cmd") not in commands:
@@ -283,6 +283,90 @@ def _send(client: httpx.Client, config: _Config, opts: _SendOptions) -> None:
     if receipt["agent"] != str(agent) or receipt["operation_key"] != key:
         raise ValueError("Node gateway returned a receipt for another operation")
     print(_RECEIPT.dump_json(receipt).decode())
+
+
+def add_runtime_parser(
+    sub: argparse._SubParsersAction[argparse.ArgumentParser], target: Callable[[str], int | UUID]
+) -> None:
+    parser = sub.add_parser("configure", help="change the local Owner runtime for subsequent turns")
+    _ = parser.add_argument("agent_id", type=target)
+    _ = parser.add_argument(
+        "--owner-config",
+        type=Path,
+        default=Path("~/.meiva-node/node.json"),
+        help="local Owner node.json used to find its loopback port and credential",
+    )
+    action = parser.add_mutually_exclusive_group(required=True)
+    _ = action.add_argument("--model", help="explicit provider model")
+    _ = action.add_argument("--clear", action="store_true", help="restore the birth configuration")
+    _ = parser.add_argument("--harness", choices=["codex", "claude_code", "antigravity"])
+    _ = parser.add_argument("--reasoning-effort")
+    parser.set_defaults(func=run_runtime_command)
+
+
+def runtime_arguments(argv: list[str], env: Mapping[str, str], *, user_home: Path) -> list[str]:
+    if "--owner-config" in {arg.partition("=")[0] for arg in argv[2:]}:
+        return argv
+    home = env.get("MEIVA_NODE_HOME")
+    path = Path(home).expanduser() if home else user_home / ".meiva-node"
+    return [*argv, "--owner-config", str(path / "node.json")]
+
+
+class _OwnerConfig(BaseModel):
+    port: int = Field(gt=0, le=65535)
+    local_token_file: Path
+
+
+@dataclass(frozen=True)
+class _RuntimeOptions:
+    agent_id: int | UUID
+    owner_config: Path
+    model: str | None
+    harness: str | None
+    reasoning_effort: str | None
+    clear: bool
+
+
+def run_runtime_command(args: argparse.Namespace) -> int:
+    opts = options(args, _RuntimeOptions)
+    if opts.clear and (opts.harness is not None or opts.reasoning_effort is not None):
+        print(
+            "meiva agents configure: --clear cannot be combined with runtime settings",
+            file=sys.stderr,
+        )
+        return 1
+    if not opts.clear and (opts.model is None or not opts.model.strip()):
+        print("meiva agents configure: supply an explicit --model or use --clear", file=sys.stderr)
+        return 1
+    pin = (
+        None
+        if opts.clear
+        else {
+            "model": opts.model,
+            "harness": opts.harness,
+            "reasoning_effort": opts.reasoning_effort,
+        }
+    )
+    try:
+        owner = _OwnerConfig.model_validate_json(opts.owner_config.expanduser().read_bytes())
+        config = _Config(url=f"http://127.0.0.1:{owner.port}", token_file=owner.local_token_file)
+        agent = str(opts.agent_id) if isinstance(opts.agent_id, UUID) else opts.agent_id
+        with _open_client(config) as client:
+            response = client.post(
+                "/owner-local/agents/runtime", json={"agent": agent, "override": pin}
+            )
+        if response.is_error:
+            error = _NODE_ERROR.validate_json(response.content).get("error")
+            print(
+                f"meiva agents configure: Owner HTTP {response.status_code} ({error})",
+                file=sys.stderr,
+            )
+            return 1
+        print(response.text)
+    except (OSError, ValueError, httpx.HTTPError) as exc:
+        print(f"meiva agents configure: {exc}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def _load_config(path: Path) -> _Config:

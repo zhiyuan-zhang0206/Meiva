@@ -44,6 +44,10 @@ def node_connection(
         return None
     if argv[1].partition("=")[0] == "--node-config":
         return argv, None
+    if argv[1] == "configure":
+        from cli.commands.agents.node_client import runtime_arguments
+
+        return runtime_arguments(argv, env, user_home=user_home), None
     if argv[1] not in _NODE_COMMANDS:
         return None
     from cli.commands.agents.node_client import discover_node_connection
@@ -651,7 +655,6 @@ def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
     agents_sub = agents_p.add_subparsers(dest="agents_cmd", required=True)
 
     _add_list_parser(agents_sub)
-
     _add_get_parser(agents_sub)
 
     _add_timeline_parser(agents_sub)
@@ -659,6 +662,9 @@ def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
     _add_inbox_parser(agents_sub)
 
     _add_send_parser(agents_sub)
+    from cli.commands.agents.node_client import add_runtime_parser
+
+    add_runtime_parser(agents_sub, _integer_or_uuid)
 
     agents_interrupt_p = agents_sub.add_parser(
         "interrupt",

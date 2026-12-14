@@ -7,7 +7,7 @@ import secrets
 import stat
 import sys
 import tempfile
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Set
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
@@ -96,6 +96,7 @@ class BirthIntent(StrictJSON):
     managed: ManagedBirthFacts | None = None
     prompt: str | None = None
     profile_sha256: HexKey | None = None
+    reasoning_effort: str | None = None
 
 
 class BirthReservation(StrictJSON):
@@ -121,6 +122,7 @@ class BirthRequest:
     managed: ManagedBirthFacts | None = None
     prompt: str | None = None
     profile: ChatBirthConfig | None = None
+    reasoning_effort: str | None = None
 
 
 def configure_birth(
@@ -159,6 +161,7 @@ def _configure_birth(
         model=request.model,
         managed=request.managed,
         prompt=request.prompt,
+        reasoning_effort=request.reasoning_effort,
         profile_sha256=(
             None if request.managed is None else managed_profile_digest(request.profile)
         ),
@@ -327,8 +330,8 @@ def _new_agent(
             workspace=space.path,
             activate=True,
             harness=profile.harness,
-            model=profile.model,
-            reasoning_effort=profile.reasoning_effort,
+            model=intent.model,
+            reasoning_effort=intent.reasoning_effort or profile.reasoning_effort,
             provider_home=profile.provider_home,
             codex_workspace_tools=profile.codex_workspace_tools,
             sdk_disable=profile.sdk_disable,
@@ -481,11 +484,14 @@ class ManagedBirthService:
         allocate: Callable[[], UUID],
         register: Callable[[AgentConfig], Awaitable[None]],
         stopping: asyncio.Event,
+        *,
+        active: Set[UUID] | None = None,
     ) -> None:
         self._state, self._writes, self._now = state, writes, now
         self._allocate, self._register, self._stopping = allocate, register, stopping
         self._serial = asyncio.Lock()
-        self._harnesses = {entry.agent: entry.harness for entry in state.config.agents}
+        self._entries = {entry.agent: entry for entry in state.config.agents}
+        self._active = active
         numbering = trust.revision.agent_numbering
         self._numbers = (
             None if numbering is None else AgentNumberStore(state.config.node, numbering)
@@ -521,11 +527,20 @@ class ManagedBirthService:
     def _parent_profiles(self, parent: UUID) -> tuple[ChatBirthConfig, ...]:
         if self._numbers is None or self._stopping.is_set():
             return ()
+        entry = self._entries.get(parent)
+        if (
+            entry is None
+            or not entry.activate
+            or entry.directory_only
+            or (self._active is not None and parent not in self._active)
+            or any(item in ("agents", "agents.spawn") for item in entry.sdk_disable)
+        ):
+            return ()
         now = self._now()
         return tuple(
             profile
             for profile, permit in self._state.profiles
-            if parent in permit.sdk_parents and permit.not_before <= now < permit.expires_at
+            if permit.not_before <= now < permit.expires_at
         )
 
     def allows_parent(self, parent: UUID) -> bool:
@@ -548,7 +563,7 @@ class ManagedBirthService:
             or (request.label is not None and not request.label.strip())
         ):
             raise ValueError("Child birth differs from its approved local scope")
-        return select_birth_profile(choices, request, self._harnesses.get(parent))
+        return select_birth_profile(choices, request)
 
     def _configure_child(
         self,
@@ -569,11 +584,16 @@ class ManagedBirthService:
                 + body_digest(canonical_json({"parent": str(parent), "key": caller_key.value}))
             )
             receipt = body_digest(scoped_key.value.encode())
+            effort = request.reasoning_effort
+            if effort == profile.reasoning_effort:
+                effort = None
             intent = body_digest(
                 canonical_json(
                     {
                         "parent": str(parent),
                         "profile": managed_profile_digest(profile),
+                        **({"model": request.model} if request.model != profile.model else {}),
+                        **({"reasoning_effort": effort} if effort is not None else {}),
                         "prompt": request.prompt,
                         "label": request.label,
                         "visible": request.display_to_user,
@@ -596,10 +616,11 @@ class ManagedBirthService:
                     profile.workspace_root,
                     scoped_key,
                     profile.node_key_file,
-                    profile.model,
+                    request.model,
                     facts,
                     request.prompt,
                     profile,
+                    effort,
                 ),
                 state.home,
                 lambda: reserved.agent,
@@ -620,6 +641,7 @@ class ManagedBirthService:
         async def commit() -> int:
             entry = await asyncio.to_thread(self._configure_child, parent, request, scope)
             await self._register(entry)
+            self._entries[entry.agent] = entry
             facts = entry.managed_birth
             if facts is None or facts.alias is None:
                 raise PeerContractError("Managed child has no Agent number")
