@@ -59,6 +59,27 @@ it("keeps the signed numeric bookmark when selecting a live-only sidebar row", (
   expect(transport.writePublicationReadState).not.toHaveBeenCalled();
 });
 
+it("routes the Bot count and Clock to their Inspector sections", () => {
+  const agent = "0190a000-0000-7000-8000-000000000001";
+  const inspect = vi.fn();
+  wrap(<AgentSidebar {...handlers} agents={[]} onInspectLiveActivity={inspect} liveAgents={[{
+    agent, alias: "405", active_workers_count: 2,
+    active_schedules: [{
+      id: 17, external_id: null, source: "platform", name: "Planning", status: "scheduled",
+      trigger_kind: "at", cron_expr: null, interval_seconds: null, run_at: null,
+      timezone: null, next_launch_at: null,
+    }],
+  }]} />);
+
+  const bot = screen.getByRole("button", { name: "2 active sub-agents" });
+  expect(bot.textContent).toBe("2");
+  fireEvent.click(bot);
+  expect(useStore.getState().activeId).toBe(405);
+  expect(inspect).toHaveBeenLastCalledWith(agent, "subagents");
+  fireEvent.click(screen.getByRole("button", { name: /active schedule/ }));
+  expect(inspect).toHaveBeenLastCalledWith(agent, "schedules");
+});
+
 it.each([false, true])("groups authorized agents by parent and sorts each branch numerically (mobile=%s)", (mobile) => {
   const roster = [
     { agent: "0190a000-0000-7000-8000-000000000001", alias: "405", label: "Studio", parent_alias: "228" },

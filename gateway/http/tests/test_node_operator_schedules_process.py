@@ -4,9 +4,12 @@ from functools import partial
 from pathlib import Path
 
 import httpx
+import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from base.cluster.authority.peer_contract.tests.signing import AGENT
+from base.cluster.authority.peer_contract.placement import LinkKind
+from base.cluster.authority.peer_contract.tests.signing import AGENT, OTHER_AGENT, signed_link
+from base.cluster.authority.peer_contract.trust import OPERATOR
 from base.daemon.schedules.owner_definition import (
     OwnerScheduleDefinition,
     ScheduleWake,
@@ -77,8 +80,42 @@ def _seed_rows(database: Path, *, alias: int) -> None:
         )
 
 
+def _add_migrated_worker(config: Path, *, node: str) -> None:
+    workspace = config.parent / "worker"
+    workspace.mkdir()
+    origin = signed_link(
+        index=0,
+        owner=node,
+        kind=LinkKind.ORIGIN,
+        previous=None,
+        signer=OPERATOR,
+        agent=OTHER_AGENT,
+    )
+    value = _VALUES.validate_json(config.read_bytes())
+    entries = _ROWS.validate_python(value["agents"])
+    value["agents"] = [
+        *entries,
+        {
+            "agent": str(OTHER_AGENT),
+            "activate": True,
+            "workspace": str(workspace),
+            "placement": [
+                {"payload": origin.signing_bytes().decode(), "signature": origin.signature.hex()}
+            ],
+            "directory_facts": {
+                "spawner": "agent:42",
+                "display_to_user": False,
+                "label": "Migrated checks",
+                "last_active_at": _DUE.isoformat(),
+            },
+        },
+    ]
+    _ = config.write_bytes(_VALUES.dump_json(value))
+
+
+@pytest.mark.parametrize("worker_node", ["mini", "air"])
 async def test_signed_live_roster_shows_current_agent_schedule_metadata(
-    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int], worker_node: str
 ) -> None:
     source, target = tmp_path.resolve() / "source", tmp_path.resolve() / "target"
     source.mkdir()
@@ -96,6 +133,7 @@ async def test_signed_live_roster_shows_current_agent_schedule_metadata(
         owner_peer,
         actions=["timeline"],
     )
+    _add_migrated_worker({"mini": owner, "air": ingress}[worker_node], node=worker_node)
     async with (
         serve_fixture(source, "ingress.log", partial(start_owner, source, ingress)),
         serve_fixture(target, "owner.log", partial(start_owner, target, owner)),
@@ -119,6 +157,20 @@ async def test_signed_live_roster_shows_current_agent_schedule_metadata(
         (old_row,) = _ROWS.validate_python(_VALUES.validate_json(available.content)["agents"])
         assert old_row["agent"] == str(AGENT)
         assert old_row["alias"] == "42"
+        assert old_row["active_workers_count"] == 0
+        assert old_row["subagents"] == [
+            {
+                "agent": str(OTHER_AGENT),
+                "alias": "43",
+                "display_to_user": False,
+                "harness": "claude_code",
+                "label": "Migrated checks",
+                "last_active_at": "2099-12-13T17:00:00Z",
+                "model": None,
+                "node": worker_node,
+                "status": "idling",
+            }
+        ]
         assert "active_schedules" not in old_row
         assert "owner_model" not in old_row
 

@@ -377,4 +377,4 @@ export type ClusterPluginSaved = Schemas["ClusterPluginSaved"];
 
 export { type ChatQuote, type OwnerQuote, type OwnerQuoteInput, type Quote, isChatQuote, isOwnerQuote, isQuote, quoteRequest } from "./types-quote";
 
-export { isAgentUuid, legacyConversationId, liveConversationAddress, liveConversationLabel, type AgentUuid, type ConversationAddress, type LiveChatCapabilities, type LiveChatViewChange, type LiveChatViewState, type LiveConversationLink, type LiveInspectorMetadata, type LiveSchedule, type LiveWorkspaceDocument, type LiveWorkspaceDocumentKind } from "./chat-address";
+export { isAgentUuid, legacyConversationId, liveConversationAddress, liveConversationLabel, type AgentUuid, type ConversationAddress, type LiveChatCapabilities, type LiveChatViewChange, type LiveChatViewState, type LiveConversationLink, type LiveInspectorMetadata, type LiveSchedule, type LiveSubagent, type LiveWorkspaceDocument, type LiveWorkspaceDocumentKind } from "./chat-address";

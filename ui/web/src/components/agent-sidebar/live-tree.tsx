@@ -1,5 +1,7 @@
 "use client";
 
+import type { InspectorActivitySection } from "@/lib/state/store";
+
 import * as Popover from "@radix-ui/react-popover";
 import { Eye, EyeOff, Mail } from "lucide-react";
 import { useTranslations } from "next-intl";
@@ -72,7 +74,7 @@ function visibleTree(agents: readonly LiveConversationLink[]): LiveNode[] {
 interface TreeActions {
   active: ConversationAddress | null;
   onSelect: (address: ConversationAddress) => void;
-  onInspectSchedules?: (address: ConversationAddress, agent: AgentUuid) => void;
+  onInspectActivity?: (address: ConversationAddress, agent: AgentUuid, section: InspectorActivitySection) => void;
 }
 
 function withoutHidden(rows: readonly LiveNode[]): LiveNode[] {
@@ -96,7 +98,7 @@ export function LiveAgentTree({ agents, showHidden, ...actions }: TreeActions & 
   return tree.map((node) => render(node, 0));
 }
 
-function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectSchedules }: TreeActions & {
+function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectActivity }: TreeActions & {
   node: LiveNode;
   depth: number;
   renderChild: (node: LiveNode, depth: number) => React.ReactNode;
@@ -149,10 +151,13 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectS
                       <span className={cn("truncate", MIN_W_0, view?.hidden && "opacity-60")}>{label}</span>
                     </button>
                   )}
-                  {link && address !== null && onInspectSchedules && (
-                    <RowActivity agent={{ active_schedules_count: link.active_schedules?.length }} onInspect={() => {
+                  {link && address !== null && onInspectActivity && (
+                    <RowActivity agent={{
+                      active_schedules_count: link.active_schedules?.length,
+                      active_workers_count: link.active_workers_count,
+                    }} onInspect={(section) => {
                       dismissHover();
-                      onInspectSchedules(address, link.agent);
+                      onInspectActivity(address, link.agent, section);
                     }} />
                   )}
                   {view?.unread && (

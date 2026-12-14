@@ -1,3 +1,5 @@
+import { HARNESSES } from "@/lib/contracts/models";
+
 import { isAgentUuid, type BackendTimelineItem, type LiveChatCapabilities, type LiveConversationLink, type LiveSchedule, type LiveWorkspaceDocument, type OwnerQuoteInput } from "@/lib/contracts/types";
 
 import { isChatView } from "./view-wire";
@@ -132,6 +134,17 @@ function schedule(value: unknown): value is LiveSchedule {
     scheduleInstant(value.run_at) && scheduleInstant(value.next_launch_at);
 }
 
+function subagent(value: unknown): boolean {
+  return record(value) && isAgentUuid(value.agent) &&
+    (value.alias === null || frozenId(value.alias)) &&
+    (value.label === null || typeof value.label === "string") &&
+    (value.status === "running" || value.status === "idling") &&
+    HARNESSES.some((harness) => harness === value.harness) &&
+    typeof value.node === "string" && value.node.length > 0 &&
+    (value.model === null || typeof value.model === "string") &&
+    scheduleInstant(value.last_active_at) && typeof value.display_to_user === "boolean";
+}
+
 type LiveRosterRow = LiveChatAgent & { readonly owner_model?: unknown };
 
 function agent(value: unknown): value is LiveRosterRow {
@@ -144,6 +157,8 @@ function agent(value: unknown): value is LiveRosterRow {
     (value.spawned_at === undefined || (typeof value.spawned_at === "string" &&
       /(?:Z|\+00:00)$/.test(value.spawned_at) && Number.isFinite(Date.parse(value.spawned_at)))) &&
     (value.active_schedules === undefined || (Array.isArray(value.active_schedules) && value.active_schedules.every(schedule))) &&
+    (value.active_workers_count === undefined || integer(value.active_workers_count, 0)) &&
+    (value.subagents === undefined || (Array.isArray(value.subagents) && value.subagents.every(subagent))) &&
     lineage(value) && (value.chat_view == null || isChatView(value.chat_view)) &&
     record(value.capabilities) && typeof value.capabilities.submit === "boolean" &&
     typeof value.capabilities.stop === "boolean" &&

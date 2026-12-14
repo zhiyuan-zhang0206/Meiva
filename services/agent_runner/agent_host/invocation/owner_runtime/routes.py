@@ -57,8 +57,8 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnStatus,
 )
 
-from .config import ManagedBirthFacts, StrictJSON
-from .history import HistoryEvidenceUnavailableError, read_history
+from .config import ManagedBirthFacts, NodeConfig, StrictJSON
+from .history import HistoryEvidenceUnavailableError, read_history, read_verified_directory_facts
 from .interactions.file_routes import OperatorFiles
 from .interactions.operator_contracts import (
     AgentSend,
@@ -85,6 +85,7 @@ from .interactions.quote_admission import valid_owner_quote
 from .interactions.timeline_turn import render_timeline_entry, render_turn
 from .peer.chat_view import ChatViewSubmission, write_chat_view
 from .peer.live_chat import LiveChatWatch
+from .peer.operator_activity import WorkerIdentity, directory_worker, managed_worker
 from .peer.operator_relay import OperatorRelay
 from .peer.operator_wire import OperatorAction
 
@@ -778,3 +779,46 @@ def local_operator_routes(
         **routes.build(delivery, operator=relay.forward, operator_roster=relay.live_roster),
         ("POST", "/owner-local/operator-scoped"): relay.scoped,
     }
+
+
+def operator_worker_identities(
+    config: NodeConfig,
+    writes: OwnerLocalWrites,
+    aliases: LegacyAgentAliases | None,
+    roster: Mapping[UUID, Harness],
+    *,
+    euid: int,
+) -> dict[UUID, WorkerIdentity]:
+    workers: dict[UUID, WorkerIdentity] = {}
+    for entry in config.agents:
+        if entry.agent not in roster:
+            continue
+        if entry.managed_birth is not None:
+            worker = managed_worker(entry.managed_birth, entry.model)
+        elif aliases is not None:
+            facts = entry.directory_facts
+            alias = aliases.by_agent.get(entry.agent)
+            if (
+                facts is None
+                and alias is not None
+                and entry.directory_source_sha256 is not None
+                and entry.migration_receipt_sha256 is not None
+            ):
+                with writes.local_history_snapshot(entry.agent) as (conn, directory, chain):
+                    facts = read_verified_directory_facts(
+                        conn,
+                        directory,
+                        entry.agent,
+                        chain,
+                        entry.migration_receipt_sha256,
+                        entry.directory_source_sha256,
+                        alias=alias,
+                        euid=euid,
+                        directory_only=False,
+                    )
+            worker = None if facts is None else directory_worker(entry, facts, aliases)
+        else:
+            worker = None
+        if worker is not None:
+            workers[entry.agent] = worker
+    return workers

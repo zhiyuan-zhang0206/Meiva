@@ -22,7 +22,7 @@ export interface Props {
   onFork: (id: number, prompt?: string) => void;
   onCompact: (id: number) => void;
   onOpenInspector: () => void;
-  onInspectLiveSchedules?: (agent: AgentUuid) => void;
+  onInspectLiveActivity?: (agent: AgentUuid, section: InspectorActivitySection) => void;
 }
 
 
@@ -35,7 +35,7 @@ export interface InnerProps {
   ancestors?: AgentLineage[];
   activeId: ConversationAddress | null;
   onSelectLive?: (id: ConversationAddress) => void;
-  onInspectLiveSchedules?: (id: ConversationAddress, agent: AgentUuid) => void;
+  onInspectLiveActivity?: (id: ConversationAddress, agent: AgentUuid, section: InspectorActivitySection) => void;
   onSelect: (agent: AgentRow) => void;
   onMarkUnread?: (agentUuid: string, agentId: number) => Promise<void>;
   onInspect?: (id: number, section: InspectorActivitySection) => void;

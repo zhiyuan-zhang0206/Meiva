@@ -1,6 +1,6 @@
 "use client";
 
-import { isOwnerQuote, type ChatQuote, type Quote } from "@/lib/contracts/types";
+import { isOwnerQuote, liveConversationAddress, type ChatQuote, type Quote } from "@/lib/contracts/types";
 
 import { useSeenPosition } from "@/lib/context/use-seen-position";
 import { useUserMessages, withUserMessages } from "@/lib/context/use-user-messages";
@@ -41,7 +41,7 @@ import { useQuestions } from "@/lib/notifications/use-questions";
 import type { useInspectorOpen } from "@/lib/inspector/inspector-panel-store";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import type { useBreakpoint } from "@/lib/layout/breakpoint";
-import { useStore, type Store } from "@/lib/state/store";
+import { useStore, type InspectorActivitySection, type Store } from "@/lib/state/store";
 import type { useUserSettings } from "@/lib/state/use-user-settings";
 import { timelineMaxWidthCss } from "@/lib/timeline/timeline-width";
 import type { UseTimelineResult } from "@/lib/timeline/timeline-view";
@@ -184,7 +184,7 @@ export function HomePageView(props: HomePageProps) {
   const [mobileContextOpen, setMobileContextOpen] = useState(false);
   const session = useBrowser().session;
   const [currentChoices, setCurrentChoices] = useState<Record<string, string>>({});
-  const [scheduleFocus, setScheduleFocus] = useState<AgentUuid | null>(null);
+  const [activityFocus, setActivityFocus] = useState<{ agent: AgentUuid; section: InspectorActivitySection } | null>(null);
   const current = continuation?.address === selectedAddress && continuation?.inspector ? continuation : undefined;
   const choiceKey = current && `meiva.live-chat.context:${current.agent}`;
   const storedChoice = choiceKey ? session.read(choiceKey) : undefined;
@@ -219,12 +219,12 @@ export function HomePageView(props: HomePageProps) {
     if (isLarge) contextPanel.setOpen(true);
     else setMobileContextOpen(true);
   }, [isLarge, contextPanel]);
-  const inspectLiveSchedules = (agent: AgentUuid) => {
+  const inspectLiveActivity = (agent: AgentUuid, section: InspectorActivitySection) => {
     const key = `meiva.live-chat.context:${agent}`;
     const saved = session.read(key);
     const choice = currentChoices[key] ?? (saved.state === "found" ? saved.value : "");
     saveContextChoice(key, choice.startsWith("ongoing"), true);
-    setScheduleFocus(agent);
+    setActivityFocus({ agent, section });
     openContext();
   };
   const workspaceFile = current?.workspaceFile;
@@ -291,7 +291,7 @@ export function HomePageView(props: HomePageProps) {
         onFork={agents.fork}
         onCompact={agents.compact}
         onOpenInspector={openContext}
-        onInspectLiveSchedules={inspectLiveSchedules}
+        onInspectLiveActivity={inspectLiveActivity}
       />
     </ErrorBoundary>
   );
@@ -340,7 +340,12 @@ export function HomePageView(props: HomePageProps) {
         onOpenSidebar={maximizeContext && sidebar.collapsed ? () => sidebar.setCollapsed(false) : undefined}
         ongoing={currentOngoing}
         inspecting={currentInspecting}
-        onSchedulesFocused={scheduleFocus === current.agent ? () => setScheduleFocus(null) : undefined}
+        focusSection={activityFocus?.agent === current.agent ? activityFocus.section : undefined}
+        onSectionFocused={() => setActivityFocus(null)}
+        workerAddress={(agent) => {
+          const link = liveAgents?.find((row) => row.agent === agent && !row.chat_view?.hidden);
+          return link ? liveConversationAddress(link) : undefined;
+        }}
         onDocument={(ongoing) => setCurrentChoice(ongoing, false)}
         onInspect={() => setCurrentChoice(currentOngoing, !currentInspecting)}
       />

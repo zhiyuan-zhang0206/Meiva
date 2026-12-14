@@ -122,10 +122,10 @@ export function AgentSidebar(props: Props) {
     setInspectorOpen(true, id);
     props.onOpenInspector();
   };
-  const inspectLiveSchedules = props.onInspectLiveSchedules;
-  const onInspectLiveSchedules: DesktopProps["onInspectLiveSchedules"] = inspectLiveSchedules && ((id, agent) => {
+  const inspectLiveActivity = props.onInspectLiveActivity;
+  const onInspectLiveActivity: DesktopProps["onInspectLiveActivity"] = inspectLiveActivity && ((id, agent, section) => {
     selectAgent(id);
-    inspectLiveSchedules(agent);
+    inspectLiveActivity(agent, section);
   });
   const handleRename = (id: number, label: string) => {
     client
@@ -148,7 +148,7 @@ export function AgentSidebar(props: Props) {
         agents={sidebarAgents}
         liveAgents={props.liveAgents}
         onSelectLive={selectAgent}
-        onInspectLiveSchedules={onInspectLiveSchedules}
+        onInspectLiveActivity={onInspectLiveActivity}
         ancestors={props.ancestors}
         directory={directory}
         activeId={activeId}
@@ -174,7 +174,7 @@ export function AgentSidebar(props: Props) {
         agents={sidebarAgents}
         liveAgents={props.liveAgents}
         onSelectLive={selectAgent}
-        onInspectLiveSchedules={onInspectLiveSchedules}
+        onInspectLiveActivity={onInspectLiveActivity}
         ancestors={props.ancestors}
         directory={directory}
         activeId={activeId}

@@ -3,7 +3,6 @@ import os
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from threading import Lock
 from uuid import UUID
 
 import pytest
@@ -31,16 +30,18 @@ from base.cluster.authority.peer_contract.tests.signing import (
     KEYS,
     public_key,
     signed_membership,
-    signed_origin,
     verify_document,
 )
-from base.cluster.authority.peer_contract.trust import OPERATOR, PeerContractError, body_digest
+from base.cluster.authority.peer_contract.trust import (
+    OPERATOR,
+    PeerContractError,
+)
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.atomic_io import write_text_atomic
 from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES, extend_jsonl_anchor
 from base.native_process.root_control.instance_lock import AlreadyRunningError
-from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
+from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_runtime.birth import (
     BirthRequest,
     configure_birth,
@@ -62,63 +63,14 @@ from services.agent_runner.agent_host.invocation.owner_runtime.provider_settings
     harness_config,
     live_handoff_models,
 )
-from services.agent_runner.agent_host.invocation.owner_runtime.provision import provision
+from services.agent_runner.agent_host.invocation.owner_runtime.provision import (
+    provision,
+)
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 
+from .birth_fixture import birth_fixture, birth_writer
+
 _BIRTH_AGENT = UUID("0190a000-0000-7000-8000-000000000003")
-
-
-class _NoWake:
-    def wake(self, agent: UUID) -> None:
-        pass
-
-
-def _fixture(path: Path) -> tuple[BirthRequest, AgentConfig]:
-    home = path / "node"
-    home.mkdir()
-    key_file = home / "node-key"
-    _ = key_file.write_text(KEYS["mini"].private_bytes_raw().hex())
-    key_file.chmod(0o600)
-    root = home / "workspaces"
-    root.mkdir()
-    workspace = root / "prior"
-    workspace.mkdir()
-    provider = home / "provider"
-    provider.mkdir()
-    genesis = signed_membership()
-    placement = signed_origin("mini")
-    old_agent = AgentConfig(
-        agent=AGENT,
-        workspace=workspace,
-        activate=True,
-        placement=[
-            SignedDocument(
-                payload=placement.signing_bytes().decode(),
-                signature=placement.signature.hex(),
-            )
-        ],
-    )
-    config = NodeConfig(
-        node="mini",
-        cluster=CLUSTER,
-        operator_key=public_key(KEYS[OPERATOR]).hex(),
-        genesis_digest=body_digest(genesis.signing_bytes()),
-        membership=[
-            SignedDocument(
-                payload=genesis.signing_bytes().decode(), signature=genesis.signature.hex()
-            )
-        ],
-        agents=[old_agent],
-        claude=Path("/usr/bin/false"),
-        claude_config_dir=provider,
-        port=45678,
-        local_token_file=home / "local-token",
-    )
-    config_path = home / "node.json"
-    _ = config_path.write_text(config.model_dump_json(exclude_unset=True))
-    return BirthRequest(
-        home, config_path, root, OperationKey("create-next"), key_file, None
-    ), old_agent
 
 
 def _commit(path: Path, body: str) -> None:
@@ -132,7 +84,7 @@ def _commit(path: Path, body: str) -> None:
 def test_external_provider_permissions_use_approved_node_or_agent_settings(
     tmp_path: Path, node_opt_in: bool, agent_opt_in: bool, expected: bool
 ) -> None:
-    request, agent = _fixture(tmp_path)
+    request, agent = birth_fixture(tmp_path)
     node = read_config(request.config, home=request.home)
     assert node.harness_skip_permissions is False
     configured = NodeConfig.model_validate(
@@ -159,7 +111,7 @@ def test_external_provider_permissions_use_approved_node_or_agent_settings(
 
 
 def test_live_owner_model_is_scoped_to_the_loaded_handoff_profile(tmp_path: Path) -> None:
-    request, agent = _fixture(tmp_path)
+    request, agent = birth_fixture(tmp_path)
     node = read_config(request.config, home=request.home)
     switched = AgentConfig.model_validate(
         {
@@ -189,7 +141,7 @@ def test_live_owner_model_is_scoped_to_the_loaded_handoff_profile(tmp_path: Path
 
 
 def test_managed_codex_workspace_is_an_explicit_active_profile(tmp_path: Path) -> None:
-    request, agent = _fixture(tmp_path)
+    request, agent = birth_fixture(tmp_path)
     node = read_config(request.config, home=request.home)
     assert agent.codex_workspace_tools is False
     codex = {
@@ -217,7 +169,7 @@ def test_managed_codex_workspace_is_an_explicit_active_profile(tmp_path: Path) -
 
 
 def test_claude_balance_source_requires_the_configured_local_agent(tmp_path: Path) -> None:
-    request, agent = _fixture(tmp_path)
+    request, agent = birth_fixture(tmp_path)
     node = read_config(request.config, home=request.home)
     config = {
         **node.model_dump(mode="python"),
@@ -244,7 +196,7 @@ def test_claude_balance_source_requires_the_configured_local_agent(tmp_path: Pat
 def test_signed_birth_profiles_keep_private_separate_workspaces(
     tmp_path: Path, provider_mode: int, overlap: bool, failure: str | None
 ) -> None:
-    request, _ = _fixture(tmp_path)
+    request, _ = birth_fixture(tmp_path)
     node = read_config(request.config, home=request.home)
     provider = tmp_path / "birth-provider"
     provider.mkdir(mode=provider_mode)
@@ -299,7 +251,7 @@ def test_signed_birth_profiles_keep_private_separate_workspaces(
 
 @pytest.mark.parametrize("enrolled", [True, False])
 def test_birth_reuses_only_the_configured_external_peer_key(tmp_path: Path, enrolled: bool) -> None:
-    request, _ = _fixture(tmp_path)
+    request, _ = birth_fixture(tmp_path)
     custody = tmp_path / "custody"
     custody.mkdir(mode=0o700)
     key = custody / "node-key.hex"
@@ -344,7 +296,7 @@ def test_native_model_credentials_require_an_explicit_source(tmp_path: Path) -> 
 def test_birth_reuses_reserved_identity_and_workspace_after_failed_config_write(
     tmp_path: Path,
 ) -> None:
-    request, old_agent = _fixture(tmp_path)
+    request, old_agent = birth_fixture(tmp_path)
     allocated: list[UUID] = []
 
     def allocate() -> UUID:
@@ -378,10 +330,10 @@ def test_birth_reuses_reserved_identity_and_workspace_after_failed_config_write(
 
 
 def test_birth_starts_and_reopens_under_normal_provisioning(tmp_path: Path) -> None:
-    request, old_agent = _fixture(tmp_path)
+    request, old_agent = birth_fixture(tmp_path)
     result = configure_birth(request, allocate_agent=lambda: _BIRTH_AGENT, write_json=_commit)
     config = read_config(request.config, home=request.home)
-    writes = _writer(request, config)
+    writes = birth_writer(request, config)
     active = provision(writes, config, home=request.home).local_agents
     active_restarted = provision(
         writes, read_config(request.config, home=request.home), home=request.home
@@ -392,23 +344,8 @@ def test_birth_starts_and_reopens_under_normal_provisioning(tmp_path: Path) -> N
     assert evidence == result.route.chain()
 
 
-def _writer(request: BirthRequest, config: NodeConfig) -> OwnerLocalWrites:
-    agents = request.home / "state" / "agents"
-    agents.mkdir(parents=True, exist_ok=True)
-    node = OwnerLocalNode(
-        agents,
-        agents.parent / "node.db",
-        MembershipLog(CLUSTER, public_key(KEYS[OPERATOR]), config.genesis_digest),
-        "mini",
-        False,
-        2,
-        Lock(),
-    )
-    return OwnerLocalWrites(node, lambda _principal, _agent: True, _NoWake())
-
-
 def test_birth_rejects_other_enrolled_key_and_replaced_workspace(tmp_path: Path) -> None:
-    request, _ = _fixture(tmp_path)
+    request, _ = birth_fixture(tmp_path)
     other_key = request.home / "other-binding"
     _ = other_key.write_text(KEYS["air"].private_bytes_raw().hex())
     other_key.chmod(0o600)
@@ -430,7 +367,7 @@ def test_birth_rejects_other_enrolled_key_and_replaced_workspace(tmp_path: Path)
 
 
 def test_birth_does_not_reuse_key_for_different_config_or_stale_membership(tmp_path: Path) -> None:
-    request, _ = _fixture(tmp_path)
+    request, _ = birth_fixture(tmp_path)
     _ = configure_birth(request, allocate_agent=lambda: _BIRTH_AGENT, write_json=_commit)
     with pytest.raises(ValueError, match="operation key already identifies a different creation"):
         _ = configure_birth(
@@ -456,7 +393,7 @@ def test_birth_does_not_reuse_key_for_different_config_or_stale_membership(tmp_p
 
 
 def test_birth_requires_daemon_instance_lock(tmp_path: Path) -> None:
-    request, _ = _fixture(tmp_path)
+    request, _ = birth_fixture(tmp_path)
     lock = HeldInstanceLock(request.home)
     try:
         with pytest.raises(AlreadyRunningError):
@@ -469,15 +406,15 @@ def test_birth_requires_daemon_instance_lock(tmp_path: Path) -> None:
 def test_birth_configuration_rejects_legacy_external_session_hint(
     tmp_path: Path, field: str
 ) -> None:
-    _, entry = _fixture(tmp_path.resolve())
+    _, entry = birth_fixture(tmp_path.resolve())
     with pytest.raises(ValidationError, match="extra_forbidden"):
         _ = AgentConfig.model_validate({**entry.model_dump(), field: "legacy"})
 
 
 def test_claude_legacy_binding_remains_read_only(tmp_path: Path) -> None:
-    request, entry = _fixture(tmp_path.resolve())
+    request, entry = birth_fixture(tmp_path.resolve())
     config = read_config(request.config, home=request.home)
-    writes = _writer(request, config)
+    writes = birth_writer(request, config)
     database = writes.node.agent_state_dir / str(AGENT) / "agent.db"
     assert not database.exists()
     inactive = config.model_copy(update={"agents": [entry.model_copy(update={"activate": False})]})
@@ -573,14 +510,14 @@ _CODEX_BINDING = UUID("0198c1a0-0000-7000-8000-000000000002")
 def _codex_import(
     tmp_path: Path,
 ) -> tuple[BirthRequest, NodeConfig, OwnerLocalWrites, Path]:
-    request, entry = _fixture(tmp_path.resolve())
+    request, entry = birth_fixture(tmp_path.resolve())
     config = read_config(request.config, home=request.home)
     codex = entry.model_copy(update={"harness": Harness.CODEX})
     provider = request.home / "provider"
     config = config.model_copy(
         update={"agents": [codex], "codex": Path("/usr/bin/false"), "codex_home": provider}
     )
-    writes = _writer(request, config)
+    writes = birth_writer(request, config)
     inactive = codex.model_copy(update={"activate": False})
     assert not provision(
         writes, config.model_copy(update={"agents": [inactive]}), home=request.home
@@ -652,9 +589,9 @@ def test_codex_legacy_binding_remains_read_only(tmp_path: Path) -> None:
 
 
 def test_forward_proof_cannot_activate_agent_or_be_reinterpreted(tmp_path: Path) -> None:
-    request, entry = _fixture(tmp_path.resolve())
+    request, entry = birth_fixture(tmp_path.resolve())
     config = read_config(request.config, home=request.home)
-    writes = _writer(request, config)
+    writes = birth_writer(request, config)
     inactive = config.model_copy(update={"agents": [entry.model_copy(update={"activate": False})]})
     assert not provision(writes, inactive, home=request.home).local_agents
     database = writes.node.agent_state_dir / str(AGENT) / "agent.db"
