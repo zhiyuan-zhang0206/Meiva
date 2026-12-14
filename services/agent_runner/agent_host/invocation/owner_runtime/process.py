@@ -24,26 +24,25 @@ from base.cluster.authority.peer_contract.trust import ClusterTrust, body_digest
 from base.daemon.health import start_health_server, stop_health_server
 from base.daemon.schedules.occurrence import OccurrenceKey
 from base.native_process.loaded_commit import LoadedCommit
-from services.agent_runner.agent_host.invocation.agent_message_delivery import (
-    AgentMessageDelivery,
+from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
+from services.agent_runner.browser_http.server import (
+    BrowserListenerConfig,
+    maybe_start_browser_server,
 )
-from services.agent_runner.agent_host.invocation.agent_message_http import (
+
+from ..agent_message_delivery import AgentMessageDelivery
+from ..agent_message_http import (
     AGENT_MESSAGE_PEER_PATH,
     MAX_AGENT_MESSAGE_PACKET_BYTES,
     AgentMessagePeerExchange,
     agent_message_peer_route,
     unconfigured_exchange,
 )
-from services.agent_runner.agent_host.invocation.owner_boot import OwnerLocalBoot
-from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
-from services.agent_runner.agent_host.invocation.owner_turn import OwnerTurnExecutor
-from services.agent_runner.agent_host.invocation.owner_turn_types import (
-    OwnerTurnInput,
-    OwnerTurnResult,
-)
-from services.agent_runner.agent_host.invocation.provider.owner_turn import OwnerHarnessConfig
-from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
-
+from ..owner_boot import OwnerLocalBoot
+from ..owner_local import OwnerLocalWrites
+from ..owner_turn import OwnerTurnExecutor
+from ..owner_turn_types import OwnerTurnInput, OwnerTurnResult
+from ..provider.owner_turn import OwnerHarnessConfig
 from . import cluster_read as signed_directory
 from .birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_managed_birth
 from .config import AgentConfig, ManagedBirthFacts, NodeConfig, PeerConfig
@@ -116,6 +115,7 @@ class OwnerProcess:
     read_nonce: Callable[[], str] | None = None
     managed_claude_credentials: bool = False
     linked_files: LinkedFilePolicy | None = None
+    browser: BrowserListenerConfig | None = None
 
 
 def _owner_turns(
@@ -528,23 +528,27 @@ async def _run_live_services(
         async def read_usage(raw: bytes) -> tuple[int, bytes, str]:
             return await activity.read(raw, turns.running_count)
 
+        extra_routes = {
+            **local_operator_routes(local_routes, delivery, operator_relay),
+            ("POST", OWNER_ACTIVITY_PATH): read_usage,
+            ("POST", RUNTIME_PATH): runtime_route(
+                harness, provider_roster, worker_identities, provisioned.aliases, birth_service
+            ),
+            **live_status.routes(),
+        }
         server = await start_health_server(
             "agent_host",
             config.port,
             home=home,
             image=process.image,
             auth_digests=frozenset({process.local_token_digest}),
-            extra_routes={
-                **local_operator_routes(local_routes, delivery, operator_relay),
-                ("POST", OWNER_ACTIVITY_PATH): read_usage,
-                ("POST", RUNTIME_PATH): runtime_route(
-                    harness, provider_roster, worker_identities, provisioned.aliases, birth_service
-                ),
-                **live_status.routes(),
-            },
+            extra_routes=extra_routes,
         )
         _ = listeners.push_async_callback(stop_health_server, server)
-        _log.info("Owner-local agent host ready on 127.0.0.1:%s", config.port)
+        await maybe_start_browser_server(
+            tasks, listeners, process.browser, extra_routes, clock=process.clock
+        )
+        _log.info("Agent Host ready on 127.0.0.1:%s", config.port)
         for agent in active:
             workers.start(agent)
         _ = tasks.create_task(sweep_queues(inbox, outbox, stop))

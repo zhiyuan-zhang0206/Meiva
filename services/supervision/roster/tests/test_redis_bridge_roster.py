@@ -8,34 +8,23 @@ from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.paths import meiva_home
-from services.supervision.roster.composition import build_services, redis_bridge_launch
+from services.supervision.roster.composition import build_services
 from services.supervision.roster.gate_plan import BridgeFact, gate_reason
-from services.supervision.roster.service_spec import ServiceSpec
-
-
-def _bridge() -> ServiceSpec:
-    return next(
-        service
-        for service in build_services(home=meiva_home())
-        if service.session == "redis-bridge"
-    )
 
 
 def _remote_data_plane() -> bool:
     return False
 
 
-def test_the_bridge_is_a_gateway_unit_run_by_the_system_interpreter() -> None:
-    bridge = _bridge()
-    assert bridge.capabilities == frozenset({"gateway"})
-    assert bridge.cmd.startswith("/usr/bin/python3 services/redis_bridge/relay.py")
-    assert bridge.identity_probe is not None
+def test_redis_bridge_is_retired_from_pg_free_roster() -> None:
+    sessions = {service.session for service in build_services(home=meiva_home())}
+    assert "redis-bridge" not in sessions
 
 
 def test_a_macos_gateway_with_a_private_address_is_not_gated(
     unit_home: Path, machine_identity: ConfiguredMachineIdentity
 ) -> None:
-    (unit_home / "start-intent.json").write_text(
+    _ = (unit_home / "start-intent.json").write_text(
         json.dumps(
             {
                 "record": {
@@ -57,15 +46,6 @@ def test_a_macos_gateway_with_a_private_address_is_not_gated(
     assert gate_reason("redis-bridge", BridgeFact(unconfigured=None, has_endpoint=True)) is None
 
 
-def test_the_unit_command_carries_the_recorded_listen_address() -> None:
-    command, host, port = redis_bridge_launch(RedisBridgeEndpoint("10.64.0.7", 16380))
-    assert command == (
-        "/usr/bin/python3 services/redis_bridge/relay.py --listen-host 10.64.0.7 "
-        "--listen-port 16380 --backend-port 16380"
-    )
-    assert (host, port) == ("10.64.0.7", 16380)
-
-
 def test_a_non_macos_host_is_gated_out(
     unit_home: Path, machine_identity: MachineIdentityReader
 ) -> None:
@@ -78,7 +58,3 @@ def test_a_non_macos_host_is_gated_out(
     assert endpoint is None
     reason = gate_reason("redis-bridge", BridgeFact(unconfigured=None, has_endpoint=False))
     assert reason == "no off-box Redis ingress on this host"
-
-
-def test_a_host_without_a_relay_keeps_its_bare_declaration() -> None:
-    assert redis_bridge_launch(None) == ("/usr/bin/python3 services/redis_bridge/relay.py", "", 0)

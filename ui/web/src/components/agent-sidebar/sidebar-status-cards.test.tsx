@@ -523,7 +523,7 @@ describe("current Owner Usage popover", () => {
     );
     openStatus();
     const retry = await screen.findByRole("button", { name: "Retry" });
-    expect(screen.getByText("Current Owner usage is unavailable.")).toBeTruthy();
+    expect(screen.getByText("Current Agent Host usage is unavailable.")).toBeTruthy();
     expect(screen.queryByText("$0.00")).toBeNull();
     fireEvent.click(retry);
     expect(await screen.findByText(/Observed on mini since/)).toBeTruthy();
@@ -541,7 +541,7 @@ describe("current Owner Usage popover", () => {
     fireEvent.keyDown(select, { key: "Escape" });
     await waitFor(() => expect(screen.queryByText("Usage")).toBeNull());
     openStatus();
-    expect(await screen.findByText("Current Owner usage is unavailable.")).toBeTruthy();
+    expect(await screen.findByText("Current Agent Host usage is unavailable.")).toBeTruthy();
     expect(screen.queryByText("Turns completed")).toBeNull();
     expect(usage.mock.calls.map(([hours]) => hours)).toEqual([24, 24, 6, 6]);
     expect(transport.getStatsDashboard).not.toHaveBeenCalled();

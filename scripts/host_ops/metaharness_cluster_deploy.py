@@ -148,6 +148,7 @@ class Host:
     activate: list[str]
     rollback: list[str]
     launchd: Launchd | None = None
+    consolidated_agent_host: bool = False
 
 
 def _is_object(value: object) -> TypeGuard[dict[object, object]]:
@@ -174,24 +175,27 @@ def _string(value: object) -> str:
     return value
 
 
-def _read_host(data: object) -> Host:
+def _read_host(data: object, *, consolidated_agent_host: bool = False) -> Host:
     values = _object(data)
+    consolidated = consolidated_agent_host or bool(values.get("consolidated_agent_host", False))
     paths = [
         _absolute(values.get(key))
         for key in ("stage_root", "source_basis", "owner_db", "httpd_conf")
     ]
     if not all(re.fullmatch(r"/[A-Za-z0-9_./-]+", path) for path in paths[:2]):
         raise ValueError("rsync stage_root and source_basis require shell-safe absolute paths")
-    launchd = _launchd(values.get("launchd"))
+    launchd = _launchd(values.get("launchd"), consolidated=consolidated)
     if launchd is not None:
         if values.get("activate") or values.get("rollback"):
             raise ValueError("choose launchd or lifecycle commands for each host")
-        return Host(paths[0], paths[1], paths[2], paths[3], [], [], launchd)
+        return Host(paths[0], paths[1], paths[2], paths[3], [], [], launchd, consolidated)
     commands = [_command(values.get(key)) for key in ("activate", "rollback")]
-    return Host(paths[0], paths[1], paths[2], paths[3], commands[0], commands[1])
+    return Host(
+        paths[0], paths[1], paths[2], paths[3], commands[0], commands[1], None, consolidated
+    )
 
 
-def _launchd(value: object) -> Launchd | None:
+def _launchd(value: object, *, consolidated: bool = False) -> Launchd | None:
     if value is None:
         return None
     values = _object(value)
@@ -200,8 +204,11 @@ def _launchd(value: object) -> Launchd | None:
     plists = values.get("plists")
     if not re.fullmatch(r"(?:system|gui/[0-9]+|user/[0-9]+)", domain):
         raise ValueError("expected a system, gui/UID, or user/UID launchd domain")
-    if not _is_list(plists) or len(plists) != 3:
-        raise ValueError("expected three launchd plists in Owner, Gateway, Web order")
+    expected_count = 2 if consolidated else 3
+    if not _is_list(plists) or len(plists) != expected_count:
+        if consolidated:
+            raise ValueError("expected two launchd plists in Agent Host, Web order")
+        raise ValueError("expected three launchd plists in Agent Host, Gateway, Web order")
     return Launchd(domain, current, [_absolute(plist) for plist in plists])
 
 
@@ -311,14 +318,25 @@ def _healthy(port: int, path: str, expected: int) -> bool:
         return False
 
 
-def _verify(revision: str) -> None:
+def verify_listeners(
+    revision: str,
+    *,
+    consolidated: bool = False,
+    listener: Callable[[int], int | None] = _listener,
+    commit: Callable[[int], str | None] = _commit,
+) -> bool:
+    pids = {name: listener(port) for name, port in _SERVICES.items()}
+    if not all(pid is not None and commit(pid) == revision for pid in pids.values()):
+        return False
+    return not (consolidated and pids["gateway"] != pids["owner"])
+
+
+def _verify(revision: str, *, consolidated: bool = False) -> None:
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         failed = [f"{port}{path}" for port, path, code in _PROBES if not _healthy(port, path, code)]
-        if not failed:
-            pids = [_listener(port) for port in _SERVICES.values()]
-            if all(pid is not None and _commit(pid) == revision for pid in pids):
-                return
+        if not failed and verify_listeners(revision, consolidated=consolidated):
+            return
         time.sleep(1)
     raise RuntimeError(f"release health or listener revision check failed for {revision}")
 
@@ -426,7 +444,7 @@ def _switch(host: Host, release: Path, revision: str, minimum: int) -> None:
         else:
             switch_launchd(host.launchd, release, rollback=False, run=_run)
         _reload(conf, (release / "httpd.conf").read_text())
-        _verify(revision)
+        _verify(revision, consolidated=host.consolidated_agent_host)
 
 
 def _remote(phase: str, host: Host, revision: str, release_id: str, minimum: int) -> None:
@@ -578,6 +596,7 @@ class _Options(argparse.Namespace):
     web: Path
     minimum_free_gib: int
     apply: bool = False
+    consolidated_agent_host: bool = False
 
 
 def _parse(argv: list[str]) -> _Options:
@@ -594,6 +613,12 @@ def _parse(argv: list[str]) -> _Options:
     status = commands.add_parser("status")
     for sub in (status, deploy):
         _ = sub.add_argument("--inventory", type=Path, required=True)
+        _ = sub.add_argument(
+            "--consolidated-agent-host",
+            action="store_true",
+            default=False,
+            help="Expect a single agent-host process serving :18281, :18282, and embedded :8280",
+        )
     for sub in (deploy, render):
         mode = sub.add_mutually_exclusive_group()
         _ = mode.add_argument("--apply", action="store_true")
@@ -623,7 +648,10 @@ def main(argv: list[str]) -> int:
     raw = _object(inventory_data)
     if set(raw) != set(HOSTS):
         raise ValueError("inventory must contain the four MetaHarness SSH aliases")
-    inventory = {name: _read_host(raw[name]) for name in HOSTS}
+    inventory = {
+        name: _read_host(raw[name], consolidated_agent_host=args.consolidated_agent_host)
+        for name in HOSTS
+    }
     if command == "status":
         run_on_fleet(lambda name: Fleet(inventory, "", "", 0).report(name, "inspect"))
         return 0
@@ -647,6 +675,7 @@ def main(argv: list[str]) -> int:
                     "hosts": HOSTS,
                     "revision": revision,
                     "web": str(web),
+                    "consolidated_agent_host": args.consolidated_agent_host,
                     "phases": ["preflight", "stage", "cutover", "health", "rollback on failure"],
                 }
             )
