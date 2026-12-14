@@ -1,8 +1,12 @@
+import asyncio
 import json
 import logging
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
+from functools import cache
+from sqlite3 import Error as SQLiteError
+from typing import Protocol
 from uuid import UUID
 
 from base.agents.history.timeline_item import TimelineItem
@@ -10,6 +14,7 @@ from base.agents.inbox.owner_write import OriginPrincipal
 from base.agents.messages.quote import owner_chat_quote
 from base.agents.upload_delivery.owner_attachments import inbound_attachments
 from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX, browser_send_id
+from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from services.agent_runner.agent_host.invocation.owner_turn import (
     OwnerTimelineEntry,
     OwnerTurnExecutor,
@@ -20,8 +25,45 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnStatus,
 )
 
+from ..config import AgentConfig, ManagedBirthFacts
+
 _log = logging.getLogger(__name__)
 _LIVE_PAGE_ENTRY_BYTES = 512 << 10
+SenderLookup = Callable[[UUID], tuple[str | None, int | None]]
+
+
+class AgentNumberReader(Protocol):
+    def number(self, agent: UUID) -> int | None: ...
+
+
+def timeline_sender_lookup(
+    configs: Sequence[AgentConfig],
+    births: Mapping[UUID, ManagedBirthFacts],
+    aliases: LegacyAgentAliases | None,
+    numbers: AgentNumberReader | None,
+) -> SenderLookup:
+    configured = {entry.agent: entry for entry in configs}
+
+    def lookup(agent: UUID) -> tuple[str | None, int | None]:
+        birth = births.get(agent)
+        config = configured.get(agent)
+        label = None if birth is None else birth.label
+        if not label and config is not None:
+            label = _configured_label(config)
+        alias = None if birth is None else birth.alias
+        if alias is None and aliases is not None:
+            alias = aliases.by_agent.get(agent)
+        if alias is None and numbers is not None:
+            alias = numbers.number(agent)
+        return label, alias
+
+    return lookup
+
+
+def _configured_label(config: AgentConfig) -> str | None:
+    if config.directory_facts is not None and config.directory_facts.label:
+        return config.directory_facts.label
+    return None if config.native is None else config.native.label
 
 
 async def render_timeline_entries(
@@ -32,11 +74,15 @@ async def render_timeline_entries(
     authorize: OwnerScopeCheck | None,
     *,
     bounded: bool,
+    sender_lookup: SenderLookup | None = None,
 ) -> list[dict[str, object]]:
     entries: list[dict[str, object]] = []
     size = 0
+    cached_lookup = None if sender_lookup is None else cache(sender_lookup)
     for item in items:
-        entry = await render_timeline_entry(turns, agent, item, operator, authorize)
+        entry = await render_timeline_entry(
+            turns, agent, item, operator, authorize, sender_lookup=cached_lookup
+        )
         if bounded:
             size += len(json.dumps(entry).encode()) + 2
             if entries and size > _LIVE_PAGE_ENTRY_BYTES:
@@ -53,6 +99,8 @@ async def render_timeline_entry(
     item: OwnerTimelineEntry,
     operator: OriginPrincipal,
     authorize: OwnerScopeCheck | None,
+    *,
+    sender_lookup: SenderLookup | None = None,
 ) -> dict[str, object]:
     turn, fact = item.turn, item.fact
     input_source = "operator" if fact.receipt.principal == operator else "other"
@@ -89,12 +137,14 @@ async def render_timeline_entry(
     details.update(_timeline_times(item, replayed_input if user_chat else None))
     details.update(_work_timing_fields(item))
     details.update(_input_metadata_fields(item, user_chat=user_chat))
+    origin = _input_origin(fact.receipt.principal)
+    details.update(await _input_sender_fields(origin, sender_lookup))
     return {
         **details,
         "input": fact.content,
         "kind": fact.kind,
         "input_source": input_source,
-        "input_origin": _input_origin(fact.receipt.principal),
+        "input_origin": origin,
     }
 
 
@@ -291,6 +341,24 @@ def _input_origin(principal: OriginPrincipal) -> str:
     if principal.value.startswith("machine-schedule:"):
         return "schedule"
     return "system"
+
+
+async def _input_sender_fields(origin: str, lookup: SenderLookup | None) -> dict[str, str]:
+    if lookup is None or not origin.startswith("agent:"):
+        return {}
+    try:
+        sender = UUID(origin.removeprefix("agent:"))
+    except ValueError:
+        return {}
+    try:
+        label, alias = await asyncio.to_thread(lookup, sender)
+    except (OSError, SQLiteError) as error:
+        _log.warning("Owner timeline sender metadata unavailable: %s", type(error).__name__)
+        return {}
+    return {
+        **({"input_sender_label": label.strip()} if label and label.strip() else {}),
+        **({"input_sender_alias": str(alias)} if alias is not None else {}),
+    }
 
 
 async def _timeline_replay_start(

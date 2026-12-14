@@ -53,6 +53,7 @@ from .birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_
 from .config import AgentConfig, ManagedBirthFacts, NodeConfig, PeerConfig
 from .interactions.activity import OWNER_ACTIVITY_PATH, LocalOwnerActivity
 from .interactions.questions import OwnerQuestions
+from .interactions.timeline_turn import timeline_sender_lookup
 from .owner_sdk import OwnerSDKServer, owner_sdk_socket_path, serve_owner_sdk
 from .peer.agent_calls import AgentPeerCalls
 from .peer.cluster_read import CLUSTER_READ_PEER_PATH, MAX_CLUSTER_READ_REQUEST_BYTES
@@ -466,6 +467,9 @@ async def _run_live_services(
             aliases=provisioned.aliases,
             managed_births=births,
             lookup_number=None if birth_service is None else birth_service.lookup,
+            sender_lookup=timeline_sender_lookup(
+                config.agents, births, provisioned.aliases, birth_service
+            ),
             watch=watch,
             workspaces={entry.agent: entry.workspace for entry in config.agents},
             linked_files=process.linked_files,

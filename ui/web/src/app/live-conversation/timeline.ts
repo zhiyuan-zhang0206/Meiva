@@ -1,4 +1,5 @@
 import type { AgentUuid, BackendTimelineItem, OwnerQuote, PendingChatMessage } from "@/lib/contracts/types";
+import { agentSource } from "@/lib/format/inbound-source";
 import type { LiveChatAgent, LiveTimelinePage, LiveTurn, PriorChatMessage } from "@/lib/transport/frozen-chat/live-wire";
 
 function earlierMessages(terminal: LiveTimelinePage | undefined, pages: readonly LiveTimelinePage[]) {
@@ -86,7 +87,8 @@ function liveTimelineItems(entries: readonly LiveTurn[], unavailable: string, ag
       payload: entry.input,
       created_at: inputTime,
       show_timestamp: inputTime !== null,
-      source: entry.input_source === "operator" ? "user" : entry.input_origin ?? null,
+      source: entry.input_source === "operator" ? "user"
+        : agentSource(entry.input_origin ?? null, entry.input_sender_label, entry.input_sender_alias),
       ownerWorkTurn,
       inbound_id: entry.inbox_id,
       browser_send_id: entry.browser_send_id,

@@ -99,6 +99,7 @@ export const TurnBlock = memo(function TurnBlock({
   summary,
   hasDetails = true,
   hasOwnerNote = false,
+  ownerTurn = false,
   expanded,
   onToggle,
   turnActive,
@@ -120,7 +121,8 @@ export const TurnBlock = memo(function TurnBlock({
   const liveStartMs = turnActive ? (summary.startedAtMs ?? activeTurnStartedAtMs) : null;
   const liveNow = useNow(Boolean(turnActive) && liveStartMs !== null);
 
-  const hasWork = hasOwnerNote || summary.thinking > 0 || summary.code > 0 || summary.output > 0;
+  const hasOwnerTiming = ownerTurn && summary.startedAtMs !== null && summary.endedAtMs !== null;
+  const hasWork = hasOwnerTiming || hasOwnerNote || summary.thinking > 0 || summary.code > 0 || summary.output > 0;
   const [liveElapsed, setLiveElapsed] = useState<{ id: string; seconds: number } | null>(null);
   const previousSeconds = turnActive && liveElapsed?.id === id ? liveElapsed.seconds : null;
   const seconds = liveStartMs === null ? previousSeconds

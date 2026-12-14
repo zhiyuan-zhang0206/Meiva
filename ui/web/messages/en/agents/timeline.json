@@ -55,6 +55,7 @@
   "inboundWatcher": "Watcher",
   "inboundSchedule": "Schedule",
   "agent": "Agent {id}",
+  "unknownAgent": "Agent message",
   "externalAgent": "External agent {name}",
   "agentChat": "Meiva{suffix}",
   "compactSummarySingular": "compact summary",

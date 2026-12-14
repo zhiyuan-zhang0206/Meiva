@@ -50,6 +50,8 @@ export interface LiveTurn {
   readonly cancel_requested?: boolean;
   readonly attachments?: readonly ChatAttachment[];
   readonly input_origin?: string;
+  readonly input_sender_label?: string;
+  readonly input_sender_alias?: string;
   readonly started_at?: string | null;
   readonly ended_at?: string | null;
   readonly work_items?: readonly LiveWorkItem[];
@@ -229,6 +231,8 @@ function turn(value: unknown): value is LiveTurn {
     (value.reply_unavailable !== true || value.reply === null) &&
     (value.cancel_requested === undefined || typeof value.cancel_requested === "boolean") &&
     (value.input_origin === undefined || typeof value.input_origin === "string") &&
+    (value.input_sender_label === undefined || typeof value.input_sender_label === "string") &&
+    (value.input_sender_alias === undefined || positiveInt64(value.input_sender_alias)) &&
     (value.started_at == null || utcMessageInstant(value.started_at)) &&
     (value.ended_at == null || utcMessageInstant(value.ended_at)) &&
     (value.work_items === undefined || workItems(value.work_items)) &&

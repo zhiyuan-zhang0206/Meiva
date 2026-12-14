@@ -4,9 +4,11 @@ import type { BackendTimelineItem } from "@/lib/contracts/types";
 import type { CompactTransitionBuffer } from "@/lib/layout/compact-transition";
 import { TIMELINE_TURN_ROW_GAP_PX } from "@/lib/layout/layout";
 import { useUserSettings } from "@/lib/state/use-user-settings";
+import { useLiveChatView } from "@/lib/transport/transport-context";
 
+import { messageCardConfig } from "../card";
 import { LiveClockGate, parseServerTimestampMs } from "../model/reasoning-clock";
-import { classifyItem, type MarkdownMetadataClassifier } from "../model/runs";
+import { classifyItem, inboundKind, type MarkdownMetadataClassifier } from "../model/runs";
 import { groupTimelineSegments, isHumanMessageGroup, type RankedTimelineGroup } from "../model/segments";
 import { useTimelineWindow, useTimelineWindowLimits } from "../model/use-timeline-window";
 import { TimelineRow, cardConfigFor } from "../row";
@@ -209,7 +211,7 @@ export function useTimelineGroupWindow({
 
   const activeGroup = groups.length - 1;
   const hasActiveOwnerWork = groups.some((group) => group.kind === "turn" &&
-    (group.members.at(0) ?? group.prompt)?.item.ownerWorkTurn?.active === true);
+    group.ownerActive === true);
   const groupEntries = useMemo<GroupEntry[]>(() => groups.map((group, index) => {
     const groupKey = activeTurnKeys.turnOverrideKeys[index];
     const virtualKey = activeTurnKeys.virtualKeys[index];
@@ -217,9 +219,8 @@ export function useTimelineGroupWindow({
     // Manual toggles take precedence over the live expansion preference,
     // including when the turn settles.
     // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
-    const ownerWork = group.kind === "turn" ? (group.members.at(0) ?? group.prompt)?.item.ownerWorkTurn : undefined;
-    const isLiveTurn = group.kind === "turn" && turnActive &&
-      (ownerWork?.active ?? (!hasActiveOwnerWork && index === activeGroup));
+    const isLiveTurn = group.kind === "turn" &&
+      (group.ownerActive ?? (turnActive && !hasActiveOwnerWork && index === activeGroup));
     const runExpanded = group.kind === "turn" && group.hasDetails && (turnOverrides.has(groupKey)
       ? (turnOverrides.get(groupKey) ?? false)
       : isLiveTurn && expandWorkingBlock);
@@ -295,6 +296,8 @@ export function TimelineGroupList({
   virtualRange: { start: number; end: number; before: number; after: number };
   rowRange: (index: number) => { start: number; end: number; before: number; after: number };
 }) {
+  const roster = useLiveChatView()?.agents;
+  const senderRoster = useMemo(() => roster && new Map(roster.map((agent) => [agent.agent, agent])), [roster]);
   const renderRow = (
     item: BackendTimelineItem,
     index: number,
@@ -304,7 +307,9 @@ export function TimelineGroupList({
     const renderKey = source === "buffer"
       ? `buffer:${compactBuffer?.epoch}:${rank}:${item.item_id}`
       : `canonical:${item.item_id}`;
-    const config = cardConfigFor(item);
+    const config = senderRoster && item.kind === "inbound_chat" && inboundKind(item.source) === "agent"
+      ? messageCardConfig(item, senderRoster)
+      : cardConfigFor(item);
     const streaming =
       streamingCode && index === items.length - 1 && item.kind === "agent_code" && !item.ownerWorkTurn;
 
@@ -381,8 +386,8 @@ export function TimelineGroupList({
             const first = group.members.at(0);
             const anchor = first ?? group.prompt;
             if (!anchor) return null;
-            const ownerWork = anchor.item.ownerWorkTurn;
-            const turnId = ownerWork?.id ?? first?.item.item_id ?? `_work.${anchor.item.item_id}`;
+            const ownerId = group.prompt?.item.ownerWorkTurn?.id ?? anchor.item.ownerWorkTurn?.id;
+            const turnId = ownerId ?? first?.item.item_id ?? `_work.${anchor.item.item_id}`;
             const rows = rowRange(virtualRange.start + offset);
             return (
               <TurnBlock
@@ -397,8 +402,8 @@ export function TimelineGroupList({
                 expanded={runExpanded}
                 onToggle={toggleTurn}
                 turnActive={isLiveTurn}
-                ownerTurn={ownerWork !== undefined}
-                activeTurnStartedAtMs={isLiveTurn && !ownerWork ? emptyBlockStartMs : null}
+                ownerTurn={group.ownerActive !== null}
+                activeTurnStartedAtMs={isLiveTurn && group.ownerActive === null ? emptyBlockStartMs : null}
                 liveWindow={isLiveTurn}
                 timelineSource={anchor.source}
                 displayRank={anchor.rank}
