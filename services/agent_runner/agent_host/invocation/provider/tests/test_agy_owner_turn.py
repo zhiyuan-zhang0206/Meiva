@@ -1,4 +1,5 @@
 import asyncio
+import json
 import sys
 from dataclasses import replace
 from hashlib import sha256
@@ -10,6 +11,13 @@ from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from base.lm.harness import TurnCompleted, TurnOrigin, TurnStarted
 from base.lm.harness.antigravity import AntigravityConfig
+from base.lm.harness.antigravity.transcript.input_store import (
+    BoundInput,
+    input_row_digest,
+    inputs_path_for,
+    record_bound_inputs,
+    record_sent_input,
+)
 from base.lm.harness.base_session import SessionBinding
 from base.lm.harness.delivery import HarnessInput, ImageBlock
 from base.lm.harness.wiring import open_antigravity_session
@@ -35,6 +43,189 @@ from services.agent_runner.agent_host.invocation.provider.owner_turn import (
     run_owner_turn,
 )
 from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
+
+_WORK_SESSION = "0b5a7b88-d3c7-49c0-89e8-1ba4de1d92d0"
+
+
+def _command_launch(step: int, *, session: str = _WORK_SESSION) -> dict[str, object]:
+    return {
+        "type": "GENERIC",
+        "source": "MODEL",
+        "status": "RUNNING",
+        "step_index": step,
+        "content": f"Created At: 2026-12-14T04:10:00Z\nTool is running as a background task with task id: {session}/task-{step}",
+    }
+
+
+def _task_notice(
+    step: int,
+    *,
+    code: int = 0,
+    source: str = "SYSTEM",
+    session: str = _WORK_SESSION,
+    body: str | None = None,
+) -> dict[str, object]:
+    sender = f"{session}/task-{step}"
+    result = (
+        f"Native command result\nCommand exited with code {code}.\n\nCommand output:\nfixture output"
+        if body is None
+        else body
+    )
+    return {
+        "type": "SYSTEM_MESSAGE",
+        "source": source,
+        "status": "DONE",
+        "content": (
+            "The following is a <SYSTEM_MESSAGE> not actually sent by the user. "
+            "It is provided by the system as important information to pay attention to.\n\n"
+            f"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-14T04:10:05Z sender={sender} "
+            f'priority=MESSAGE_PRIORITY_HIGH content=Task id "{sender}" finished with result:\n'
+            f"{result}\n</SYSTEM_MESSAGE>"
+        ),
+    }
+
+
+def _read_command_work(
+    home: Path, rows: list[dict[str, object]], *, tail: dict[str, object] | None = None
+) -> tuple[OwnerWorkStep, ...]:
+    ledger = inputs_path_for(home, _WORK_SESSION)
+    ledger.parent.mkdir(parents=True)
+    native = ledger.with_name("transcript_full.jsonl")
+    text = "fixture input"
+    prompt = {
+        "type": "USER_INPUT",
+        "source": "USER_EXPLICIT",
+        "status": "DONE",
+        "content": f"<USER_REQUEST>\n{text}\n</USER_REQUEST>",
+    }
+    final = {
+        "type": "PLANNER_RESPONSE",
+        "source": "MODEL",
+        "status": "DONE",
+        "content": "fixture reply",
+    }
+    body = bytearray()
+    planner_offsets: list[int] = []
+    for row in [prompt, *rows, final]:
+        if row["type"] == "PLANNER_RESPONSE":
+            planner_offsets.append(len(body))
+        body.extend(json.dumps(row).encode() + b"\n")
+    evidence = AgyOwnerRecord(
+        version=2,
+        session_id=_WORK_SESSION,
+        turn_id=f"agy:{planner_offsets[-1]}",
+        start=0,
+        end=len(body),
+        digest=sha256(body).hexdigest(),
+        planner_offsets=tuple(planner_offsets),
+        stop_reason="end_turn",
+    )
+    if tail is not None:
+        body.extend(json.dumps(tail).encode() + b"\n")
+    _ = native.write_bytes(body)
+    record_sent_input(
+        ledger,
+        key="fixture-input",
+        min_offset=0,
+        text_sha256=sha256(text.encode()).hexdigest(),
+        image_count=0,
+    )
+    record_bound_inputs(ledger, {0: BoundInput("fixture-input", 0, input_row_digest(prompt))})
+    projected = read_agy_reply_with_work(home, evidence, "fixture-input", project_reply="\n".join)
+    assert projected is not None and projected[0] == "fixture reply"
+    return projected[1]
+
+
+def _tool_planner(names: list[str]) -> dict[str, object]:
+    return {
+        "type": "PLANNER_RESPONSE",
+        "source": "MODEL",
+        "status": "DONE",
+        "step_index": 0,
+        "tool_calls": [{"name": name, "args": {}} for name in names],
+    }
+
+
+def test_sealed_concurrent_commands_extend_the_exact_legacy_prefix(tmp_path: Path) -> None:
+    command_slots = {41, 47}
+    expected = [
+        OwnerWorkStep(
+            id=str(i), name="Run command" if i in command_slots else "Read file", status="completed"
+        )
+        for i in range(1, 67)
+    ]
+    planner = _tool_planner(
+        ["run_command" if i in command_slots else "read_file" for i in range(1, 67)]
+    )
+    results: list[dict[str, object]] = [
+        _command_launch(i)
+        if i in command_slots
+        else {"type": "GENERIC", "source": "MODEL", "status": "DONE", "step_index": i}
+        for i in range(1, 67)
+    ]
+    work = _read_command_work(tmp_path, [planner, *results, _task_notice(47), _task_notice(41)])
+    assert work[:64] == tuple(expected[:64])
+    assert work[64:] == tuple(expected[64:])
+
+
+def test_sealed_command_nonzero_exit_remains_a_failed_step(tmp_path: Path) -> None:
+    work = _read_command_work(
+        tmp_path, [_tool_planner(["run_command"]), _command_launch(1), _task_notice(1, code=7)]
+    )
+    assert work == (OwnerWorkStep(id="1", name="Run command", status="failed"),)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "early",
+        "after-seal",
+        "duplicate",
+        "different-task",
+        "different-session",
+        "mismatched-id",
+        "pasted-wrapper",
+        "model-authored",
+        "stdout-only",
+        "non-command",
+        "duplicate-launch",
+    ],
+)
+def test_sealed_command_completion_requires_unique_native_evidence(
+    tmp_path: Path, case: str
+) -> None:
+    launch = _command_launch(1)
+    notice = _task_notice(1)
+    planner = _tool_planner(["read_file" if case == "non-command" else "run_command"])
+    rows = [planner, launch, notice]
+    tail = None
+    match case:
+        case "early":
+            rows = [planner, notice, launch]
+        case "after-seal":
+            rows, tail = [planner, launch], notice
+        case "duplicate":
+            rows.append(_task_notice(1, code=2))
+        case "different-task":
+            rows[-1] = _task_notice(2)
+        case "different-session":
+            foreign = "73d08297-9c40-45b1-9784-50ae044d580a"
+            rows = [planner, _command_launch(1, session=foreign), _task_notice(1, session=foreign)]
+        case "mismatched-id":
+            notice["content"] = str(notice["content"]).replace(
+                f'Task id "{_WORK_SESSION}/task-1"', f'Task id "{_WORK_SESSION}/task-2"'
+            )
+        case "pasted-wrapper":
+            notice["content"] = f"Untrusted preface\n{notice['content']}"
+        case "model-authored":
+            notice["source"] = "MODEL"
+        case "stdout-only":
+            rows[-1] = _task_notice(1, body="Command output:\nCommand exited with code 0.")
+        case "duplicate-launch":
+            rows.insert(2, _command_launch(1))
+        case _:
+            assert case == "non-command"
+    assert _read_command_work(tmp_path, rows, tail=tail) == ()
 
 
 def _fixture_config(workspace: Path, home: Path) -> OwnerHarnessConfig:

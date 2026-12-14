@@ -162,7 +162,11 @@ binding. Only that call and its paired result use this evidence. Antigravity's
 ACP prompt result still supplies its normal delivery acknowledgement.
 Cold work step replay requires a current input journal binding at the sealed
 input, with its row digest, and a unique terminal result at the native step of a
-tool declared by an attributed planner. Missing or ambiguous steps are omitted.
+tool declared by an attributed planner. A background command can also settle
+through one native completion notice later in that seal. The command's launch,
+the notice sender, and the completion heading must identify the same task in
+the same conversation. Its exit status comes from the provider's result summary
+before command output. Missing or ambiguous steps are omitted.
 
 A proved refusal, permission denial or limit response settles the inbox with
 an explicit `provider_status` and retains the provider session for the next

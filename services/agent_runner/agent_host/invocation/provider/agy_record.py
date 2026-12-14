@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness import ProviderRecordProjection
+from base.lm.harness.antigravity import sealed_command_completions
 from base.lm.harness.antigravity.transcript.input_store import (
     Ledger,
     SentInput,
@@ -282,7 +283,7 @@ def read_agy_reply_with_work(
         return None
     if not _has_current_bound_input(path, evidence.start, prompt, input_key):
         return body, ()
-    return body, _project_work(rows, frozenset(row.offset for row in planners))
+    return body, _project_work(rows, frozenset(row.offset for row in planners), evidence.session_id)
 
 
 def _sealed_span(path: Path, evidence: AgyOwnerRecord) -> bytes:
@@ -323,10 +324,18 @@ class _Work:
     name: OwnerWorkName
     status: Literal["completed", "failed"] | None = None
     ambiguous: bool = False
+    notice_status: Literal["completed", "failed"] | None = None
+
+    def settled(self) -> Literal["completed", "failed"] | None:
+        if self.ambiguous or (
+            self.status is not None and self.notice_status not in (None, self.status)
+        ):
+            return None
+        return self.status or self.notice_status
 
 
 def _project_work(
-    rows: Sequence[RecordRow], attributed_planners: frozenset[int]
+    rows: Sequence[RecordRow], attributed_planners: frozenset[int], session_id: str
 ) -> tuple[OwnerWorkStep, ...]:
     steps: list[_Work] = []
     current: dict[int, _Work] = {}
@@ -342,7 +351,24 @@ def _project_work(
             if type(step) is int and (matched := current.get(step)) is not None:
                 matched.ambiguous |= matched.status is not None
                 matched.status = "completed" if status == "DONE" else "failed"
+    _apply_command_outcomes(rows, attributed_planners, session_id, seen)
     return _settled_work(steps)
+
+
+def _apply_command_outcomes(
+    rows: Sequence[RecordRow],
+    attributed_planners: frozenset[int],
+    session_id: str,
+    seen: dict[int, _Work],
+) -> None:
+    outcomes = sealed_command_completions(
+        [row.fields for row in rows],
+        {index for index, row in enumerate(rows) if row.offset in attributed_planners},
+        session_id,
+    )
+    for step, succeeded in outcomes.items():
+        if (work := seen.get(step)) is not None:
+            work.notice_status = "completed" if succeeded else "failed"
 
 
 def _mark_repeated_slots(current: dict[int, _Work], seen: dict[int, _Work]) -> None:
@@ -353,9 +379,7 @@ def _mark_repeated_slots(current: dict[int, _Work], seen: dict[int, _Work]) -> N
 
 def _settled_work(steps: Sequence[_Work]) -> tuple[OwnerWorkStep, ...]:
     settled: list[tuple[OwnerWorkName, Literal["completed", "failed"]]] = [
-        (step.name, status)
-        for step in steps
-        if not step.ambiguous and (status := step.status) is not None
+        (step.name, status) for step in steps if (status := step.settled()) is not None
     ]
     return tuple(
         OwnerWorkStep(id=str(index), name=name, status=status)
