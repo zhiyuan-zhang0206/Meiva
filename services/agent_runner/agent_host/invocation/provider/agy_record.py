@@ -236,15 +236,19 @@ def agy_row_role(row: RecordRow) -> tuple[object, object, object]:
 
 
 def read_agy_owner_reply(home: Path, evidence: AgyOwnerRecord) -> str:
+    return "\n".join(read_agy_reply_blocks(home, evidence))
+
+
+def read_agy_reply_blocks(home: Path, evidence: AgyOwnerRecord) -> tuple[str, ...]:
     path = agy_owner_record_path(home, evidence.session_id)
     span = _sealed_span(path, evidence)
     if evidence.version == 2:
         _, _, planners = _projection_rows(span, evidence.start, evidence.planner_offsets)
-        return _planner_text(planners)
+        return _planner_blocks(planners)
     prompt, reply = _single_turn(span)
     if evidence.turn_id != f"agy:{evidence.start + reply.offset}":
         raise AgyOwnerRecordError("Antigravity reply record names a different planner row")
-    return _body(prompt, reply)
+    return (_body(prompt, reply),)
 
 
 def read_agy_reply_with_work(
@@ -252,7 +256,7 @@ def read_agy_reply_with_work(
     evidence: AgyOwnerRecord,
     input_key: str,
     *,
-    public_text: Callable[[str], str | None],
+    project_reply: Callable[[tuple[str, ...]], str | None],
 ) -> tuple[str, tuple[OwnerWorkStep, ...]] | None:
     if evidence.version != 2:
         return None
@@ -260,7 +264,7 @@ def read_agy_reply_with_work(
     rows, prompt, planners = _projection_rows(
         _sealed_span(path, evidence), evidence.start, evidence.planner_offsets
     )
-    if (body := public_text(_planner_text(planners))) is None:
+    if (body := project_reply(_planner_blocks(planners))) is None:
         return None
     if not _has_current_bound_input(path, evidence.start, prompt, input_key):
         return body, ()
@@ -274,8 +278,8 @@ def _sealed_span(path: Path, evidence: AgyOwnerRecord) -> bytes:
     return span
 
 
-def _planner_text(planners: Sequence[RecordRow]) -> str:
-    return "\n".join(
+def _planner_blocks(planners: Sequence[RecordRow]) -> tuple[str, ...]:
+    return tuple(
         text.strip()
         for row in planners
         if isinstance(text := row.fields.get("content"), str) and text.strip()

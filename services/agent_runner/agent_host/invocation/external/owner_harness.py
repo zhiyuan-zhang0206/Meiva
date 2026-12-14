@@ -45,7 +45,7 @@ from services.agent_runner.agent_host.invocation.provider.agy_background_record 
 from services.agent_runner.agent_host.invocation.provider.agy_record import (
     AgyOwnerRecord,
     prove_agy_owner_turn,
-    read_agy_owner_reply,
+    read_agy_reply_blocks,
     read_agy_reply_with_work,
 )
 from services.agent_runner.agent_host.invocation.provider.claude_record import (
@@ -74,7 +74,7 @@ from services.agent_runner.agent_host.invocation.provider.reply_stream import (
 from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 
 from .owner_agy_background import OwnerAgyBackground
-from .reply import public_reply
+from .reply import public_reply, public_reply_blocks
 
 # meiva:link base/lm/harness/docs/owner-turn.md
 
@@ -143,7 +143,7 @@ class OwnerHarnessAdapter:
                 "The confirmed provider session belongs to a different harness"
             )
         if previous is not None:
-            _ = await asyncio.to_thread(_read_reply, config, previous)
+            _ = await asyncio.to_thread(_read_reply_blocks, config, previous)
         resume = previous.session_id if previous is not None else None
         input_key = inbound.receipt.inbox_operation_id
         if self._register_tools is not None:
@@ -354,8 +354,8 @@ class OwnerHarnessAdapter:
         config = self._configs[agent]
         if result.harness != config.harness.value or result.reply_ref != result.evidence_ref:
             raise RuntimeError("The provider reply reference is inconsistent with the turn")
-        raw = await asyncio.to_thread(_read_reply, config, result)
-        body = public_reply(raw, result.reply_mode or "naive")
+        blocks = await asyncio.to_thread(_read_reply_blocks, config, result)
+        body = public_reply_blocks(blocks, result.reply_mode or "naive")
         if body is None:
             raise ValueError("Provider record does not carry a public reply")
         return body
@@ -383,7 +383,10 @@ class OwnerHarnessAdapter:
             if agy.provider_status != result.provider_status:
                 return None
             return read_agy_reply_with_work(
-                config.provider_home, agy, inbox_operation_id, public_text=public_text
+                config.provider_home,
+                agy,
+                inbox_operation_id,
+                project_reply=partial(public_reply_blocks, mode=result.reply_mode or "naive"),
             )
         if result.harness != "claude_code":
             return None
@@ -434,7 +437,7 @@ def _verified_result(
             input_key,
             floor=outcome.codex_floor,
         )
-        body = read_codex_owner_reply(config.provider_home, codex)
+        blocks = (read_codex_owner_reply(config.provider_home, codex),)
         evidence, harness = codex, "codex"
     elif config.harness is Harness.ANTIGRAVITY:
         if outcome.agy_projection is None or outcome.agy_stop_reason is None:
@@ -446,7 +449,7 @@ def _verified_result(
             outcome.agy_projection,
             outcome.agy_stop_reason,
         )
-        body = read_agy_owner_reply(config.provider_home, agy)
+        blocks = read_agy_reply_blocks(config.provider_home, agy)
         provider_status = agy.provider_status
         evidence, harness = agy, "antigravity"
     else:
@@ -457,35 +460,35 @@ def _verified_result(
             input_key,
             floor=outcome.record_floor,
         )
-        body = read_owner_reply(config.provider_home, config.workspace, claude)
+        blocks = (read_owner_reply(config.provider_home, config.workspace, claude),)
         evidence, harness = claude, "claude_code"
     ref = evidence.model_dump_json()
-    visible = public_reply(body, config.user_delivery_mode) is not None
+    body = public_reply_blocks(blocks, config.user_delivery_mode)
     return OwnerTurnResult(
         harness=harness,
         session_id=evidence.session_id,
         provider_turn_id=evidence.turn_id,
         evidence_ref=ref,
-        reply_ref=ref if visible else None,
+        reply_ref=ref if body is not None else None,
         reply_mode="prefix" if config.user_delivery_mode == "prefix" else None,
         provider_status=provider_status,
     )
 
 
-def _read_reply(config: OwnerHarnessConfig, result: OwnerTurnResult) -> str:
+def _read_reply_blocks(config: OwnerHarnessConfig, result: OwnerTurnResult) -> tuple[str, ...]:
     if result.harness == "codex":
         codex = CodexOwnerRecord.model_validate_json(result.evidence_ref)
         _check_identity(result, codex.session_id, codex.turn_id)
-        return read_codex_owner_reply(config.provider_home, codex)
+        return (read_codex_owner_reply(config.provider_home, codex),)
     if result.harness == "antigravity":
         agy = AgyOwnerRecord.model_validate_json(result.evidence_ref)
         _check_identity(result, agy.session_id, agy.turn_id)
         if agy.provider_status != result.provider_status:
             raise RuntimeError("Antigravity provider stop disagrees with its native evidence")
-        return read_agy_owner_reply(config.provider_home, agy)
+        return read_agy_reply_blocks(config.provider_home, agy)
     claude = ClaudeOwnerRecord.model_validate_json(result.evidence_ref)
     _check_identity(result, claude.session_id, claude.turn_id)
-    return read_owner_reply(config.provider_home, config.workspace, claude)
+    return (read_owner_reply(config.provider_home, config.workspace, claude),)
 
 
 def _check_identity(result: OwnerTurnResult, session_id: str, turn_id: str) -> None:

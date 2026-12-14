@@ -26,6 +26,7 @@ from services.agent_runner.agent_host.invocation.provider.agy_record import (
     agy_owner_record_path,
     prove_agy_owner_turn,
     read_agy_owner_reply,
+    read_agy_reply_blocks,
     read_agy_reply_with_work,
 )
 from services.agent_runner.agent_host.invocation.provider.owner_turn import (
@@ -96,7 +97,8 @@ async def test_antigravity_owner_pins_reply_bytes_across_a_new_process(
         digest=sha256(previous_bytes).hexdigest(),
     )
     assert read_agy_owner_reply(home, old) == "reply 1: same repeated text"
-    assert read_agy_reply_with_work(home, old, "input-one", public_text=lambda body: body) is None
+    assert read_agy_reply_blocks(home, old) == ("reply 1: same repeated text",)
+    assert read_agy_reply_with_work(home, old, "input-one", project_reply="\n".join) is None
     _ = path.write_bytes(path.read_bytes().replace(b"reply 2", b"reply x"))
     with pytest.raises(AgyOwnerRecordError, match="sealed span"):
         _ = read_agy_owner_reply(home, second)
@@ -128,21 +130,27 @@ async def test_antigravity_owner_requires_current_projection_and_seals_multi_ste
     verified = prove_agy_owner_turn(root, result.session_id, "input-one", witness, "refusal")
     assert verified.provider_status == "refused"
     assert len(verified.planner_offsets) == 2
+    assert read_agy_reply_blocks(root, verified) == (
+        "intermediate planner step",
+        "reply 1: fixture text",
+    )
     assert (
         read_agy_owner_reply(root, verified) == "intermediate planner step\nreply 1: fixture text"
     )
-    work = read_agy_reply_with_work(root, verified, "input-one", public_text=lambda body: body)
+    work = read_agy_reply_with_work(root, verified, "input-one", project_reply="\n".join)
     assert work is not None
-    text, steps = work
+    text, recovered_steps = work
     assert text == "intermediate planner step\nreply 1: fixture text"
-    assert [step.model_dump() for step in steps] == [
+    assert [step.model_dump() for step in recovered_steps] == [
         {"id": "1", "name": "Read file", "status": "completed"}
     ]
-    assert read_agy_reply_with_work(root, verified, "other", public_text=lambda body: body) == (
+    assert read_agy_reply_with_work(root, verified, "other", project_reply="\n".join) == (
         text,
         (),
     )
-    assert read_agy_reply_with_work(root, verified, "input-one", public_text=lambda _: None) is None
+    assert (
+        read_agy_reply_with_work(root, verified, "input-one", project_reply=lambda _: None) is None
+    )
 
     with pytest.raises(AgyOwnerRecordError, match="unique current input"):
         _ = prove_agy_owner_turn(root, result.session_id, "another-input", witness, "refusal")

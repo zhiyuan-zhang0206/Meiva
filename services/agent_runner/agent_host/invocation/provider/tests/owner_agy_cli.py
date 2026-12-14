@@ -58,6 +58,10 @@ def _prompt(record: Path, req: int, text: str, home: Path, images: int) -> None:
     rows = record.read_text(encoding="utf-8").splitlines() if record.exists() else []
     step = len(rows)
     answer = f"reply {step // 2 + 1}: {text}"
+    intermediate = "intermediate planner step"
+    blocks = home / "reply-blocks.json"
+    if blocks.exists():
+        intermediate, answer = cast(list[str], json.loads(blocks.read_text(encoding="utf-8")))
     rows_to_write: list[dict[str, object]] = [
         {
             "step_index": step,
@@ -87,7 +91,7 @@ def _prompt(record: Path, req: int, text: str, home: Path, images: int) -> None:
         call = {"name": "read_file", "args": {"path": "fixture.txt"}}
         result = {"type": "GENERIC", "source": "MODEL", "status": "DONE", "content": "fixture"}
         rows_to_write[1:1] = [
-            {**planner, "content": "intermediate planner step", "tool_calls": [call]},
+            {**planner, "content": intermediate, "tool_calls": [call]},
             {**result, "step_index": step + 2},
         ]
         planner["step_index"] = step + 3

@@ -151,9 +151,11 @@ terminal response. The live adapter must attribute a span without relying on
 its degraded projection fallback. A span may include multiple planner rows
 and intervening native tool rows. The owner verifies the input journal and
 the live projection's file identity, row offsets and digests, then seals the
-native span through its last attributed row. Cold reads check the sealed bytes
-and join only the positively attributed planner text. Earlier single-planner
-proofs remain readable. Each proof is bounded to 16 MiB and 512 planner rows.
+native span through its last attributed row. To publish a prefix-mode reply,
+the owner applies the timeline visibility rule to each attributed planner
+text block before joining visible bodies in order. Cold reads check the sealed
+bytes and apply the same projection. Earlier single-planner proofs remain readable.
+Each proof is bounded to 16 MiB and 512 planner rows.
 Work steps require a current input journal binding at the sealed input, with
 its row digest, and a unique terminal result at the native step of a tool
 declared by an attributed planner. Missing or ambiguous steps are omitted.
