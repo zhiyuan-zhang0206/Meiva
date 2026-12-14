@@ -169,7 +169,7 @@ describe("live Chat transport", () => {
     await expect(client.timeline(row.agent, 37, signalled)).rejects.toThrow("timeline ordering");
     await client.prepareSubmit(row)("node-send-v2:once", "Hello");
     expect(await client.stop(row, turn)).toEqual({ status: "running", cancel_requested: true });
-    expect(fetch.mock.calls.slice(1).map(([path, request]) => [
+    expect(fetch.mock.calls.map(([path, request]) => [
       path, request.method, request.body, request.mode, new Headers(request.headers).get("X-Meiva-Browser-Origin"),
     ])).toEqual([
       [rosterPath, "GET", undefined, "same-origin", nodeBrowserOrigin()],
@@ -227,7 +227,7 @@ describe("live Chat transport", () => {
     expect(await (await workspace.file(href, signalled, source)).text()).toBe("ab");
     await expect(workspace.content(forbidden, signalled, source)).rejects.toMatchObject({ status: 404 });
     expect(await workspace.content(href, signalled).catch((error: unknown) => String(error))).toMatch("Invalid workspace file");
-    expect(fetch.mock.calls.slice(2).map(([path]) => {
+    expect(fetch.mock.calls.slice(1).map(([path]) => {
       const url = new URL(path, "http://gateway");
       expect(url.pathname).toContain(`/api/node/agents/${live.agent}/files/`);
       expect(url.searchParams.get("generation")).toBe("3");
