@@ -131,7 +131,7 @@ it("keeps counting Owner work across SSE updates and freezes the proven duration
 
   const { unmount } = renderWithProviders(<ConversationTimeline />, { wallNow: () => Date.now() });
   try {
-    await screen.findByText("Working for 0s");
+    await screen.findByText("Working for 1s");
     expect(screen.getByTestId("pending-live-activity-window")).toBeTruthy();
     act(() => { vi.advanceTimersByTime(2_000); });
     expect(screen.getByText("Working for 2s")).toBeTruthy();

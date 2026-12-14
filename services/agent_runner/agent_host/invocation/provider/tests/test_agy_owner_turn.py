@@ -146,6 +146,33 @@ def _tool_planner(names: list[str]) -> dict[str, object]:
     }
 
 
+def test_sealed_agy_work_uses_native_planner_and_tool_result_timestamps(tmp_path: Path) -> None:
+    planner = {
+        **_tool_planner(["read_file"]),
+        "thinking": "Plan the read",
+        "created_at": "2026-12-14T04:10:00Z",
+    }
+    result: dict[str, object] = {
+        "type": "GENERIC",
+        "source": "MODEL",
+        "status": "DONE",
+        "step_index": 1,
+        "content": "Completed At: 2026-12-14T04:10:05Z\nFile output",
+        "created_at": "2026-12-14T04:10:02Z",
+    }
+    work = _read_command_work(tmp_path, [planner, result])
+    (thought,) = [item for item in work if item.kind == "agent_reasoning"]
+    (output,) = [item for item in work if item.kind == "code_output"]
+    assert (thought.started_at, thought.ended_at) == (
+        "2026-12-14T04:10:00+00:00",
+        "2026-12-14T04:10:05+00:00",
+    )
+    assert (output.started_at, output.ended_at) == (
+        "2026-12-14T04:10:02+00:00",
+        "2026-12-14T04:10:05+00:00",
+    )
+
+
 def test_sealed_concurrent_commands_recover_all_attributed_work(tmp_path: Path) -> None:
     command_slots = {41, 47}
     names = ["run_command" if i in command_slots else "read_file" for i in range(1, 67)]

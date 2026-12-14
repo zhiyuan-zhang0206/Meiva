@@ -159,7 +159,11 @@ def test_codex_work_projects_anchored_and_finished_native_items(tmp_path: Path) 
     assert text == "answer"
     assert [step.source for step in steps if step.kind == "agent_code"] == ["web_search", "command"]
     assert any("private-command" in step.payload for step in steps if step.kind == "agent_code")
-    assert any("23" in step.payload for step in steps if step.kind == "code_output")
+    (output,) = [step for step in steps if step.kind == "code_output" and "23" in step.payload]
+    assert (output.started_at, output.ended_at) == (
+        "2026-12-12T00:00:00+00:00",
+        "2026-12-12T00:00:00.001000+00:00",
+    )
     assert (
         read_codex_reply_with_work(home, sealed, "other-key", public_text=lambda body: body) is None
     )

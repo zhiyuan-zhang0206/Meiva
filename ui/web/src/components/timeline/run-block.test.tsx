@@ -140,6 +140,23 @@ describe("TurnBlock server-timestamp duration (definition A)", () => {
     expect(screen.getByTestId("pending-live-activity-window").textContent).toBe("Working");
   });
 
+  it("floors a sub-second live Owner block to one second", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(START_MS + 400);
+    render(
+      <TurnBlock
+        id="active-owner"
+        memberIds={["1"]}
+        expanded={false}
+        onToggle={vi.fn()}
+        ownerTurn
+        turnActive
+        summary={{ ...baseSummary, endedAtMs: null }}
+      />,
+    );
+    expect(screen.getByTestId("turn-toggle").textContent).toBe("Working for 1s");
+  });
+
   it.each([0, 400, 6_000])("formats settled block duration %ims", (durationMs) => {
     render(
       <TurnBlock

@@ -30,6 +30,9 @@ async def render_timeline_entry(
     turn, fact = item.turn, item.fact
     input_source = "operator" if fact.receipt.principal == operator else "other"
     user_chat = fact.kind == "chat" and input_source == "operator"
+    replayed_input, legacy_span = await _timeline_replay_start(
+        turns, agent, item, authorize, user_chat=user_chat
+    )
     work_steps = item.work_steps
     if authorize is None:
         work_steps = tuple(
@@ -53,9 +56,10 @@ async def render_timeline_entry(
             work_steps=work_steps,
             ended_at=None if item.timing is None else item.timing[1],
             replay_scope=authorize if item.may_replay_work else None,
+            legacy_span=legacy_span,
         )
     )
-    details.update(await _timeline_times(turns, agent, item, authorize, user_chat=user_chat))
+    details.update(_timeline_times(item, replayed_input if user_chat else None))
     details.update(_work_timing_fields(item))
     details.update(_input_metadata_fields(item, user_chat=user_chat))
     return {
@@ -102,6 +106,7 @@ async def render_turn(
     work_steps: tuple[TimelineItem, ...] = (),
     ended_at: str | None = None,
     replay_scope: OwnerScopeCheck | None = None,
+    legacy_span: tuple[str | None, str | None] | None = None,
 ) -> dict[str, object]:
     response: dict[str, object] = {
         "inbox_id": turn.inbox_id,
@@ -122,10 +127,17 @@ async def render_turn(
             return {
                 **response,
                 "reply": reply if turn.publication_id is not None else None,
-                **_work_fields(work_steps, active=False, ended_at=ended_at),
+                **_work_fields(
+                    work_steps, active=False, ended_at=ended_at, legacy_span=legacy_span
+                ),
             }
     response.update(
-        _work_fields(work_steps, active=turn.status.value == "running", ended_at=ended_at)
+        _work_fields(
+            work_steps,
+            active=turn.status.value == "running",
+            ended_at=ended_at,
+            legacy_span=legacy_span,
+        )
     )
     if turn.result is None or turn.result.reply_ref is None:
         return {**response, "reply": None}
@@ -152,13 +164,7 @@ def _merge_work(
     for item in replay:
         observed = merged.get(item.item_id)
         if observed is not None:
-            if item.payload and (not observed.payload or observed.activity_pending):
-                merged[item.item_id] = item.model_copy(
-                    update={
-                        "started_at": item.started_at or observed.started_at,
-                        "ended_at": item.ended_at or observed.ended_at,
-                    }
-                )
+            merged[item.item_id] = _merge_recorded_step(observed, item)
             continue
         shape = (item.kind, item.source, item.payload)
         if unmatched[shape] > 0:
@@ -168,18 +174,57 @@ def _merge_work(
     return tuple(merged.values())
 
 
+def _merge_recorded_step(observed: TimelineItem, item: TimelineItem) -> TimelineItem:
+    chosen = (
+        item if item.payload and (not observed.payload or observed.activity_pending) else observed
+    )
+    return chosen.model_copy(
+        update={
+            "created_at": chosen.created_at or item.created_at,
+            "started_at": chosen.started_at or item.started_at or observed.started_at,
+            "ended_at": chosen.ended_at or item.ended_at or observed.ended_at,
+        }
+    )
+
+
 def _work_fields(
-    work_steps: tuple[TimelineItem, ...], *, active: bool, ended_at: str | None
+    work_steps: tuple[TimelineItem, ...],
+    *,
+    active: bool,
+    ended_at: str | None,
+    legacy_span: tuple[str | None, str | None] | None,
 ) -> dict[str, object]:
-    if not work_steps:
-        return {}
-    return {
-        "work_items": [
-            _wire_work_item(step, active=active, turn_end=_utc_iso(ended_at))
-            for step in work_steps
-            if active or step.kind != "code_output" or not step.activity_pending
+    rendered = tuple(
+        step
+        for step in work_steps
+        if active or step.kind != "code_output" or not step.activity_pending
+    )
+    timing = _derived_work_timing(rendered, legacy_span) if legacy_span is not None else {}
+    details: dict[str, object] = {**timing}
+    if work_steps:
+        turn_end = _utc_iso(ended_at)
+        details["work_items"] = [
+            _wire_work_item(step, active=active, turn_end=turn_end) for step in rendered
         ]
-    }
+    return details
+
+
+def _derived_work_timing(
+    steps: tuple[TimelineItem, ...], span: tuple[str | None, str | None]
+) -> dict[str, str]:
+    native_start, reply_at = span
+    started_at = _utc_time(native_start)
+    if started_at is None:
+        started_at = min(
+            (stamp for step in steps if (stamp := _utc_time(step.started_at or step.created_at))),
+            default=None,
+        )
+    ends = [_utc_time(reply_at)]
+    ends.extend(_utc_time(step.ended_at or step.started_at or step.created_at) for step in steps)
+    ended_at = max((stamp for stamp in ends if stamp is not None), default=None)
+    if started_at is None or ended_at is None or ended_at < started_at:
+        return {}
+    return {"started_at": started_at.isoformat(), "ended_at": ended_at.isoformat()}
 
 
 def _wire_work_item(step: TimelineItem, *, active: bool, turn_end: str | None) -> dict[str, object]:
@@ -210,29 +255,42 @@ def _input_origin(principal: OriginPrincipal) -> str:
     return "system"
 
 
-async def _timeline_times(
+async def _timeline_replay_start(
     turns: OwnerTurnExecutor,
     agent: UUID,
     item: OwnerTimelineEntry,
     authorize: OwnerScopeCheck | None,
     *,
     user_chat: bool,
-) -> dict[str, str]:
-    received_at = item.received_at
-    if user_chat and received_at is None and item.turn is not None:
-        received_at = await turns.replay_input_timestamp(agent, item.turn, authorize=authorize)
+) -> tuple[str | None, tuple[str | None, str | None] | None]:
+    turn = item.turn
+    if turn is None:
+        return None, None
+    derive = item.timing is None and turn.status.value != "running"
+    replayed_input = None
+    if derive or (user_chat and item.received_at is None):
+        replayed_input = await turns.replay_input_timestamp(agent, turn, authorize=authorize)
+    return replayed_input, (replayed_input, item.reply_created_at) if derive else None
+
+
+def _timeline_times(item: OwnerTimelineEntry, replayed_input: str | None) -> dict[str, str]:
     times = {
-        "input_created_at": _utc_iso(received_at),
+        "input_created_at": _utc_iso(item.received_at or replayed_input),
         "reply_created_at": _utc_iso(item.reply_created_at),
     }
     return {key: value for key, value in times.items() if value is not None}
 
 
 def _utc_iso(value: str | None) -> str | None:
+    stamp = _utc_time(value)
+    return stamp.isoformat() if stamp is not None else None
+
+
+def _utc_time(value: str | None) -> datetime | None:
     if value is None:
         return None
     try:
         stamp = datetime.fromisoformat(value)
-        return stamp.astimezone(UTC).isoformat() if stamp.utcoffset() is not None else None
+        return stamp.astimezone(UTC) if stamp.utcoffset() is not None else None
     except (ValueError, OverflowError):
         return None

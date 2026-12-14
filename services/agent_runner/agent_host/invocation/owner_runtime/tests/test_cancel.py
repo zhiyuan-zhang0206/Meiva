@@ -1,6 +1,7 @@
 import json
 from asyncio import CancelledError, Event, create_task, sleep, wait_for
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from hashlib import blake2s
 from pathlib import Path
@@ -9,6 +10,7 @@ from uuid import UUID
 
 import pytest
 
+from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.owner_write import (
     InboundRequest,
     NotCurrentOwnerError,
@@ -41,6 +43,7 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnStatus,
 )
 
+from ..interactions.timeline_turn import render_timeline_entry
 from ..peer.live_chat import LiveChatWatch
 from ..routes import LocalRoutes
 
@@ -345,3 +348,48 @@ async def test_operator_enqueue_wakes_chat_watch_behind_existing_turn(
 
 def publish_timeline_head(watch: LiveChatWatch, agent: UUID, generation: int) -> None:
     watch.publish(agent, generation, TimelineHead())
+
+
+@pytest.mark.parametrize("native_start", [True, False])
+async def test_legacy_completed_turn_uses_replayed_work_and_publication_time(
+    tmp_path: Path, native_start: bool
+) -> None:
+    writes = _owner(tmp_path)
+    _ = _submit(writes, "legacy completed work")
+    publication = _now() + timedelta(seconds=10)
+    start = (_now() + timedelta(seconds=3)).isoformat()
+    work_start = (_now() + timedelta(seconds=4)).isoformat()
+    work = TimelineItem(
+        item_id="thinking",
+        kind="agent_reasoning",
+        payload="Plan the work",
+        created_at=work_start,
+        ended_at=(_now() + timedelta(seconds=7)).isoformat(),
+    )
+
+    async def execute(_turn: OwnerTurnInput) -> OwnerTurnResult:
+        return _reply("legacy")
+
+    turns = OwnerTurnExecutor(
+        writes,
+        execute,
+        lambda: publication,
+        resolve_input_timestamp=lambda _agent, _result, _key: start if native_start else None,
+        resolve_work_steps=lambda _agent, _result, _key: ("legacy reply", (work,)),
+    )
+    assert await turns.run_next(AGENT) is not None
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = conn.execute("DELETE FROM owner_turn_timing")
+    (entry,) = turns.read_page(AGENT, limit=1, current_generation_only=True)
+    assert entry.timing is None and not entry.work_steps and entry.may_replay_work
+    received_at = _now().isoformat()
+    rendered = await render_timeline_entry(
+        turns,
+        AGENT,
+        replace(entry, received_at=received_at),
+        OriginPrincipal("operator:fixture"),
+        lambda _agent, _state: None,
+    )
+    assert rendered["input_created_at"] == received_at
+    assert rendered["started_at"] == (start if native_start else work_start)
+    assert rendered["ended_at"] == publication.isoformat()

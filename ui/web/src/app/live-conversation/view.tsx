@@ -222,8 +222,14 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
     return true;
   }
 
+  const activeInbox = active?.reply === null ? active.inbox_id_decimal : undefined;
+  const resumedItems = useMemo(
+    () => [...items, ...draftTimelineItems(drafts, activeInbox)],
+    [items, drafts, activeInbox],
+  );
+
   return {
-    items: [...items, ...draftTimelineItems(drafts, active?.reply === null ? active.inbox_id_decimal : undefined)],
+    items: resumedItems,
     hasActiveWork: active !== null && active.reply === null,
     activeTurnStartedAt: active?.started_at ?? null,
     serverClockOffsetMs: scopedData?.pages[0]?.serverClockOffsetMs,

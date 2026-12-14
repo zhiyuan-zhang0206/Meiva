@@ -178,23 +178,27 @@ function summarizeBlockTiming(items: readonly BackendTimelineItem[]): {
   readonly endedAtMs: number | null;
 } {
   const ownerWork = items[0]?.ownerWorkTurn;
-  if (ownerWork && ownerWork.startedAt !== null) {
+  const ownerStart = parseServerTimestampMs(ownerWork?.startedAt);
+  if (ownerWork && ownerWork.startedAt !== null && (ownerWork.active || ownerWork.endedAt !== null)) {
     return {
-      startedAtMs: parseServerTimestampMs(ownerWork.startedAt),
+      startedAtMs: ownerStart,
       endedAtMs: parseServerTimestampMs(ownerWork.endedAt),
     };
   }
-  let startedAtMs: number | null = null;
+  let startedAtMs = ownerStart;
   let endedAtMs: number | null = null;
   for (const it of items) {
     if (!isBlockTimedItem(it)) continue;
-    const start = parseServerTimestampMs(it.started_at);
+    const start = parseServerTimestampMs(it.started_at ?? (ownerWork ? it.created_at : null));
     startedAtMs ??= it.runtimeDisplayOpenedAt ?? start;
-    const latest = parseServerTimestampMs(it.ended_at) ?? start;
+    const latest = ownerStart === null
+      ? parseServerTimestampMs(it.ended_at ?? it.started_at ?? (ownerWork ? it.created_at : null))
+      : parseServerTimestampMs(it.ended_at ?? it.created_at);
     if (latest !== null && (endedAtMs === null || latest > endedAtMs)) {
       endedAtMs = latest;
     }
   }
+  if (ownerStart !== null && endedAtMs !== null && endedAtMs < ownerStart) endedAtMs = null;
   return { startedAtMs, endedAtMs };
 }
 

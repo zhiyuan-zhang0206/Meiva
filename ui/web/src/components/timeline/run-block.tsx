@@ -102,7 +102,6 @@ export const TurnBlock = memo(function TurnBlock({
   expanded,
   onToggle,
   turnActive,
-  ownerTurn = false,
   liveWindow = false,
   children,
   timelineSource = "canonical",
@@ -130,7 +129,6 @@ export const TurnBlock = memo(function TurnBlock({
     setLiveElapsed(seconds === null ? null : { id, seconds });
   }
   const liveDuration = seconds === null ? null
-    : ownerTurn && seconds === 0 ? "0s"
     : formatWholeSecondsDuration(seconds * 1000);
   const settledDurationMs =
     !turnActive &&

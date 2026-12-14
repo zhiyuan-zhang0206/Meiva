@@ -24,6 +24,7 @@ def _row(
     *,
     stop: str | None = None,
     sidechain: bool = False,
+    timestamp: str = "2026-12-14T03:00:00.000Z",
 ) -> dict[str, object]:
     message: dict[str, object] = {"role": role, "content": blocks}
     if role == "assistant":
@@ -34,7 +35,7 @@ def _row(
         "sessionId": _SESSION,
         "type": role,
         "isSidechain": sidechain,
-        "timestamp": "2026-12-14T03:00:00.000Z",
+        "timestamp": timestamp,
         "message": message,
     }
 
@@ -69,9 +70,10 @@ def test_sealed_claude_projects_root_tools_and_hidden_notes(tmp_path: Path) -> N
         _row("prior-call", None, "assistant", [_called("prior", "Bash")], stop="tool_use"),
         _row(input_id, "prior-call", "user", "ordinary input"),
         latch,
+        _row("thinking", input_id, "assistant", [{"type": "thinking", "thinking": "Plan"}]),
         _row(
             "root-calls",
-            input_id,
+            "thinking",
             "assistant",
             [
                 _called("search", "WebSearch"),
@@ -80,6 +82,7 @@ def test_sealed_claude_projects_root_tools_and_hidden_notes(tmp_path: Path) -> N
                 _called("unsettled", "Write"),
             ],
             stop="tool_use",
+            timestamp="2026-12-14T04:00:02+01:00",
         ),
         _row(
             "sidechain-call", "root-calls", "assistant", [_called("side", "Bash")], sidechain=True
@@ -91,6 +94,7 @@ def test_sealed_claude_projects_root_tools_and_hidden_notes(tmp_path: Path) -> N
             "root-calls",
             "user",
             [_result("read", error=True), _result("prior"), _result("search"), _result("custom")],
+            timestamp="2026-12-14T03:00:05Z",
         ),
         latch,
         _row(
@@ -116,6 +120,14 @@ def test_sealed_claude_projects_root_tools_and_hidden_notes(tmp_path: Path) -> N
         "/private/host-specific-name",
         "Write",
     ]
+    (thought,) = [step for step in steps if step.kind == "agent_reasoning"]
+    assert (thought.started_at, thought.ended_at) == (
+        "2026-12-14T03:00:00+00:00",
+        "2026-12-14T03:00:02+00:00",
+    )
+    assert {(step.started_at, step.ended_at) for step in steps if step.kind == "code_output"} == {
+        ("2026-12-14T03:00:02+00:00", "2026-12-14T03:00:05+00:00"),
+    }
     assert all("private output" in step.payload for step in steps if step.kind == "code_output")
     assert [(step.payload, step.user_facing) for step in steps if step.kind == "agent_chat"] == [
         ("Hidden note", False)

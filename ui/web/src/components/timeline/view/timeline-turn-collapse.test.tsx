@@ -19,11 +19,11 @@ describe("work block expansion", () => {
     const ownerWorkTurn = { id: "owner-live:test:1:1", active: true, startedAt: null, endedAt: null };
     const prompt = makeItem({ item_id: "owner-live:test:1:1:0", kind: "inbound_chat", source: "user", payload: "Open the folder" });
     const call = {
-      ...makeItem({ item_id: "owner-live:test:1:1:call", kind: "agent_code", source: "run_command", payload: "ls -la /fixture" }),
+      ...makeItem({ item_id: "owner-live:test:1:1:call", kind: "agent_code", source: "run_command", payload: "ls -la /fixture", created_at: null }),
       ownerWorkTurn,
     } satisfies BackendTimelineItem;
     const note = {
-      ...makeItem({ item_id: "owner-live:test:1:1:note", kind: "agent_chat", payload: "An internal note", user_facing: false }),
+      ...makeItem({ item_id: "owner-live:test:1:1:note", kind: "agent_chat", payload: "An internal note", user_facing: false, created_at: null }),
       ownerWorkTurn,
     } satisfies BackendTimelineItem;
     const draft = makeItem({
@@ -83,7 +83,7 @@ describe("work block expansion", () => {
       const pending = screen.getByTestId("pending-live-activity-window");
       const block = pending.closest("[data-turn-id]");
       expect(block).toBeTruthy();
-      expect(pending.textContent).toBe("Working for 0s");
+      expect(pending.textContent).toBe("Working for 1s");
       rerender(<TimelineView items={[input, step]} turnActive />);
       expect(runToggle().closest("[data-turn-id]")).toBe(block);
     } finally {
@@ -92,20 +92,30 @@ describe("work block expansion", () => {
   });
 
   it.each([
-    [false, null, "2026-12-14T12:00:04Z", "Worked for 1s"],
-    [false, "2026-12-14T12:00:00Z", null, "Worked"],
+    [false, null, null, "Worked for 3s"],
+    [false, "2026-12-14T12:00:00Z", null, "Worked for 4s"],
+    [false, "2026-12-14T12:00:01.800Z", "2026-12-14T12:00:02Z", "Worked for 1s"],
+    [false, "2026-12-14T12:00:05Z", null, "Worked"],
   ] as const)("uses step timing when Owner turn timing predates the timing table (%s, %s, %s)", (active, startedAt, endedAt, label) => {
     const ownerWorkTurn = { id: "owner-live:test:1:2", active, startedAt, endedAt };
     const input = { ...makeItem({ item_id: "input", kind: "inbound_chat", source: "user", payload: "Inspect the fixture" }), ownerWorkTurn };
     const step = {
       ...makeItem({
         item_id: "step", kind: "agent_code", payload: "Inspect fixture",
-        started_at: "2026-12-14T12:00:01Z", ended_at: "2026-12-14T12:00:02Z",
+        created_at: "2026-12-14T12:00:01Z",
       }),
       ownerWorkTurn,
     };
     const { rerender } = render(<TimelineView items={[input]} turnActive={active} />);
     rerender(<TimelineView items={[input, step]} turnActive={active} />);
+    const result = {
+      ...makeItem({
+        item_id: "result", kind: "code_output", payload: "Done",
+        created_at: "2026-12-14T12:00:04Z",
+      }),
+      ownerWorkTurn,
+    };
+    rerender(<TimelineView items={[input, step, result]} turnActive={active} />);
     expect(runToggle().textContent).toBe(label);
   });
 
