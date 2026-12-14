@@ -13,6 +13,27 @@ from base.cluster.authority.peer_contract.trust import ClusterTrust
 
 _Reference = Annotated[str, Field(min_length=1, max_length=16384, pattern=r"\S")]
 type OwnerProviderStatus = Literal["refused", "permission_denied", "limit_reached"]
+MAX_OWNER_WORK_STEPS = 64
+
+type OwnerWorkName = Literal[
+    "Read file",
+    "Search",
+    "Run command",
+    "Edit file",
+    "Write file",
+    "Web search",
+    "Use MCP tool",
+    "Delegate",
+    "Tool",
+]
+
+
+class OwnerWorkStep(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+
+    id: str = Field(pattern=r"^[1-9][0-9]?$", max_length=2)
+    name: OwnerWorkName
+    status: Literal["running", "completed", "failed"]
 
 
 type OwnerScopeCheck = Callable[[ClusterTrust, AuthorityState], None]
