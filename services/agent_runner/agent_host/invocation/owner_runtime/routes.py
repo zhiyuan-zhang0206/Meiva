@@ -80,7 +80,7 @@ from .interactions.operator_contracts import (
 from .interactions.prior_timeline import read_prior_messages, read_prior_window
 from .interactions.questions import OwnerQuestions, ResolvedQuestions
 from .interactions.quote_admission import valid_owner_quote
-from .interactions.timeline_turn import render_timeline_entries, render_turn
+from .interactions.timeline_turn import SenderLookup, render_timeline_entries, render_turn
 from .peer.chat_view import ChatViewSubmission, write_chat_view
 from .peer.live_chat import LiveChatWatch
 from .peer.operator_activity import WorkerIdentity, directory_worker, managed_worker
@@ -158,6 +158,8 @@ class LocalRoutes:
     workspaces: Mapping[UUID, Path] = field(default_factory=dict[UUID, Path])
     linked_files: LinkedFilePolicy | None = None
     questions: OwnerQuestions | None = None
+
+    sender_lookup: SenderLookup | None = None
 
     prove_reconciliation: Callable[[UUID, str, str | None, str], OwnerTurnResult] | None = None
 
@@ -621,6 +623,7 @@ class LocalRoutes:
             page[: query.limit],
             self.local_principal,
             authorize,
+            sender_lookup=self.sender_lookup,
             bounded=authorize is not None and descending and query.before_prior_id == "latest",
         )
         next_id = page[len(entries) - 1].fact.receipt.inbox_id if len(page) > len(entries) else None

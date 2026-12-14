@@ -25,13 +25,13 @@ import { useTranslations } from "next-intl";
 import { memo, useContext, type ReactNode } from "react";
 
 import { usePythonCodeHighlighter } from "@/components/content/python-code";
-import type { BackendTimelineItem } from "@/lib/contracts/types";
+import { isAgentUuid, type BackendTimelineItem } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 
 import { markerVisual } from "./markers";
 import { classifyMarker, isSilentMarker } from "./model/marker-classify";
 import { inboundKind } from "./model/runs";
-import { externalAgentName } from "@/lib/format/inbound-source";
+import { externalAgentName, inboundAgentSender } from "@/lib/format/inbound-source";
 import { isLiveCode, isLiveExecution, isLiveReasoning, LiveClockGate, useNow } from "./model/reasoning-clock";
 import { FLEX, MIN_W_0 } from "@/lib/layout/layout";
 import { agentChatTitle, DisclosureChevron, DISCLOSURE_TITLE_CLS, Summary, toolCallIcon } from "./view/card-summary/card-summary";
@@ -82,7 +82,9 @@ function systemInboundMeta(source: string | null): {
   return { icon: Info, title: "System", titleKey: "timeline.system" };
 }
 
-export function messageCardConfig(item: BackendTimelineItem): CardConfig | null {
+export function messageCardConfig(
+  item: BackendTimelineItem, roster?: Parameters<typeof inboundAgentSender>[1],
+): CardConfig | null {
   switch (item.kind) {
     case "system_prompt":
       return {
@@ -147,12 +149,15 @@ export function messageCardConfig(item: BackendTimelineItem): CardConfig | null 
     case "inbound_chat": {
       const kind = inboundKind(item.source);
       if (kind === "agent") {
+        const { id, label, alias } = inboundAgentSender(item.source ?? "", roster);
+        const displayId = alias ? `#${alias}` : id;
+        const unknown = !alias && isAgentUuid(id);
         return {
           rich: null,
           icon: Bot,
-          title: `Agent ${(item.source ?? "").slice("agent:".length)}`,
-          titleKey: "timeline.agent",
-          titleValues: { id: (item.source ?? "").slice("agent:".length) },
+          title: label ? (alias ? `${label} (#${alias})` : label) : unknown ? "Agent message" : `Agent ${displayId}`,
+          titleKey: label ? undefined : unknown ? "timeline.unknownAgent" : "timeline.agent",
+          titleValues: label || unknown ? undefined : { id: displayId },
           fixedDefault: false,
           showTimestamp: true,
           copy: true,

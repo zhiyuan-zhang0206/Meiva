@@ -48,7 +48,8 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
 )
 from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 
-from ..interactions.timeline_turn import render_timeline_entry
+from ..config import ManagedBirthFacts
+from ..interactions.timeline_turn import render_timeline_entry, timeline_sender_lookup
 from ..peer.live_chat import LiveChatWatch
 from ..routes import LocalRoutes
 
@@ -568,3 +569,30 @@ async def test_scoped_timeline_reconnect_recovers_completed_progress_until_settl
     assert settled["status"] == "completed" and settled["reply"] == "Working on it.\n\nDone."
     (note,) = rows.validate_python(settled["work_items"])
     assert note["payload"] == "Private note" and note["user_facing"] is False
+
+
+@pytest.mark.parametrize("label", ["Gateway Sessions", None])
+async def test_timeline_wire_resolves_queued_agent_sender(
+    tmp_path: Path, label: str | None
+) -> None:
+    writes = _owner(tmp_path)
+    sender = OriginPrincipal(f"agent:{AGENT}")
+
+    async def execute(_turn: OwnerTurnInput) -> OwnerTurnResult:
+        raise AssertionError("queued sender metadata should not execute the turn")
+
+    _ = writes.accept(
+        InboundRequest(AGENT, 0, sender, OperationKey("agent-message:fixture"), "chat", "Hello")
+    )
+    turns = OwnerTurnExecutor(writes, execute, _now)
+    (entry,) = turns.read_page(AGENT, limit=1)
+    lookup = timeline_sender_lookup(
+        (), {AGENT: ManagedBirthFacts(receipt="a" * 64, label=label, alias=9934)}, None, None
+    )
+    rendered = await render_timeline_entry(
+        turns, AGENT, entry, OriginPrincipal("operator:fixture"), None, sender_lookup=lookup
+    )
+    assert rendered["status"] == "received"
+    assert rendered["input_origin"] == sender.value
+    assert rendered["input_sender_alias"] == "9934"
+    assert rendered.get("input_sender_label") == label

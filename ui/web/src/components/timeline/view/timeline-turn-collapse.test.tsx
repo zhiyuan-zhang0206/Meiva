@@ -80,10 +80,11 @@ describe("work block expansion", () => {
       const input = { ...makeItem({ item_id: "schedule", kind: "inbound_chat", source: "schedule", payload: "Check status" }), ownerWorkTurn };
       const step = { ...makeItem({ item_id: "step", kind: "agent_reasoning", payload: "Check status" }), ownerWorkTurn };
       const { rerender } = render(<TimelineView items={[input]} turnActive />);
-      const pending = screen.getByTestId("pending-live-activity-window");
-      const block = pending.closest("[data-turn-id]");
-      expect(block).toBeTruthy();
-      expect(pending.textContent).toBe("Working for 1s");
+      const block = runToggle().closest("[data-turn-id]");
+      expect(block?.getAttribute("data-turn-member-ids")).toBe("schedule");
+      expect(runToggle().textContent).toBe("Working for 1s");
+      fireEvent.click(runToggle());
+      expect(screen.getByText("Schedule").closest("[data-turn-id]")).toBe(block);
       rerender(<TimelineView items={[input, step]} turnActive />);
       expect(runToggle().closest("[data-turn-id]")).toBe(block);
     } finally {

@@ -1,5 +1,9 @@
 import { expect, it } from "vitest";
 
+import { messageCardConfig } from "@/components/timeline/card";
+import { inboundKind } from "@/components/timeline/model/runs";
+import { groupTimelineSegments } from "@/components/timeline/model/segments";
+
 import type { LiveTimelinePage, LiveTurn } from "@/lib/transport/frozen-chat/live-wire";
 
 import { currentTimelineItems, livePendingMessages } from "./timeline";
@@ -122,4 +126,44 @@ it("shows completed progress in order and keeps private notes in the Workblock",
   ]);
   const settled = currentTimelineItems(undefined, [{ ...fresh, work_items: workItems }], "", agent);
   expect(settled.map(({ payload }) => payload)).toEqual(["New question", "Private note", "New answer"]);
+});
+
+it("folds consecutive Owner wakeups and hidden replies through the last queued input", () => {
+  const sender = "agent:01a27447-9673-7cd2-8e83-bc8b399fd9f1";
+  const start = "2026-12-14T02:00:00Z";
+  const later = "2026-12-14T02:02:00Z";
+  const stopped = "2026-12-14T02:03:00Z";
+  const wake: LiveTurn = {
+    ...fresh, inbox_id: 2, input_source: "other", input_origin: sender,
+    reply: null, started_at: start, ended_at: "2026-12-14T02:01:00Z",
+    input_sender_label: "Gateway Sessions", input_sender_alias: "9934",
+    work_items: [{ item_id: "hidden", kind: "agent_chat", payload: "Internal reply", user_facing: false }],
+  };
+  const running: LiveTurn = {
+    ...wake, inbox_id: 4, status: "running", started_at: later, ended_at: undefined, work_items: [],
+  };
+  const entries: LiveTurn[] = [
+    fresh,
+    wake,
+    { ...wake, inbox_id: 3, input_origin: "schedule" },
+    running,
+    { ...running, inbox_id: 5, status: "received", started_at: undefined, input_created_at: "2026-12-14T02:05:00Z" },
+  ];
+  const items = currentTimelineItems(undefined, entries, "", agent);
+  const groups = groupTimelineSegments(items);
+  expect(groups.map(({ kind }) => kind)).toEqual(["single", "single", "turn"]);
+  expect(groups[2]).toMatchObject({
+    ownerActive: true,
+    summary: { startedAtMs: Date.parse(start), endedAtMs: null, agentMessages: 5 },
+  });
+  const merged = groups[2];
+  expect(merged.kind === "turn" && merged.members.map(({ item }) => item)).toEqual(items.slice(2));
+  expect(inboundKind(items[2].source)).toBe("agent");
+  expect(messageCardConfig(items[2])?.title).toBe("Gateway Sessions (#9934)");
+
+  entries[3] = { ...running, status: "reconciliation_required", ended_at: stopped };
+  expect(groupTimelineSegments(currentTimelineItems(undefined, entries, "", agent))[2]).toMatchObject({
+    ownerActive: false,
+    summary: { startedAtMs: Date.parse(start), endedAtMs: Date.parse(stopped) },
+  });
 });
