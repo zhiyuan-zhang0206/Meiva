@@ -28,6 +28,7 @@ export function LiveChat({ children, client, getJournal }: {
   const viewAttempts = useRef(new Map<string, { fingerprint: string; key: string }>());
   const { newOperationKey } = useApi();
   const scope = useId();
+  const selected = useStore((state) => state.activeId);
   const rosterKey = useMemo(() => ["live-chat", "roster", scope] as const, [scope]);
   const roster = useQuery({
     queryKey: rosterKey,
@@ -43,15 +44,22 @@ export function LiveChat({ children, client, getJournal }: {
       }
     },
     gcTime: 0,
-    refetchInterval: 5_000,
+    refetchInterval: (query) => {
+      const list = query.state.data;
+      const found = list?.some((row) =>
+        typeof selected === "number" ? row.alias === String(selected) : row.agent === selected);
+      return selected !== null && list !== undefined && !found && client.hasIncompleteNodes() ? 1_500 : 5_000;
+    },
     retry: (_failureCount, error) => isRetryableLiveRosterError(error),
     retryDelay: (attempt) => Math.min(1_000 * 2 ** attempt, 30_000),
   });
   const { failureReason, isError, isFetching, isPending, refetch } = roster;
-  const selected = useStore((state) => state.activeId);
   const agents = roster.data ?? EMPTY_ROSTER;
   const continuing = agents.find((row) =>
     typeof selected === "number" ? row.alias === String(selected) : row.agent === selected);
+  const awaitingIncomplete = roster.data !== undefined && selected !== null &&
+    continuing === undefined && client.hasIncompleteNodes();
+  const loading = isPending || awaitingIncomplete;
   const failed = (isError || failureReason !== null) &&
     (roster.data === undefined || (selected !== null && continuing === undefined));
   const { agent, node, generation, harness, alias } = continuing ?? {};
@@ -98,7 +106,7 @@ export function LiveChat({ children, client, getJournal }: {
   }, [agents, client, newOperationKey, queryClient, rosterKey]);
   const onReadingTail = useLiveReadState(continuing, continuation.observedPublication, updateView);
   const value = useMemo(() => ({
-    agents, updateView, loading: isPending,
+    agents, updateView, loading,
     failure: failed ? { retry: () => { void refetch({ cancelRefetch: false }); }, retrying: isFetching } : undefined,
     continuation: selected === null || continuing === undefined || readDocument === undefined ? undefined : {
       ...continuation, address: selected, agent: continuing.agent, generation: continuing.generation,
@@ -119,7 +127,7 @@ export function LiveChat({ children, client, getJournal }: {
     },
   }), [
     agents, attachmentUploads, closeWorkspaceTab, continuation, continuing, files.active, files.tabs, onReadingTail,
-    openWorkspaceFile, readAttachment, readDocument, failed, isFetching, isPending, refetch, selected, t, updateView, workspace,
+    openWorkspaceFile, readAttachment, readDocument, failed, isFetching, loading, refetch, selected, t, updateView, workspace,
   ]);
   return (
     <LiveChatViewProvider value={value}>

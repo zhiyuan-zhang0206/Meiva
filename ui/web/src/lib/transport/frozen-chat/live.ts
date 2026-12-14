@@ -52,6 +52,8 @@ function resource(row: LiveChatAgent, path: string, query = new URLSearchParams(
 type Stream = (path: string, signal: AbortSignal, emit: (frame: LiveChatFrame) => void) => Promise<void>;
 
 export function createLiveChatClient(authorize: () => LiveSession, request: Request, stream: Stream) {
+  const incompleteSessions = new WeakSet<LiveSession>();
+
   function requireGrant(row: LiveChatAgent, action: keyof LiveChatAgent["capabilities"]) {
     const current = authorize().liveAgents.get(row.agent);
     if (!current || !sameGrant(current, row) || !current.capabilities[action]) {
@@ -112,10 +114,19 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       return ownerFileBlob((offset) => scoped(`attachments/${encodeURIComponent(id)}`, signal, undefined,
         new URLSearchParams({ offset: String(offset) })));
     },
+    hasIncompleteNodes(): boolean {
+      try {
+        return incompleteSessions.has(authorize());
+      } catch {
+        return false;
+      }
+    },
     async roster(signal: AbortSignal) {
       const session = authorize();
       try {
         const { agents: rows, incompleteNodes } = readLiveRosterResult(await request(LIVE_ROSTER, signal));
+        if (incompleteNodes.size > 0) incompleteSessions.add(session);
+        else incompleteSessions.delete(session);
         const agents = new Map(rows.map((row) => [row.agent, row]));
         for (const previous of session.liveAgents.values()) {
           if (incompleteNodes.has(previous.node) && !agents.has(previous.agent)) {
@@ -126,7 +137,10 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
         return [...agents.values()];
       } catch (error: unknown) {
         if (signal.aborted) throw error;
-        if (!isRetryableLiveRosterError(error)) session.liveAgents = new Map();
+        if (!isRetryableLiveRosterError(error)) {
+          incompleteSessions.delete(session);
+          session.liveAgents = new Map();
+        }
         if (error instanceof ApiError && [403, 404, 405].includes(error.status)) return [];
         throw error;
       }

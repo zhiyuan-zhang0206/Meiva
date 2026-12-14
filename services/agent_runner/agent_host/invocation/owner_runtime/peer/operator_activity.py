@@ -1,11 +1,13 @@
 import asyncio
 from collections import defaultdict
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from hashlib import sha256
+from pathlib import Path
 from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
+from threading import Lock
 from uuid import UUID
 
 from base.agents.inbox.owner_write import NotCurrentOwnerError
@@ -43,6 +45,22 @@ _STATUS_ORDER = {"running": 0, "error": 1, "scheduled": 2, "stopped": 3}
 _SCHEDULE_KINDS = (BackgroundKind.SCHEDULE, BackgroundKind.CRON, BackgroundKind.WAKEUP)
 
 type LiveScheduleWork = Callable[[UUID, int], tuple[BackgroundItem, ...]]
+type _WorkerStamp = tuple[int, int, int, int]
+type _CachedWorker = tuple[LiveSubagent, int] | None
+
+
+def _worker_db_stamp(agent_state_dir: Path, agent: UUID) -> _WorkerStamp | None:
+    db = agent_state_dir / str(agent) / "agent.db"
+    try:
+        db_stat = db.stat()
+    except OSError:
+        return None
+    try:
+        wal_stat = db.with_name("agent.db-wal").stat()
+        wal = (wal_stat.st_mtime_ns, wal_stat.st_size)
+    except OSError:
+        wal = (0, 0)
+    return (db_stat.st_mtime_ns, db_stat.st_size, wal[0], wal[1])
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +105,10 @@ class OperatorActivity:
     models: Mapping[UUID, LiveOwnerModel]
     workers: Mapping[UUID, WorkerIdentity]
     shell_counts: Callable[[UUID], int] | None = None
+    _worker_cache: dict[UUID, tuple[_WorkerStamp, _CachedWorker]] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
+    _cache_lock: Lock = field(default_factory=Lock, init=False, repr=False, compare=False)
 
     async def read(
         self,
@@ -193,25 +215,118 @@ class OperatorActivity:
         *,
         membership_verified: bool,
     ) -> tuple[tuple[LiveSubagent, int], ...]:
+        agents = [agent for agent in identities if agent in self.agents]
+        if not agents or not self._verify_worker_membership(
+            membership_verified=membership_verified
+        ):
+            return ()
+        state_dir = self.writes.node.agent_state_dir
+        hits, misses = self._partition_cached_workers(agents, state_dir)
+        if misses:
+            hits.update(self._populate_worker_cache(misses, identities, state_dir))
+        return self._collect_worker_results(agents, hits, identities, expected)
+
+    def _verify_worker_membership(self, *, membership_verified: bool) -> bool:
+        if membership_verified:
+            return True
+        try:
+            _ = self.writes.read_membership_snapshot()
+        except (NotCurrentOwnerError, OSError, SQLiteError, ValueError):
+            return False
+        return True
+
+    def _partition_cached_workers(
+        self, agents: list[UUID], state_dir: Path
+    ) -> tuple[dict[UUID, _CachedWorker], dict[UUID, _WorkerStamp]]:
+        hits: dict[UUID, _CachedWorker] = {}
+        misses: dict[UUID, _WorkerStamp] = {}
+        with self._cache_lock:
+            for agent in agents:
+                stamp = _worker_db_stamp(state_dir, agent)
+                if stamp is None:
+                    continue
+                cached = self._worker_cache.get(agent)
+                if cached is not None and cached[0] == stamp:
+                    hits[agent] = cached[1]
+                else:
+                    misses[agent] = stamp
+        return hits, misses
+
+    def _populate_worker_cache(
+        self,
+        misses: Mapping[UUID, _WorkerStamp],
+        identities: Mapping[UUID, WorkerIdentity],
+        state_dir: Path,
+    ) -> dict[UUID, _CachedWorker]:
+        loaded = self._load_uncached_workers(tuple(misses), identities)
+        with self._cache_lock:
+            for agent, entry in loaded.items():
+                stamp = _worker_db_stamp(state_dir, agent) or misses[agent]
+                self._worker_cache[agent] = (stamp, entry)
+        return loaded
+
+    def _collect_worker_results(
+        self,
+        agents: list[UUID],
+        hits: Mapping[UUID, _CachedWorker],
+        identities: Mapping[UUID, WorkerIdentity],
+        expected: tuple[UUID, int] | None,
+    ) -> tuple[tuple[LiveSubagent, int], ...]:
+        results: list[tuple[LiveSubagent, int]] = []
+        for agent in agents:
+            entry = hits.get(agent)
+            if entry is None:
+                continue
+            worker, generation = entry
+            if expected is not None and agent == expected[0] and generation != expected[1]:
+                continue
+            results.append((self._refresh_worker_identity(worker, identities[agent]), generation))
+        return tuple(results)
+
+    def _load_uncached_workers(
+        self, agents: tuple[UUID, ...], identities: Mapping[UUID, WorkerIdentity]
+    ) -> dict[UUID, _CachedWorker]:
+        loaded: dict[UUID, _CachedWorker] = {}
+
         def project(
             agent: UUID, conn: Connection, state: AuthorityState
-        ) -> tuple[LiveSubagent, int] | None:
+        ) -> tuple[UUID, _CachedWorker]:
             generation = state.placement.generation
-            if not state.writable or (
-                expected is not None and agent == expected[0] and generation != expected[1]
-            ):
-                return None
-            return self._worker(agent, identities[agent], conn, generation), generation
+            if not state.writable:
+                return agent, None
+            return agent, (self._worker(agent, identities[agent], conn, generation), generation)
 
-        agents = [agent for agent in identities if agent in self.agents]
         try:
-            return tuple(
-                self.writes.read_roster_snapshots(
-                    agents, project, membership_verified=membership_verified
-                )
-            )
+            for agent, entry in self.writes.read_roster_snapshots(
+                agents, project, membership_verified=True
+            ):
+                loaded[agent] = entry
         except (NotCurrentOwnerError, OSError, SQLiteError, ValueError):
-            return ()
+            return loaded
+        return loaded
+
+    def _refresh_worker_identity(
+        self, worker: LiveSubagent, identity: WorkerIdentity
+    ) -> LiveSubagent:
+        shells = 0 if self.shell_counts is None else self.shell_counts(worker.agent)
+        alias = None if identity.alias is None else str(identity.alias)
+        if (
+            worker.active_shells_count == shells
+            and worker.model == identity.model
+            and worker.label == identity.label
+            and worker.alias == alias
+            and worker.display_to_user == identity.display_to_user
+        ):
+            return worker
+        return worker.model_copy(
+            update={
+                "alias": alias,
+                "label": identity.label,
+                "model": identity.model,
+                "display_to_user": identity.display_to_user,
+                "active_shells_count": shells,
+            }
+        )
 
     def _worker(
         self, agent: UUID, identity: WorkerIdentity, conn: Connection, generation: int

@@ -71,17 +71,18 @@ async def _collect_rows(
     }
     rows: list[LiveOperatorAgent] = []
     incomplete: set[str] = set()
+    completed: set[tuple[str, UUID]] = set()
 
     async def read(grant: OperatorPeerGrant, target: PlacementPrefix) -> None:
         try:
             async with limits[grant.audience]:
                 row = await read_activity(grant, trust, target)
         except (OSError, asyncio.CancelledError) as error:
-            if grant.audience != local:
-                incomplete.add(grant.audience)
+            incomplete.add(grant.audience)
             if isinstance(error, asyncio.CancelledError):
                 raise
         else:
+            completed.add((grant.audience, grant.agent))
             if row is not None:
                 rows.append(row)
 
@@ -90,6 +91,9 @@ async def _collect_rows(
             for grant, target in routes:
                 _ = tasks.create_task(read(grant, target))
     except TimeoutError:
+        for grant, _ in routes:
+            if (grant.audience, grant.agent) not in completed:
+                incomplete.add(grant.audience)
         _log.debug("Roster query deadline reached with %d verified rows", len(rows))
 
     entries: dict[UUID, LiveOperatorAgent] = {}
@@ -117,7 +121,6 @@ async def collect_roster(
     async with asyncio.timeout_at(cutoff):
         trust, placements = await asyncio.to_thread(_read_routes, writes, eligible)
     routes = _eligible_routes(eligible, placements)
-    # Reserve part of the request budget for a single observation read across the returned roots.
     reserve = min(0.2, deadline / 5) if any(grant.audience != local for grant, _ in routes) else 0
     entries, incomplete = await _collect_rows(routes, trust, read_activity, local, cutoff - reserve)
     roots = dict.fromkeys(

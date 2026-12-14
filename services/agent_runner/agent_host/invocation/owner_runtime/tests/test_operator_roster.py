@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from datetime import UTC, datetime
 from itertools import count
@@ -233,11 +233,32 @@ async def test_live_roster_isolates_an_unavailable_host(
         status, body, _ = await relay.live_roster(b"{}")
 
     assert (status, cancelled) == (200, 4 if failure == "stall" else 0)
+    _assert_isolated_roster_payload(
+        body,
+        failure=failure,
+        grants=grants,
+        local=local,
+        healthy_root=healthy[0],
+        children_calls=children_calls,
+    )
+
+
+def _assert_isolated_roster_payload(
+    body: bytes,
+    *,
+    failure: str,
+    grants: tuple[OperatorPeerGrant, ...],
+    local: Mapping[UUID, Harness],
+    healthy_root: UUID,
+    children_calls: list[tuple[UUID, ...]],
+) -> None:
     payload = TypeAdapter(_Roster).validate_json(body)
     expected = [grant.agent for grant in grants if failure == "healthy" or grant.audience != "air"]
     assert [row["agent"] for row in payload["agents"]] == expected
     assert children_calls == [tuple(agent for agent in expected if agent not in local)]
-    workers = next(row.get("subagents") for row in payload["agents"] if row["agent"] == healthy[0])
+    workers = next(
+        row.get("subagents") for row in payload["agents"] if row["agent"] == healthy_root
+    )
     assert workers is not None and len(workers) == 4
     assert {worker.active_workers_count for worker in workers} == {0, 1}
     expected_incomplete = (
@@ -278,3 +299,40 @@ async def test_route_and_roster_read_committed_snapshots_while_writers_hold_lock
         payload = TypeAdapter(_Roster).validate_json(body)
         assert [row["agent"] for row in payload["agents"]] == [grant.agent]
         assert "incomplete_nodes" not in payload
+
+
+async def test_operator_activity_caches_unchanged_worker_snapshots(tmp_path: Path) -> None:
+    from services.agent_runner.agent_host.invocation.owner_runtime.peer.operator_activity import (
+        WorkerIdentity,
+    )
+
+    writes, grants = _roster_fixture(tmp_path.resolve())
+    local_agents = [grant.agent for grant in grants if grant.audience == "mini"]
+    parent, child = local_agents[0], local_agents[1]
+    activity = OperatorActivity(
+        writes,
+        {parent: Harness.MEIVA, child: Harness.MEIVA},
+        None,
+        lambda _agent, _generation: (),
+        {},
+        {child: WorkerIdentity(parent, 9001, "cached-worker", False, "gemini-4-neon")},
+    )
+    first = await activity.children(parent, membership_verified=True)
+    assert len(first) == 1 and first[0].worker.agent == child
+
+    child_db = writes.node.agent_state_dir / str(child) / "agent.db"
+    child_db.chmod(0)
+    try:
+        second = await activity.children(parent, membership_verified=True)
+        assert second == first
+    finally:
+        child_db.chmod(0o600)
+
+    with write_transaction(child_db, timeout_s=1, darwin=False) as conn:
+        _ = conn.execute("PRAGMA user_version = 7")
+    child_db.chmod(0)
+    try:
+        third = await activity.children(parent, membership_verified=True)
+        assert third == ()
+    finally:
+        child_db.chmod(0o600)
