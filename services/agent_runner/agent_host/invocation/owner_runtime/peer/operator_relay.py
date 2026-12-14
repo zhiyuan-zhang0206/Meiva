@@ -28,6 +28,7 @@ from base.cluster.authority.peer_contract.trust import (
     canonical_json,
 )
 from base.host.net.peer_exchange import PeerHTTPStatusError
+from base.telemetry.owner_telemetry import record_peer_rpc, record_roster_fanout
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from services.agent_runner.agent_host.invocation.agent_message_wire import (
     AgentMessageScope,
@@ -275,6 +276,40 @@ class OperatorRelay:
         *,
         roster: bool = False,
     ) -> OperatorReply:
+        started = self.now()
+        rpc_status: int | str = "error"
+        try:
+            answer = await self._remote_exchange(
+                grant, trust, target, action, values, roster=roster
+            )
+            rpc_status = answer.status
+            return answer
+        except PeerHTTPStatusError as error:
+            rpc_status = error.status
+            raise
+        except Exception as error:
+            rpc_status = type(error).__name__
+            raise
+        finally:
+            latency_ms = max(0.0, (self.now() - started).total_seconds() * 1000.0)
+            record_peer_rpc(
+                self.writes.node.local_node,
+                target_node=grant.audience,
+                route=f"{OPERATOR_PEER_PATH}:{action}",
+                status=rpc_status,
+                latency_ms=latency_ms,
+            )
+
+    async def _remote_exchange(
+        self,
+        grant: OperatorPeerGrant,
+        trust: ClusterTrust,
+        target: PlacementPrefix,
+        action: OperatorQuery,
+        values: dict[str, JsonValue],
+        *,
+        roster: bool = False,
+    ) -> OperatorReply:
         if self.exchange is None or self.sign is None or self.nonce is None:
             raise ConnectionError("operator relay has no enrolled peer exchange")
         attempt = operator_attempt(
@@ -408,12 +443,27 @@ class OperatorRelay:
             parameters = None
         if parameters != {}:
             return 400, b'{"error":"operator live roster takes no parameters"}', _JSON_CONTENT
+        started = self.now()
         try:
             current, local_children, incomplete = await collect_roster(
                 self.writes, self.grants, self._activity, self.local_children, self.roster_deadline
             )
         except (NotCurrentOwnerError, OSError, SQLiteError, ValueError):
+            record_roster_fanout(
+                self.writes.node.local_node,
+                duration_ms=max(0.0, (self.now() - started).total_seconds() * 1000.0),
+                agent_count=0,
+                incomplete_nodes=(),
+                outcome="error",
+            )
             return _UNAVAILABLE
+        record_roster_fanout(
+            self.writes.node.local_node,
+            duration_ms=max(0.0, (self.now() - started).total_seconds() * 1000.0),
+            agent_count=len(current),
+            incomplete_nodes=sorted(incomplete),
+            outcome="ok",
+        )
         payload: dict[str, object] = {"agents": _visible_roster(current, local_children)}
         if incomplete:
             payload["incomplete_nodes"] = sorted(incomplete)

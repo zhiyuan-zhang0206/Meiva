@@ -96,6 +96,16 @@ def test_a_remote_managed_plane_is_scraped_for_redis_only() -> None:
     assert plan(GATEWAY, remote_plane=True) == DataPlanePlan(postgres=False, redis=True)
 
 
+def test_a_pg_free_node_omits_postgres_redis_and_pgbouncer_receivers() -> None:
+    assert plan_data_plane_receivers(
+        roles=GATEWAY | RUNNER,
+        placeholder_db_url=False,
+        otlp_enabled=True,
+        remote_plane=False,
+        pg_enabled=False,
+    ) == DataPlanePlan(postgres=False, redis=False, pgbouncer=False)
+
+
 def test_the_postgres_block_dials_the_homes_socket_as_the_peer_authenticated_role() -> None:
     block = yaml.safe_load(
         "receivers:"

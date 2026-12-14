@@ -24,6 +24,7 @@ from base.agents.incarnation.prior_messages import read_latest_prior_reply
 from base.agents.to_user.delivery.sqlite_store import append_publication_reference
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of
+from base.telemetry.owner_telemetry import emit_turn
 from services.agent_runner.agent_host.invocation.owner_local import (
     OwnerLocalWrites,
 )
@@ -175,6 +176,7 @@ class OwnerTurnExecutor:
         if claim is None:
             return None
         running, turn_input = claim
+        started = self.now()
         steering = None if wake is None else self._steering(agent, running, wake)
         turn_input = replace(turn_input, steering=steering)
         await self._observe_activity(agent, running)
@@ -194,6 +196,7 @@ class OwnerTurnExecutor:
             finally:
                 del self._executions[agent]
         settled = self._settle(agent, running, terminal, steering)
+        emit_turn(self.writes.node.local_node, agent, turn_input, settled, started, self.now())
         await self._observe_activity(agent, settled)
         self._notify_timeline(agent, running.generation)
         return settled

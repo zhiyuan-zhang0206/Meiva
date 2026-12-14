@@ -142,8 +142,9 @@ def plan_data_plane_receivers(
     placeholder_db_url: bool,
     otlp_enabled: bool,
     remote_plane: bool,
+    pg_enabled: bool = True,
 ) -> DataPlanePlan:
-    if roles is None or "gateway" not in roles or placeholder_db_url:
+    if roles is None or "gateway" not in roles or placeholder_db_url or not pg_enabled:
         return DataPlanePlan(postgres=False, redis=False)
     owned = otlp_enabled and not remote_plane
     return DataPlanePlan(postgres=owned, redis=True, pgbouncer=owned)
