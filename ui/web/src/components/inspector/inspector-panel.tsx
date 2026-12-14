@@ -31,8 +31,6 @@ import {
 } from "./inspector-cost-section";
 import {
   ConfigurationSection,
-  CurrentLivenessSection,
-  LivenessSection,
   SchedulesSection,
 } from "./inspector-live-sections";
 import { ShellsSection, SubagentsSection } from "./background-tasks-section";
@@ -98,18 +96,21 @@ function FrozenInspectorPanel({ agentId }: Pick<InspectorPanelProps, "agentId">)
     <aside className={cn("h-full w-full bg-background", FLEX, FLEX_COL, MIN_H_0)}>
       <ScrollArea ref={scrollRef} className={cn("text-[11.5px]", MIN_H_0, FLEX_1)}>
         <div className="space-y-3.5 px-4 py-3">
-          <LivenessSection
+          <ConfigurationSection
             frozen
-            created={snapshot?.spawned_at}
             machine={agent?.original_machine ?? agent?.owner}
+            harness={agent?.harness}
+            inspect={{
+              config_overlay: {
+                llm_model: snapshot?.llm_model,
+                ...(effort == null ? {} : { reasoning_effort: effort }),
+              },
+            }}
             pending={readState === "pending" && snapshot === undefined}
             failure={readState === "failed" ? {
               fetching: details.isFetching, retry: () => { void details.refetch(); },
             } : undefined}
           />
-          {agent && <ConfigurationSection harness={agent.harness} inspect={{
-            config_overlay: { llm_model: snapshot?.llm_model, ...(effort == null ? {} : { reasoning_effort: effort }) },
-          }} />}
           <CostActivitySection frozen activity={snapshot?.activity} readState={readState} hours={hours} onHoursChange={setHours} />
         </div>
       </ScrollArea>
@@ -213,14 +214,16 @@ function LiveInspectorPanel({ agentId, onWorkerNavigate }: InspectorPanelProps) 
                 case "subagents": return <SubagentsSection key={section} inspect={liveData} onWorkerNavigate={onWorkerNavigate} />;
               }
             })}
-            <LivenessSection
+            <ConfigurationSection
+              machine={liveData?.machine}
+              harness={harness}
+              effort={agent?.reasoning_effort}
               inspect={liveData}
               pending={liveQuery.isPending}
               errorMessage={liveQuery.error instanceof Error ? liveQuery.error.message : t("noData")}
               fetching={liveQuery.isFetching}
               onRetry={() => void liveQuery.refetch()}
             />
-            {liveData && <ConfigurationSection harness={harness} inspect={liveData} />}
             <ContextSection agentId={agentId} hasContextMeter={capabilities?.has_context_meter} />
             <CostActivitySection
               inspect={windowedData}
@@ -266,11 +269,14 @@ export function CurrentInspector({ metadata, focusSection, onSectionFocused }: C
       <div className="space-y-3.5 px-4 py-3">
         <SchedulesSection schedules={schedules} currentOwner />
         <SubagentsSection workers={metadata.subagents} />
-        <CurrentLivenessSection machine={metadata.node} created={metadata.spawned_at} />
-        <ConfigurationSection harness={harness} inspect={{ config_overlay: {
-          llm_model: metadata.llm_model,
-          ...(metadata.reasoning_effort === undefined ? {} : { reasoning_effort: metadata.reasoning_effort }),
-        } }} />
+        <ConfigurationSection
+          machine={metadata.node}
+          harness={harness}
+          inspect={{ config_overlay: {
+            llm_model: metadata.llm_model,
+            ...(metadata.reasoning_effort === undefined ? {} : { reasoning_effort: metadata.reasoning_effort }),
+          } }}
+        />
         <EmptyCostActivitySection />
       </div>
     </ScrollArea>
