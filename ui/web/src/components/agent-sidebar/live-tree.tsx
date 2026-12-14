@@ -10,6 +10,7 @@ import { useMemo, useState } from "react";
 import { AGENT_ROW_SELECTION_CLASS, AgentRowPill, CurrentAgentHoverCard, useAgentRowHover } from "@/components/agents/agent-row";
 import { RowActivity } from "@/components/agents/row-activity";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { useSyncedShimmer } from "@/components/ui/use-synced-shimmer";
 import {
   liveConversationAddress,
   liveConversationLabel,
@@ -113,6 +114,8 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
   const label = link ? liveConversationLabel(link) : node.label ? `#${node.alias} · ${node.label}` : `#${node.alias}`;
   const { hoverOpen, onMouseEnter, onMouseLeave, dismissHover } = useAgentRowHover(node.key, !link);
   const view = link?.chat_view;
+  const working = link?.status === "running";
+  const titleRef = useSyncedShimmer(working);
   const mayHide = view && link.capabilities?.set_chat_visibility;
   const mayMark = view && link.capabilities?.mark_chat_unread;
   const unreadLabel = view?.manual_unread_revision ? t("statusManualUnread") : t("statusUnread");
@@ -148,7 +151,13 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
                       onMouseLeave={onMouseLeave}
                       className={cn(AGENT_ROW_SELECTION_CLASS, "relative before:absolute before:inset-x-0 before:-inset-y-1")}
                     >
-                      <span className={cn("truncate", MIN_W_0, view?.hidden && "opacity-60")}>{label}</span>
+                      <span
+                        ref={titleRef}
+                        className={cn("truncate", MIN_W_0, working && "agent-title-working", view?.hidden && "opacity-60")}
+                      >
+                        {label}
+                      </span>
+                      {working ? <span className="sr-only">{t("statusWorking")}</span> : null}
                     </button>
                   )}
                   {link && address !== null && onInspectActivity && (

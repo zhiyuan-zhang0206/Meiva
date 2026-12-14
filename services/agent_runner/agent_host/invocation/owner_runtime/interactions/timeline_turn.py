@@ -141,6 +141,11 @@ async def render_timeline_entry(
     details.update(await _input_sender_fields(origin, sender_lookup))
     return {
         **details,
+        **(
+            {"foreground_inbox_id": item.foreground_inbox_id}
+            if item.foreground_inbox_id is not None
+            else {}
+        ),
         "input": fact.content,
         "kind": fact.kind,
         "input_source": input_source,

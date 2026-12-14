@@ -1,6 +1,6 @@
 import type { AgentUuid, BackendTimelineItem, OwnerQuote, PendingChatMessage } from "@/lib/contracts/types";
 import { agentSource } from "@/lib/format/inbound-source";
-import type { LiveChatAgent, LiveTimelinePage, LiveTurn, PriorChatMessage } from "@/lib/transport/frozen-chat/live-wire";
+import type { LiveChatAgent, LiveTimelinePage, LiveTurn, LiveWorkItem, PriorChatMessage } from "@/lib/transport/frozen-chat/live-wire";
 
 function earlierMessages(terminal: LiveTimelinePage | undefined, pages: readonly LiveTimelinePage[]) {
   const seen = new Set<string>();
@@ -67,65 +67,333 @@ export function livePendingMessages(entries: readonly LiveTurn[], agent: AgentUu
   }));
 }
 
-function isPublicWork(item: NonNullable<LiveTurn["work_items"]>[number]) {
+function isPublicWork(item: LiveWorkItem) {
   return item.kind === "agent_chat" && item.user_facing === true;
 }
 
-function liveTimelineItems(entries: readonly LiveTurn[], unavailable: string, agent: AgentUuid): BackendTimelineItem[] {
-  return entries.filter((entry) => !pendingOperatorInput(entry)).flatMap((entry) => {
-    const origin = `owner-live:${agent}:${entry.generation}:${entry.inbox_id}`;
-    const identityFor = (part: number) => ({ item_id: `${origin}:${part}`, reading_locator: `${origin}:${part}` });
-    const base = { show_timestamp: false, created_at: null, runtimeQuoteEligible: false };
-    const ownerWorkTurn = {
-      id: origin, active: entry.status === "running" && entry.reply === null,
-      startedAt: entry.started_at ?? null, endedAt: entry.ended_at ?? null,
-    };
-    const inputTime = entry.input_created_at ?? null;
-    const input: BackendTimelineItem = {
-      ...identityFor(0),
-      kind: "inbound_chat",
-      payload: entry.input,
-      created_at: inputTime,
-      show_timestamp: inputTime !== null,
-      source: entry.input_source === "operator" ? "user"
-        : agentSource(entry.input_origin ?? null, entry.input_sender_label, entry.input_sender_alias),
-      ownerWorkTurn,
-      inbound_id: entry.inbox_id,
-      browser_send_id: entry.browser_send_id,
-      runtimeQuoteEligible: entry.input_source === "operator",
-      ...(entry.input_source === "operator" && entry.status === "failed" && entry.failure_reason === "not_submitted"
-        ? { ownerSendNotSubmitted: true } : {}),
-      quote: ownerQuote(entry, agent),
-      files: ownerFiles(entry, agent),
-    };
-    const settled = entry.status === "completed" && entry.reply !== null;
-    const work = (entry.work_items ?? []).filter((item) => !settled || !isPublicWork(item)).map((item): BackendTimelineItem => ({
-      ...base,
-      ...item,
-      item_id: `${origin}:work:${item.item_id}`,
-      source: item.source ?? null,
-      created_at: item.created_at ?? null,
-      show_timestamp: item.created_at !== undefined,
+type OwnerWorkTurnMeta = NonNullable<BackendTimelineItem["ownerWorkTurn"]>;
+
+function parseIsoMs(iso: string | null | undefined): number | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function entryTimeMs(entry: LiveTurn): number | null {
+  return parseIsoMs(entry.started_at ?? entry.input_created_at);
+}
+
+function workTimeMs(item: LiveWorkItem): number | null {
+  return parseIsoMs(item.started_at ?? item.created_at ?? item.ended_at);
+}
+
+function liveOrigin(agent: AgentUuid, entry: LiveTurn): string {
+  return `owner-live:${agent}:${entry.generation}:${entry.inbox_id}`;
+}
+
+function makeInputItem(
+  entry: LiveTurn,
+  agent: AgentUuid,
+  ownerWorkTurn: OwnerWorkTurnMeta | undefined,
+): BackendTimelineItem {
+  const origin = liveOrigin(agent, entry);
+  const inputTime = entry.input_created_at ?? null;
+  return {
+    item_id: `${origin}:0`,
+    reading_locator: `${origin}:0`,
+    kind: "inbound_chat",
+    payload: entry.input,
+    created_at: inputTime,
+    show_timestamp: inputTime !== null,
+    source: entry.input_source === "operator" ? "user"
+      : agentSource(entry.input_origin ?? null, entry.input_sender_label, entry.input_sender_alias),
+    ownerWorkTurn,
+    inbound_id: entry.inbox_id,
+    browser_send_id: entry.browser_send_id,
+    runtimeQuoteEligible: entry.input_source === "operator",
+    ...(entry.input_source === "operator" && entry.status === "failed" && entry.failure_reason === "not_submitted"
+      ? { ownerSendNotSubmitted: true } : {}),
+    quote: ownerQuote(entry, agent),
+    files: ownerFiles(entry, agent),
+  };
+}
+
+function makeWorkItem(
+  originEntry: LiveTurn,
+  agent: AgentUuid,
+  item: LiveWorkItem,
+  ownerWorkTurn: OwnerWorkTurnMeta | undefined,
+): BackendTimelineItem {
+  const origin = liveOrigin(agent, originEntry);
+  return {
+    show_timestamp: item.created_at !== undefined,
+    runtimeQuoteEligible: false,
+    ...item,
+    item_id: `${origin}:work:${item.item_id}`,
+    source: item.source ?? null,
+    created_at: item.created_at ?? null,
+    inbound_id: null,
+    ownerWorkTurn: isPublicWork(item) ? undefined : ownerWorkTurn,
+    partial: ownerWorkTurn?.active === true && item.activity_pending === true,
+  };
+}
+
+function makeReplyItem(
+  replyEntry: LiveTurn | undefined,
+  unavailableEntry: LiveTurn | undefined,
+  unavailable: string,
+  agent: AgentUuid,
+): BackendTimelineItem | null {
+  if (replyEntry && replyEntry.reply !== null) {
+    const origin = liveOrigin(agent, replyEntry);
+    const replyTime = replyEntry.reply_created_at ?? null;
+    return {
+      item_id: `${origin}:1`,
+      reading_locator: `${origin}:1`,
+      kind: "agent_chat",
+      payload: replyEntry.reply,
+      created_at: replyTime,
+      show_timestamp: replyTime !== null,
+      source: null,
       inbound_id: null,
-      ownerWorkTurn: isPublicWork(item) ? undefined : ownerWorkTurn,
-      partial: ownerWorkTurn.active && item.activity_pending === true,
-    }));
-    if (entry.reply !== null) {
-      const replyTime = entry.reply_created_at ?? null;
-      return [input, ...work, {
-        ...identityFor(1), kind: "agent_chat", payload: entry.reply,
-        created_at: replyTime, show_timestamp: replyTime !== null,
-        source: null, inbound_id: null, user_facing: true, runtimeQuoteEligible: true,
-      }];
+      user_facing: true,
+      runtimeQuoteEligible: true,
+    };
+  }
+  if (unavailableEntry) {
+    const origin = liveOrigin(agent, unavailableEntry);
+    return {
+      item_id: `${origin}:1`,
+      reading_locator: `${origin}:1`,
+      kind: "system_marker",
+      payload: `status:${unavailable}`,
+      created_at: null,
+      show_timestamp: false,
+      runtimeQuoteEligible: false,
+      source: "system",
+      inbound_id: null,
+    };
+  }
+  return null;
+}
+
+interface CohortWorkStep {
+  readonly origin: LiveTurn;
+  readonly item: LiveWorkItem;
+}
+
+function interleaveSecondary(
+  workItems: readonly CohortWorkStep[],
+  secondaryEntries: readonly LiveTurn[],
+  agent: AgentUuid,
+  ownerWorkTurn: OwnerWorkTurnMeta | undefined,
+  pinFirstSecondary = false,
+): BackendTimelineItem[] {
+  const result: BackendTimelineItem[] = [];
+  let s = 0;
+  if (pinFirstSecondary && secondaryEntries.length > 0) {
+    result.push(makeInputItem(secondaryEntries[0], agent, ownerWorkTurn));
+    s = 1;
+  }
+  let w = 0;
+  while (w < workItems.length && s < secondaryEntries.length) {
+    const secTime = entryTimeMs(secondaryEntries[s]);
+    const wTime = workTimeMs(workItems[w].item);
+    if (secTime !== null && (wTime === null || secTime < wTime)) {
+      result.push(makeInputItem(secondaryEntries[s++], agent, ownerWorkTurn));
+    } else {
+      const step = workItems[w++];
+      result.push(makeWorkItem(step.origin, agent, step.item, ownerWorkTurn));
     }
-    return entry.reply_unavailable ? [input, ...work, {
-      ...base, ...identityFor(1), kind: "system_marker", payload: `status:${unavailable}`,
-      source: "system", inbound_id: null,
-    }] : [input, ...work];
-  });
+  }
+  while (w < workItems.length) {
+    const step = workItems[w++];
+    result.push(makeWorkItem(step.origin, agent, step.item, ownerWorkTurn));
+  }
+  while (s < secondaryEntries.length) {
+    result.push(makeInputItem(secondaryEntries[s++], agent, ownerWorkTurn));
+  }
+  return result;
+}
+
+function renderSingleEntry(entry: LiveTurn, unavailable: string, agent: AgentUuid): BackendTimelineItem[] {
+  const origin = liveOrigin(agent, entry);
+  const ownerWorkTurn: OwnerWorkTurnMeta = {
+    id: origin,
+    active: entry.status === "running" && entry.reply === null,
+    startedAt: entry.started_at ?? null,
+    endedAt: entry.ended_at ?? null,
+  };
+  const input = makeInputItem(entry, agent, ownerWorkTurn);
+  const settled = entry.status === "completed" && entry.reply !== null;
+  const work = (entry.work_items ?? [])
+    .filter((item) => !settled || !isPublicWork(item))
+    .map((item) => makeWorkItem(entry, agent, item, ownerWorkTurn));
+  const tail = makeReplyItem(
+    entry.reply !== null ? entry : undefined,
+    entry.reply === null && entry.reply_unavailable ? entry : undefined,
+    unavailable,
+    agent,
+  );
+  return tail ? [input, ...work, tail] : [input, ...work];
+}
+
+function renderSteeredCohort(cohort: readonly LiveTurn[], unavailable: string, agent: AgentUuid): BackendTimelineItem[] {
+  const cohortRunning = cohort.some((entry) => entry.status === "running" && entry.reply === null);
+  const replyEntry = cohort.findLast((entry) => entry.reply !== null);
+  const unavailableEntry = replyEntry ? undefined : cohort.findLast((entry) => entry.reply_unavailable === true);
+  const cohortSettled = replyEntry?.status === "completed";
+  const seenWork = new Set<string>();
+  const allWork: CohortWorkStep[] = [];
+  for (const entry of cohort) {
+    for (const item of entry.work_items ?? []) {
+      if ((cohortSettled && isPublicWork(item)) || seenWork.has(item.item_id)) continue;
+      seenWork.add(item.item_id);
+      allWork.push({ origin: entry, item });
+    }
+  }
+  const cohortStartedAt = cohort[0].started_at ?? null;
+  const cohortEndedAt = cohortRunning
+    ? null
+    : (cohort.findLast((entry) => entry.ended_at != null)?.ended_at ?? null);
+  const tail = makeReplyItem(replyEntry, unavailableEntry, unavailable, agent);
+  const humanIndices = cohort.flatMap((entry, index) => entry.input_source === "operator" ? [index] : []);
+
+  if (humanIndices.length === 0) {
+    const ownerWorkTurn: OwnerWorkTurnMeta = {
+      id: liveOrigin(agent, cohort[0]),
+      active: cohortRunning,
+      startedAt: cohortStartedAt,
+      endedAt: cohortEndedAt,
+    };
+    const body = interleaveSecondary(allWork, cohort, agent, ownerWorkTurn, true);
+    return tail ? [...body, tail] : body;
+  }
+
+  interface Bucket {
+    readonly humanEntry: LiveTurn | null;
+    readonly boundaryMs: number | null;
+    readonly secondaryEntries: LiveTurn[];
+    readonly workItems: CohortWorkStep[];
+  }
+  const buckets: Bucket[] = [];
+  if (humanIndices[0] > 0) {
+    buckets.push({ humanEntry: null, boundaryMs: null, secondaryEntries: [], workItems: [] });
+  }
+  for (const idx of humanIndices) {
+    buckets.push({
+      humanEntry: cohort[idx],
+      boundaryMs: entryTimeMs(cohort[idx]),
+      secondaryEntries: [],
+      workItems: [],
+    });
+  }
+  let secBucket = 0;
+  for (const entry of cohort) {
+    if (entry.input_source === "operator") {
+      while (secBucket + 1 < buckets.length && buckets[secBucket].humanEntry !== entry) {
+        secBucket += 1;
+      }
+      continue;
+    }
+    buckets[secBucket].secondaryEntries.push(entry);
+  }
+  let workBucket = 0;
+  for (const step of allWork) {
+    const wTime = workTimeMs(step.item);
+    while (workBucket + 1 < buckets.length) {
+      const nextBoundary = buckets[workBucket + 1].boundaryMs;
+      if (nextBoundary !== null && wTime !== null && wTime >= nextBoundary) {
+        workBucket += 1;
+      } else {
+        break;
+      }
+    }
+    buckets[workBucket].workItems.push(step);
+  }
+
+  const items: BackendTimelineItem[] = [];
+  let emittedPriorWork = false;
+  for (let i = 0; i < buckets.length; i += 1) {
+    const bucket = buckets[i];
+    const isLast = i === buckets.length - 1;
+    const hasSecondary = bucket.secondaryEntries.length > 0 || bucket.workItems.length > 0;
+    const anchor = bucket.humanEntry ?? bucket.secondaryEntries[0];
+    const firstWork = bucket.workItems.at(0)?.item;
+    if (!isLast) {
+      const nextHuman = buckets[i + 1].humanEntry;
+      const lastWork = bucket.workItems.at(-1)?.item;
+      const bucketStart = bucket.humanEntry?.started_at ??
+        firstWork?.started_at ??
+        firstWork?.created_at ??
+        cohortStartedAt;
+      const bucketEnd = lastWork?.ended_at ??
+        lastWork?.started_at ??
+        lastWork?.created_at ??
+        nextHuman?.started_at ??
+        nextHuman?.input_created_at ??
+        null;
+      const turnMeta: OwnerWorkTurnMeta | undefined = hasSecondary
+        ? { id: liveOrigin(agent, anchor), active: false, startedAt: bucketStart, endedAt: bucketEnd }
+        : undefined;
+      if (bucket.humanEntry) items.push(makeInputItem(bucket.humanEntry, agent, turnMeta));
+      if (hasSecondary) {
+        emittedPriorWork = true;
+        items.push(...interleaveSecondary(
+          bucket.workItems,
+          bucket.secondaryEntries,
+          agent,
+          turnMeta,
+          bucket.humanEntry === null,
+        ));
+      }
+    } else {
+      const lastStart = emittedPriorWork
+        ? (bucket.humanEntry?.started_at ?? firstWork?.started_at ?? cohortStartedAt)
+        : cohortStartedAt;
+      const turnMeta: OwnerWorkTurnMeta = {
+        id: liveOrigin(agent, anchor),
+        active: cohortRunning,
+        startedAt: lastStart,
+        endedAt: cohortEndedAt,
+      };
+      if (bucket.humanEntry) items.push(makeInputItem(bucket.humanEntry, agent, turnMeta));
+      items.push(...interleaveSecondary(bucket.workItems, bucket.secondaryEntries, agent, turnMeta));
+    }
+  }
+  if (tail) items.push(tail);
+  return items;
+}
+
+function liveTimelineItems(entries: readonly LiveTurn[], unavailable: string, agent: AgentUuid): BackendTimelineItem[] {
+  const visible = entries.filter((entry) => !pendingOperatorInput(entry));
+  const cohorts = new Map<string, LiveTurn[]>();
+  for (const entry of visible) {
+    const key = `${entry.generation}:${entry.foreground_inbox_id ?? entry.inbox_id}`;
+    const group = cohorts.get(key);
+    if (group) group.push(entry);
+    else cohorts.set(key, [entry]);
+  }
+  const items: BackendTimelineItem[] = [];
+  for (const cohort of cohorts.values()) {
+    items.push(...(cohort.length === 1
+      ? renderSingleEntry(cohort[0], unavailable, agent)
+      : renderSteeredCohort(cohort, unavailable, agent)));
+  }
+  return items;
 }
 
 export function currentLiveTurn(entries: readonly LiveTurn[], row: LiveChatAgent): LiveTurn | null {
   const running = entries.filter((entry) => entry.status === "running" && entry.generation === row.generation);
-  return running.length === 1 ? running[0] : null;
+  if (running.length === 0) return null;
+  const cohorts = new Map<number, LiveTurn[]>();
+  for (const entry of running) {
+    const root = entry.foreground_inbox_id ?? entry.inbox_id;
+    const group = cohorts.get(root);
+    if (group) group.push(entry);
+    else cohorts.set(root, [entry]);
+  }
+  if (cohorts.size !== 1) return null;
+  const [group] = cohorts.values();
+  return group.find((entry) => entry.foreground_inbox_id === undefined) ?? group[0];
 }

@@ -401,12 +401,19 @@ class OperatorActivity:
         alias = None if self.aliases is None else self.aliases.by_agent.get(agent)
         generation = state.placement.generation
         node = self.writes.node.local_node
+        turn = latest_turn(conn) if has_turn_schema(conn) else None
+        running = (
+            turn is not None
+            and turn.generation == generation
+            and turn.status is OwnerTurnStatus.RUNNING
+        )
         return LiveOperatorAgent(
             agent=agent,
             generation=generation,
             harness=harness,
             node=node,
             capabilities=capabilities,
+            status="running" if running else "idling",
             chat_view=(
                 read_chat_view(conn, generation)
                 if any(

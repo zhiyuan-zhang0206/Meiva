@@ -674,3 +674,214 @@ it("fetches fresh /timeline pages on consecutive timeline_head wakeups even with
   await screen.findByText("All live work finished");
   expect(timelineFetches).toBe(4);
 });
+
+it("renders at most one active Working block across steered operator and agent messages and preserves completed work blocks", async () => {
+  let entries: LiveTurn[] = [
+    {
+      inbox_id: 75,
+      inbox_id_decimal: "75",
+      generation: 0,
+      status: "running",
+      input: "First operator request",
+      input_source: "operator",
+      input_created_at: "2026-12-15T00:00:00Z",
+      started_at: "2026-12-15T00:00:00Z",
+      reply: null,
+      cancel_requested: false,
+      work_items: [
+        {
+          item_id: "w1",
+          kind: "agent_code",
+          payload: "Inspect root",
+          started_at: "2026-12-15T00:00:01Z",
+          ended_at: "2026-12-15T00:00:02Z",
+        },
+        {
+          item_id: "w2",
+          kind: "agent_code",
+          payload: "Handle steered follow-up",
+          started_at: "2026-12-15T00:00:05Z",
+          ended_at: "2026-12-15T00:00:06Z",
+        },
+      ],
+    },
+    {
+      inbox_id: 76,
+      inbox_id_decimal: "76",
+      foreground_inbox_id: 75,
+      generation: 0,
+      status: "running",
+      input: "Mid-turn operator steer",
+      input_source: "operator",
+      input_created_at: "2026-12-15T00:00:03Z",
+      started_at: "2026-12-15T00:00:03Z",
+      reply: null,
+      cancel_requested: false,
+    },
+    {
+      inbox_id: 77,
+      inbox_id_decimal: "77",
+      foreground_inbox_id: 75,
+      generation: 0,
+      status: "running",
+      input: "Peer subagent update",
+      input_source: "other",
+      input_origin: "agent:0190a000-0000-7000-8000-000000000099",
+      input_sender_alias: "99",
+      input_created_at: "2026-12-15T00:00:04Z",
+      started_at: "2026-12-15T00:00:04Z",
+      reply: null,
+      cancel_requested: false,
+    },
+    {
+      inbox_id: 78,
+      inbox_id_decimal: "78",
+      foreground_inbox_id: 75,
+      generation: 0,
+      status: "running",
+      input: "Latest operator steer",
+      input_source: "operator",
+      input_created_at: "2026-12-15T00:00:08Z",
+      started_at: "2026-12-15T00:00:08Z",
+      reply: null,
+      cancel_requested: false,
+    },
+  ];
+  let publish: ((frame: LiveChatFrame) => void) | undefined;
+  const scope = { roster: null, liveAgents: new Map([[agent.agent, agent]]) };
+  const client = createLiveChatClient(
+    () => scope,
+    (path) => Promise.resolve(path.includes("/questions?")
+      ? { open: [] }
+      : { entries: entries.toReversed(), next_before_id: null, server_now: "2026-12-15T00:00:10Z" }),
+    (_path, signal, emit) => new Promise<void>((resolve) => {
+      publish = emit;
+      signal.addEventListener("abort", () => resolve(), { once: true });
+    }),
+  );
+
+  function SteeredSurface() {
+    const turn = useLiveConversation(agent, client, null);
+    return (
+      <>
+        <button type="button" disabled={!turn.canStop}>Stop steered</button>
+        <section aria-label="Timeline">
+          <TimelineView
+            items={turn.items}
+            turnActive={turn.hasActiveWork}
+            activeTurnStartedAt={turn.activeTurnStartedAt}
+            serverClockOffsetMs={turn.serverClockOffsetMs}
+          />
+        </section>
+      </>
+    );
+  }
+
+  renderWithProviders(<SteeredSurface />, { wallNow: () => Date.parse("2026-12-15T00:00:10Z") });
+  const timeline = within(screen.getByRole("region", { name: "Timeline" }));
+  await timeline.findByText("Latest operator steer");
+  expect(timeline.getAllByText(/^Working/)).toHaveLength(1);
+  expect(timeline.getAllByText(/^Worked/)).toHaveLength(2);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Stop steered" }).disabled).toBe(false);
+
+  entries = [
+    { ...entries[0], status: "completed", ended_at: "2026-12-15T00:00:12Z" },
+    { ...entries[1], status: "completed", ended_at: "2026-12-15T00:00:12Z" },
+    { ...entries[2], status: "completed", ended_at: "2026-12-15T00:00:12Z" },
+    {
+      ...entries[3],
+      status: "completed",
+      ended_at: "2026-12-15T00:00:12Z",
+      reply: "All steered inputs answered",
+      reply_created_at: "2026-12-15T00:00:12Z",
+    },
+  ];
+  act(() => publish?.({ kind: "timeline_head" }));
+  await timeline.findByText("All steered inputs answered");
+  expect(timeline.queryByText(/^Working/)).toBeNull();
+  expect(timeline.getAllByText(/^Worked/)).toHaveLength(2);
+});
+
+it("keeps ticking the Working for Xs timer every second when a first tool call finishes at +1s while the turn remains running", async () => {
+  vi.useFakeTimers();
+  try {
+    const startMs = Date.parse("2026-12-15T00:00:00Z");
+    vi.setSystemTime(startMs + 1_000);
+    const entries: LiveTurn[] = [
+      {
+        inbox_id: 80,
+        inbox_id_decimal: "80",
+        generation: 0,
+        status: "running",
+        input: "Run long job",
+        input_source: "operator",
+        input_created_at: "2026-12-15T00:00:00Z",
+        started_at: "2026-12-15T00:00:00Z",
+        reply: null,
+        cancel_requested: false,
+        work_items: [
+          {
+            item_id: "fast-tool",
+            kind: "agent_code",
+            payload: "Quick check",
+            started_at: "2026-12-15T00:00:00Z",
+            ended_at: "2026-12-15T00:00:01Z",
+          },
+        ],
+      },
+      {
+        inbox_id: 81,
+        inbox_id_decimal: "81",
+        foreground_inbox_id: 80,
+        generation: 0,
+        status: "running",
+        input: "Subagent status ping",
+        input_source: "other",
+        input_origin: "agent:0190a000-0000-7000-8000-000000000099",
+        input_sender_alias: "99",
+        input_created_at: "2026-12-15T00:00:01Z",
+        started_at: "2026-12-15T00:00:01Z",
+        reply: null,
+        cancel_requested: false,
+      },
+    ];
+    const scope = { roster: null, liveAgents: new Map([[agent.agent, agent]]) };
+    const client = createLiveChatClient(
+      () => scope,
+      (path) => Promise.resolve(path.includes("/questions?")
+        ? { open: [] }
+        : { entries: entries.toReversed(), next_before_id: null, server_now: "2026-12-15T00:00:01Z" }),
+      (_path, signal) => new Promise<void>((resolve) => {
+        signal.addEventListener("abort", () => resolve(), { once: true });
+      }),
+    );
+
+    function ClockSurface() {
+      const turn = useLiveConversation(agent, client, null);
+      return (
+        <section aria-label="Timeline">
+          <TimelineView
+            items={turn.items}
+            turnActive={turn.hasActiveWork}
+            activeTurnStartedAt={turn.activeTurnStartedAt}
+            serverClockOffsetMs={turn.serverClockOffsetMs}
+          />
+        </section>
+      );
+    }
+
+    renderWithProviders(<ClockSurface />, { wallNow: () => Date.now() });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const timeline = within(screen.getByRole("region", { name: "Timeline" }));
+    expect(timeline.getByText("Working for 1s")).toBeTruthy();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(timeline.getByText("Working for 6s")).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
+});
