@@ -1,7 +1,7 @@
 import { isAgentUuid, type LiveChatCapabilities, type LiveConversationLink, type LiveSchedule, type LiveWorkspaceDocument, type OwnerQuoteInput } from "@/lib/contracts/types";
 
-import { isChatAttachment, type ChatAttachment } from "./owner-files";
 import { isChatView } from "./view-wire";
+import { isBrowserSendId, isChatAttachment, type ChatAttachment } from "./inbox-wire";
 import { frozenId, record } from "./wire";
 
 export interface LiveChatAgent extends LiveConversationLink {
@@ -31,6 +31,7 @@ export interface LiveTurn {
   readonly input_created_at?: string | null;
   readonly input_source?: "operator" | "other";
   readonly quote?: OwnerQuoteInput;
+  readonly browser_send_id?: string;
   readonly reply: string | null;
   readonly reply_created_at?: string | null;
   readonly publication_id_decimal?: string | null;
@@ -184,6 +185,7 @@ function turn(value: unknown): value is LiveTurn {
     integer(value.generation, 0) && status(value.status) && typeof value.input === "string" &&
     (value.input_created_at == null || utcMessageInstant(value.input_created_at)) &&
     (value.quote === undefined || ownerQuote(value.quote)) &&
+    (value.browser_send_id === undefined || isBrowserSendId(value.browser_send_id)) &&
     (value.failure_reason == null || typeof value.failure_reason === "string") &&
     (value.input_source === undefined || value.input_source === "operator" || value.input_source === "other") &&
     (value.reply === null || typeof value.reply === "string") &&
@@ -268,6 +270,15 @@ export function checkLiveSubmission(value: unknown, agent: LiveChatAgent, operat
       (value.inserted && value.generation !== agent.generation)) {
     throw new Error("Invalid live Chat delivery receipt.");
   }
+  let attachments: ChatAttachment[] | undefined;
+  if (value.attachment_payload !== undefined) {
+    const payload: unknown = typeof value.attachment_payload === "string" ? JSON.parse(value.attachment_payload) : null;
+    if (!record(payload) || !Array.isArray(payload.attachments) || !payload.attachments.every(isChatAttachment)) {
+      throw new Error("Invalid live Chat attachment receipt.");
+    }
+    attachments = payload.attachments;
+  }
+  return { inboxId: value.inbox_id, inserted: value.inserted, attachments };
 }
 
 export function readLiveCancellation(value: unknown, agent: LiveChatAgent, inbox: string) {

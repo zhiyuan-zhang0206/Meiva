@@ -212,7 +212,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
         const receipt = await request(resource(current, "inbox", new URLSearchParams({ generation: String(current.generation) })), undefined, {
           operation_key: operationKey, content, ...(quote ? { quote } : {}), ...(attachments.length > 0 ? { attachment_ids: attachments } : {}),
         });
-        checkLiveSubmission(receipt, current, operationKey);
+        return checkLiveSubmission(receipt, current, operationKey);
       };
     },
     async changeChatView(row: LiveChatAgent, change: LiveChatViewChange, key: string) {

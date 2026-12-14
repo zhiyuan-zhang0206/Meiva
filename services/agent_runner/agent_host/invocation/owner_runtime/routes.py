@@ -3,6 +3,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
 from uuid import UUID
@@ -11,6 +12,7 @@ from pydantic import ValidationError
 
 from base.agents.inbox.owner_write import (
     AgentFrozenError,
+    DeliveryResult,
     InboundRequest,
     LegacyOperatorRetryError,
     NotCurrentOwnerError,
@@ -265,6 +267,7 @@ class LocalRoutes:
                     self._linked_policy(workspace),
                     self.turns.read_reply,
                     alias,
+                    partial(self._timeline_changed, agent, generation),
                 )
                 return await files.respond(action, raw)
             if action == "send":
@@ -341,6 +344,8 @@ class LocalRoutes:
                 authorize,
             )
             if isinstance(answer, ResolvedQuestions):
+                if answer.inserted:
+                    self._timeline_changed(agent, generation)
                 return _json(
                     200,
                     {
@@ -430,7 +435,7 @@ class LocalRoutes:
                     409, {"code": "quote_unavailable", "error": "The quoted message is unavailable"}
                 )
 
-        def commit() -> dict[str, object]:
+        def commit() -> DeliveryResult:
             current = generation
             if current is None:
                 _, placement, _ = self.writes.read_route_snapshot(agent)
@@ -451,9 +456,16 @@ class LocalRoutes:
             )
             if result is None:
                 raise NotCurrentOwnerError("operator send returned no committed receipt")
-            return {**_receipt(result.receipt), "inserted": result.inserted}
+            return result
 
-        return _json(200, await asyncio.to_thread(commit))
+        result = await asyncio.to_thread(commit)
+        if result.inserted:
+            self._timeline_changed(agent, result.receipt.generation)
+        return _json(200, {**_receipt(result.receipt), "inserted": result.inserted})
+
+    def _timeline_changed(self, agent: UUID, generation: int) -> None:
+        if self.watch is not None:
+            self.watch.publish(agent, generation, TimelineHead())
 
     async def read_turn(self, body: bytes) -> JSONAnswer:
         query = OperatorReadTurn.model_validate_json(body)

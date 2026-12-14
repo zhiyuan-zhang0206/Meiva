@@ -1,4 +1,4 @@
-import type { AgentUuid, BackendTimelineItem } from "@/lib/contracts/types";
+import type { AgentUuid, BackendTimelineItem, OwnerQuote, PendingChatMessage } from "@/lib/contracts/types";
 import type { LiveChatAgent, LiveTimelinePage, LiveTurn, PriorChatMessage } from "@/lib/transport/frozen-chat/live-wire";
 
 function earlierMessages(terminal: LiveTimelinePage | undefined, pages: readonly LiveTimelinePage[]) {
@@ -40,8 +40,34 @@ export function currentTimelineItems(
   return [...prior, ...liveTimelineItems(entries, unavailable, agent)];
 }
 
+function pendingOperatorInput(entry: LiveTurn) {
+  return entry.status === "received" && entry.input_source === "operator";
+}
+
+function ownerQuote(entry: LiveTurn, agent: AgentUuid): OwnerQuote | undefined {
+  if (!entry.quote) return undefined;
+  return {
+    source_agent_id: agent, source_item_id: entry.quote.source_item_id,
+    source_role: entry.quote.role, author: entry.quote.role === "user" ? "User" : "Agent",
+    text: entry.quote.text, created_at: null,
+  };
+}
+
+export function ownerFiles(entry: Pick<LiveTurn, "attachments" | "generation">, agent: AgentUuid) {
+  return entry.attachments?.map(({ id, ...file }) => ({
+    ...file, url: `owner-attachment:${agent}:${entry.generation}:${id}`,
+  }));
+}
+
+export function livePendingMessages(entries: readonly LiveTurn[], agent: AgentUuid): PendingChatMessage[] {
+  return entries.filter(pendingOperatorInput).map((entry) => ({
+    id: entry.inbox_id, source: "user", sender: "user", content: entry.input,
+    browser_send_id: entry.browser_send_id, images: null, quote: ownerQuote(entry, agent), files: ownerFiles(entry, agent),
+  }));
+}
+
 function liveTimelineItems(entries: readonly LiveTurn[], unavailable: string, agent: AgentUuid): BackendTimelineItem[] {
-  return entries.flatMap((entry) => {
+  return entries.filter((entry) => !pendingOperatorInput(entry)).flatMap((entry) => {
     const origin = `owner-live:${agent}:${entry.generation}:${entry.inbox_id}`;
     const identityFor = (part: number) => ({ item_id: `${origin}:${part}`, reading_locator: `${origin}:${part}` });
     const base = { show_timestamp: false, created_at: null, runtimeQuoteEligible: false };
@@ -54,17 +80,12 @@ function liveTimelineItems(entries: readonly LiveTurn[], unavailable: string, ag
       show_timestamp: inputTime !== null,
       source: entry.input_source === "operator" ? "user" : null,
       inbound_id: entry.inbox_id,
+      browser_send_id: entry.browser_send_id,
       runtimeQuoteEligible: entry.input_source === "operator",
       ...(entry.input_source === "operator" && entry.status === "failed" && entry.failure_reason === "not_submitted"
         ? { ownerSendNotSubmitted: true } : {}),
-      ...(entry.quote ? { quote: {
-        source_agent_id: agent, source_item_id: entry.quote.source_item_id,
-        source_role: entry.quote.role, author: entry.quote.role === "user" ? "User" : "Agent",
-        text: entry.quote.text, created_at: null,
-      } } : {}),
-      ...(entry.attachments === undefined ? {} : { files: entry.attachments.map(({ id, ...file }) => ({
-        ...file, url: `owner-attachment:${agent}:${entry.generation}:${id}`,
-      })) }),
+      quote: ownerQuote(entry, agent),
+      files: ownerFiles(entry, agent),
     };
     const work = (entry.work_steps ?? []).map((step): BackendTimelineItem => ({
       ...base,

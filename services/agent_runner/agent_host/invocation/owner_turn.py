@@ -196,7 +196,10 @@ class OwnerTurnExecutor:
             _validate_claim(conn, agent, record, current_generation=state.placement.generation)
             if generation != record.generation or generation != state.placement.generation:
                 raise OwnerTurnGenerationMismatchError("owner turn belongs to another generation")
+            already_requested = record.cancel_requested
             record = record_cancel_request(conn, record)
+        if record.cancel_requested and not already_requested:
+            self._notify_timeline(agent, record.generation)
         self.signal_cancel(agent, record)
         return record
 
@@ -252,6 +255,8 @@ class OwnerTurnExecutor:
                         result, stopped = True, read_turn(conn, stopped_inbox_id)
                     case _:
                         raise ValueError("owner interrupt receipt has no original outcome")
+        if accepted.inserted:
+            self._notify_timeline(request.agent, accepted.receipt.generation)
         self.writes.waker.wake(request.agent)
         return result, stopped
 
@@ -319,6 +324,7 @@ class OwnerTurnExecutor:
         if self.observe_activity is not None:
             self.observe_activity(agent, settled)
         self.writes.waker.wake(agent)
+        self._notify_timeline(agent, settled.generation)
         return settled
 
     def read(self, agent: UUID, inbox_id: int) -> OwnerTurnRecord | None:

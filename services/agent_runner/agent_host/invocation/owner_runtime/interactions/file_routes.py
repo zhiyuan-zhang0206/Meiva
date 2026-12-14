@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -39,6 +40,7 @@ class OperatorFiles:
     policy: LinkedFilePolicy | None = None
     read_reply: ReplyReader | None = None
     alias: int | None = None
+    on_attachment_committed: Callable[[], None] | None = None
 
     async def respond(
         self, action: Literal["workspace_document", "workspace_files", "attachment"], raw: bytes
@@ -161,6 +163,8 @@ class OperatorFiles:
         except OSError:
             return operator_json(503, {"error": "workspace is unavailable"})
         if isinstance(result, AttachedReceipt):
+            if result.result.inserted and self.on_attachment_committed is not None:
+                self.on_attachment_committed()
             return operator_json(
                 200,
                 {
