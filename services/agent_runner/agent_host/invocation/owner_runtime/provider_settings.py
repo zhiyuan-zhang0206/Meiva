@@ -11,6 +11,7 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.status import SubscriptionAccount
 from base.cluster.authority.peer_contract.trust import PeerContractError
 from base.paths import workspaces_path
+from services.agent_runner.agent_host.invocation.owner_turn_types import ExternalHarnessHandoff
 from services.agent_runner.agent_host.invocation.provider.agy_mcp_workspace import (
     PinnedWorkspaceRead,
 )
@@ -50,6 +51,7 @@ def harness_config(
         sdk_disable=entry.sdk_disable,
         user_delivery_mode="prefix" if entry.user_delivery_mode == "prefix" else "naive",
         harness_skip_permissions=config.harness_skip_permissions or entry.harness_skip_permissions,
+        external_handoff=resolved_external_handoff(config, home, entry),
         codex_workspace_tools=entry.codex_workspace_tools,
         managed_claude_credentials=managed_claude_credentials
         and entry.harness is Harness.CLAUDE_CODE,
@@ -60,6 +62,22 @@ def harness_config(
         observe_claude_rate_limit=_claude_observer(config, home, entry, clock)
         if managed_claude_credentials
         else None,
+    )
+
+
+def resolved_external_handoff(
+    config: NodeConfig, home: Path, entry: AgentConfig
+) -> ExternalHarnessHandoff | None:
+    handoff = entry.external_handoff
+    if handoff is None:
+        return None
+    provider = handoff.from_provider_home or config.default_external_provider_home(
+        handoff.from_harness
+    )
+    if provider is None:
+        raise ValueError("The external handoff has no approved source provider home")
+    return handoff.model_copy(
+        update={"from_provider_home": require_external_directory(provider, home=home)}
     )
 
 
@@ -117,6 +135,8 @@ def linked_file_policy(
         protected.extend((schedules.node_key_file, *schedules.secret_env_files.values()))
     for entry in config.agents:
         protected.extend((entry.provider_home, entry.claude_config_dir))
+        if entry.external_handoff is not None:
+            protected.append(entry.external_handoff.from_provider_home)
         if entry.native is not None:
             protected.append(entry.native.key_file)
     births = config.birth_scopes()

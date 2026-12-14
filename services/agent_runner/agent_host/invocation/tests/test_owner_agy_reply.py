@@ -1,11 +1,16 @@
 import json
 import sys
+from dataclasses import replace
 from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
 from threading import Lock
 from uuid import UUID
 
+import pytest
+
 from base.agents.inbox.owner_write import InboundRequest, OperationKey, OriginPrincipal
+from base.agents.inbox.sqlite_store import read_inbound_fact
 from base.agents.messages.reply_intent import DISPLAY_TO_USER, HIDE_FROM_USER
 from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
@@ -23,10 +28,16 @@ from base.cluster.authority.peer_contract.tests.signing import (
 from services.agent_runner.agent_host.invocation.external.owner_harness import OwnerHarnessAdapter
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_turn import OwnerTurnExecutor
+from services.agent_runner.agent_host.invocation.owner_turn_store import has_published_reply
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
+    ExternalHarnessHandoff,
+    OwnerTurnInput,
+    OwnerTurnNotSubmittedError,
+    OwnerTurnResult,
     OwnerTurnStatus,
     OwnerWorkStep,
 )
+from services.agent_runner.agent_host.invocation.provider.codex_record import prove_codex_owner_turn
 from services.agent_runner.agent_host.invocation.provider.owner_turn import OwnerHarnessConfig
 
 
@@ -50,10 +61,7 @@ def _activate(home: Path) -> OwnerLocalWrites:
 
 def _configured(home: Path) -> tuple[OwnerLocalWrites, OwnerHarnessConfig]:
     writes = _activate(home)
-    fixture = Path(__file__).parents[1] / "provider/tests/owner_agy_cli.py"
-    executable = home / "agy"
-    _ = executable.write_text(f"#!{sys.executable}\n{fixture.read_text(encoding='utf-8')}")
-    executable.chmod(0o700)
+    executable = _agy_executable(home)
     (home / "multi-step").touch()
     config = OwnerHarnessConfig(
         Harness.ANTIGRAVITY,
@@ -144,3 +152,189 @@ async def test_legacy_antigravity_timestamp_requires_a_bound_input(tmp_path: Pat
     assert await executor.replay_input_timestamp(AGENT, turn) == "2026-12-12T12:00:00Z"
     assert turn.result is not None
     assert adapter.read_input_timestamp(AGENT, turn.result, "different-input") is None
+
+
+def _agy_executable(home: Path) -> Path:
+    fixture = Path(__file__).parents[1] / "provider/tests/owner_agy_cli.py"
+    executable = home / "agy"
+    _ = executable.write_text(f"#!{sys.executable}\n{fixture.read_text(encoding='utf-8')}")
+    executable.chmod(0o700)
+    return executable
+
+
+async def _complete_codex(home: Path, writes: OwnerLocalWrites) -> OwnerTurnResult:
+    session, turn = str(UUID(int=10)), str(UUID(int=11))
+
+    def accept_native_record(request: OwnerTurnInput) -> OwnerTurnResult:
+        path = home / "sessions/2026/12/12" / f"rollout-fixture-{session}.jsonl"
+        path.parent.mkdir(parents=True)
+        scope = {"thread_id": session, "turn_id": turn}
+        item_time = {"started_at_ms": 1797033600000, "completed_at_ms": 1797033600001}
+        message_items = (
+            {
+                "type": "UserMessage",
+                "id": "input",
+                "client_id": request.inbound.receipt.inbox_operation_id,
+                "content": [{"type": "text", "text": "old request"}],
+            },
+            {"type": "Extension", "kind": "web.search", "id": "search", "query": "internal"},
+            {
+                "type": "AgentMessage",
+                "id": "reply",
+                "phase": "final_answer",
+                "content": [{"type": "Text", "text": "old answer"}],
+            },
+        )
+        payloads = (
+            {
+                "type": "task_started",
+                "root_turn_id": turn,
+                "turn_id": turn,
+                "turn_attribution": {
+                    "turn_id": turn,
+                    "root_turn_id": turn,
+                    "parent_turn_id": None,
+                    "turn_trigger": None,
+                },
+            },
+            *(
+                {"type": "item_completed", **scope, **item_time, "item": item}
+                for item in message_items
+            ),
+            {
+                "type": "task_complete",
+                "root_turn_id": turn,
+                "turn_id": turn,
+                "last_agent_message": "old answer",
+            },
+        )
+        rows = [
+            {"type": "session_meta", "payload": {"id": session}},
+            *({"type": "event_msg", "payload": row} for row in payloads),
+        ]
+        _ = path.write_text(
+            "".join(json.dumps({**row, "timestamp": "2026-12-12T00:00:00Z"}) + "\n" for row in rows)
+        )
+        source = prove_codex_owner_turn(
+            home, session, turn, request.inbound.receipt.inbox_operation_id
+        ).model_dump_json()
+        return OwnerTurnResult(
+            harness="codex",
+            session_id=session,
+            provider_turn_id=turn,
+            evidence_ref=source,
+            reply_ref=source,
+        )
+
+    async def execute(request: OwnerTurnInput) -> OwnerTurnResult:
+        return accept_native_record(request)
+
+    previous_config = OwnerHarnessConfig(
+        Harness.CODEX, home, {"HOME": str(home)}, Path(sys.executable), home
+    )
+    clock = system_clock()
+    adapter = OwnerHarnessAdapter({AGENT: previous_config}, writes, clock=clock)
+    previous = await OwnerTurnExecutor(writes, execute, clock.now, adapter.read_reply).run_next(
+        AGENT
+    )
+    assert (
+        previous is not None and previous.result is not None and previous.publication_id is not None
+    )
+    return previous.result
+
+
+def _receive_peer_chat(writes: OwnerLocalWrites, content: str) -> None:
+    _ = writes.accept(
+        InboundRequest(
+            AGENT,
+            0,
+            OriginPrincipal(f"agent:{OTHER_AGENT}"),
+            OperationKey(content),
+            "chat",
+            content,
+        )
+    )
+
+
+async def test_harness_handoff_keeps_public_history_and_accepts_the_first_peer_chat(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    writes = _activate(home)
+    old_home, new_home = home / "codex", home / "agy-home"
+    new_home.mkdir()
+    _receive_peer_chat(writes, "old request")
+    previous = await _complete_codex(old_home, writes)
+    handoff = ExternalHarnessHandoff(
+        from_harness="codex",
+        from_provider_home=old_home,
+        generation=0,
+        inbox_id=1,
+        session_id=previous.session_id,
+        provider_turn_id=previous.provider_turn_id,
+        result_sha256=sha256(previous.model_dump_json().encode()).hexdigest(),
+        alias=405,
+    )
+    clock = system_clock()
+    config = OwnerHarnessConfig(
+        Harness.ANTIGRAVITY,
+        home,
+        {"HOME": str(new_home)},
+        _agy_executable(home),
+        new_home,
+        external_handoff=handoff,
+    )
+    adapter = OwnerHarnessAdapter({AGENT: config}, writes, clock=clock)
+    executor = OwnerTurnExecutor(writes, adapter.run_turn, clock.now, adapter.read_reply)
+    assert await executor.run_next(AGENT) is None
+    assert not (new_home / "launches").exists()
+    assert await adapter.read_reply(AGENT, previous) == "old answer"
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        fact = read_inbound_fact(conn, AGENT, 1)
+        assert fact is not None and has_published_reply(conn, fact, 0)
+    assert adapter.read_work_steps(AGENT, previous, fact.receipt.inbox_operation_id) == (
+        "old answer",
+        (OwnerWorkStep(id="1", name="Web search", status="completed"),),
+    )
+
+    _receive_peer_chat(writes, "first new peer chat")
+    rejected_config = replace(
+        config,
+        external_handoff=handoff.model_copy(
+            update={"result_sha256": "0" * 64},
+        ),
+    )
+    rejected = OwnerHarnessAdapter({AGENT: rejected_config}, writes, clock=clock)
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        pending = read_inbound_fact(conn, AGENT, 2)
+    assert pending is not None
+    with pytest.raises(OwnerTurnNotSubmittedError, match="outside the external handoff boundary"):
+        _ = await rejected.run_turn(OwnerTurnInput(pending, 0, previous))
+    assert not (new_home / "launches").exists()
+
+    switched = await executor.run_next(AGENT)
+    assert switched is not None and switched.status is OwnerTurnStatus.COMPLETED
+    assert switched.result is not None and switched.result.harness == "antigravity"
+    opened = await adapter.read_reply(AGENT, switched.result)
+    assert "Agent #405" in opened and "first new peer chat" in opened
+    assert "old request" not in opened and "old answer" not in opened
+
+    await _assert_reopened_session(writes, config, switched.result, previous)
+
+
+async def _assert_reopened_session(
+    writes: OwnerLocalWrites,
+    config: OwnerHarnessConfig,
+    switched: OwnerTurnResult,
+    previous: OwnerTurnResult,
+) -> None:
+    clock = system_clock()
+    reopened = OwnerHarnessAdapter({AGENT: config}, writes, clock=clock)
+    _receive_peer_chat(writes, "after restart")
+    new_executor = OwnerTurnExecutor(writes, reopened.run_turn, clock.now, reopened.read_reply)
+    resumed = await new_executor.run_next(AGENT)
+    assert resumed is not None and resumed.status is OwnerTurnStatus.COMPLETED
+    assert resumed.result is not None and resumed.result.session_id == switched.session_id
+    assert resumed.result.session_id != previous.session_id
+    assert await reopened.read_reply(AGENT, previous) == "old answer"
+    assert await reopened.read_reply(AGENT, resumed.result) == "reply 2: after restart"

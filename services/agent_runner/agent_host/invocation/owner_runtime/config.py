@@ -36,6 +36,7 @@ from base.cluster.authority.peer_contract.trust import (
 )
 from base.cluster.authority.peer_contract.wire import decode_placement_link
 from base.lm.effort import EFFORT_VOCAB
+from services.agent_runner.agent_host.invocation.owner_turn_types import ExternalHarnessHandoff
 
 type Port = Annotated[int, Field(ge=1, le=65535)]
 type HexKey = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
@@ -252,6 +253,7 @@ class AgentConfig(RouteConfig):
     eval_network_allowlist: tuple[Literal["web", "understand"], ...] = ()
     user_delivery_mode: Literal["naive", "prefix", "sdk"] | None = None
     harness_skip_permissions: bool = False
+    external_handoff: ExternalHarnessHandoff | None = None
     migration_receipt_sha256: HexKey | None = None
     migration_references_sha256: HexKey | None = None
     blocked_history_receipt_sha256: HexKey | None = None
@@ -298,6 +300,21 @@ class AgentConfig(RouteConfig):
             self.migration_receipt_sha256 is None or self.directory_facts is not None
         ):
             raise ValueError("imported directory facts require a pinned migration receipt")
+        return self
+
+    @model_validator(mode="after")
+    def validate_external_handoff(self) -> Self:
+        handoff = self.external_handoff
+        if handoff is not None and (
+            not self.activate
+            or self.harness is Harness.MEIVA
+            or self.model is None
+            or self.harness.value == handoff.from_harness
+            or self.chain()[-1].generation != handoff.generation
+        ):
+            raise ValueError(
+                "An external handoff requires two different harnesses on the active placement"
+            )
         return self
 
     @model_validator(mode="after")
@@ -612,15 +629,26 @@ class NodeConfig(StrictJSON):
         if agent.harness is Harness.MEIVA:
             raise ValueError("Native has no external provider launcher")
         if agent.harness is Harness.CODEX:
-            executable, default_home = self.codex, self.codex_home
+            executable = self.codex
         elif agent.harness is Harness.ANTIGRAVITY:
-            executable, default_home = self.antigravity, self.antigravity_home
+            executable = self.antigravity
         else:
-            executable, default_home = self.claude, self.claude_config_dir
-        provider_home = agent.provider_home or agent.claude_config_dir or default_home
+            executable = self.claude
+        provider_home = (
+            agent.provider_home
+            or agent.claude_config_dir
+            or self.default_external_provider_home(agent.harness.value)
+        )
         if executable is None or provider_home is None:
             raise ValueError(f"{agent.harness.value} requires an executable and a provider home")
         return executable, provider_home
+
+    def default_external_provider_home(self, harness: str) -> Path | None:
+        return {
+            Harness.CLAUDE_CODE.value: self.claude_config_dir,
+            Harness.CODEX.value: self.codex_home,
+            Harness.ANTIGRAVITY.value: self.antigravity_home,
+        }.get(harness)
 
 
 def read_config(path: Path, *, home: Path) -> NodeConfig:

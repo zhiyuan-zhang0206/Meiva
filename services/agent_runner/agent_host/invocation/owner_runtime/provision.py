@@ -241,7 +241,7 @@ def _open_local_placement(
         if not _allows_start(trust, placement, current):
             return False
         try:
-            _verify_local_native_alias(entry, placement.chain[0], aliases)
+            _verify_local_alias(entry, placement.chain[0], aliases)
             verify_startup_session(
                 conn,
                 entry,
@@ -266,14 +266,16 @@ def _open_local_placement(
     return True
 
 
-def _verify_local_native_alias(
+def _verify_local_alias(
     entry: AgentConfig, origin: PlacementLink, aliases: LegacyAgentAliases | None
 ) -> None:
+    handoff = entry.external_handoff
+    alias = None if aliases is None else aliases.by_agent.get(entry.agent)
+    if handoff is not None and handoff.alias is not None and alias != handoff.alias:
+        raise ResumeEvidenceError("External handoff lacks its verified original alias")
     if entry.native is None or entry.migration_receipt_sha256 is not None:
         return
-    if origin.kind is LinkKind.ORIGIN and (
-        aliases is None or aliases.by_agent.get(entry.agent) != entry.native.thread_id
-    ):
+    if origin.kind is LinkKind.ORIGIN and alias != entry.native.thread_id:
         raise ResumeEvidenceError("Native Agent lacks its verified original alias")
 
 

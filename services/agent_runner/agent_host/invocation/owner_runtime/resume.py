@@ -1,15 +1,27 @@
 from pathlib import Path
 from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
+from uuid import UUID
 
+from base.agents.inbox.sqlite_store import read_inbound_fact
+from base.agents.runtime_events.owner_provider_writer import provider_writer_pending
 from base.api_contracts.agent_contract import Harness
+from services.agent_runner.agent_host.invocation.external.owner_harness import (
+    read_external_reply_blocks,
+)
 from services.agent_runner.agent_host.invocation.owner_native_stop import has_native_admission
 from services.agent_runner.agent_host.invocation.owner_turn_store import (
     has_turn_schema,
     latest_completed,
     latest_turn,
+    read_turn,
 )
-from services.agent_runner.agent_host.invocation.owner_turn_types import OwnerTurnResult
+from services.agent_runner.agent_host.invocation.owner_turn_types import (
+    ExternalHarnessHandoff,
+    OwnerTurnRecord,
+    OwnerTurnResult,
+    OwnerTurnStatus,
+)
 from services.agent_runner.agent_host.invocation.provider.agy_record import (
     AgyOwnerRecord,
     read_agy_owner_reply,
@@ -25,6 +37,7 @@ from services.agent_runner.agent_host.invocation.provider.codex_record import (
 
 from .config import AgentConfig, NodeConfig, require_external_directory
 from .history import verified_native_import_checkpoint
+from .provider_settings import resolved_external_handoff
 
 
 class ResumeEvidenceError(ValueError): ...
@@ -54,6 +67,8 @@ def verify_startup_session(
             if entry.native is not None:
                 _require_local_native_checkpoints(connection)
             _verify_existing_session(connection, entry, config, home=home)
+        elif entry.external_handoff is not None:
+            raise ResumeEvidenceError("An external handoff requires its committed Owner journal")
     except (OSError, RuntimeError, SQLiteError, ValueError) as exc:
         raise ResumeEvidenceError(str(exc)) from exc
 
@@ -110,11 +125,53 @@ def _verify_native_import_session(
 def _verify_existing_session(
     connection: Connection, entry: AgentConfig, config: NodeConfig, *, home: Path
 ) -> None:
+    if entry.external_handoff is not None:
+        _verify_external_handoff(connection, entry, config, home=home)
+        return
     previous = _previous_session(connection)
     if previous is not None:
         _verify_completed(previous, entry, config, home=home, connection=connection)
     elif _has_legacy_external_session(connection):
         raise ResumeEvidenceError("Archived provider sessions require a fresh Agent birth")
+
+
+def _verify_external_handoff(
+    connection: Connection, entry: AgentConfig, config: NodeConfig, *, home: Path
+) -> None:
+    handoff = resolved_external_handoff(config, home, entry)
+    if handoff is None or handoff.from_provider_home is None or not has_turn_schema(connection):
+        raise ResumeEvidenceError("The external handoff lacks a local source journal")
+    anchor = _verified_handoff_anchor(connection, entry.agent, handoff)
+    previous = latest_completed(connection)
+    if previous == anchor[0]:
+        if provider_writer_pending(connection):
+            raise ResumeEvidenceError("The external handoff still has a retained provider writer")
+        workspace = require_external_directory(entry.workspace, home=home)
+        _ = read_external_reply_blocks(handoff.from_provider_home, workspace, anchor[1])
+        return
+    if previous is None or previous.result is None or previous.inbox_id <= anchor.inbox_id:
+        raise ResumeEvidenceError("The external handoff is not on the current provider boundary")
+    _verify_completed(previous.result, entry, config, home=home, connection=connection)
+
+
+def _verified_handoff_anchor(
+    connection: Connection, agent: UUID, handoff: ExternalHarnessHandoff
+) -> tuple[OwnerTurnRecord, OwnerTurnResult]:
+    anchor = read_turn(connection, handoff.inbox_id)
+    fact = read_inbound_fact(connection, agent, handoff.inbox_id)
+    if (
+        anchor is None
+        or fact is None
+        or anchor.result is None
+        or anchor.status is not OwnerTurnStatus.COMPLETED
+        or anchor.generation != handoff.generation
+        or not anchor.matches(fact.receipt)
+        or not handoff.matches_result(anchor.result)
+    ):
+        raise ResumeEvidenceError(
+            "The external handoff source turn does not match its committed proof"
+        )
+    return anchor, anchor.result
 
 
 def _has_legacy_external_session(connection: Connection) -> bool:

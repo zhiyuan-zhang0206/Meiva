@@ -44,6 +44,7 @@ from base.lm.harness.session import BackgroundItem, BackgroundKind
 from base.lm.harness.session.acp.transport import StdioMcpToolScope
 from base.lm.harness.wiring import cli_timezone, explicit_claude_environ, open_antigravity_session
 from base.log import logger
+from services.agent_runner.agent_host.invocation.owner_turn_types import ExternalHarnessHandoff
 
 from .agy_background_record import AgyBackgroundRecord, prove_agy_background_reply
 from .agy_mcp_workspace import PinnedWorkspaceRead
@@ -129,6 +130,17 @@ class OwnerHarnessConfig:
     )
     observe_claude_rate_limit: ClaudeRateLimitObserver | None = None
     harness_skip_permissions: bool = False
+    external_handoff: ExternalHarnessHandoff | None = None
+
+    def record_provider_home(self, harness: str) -> Path | None:
+        if harness == self.harness.value:
+            return self.provider_home
+        handoff = self.external_handoff
+        return (
+            handoff.from_provider_home
+            if handoff is not None and harness == handoff.from_harness
+            else None
+        )
 
     def __post_init__(self) -> None:
         if not isinstance(self.harness, Harness) or self.harness is Harness.MEIVA:

@@ -6,6 +6,7 @@ from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from functools import partial
+from pathlib import Path
 from sqlite3 import Error as SQLiteError
 from uuid import UUID, uuid5
 
@@ -33,6 +34,7 @@ from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWr
 from services.agent_runner.agent_host.invocation.owner_turn import require_running_claim
 from services.agent_runner.agent_host.invocation.owner_turn_store import write_work_step
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
+    ExternalHarnessHandoff,
     OwnerProviderStatus,
     OwnerTurnInput,
     OwnerTurnNotSubmittedError,
@@ -125,6 +127,44 @@ class OwnerHarnessAdapter:
         if config.harness is Harness.ANTIGRAVITY and self._background is not None:
             self._background.homes[agent] = config.provider_home
 
+    async def _prepare_resume(
+        self, request: OwnerTurnInput, config: OwnerHarnessConfig
+    ) -> tuple[str | None, str | None]:
+        previous, handoff = request.previous, config.external_handoff
+        if previous is None:
+            if handoff is not None:
+                raise OwnerTurnNotSubmittedError(
+                    "The external handoff has no completed source turn"
+                )
+            return None, None
+        provider_home = config.record_provider_home(previous.harness)
+        if provider_home is None:
+            raise OwnerTurnNotSubmittedError(
+                "The confirmed provider session belongs to a different harness"
+            )
+        if previous.harness == config.harness.value:
+            _ = await asyncio.to_thread(
+                read_external_reply_blocks, provider_home, config.workspace, previous
+            )
+            return previous.session_id, None
+        receipt = request.inbound.receipt
+        if (
+            handoff is None
+            or not handoff.matches_result(previous)
+            or not request.generation == receipt.generation == handoff.generation
+            or receipt.inbox_id <= handoff.inbox_id
+        ):
+            raise OwnerTurnNotSubmittedError("The input is outside the external handoff boundary")
+        try:
+            _ = await asyncio.to_thread(
+                read_external_reply_blocks, provider_home, config.workspace, previous
+            )
+        except (OSError, RuntimeError, ValueError) as error:
+            raise OwnerTurnNotSubmittedError(
+                "The source provider seal cannot be verified"
+            ) from error
+        return None, _external_handoff_context(handoff)
+
     async def run_turn(
         self,
         request: OwnerTurnInput,
@@ -140,14 +180,7 @@ class OwnerHarnessAdapter:
             raise OwnerTurnNotSubmittedError("Owner harness accepts text chat input")
         if config.harness is Harness.MEIVA:
             raise OwnerTurnNotSubmittedError("No owner-local record verifier for this harness")
-        previous = request.previous
-        if previous is not None and previous.harness != config.harness.value:
-            raise OwnerTurnNotSubmittedError(
-                "The confirmed provider session belongs to a different harness"
-            )
-        if previous is not None:
-            _ = await asyncio.to_thread(_read_reply_blocks, config, previous)
-        resume = previous.session_id if previous is not None else None
+        resume, handoff_context = await self._prepare_resume(request, config)
         input_key = inbound.receipt.inbox_operation_id
         if self._register_tools is not None:
             config = replace(config, tools=self._register_tools(request, config))
@@ -159,6 +192,7 @@ class OwnerHarnessAdapter:
             quoted_context(content, owner_chat_quote(inbound.payload_json)),
             has_attachments=bool(files),
             images=images,
+            handoff_context=handoff_context,
         )
         work = self._work_observer(request, on_work_step)
         result = await self._invoke(request, config, prompt, resume, draft=draft, work=work)
@@ -355,9 +389,12 @@ class OwnerHarnessAdapter:
 
     async def read_reply(self, agent: UUID, result: OwnerTurnResult) -> str:
         config = self._configs[agent]
-        if result.harness != config.harness.value or result.reply_ref != result.evidence_ref:
+        provider_home = config.record_provider_home(result.harness)
+        if provider_home is None or result.reply_ref != result.evidence_ref:
             raise RuntimeError("The provider reply reference is inconsistent with the turn")
-        blocks = await asyncio.to_thread(_read_reply_blocks, config, result)
+        blocks = await asyncio.to_thread(
+            read_external_reply_blocks, provider_home, config.workspace, result
+        )
         body = public_reply_blocks(blocks, result.reply_mode or "naive")
         if body is None:
             raise ValueError("Provider record does not carry a public reply")
@@ -385,18 +422,17 @@ class OwnerHarnessAdapter:
         self, agent: UUID, result: OwnerTurnResult, inbox_operation_id: str
     ) -> tuple[str, tuple[OwnerWorkStep, ...]] | None:
         config = self._configs.get(agent)
-        if (
-            config is None
-            or result.harness != config.harness.value
-            or result.reply_ref != result.evidence_ref
-        ):
+        if config is None or result.reply_ref != result.evidence_ref:
+            return None
+        provider_home = config.record_provider_home(result.harness)
+        if provider_home is None:
             return None
         public_text = partial(public_reply, mode=result.reply_mode or "naive")
         if result.harness == "codex":
             codex = CodexOwnerRecord.model_validate_json(result.evidence_ref)
             _check_identity(result, codex.session_id, codex.turn_id)
             return read_codex_reply_with_work(
-                config.provider_home, codex, inbox_operation_id, public_text=public_text
+                provider_home, codex, inbox_operation_id, public_text=public_text
             )
         if result.harness == "antigravity":
             agy = AgyOwnerRecord.model_validate_json(result.evidence_ref)
@@ -404,7 +440,7 @@ class OwnerHarnessAdapter:
             if agy.provider_status != result.provider_status:
                 return None
             return read_agy_reply_with_work(
-                config.provider_home,
+                provider_home,
                 agy,
                 inbox_operation_id,
                 project_reply=partial(public_reply_blocks, mode=result.reply_mode or "naive"),
@@ -414,7 +450,7 @@ class OwnerHarnessAdapter:
         claude = ClaudeOwnerRecord.model_validate_json(result.evidence_ref)
         _check_identity(result, claude.session_id, claude.turn_id)
         return read_claude_reply_with_work(
-            config.provider_home,
+            provider_home,
             config.workspace,
             claude,
             inbox_operation_id,
@@ -429,7 +465,10 @@ def _owner_input(
     *,
     has_attachments: bool,
     images: tuple[ImageBlock, ...],
+    handoff_context: str | None = None,
 ) -> HarnessInput:
+    if handoff_context is not None:
+        content = f"{handoff_context}\n\n{content}"
     if config.user_delivery_mode == "prefix":
         content = f"{REPLY_VISIBILITY_RULE}\n{WORKSPACE_REPLY_INSTRUCTION}\n\n{content}"
     elif has_attachments:
@@ -496,20 +535,33 @@ def _verified_result(
     )
 
 
-def _read_reply_blocks(config: OwnerHarnessConfig, result: OwnerTurnResult) -> tuple[str, ...]:
+def read_external_reply_blocks(
+    provider_home: Path, workspace: Path, result: OwnerTurnResult
+) -> tuple[str, ...]:
     if result.harness == "codex":
         codex = CodexOwnerRecord.model_validate_json(result.evidence_ref)
         _check_identity(result, codex.session_id, codex.turn_id)
-        return (read_codex_owner_reply(config.provider_home, codex),)
+        return (read_codex_owner_reply(provider_home, codex),)
     if result.harness == "antigravity":
         agy = AgyOwnerRecord.model_validate_json(result.evidence_ref)
         _check_identity(result, agy.session_id, agy.turn_id)
         if agy.provider_status != result.provider_status:
             raise RuntimeError("Antigravity provider stop disagrees with its native evidence")
-        return read_agy_reply_blocks(config.provider_home, agy)
+        return read_agy_reply_blocks(provider_home, agy)
+    if result.harness != "claude_code":
+        raise ValueError("The turn does not carry an external provider record")
     claude = ClaudeOwnerRecord.model_validate_json(result.evidence_ref)
     _check_identity(result, claude.session_id, claude.turn_id)
-    return (read_owner_reply(config.provider_home, config.workspace, claude),)
+    return (read_owner_reply(provider_home, workspace, claude),)
+
+
+def _external_handoff_context(handoff: ExternalHarnessHandoff) -> str:
+    identity = "the same Agent" if handoff.alias is None else f"Agent #{handoff.alias}"
+    return (
+        f"Continue as {identity} in a new provider session. "
+        "Use the existing workspace and memory for any background needed by the new request below. "
+        "Earlier turns are already recorded. Do not repeat them."
+    )
 
 
 def _check_identity(result: OwnerTurnResult, session_id: str, turn_id: str) -> None:

@@ -788,6 +788,41 @@ Before resuming a completed Codex turn, the owner checks that the app-server
 opens the verified rollout. The rollout must be in the configured sessions
 directory and its owner receipt must match the recorded reply.
 
+
+An operator can change the external harness of one active Agent through its
+managed Agent configuration. Pause admissions for that Agent, drain its queue,
+and stop its Owner and provider before installing the configuration. Under
+exclusive Owner custody, verify the current signed placement, a completed source
+turn, and the absence of a retained provider writer or later inbox entries.
+Keep a backup of the configuration and the Agent journal.
+
+Configure the target `harness`, explicit `model`, and applicable
+`reasoning_effort`. Set `external_handoff` on the same Agent entry with:
+
+- `from_harness` and, for a custom source profile, its exact
+  `from_provider_home`. Otherwise the Owner uses the existing Node default for
+  the source harness.
+- `generation`, `inbox_id`, `session_id`, and `provider_turn_id` from the
+  committed source turn and its receipt.
+- `result_sha256`, the SHA-256 of that turn's `OwnerTurnResult.model_dump_json()`
+  encoded as UTF-8.
+- `alias`, when available, matched against the verified legacy alias document.
+
+Keep the existing Agent placement, workspace, and common SDK authorization.
+Use the target provider profile and remove source-only options such as
+`codex_workspace_tools` when leaving Codex. The Owner verifies the old turn
+and its native record before the first target invocation. The next new chat
+accepted under existing delivery rules opens a fresh target session and gives
+the Agent a short instruction to continue in its existing workspace. This
+creates no inbox entry. Later turns reuse the target session established by
+its first completed turn. Published replies and verified Work Blocks from the
+configured source remain readable through their original provider evidence.
+
+If the target has not accepted an input, a quiescent operator can restore the
+previous configuration. Once there is a committed target turn, a return switch
+requires a new handoff pinned to that turn and opens a fresh session in the
+returning provider.
+
 An Antigravity foreground operation can include multiple native planner and tool
 steps when the ACP adapter attributes a unique completed span. A proved
 provider refusal, permission denial or limit settles the input and exposes
