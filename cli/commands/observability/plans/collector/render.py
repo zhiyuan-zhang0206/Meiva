@@ -67,6 +67,8 @@ class CollectorValues:
     exporters: str
     remote: RemoteFragments
     harness_ingress_endpoint: str | None
+    service_log_includes: tuple[str, ...] | None = None
+    service_log_excludes: tuple[str, ...] | None = None
 
 
 def _connectors(*, harness: bool, data_plane: DataPlaneFragments) -> str:
@@ -74,11 +76,22 @@ def _connectors(*, harness: bool, data_plane: DataPlaneFragments) -> str:
     return f"connectors:\n{entries}".rstrip("\n") if entries else ""
 
 
+def _yaml_list_items(items: tuple[str, ...]) -> str:
+    return "\n".join(f"      - {item}" for item in items)
+
+
 # meiva:note
 # The rendered collector config. A placeholder the template names and the values do not carry
 # raises `KeyError`, so a template that outgrew the generator fails loudly.
 def render_collector_config(template: str, values: CollectorValues) -> str:
     harness_endpoint = values.harness_ingress_endpoint
+    default_includes = (f"{values.meiva_home}/logs/*.out.log",)
+    default_excludes = (
+        f"{values.meiva_home}/logs/meiva-agent-*.out.log",
+        f"{values.meiva_home}/logs/meiva-otel-collector.out.log",
+    )
+    service_includes = values.service_log_includes or default_includes
+    service_excludes = values.service_log_excludes or default_excludes
     substitutions = {
         "MEIVA_HOME": values.meiva_home,
         "CLUSTER_LABEL": values.cluster_label,
@@ -96,6 +109,8 @@ def render_collector_config(template: str, values: CollectorValues) -> str:
         "CONNECTORS": _connectors(harness=bool(harness_endpoint), data_plane=values.data_plane),
         "HARNESS_OTLP_PIPELINES": _HARNESS_PIPELINES if harness_endpoint else "",
         "HARNESS_OTLP_FORWARD": ", forward/harness" if harness_endpoint else "",
+        "SERVICE_LOG_INCLUDES": _yaml_list_items(service_includes),
+        "SERVICE_LOG_EXCLUDES": _yaml_list_items(service_excludes),
         "DATA_PLANE_RECEIVERS": values.data_plane.receivers,
         "DATA_PLANE_PIPELINES": values.data_plane.pipelines,
         "DATA_PLANE_PIPELINE_RECEIVERS": values.data_plane.infra_receivers,
