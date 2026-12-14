@@ -284,6 +284,7 @@ The Node gateway uses this token on its internal requests.
 | `/owner-local/inbox` | `agent`, `operation_key`, `content` | Inbox ID, operation identity, digest and insertion flag |
 | `/owner-local/turns` | `agent`, `inbox_id` | Claimed turn status and reply when verified |
 | `/owner-local/cancel` | `agent`, decimal string `inbox_id`, claim `generation` | The target turn's status and durable `cancel_requested` flag |
+| `/owner-local/reconcile` | `agent`, numeric `inbox_id`, claim `generation`, `session_id`, `provider_turn_id` for Codex, explicit `dry_run` boolean | Proven completion and reply visibility. Applying commits the outcome without rerunning the input. |
 | `/owner-local/timeline` | `agent`, optional `order`, `after_id` or `before_id`, and `limit` | Received input, its operator or other source class, status and verified reply, with a next cursor |
 
 The roster is a best-effort discovery view. Agents without a readable local
@@ -324,6 +325,14 @@ its committed inbox receipt and waits for reconciliation before launching the
 next turn. A daemon restart preserves the stop request and applies the
 ordinary cold recovery fence. Provider timeout and graceful shutdown follow
 their existing paths.
+
+The loopback Owner API lets an operator check a fenced Codex or Claude turn
+against the native record retained on that Owner. Preview with `dry_run: true`
+and check the session, turn, and reply visibility before applying. Applying
+with `dry_run: false` seals the same proof and releases the inbox fence. The
+inbox worker can then claim queued input immediately. Antigravity completion
+depends on the live ACP stop and planner projection, which a fenced row does
+not retain.
 
 Re-submit the same operation key and content after a lost response to obtain
 the original receipt. Reusing the key for different content returns HTTP 409.

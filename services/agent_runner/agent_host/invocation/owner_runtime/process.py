@@ -452,6 +452,7 @@ async def _run_live_services(
             workspaces={entry.agent: entry.workspace for entry in config.agents},
             linked_files=process.linked_files,
             questions=OwnerQuestions(writes, process.clock.now),
+            prove_reconciliation=harness.prove_reconciliation,
         )
         models = live_handoff_models(harness_configs)
         operator_activity = OperatorActivity(

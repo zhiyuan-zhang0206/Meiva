@@ -33,7 +33,7 @@ from base.agents.messages.quote import owner_chat_payload
 from base.agents.to_user.owner_links import LinkedFilePolicy
 from base.agents.upload_delivery.owner_attachments import AttachmentConflictError
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.live_chat import is_chat_view_action
+from base.api_contracts.live_chat import TimelineHead, is_chat_view_action
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.daemon.health import RouteHandler
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
@@ -48,7 +48,11 @@ from services.agent_runner.agent_host.invocation.owner_turn import (
     OwnerTurnGenerationMismatchError,
     OwnerTurnNotFoundError,
 )
-from services.agent_runner.agent_host.invocation.owner_turn_types import OwnerScopeCheck
+from services.agent_runner.agent_host.invocation.owner_turn_types import (
+    OwnerScopeCheck,
+    OwnerTurnResult,
+    OwnerTurnStatus,
+)
 
 from .config import ManagedBirthFacts, StrictJSON
 from .history import HistoryEvidenceUnavailableError, read_history
@@ -60,6 +64,7 @@ from .interactions.operator_contracts import (
     OperatorCancelTurn,
     OperatorHistory,
     OperatorReadTurn,
+    OperatorReconcileTurn,
     OperatorResolveAlias,
     OperatorScopedWatch,
     OperatorSubmit,
@@ -152,6 +157,8 @@ class LocalRoutes:
     linked_files: LinkedFilePolicy | None = None
     questions: OwnerQuestions | None = None
 
+    prove_reconciliation: Callable[[UUID, str, str | None, str], OwnerTurnResult] | None = None
+
     def build(
         self,
         delivery: AgentMessageDelivery | None,
@@ -177,6 +184,8 @@ class LocalRoutes:
             ("POST", "/owner-local/operator-live-agents"): operator_roster
             or self.empty_operator_roster,
         }
+        if self.prove_reconciliation is not None:
+            routes["POST", "/owner-local/reconcile"] = _errors(self.reconcile_turn)
         if delivery is not None:
 
             async def send(body: bytes) -> JSONAnswer:
@@ -455,6 +464,57 @@ class LocalRoutes:
         response = await render_turn(self.turns, agent, turn)
         status = 503 if response.get("reply_unavailable") else 200
         return _json(status, response)
+
+    async def reconcile_turn(self, body: bytes) -> JSONAnswer:
+        query = OperatorReconcileTurn.model_validate_json(body)
+        agent = self.require_agent(query.agent)
+        prove = self.prove_reconciliation
+        if prove is None or self.agents[agent] not in (Harness.CODEX, Harness.CLAUDE_CODE):
+            return _json(409, {"error": "no recovery verifier for this harness"})
+        response = await asyncio.to_thread(self._reconcile_turn, query, agent, prove)
+        if response[0] == 200 and not query.dry_run and self.watch is not None:
+            self.watch.publish(agent, query.generation, TimelineHead())
+        return response
+
+    def _reconcile_turn(
+        self,
+        query: OperatorReconcileTurn,
+        agent: UUID,
+        prove: Callable[[UUID, str, str | None, str], OwnerTurnResult],
+    ) -> JSONAnswer:
+        turn = self.turns.read(agent, query.inbox_id)
+        if turn is None:
+            raise OwnerTurnNotFoundError("turn has not been claimed")
+        if turn.generation != query.generation:
+            raise OwnerTurnGenerationMismatchError("turn placement generation has changed")
+        if turn.status is not OwnerTurnStatus.RECONCILIATION_REQUIRED:
+            return _json(409, {"error": "turn is not awaiting reconciliation"})
+        try:
+            result = prove(agent, query.session_id, query.provider_turn_id, turn.inbox_operation_id)
+        except (OSError, RuntimeError) as error:
+            _log.warning(
+                "Native record reconciliation could not prove the turn: %s", type(error).__name__
+            )
+            return _json(409, {"error": "provider record could not prove completion"})
+        if result.harness != self.agents[agent].value:
+            return _json(409, {"error": "provider record belongs to another harness"})
+        if not query.dry_run:
+            try:
+                turn = self.turns.reconcile(agent, query.inbox_id, proven_outcome=result)
+            except LookupError:
+                return _json(409, {"error": "turn changed during reconciliation"})
+        return _json(
+            200,
+            {
+                "inbox_id": str(turn.inbox_id),
+                "status": turn.status.value,
+                "proven_outcome": OwnerTurnStatus.COMPLETED.value,
+                "session_id": result.session_id,
+                "provider_turn_id": result.provider_turn_id,
+                "would_publish_reply": result.reply_ref is not None,
+                "dry_run": query.dry_run,
+            },
+        )
 
     async def cancel_turn(self, body: bytes) -> JSONAnswer:
         return self._commit_cancel(OperatorCancelTurn.model_validate_json(body))

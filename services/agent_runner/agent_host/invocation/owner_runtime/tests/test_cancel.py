@@ -1,3 +1,4 @@
+import json
 from asyncio import CancelledError, Event, create_task
 from datetime import UTC, datetime
 from hashlib import blake2s
@@ -13,6 +14,7 @@ from base.agents.inbox.owner_write import (
     OperationKey,
     OriginPrincipal,
 )
+from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.tests.signing import (
     AGENT,
@@ -25,6 +27,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     verify_document,
 )
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
+from services.agent_runner.agent_host.invocation.owner_runtime.routes import LocalRoutes
 from services.agent_runner.agent_host.invocation.owner_turn import (
     OwnerTurnExecutor,
     OwnerTurnGenerationMismatchError,
@@ -196,3 +199,66 @@ async def test_cold_recovery_preserves_the_request_after_lost_stop_confirmation(
     assert cold.request_cancel(AGENT, first, generation=0) == recovered
     assert cold.read(AGENT, second) is None
     assert await cold.run_next(AGENT) is None
+
+
+async def test_local_reconciliation_previews_then_settles_without_replay(tmp_path: Path) -> None:
+    writes = _owner(tmp_path)
+    first, queued = _submit(writes, "uncertain"), _submit(writes, "queued")
+    attempts: list[int] = []
+
+    async def execute(turn: OwnerTurnInput) -> OwnerTurnResult:
+        attempts.append(turn.inbound.receipt.inbox_id)
+        if turn.inbound.receipt.inbox_id == first:
+            raise RuntimeError("lost provider receipt")
+        return _reply("later")
+
+    turns = OwnerTurnExecutor(writes, execute, _now)
+    fenced = await turns.run_next(AGENT)
+    assert fenced is not None and fenced.status is OwnerTurnStatus.RECONCILIATION_REQUIRED
+    session = str(UUID(int=1))
+
+    def prove(agent: UUID, session_id: str, native_turn: str | None, key: str) -> OwnerTurnResult:
+        assert agent == AGENT and key == fenced.inbox_operation_id
+        if native_turn != "stopped":
+            raise RuntimeError("no matching terminal proof")
+        return _reply(native_turn).model_copy(update={"session_id": session_id})
+
+    routes = LocalRoutes(
+        writes,
+        turns,
+        {AGENT: Harness.CLAUDE_CODE},
+        OriginPrincipal("operator:fixture"),
+        {},
+        0,
+        {},
+        {},
+        prove_reconciliation=prove,
+    )
+    route = routes.build(None)["POST", "/owner-local/reconcile"]
+    request = {"agent": str(AGENT), "generation": 0, "inbox_id": first, "session_id": session}
+    status, _, _ = await route(json.dumps({**request, "dry_run": False}).encode())
+    assert status == 409
+    status, _, _ = await route(
+        json.dumps(
+            {**request, "generation": 1, "provider_turn_id": "stopped", "dry_run": False}
+        ).encode()
+    )
+    assert status == 409
+    request["provider_turn_id"] = "stopped"
+    status, raw, _ = await route(json.dumps({**request, "dry_run": True}).encode())
+    assert (status, json.loads(raw)["proven_outcome"], turns.read(AGENT, first)) == (
+        200,
+        "completed",
+        fenced,
+    )
+    assert await turns.run_next(AGENT) is None
+    status, raw, _ = await route(json.dumps({**request, "dry_run": False}).encode())
+    assert (status, json.loads(raw)["status"]) == (200, "completed")
+    settled = turns.read(AGENT, first)
+    assert settled is not None and settled.publication_id is not None
+    status, _, _ = await route(json.dumps({**request, "dry_run": False}).encode())
+    assert status == 409
+    assert turns.read(AGENT, first) == settled
+    assert attempts == [first]
+    assert (await turns.run_next(AGENT)) is not None
+    assert attempts == [first, queued]
