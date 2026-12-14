@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
@@ -14,7 +14,10 @@ import zstandard
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from base.host.boundary.json_values import is_object_dict
-from base.lm.harness.codex.transcript.output_evidence import inspect_codex_rows
+from base.lm.harness.codex.transcript.output_evidence import (
+    codex_root_tool_outcomes,
+    inspect_codex_rows,
+)
 from base.lm.harness.codex.transcript.window import (
     compressed_file,
     session_file,
@@ -28,7 +31,15 @@ from base.lm.harness.session.evidence.model import (
     RecordBinding,
 )
 from base.lm.harness.session.evidence.record import RecordRow, file_signature, jsonl_rows
+from base.lm.harness.session.transcript.entries import ToolStatus
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
+from services.agent_runner.agent_host.invocation.owner_turn_types import (
+    MAX_OWNER_WORK_STEPS,
+    OwnerWorkName,
+    OwnerWorkStep,
+)
+
+from .work_steps import safe_work_name
 
 # meiva:link base/lm/harness/docs/owner-turn.md
 
@@ -280,6 +291,46 @@ def _sealed_basis(home: Path, evidence: CodexOwnerRecord) -> tuple[bytes, bytes]
 
 
 def read_codex_owner_reply(home: Path, evidence: CodexOwnerRecord) -> str:
+    return _sealed_reply(home, evidence)[0]
+
+
+def read_codex_reply_with_work(
+    home: Path,
+    evidence: CodexOwnerRecord,
+    input_key: str,
+    *,
+    public_text: Callable[[str], str | None],
+) -> tuple[str, tuple[OwnerWorkStep, ...]] | None:
+    raw, rows = _sealed_reply(home, evidence)
+    if (body := public_text(raw)) is None:
+        return None
+    if input_key != evidence.input_key:
+        return body, ()
+    return body, _project_work(rows, evidence)
+
+
+def _project_work(
+    rows: tuple[RecordRow, ...], evidence: CodexOwnerRecord
+) -> tuple[OwnerWorkStep, ...]:
+    names: dict[str, tuple[OwnerWorkName, ToolStatus]] = {}
+    duplicates: set[str] = set()
+    for identifier, tool, status in codex_root_tool_outcomes(
+        rows, evidence.input_key, evidence.turn_id
+    ):
+        if identifier in names:
+            duplicates.add(identifier)
+        elif len(names) < MAX_OWNER_WORK_STEPS and status is not ToolStatus.BACKGROUND:
+            names[identifier] = (safe_work_name(tool), status)
+    visible = (feature for identifier, feature in names.items() if identifier not in duplicates)
+    return tuple(
+        OwnerWorkStep(
+            id=str(index), name=name, status="completed" if status is ToolStatus.OK else "failed"
+        )
+        for index, (name, status) in enumerate(visible, 1)
+    )
+
+
+def _sealed_reply(home: Path, evidence: CodexOwnerRecord) -> tuple[str, tuple[RecordRow, ...]]:
     header, data = _sealed_basis(home, evidence)
     if len(data) != evidence.end - evidence.start or sha256(data).hexdigest() != evidence.digest:
         raise CodexOwnerRecordError("Codex reply record no longer matches its sealed span")
@@ -295,7 +346,7 @@ def read_codex_owner_reply(home: Path, evidence: CodexOwnerRecord) -> str:
         raise CodexOwnerRecordError("Codex rollout has an unexpected closing row")
     reply = stop.get("last_agent_message")
     if reply is None:
-        return ""
+        return "", rows
     if not isinstance(reply, str):
         raise CodexOwnerRecordError("Codex closing row has an invalid reply body")
-    return reply
+    return reply, rows

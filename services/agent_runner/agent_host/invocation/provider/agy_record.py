@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 from stat import S_ISREG
@@ -9,8 +10,10 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness import ProviderRecordProjection
 from base.lm.harness.antigravity.transcript.input_store import (
+    Ledger,
     SentInput,
     answers,
     input_row_digest,
@@ -21,6 +24,13 @@ from base.lm.harness.antigravity.transcript.snapshot import transcript_path
 from base.lm.harness.session.evidence.model import Indeterminate
 from base.lm.harness.session.evidence.record import RecordRow, file_signature, jsonl_rows
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
+from services.agent_runner.agent_host.invocation.owner_turn_types import (
+    MAX_OWNER_WORK_STEPS,
+    OwnerWorkName,
+    OwnerWorkStep,
+)
+
+from .work_steps import safe_work_name
 
 # meiva:link base/lm/harness/docs/owner-turn.md
 
@@ -143,14 +153,17 @@ def _body(prompt: RecordRow, reply: RecordRow) -> str:
     return text.strip()
 
 
-def _sent(path: Path, input_key: str) -> SentInput:
+def _ledger(path: Path) -> Ledger:
     ledger_path = inputs_path(path)
     if (
         ledger_path.resolve(strict=True) != ledger_path
         or ledger_path.stat().st_size > MAX_BLOCK_BYTES
     ):
         raise AgyOwnerRecordError("Antigravity input journal is not locally verifiable")
-    ledger = load_ledger(ledger_path)
+    return load_ledger(ledger_path, max_bytes=MAX_BLOCK_BYTES)
+
+
+def _sent(ledger: Ledger, input_key: str) -> SentInput:
     matches = [entry for entry in ledger.sent if entry.key == input_key]
     if len(matches) != 1 or input_key in ledger.dropped:
         raise AgyOwnerRecordError("Antigravity has no unique current input journal entry")
@@ -165,7 +178,7 @@ def prove_agy_owner_turn(
     stop_reason: AgyTerminalReason,
 ) -> AgyOwnerRecord:
     path = agy_owner_record_path(home, session_id)
-    sent = _sent(path, input_key)
+    sent = _sent(_ledger(path), input_key)
     start, input_digest = witness.input_row
     offsets = tuple(offset for offset, _digest in witness.planner_rows)
     if witness.input_key != input_key or start < sent.min_offset or not offsets:
@@ -173,8 +186,7 @@ def prove_agy_owner_turn(
     span = read_agy_record_span(
         path, start, offsets[-1], include_last=True, file_id=witness.file_id
     )
-    rows = _projection_rows(span, start, offsets)
-    prompt, *planners = rows
+    _, prompt, planners = _projection_rows(span, start, offsets)
     if not answers(prompt.fields, sent) or input_row_digest(prompt.fields) != input_digest:
         raise AgyOwnerRecordError("Antigravity record does not match the attributed ACP input")
     if tuple(input_row_digest(row.fields) for row in planners) != tuple(
@@ -193,7 +205,9 @@ def prove_agy_owner_turn(
     )
 
 
-def _projection_rows(data: bytes, start: int, offsets: Sequence[int]) -> tuple[RecordRow, ...]:
+def _projection_rows(
+    data: bytes, start: int, offsets: Sequence[int]
+) -> tuple[tuple[RecordRow, ...], RecordRow, tuple[RecordRow, ...]]:
     rows = jsonl_rows(data)
     if isinstance(rows, Indeterminate) or not rows:
         raise AgyOwnerRecordError("Antigravity record projection is unreadable or unsealed")
@@ -206,7 +220,7 @@ def _projection_rows(data: bytes, start: int, offsets: Sequence[int]) -> tuple[R
     prompt = rows[0]
     if not selected or selected[-1] is not rows[-1] or not _foreground_rows(rows, selected):
         raise AgyOwnerRecordError("Antigravity projection does not seal one attributed input")
-    return (prompt, *selected)
+    return rows, prompt, selected
 
 
 def _foreground_rows(rows: Sequence[RecordRow], planners: Sequence[RecordRow]) -> bool:
@@ -222,19 +236,125 @@ def agy_row_role(row: RecordRow) -> tuple[object, object, object]:
 
 
 def read_agy_owner_reply(home: Path, evidence: AgyOwnerRecord) -> str:
-    span = read_agy_record_span(
-        agy_owner_record_path(home, evidence.session_id), evidence.start, evidence.end
-    )
-    if sha256(span).hexdigest() != evidence.digest:
-        raise AgyOwnerRecordError("Antigravity reply record no longer matches its sealed span")
+    path = agy_owner_record_path(home, evidence.session_id)
+    span = _sealed_span(path, evidence)
     if evidence.version == 2:
-        _, *planners = _projection_rows(span, evidence.start, evidence.planner_offsets)
-        return "\n".join(
-            text.strip()
-            for row in planners
-            if isinstance(text := row.fields.get("content"), str) and text.strip()
-        )
+        _, _, planners = _projection_rows(span, evidence.start, evidence.planner_offsets)
+        return _planner_text(planners)
     prompt, reply = _single_turn(span)
     if evidence.turn_id != f"agy:{evidence.start + reply.offset}":
         raise AgyOwnerRecordError("Antigravity reply record names a different planner row")
     return _body(prompt, reply)
+
+
+def read_agy_reply_with_work(
+    home: Path,
+    evidence: AgyOwnerRecord,
+    input_key: str,
+    *,
+    public_text: Callable[[str], str | None],
+) -> tuple[str, tuple[OwnerWorkStep, ...]] | None:
+    if evidence.version != 2:
+        return None
+    path = agy_owner_record_path(home, evidence.session_id)
+    rows, prompt, planners = _projection_rows(
+        _sealed_span(path, evidence), evidence.start, evidence.planner_offsets
+    )
+    if (body := public_text(_planner_text(planners))) is None:
+        return None
+    if not _has_current_bound_input(path, evidence.start, prompt, input_key):
+        return body, ()
+    return body, _project_work(rows, frozenset(row.offset for row in planners))
+
+
+def _sealed_span(path: Path, evidence: AgyOwnerRecord) -> bytes:
+    span = read_agy_record_span(path, evidence.start, evidence.end)
+    if sha256(span).hexdigest() != evidence.digest:
+        raise AgyOwnerRecordError("Antigravity reply record no longer matches its sealed span")
+    return span
+
+
+def _planner_text(planners: Sequence[RecordRow]) -> str:
+    return "\n".join(
+        text.strip()
+        for row in planners
+        if isinstance(text := row.fields.get("content"), str) and text.strip()
+    )
+
+
+def _has_current_bound_input(path: Path, start: int, prompt: RecordRow, key: str) -> bool:
+    try:
+        ledger = _ledger(path)
+        sent = _sent(ledger, key)
+    except (OSError, ValueError, AgyOwnerRecordError):
+        return False
+    refs = [bound for bound in ledger.bound_entries() if bound.key == key]
+    return (
+        len(refs) == 1
+        and refs[0].offset == start
+        and ledger.bound.get(start) == key
+        and refs[0].row_digest == input_row_digest(prompt.fields)
+        and key not in ledger.unproven_keys()
+        and sent.min_offset <= start
+        and answers(prompt.fields, sent)
+    )
+
+
+@dataclass(slots=True)
+class _Work:
+    name: OwnerWorkName
+    status: Literal["completed", "failed"] | None = None
+    ambiguous: bool = False
+
+
+def _project_work(
+    rows: Sequence[RecordRow], attributed_planners: frozenset[int]
+) -> tuple[OwnerWorkStep, ...]:
+    steps: list[_Work] = []
+    current: dict[int, _Work] = {}
+    seen: dict[int, _Work] = {}
+    for row in rows:
+        role, source, status = agy_row_role(row)
+        if role == "PLANNER_RESPONSE":
+            current = (
+                _planner_tools(row, MAX_OWNER_WORK_STEPS - len(steps))
+                if row.offset in attributed_planners
+                else {}
+            )
+            _mark_repeated_slots(current, seen)
+            steps.extend(current.values())
+        elif role == "GENERIC" and source == "MODEL" and status in ("DONE", "ERROR", "INVALID"):
+            step = row.fields.get("step_index")
+            if type(step) is int and (matched := current.get(step)) is not None:
+                matched.ambiguous |= matched.status is not None
+                matched.status = "completed" if status == "DONE" else "failed"
+    return _settled_work(steps)
+
+
+def _mark_repeated_slots(current: dict[int, _Work], seen: dict[int, _Work]) -> None:
+    for position in current.keys() & seen.keys():
+        seen[position].ambiguous = current[position].ambiguous = True
+    seen.update(current)
+
+
+def _settled_work(steps: Sequence[_Work]) -> tuple[OwnerWorkStep, ...]:
+    settled: list[tuple[OwnerWorkName, Literal["completed", "failed"]]] = [
+        (step.name, status)
+        for step in steps
+        if not step.ambiguous and (status := step.status) is not None
+    ]
+    return tuple(
+        OwnerWorkStep(id=str(index), name=name, status=status)
+        for index, (name, status) in enumerate(settled, 1)
+    )
+
+
+def _planner_tools(row: RecordRow, budget: int) -> dict[int, _Work]:
+    step, calls = row.fields.get("step_index"), row.fields.get("tool_calls")
+    if type(step) is not int or step < 0 or not is_object_list(calls):
+        return {}
+    return {
+        step + ordinal: _Work(safe_work_name(name))
+        for ordinal, call in enumerate(calls[:budget], 1)
+        if is_object_dict(call) and isinstance(name := call.get("name"), str) and name
+    }

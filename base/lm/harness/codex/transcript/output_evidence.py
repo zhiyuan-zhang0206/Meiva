@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import Path
@@ -17,7 +17,14 @@ from base.lm.harness.session.evidence.model import (
     in_segment,
 )
 from base.lm.harness.session.evidence.record import RecordRow, read_record
-from base.lm.harness.session.transcript.entries import MAIN_RECORD, Anomaly, Notice
+from base.lm.harness.session.transcript.entries import (
+    MAIN_RECORD,
+    Anomaly,
+    Notice,
+    ToolCall,
+    ToolResult,
+    ToolStatus,
+)
 
 # meiva:link base/lm/harness/docs/input-output-evidence.md
 
@@ -111,6 +118,34 @@ def rollout_row_matches_thread(row: Mapping[str, object], thread: str) -> bool:
     return payload.get("thread_id", thread) == thread and (
         row.get("type") != "session_meta" or payload.get("id") == thread
     )
+
+
+def codex_root_tool_outcomes(
+    rows: Sequence[RecordRow], input_key: str, turn_id: str
+) -> Iterator[tuple[str, str, ToolStatus]]:
+    anchor = _input(rows, input_key)
+    if anchor is None or anchor.turn_id != turn_id:
+        return
+    admitted = False
+    for row in rows:
+        event = _payload(row)
+        if (
+            row.fields.get("type") != "event_msg"
+            or event.get("type") != "item_completed"
+            or event.get("turn_id") != turn_id
+            or event.get("root_turn_id", turn_id) != turn_id
+        ):
+            continue
+        item = _item(event)
+        if not admitted:
+            admitted = item.get("type") == "UserMessage" and item.get("id") == anchor.item_id
+            continue
+        parsed = parse_rollout_line({**row.fields, "ordinal": row.offset}, record=MAIN_RECORD)
+        match parsed:
+            case [ToolCall() as call, ToolResult() as result] if call.call_id == result.call_id:
+                yield call.call_id, call.name, result.status
+            case _:
+                continue
 
 
 def _payload(row: RecordRow) -> Mapping[str, object]:

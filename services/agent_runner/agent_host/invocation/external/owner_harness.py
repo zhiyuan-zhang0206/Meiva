@@ -5,6 +5,7 @@ import base64
 from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
+from functools import partial
 from sqlite3 import Error as SQLiteError
 from uuid import UUID, uuid5
 
@@ -45,6 +46,7 @@ from services.agent_runner.agent_host.invocation.provider.agy_record import (
     AgyOwnerRecord,
     prove_agy_owner_turn,
     read_agy_owner_reply,
+    read_agy_reply_with_work,
 )
 from services.agent_runner.agent_host.invocation.provider.claude_record import (
     ClaudeOwnerRecord,
@@ -56,6 +58,7 @@ from services.agent_runner.agent_host.invocation.provider.codex_record import (
     CodexOwnerRecord,
     prove_codex_owner_turn,
     read_codex_owner_reply,
+    read_codex_reply_with_work,
 )
 from services.agent_runner.agent_host.invocation.provider.owner_turn import (
     OwnerAgyResident,
@@ -364,9 +367,25 @@ class OwnerHarnessAdapter:
         if (
             config is None
             or result.harness != config.harness.value
-            or result.harness != "claude_code"
             or result.reply_ref != result.evidence_ref
         ):
+            return None
+        public_text = partial(public_reply, mode=result.reply_mode or "naive")
+        if result.harness == "codex":
+            codex = CodexOwnerRecord.model_validate_json(result.evidence_ref)
+            _check_identity(result, codex.session_id, codex.turn_id)
+            return read_codex_reply_with_work(
+                config.provider_home, codex, inbox_operation_id, public_text=public_text
+            )
+        if result.harness == "antigravity":
+            agy = AgyOwnerRecord.model_validate_json(result.evidence_ref)
+            _check_identity(result, agy.session_id, agy.turn_id)
+            if agy.provider_status != result.provider_status:
+                return None
+            return read_agy_reply_with_work(
+                config.provider_home, agy, inbox_operation_id, public_text=public_text
+            )
+        if result.harness != "claude_code":
             return None
         claude = ClaudeOwnerRecord.model_validate_json(result.evidence_ref)
         _check_identity(result, claude.session_id, claude.turn_id)
@@ -375,7 +394,7 @@ class OwnerHarnessAdapter:
             config.workspace,
             claude,
             inbox_operation_id,
-            public_text=lambda raw: public_reply(raw, result.reply_mode or "naive"),
+            public_text=public_text,
         )
 
 

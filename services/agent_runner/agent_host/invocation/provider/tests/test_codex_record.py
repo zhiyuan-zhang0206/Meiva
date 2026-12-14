@@ -12,6 +12,7 @@ from services.agent_runner.agent_host.invocation.provider.codex_record import (
     capture_codex_record_floor,
     prove_codex_owner_turn,
     read_codex_owner_reply,
+    read_codex_reply_with_work,
 )
 
 _SESSION = str(UUID(int=1))
@@ -116,6 +117,51 @@ def test_codex_reply_proof_pins_native_input_turn_and_prefix(tmp_path: Path) -> 
     _ = path.write_text(record.replace("answer", "edited"), encoding="utf-8")
     with pytest.raises(CodexOwnerRecordError, match="sealed span"):
         _ = read_codex_owner_reply(home, accepted)
+
+
+def test_codex_work_projects_anchored_and_finished_native_items(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    path = home / "sessions" / "2026" / "12" / "12" / f"rollout-local-{_SESSION}.jsonl"
+    path.parent.mkdir(parents=True)
+    *head, answer, stop = _messages()
+    items = (
+        {"type": "Extension", "kind": "web.search", "id": "web-1", "query": "private query"},
+        {
+            "type": "CommandExecution",
+            "id": "command-1",
+            "command": ["private-command"],
+            "cwd": "file:///private/workspace",
+            "duration": {"secs": 0, "nanos": 5000000},
+            "status": "completed",
+            "exit_code": 23,
+        },
+    )
+    events = [
+        _event(
+            "item_completed",
+            started_at_ms=1797033600000,
+            completed_at_ms=1797033600001,
+            turn_id=_TURN,
+            thread_id=_SESSION,
+            item=item,
+        )
+        for item in items
+    ]
+    _ = path.write_text("".join(json.dumps(row) + "\n" for row in (*head, *events, answer, stop)))
+    sealed = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY)
+    outcome = read_codex_reply_with_work(home, sealed, _KEY, public_text=lambda body: body)
+    assert outcome is not None
+    text, steps = outcome
+    assert text == "answer"
+    assert [step.model_dump() for step in steps] == [
+        {"id": "1", "name": "Web search", "status": "completed"},
+        {"id": "2", "name": "Run command", "status": "failed"},
+    ]
+    assert read_codex_reply_with_work(home, sealed, "other-key", public_text=lambda body: body) == (
+        "answer",
+        (),
+    )
+    assert read_codex_reply_with_work(home, sealed, _KEY, public_text=lambda _: None) is None
 
 
 @pytest.mark.parametrize(

@@ -118,7 +118,10 @@ def read_claude_reply_with_work(
     body = public_text(_reply_text(rows, evidence, _stop_message(rows[-1], evidence)))
     if body is None:
         return None
-    return body, _sealed_work_steps(rows, evidence, input_key)
+    try:
+        return body, _sealed_work_steps(rows, evidence, input_key)
+    except (TypeError, ValueError, OverflowError):
+        return body, ()
 
 
 def _sealed_rows(home: Path, workspace: Path, evidence: ClaudeOwnerRecord) -> tuple[RecordRow, ...]:

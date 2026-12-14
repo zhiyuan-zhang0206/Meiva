@@ -98,6 +98,9 @@ row shapes and provenance for the same turn. Tool calls and results remain
 part of the sealed turn, and the closing row supplies the final reply.
 The owner cold-reads the reply from the task completion row when its prefix
 still verifies.
+Work steps for published replies use terminal native tool items after the
+verified inbox operation on that root turn. Raw call mirrors and child-turn
+items do not produce steps.
 
 Codex can also complete a root turn with an explicit empty final answer.
 The owner verifies the submitted client key, the root final item and its
@@ -150,6 +153,9 @@ the live projection's file identity, row offsets and digests, then seals the
 native span through its last attributed row. Cold reads check the sealed bytes
 and join only the positively attributed planner text. Earlier single-planner
 proofs remain readable. Each proof is bounded to 16 MiB and 512 planner rows.
+Work steps require a current input journal binding at the sealed input, with
+its row digest, and a unique terminal result at the native step of a tool
+declared by an attributed planner. Missing or ambiguous steps are omitted.
 
 A proved refusal, permission denial or limit response settles the inbox with
 an explicit `provider_status` and retains the provider session for the next
