@@ -20,6 +20,7 @@ from base.agents.upload_delivery.owner_attachments import (
 )
 from base.api_contracts.ask import AnswerQuestions
 from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq
+from base.api_contracts.web.statistics import StatsWindowHours
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 
 from .chat_view import node_chat_view_router
@@ -107,6 +108,7 @@ def _agent_routes(sessions: NodeSessions, call_owner: CallOwner) -> APIRouter:
             "send",
             "cancel",
             "timeline",
+            "activity",
             "workspace_document",
             "questions",
             "answer_questions",
@@ -157,6 +159,16 @@ def _agent_routes(sessions: NodeSessions, call_owner: CallOwner) -> APIRouter:
         if generation is not None:
             payload["scope_generation"] = generation
         return await invoke("timeline", agent, generation, payload)
+
+    @router.get("/{agent}/activity")
+    async def activity(
+        agent: UUID7,
+        hours: Annotated[StatsWindowHours | None, Query()] = None,
+        generation: RequestedGeneration = None,
+    ) -> Response:
+        return await invoke(
+            "activity", agent, generation, {} if hours is None else {"hours": int(hours)}
+        )
 
     @router.get("/{agent}/stream")
     async def live_stream(

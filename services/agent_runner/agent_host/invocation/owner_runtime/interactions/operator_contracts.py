@@ -10,6 +10,7 @@ from base.agents.to_user.models import WorkspaceDocumentKind
 from base.api_contracts.ask import AnswerQuestions
 from base.api_contracts.live_chat import LiveWatch
 from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq, Seq
+from base.api_contracts.web.statistics import StatsWindowHours
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 
 from ..config import InboxID, StrictJSON
@@ -24,6 +25,10 @@ class OperatorSubmit(StrictJSON):
 
 class OperatorAgentTarget(StrictJSON):
     agent: UUID
+
+
+class OperatorActivityQuery(OperatorAgentTarget):
+    hours: StatsWindowHours | None = None
 
 
 class OperatorAnswerQuestions(OperatorAgentTarget):
@@ -87,6 +92,9 @@ class AgentSend(StrictJSON):
     source: UUID
 
 
+type RoutedOperatorRequest = (
+    OperatorSubmit | OperatorCancelTurn | OperatorTimelinePage | OperatorActivityQuery
+)
 type JSONAnswer = tuple[int, bytes, str]
 
 

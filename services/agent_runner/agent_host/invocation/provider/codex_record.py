@@ -378,6 +378,10 @@ def read_codex_owner_reply(home: Path, evidence: CodexOwnerRecord) -> str:
     return _sealed_reply(home, evidence)[0]
 
 
+def read_codex_sealed_rows(home: Path, evidence: CodexOwnerRecord) -> tuple[RecordRow, ...]:
+    return _sealed_reply(home, evidence)[1]
+
+
 def read_codex_input_timestamp(home: Path, evidence: CodexOwnerRecord, key: str) -> str | None:
     if key not in (evidence.input_keys or (evidence.input_key,)):
         return None

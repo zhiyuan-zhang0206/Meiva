@@ -40,7 +40,7 @@ from ..agent_message_http import (
 from ..owner_boot import OwnerLocalBoot
 from ..owner_local import OwnerLocalWrites
 from ..owner_turn import OwnerTurnExecutor
-from ..owner_turn_types import OwnerTurnInput, OwnerTurnResult
+from ..owner_turn_types import OwnerTurnInput, OwnerTurnRecord, OwnerTurnResult
 from ..provider.owner_turn import OwnerHarnessConfig
 from . import cluster_read as signed_directory
 from .birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_managed_birth
@@ -56,6 +56,7 @@ from .interactions.runtime_overrides import (
     runtime_route,
 )
 from .interactions.timeline_turn import timeline_sender_lookup
+from .interactions.usage_ledger import OwnerUsageLedgerService, build_usage_ledger
 from .owner_sdk import OwnerSDKServer, owner_sdk_socket_path, serve_owner_sdk
 from .peer.agent_calls import AgentPeerCalls
 from .peer.cluster_read import CLUSTER_READ_PEER_PATH, MAX_CLUSTER_READ_REQUEST_BYTES
@@ -128,6 +129,7 @@ def _owner_turns(
     sdk: OwnerSDKServer | None,
     watch: LiveChatWatch | None,
     activity: LocalOwnerActivity,
+    usage_ledger: OwnerUsageLedgerService,
 ) -> tuple[OwnerTurnExecutor, dict[UUID, Harness]]:
     native = {agent: graph for agent, graph in process.native.items() if agent in active}
     if active != harness.settings.keys() | native.keys():
@@ -178,6 +180,10 @@ def _owner_turns(
         if watch is not None:
             _ = loop.call_soon_threadsafe(watch.publish, agent, generation, TimelineHead())
 
+    def observe_turn(agent: UUID, record: OwnerTurnRecord) -> None:
+        activity.record(agent, record)
+        usage_ledger.record_turn(agent, record)
+
     turns = OwnerTurnExecutor(
         writes,
         execute,
@@ -187,7 +193,7 @@ def _owner_turns(
         resolve_input_timestamp=harness.read_input_timestamp,
         cooperative_cancel=native.__contains__,
         on_timeline_head=timeline_changed,
-        observe_activity=activity.record,
+        observe_activity=observe_turn,
     )
     provider_roster = {agent: entry.harness for agent, entry in harness.settings.items()}
     provider_roster.update(dict.fromkeys(native, Harness.MEIVA))
@@ -209,6 +215,12 @@ def _start_live_chat(process: OwnerProcess, active: set[UUID]) -> LiveChatWatch 
     if process.read_nonce is None or not process.config.operator_peer_grants:
         return None
     return LiveChatWatch(active, process.read_nonce()[:32])
+
+
+def _managed_births(config: NodeConfig) -> dict[UUID, ManagedBirthFacts]:
+    return {
+        entry.agent: facts for entry in config.agents if (facts := entry.managed_birth) is not None
+    }
 
 
 async def serve_owner(
@@ -317,8 +329,12 @@ async def serve_owner(
             home / "turn-activity.sqlite3", config.node, process.darwin, process.clock.now
         )
         await asyncio.to_thread(activity.initialize)
+        births = _managed_births(config)
+        usage_ledger = build_usage_ledger(
+            config, home, writes, harness, provisioned.aliases, births, process.clock.now
+        )
         turns, provider_roster = _owner_turns(
-            writes, process, home, active, harness, sdk, watch, activity
+            writes, process, home, active, harness, sdk, watch, activity, usage_ledger
         )
         for agent in active:
             _ = await asyncio.to_thread(turns.recover, agent)
@@ -343,6 +359,8 @@ async def serve_owner(
             watch,
             activity,
             shells,
+            births,
+            usage_ledger,
         )
 
 
@@ -427,12 +445,11 @@ async def _run_live_services(
     watch: LiveChatWatch | None,
     activity: LocalOwnerActivity,
     shells: OwnerShells,
+    births: dict[UUID, ManagedBirthFacts],
+    usage_ledger: OwnerUsageLedgerService,
 ) -> None:
     config = process.config
     peer = _register_agent_calls(process, writes, turns, delivery, sdk, peer)
-    births = {
-        entry.agent: facts for entry in config.agents if (facts := entry.managed_birth) is not None
-    }
     worker_identities = await asyncio.to_thread(
         operator_worker_identities,
         config,
@@ -499,6 +516,9 @@ async def _run_live_services(
             questions=OwnerQuestions(writes, process.clock.now),
             models=harness.models,
             prove_reconciliation=harness.prove_reconciliation,
+            usage_activity=lambda agent, hours, authorize: usage_ledger.query_activity(
+                agent, hours=hours, authorize=authorize
+            ),
         )
         operator_activity = OperatorActivity(
             writes,

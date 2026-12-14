@@ -1,8 +1,9 @@
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
 import { Activity, Gauge, RefreshCw } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useState, type ComponentProps } from "react";
+import { useCallback, useState, type ComponentProps } from "react";
 
 import { WindowSelect } from "@/components/agents/window-select";
 import { InlineError } from "@/components/ui/inline-error";
@@ -12,8 +13,11 @@ import { INSPECTOR_ACTIVITY_WINDOWS, type AgentInspectStatistics, type FrozenIns
 import { formatTokens } from "@/lib/format/format-number";
 import { useTimeFormat } from "@/lib/format/use-time-format";
 import { cn } from "@/lib/format/utils";
+import { useInspectorHours } from "@/lib/inspector/inspector-panel-store";
 import { FLEX } from "@/lib/layout/layout";
+import { INSPECTOR_RETENTION_MS } from "@/lib/layout/switch-budget";
 import { useTokenUsageSnapshot } from "@/lib/inspector/use-token-usage";
+import { useLiveChatView } from "@/lib/transport/transport-context";
 
 // meiva:note
 // `labelKey` carries the translator's own key type: a window whose label key is missing fails at
@@ -93,6 +97,55 @@ function ActivitySection(props: Omit<ComponentProps<typeof Section>, "icon" | "t
 export function EmptyCostActivitySection() {
   const t = useTranslations("inspector");
   return <ActivitySection><p className="text-muted-foreground">{t("noData")}</p></ActivitySection>;
+}
+
+export function CurrentCostActivitySection() {
+  const continuation = useLiveChatView()?.continuation;
+  if (!continuation?.readActivity) return <EmptyCostActivitySection />;
+  return (
+    <CurrentCostActivityQuery
+      agent={continuation.agent}
+      generation={continuation.generation}
+      readActivity={continuation.readActivity}
+    />
+  );
+}
+
+function CurrentCostActivityQuery({
+  agent,
+  generation,
+  readActivity,
+}: {
+  agent: string;
+  generation: number;
+  readActivity: (hours: number | null, signal: AbortSignal) => Promise<AgentInspectStatistics>;
+}) {
+  const { inspectorHours: hours, setInspectorHours: setHours } = useInspectorHours();
+  const query = useQuery({
+    queryKey: ["current-agent-activity", agent, generation, hours] as const,
+    queryFn: ({ signal }) => readActivity(hours, signal),
+    retry: false,
+    staleTime: 0,
+    gcTime: INSPECTOR_RETENTION_MS,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    refetchInterval: 60_000,
+    refetchOnMount: "always",
+  });
+  const onRefresh = useCallback(() => {
+    void query.refetch();
+  }, [query]);
+  return (
+    <CostActivitySection
+      inspect={query.data}
+      failed={query.isError}
+      pending={query.isPending}
+      hours={hours}
+      onHoursChange={setHours}
+      fetching={query.isFetching}
+      onRefresh={onRefresh}
+    />
+  );
 }
 
 interface LiveCostActivity {
