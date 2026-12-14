@@ -616,12 +616,14 @@ SDK uses the same frozen mapping after authenticating the local tool process.
 A local Agent with a current tool claim and an entry in the signed managed
 birth permit's `sdk_parents` can call `meiva.agents.spawn`. The owner derives
 the parent from the authenticated tool process and selects an authorized
-local provider profile. Use `chat_birth_profiles` with one profile and its
-signed permit per entry, or keep the original `chat_birth` and
-`chat_birth_permit` pair. The SDK uses matching harness, model and effort.
-With no explicit harness, the Owner prefers the caller's harness among the
-matching profiles. It uses a sole matching profile if the caller's harness
-has none. Ambiguous or unsupported choices fail before number reservation.
+local provider profile. Use `chat_birth` and `chat_birth_permit` to name a
+signed default and `chat_birth_profiles` for additional signed profiles.
+The SDK filters by requested harness, model and effort. With no explicit
+harness, the Owner prefers the caller's harness among the matching profiles.
+If no profile matches the caller's harness and several candidates remain, a
+request with no harness, model or effort uses the default only when its active
+signed permit authorizes the caller. A sole matching candidate works without
+a default. Other ambiguous or unsupported choices fail before number reservation.
 Birth uses the existing durable reservation and runner-signed BIRTH placement. The new Agent uses its own workspace and a fresh
 provider session. The default visibility is private to the Agent directory,
 with operator roster visibility controlled by `display_to_user`.

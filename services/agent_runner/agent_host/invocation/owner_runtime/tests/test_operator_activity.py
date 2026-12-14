@@ -7,6 +7,7 @@ from pathlib import Path
 from threading import Lock
 from uuid import UUID
 
+import pytest
 from pydantic import TypeAdapter
 
 from base.agents.incarnation.owner_sdk import SpawnAgent
@@ -237,3 +238,108 @@ async def _assert_parallel_worker_snapshots(activity: OperatorActivity, parent: 
         == [(_BIRTH_AGENT, "idling"), (_SECOND_WORKER, "idling")]
         for snapshot in snapshots
     )
+
+
+def _signed_birth_scope(
+    profile: ChatBirthConfig, permit: ManagedChatPermit, parents: tuple[UUID, ...]
+) -> ScopedChatBirth:
+    bound = permit.model_copy(
+        update={"profile_sha256": managed_profile_digest(profile), "sdk_parents": parents}
+    )
+    payload = bound.signing_bytes()
+    return ScopedChatBirth(
+        profile=profile,
+        permit=SignedDocument(
+            payload=payload.decode(), signature=KEYS[OPERATOR].sign(payload).hex()
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("default", "parent_harness", "spawn", "expected"),
+    [
+        ("allowed", Harness.ANTIGRAVITY, SpawnAgent(), (Harness.CLAUDE_CODE, "child-model", None)),
+        (
+            "allowed",
+            Harness.ANTIGRAVITY,
+            SpawnAgent(harness=Harness.CODEX, model="gpt-6.3-astra", reasoning_effort="xhigh"),
+            (Harness.CODEX, "gpt-6.3-astra", "xhigh"),
+        ),
+        ("allowed", Harness.CODEX, SpawnAgent(), (Harness.CODEX, "gpt-6.3-astra", "xhigh")),
+        ("allowed", Harness.ANTIGRAVITY, SpawnAgent(model="outside-scope"), None),
+        ("shared-model", Harness.ANTIGRAVITY, SpawnAgent(model="child-model"), None),
+        ("absent", Harness.ANTIGRAVITY, SpawnAgent(), None),
+        ("ungranted", Harness.ANTIGRAVITY, SpawnAgent(), None),
+    ],
+)
+async def test_birth_default_preserves_parent_and_explicit_selection(
+    tmp_path: Path,
+    default: str,
+    parent_harness: Harness,
+    spawn: SpawnAgent,
+    expected: tuple[Harness, str, str | None] | None,
+) -> None:
+    request, parent, original, now = _managed_worker_fixture(tmp_path)
+    ((sonnet, permit),) = original.profiles
+    codex = sonnet.model_copy(
+        update={
+            "harness": Harness.CODEX,
+            "model": sonnet.model if default == "shared-model" else "gpt-6.3-astra",
+            "reasoning_effort": "xhigh",
+        }
+    )
+    parents = (parent.agent,)
+    sonnet_scope = _signed_birth_scope(
+        sonnet, permit, (_BIRTH_AGENT,) if default == "ungranted" else parents
+    )
+    profiles = [_signed_birth_scope(codex, permit, parents)]
+    if default == "absent":
+        profiles.append(sonnet_scope)
+    if default == "ungranted":
+        alternate = sonnet.model_copy(update={"model": "alternate-claude"})
+        profiles.append(_signed_birth_scope(alternate, permit, parents))
+    config = original.config.model_copy(
+        update={
+            "agents": [parent.model_copy(update={"harness": parent_harness})],
+            "codex": codex.executable,
+            "codex_home": codex.provider_home,
+            "antigravity": codex.executable,
+            "antigravity_home": codex.provider_home,
+            "chat_birth": None if default == "absent" else sonnet_scope.profile,
+            "chat_birth_permit": None if default == "absent" else sonnet_scope.permit,
+            "chat_birth_profiles": tuple(profiles),
+        }
+    )
+    state = prepare_managed_birth(
+        config, home=request.home, uid=os.geteuid(), deployment=permit.deployment
+    )
+    assert state is not None
+    writes = birth_writer(request, state.config)
+    provisioned = provision(writes, state.config, home=request.home)
+    registered: list[AgentConfig] = []
+
+    async def register(entry: AgentConfig) -> None:
+        registered.append(entry)
+
+    birth = ManagedBirthService(
+        state,
+        writes,
+        provisioned.trust,
+        provisioned.aliases,
+        lambda: now,
+        lambda: _BIRTH_AGENT,
+        register,
+        asyncio.Event(),
+    )
+    assert not birth.permits_spawn(UUID(int=5), SpawnAgent())
+    if expected is None:
+        assert not birth.permits_spawn(parent.agent, spawn)
+        with pytest.raises(ValueError, match="Select one authorized"):
+            _ = await birth.create_child(parent.agent, spawn, nullcontext)
+        assert not registered
+        return
+
+    assert birth.permits_spawn(parent.agent, spawn)
+    _ = await birth.create_child(parent.agent, spawn, nullcontext)
+    (child,) = registered
+    assert (child.harness, child.model, child.reasoning_effort) == expected

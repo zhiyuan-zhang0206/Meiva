@@ -208,6 +208,8 @@ def select_birth_profile(
     profiles: tuple[ChatBirthConfig, ...],
     request: SpawnAgent,
     preferred_harness: Harness | None,
+    *,
+    default_profile: ChatBirthConfig | None = None,
 ) -> ChatBirthConfig:
     candidates = [
         profile
@@ -220,6 +222,13 @@ def select_birth_profile(
         preferred = [profile for profile in candidates if profile.harness is preferred_harness]
         if preferred:
             candidates = preferred
+        elif (
+            len(candidates) > 1
+            and (request.model, request.reasoning_effort) == (None, None)
+            and default_profile is not None
+            and default_profile in candidates
+        ):
+            return default_profile
     if len(candidates) != 1:
         raise ValueError("Select one authorized local child profile by harness, model, or effort")
     return candidates[0]

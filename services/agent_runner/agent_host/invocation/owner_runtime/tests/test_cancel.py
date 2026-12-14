@@ -9,6 +9,7 @@ from threading import Lock
 from uuid import UUID
 
 import pytest
+from pydantic import JsonValue, TypeAdapter
 
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.owner_write import (
@@ -433,6 +434,8 @@ async def test_scoped_browser_timeline_paginates_work_bytes_without_losing_turns
         {},
     )
 
+    objects = TypeAdapter(dict[str, JsonValue])
+    rows = TypeAdapter(list[dict[str, JsonValue]])
     cursor: int | None = None
     for inbox in (4, 3, 2, 1):
         request = {
@@ -444,18 +447,29 @@ async def test_scoped_browser_timeline_paginates_work_bytes_without_losing_turns
             "before_prior_id": "latest",
         }
         status, raw, _ = await routes.apply_operator(
-            "timeline", AGENT, 0, json.dumps(request).encode(), lambda *_: None
+            "timeline", AGENT, 0, json.dumps(request).encode(), lambda _trust, _state: None
         )
         assert status == 200
-        page = json.loads(raw)
-        (entry,) = page["entries"]
+        page = objects.validate_json(raw)
+        (entry,) = rows.validate_python(page["entries"])
         assert entry["inbox_id"] == inbox
-        assert entry["work_items"][0]["payload"] == work_payloads[inbox - 1]
-        cursor = page["next_before_id"]
+        (work,) = rows.validate_python(entry["work_items"])
+        assert work["payload"] == work_payloads[inbox - 1]
+        next_id = page["next_before_id"]
+        assert next_id is None or type(next_id) is int
+        cursor = next_id
         if inbox > 1:
             assert cursor == inbox and "prior_messages" not in page
         else:
-            assert cursor is None and page["prior_messages"][0]["content"] == "original archive"
+            (prior,) = rows.validate_python(page["prior_messages"])
+            assert cursor is None and prior["content"] == "original archive"
 
     _, raw, _ = await routes.read_timeline(json.dumps({"agent": str(AGENT)}).encode())
-    assert [entry["inbox_id"] for entry in json.loads(raw)["entries"]] == [1, 2, 3, 4]
+    assert [
+        entry["inbox_id"] for entry in rows.validate_python(objects.validate_json(raw)["entries"])
+    ] == [
+        1,
+        2,
+        3,
+        4,
+    ]
