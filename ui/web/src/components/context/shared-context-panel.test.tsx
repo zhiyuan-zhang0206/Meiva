@@ -1,4 +1,3 @@
-import { nodeBrowserOrigin, nodeSessionFetch } from "@/lib/transport/frozen-chat/node-session-test-mock";
 import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, type RenderOptions, screen, waitFor } from "@testing-library/react";
 import { renderWithBrowser } from "@/test-support/render";
@@ -7,9 +6,6 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { USER_SETTING_DEFAULTS } from "@/lib/contracts/types";
 import { ApiProvider, WallClockProvider, type LiveContinuationView } from "@/lib/transport/transport-context";
-import { useStore } from "@/lib/state/store";
-import { createFrozenChatApi } from "@/lib/transport/frozen-chat/api";
-import type { HttpTransport } from "@/lib/transport/transport";
 import { ApiError } from "@/lib/transport/api";
 import { liveWorkspaceQueryKey, type useToUser } from "@/lib/context/use-to-user";
 
@@ -486,55 +482,6 @@ it("attaches the overlay sheet header to the native title bar and reserves leadi
     expect(detach).toHaveBeenCalledTimes(1);
   } finally {
     delete hostWindow.__MEIVA_APP__;
-  }
-});
-
-it("switches the archived panel from Ongoing to an authorized Inspector and back without a write", async () => {
-  const pin = "a".repeat(64);
-  const row = {
-    alias: "405", agent: "018f4a49-52fd-7afd-8291-c1e0ec45a121", owner: "node-fixture",
-    original_machine: "historical-fixture", harness: "codex", label: "Archive fixture", parent_alias: null,
-  };
-  const fetch = vi.fn<HttpTransport["fetch"]>((path) => {
-    const snapshotAt = "2026-12-13T08:00:00Z";
-    if (path.endsWith("/agents")) return Promise.resolve(Response.json({
-      agents: [row], snapshot_at: snapshotAt, manifest_sha256: pin,
-    }));
-    if (path.includes("/context/ongoing?")) return Promise.resolve(Response.json({
-      state: "ready", content: "# Ongoing fixture", modified_at: snapshotAt, version: pin,
-    }));
-    return Promise.resolve(Response.json({
-      ...row, state: "ready", llm_model: "verified-fixture-model", manifest_sha256: pin,
-    }));
-  });
-  const api = createFrozenChatApi({
-    fetch: nodeSessionFetch(fetch), openUpload: vi.fn(), now: () => 0,
-    keys: { randomUUID: () => "fixture", getRandomValues: (data) => data },
-  }, vi.fn(), vi.fn(), true, nodeBrowserOrigin);
-  await api.login("viewer", "fixture");
-  try {
-    act(() => useStore.setState({ activeId: 405 }));
-    renderPanel(<ApiProvider api={api} frozenChat>
-      <SharedContextPanel agentId={405} document={documentQuery()} mobile={false} onClose={() => undefined} />
-    </ApiProvider>);
-    fireEvent.click(screen.getByRole("tab", { name: "Ongoing" }));
-    fireEvent.click(screen.getByRole("button", { name: "Open inspector" }));
-    const open = await screen.findByRole("button", { name: "Close inspector" });
-    expect(open.getAttribute("aria-pressed")).toBe("true");
-    expect(await screen.findByText("Verified Fixture Model")).toBeTruthy();
-    expect(screen.getByText("historical-fixture")).toBeTruthy();
-    expect(screen.getByText("Liveness")).toBeTruthy();
-    expect(screen.getByText("Activity")).toBeTruthy();
-    expect(screen.queryByText("Status")).toBeNull();
-
-    fireEvent.click(open);
-    expect(screen.getByRole("tab", { name: /^Ongoing\b/, selected: true })).toBeTruthy();
-    expect(await screen.findByText("Ongoing fixture")).toBeTruthy();
-    expect(fetch.mock.calls.every(([, options]) => options.method === "GET")).toBe(true);
-    expect(fetch.mock.calls.filter(([path]) => path.includes("/context/inspector?")).map(([path]) => path))
-      .toEqual([`/api/node/chat/agents/405/context/inspector?manifest_sha256=${pin}`]);
-  } finally {
-    act(() => useStore.setState({ activeId: null }));
   }
 });
 

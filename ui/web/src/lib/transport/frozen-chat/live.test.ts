@@ -9,10 +9,6 @@ const live: LiveChatAgent = {
   agent: "018f4a49-52fd-7afd-8291-c1e0ec45a121", alias: "42",
   generation: 3, node: "node-x", harness: "claude_code", capabilities: { submit: true, stop: true },
 };
-const archived = {
-  alias: "42", agent: "018f4a49-52fd-7afd-8291-c1e0ec45a121",
-  owner: "node-x", original_machine: null, label: null, parent_alias: null, harness: "claude_code",
-} as const;
 const turn: LiveTurn = {
   inbox_id: 37, inbox_id_decimal: "37", generation: 3,
   status: "running", input: "Fixture", reply: null, cancel_requested: false,
@@ -20,37 +16,33 @@ const turn: LiveTurn = {
 const signalled = new AbortController().signal;
 const rosterPath = "/api/node/chat/live/agents";
 
-async function connected(respond: HttpTransport["fetch"], pin?: string) {
-  const fetch = vi.fn<HttpTransport["fetch"]>((path, options) =>
-    path === "/api/node/chat/agents"
-      ? Promise.resolve(Response.json({ agents: [archived], snapshot_at: "2026-12-13T08:00:00Z", manifest_sha256: pin }))
-      : respond(path, options));
+async function connected(respond: HttpTransport["fetch"]) {
+  const fetch = vi.fn(respond);
   const transport: HttpTransport = {
     fetch: nodeSessionFetch(fetch), openUpload: vi.fn(), now: () => 0,
     keys: { randomUUID: () => "fixture", getRandomValues: (data) => data },
   };
   const notify = vi.fn();
-  const api = createFrozenChatApi(transport, () => { throw new Error("archive timeline outside this fixture"); }, notify, true, nodeBrowserOrigin);
+  const api = createFrozenChatApi(transport, notify, nodeBrowserOrigin);
   await api.login("operator", "fixture");
   return { api, client: api.liveChat, fetch, notify };
 }
 
 describe("live Chat transport", () => {
-  it("treats a missing or denied live roster as empty without losing signed history", async () => {
+  it("treats a missing or denied live roster as empty while keeping the Node session", async () => {
     for (const status of [403, 404, 405]) {
       const { api, client, fetch, notify } = await connected(() => Promise.resolve(new Response(null, { status })));
       expect(await client.roster(signalled)).toEqual([]);
-      expect(await api.getAgent(42)).toMatchObject({ agent_id: 42 });
       expect(() => client.prepareSubmit(live)).toThrow("unavailable");
       await expect(client.stop(live, turn)).rejects.toMatchObject({ status: 403 });
       await expect(client.timeline(live.agent, null, signalled)).rejects.toMatchObject({ status: 404 });
       expect(await api.checkAuth()).toEqual({ authenticated: true });
       expect(notify).not.toHaveBeenCalled();
-      expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/node/chat/agents", rosterPath]);
+      expect(fetch.mock.calls.map(([path]) => path)).toEqual([rosterPath, rosterPath]);
     }
   });
 
-  it("requires unambiguous UUIDs with explicit capabilities and excludes frozen identities", async () => {
+  it("requires unambiguous UUIDs with explicit capabilities", async () => {
     const inputs = [
       [{ ...live, capabilities: undefined }], [live, live],
       [{ ...live, agent: "42" }],
@@ -387,37 +379,20 @@ describe("live Chat transport", () => {
 });
 
 
-const pin = "a".repeat(64);
-it("binds live authorization to the signed numeric identity without using the archived owner, harness or pin", async () => {
-  const active = { ...live, node: "current-node", harness: "codex", generation: 5 };
-  const { api, client } = await connected(() => Promise.resolve(Response.json({ agents: [active] })), pin);
-  expect(await client.roster(signalled)).toEqual([active]);
-  expect(await api.getAgent(42)).toMatchObject({ agent_id: 42, agent_uuid: archived.agent });
-});
-
-it("keeps signed history readable when a live roster row has a different UUID or alias", async () => {
-  for (const wrong of [{ agent: "018f4a49-52fd-7afd-8291-c1e0ec45a122" }, { alias: "43" }, { alias: null }]) {
-    const { api, client } = await connected(() => Promise.resolve(Response.json({ agents: [{ ...live, ...wrong }] })), pin);
-    expect(await client.roster(signalled)).toEqual([]);
-    expect(await api.getAgent(42)).toMatchObject({ agent_id: 42 });
-    expect(() => client.prepareSubmit(live)).toThrow("unavailable");
-  }
-});
-
-it("rejects older and newer generations on the numeric live route without closing the archive", async () => {
+it("rejects older and newer generations while keeping the Node session", async () => {
   let reply = turn;
   const { api, client } = await connected((path) => Promise.resolve(Response.json(path === rosterPath
-    ? { agents: [live] } : { entries: [reply], next_before_id: null })), pin);
+    ? { agents: [live] } : { entries: [reply], next_before_id: null })));
   const [bound] = await client.roster(signalled);
   expect(await client.timeline(bound.agent, null, signalled)).toMatchObject({ entries: [turn] });
   for (const generation of [bound.generation - 1, bound.generation + 1]) {
     reply = { ...turn, generation };
     await expect(client.timeline(bound.agent, null, signalled)).rejects.toMatchObject({ status: 409 });
-    expect(await api.getAgent(42)).toMatchObject({ agent_id: 42 });
+    expect(await api.checkAuth()).toEqual({ authenticated: true });
   }
 });
 
-it("signs in to a live-only deployment and sends to alias and UUID grants without archive", async () => {
+it("signs in and sends to agents with and without numeric aliases", async () => {
   const uuidOnly: LiveChatAgent = {
     ...live, agent: "018f4a49-52fd-7afd-8291-c1e0ec45a122", alias: null, node: "node-y",
   };
@@ -434,32 +409,25 @@ it("signs in to a live-only deployment and sends to alias and UUID grants withou
     fetch: nodeSessionFetch(fetch), openUpload: vi.fn(), now: () => 0,
     keys: { randomUUID: () => "fixture", getRandomValues: (data) => data },
   };
-  const api = createFrozenChatApi(transport, () => { throw new Error("No archive in this fixture."); }, vi.fn(), false, nodeBrowserOrigin);
+  const api = createFrozenChatApi(transport, vi.fn(), nodeBrowserOrigin);
   await expect(api.login("operator", "wrong")).rejects.toMatchObject({ status: 401 });
   await expect(api.login("operator", "fixture")).resolves.toEqual({ ok: true });
   expect(await api.checkAuth()).toEqual({ authenticated: true });
   expect(await api.getAgentRoster()).toEqual({ agents: [], ancestors: [] });
   for (const row of [live, uuidOnly]) await api.liveChat.prepareSubmit(row)(key, "new input");
-  expect(fetch.mock.calls.every(([path]) => path !== "/api/node/chat/agents")).toBe(true);
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual([
+    rosterPath, ...[live, uuidOnly].map(({ agent, generation }) => `/api/node/agents/${agent}/inbox?generation=${generation}`),
+  ]);
 });
 
-it("authenticates when optional archive is missing and the live roster is empty", async () => {
+it("authenticates when the live roster is empty", async () => {
   const transport: HttpTransport = {
     fetch: nodeSessionFetch((path) => Promise.resolve(path === rosterPath
       ? Response.json({ agents: [] }) : new Response(null, { status: 404 }))),
     openUpload: vi.fn(), now: () => 0,
     keys: { randomUUID: () => "fixture", getRandomValues: (data) => data },
   };
-  const api = createFrozenChatApi(transport, () => { throw new Error("No archive in this fixture."); }, vi.fn(), true, nodeBrowserOrigin);
+  const api = createFrozenChatApi(transport, vi.fn(), nodeBrowserOrigin);
   await expect(api.login("operator", "fixture")).resolves.toEqual({ ok: true });
   expect(await api.liveChat.roster(signalled)).toEqual([]);
-});
-
-it("retains new grants alongside an independent signed archive", async () => {
-  const current: LiveChatAgent = {
-    ...live, agent: "018f4a49-52fd-7afd-8291-c1e0ec45a123", alias: null,
-  };
-  const { api, client } = await connected(() => Promise.resolve(Response.json({ agents: [current] })), pin);
-  expect(await client.roster(signalled)).toEqual([current]);
-  expect(await api.getAgent(42)).toMatchObject({ agent_id: 42 });
 });

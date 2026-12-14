@@ -9,7 +9,6 @@ import { browser } from "@/lib/browser/system-browser";
 import { useNavigation } from "@/lib/browser/navigation/navigation-provider";
 import { SystemNavigationProvider } from "@/lib/browser/navigation/system-navigation";
 import { SYSTEM_THEME } from "@/lib/layout/system-theme";
-import { adaptFrozenTimelinePage } from "@/lib/timeline/frozen-chat";
 import { createFrozenChatApi } from "@/lib/transport/frozen-chat/api";
 import { notifySessionInvalid } from "@/lib/transport/sse-lifecycle";
 import { browserSendJournal, systemHttpTransport } from "@/lib/transport/system-transport";
@@ -34,7 +33,7 @@ export function AppShell(props: AppShellProps) {
 function SelectedShell({ children, nonce, frozenChat = false }: AppShellProps) {
   const navigation = useNavigation();
   const [nodeApi] = useState(() => frozenChat
-    ? createFrozenChatApi(systemHttpTransport(), adaptFrozenTimelinePage, notifySessionInvalid, false, () => {
+    ? createFrozenChatApi(systemHttpTransport(), notifySessionInvalid, () => {
       const href = browser.navigation.location()?.href;
       return href === undefined ? "" : new URL(href).origin;
     })

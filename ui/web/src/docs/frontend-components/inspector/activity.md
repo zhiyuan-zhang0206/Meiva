@@ -22,10 +22,4 @@ percent (`N/A` when unmetered). Token counts roll `≥1000M` to `B` and past `10
 header carries the window picker and the ⟳
 ([reads and refresh](queries-and-refresh.md)).
 
-Frozen Chat selects All, 5m, 1h, 24h, or 7d locally from the verified
-statistics issued for the signed archive snapshot. The same cost and usage
-grid describes the selected window. Its cutoff appears in the reader's
-local time. A verified context without these statistics uses the `No data`
-empty state, and no refresh control is shown.
-
 Parent: [Inspector Panel](inspector.md).

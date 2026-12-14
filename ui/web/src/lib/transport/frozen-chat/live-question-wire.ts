@@ -1,6 +1,6 @@
 import type { QuestionDisplay } from "@/lib/contracts/types";
 
-import { record } from "./wire";
+import { record } from "./wire-values";
 
 function question(value: unknown): value is QuestionDisplay {
   if (!record(value) || typeof value.id !== "number" || !Number.isSafeInteger(value.id) || value.id < 1 || typeof value.title !== "string" ||

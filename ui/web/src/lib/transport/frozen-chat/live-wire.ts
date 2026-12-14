@@ -4,7 +4,7 @@ import { isAgentUuid, type BackendTimelineItem, type LiveChatCapabilities, type 
 
 import { isChatView } from "./view-wire";
 import { isBrowserSendId, isChatAttachment, type ChatAttachment } from "./inbox-wire";
-import { frozenId, record } from "./wire";
+import { positiveInt64, record } from "./wire-values";
 
 export interface LiveChatAgent extends LiveConversationLink {
   readonly node: string;
@@ -103,13 +103,13 @@ function displayText(value: unknown): boolean {
 
 function lineage(value: Record<string, unknown>): boolean {
   const parent = value.parent_alias;
-  if (parent !== undefined && (!frozenId(parent) || parent === value.alias)) return false;
+  if (parent !== undefined && (!positiveInt64(parent) || parent === value.alias)) return false;
   const ancestors = value.ancestors;
   if (ancestors === undefined) return true;
   if (!Array.isArray(ancestors) || ancestors.length === 0 || ancestors.length > 32) return false;
   const seen = new Set<unknown>([value.alias]);
   for (const entry of ancestors) {
-    if (!record(entry) || !frozenId(entry.alias) || seen.has(entry.alias) || !displayText(entry.label)) return false;
+    if (!record(entry) || !positiveInt64(entry.alias) || seen.has(entry.alias) || !displayText(entry.label)) return false;
     seen.add(entry.alias);
   }
   const first: unknown = ancestors[0];
@@ -138,7 +138,7 @@ function schedule(value: unknown): value is LiveSchedule {
 
 function subagent(value: unknown): boolean {
   return record(value) && isAgentUuid(value.agent) &&
-    (value.alias === null || frozenId(value.alias)) &&
+    (value.alias === null || positiveInt64(value.alias)) &&
     (value.label === null || typeof value.label === "string") &&
     (value.status === "running" || value.status === "idling") &&
     HARNESSES.some((harness) => harness === value.harness) &&
@@ -153,7 +153,7 @@ function agent(value: unknown): value is LiveRosterRow {
   return record(value) && isAgentUuid(value.agent) && integer(value.generation, 0) &&
     typeof value.node === "string" && value.node.length > 0 &&
     typeof value.harness === "string" && value.harness.length > 0 &&
-    (value.alias === null || frozenId(value.alias)) &&
+    (value.alias === null || positiveInt64(value.alias)) &&
     (value.label === null || displayText(value.label)) && displayText(value.llm_model) &&
     displayText(value.reasoning_effort) &&
     (value.spawned_at === undefined || (typeof value.spawned_at === "string" &&
@@ -224,7 +224,7 @@ function turn(value: unknown): value is LiveTurn {
     (value.input_source === undefined || value.input_source === "operator" || value.input_source === "other") &&
     (value.reply === null || typeof value.reply === "string") &&
     (value.reply_created_at == null || utcMessageInstant(value.reply_created_at)) &&
-    (value.publication_id_decimal == null || frozenId(value.publication_id_decimal)) &&
+    (value.publication_id_decimal == null || positiveInt64(value.publication_id_decimal)) &&
     (value.reply_unavailable === undefined || typeof value.reply_unavailable === "boolean") &&
     (value.reply_unavailable !== true || value.reply === null) &&
     (value.cancel_requested === undefined || typeof value.cancel_requested === "boolean") &&

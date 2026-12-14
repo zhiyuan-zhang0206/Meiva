@@ -137,14 +137,6 @@ reported as awaiting conversion, never rendered. Agent workspace guidance tells
 agents to rewrite their current shared context into Markdown. Removed stored
 format pins are ignored by the existing config-pin resolver.
 
-In the frozen Chat shell, Ongoing uses only the original owner's verified
-`ongoing.md` bound to the selected Agent and manifest. The tab and browser
-history still open that document. The path bar shows its name and verified
-modification time. The frozen viewer can follow in-document links and does
-not request embedded images or browse other workspace files. Only a verified
-missing or blank file shows **No ongoing items**. If the manifest changes, reload
-before reading the document again.
-
 A failed refresh keeps the previous document visible with a stale snapshot
 notice and clears the Ongoing content indicator until a successful read. A
 failed initial read shows the error in the document area. Files must remain
@@ -154,13 +146,3 @@ This is not an offline document store or an archival snapshot.
 On desktop the home page mounts the panel for every selected agent (the document
 area owns its empty and legacy states); on narrow viewports the header's To user
 action opens the same panel as the reading view.
-
-## Frozen Chat documents
-
-The original Shared context panel opens the selected archived Agent's
-`to_user.md` through the same-origin, manifest-pinned context endpoint.
-This client accepts only the Agent's signed numeric alias and the fixed
-document kind. Ready Markdown and verified empty documents retain the
-published modification time and version. Missing or unavailable custody
-is displayed as unavailable. The archived read does not grant workspace
-paths, attachment fetches or a write capability.

@@ -1,4 +1,4 @@
-import { record } from "./wire";
+import { record } from "./wire-values";
 
 export const OWNER_FILE_LIMIT = 50 * 1024 * 1024;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
