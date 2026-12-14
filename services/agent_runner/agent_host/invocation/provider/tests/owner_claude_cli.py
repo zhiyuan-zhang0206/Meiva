@@ -283,14 +283,18 @@ def _permission_reply() -> str:
         if "--allowedTools" in sys.argv
         else []
     )
-    mcp = cast(
-        dict[str, dict[str, dict[str, list[str]]]],
-        json.loads(sys.argv[sys.argv.index("--mcp-config") + 1]),
-    )
+    mcp = sys.argv[sys.argv.index("--mcp-config") + 1] if "--mcp-config" in sys.argv else ""
+    instruction = " ".join(sys.argv)
     return json.dumps(
         {
             "mode": "default" if scrubbed else mode,
-            "owner_options": mcp["mcpServers"]["meiva_owner"]["args"][3:],
+            "owner_mcp": "meiva_owner" in mcp,
+            "codeact": "Meiva Python SDK (CodeAct)" in instruction,
+            "send_advertised": "meiva.agents.send_message(" in instruction,
+            "sdk_env": [
+                os.environ.get(key)
+                for key in ("MEIVA_PYTHON", "MEIVA_PYTHON_EXECUTABLE", "MEIVA_OWNER_SDK_SOCKET")
+            ],
             "allowed": sorted(allowed),
             "managed": managed,
             "scrubbed": scrubbed,

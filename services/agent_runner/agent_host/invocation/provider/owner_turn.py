@@ -12,8 +12,8 @@ from uuid import UUID
 from base.api_contracts.agent_contract import Harness
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.host.env.agent_env import MEIVA_PYTHON_ENV, NETWORK_PROXY_KEYS, OWNER_SDK_SOCKET_ENV
-from base.host.env.harness_binaries import resolve_harness_binary
+from base.host.env.agent_env import NETWORK_PROXY_KEYS, OWNER_SDK_SOCKET_ENV
+from base.host.env.harness_binaries import meiva_python_env, resolve_harness_binary
 from base.lm.harness import (
     BridgeEvent,
     HarnessInput,
@@ -24,7 +24,7 @@ from base.lm.harness import (
 )
 from base.lm.harness.antigravity import AgySession, AntigravityConfig, resolve_antigravity_cli_model
 from base.lm.harness.base_session import SessionBinding, SessionClock
-from base.lm.harness.claude import OAUTH_TOKEN_ENV, AuthConfig, BridgeConfig, LocalMcpTools
+from base.lm.harness.claude import OAUTH_TOKEN_ENV, AuthConfig, BridgeConfig
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.session import ClaudeSession
 from base.lm.harness.claude.transcript.output_evidence import (
@@ -32,7 +32,7 @@ from base.lm.harness.claude.transcript.output_evidence import (
     capture_claude_record_floor,
 )
 from base.lm.harness.claude.transcript.window import project_record_path
-from base.lm.harness.codex import CodexConfig, CodexWorkspacePolicy, CodexWorkspaceSDK
+from base.lm.harness.codex import CodexCodeAct, CodexConfig, CodexWorkspacePolicy
 from base.lm.harness.codex.session import CodexSession
 from base.lm.harness.session import BackgroundItem
 from base.lm.harness.session.acp.transport import StdioMcpToolScope
@@ -55,16 +55,6 @@ from .foreground import (
 )
 from .foreground import (
     ProviderChatSteering as ProviderChatSteering,
-)
-from .owner_peer_mcp import peer_tool_arguments
-from .owner_sdk_mcp import (
-    OWNER_ASK_TOOL,
-    OWNER_CLOSE_QUESTION_TOOL,
-    OWNER_MCP_MODULE,
-    OWNER_MCP_SERVER_NAME,
-    OWNER_SPAWN_ARGUMENT,
-    OWNER_SPAWN_TOOL,
-    OWNER_TOOL_SUMMARIES,
 )
 from .reply_stream import REPLY_DRAFT_INSTRUCTION, ProviderReplyDrafts, VisibleDraft
 from .work_steps import ProviderWorkSteps
@@ -105,13 +95,31 @@ class OwnerToolLaunch:
     python: Path
     register: Callable[[int | None], AbstractContextManager[None]]
     workspace_mcp: tuple[StdioMcpToolScope, ...] = ()
-    owner_mcp: tuple[StdioMcpToolScope, ...] = ()
     may_spawn: bool = False
     may_identify: bool = True
     may_send: bool = True
     peer_tools: tuple[str, ...] = ()
     may_ask: bool = False
     may_close_question: bool = False
+
+    @property
+    def enabled(self) -> bool:
+        return any(
+            (
+                self.may_identify,
+                self.may_send,
+                self.may_spawn,
+                self.may_ask,
+                self.may_close_question,
+                self.peer_tools,
+            )
+        )
+
+    def environment(self) -> dict[str, str]:
+        return {
+            **meiva_python_env(str(self.python)),
+            OWNER_SDK_SOCKET_ENV: str(self.socket_path),
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,39 +180,48 @@ def _require_session_id(value: str) -> str:
 def _provider_environment(config: OwnerHarnessConfig) -> dict[str, str]:
     environ = {key: value for key, value in config.environ.items() if key in OWNER_HARNESS_ENV_KEYS}
     if config.tools is not None:
-        environ[OWNER_SDK_SOCKET_ENV] = str(config.tools.socket_path)
-        environ[MEIVA_PYTHON_ENV] = str(config.tools.python)
+        environ.update(config.tools.environment())
     return environ
 
 
-def _claude_sdk_tools(tools: OwnerToolLaunch | None, *, full_access: bool) -> LocalMcpTools | None:
-    if tools is None:
-        return None
-    peer_tools = tools.peer_tools if full_access else ()
-    allowed = (
-        tuple(
-            tool
-            for tool, enabled in (
-                ("agent_identity", full_access and tools.may_identify),
-                ("send_message", full_access and tools.may_send),
-                (OWNER_ASK_TOOL, tools.may_ask),
-                (OWNER_CLOSE_QUESTION_TOOL, tools.may_close_question),
-            )
-            if enabled
+def _provider_instructions(
+    tools: OwnerToolLaunch | None, *, live_reply: bool = False
+) -> str | None:
+    parts = [REPLY_DRAFT_INSTRUCTION] if live_reply else []
+    if tools is not None and tools.enabled:
+        examples = (
+            (tools.may_identify, "print(meiva.self.AGENT_ID)"),
+            ("list_agents" in tools.peer_tools, "print(meiva.agents.list_agents(limit=20))"),
+            ("get_status" in tools.peer_tools, "meiva.agents.get_status(agent_id)"),
+            ("get_last_message" in tools.peer_tools, "meiva.agents.get_last_message(agent_id)"),
+            (
+                "interrupt" in tools.peer_tools,
+                'meiva.agents.interrupt(agent_id, "reason", operation_key=key)',
+            ),
+            (tools.may_send, 'meiva.agents.send_message(agent_id, "update", operation_key=key)'),
+            (
+                tools.may_spawn,
+                'meiva.agents.spawn("task", config_overlay={"llm_model": model}, operation_key=key)',
+            ),
+            (tools.may_ask, 'meiva.ui.ask([{"title": "Which option?"}], operation_key=key)'),
+            (tools.may_close_question, "meiva.ui.close_question(question_id)"),
         )
-        + peer_tools
-    )
-    return (
-        LocalMcpTools(
-            OWNER_MCP_SERVER_NAME,
-            tools.python,
-            ("-I", "-m", OWNER_MCP_MODULE, *peer_tool_arguments(peer_tools)),
-            ((OWNER_SDK_SOCKET_ENV, str(tools.socket_path)),),
-            allowed,
+        methods = "\n".join(f"- `{example}`" for enabled, example in examples if enabled)
+        parts.append(
+            "Meiva Python SDK (CodeAct)\n"
+            "Meiva capabilities are not exposed as MCP tools. From your shell/command tool, run "
+            + """`"$MEIVA_PYTHON" -c 'import meiva; meiva.help()'`. """
+            + "Use the same pattern for the enabled calls below. Supply your own arguments "
+            "and reuse the operation key when retrying the same action.\n" + methods
         )
-        if allowed
-        else None
-    )
+    return "\n\n".join(parts) or None
+
+
+def _agy_sdk_input(entry: HarnessInput, tools: OwnerToolLaunch | None) -> HarnessInput:
+    instructions = _provider_instructions(tools)
+    if instructions is None:
+        return entry
+    return entry.with_lead_text(lambda text: f"{instructions}\n\n{text}")
 
 
 def _claude(
@@ -225,8 +242,8 @@ def _claude(
         permission_mode="bypassPermissions" if bypass else "default",
         allowed_tools=_MANAGED_CLAUDE_WORK_TOOLS if approve_work_tools else (),
         new_session_id=fresh,
-        local_mcp=_claude_sdk_tools(config.tools, full_access=config.harness_skip_permissions),
-        system_prompt_append=REPLY_DRAFT_INSTRUCTION if live_reply else None,
+        local_mcp=None,
+        system_prompt_append=_provider_instructions(config.tools, live_reply=live_reply),
     )
     if config.model is not None:
         settings = replace(settings, model=config.model)
@@ -243,7 +260,7 @@ def open_owner_codex_session(
     environ["CODEX_HOME"] = str(config.provider_home)
     full_access = config.harness_skip_permissions
     settings = CodexConfig(
-        developer_instructions=REPLY_DRAFT_INSTRUCTION if live_reply else None,
+        developer_instructions=_provider_instructions(config.tools, live_reply=live_reply),
         cwd=config.workspace,
         binary=str(config.executable),
         model=config.model,
@@ -253,7 +270,7 @@ def open_owner_codex_session(
         policy = CodexWorkspacePolicy(
             config.workspace,
             _codex_mcp_servers(config.provider_home),
-            _codex_sdk_scope(config.tools),
+            codeact=_codex_codeact(config.tools),
             full_access=full_access,
         )
         settings = replace(
@@ -274,38 +291,29 @@ def open_owner_codex_session(
     return CodexSession(settings, environ=environ, binding=SessionBinding(), clock=clock)
 
 
-def _codex_sdk_scope(tools: OwnerToolLaunch | None) -> CodexWorkspaceSDK | None:
-    if tools is None or not (
-        tools.may_identify
-        or tools.may_send
-        or tools.may_spawn
-        or tools.may_ask
-        or tools.may_close_question
-        or tools.peer_tools
-    ):
+def _codex_codeact(tools: OwnerToolLaunch | None) -> CodexCodeAct | None:
+    if tools is None or not tools.enabled:
         return None
-    return CodexWorkspaceSDK(
-        OWNER_MCP_SERVER_NAME,
-        OWNER_MCP_MODULE,
-        tuple(
-            name
-            for name, _ in OWNER_TOOL_SUMMARIES
-            if {
-                "agent_identity": tools.may_identify,
-                "send_message": tools.may_send,
-                OWNER_SPAWN_TOOL: tools.may_spawn,
-                OWNER_ASK_TOOL: tools.may_ask,
-                OWNER_CLOSE_QUESTION_TOOL: tools.may_close_question,
-            }.get(name, False)
-        )
-        + tools.peer_tools,
-        tools.python,
-        tools.socket_path,
-        (
-            *((OWNER_SPAWN_ARGUMENT,) if tools.may_spawn else ()),
-            *peer_tool_arguments(tools.peer_tools),
-        ),
-    )
+    runtime = tools.python.parent.parent
+    roots = {runtime.resolve(), tools.python.resolve().parent.parent}
+    venv_config = runtime / "pyvenv.cfg"
+    try:
+        lines = venv_config.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        lines = []
+    for line in lines:
+        key, _, value = line.partition("=")
+        if key.strip() == "home":
+            home = Path(value.strip())
+            if home.is_absolute():
+                base = home.parent
+                roots.add(base.resolve())
+                if base.is_symlink():
+                    roots.add(base.parent.resolve())
+            break
+    environment = tools.environment()
+    checkout = Path(environment["MEIVA_PYTHON"]).parents[4]
+    return CodexCodeAct(environment, (checkout, *sorted(roots)), tools.socket_path)
 
 
 def _codex_mcp_servers(home: Path) -> tuple[str, ...]:
@@ -343,9 +351,9 @@ def _agy(config: OwnerHarnessConfig, clock: SessionClock) -> AgySession:
         environ=environ,
         binding=SessionBinding(),
         clock=clock,
-        mcp_scopes=()
-        if config.tools is None
-        else (*config.tools.workspace_mcp, *config.tools.owner_mcp),
+        mcp_scopes=config.tools.workspace_mcp
+        if config.tools is not None and config.antigravity_workspace_reads
+        else (),
     )
 
 
@@ -428,7 +436,7 @@ class OwnerAgyResident:
             if tools is not None:
                 registrations.enter_context(tools.register(self._session.cli_pid))
             submitted = True
-            return entry
+            return _agy_sdk_input(entry, tools)
 
         try:
             if self._task is None:
@@ -638,7 +646,7 @@ async def _run_session(
         if tools is not None:
             registrations.enter_context(tools.register(session.cli_pid))
         submitted = True
-        return entry
+        return _agy_sdk_input(entry, tools) if isinstance(session, AgySession) else entry
 
     try:
         await session.start(resume=resume)

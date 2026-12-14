@@ -53,7 +53,6 @@ from base.agents.incarnation.owner_sdk import (
     SpawnAgent,
     WorkspaceRead,
 )
-from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.agent_numbers import AgentNumberConflictError
 from base.cluster.authority.peer_contract.cluster_read import ClusterReadError
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
@@ -68,13 +67,11 @@ from services.agent_runner.agent_host.invocation.agent_message_delivery import A
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_turn import require_running_claim
 from services.agent_runner.agent_host.invocation.owner_turn_types import OwnerTurnInput
-from services.agent_runner.agent_host.invocation.provider.agy_mcp_sdk import owner_action_scopes
 from services.agent_runner.agent_host.invocation.provider.agy_mcp_workspace import (
     PinnedWorkspaceRead,
     read_pinned_workspace_file,
     workspace_read_scopes,
 )
-from services.agent_runner.agent_host.invocation.provider.owner_peer_mcp import PEER_TOOL_SUMMARIES
 from services.agent_runner.agent_host.invocation.provider.owner_turn import (
     OwnerHarnessConfig,
     OwnerToolLaunch,
@@ -205,43 +202,21 @@ class OwnerSDKServer:
         may_send = _sdk_allowed(disabled, "agents.send_message")
         may_ask = self._questions is not None and _sdk_allowed(disabled, "ui.ask")
         may_close = self._questions is not None and _sdk_allowed(disabled, "ui.close_question")
-        spawn_authority = None
         births, parent = self._births, turn.inbound.receipt.agent
-        if (
+        may_spawn = (
             births is not None
             and _sdk_allowed(disabled, "agents.spawn")
             and births.allows_parent(parent)
-        ):
-            spawn_authority = (
-                partial(self._approve_spawn, parent),
-                partial(births.permits_spawn, parent),
-            )
-        peer_tools = self._provider_peer_tools(disabled)
-        owner_mcp = (
-            owner_action_scopes(
-                self.interpreter,
-                self.path,
-                self._approve_current_provider,
-                allow_send=may_send and self._delivery is not None,
-                allow_identity=may_identify,
-                peer_tools=peer_tools,
-                allow_ask=may_ask,
-                allow_close_question=may_close,
-                spawn_authority=spawn_authority,
-            )
-            if config.harness is Harness.ANTIGRAVITY
-            else ()
         )
         return OwnerToolLaunch(
             self.path,
             self.interpreter,
             partial(self._register, turn, config.workspace, reads, disabled=disabled),
             workspace_read_scopes(self.interpreter, self.path, reads, self._approve_workspace_read),
-            owner_mcp,
-            may_spawn=spawn_authority is not None,
+            may_spawn=may_spawn,
             may_identify=may_identify,
-            may_send=may_send,
-            peer_tools=peer_tools,
+            may_send=may_send and self._delivery is not None,
+            peer_tools=self._provider_peer_tools(disabled),
             may_ask=may_ask,
             may_close_question=may_close,
         )
@@ -252,7 +227,7 @@ class OwnerSDKServer:
         )
         return tuple(
             name
-            for name in PEER_TOOL_SUMMARIES
+            for name in ("list_agents", "get_status", "get_last_message", "interrupt")
             if (self._directory is not None if name == "list_agents" else point_calls)
             and _sdk_allowed(disabled, "agents." + name)
         )
@@ -298,16 +273,6 @@ class OwnerSDKServer:
             return False
         permit.session = UUID(session)
         return True
-
-    def _approve_spawn(self, parent: UUID, pid: int, session: str) -> bool:
-        launch = self._launched.get(pid)
-        return (
-            isinstance(launch, _Launch)
-            and self._births is not None
-            and launch.turn.inbound.receipt.agent == parent
-            and self._births.allows_parent(parent)
-            and self._approve_current_provider(pid, session)
-        )
 
     def _approve_current_provider(self, pid: int, session: str) -> bool:
         launch = self._launched.get(pid)

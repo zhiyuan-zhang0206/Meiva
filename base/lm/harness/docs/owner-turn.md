@@ -223,19 +223,14 @@ its own isolated provider configuration and acceptance run.
 ## Persistent user questions
 
 When the Node enables its Owner SDK, the current Agent can call
-`meiva.ui.ask` and `meiva.ui.close_question` through its verified execution
-child. External conversations expose the same operations as
-`ask_user` and `close_user_question` through the managed Owner MCP tools.
-The Owner authenticates the local process and checks the same current
-generation and running claim inside the write transaction. The SDK profile
-may disable either operation. Use a stable operation key if retrying a single
-ask after an uncertain result.
-
-For a full-permission Claude turn, the launcher also preapproves the Owner
-MCP identity, messaging, and collaborator tools granted by the SDK profile.
-The Owner verifies the same live claim, SDK capability, and target routing
-before taking action. These approvals add no provider accounts or MCP servers
-outside the local Owner SDK.
+`meiva.ui.ask` and `meiva.ui.close_question` from its verified Python
+execution process. External providers use their shell tool and
+`"$MEIVA_PYTHON"` for CodeAct. Antigravity receives the instruction within its
+foreground prompt, so the input journal and transcript proof cover the same
+bytes. The Owner authenticates the process and checks its generation and
+running claim inside the write transaction. The SDK profile may disable
+either operation. Use a stable operation key to retry an ask after an
+uncertain result.
 
 The Owner stores the questions locally by Agent and generation. Browser
 answers and skips return as one ordinary chat input with a
