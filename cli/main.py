@@ -340,13 +340,21 @@ def parse_command_args(
 def _node_command_args(
     argv: list[str], retained_children: list[subprocess.Popen[bytes]] | None
 ) -> argparse.Namespace | None:
-    if len(argv) >= 2 and argv[0] == "agents" and argv[1].partition("=")[0] == "--node-config":
-        from uuid import uuid4
+    if not argv or argv[0] != "agents":
+        return None
+    try:
+        connection = parsers.node_connection(argv, os.environ, user_home=Path.home())
+    except (OSError, ValueError) as exc:
+        print(f"meiva agents: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
+    if connection is None:
+        return None
+    from uuid import uuid4
 
-        args = parse_command_args(argv, retained_children=retained_children)
-        args.node_operation_id = uuid4() if getattr(args, "new_operation", False) else None
-        return args
-    return None
+    node_argv, token = connection
+    args = parsers.parse_args(node_argv, retained_children=retained_children, node_token_file=token)
+    args.node_operation_id = uuid4() if getattr(args, "new_operation", False) else None
+    return args
 
 
 @dataclass(frozen=True)

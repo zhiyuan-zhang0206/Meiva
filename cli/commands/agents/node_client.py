@@ -6,6 +6,7 @@ import os
 import re
 import stat
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
@@ -17,8 +18,9 @@ from pydantic import UUID7, BaseModel, ConfigDict, Field, TypeAdapter, Validatio
 
 from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
-from base.host.boundary.options import options
+from base.host.boundary.options import options, raw
 from base.host.net.auth import bearer_header
+from base.paths.home import home_from_env
 
 _AGENTS = "/api/node/agents"
 _NODE_ERROR = TypeAdapter(dict[str, object])
@@ -85,7 +87,8 @@ _RECEIPT = TypeAdapter(_Receipt)
 
 @dataclass(frozen=True)
 class _Connection:
-    node_config: Path
+    node_config: Path | None
+    node_token_file: Path | None
     agents_cmd: Literal["ls", "timeline", "send"]
 
 
@@ -154,6 +157,69 @@ def _read_token(path: Path) -> str:
         if stream.read(1) or re.fullmatch(r"[A-Za-z0-9_-]{32,256}", token) is None:
             raise ValueError("Node gateway token_file must contain 32 to 256 URL-safe characters")
     return token
+
+
+def discover_node_connection(
+    argv: list[str], env: Mapping[str, str], *, user_home: Path
+) -> tuple[list[str], Path | None] | None:
+    if configured := env.get("MEIVA_NODE_CLIENT_CONFIG"):
+        path = user_home / configured[2:] if configured.startswith("~/") else Path(configured)
+        return [argv[0], "--node-config", str(path), *argv[1:]], None
+    token = discover_node_token(env, user_home=user_home)
+    return (argv, token) if token is not None else None
+
+
+def select_agent_mode(
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+    *,
+    node_token_file: Path | None,
+    commands: set[str],
+) -> None:
+    if raw(args, "cmd") != "agents":
+        return
+    if raw(args, "node_config") is not None or node_token_file is not None:
+        if raw(args, "agents_cmd") not in commands:
+            parser.error("--node-config supports agents ls, send and timeline")
+        args.node_token_file = node_token_file
+        args.func = run_node_command
+    elif (
+        isinstance(getattr(args, "agent_id", None), UUID)
+        or getattr(args, "after_id", None) is not None
+    ):
+        parser.error("UUID targets and --after-id require a Node connection")
+
+
+def discover_node_token(
+    env: Mapping[str, str], *, user_home: Path, shared: Path = Path("/Users/Shared")
+) -> Path | None:
+    if not (home_from_env(env, user_home=user_home) / "run/meiva-root/stand-down.json").is_file():
+        return None
+    configured = env.get("MEIVA_NODE_HOME")
+    if configured:
+        home = user_home / configured[2:] if configured.startswith("~/") else Path(configured)
+        return _usable_token(home / "node-gateway.token")
+    standard = _usable_token(user_home / ".meiva-node/node-gateway.token")
+    if standard is not None:
+        return standard
+    mounted = [
+        token
+        for path in shared.glob(
+            ".meiva-cutover-*/volume/metaharness-*/node-home/node-gateway.token"
+        )
+        if (token := _usable_token(path)) is not None
+    ]
+    if len(mounted) > 1:
+        raise ValueError("multiple local Node homes found; set MEIVA_NODE_HOME")
+    return mounted[0] if mounted else None
+
+
+def _usable_token(path: Path) -> Path | None:
+    try:
+        _ = _read_token(path)
+    except OSError:
+        return None
+    return path
 
 
 def _list(client: httpx.Client, opts: _ListOptions) -> None:
@@ -228,10 +294,18 @@ def _load_config(path: Path) -> _Config:
     return config
 
 
+def _connection_config(connection: _Connection) -> _Config:
+    if connection.node_config is not None:
+        return _load_config(connection.node_config)
+    if connection.node_token_file is not None:
+        return _Config(url="http://127.0.0.1:8280", token_file=connection.node_token_file)
+    raise ValueError("Node gateway connection is required")
+
+
 def run_node_command(args: argparse.Namespace) -> int:
     connection = options(args, _Connection)
     try:
-        config = _load_config(connection.node_config)
+        config = _connection_config(connection)
         with _open_client(config) as client:
             match connection.agents_cmd:
                 case "ls":
