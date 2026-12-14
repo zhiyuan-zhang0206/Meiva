@@ -13,10 +13,7 @@ from uuid import UUID
 import httpx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from base.agents.inbox.owner_write import (
-    OriginPrincipal,
-    machine_schedule_principal,
-)
+from base.agents.inbox.owner_write import OriginPrincipal, machine_schedule_principal
 from base.agents.to_user.owner_links import LinkedFilePolicy
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import RuntimeDraft, TimelineHead
@@ -177,6 +174,7 @@ def _owner_turns(
         process.clock.now,
         resolve_reply=read_reply,
         resolve_work_steps=harness.read_work_steps,
+        resolve_input_timestamp=harness.read_input_timestamp,
         cooperative_cancel=native.__contains__,
         on_timeline_head=timeline_changed,
         observe_activity=activity.record,

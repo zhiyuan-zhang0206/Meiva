@@ -336,14 +336,15 @@ async def test_owner_turn_claim_concurrent_delivery_and_freeze(tmp_path: Path) -
         return result.reply_ref
 
     runner = OwnerTurnExecutor(source, execute, _turn_time, resolve)
-    ((pending, input_fact),) = runner.read_page(AGENT, limit=1)
-    assert pending is None and input_fact.receipt == first.receipt and input_fact.content == "first"
+    (pending,) = runner.read_page(AGENT, limit=1)
+    fact = pending.fact
+    assert (pending.turn, fact.receipt, fact.content) == (None, first.receipt, "first")
 
     task = create_task(runner.run_next(AGENT))
     _ = await entered.wait()
     running = runner.read(AGENT, first.receipt.inbox_id)
     assert running is not None and running.status is OwnerTurnStatus.RUNNING
-    assert runner.read_page(AGENT, limit=1) == ((running, input_fact),)
+    assert runner.read_page(AGENT, limit=1) == (replace(pending, turn=running),)
     assert source.accept(first_request).receipt == first.receipt
     assert await runner.run_next(AGENT) is None
     source.freeze_for_transfer(AGENT)

@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.codex.transcript.output_evidence import (
+    codex_input_timestamp,
     codex_root_tool_outcomes,
     inspect_codex_rows,
 )
@@ -292,6 +293,13 @@ def _sealed_basis(home: Path, evidence: CodexOwnerRecord) -> tuple[bytes, bytes]
 
 def read_codex_owner_reply(home: Path, evidence: CodexOwnerRecord) -> str:
     return _sealed_reply(home, evidence)[0]
+
+
+def read_codex_input_timestamp(home: Path, evidence: CodexOwnerRecord, key: str) -> str | None:
+    if key != evidence.input_key:
+        return None
+    _, rows = _sealed_reply(home, evidence)
+    return codex_input_timestamp(rows, key, evidence.turn_id)
 
 
 def read_codex_reply_with_work(

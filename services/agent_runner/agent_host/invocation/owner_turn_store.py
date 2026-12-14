@@ -323,28 +323,37 @@ def publication_source_key(record: OwnerTurnRecord) -> str:
 
 def has_published_reply(conn: Connection, fact: OwnerInboundFact, generation: int) -> bool:
     record = read_turn(conn, fact.receipt.inbox_id) if has_turn_schema(conn) else None
+    return (
+        record is not None
+        and record.generation == generation
+        and record.matches(fact.receipt)
+        and reply_publication_timestamp(conn, record) is not None
+    )
+
+
+def reply_publication_timestamp(conn: Connection, record: OwnerTurnRecord) -> str | None:
     if (
-        record is None
-        or record.generation != generation
-        or not record.matches(fact.receipt)
-        or record.status is not OwnerTurnStatus.COMPLETED
+        record.status is not OwnerTurnStatus.COMPLETED
         or record.publication_id is None
         or record.result is None
         or record.result.reply_ref is None
     ):
-        return False
-    return object_of(
-        conn.execute(
-            "SELECT 1 FROM agent_publications "
-            "WHERE id = ? AND source_key = ? AND runtime_source_key = ? AND mode = ?",
-            (
-                record.publication_id,
-                publication_source_key(record),
-                publication_key(record),
-                record.result.reply_mode or "naive",
-            ),
-        ).fetchone
-    ) == (1,)
+        return None
+    query = conn.execute(
+        "SELECT created_at FROM agent_publications "
+        "WHERE id = ? AND source_key = ? AND runtime_source_key = ? AND mode = ?",
+        (
+            record.publication_id,
+            publication_source_key(record),
+            publication_key(record),
+            record.result.reply_mode or "naive",
+        ),
+    )
+    match object_of(query.fetchone):
+        case (str() as created_at,):
+            return created_at
+        case _:
+            return None
 
 
 def settle_turn(

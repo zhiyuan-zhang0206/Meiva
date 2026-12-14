@@ -11,7 +11,12 @@ from uuid import UUID
 from loguru import logger
 
 from base.agents.inbox.owner_write import AgentFrozenError, InboundRequest, NotCurrentOwnerError
-from base.agents.inbox.sqlite_store import OwnerInboundFact, read_inbound_fact, read_inbound_facts
+from base.agents.inbox.sqlite_store import (
+    OwnerInboundFact,
+    read_inbound_fact,
+    read_inbound_facts,
+    read_inbound_received_times,
+)
 from base.agents.incarnation.prior_messages import read_latest_prior_reply
 from base.agents.to_user.delivery.sqlite_store import append_publication_reference
 from base.api_contracts.runtime_event import MAX_SEQ
@@ -34,6 +39,7 @@ from services.agent_runner.agent_host.invocation.owner_turn_store import (
     read_work_steps,
     record_cancel_request,
     record_directory_activity,
+    reply_publication_timestamp,
     set_running,
     settle_turn,
 )
@@ -68,6 +74,8 @@ class OwnerTimelineEntry:
     fact: OwnerInboundFact
     work_steps: tuple[OwnerWorkStep, ...]
     may_replay_work: bool
+    received_at: str | None = None
+    reply_created_at: str | None = None
 
 
 @dataclass(slots=True)
@@ -96,6 +104,9 @@ class OwnerTurnExecutor:
     resolve_reply: Callable[[UUID, OwnerTurnResult], Awaitable[str]] | None = None
     resolve_work_steps: Callable[[UUID, OwnerTurnResult, str], OwnerWorkOutput | None] | None = (
         field(default=None, kw_only=True)
+    )
+    resolve_input_timestamp: Callable[[UUID, OwnerTurnResult, str], str | None] | None = field(
+        default=None, kw_only=True
     )
     cooperative_cancel: Callable[[UUID], bool] | None = field(default=None, kw_only=True)
     on_timeline_head: Callable[[UUID, int], None] | None = field(default=None, kw_only=True)
@@ -377,6 +388,32 @@ class OwnerTurnExecutor:
                 may_replay_work=current_generation_only and self.resolve_work_steps is not None,
             )
 
+    async def replay_input_timestamp(
+        self, agent: UUID, turn: OwnerTurnRecord, *, authorize: OwnerScopeCheck | None = None
+    ) -> str | None:
+        resolve, result = self.resolve_input_timestamp, turn.result
+        if resolve is None or result is None:
+            return None
+        try:
+            timestamp = await asyncio.to_thread(resolve, agent, result, turn.inbox_operation_id)
+            if timestamp is not None and authorize is not None:
+                await asyncio.to_thread(self._recheck_timeline_input, agent, turn, authorize)
+            return timestamp
+        except (LookupError, OSError, RuntimeError, ValueError) as error:
+            logger.debug("Owner input timestamp evidence is unavailable: {}", type(error).__name__)
+            return None
+
+    def _recheck_timeline_input(
+        self, agent: UUID, turn: OwnerTurnRecord, authorize: OwnerScopeCheck
+    ) -> None:
+        with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
+            conn,
+            state,
+        ):
+            _validate_claim(conn, agent, turn, current_generation=state.placement.generation)
+            if read_turn(conn, turn.inbox_id) != turn:
+                raise OwnerTurnNotFoundError("operator input history no longer has this turn")
+
     async def replay_timeline_work(
         self, agent: UUID, turn: OwnerTurnRecord, *, authorize: OwnerScopeCheck
     ) -> OwnerWorkOutput | None:
@@ -555,17 +592,23 @@ def _timeline_entries(
             if turn is not None and turn.generation == generation
         ),
     )
+    received = read_inbound_received_times(conn, tuple(fact.receipt.inbox_id for fact in facts))
     entries: list[OwnerTimelineEntry] = []
     for turn, fact in claimed:
         work = steps.get(fact.receipt.inbox_id, ())
+        published = None if turn is None else reply_publication_timestamp(conn, turn)
         replay = (
             may_replay_work
             and not work
             and turn is not None
-            and turn.publication_id is not None
-            and has_published_reply(conn, fact, generation)
+            and turn.generation == generation
+            and published is not None
         )
-        entries.append(OwnerTimelineEntry(turn, fact, work, replay))
+        entries.append(
+            OwnerTimelineEntry(
+                turn, fact, work, replay, received.get(fact.receipt.inbox_id), published
+            )
+        )
     return tuple(entries)
 
 

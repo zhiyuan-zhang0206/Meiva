@@ -285,6 +285,15 @@ cannot mutate Chat view state. The live roster advertises only the new
 capabilities actually granted. This grant plan leaves Agent SDK permissions
 and notification delivery outside the Chat view path.
 
+### Live Chat timestamps
+
+Live timeline entries can carry `input_created_at` and `reply_created_at` in
+ISO 8601 UTC. The Owner records the first inbox acceptance time with the
+receipt transaction. Older operator Chat entries can use the provider's timestamp when a
+sealed input is proven to belong to the same turn. The reply uses the
+matching durable publication's creation time. Each field is absent without
+its corresponding time evidence.
+
 ### Prior conversation messages
 
 The existing scoped Node timeline may include `prior_messages` before live

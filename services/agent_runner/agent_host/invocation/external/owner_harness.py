@@ -45,18 +45,21 @@ from services.agent_runner.agent_host.invocation.provider.agy_background_record 
 from services.agent_runner.agent_host.invocation.provider.agy_record import (
     AgyOwnerRecord,
     prove_agy_owner_turn,
+    read_agy_input_timestamp,
     read_agy_reply_blocks,
     read_agy_reply_with_work,
 )
 from services.agent_runner.agent_host.invocation.provider.claude_record import (
     ClaudeOwnerRecord,
     prove_owner_turn,
+    read_claude_input_timestamp,
     read_claude_reply_with_work,
     read_owner_reply,
 )
 from services.agent_runner.agent_host.invocation.provider.codex_record import (
     CodexOwnerRecord,
     prove_codex_owner_turn,
+    read_codex_input_timestamp,
     read_codex_owner_reply,
     read_codex_reply_with_work,
 )
@@ -359,6 +362,24 @@ class OwnerHarnessAdapter:
         if body is None:
             raise ValueError("Provider record does not carry a public reply")
         return body
+
+    def read_input_timestamp(self, agent: UUID, result: OwnerTurnResult, key: str) -> str | None:
+        config = self._configs.get(agent)
+        if config is None or result.harness != config.harness.value:
+            return None
+        if result.harness == "antigravity":
+            agy = AgyOwnerRecord.model_validate_json(result.evidence_ref)
+            _check_identity(result, agy.session_id, agy.turn_id)
+            if agy.provider_status != result.provider_status:
+                return None
+            return read_agy_input_timestamp(config.provider_home, agy, key)
+        if result.harness == "codex":
+            codex = CodexOwnerRecord.model_validate_json(result.evidence_ref)
+            _check_identity(result, codex.session_id, codex.turn_id)
+            return read_codex_input_timestamp(config.provider_home, codex, key)
+        claude = ClaudeOwnerRecord.model_validate_json(result.evidence_ref)
+        _check_identity(result, claude.session_id, claude.turn_id)
+        return read_claude_input_timestamp(config.provider_home, config.workspace, claude, key)
 
     def read_work_steps(
         self, agent: UUID, result: OwnerTurnResult, inbox_operation_id: str

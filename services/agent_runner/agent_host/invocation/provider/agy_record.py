@@ -251,6 +251,21 @@ def read_agy_reply_blocks(home: Path, evidence: AgyOwnerRecord) -> tuple[str, ..
     return (_body(prompt, reply),)
 
 
+def read_agy_input_timestamp(home: Path, evidence: AgyOwnerRecord, input_key: str) -> str | None:
+    if evidence.version != 2:
+        return None
+    path = agy_owner_record_path(home, evidence.session_id)
+    _, prompt, _ = _projection_rows(
+        _sealed_span(path, evidence), evidence.start, evidence.planner_offsets
+    )
+    raw = prompt.fields.get("created_at")
+    if not isinstance(raw, str) or not _has_current_bound_input(
+        path, evidence.start, prompt, input_key
+    ):
+        return None
+    return raw
+
+
 def read_agy_reply_with_work(
     home: Path,
     evidence: AgyOwnerRecord,

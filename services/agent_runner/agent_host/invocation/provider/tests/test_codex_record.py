@@ -11,6 +11,7 @@ from services.agent_runner.agent_host.invocation.provider.codex_record import (
     CodexOwnerRecordError,
     capture_codex_record_floor,
     prove_codex_owner_turn,
+    read_codex_input_timestamp,
     read_codex_owner_reply,
     read_codex_reply_with_work,
 )
@@ -113,6 +114,8 @@ def test_codex_reply_proof_pins_native_input_turn_and_prefix(tmp_path: Path) -> 
 
     _ = path.write_text(record + '{"type":"future-provider-row"}\n', encoding="utf-8")
     assert read_codex_owner_reply(home, accepted) == "answer"
+    assert read_codex_input_timestamp(home, accepted, _KEY) == "2026-12-12T00:00:00Z"
+    assert read_codex_input_timestamp(home, accepted, "another operation") is None
 
     _ = path.write_text(record.replace("answer", "edited"), encoding="utf-8")
     with pytest.raises(CodexOwnerRecordError, match="sealed span"):

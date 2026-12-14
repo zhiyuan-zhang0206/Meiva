@@ -22,6 +22,7 @@ from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from services.agent_runner.agent_host.invocation.provider.claude_record import (
     prove_owner_turn,
+    read_claude_input_timestamp,
     read_owner_reply,
 )
 from services.agent_runner.agent_host.invocation.provider.owner_turn import (
@@ -98,6 +99,9 @@ async def test_fresh_and_resume_use_the_same_record_in_separate_processes(
     assert resumed.session_id == first.session_id
     assert read_owner_reply(config.provider_home, config.workspace, one) == "reply 1: first"
     assert read_owner_reply(config.provider_home, config.workspace, two) == "reply 2: next"
+    native_time = read_claude_input_timestamp(config.provider_home, config.workspace, two, "key-2")
+    assert native_time is not None and native_time.endswith("+00:00")
+    assert read_claude_input_timestamp(config.provider_home, config.workspace, two, "key-1") is None
     assert _launches(config)[0].startswith(f"new {first.session_id} ")
     assert _launches(config)[1].startswith(f"resume {first.session_id} ")
     assert len({line.split()[-1] for line in _launches(config)}) == 2

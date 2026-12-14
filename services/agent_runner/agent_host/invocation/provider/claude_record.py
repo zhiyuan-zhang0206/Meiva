@@ -12,6 +12,7 @@ from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.output_evidence import (
     ClaudeRecordFloor,
     LocatorMiss,
+    RowRef,
     inspect_claude_append,
     inspect_claude_rows,
     read_claude_record_append,
@@ -106,6 +107,18 @@ def read_owner_reply(home: Path, workspace: Path, evidence: ClaudeOwnerRecord) -
     return _reply_text(rows, evidence, _stop_message(rows[-1], evidence))
 
 
+def read_claude_input_timestamp(
+    home: Path, workspace: Path, evidence: ClaudeOwnerRecord, input_key: str
+) -> str | None:
+    rows = _sealed_rows(home, workspace, evidence)
+    anchor = _sealed_input(rows, evidence, input_key)
+    if anchor is None:
+        return None
+    row = next(row for row in rows if row.offset == anchor.offset)
+    raw = row.fields.get("timestamp")
+    return raw if isinstance(raw, str) else None
+
+
 def read_claude_reply_with_work(
     home: Path,
     workspace: Path,
@@ -148,8 +161,15 @@ def _sealed_rows(home: Path, workspace: Path, evidence: ClaudeOwnerRecord) -> tu
 def _sealed_work_steps(
     rows: tuple[RecordRow, ...], evidence: ClaudeOwnerRecord, input_key: str
 ) -> tuple[OwnerWorkStep, ...]:
+    anchor = _sealed_input(rows, evidence, input_key)
+    return () if anchor is None else _project_work(rows, evidence.session_id, anchor.end)
+
+
+def _sealed_input(
+    rows: tuple[RecordRow, ...], evidence: ClaudeOwnerRecord, input_key: str
+) -> RowRef | None:
     if key_uuid(input_key) != evidence.turn_id:
-        return ()
+        return None
     binding = RecordBinding(evidence.session_id, evidence.session_id, 1)
     observed = inspect_claude_rows(rows, InputAttempt(binding, input_key, input_key))
     anchor, stop = observed.input_row, observed.seal_row
@@ -161,8 +181,8 @@ def _sealed_work_steps(
         or stop.end != rows[-1].end
         or not isinstance(observed.reconciled.output, ConfirmedOutput)
     ):
-        return ()
-    return _project_work(rows, evidence.session_id, anchor.end)
+        return None
+    return anchor
 
 
 def _project_work(

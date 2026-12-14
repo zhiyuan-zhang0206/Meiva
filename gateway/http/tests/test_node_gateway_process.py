@@ -3,6 +3,7 @@ import json
 import os
 import sys
 from collections.abc import Callable
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -61,6 +62,8 @@ class _Entry(TypedDict):
     result: _Result | None
     reply: str | None
     publication_id: NotRequired[int | None]
+    input_created_at: NotRequired[str]
+    reply_created_at: NotRequired[str]
 
 
 class _Page(TypedDict):
@@ -197,6 +200,12 @@ async def _completed(
     return entry
 
 
+def _assert_utc(entry: _Entry, key: Literal["input_created_at", "reply_created_at"]) -> None:
+    stamp = entry.get(key)
+    assert isinstance(stamp, str)
+    assert datetime.fromisoformat(stamp).tzinfo == UTC
+
+
 async def test_prefix_replies_keep_only_explicit_public_text_across_owner_restart(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
@@ -220,12 +229,16 @@ async def test_prefix_replies_keep_only_explicit_public_text_across_owner_restar
             unmarked = await _submit(web, "prefix-unmarked", "render unmarked fixture")
             public = await _completed(web, shown["inbox_id"], "public fixture reply")
             assert public.get("publication_id") is not None
+            _assert_utc(public, "input_created_at")
+            _assert_utc(public, "reply_created_at")
             for item in (withheld, unmarked):
                 entry = await _completed(web, item["inbox_id"], None)
                 assert "publication_id" in entry and entry["publication_id"] is None
+                _assert_utc(entry, "input_created_at")
+                assert "reply_created_at" not in entry
         async with serve_fixture(home, "owner-cold.log", owner):
             _ = await get_when(web, "/api/node/agents", lambda reply: reply.status_code == 200)
-            _ = await _completed(web, shown["inbox_id"], "public fixture reply")
+            assert await _completed(web, shown["inbox_id"], "public fixture reply") == public
             timeline = await web.get(f"{_AGENT_ROUTE}/timeline")
             assert timeline.status_code == 200
             assert "private fixture reply" not in timeline.text

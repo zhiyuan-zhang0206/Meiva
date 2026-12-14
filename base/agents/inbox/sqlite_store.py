@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from sqlite3 import Connection
 from uuid import UUID
@@ -27,6 +28,12 @@ CREATE TABLE IF NOT EXISTS owner_inbox (
     kind TEXT NOT NULL,
     content TEXT NOT NULL,
     payload_json TEXT
+) STRICT
+"""
+_RECEIVED_SCHEMA = """
+CREATE TABLE IF NOT EXISTS owner_inbox_received (
+    inbox_id INTEGER PRIMARY KEY REFERENCES owner_inbox (id) ON DELETE CASCADE,
+    received_at TEXT NOT NULL
 ) STRICT
 """
 _RECEIPT_SCHEMA = """
@@ -136,7 +143,37 @@ def insert_inbound(
             operation_id,
         ),
     )
+    _ = conn.execute(_RECEIVED_SCHEMA)
+    _ = conn.execute(
+        "INSERT INTO owner_inbox_received (inbox_id, received_at) "
+        "VALUES (?, strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now'))",
+        (inbox_id,),
+    )
     return receipt
+
+
+def read_inbound_received_times(conn: Connection, inbox_ids: tuple[int, ...]) -> dict[int, str]:
+    if (
+        not inbox_ids
+        or conn.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'owner_inbox_received'"
+        ).fetchone()
+        is None
+    ):
+        return {}
+    rows = conn.execute(
+        "SELECT inbox_id, received_at FROM owner_inbox_received "
+        "WHERE inbox_id IN (SELECT value FROM json_each(?))",
+        (json.dumps(inbox_ids),),
+    )
+    times: dict[int, str] = {}
+    for row in object_sequence(rows.fetchall()):
+        match row:
+            case (int() as inbox_id, str() as received_at):
+                times[inbox_id] = received_at
+            case _:
+                raise ValueError("Malformed inbox receipt timestamp")
+    return times
 
 
 def _is_node_operator_chat_key(key: str) -> bool:

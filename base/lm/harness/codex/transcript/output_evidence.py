@@ -101,9 +101,10 @@ def inspect_codex_rows(
         rollout_row_matches_thread(row.fields, attempt.binding.session) for row in rows
     ):
         return ReconciledInput(attempt, "unknown", Indeterminate("source_changed"))
-    anchor = _input(rows, attempt.input_key)
-    if anchor is None or (receipt is not None and anchor != receipt):
+    matched = _input(rows, attempt.input_key)
+    if matched is None or (receipt is not None and matched[0] != receipt):
         return ReconciledInput(attempt, "unknown", Indeterminate("ambiguous"))
+    anchor, _ = matched
     attribution = VerifiedInputBinding("provider_key", attempt.input_key, anchor.item_id)
     empty_mirror = (
         _explicit_empty_mirror(rows, anchor, attempt.binding.session)
@@ -124,12 +125,21 @@ def rollout_row_matches_thread(row: Mapping[str, object], thread: str) -> bool:
     )
 
 
+def codex_input_timestamp(rows: Sequence[RecordRow], input_key: str, turn_id: str) -> str | None:
+    matched = _input(rows, input_key)
+    if matched is None or matched[0].turn_id != turn_id:
+        return None
+    raw = matched[1].fields.get("timestamp")
+    return raw if isinstance(raw, str) else None
+
+
 def codex_root_tool_outcomes(
     rows: Sequence[RecordRow], input_key: str, turn_id: str
 ) -> Iterator[tuple[str, str, ToolStatus]]:
-    anchor = _input(rows, input_key)
-    if anchor is None or anchor.turn_id != turn_id:
+    matched = _input(rows, input_key)
+    if matched is None or matched[0].turn_id != turn_id:
         return
+    anchor, _ = matched
     admitted = False
     for row in rows:
         event = _payload(row)
@@ -166,8 +176,8 @@ def _item(event: Mapping[str, object]) -> Mapping[str, object]:
     return item if is_object_dict(item) else {}
 
 
-def _input(rows: Sequence[RecordRow], key: str) -> CodexInputReceipt | None:
-    found: list[CodexInputReceipt] = []
+def _input(rows: Sequence[RecordRow], key: str) -> tuple[CodexInputReceipt, RecordRow] | None:
+    found: list[tuple[CodexInputReceipt, RecordRow]] = []
     for row in rows:
         event = _payload(row)
         if row.fields.get("type") != "event_msg" or event.get("type") != "item_completed":
@@ -178,7 +188,7 @@ def _input(rows: Sequence[RecordRow], key: str) -> CodexInputReceipt | None:
         turn, item_id = event.get("turn_id"), item.get("id")
         if not isinstance(turn, str) or not turn or not isinstance(item_id, str) or not item_id:
             return None
-        found.append(CodexInputReceipt(turn, item_id))
+        found.append((CodexInputReceipt(turn, item_id), row))
     return found[0] if len(found) == 1 else None
 
 

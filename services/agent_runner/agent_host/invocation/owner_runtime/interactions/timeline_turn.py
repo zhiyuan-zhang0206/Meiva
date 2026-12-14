@@ -1,4 +1,5 @@
 import logging
+from datetime import UTC, datetime
 from uuid import UUID
 
 from base.agents.inbox.owner_write import OriginPrincipal
@@ -46,6 +47,7 @@ async def render_timeline_entry(
             replay_scope=authorize if user_chat and item.may_replay_work else None,
         )
     )
+    details.update(await _timeline_times(turns, agent, item, authorize, user_chat=user_chat))
     quote = owner_chat_quote(fact.payload_json)
     attachments = inbound_attachments(fact.payload_json)
     if attachments:
@@ -100,3 +102,31 @@ def _work_fields(work_steps: tuple[OwnerWorkStep, ...]) -> dict[str, object]:
     if not work_steps:
         return {}
     return {"work_steps": [step.model_dump(mode="json") for step in work_steps]}
+
+
+async def _timeline_times(
+    turns: OwnerTurnExecutor,
+    agent: UUID,
+    item: OwnerTimelineEntry,
+    authorize: OwnerScopeCheck | None,
+    *,
+    user_chat: bool,
+) -> dict[str, str]:
+    received_at = item.received_at
+    if user_chat and received_at is None and item.turn is not None:
+        received_at = await turns.replay_input_timestamp(agent, item.turn, authorize=authorize)
+    times = {
+        "input_created_at": _utc_iso(received_at),
+        "reply_created_at": _utc_iso(item.reply_created_at),
+    }
+    return {key: value for key, value in times.items() if value is not None}
+
+
+def _utc_iso(value: str | None) -> str | None:
+    if value is None:
+        return None
+    try:
+        stamp = datetime.fromisoformat(value)
+        return stamp.astimezone(UTC).isoformat() if stamp.utcoffset() is not None else None
+    except (ValueError, OverflowError):
+        return None
