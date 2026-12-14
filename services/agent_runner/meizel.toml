@@ -2,5 +2,6 @@ exports = ["agent_host", "agent_ops", "exec_host", "pty_sessions", "tests", "und
 
 [uses]
 "agent_host" = ["understanding"]
+"agent_host/invocation/owner_runtime/tests/test_owner_shells.py" = ["pty_sessions/daemon.py"]
 "exec_host/tests/test_startup_preserves_exec.py" = ["agent_host/daemon.py"]
 "agent_ops" = ["tests"]

@@ -48,6 +48,7 @@ from . import cluster_read as signed_directory
 from .birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_managed_birth
 from .config import AgentConfig, ManagedBirthFacts, NodeConfig, PeerConfig
 from .interactions.activity import OWNER_ACTIVITY_PATH, LocalOwnerActivity
+from .interactions.owner_shells import OwnerShells
 from .interactions.questions import OwnerQuestions
 from .interactions.runtime_overrides import (
     RUNTIME_PATH,
@@ -70,11 +71,7 @@ from .peer.machine_peer_wire import (
     MachineScheduleGrant,
     verify_machine_schedule_grant,
 )
-from .peer.operator_activity import (
-    OperatorActivity,
-    WorkerIdentity,
-    managed_worker,
-)
+from .peer.operator_activity import OperatorActivity, WorkerIdentity, managed_worker
 from .peer.operator_relay import OperatorRelay, configure_operator_relay
 from .peer.operator_wire import MAX_OPERATOR_REQUEST, OPERATOR_PEER_PATH
 from .peer.owner_status import LiveOwnerStatusPeer, owner_status
@@ -228,7 +225,7 @@ async def serve_owner(
     inbox, outbox = QueueWake(loop), QueueWake(loop)
     operator = OriginPrincipal(f"operator:{config.cluster}")
     known = {OriginPrincipal(f"agent:{entry.agent}") for entry in (*config.agents, *config.routes)}
-    known.add(operator)
+    known.update((operator, OriginPrincipal("system")))
     if config.machine_schedules is not None:
         known.add(machine_schedule_principal(config.node))
     remote_machines: set[tuple[OriginPrincipal, UUID]] = set()
@@ -300,8 +297,9 @@ async def serve_owner(
             else AgentMessageDelivery(writes, managed.sign, outbox.wake)
         )
         watch = _start_live_chat(process, active)
+        shells = OwnerShells(writes, home, process.clock.now, token_factory=process.read_nonce)
         sdk = await _start_sdk(
-            serving, process, writes, peer, home, provisioned.aliases, delivery, watch
+            serving, process, writes, peer, home, provisioned.aliases, delivery, watch, shells
         )
         harness = await open_runtime_harnesses(
             runtime,
@@ -340,6 +338,7 @@ async def serve_owner(
             provider_roster,
             watch,
             activity,
+            shells,
         )
 
 
@@ -423,6 +422,7 @@ async def _run_live_services(
     provider_roster: dict[UUID, Harness],
     watch: LiveChatWatch | None,
     activity: LocalOwnerActivity,
+    shells: OwnerShells,
 ) -> None:
     config = process.config
     peer = _register_agent_calls(process, writes, turns, delivery, sdk, peer)
@@ -503,6 +503,7 @@ async def _run_live_services(
             harness.schedule_work,
             harness.models,
             worker_identities,
+            shells.active_count,
         )
         operator_relay = configure_operator_relay(
             config,
@@ -548,6 +549,7 @@ async def _run_live_services(
         for agent in active:
             workers.start(agent)
         _ = tasks.create_task(sweep_queues(inbox, outbox, stop))
+        _ = tasks.create_task(shells.sweep_loop(stop))
         _ = tasks.create_task(harness.monitor(stop, poll_s=config.poll_s))
         start_schedule_tasks(
             tasks,
@@ -596,6 +598,7 @@ async def _start_sdk(
     aliases: LegacyAgentAliases | None,
     delivery: AgentMessageDelivery | None,
     watch: LiveChatWatch | None,
+    shells: OwnerShells,
 ) -> OwnerSDKServer | None:
     targets = process.config.approved_schedule_targets()
     directory = None if peer is None or peer.cluster_read is None else peer.cluster_read.directory
@@ -625,6 +628,7 @@ async def _start_sdk(
         None
         if watch is None
         else lambda agent, generation: watch.publish(agent, generation, TimelineHead()),
+        shells=shells,
     )
     return await serving.enter_async_context(serve_owner_sdk(authority, euid=process.euid))
 

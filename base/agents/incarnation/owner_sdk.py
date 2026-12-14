@@ -1,7 +1,7 @@
 import socket
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, NoReturn
 from uuid import UUID
 
 from pydantic import (
@@ -87,6 +87,104 @@ class QuestionsAsked(_Wire):
 
 class QuestionClosed(_Wire):
     result: Literal["question_closed"] = "question_closed"
+
+
+type ShellNotifyPolicy = Literal["always", "on_failure", "never"]
+type ShellSessionId = Annotated[int, Field(ge=0, le=2**53 - 1)]
+
+
+class AllocateShellSession(_Wire):
+    action: Literal["shell_allocate"] = "shell_allocate"
+    label: Annotated[str, Field(min_length=1, max_length=128)] | None = None
+    cwd: Annotated[str, Field(min_length=1, max_length=4096)]
+    ttl_seconds: Annotated[float, Field(gt=0, le=259_200)]
+    is_background: bool = False
+    notify_policy: ShellNotifyPolicy | None = None
+    log_path: Annotated[str, Field(min_length=1, max_length=4096)] | None = None
+
+
+class RenewShellSession(_Wire):
+    action: Literal["shell_renew"] = "shell_renew"
+    session_id: ShellSessionId
+    ttl_seconds: Annotated[float, Field(gt=0, le=259_200)]
+
+
+class ReleaseShellSession(_Wire):
+    action: Literal["shell_release"] = "shell_release"
+    session_id: ShellSessionId
+
+
+class ListShellSessions(_Wire):
+    action: Literal["shell_list"] = "shell_list"
+
+
+class CompleteBackgroundShell(_Wire):
+    action: Literal["shell_complete_background"] = "shell_complete_background"
+    agent: UUID7 | None = None
+    session_id: ShellSessionId
+    exit_code: Annotated[int, Field(ge=0, le=255)]
+    completion_token: Annotated[str, Field(min_length=1, max_length=256)] | None = None
+
+
+type OwnerShellCall = (
+    AllocateShellSession
+    | RenewShellSession
+    | ReleaseShellSession
+    | ListShellSessions
+    | CompleteBackgroundShell
+)
+
+
+class ShellSessionRow(_Wire):
+    session_id: int
+    pty_name: str
+    label: str | None
+    cwd: str
+    created_at: AwareDatetime
+    expires_at: AwareDatetime
+    is_background: bool
+    notify_policy: ShellNotifyPolicy | None = None
+    log_path: str | None = None
+
+
+class ShellSessionAllocated(_Wire):
+    result: Literal["shell_allocated"] = "shell_allocated"
+    session_id: int
+    pty_name: str
+    pty_socket: Path
+    expires_at: AwareDatetime
+    completion_token: str | None = None
+    log_path: str | None = None
+
+
+class ShellSessionRenewed(_Wire):
+    result: Literal["shell_renewed"] = "shell_renewed"
+    previous_expires_at: AwareDatetime
+    expires_at: AwareDatetime
+
+
+class ShellSessionReleased(_Wire):
+    result: Literal["shell_released"] = "shell_released"
+
+
+class ShellSessionsListed(_Wire):
+    result: Literal["shell_listed"] = "shell_listed"
+    sessions: tuple[ShellSessionRow, ...]
+    pty_socket: Path
+
+
+class BackgroundShellCompleted(_Wire):
+    result: Literal["shell_background_completed"] = "shell_background_completed"
+    delivered: bool
+
+
+type OwnerShellResult = (
+    ShellSessionAllocated
+    | ShellSessionRenewed
+    | ShellSessionReleased
+    | ShellSessionsListed
+    | BackgroundShellCompleted
+)
 
 
 type ScheduleCallOrdinal = Annotated[int, Field(gt=0, le=2**63 - 1)]
@@ -229,6 +327,8 @@ class OwnerSDKRefusal(_Wire):
         "cluster_unavailable",
         "schedule_not_found",
         "question_not_found",
+        "shell_not_found",
+        "shell_expired",
     ]
 
 
@@ -243,6 +343,7 @@ type OwnerSDKRequest = (
     | OwnerAgentCall
     | AskUser
     | CloseUserQuestion
+    | OwnerShellCall
 )
 type OwnerSDKResult = (
     CallerIdentity
@@ -255,6 +356,7 @@ type OwnerSDKResult = (
     | OwnerAgentResult
     | QuestionsAsked
     | QuestionClosed
+    | OwnerShellResult
 )
 
 OWNER_SDK_REQUEST: TypeAdapter[OwnerSDKRequest] = TypeAdapter(
@@ -362,6 +464,67 @@ class OwnerSDKClient:
             raise OwnerSDKError("Node owner SDK returned another response")
         return response.rows[0]
 
+    def allocate_shell(
+        self,
+        *,
+        cwd: str,
+        ttl_seconds: float,
+        label: str | None = None,
+        is_background: bool = False,
+        notify_policy: ShellNotifyPolicy | None = None,
+        log_path: str | None = None,
+    ) -> ShellSessionAllocated:
+        response = self._request(
+            AllocateShellSession(
+                label=label,
+                cwd=cwd,
+                ttl_seconds=ttl_seconds,
+                is_background=is_background,
+                notify_policy=notify_policy,
+                log_path=log_path,
+            )
+        )
+        if not isinstance(response, ShellSessionAllocated):
+            raise OwnerSDKError("Node owner SDK returned another response")
+        return response
+
+    def renew_shell(self, session_id: int, ttl_seconds: float) -> ShellSessionRenewed:
+        response = self._request(RenewShellSession(session_id=session_id, ttl_seconds=ttl_seconds))
+        if not isinstance(response, ShellSessionRenewed):
+            raise OwnerSDKError("Node owner SDK returned another response")
+        return response
+
+    def release_shell(self, session_id: int) -> None:
+        response = self._request(ReleaseShellSession(session_id=session_id))
+        if not isinstance(response, ShellSessionReleased):
+            raise OwnerSDKError("Node owner SDK returned another response")
+
+    def list_shells(self) -> ShellSessionsListed:
+        response = self._request(ListShellSessions())
+        if not isinstance(response, ShellSessionsListed):
+            raise OwnerSDKError("Node owner SDK returned another response")
+        return response
+
+    def complete_background_shell(
+        self,
+        session_id: int,
+        exit_code: int,
+        *,
+        agent: UUID | None = None,
+        completion_token: str | None = None,
+    ) -> bool:
+        response = self._request(
+            CompleteBackgroundShell(
+                agent=agent,
+                session_id=session_id,
+                exit_code=exit_code,
+                completion_token=completion_token,
+            )
+        )
+        if not isinstance(response, BackgroundShellCompleted):
+            raise OwnerSDKError("Node owner SDK returned another response")
+        return response.delivered
+
     def _schedule_request(self, request: ReserveScheduleCall | SendFromSchedule) -> OwnerSDKResult:
         try:
             return self._request(request)
@@ -374,7 +537,13 @@ class OwnerSDKClient:
             raise OwnerSDKError("Node owner SDK request is too large")
         read = isinstance(
             request,
-            (ReadAgentDirectory, ReadScheduleDirectory, ReadScheduleDetails, ReadAgentLastMessage),
+            (
+                ReadAgentDirectory,
+                ReadScheduleDirectory,
+                ReadScheduleDetails,
+                ReadAgentLastMessage,
+                ListShellSessions,
+            ),
         )
         timeout = 20 if read or isinstance(request, InterruptAgent) else 6
         limit = OWNER_SDK_READ_LIMIT if read else OWNER_SDK_FRAME_LIMIT
@@ -394,10 +563,25 @@ class OwnerSDKClient:
         except ValidationError as exc:
             raise OwnerSDKError("Node owner SDK response is invalid") from exc
         if isinstance(reply, OwnerSDKRefusal):
-            if isinstance(request, CloseUserQuestion):
-                if reply.reason == "question_not_found":
-                    raise LookupError(f"question {request.id} does not exist")
-                if reply.reason == "operation_conflict":
-                    raise ValueError(f"question {request.id} is no longer open")
-            raise OwnerSDKError(f"Node owner SDK refused the operation: {reply.reason}")
+            self._raise_refusal(request, reply.reason)
         return reply
+
+    @staticmethod
+    def _raise_refusal(request: OwnerSDKRequest, reason: str) -> NoReturn:
+        if isinstance(request, CloseUserQuestion):
+            if reason == "question_not_found":
+                raise LookupError(f"question {request.id} does not exist")
+            if reason == "operation_conflict":
+                raise ValueError(f"question {request.id} is no longer open")
+        if isinstance(request, RenewShellSession):
+            if reason == "shell_not_found":
+                raise RuntimeError(
+                    f"session {request.session_id} has no TTL row — "
+                    "a pre-mandate session cannot be renewed"
+                )
+            if reason == "shell_expired":
+                raise ValueError(
+                    f"session {request.session_id} is already past its TTL — "
+                    "expired sessions are reclaimed automatically; renew before the deadline"
+                )
+        raise OwnerSDKError(f"Node owner SDK refused the operation: {reason}")
