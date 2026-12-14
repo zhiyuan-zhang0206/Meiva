@@ -192,6 +192,48 @@ def _fixture_response(prompt: str, record: Path, session: str, key: str) -> str:
     return _sdk_ask() if prompt == "fixture ask user" else _stream_fixture(record, session, key)
 
 
+def _work_fixture(record: Path, common: dict[str, object], key: str, *, live: bool) -> str:
+    use = f"tool-use-{key}"
+    result = f"tool-result-{key}"
+    call = {
+        "id": f"message-{use}",
+        "role": "assistant",
+        "model": "claude-sonnet-5-5",
+        "stop_reason": "tool_use",
+        "content": [
+            {
+                "type": "tool_use",
+                "id": "fixture-provider-secret",
+                "name": "WebSearch",
+                "input": {"query": "fixture-private-query"},
+            }
+        ],
+    }
+    _append(record, dict(common, type="assistant", uuid=use, parentUuid=key, message=call))
+    if live:
+        _emit({"type": "assistant", "message": call, "session_id": common["sessionId"]})
+        deadline = monotonic() + 20
+        while not (record.parent / "release-work-fixture").is_file():
+            if monotonic() >= deadline:
+                raise TimeoutError("live work test did not release the provider")
+            sleep(0.01)
+    message = {
+        "role": "user",
+        "content": [
+            {
+                "type": "tool_result",
+                "tool_use_id": "fixture-provider-secret",
+                "is_error": False,
+                "content": "fixture-private-result",
+            }
+        ],
+    }
+    _append(record, dict(common, type="user", uuid=result, parentUuid=use, message=message))
+    if live:
+        _emit({"type": "user", "message": message, "session_id": common["sessionId"]})
+    return result
+
+
 def _reply_to_attachment(prompt: str) -> str | None:
     marker = "Files attached to the user's message (relative to this workspace):\n"
     _, mark, note = prompt.partition(marker)
@@ -294,7 +336,7 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
         raise TypeError("expected the input message")
     prompt, images = _input_blocks(content.get("content"))
     _assert_inline_image(prompt, images)
-    common = {
+    common: dict[str, object] = {
         "sessionId": session,
         "timestamp": datetime.now(UTC).isoformat(),
         "isSidechain": False,
@@ -327,6 +369,11 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
         answer = _environment_reply()
     if prompt == "read fixture permission mode":
         answer = sys.argv[sys.argv.index("--permission-mode") + 1]
+    stop_parent = (
+        _work_fixture(record, common, key, live=prompt == "fixture work step")
+        if prompt in {"fixture work step", "fixture legacy work"}
+        else key
+    )
     message = {
         "role": "assistant",
         "id": f"msg-{key}",
@@ -337,7 +384,13 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
     if prompt != "omit transcript stop":
         _append(
             record,
-            dict(common, type="assistant", uuid="stop-" + key, parentUuid=key, message=message),
+            dict(
+                common,
+                type="assistant",
+                uuid="stop-" + key,
+                parentUuid=stop_parent,
+                message=message,
+            ),
         )
     _emit({"type": "assistant", "message": message, "session_id": session})
     _emit(

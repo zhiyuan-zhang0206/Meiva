@@ -131,7 +131,7 @@ for the gateway-to-host hop.
 | Method and path | Behavior |
 | --- | --- |
 | `GET /api/node/agents` | List this host's local agent UUIDs, harnesses, and owner generations. |
-| `GET /api/node/agents/{agent}/timeline` | Read input, status, and available provider reply evidence in inbox order. Supply `after_id` and `limit` to continue at `next_after_id`. |
+| `GET /api/node/agents/{agent}/timeline` | Read input, status, available provider replies, and optional work steps in inbox order. Supply `after_id` and `limit` to continue at `next_after_id`. |
 | `POST /api/node/agents/{agent}/turns/{inbox_id}/cancel` | Stop one claimed turn using its decimal inbox ID and placement `generation`. Retries target the same claim. |
 | `POST /api/node/agents/{agent}/inbox` | Submit `operation_key` and `content`. Reuse the same operation key and content to retrieve the receipt without adding another inbox row. |
 
@@ -140,6 +140,21 @@ returns 503 when the local host is unavailable. The owner remains responsible
 for persistent deduplication, resume, provider evidence, and the publication
 projection. The existing `python -m gateway` entry continues to serve the
 legacy API.
+
+### Live Chat work steps
+
+An operator Chat turn may include `work_steps` on the existing timeline entry.
+Each step has a turn-local string `id`, a fixed display `name`, and the last
+observed `status` (`running`, `completed`, or `failed`). A step without a proven
+result retains its observed status. The Owner keeps up to 64 steps for a turn.
+The step summaries carry neither provider identifiers nor payloads.
+
+The current Owner uses the same scoped timeline grant for both steps and
+replies. The existing `timeline_head` SSE event asks clients to read the page
+again, including updates to an entry with the same inbox ID. The persisted
+page supplies the steps after browser or Owner restart, on either ingress.
+An older, completed Claude turn can also supply steps from its verified
+public reply record. Imported text-only messages keep their existing shape.
 
 ### Live Chat roster metadata
 

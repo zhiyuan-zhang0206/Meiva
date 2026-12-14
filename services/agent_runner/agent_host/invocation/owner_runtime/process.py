@@ -176,6 +176,7 @@ def _owner_turns(
         execute,
         process.clock.now,
         resolve_reply=read_reply,
+        resolve_work_steps=harness.read_work_steps,
         cooperative_cancel=native.__contains__,
         on_timeline_head=timeline_changed,
         observe_activity=activity.record,
@@ -527,11 +528,10 @@ def _operator_relay(
     grants = load_operator_grants(
         tuple(grant.evidence() for grant in config.operator_peer_grants), trust, node=config.node
     )
-    remote = any(grant.ingress != grant.audience for grant in grants)
-    if remote and (peer is None or process.read_nonce is None):
-        raise ValueError(
-            "operator relay requires the enrolled peer listener and request randomness"
-        )
+    if (peer is None or process.read_nonce is None) and any(
+        grant.ingress != grant.audience for grant in grants
+    ):
+        raise ValueError("Remote operator relay needs an enrolled peer listener and request nonce")
     if peer is not None and any(
         grant.ingress == config.node
         and grant.audience != config.node

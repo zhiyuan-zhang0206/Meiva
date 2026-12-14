@@ -1,7 +1,7 @@
 # meiva:link docs/future/runner-local-authority.md
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from sqlite3 import Connection
@@ -22,6 +22,7 @@ from services.agent_runner.agent_host.invocation.owner_local import (
 from services.agent_runner.agent_host.invocation.owner_native_stop import has_native_admission
 from services.agent_runner.agent_host.invocation.owner_turn_store import (
     ensure_turn_schema,
+    has_published_reply,
     has_turn_schema,
     latest_completed,
     latest_turn,
@@ -30,6 +31,7 @@ from services.agent_runner.agent_host.invocation.owner_turn_store import (
     publication_source_key,
     read_by_publication,
     read_turn,
+    read_work_steps,
     record_cancel_request,
     record_directory_activity,
     set_running,
@@ -43,6 +45,7 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnRecord,
     OwnerTurnResult,
     OwnerTurnStatus,
+    OwnerWorkStep,
 )
 
 _TURN_INBOUND_KINDS = frozenset({"chat", "message"})
@@ -54,6 +57,17 @@ class OwnerTurnNotFoundError(LookupError): ...
 
 
 class OwnerTurnGenerationMismatchError(ValueError): ...
+
+
+type OwnerWorkOutput = tuple[str, tuple[OwnerWorkStep, ...]]
+
+
+@dataclass(frozen=True, slots=True)
+class OwnerTimelineEntry:
+    turn: OwnerTurnRecord | None
+    fact: OwnerInboundFact
+    work_steps: tuple[OwnerWorkStep, ...]
+    may_replay_work: bool
 
 
 @dataclass(slots=True)
@@ -80,6 +94,9 @@ class OwnerTurnExecutor:
     execute: Callable[[OwnerTurnInput], Awaitable[OwnerTurnResult]]
     now: Callable[[], datetime]
     resolve_reply: Callable[[UUID, OwnerTurnResult], Awaitable[str]] | None = None
+    resolve_work_steps: Callable[[UUID, OwnerTurnResult, str], OwnerWorkOutput | None] | None = (
+        field(default=None, kw_only=True)
+    )
     cooperative_cancel: Callable[[UUID], bool] | None = field(default=None, kw_only=True)
     on_timeline_head: Callable[[UUID, int], None] | None = field(default=None, kw_only=True)
     observe_activity: Callable[[UUID, OwnerTurnRecord], None] | None = field(
@@ -332,7 +349,7 @@ class OwnerTurnExecutor:
         descending: bool = False,
         authorize: OwnerScopeCheck | None = None,
         current_generation_only: bool = False,
-    ) -> tuple[tuple[OwnerTurnRecord | None, OwnerInboundFact], ...]:
+    ) -> tuple[OwnerTimelineEntry, ...]:
         if (
             type(after_id) is not int
             or not 0 <= after_id <= MAX_SEQ
@@ -353,16 +370,40 @@ class OwnerTurnExecutor:
                 descending=descending,
                 generation=state.placement.generation if current_generation_only else None,
             )
-            exists = has_turn_schema(conn)
-            return tuple(
-                (
-                    _turn_for_fact(
-                        conn, fact, exists=exists, generation=state.placement.generation
-                    ),
-                    fact,
-                )
-                for fact in facts
+            return _timeline_entries(
+                conn,
+                facts,
+                state.placement.generation,
+                may_replay_work=current_generation_only and self.resolve_work_steps is not None,
             )
+
+    async def replay_timeline_work(
+        self, agent: UUID, turn: OwnerTurnRecord, *, authorize: OwnerScopeCheck
+    ) -> OwnerWorkOutput | None:
+        resolve, result = self.resolve_work_steps, turn.result
+        if resolve is None or result is None:
+            return None
+        try:
+            output = await asyncio.to_thread(resolve, agent, result, turn.inbox_operation_id)
+        except (LookupError, OSError, RuntimeError, ValueError) as error:
+            logger.debug("Owner work evidence is unavailable: {}", type(error).__name__)
+            return None
+        if output is not None:
+            await asyncio.to_thread(self._recheck_timeline_work, agent, turn, authorize)
+        return output
+
+    def _recheck_timeline_work(
+        self, agent: UUID, turn: OwnerTurnRecord, authorize: OwnerScopeCheck
+    ) -> None:
+        with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
+            conn,
+            state,
+        ):
+            if state.placement.generation != turn.generation:
+                raise OwnerTurnGenerationMismatchError("operator work history scope changed")
+            fact = read_inbound_fact(conn, agent, turn.inbox_id)
+            if fact is None or not has_published_reply(conn, fact, turn.generation):
+                raise OwnerTurnNotFoundError("operator work history no longer has a publication")
 
     async def read_publication_reply(self, agent: UUID, runtime_source_key: bytes) -> str | None:
         with self.writes.local_turn_transaction(agent, write=False) as (conn, state):
@@ -492,6 +533,40 @@ def _turn_for_fact(
     if record is not None and not record.matches(fact.receipt):
         raise ValueError("owner turn no longer matches its accepted inbox receipt")
     return record
+
+
+def _timeline_entries(
+    conn: Connection,
+    facts: Sequence[OwnerInboundFact],
+    generation: int,
+    *,
+    may_replay_work: bool,
+) -> tuple[OwnerTimelineEntry, ...]:
+    exists = has_turn_schema(conn)
+    claimed = tuple(
+        (_turn_for_fact(conn, fact, exists=exists, generation=generation), fact) for fact in facts
+    )
+    steps = read_work_steps(
+        conn,
+        generation,
+        tuple(
+            turn.inbox_id
+            for turn, _ in claimed
+            if turn is not None and turn.generation == generation
+        ),
+    )
+    entries: list[OwnerTimelineEntry] = []
+    for turn, fact in claimed:
+        work = steps.get(fact.receipt.inbox_id, ())
+        replay = (
+            may_replay_work
+            and not work
+            and turn is not None
+            and turn.publication_id is not None
+            and has_published_reply(conn, fact, generation)
+        )
+        entries.append(OwnerTimelineEntry(turn, fact, work, replay))
+    return tuple(entries)
 
 
 def _next_inbound(conn: Connection, agent: UUID, *, after_id: int) -> OwnerInboundFact | None:

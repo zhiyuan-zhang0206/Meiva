@@ -29,12 +29,9 @@ from base.agents.incarnation.prior_messages import (
     read_prior_chat,
     read_prior_chat_page,
 )
-from base.agents.messages.quote import owner_chat_payload, owner_chat_quote
+from base.agents.messages.quote import owner_chat_payload
 from base.agents.to_user.owner_links import LinkedFilePolicy
-from base.agents.upload_delivery.owner_attachments import (
-    AttachmentConflictError,
-    inbound_attachments,
-)
+from base.agents.upload_delivery.owner_attachments import AttachmentConflictError
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import is_chat_view_action
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
@@ -51,10 +48,7 @@ from services.agent_runner.agent_host.invocation.owner_turn import (
     OwnerTurnGenerationMismatchError,
     OwnerTurnNotFoundError,
 )
-from services.agent_runner.agent_host.invocation.owner_turn_types import (
-    OwnerScopeCheck,
-    OwnerTurnRecord,
-)
+from services.agent_runner.agent_host.invocation.owner_turn_types import OwnerScopeCheck
 
 from .config import ManagedBirthFacts, StrictJSON
 from .history import HistoryEvidenceUnavailableError, read_history
@@ -80,6 +74,7 @@ from .interactions.operator_contracts import (
 )
 from .interactions.questions import OwnerQuestions, ResolvedQuestions
 from .interactions.quote_admission import valid_owner_quote
+from .interactions.timeline_turn import render_timeline_entry, render_turn
 from .peer.chat_view import ChatViewSubmission, write_chat_view
 from .peer.live_chat import LiveChatWatch
 from .peer.operator_relay import OperatorRelay
@@ -457,7 +452,7 @@ class LocalRoutes:
         turn = await asyncio.to_thread(self.turns.read, agent, query.inbox_id)
         if turn is None:
             return _json(404, {"error": "turn not yet claimed"})
-        response = await self._render_turn(agent, turn)
+        response = await render_turn(self.turns, agent, turn)
         status = 503 if response.get("reply_unavailable") else 200
         return _json(status, response)
 
@@ -558,36 +553,11 @@ class LocalRoutes:
             authorize=authorize,
             current_generation_only=authorize is not None and query.scope_generation is not None,
         )
-        entries: list[dict[str, object]] = []
-        for turn, fact in page[: query.limit]:
-            details: dict[str, object] = (
-                {
-                    "inbox_id": fact.receipt.inbox_id,
-                    "generation": fact.receipt.generation,
-                    "status": "received",
-                    "result": None,
-                    "publication_id": None,
-                    "failure_reason": None,
-                    "reply": None,
-                }
-                if turn is None
-                else await self._render_turn(agent, turn)
-            )
-            input_source = "operator" if fact.receipt.principal == self.local_principal else "other"
-            quote = owner_chat_quote(fact.payload_json)
-            attachments = inbound_attachments(fact.payload_json)
-            if attachments:
-                details["attachments"] = [file.model_dump(mode="json") for file in attachments]
-            entries.append(
-                {
-                    **details,
-                    "input": fact.content,
-                    "kind": fact.kind,
-                    "input_source": input_source,
-                    **({"quote": quote.model_dump(mode="json")} if quote is not None else {}),
-                }
-            )
-        next_id = page[query.limit - 1][1].receipt.inbox_id if len(page) > query.limit else None
+        entries = [
+            await render_timeline_entry(self.turns, agent, item, self.local_principal, authorize)
+            for item in page[: query.limit]
+        ]
+        next_id = page[query.limit - 1].fact.receipt.inbox_id if len(page) > query.limit else None
         cursor = "next_before_id" if descending else "next_after_id"
         prior = await self._prior_page(agent, query, next_id, authorize)
         return _json(200, {"entries": entries, cursor: next_id, **prior})
@@ -700,31 +670,6 @@ class LocalRoutes:
         ]
         marker = page[query.limit - 1][0] if len(page) > query.limit else None
         return _json(200, {"entries": entries, "next_after_id": marker, "unconfirmed": unconfirmed})
-
-    async def _render_turn(self, agent: UUID, turn: OwnerTurnRecord) -> dict[str, object]:
-        response: dict[str, object] = {
-            "inbox_id": turn.inbox_id,
-            "inbox_id_decimal": str(turn.inbox_id),
-            "cancel_requested": turn.cancel_requested,
-            "generation": turn.generation,
-            "status": turn.status.value,
-            "result": None if turn.result is None else turn.result.model_dump(mode="json"),
-            "publication_id": turn.publication_id,
-            "publication_id_decimal": None
-            if turn.publication_id is None
-            else str(turn.publication_id),
-            "failure_reason": turn.failure_reason,
-        }
-        if turn.result is None or turn.result.reply_ref is None:
-            return {**response, "reply": None}
-        try:
-            reply = await self.turns.read_reply(agent, turn.inbox_id)
-        except (LookupError, ValueError, OSError, RuntimeError) as exc:
-            _log.warning(
-                "Owner reply evidence unavailable for agent %s: %s", agent, type(exc).__name__
-            )
-            return {**response, "reply": None, "reply_unavailable": True}
-        return {**response, "reply": reply}
 
     async def send(self, body: bytes, delivery: AgentMessageDelivery) -> JSONAnswer:
         message = AgentSend.model_validate_json(body)
