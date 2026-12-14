@@ -36,6 +36,7 @@ from services.agent_runner.agent_host.invocation.owner_turn import require_runni
 from services.agent_runner.agent_host.invocation.owner_turn_store import write_work_step
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
     ExternalHarnessHandoff,
+    OwnerAgyStopWithoutProjectionError,
     OwnerProviderStatus,
     OwnerTurnInput,
     OwnerTurnNotSubmittedError,
@@ -199,6 +200,11 @@ class OwnerHarnessAdapter:
         result = await self._invoke(request, config, prompt, resume, draft=draft, work=work)
         if result.status == "not_submitted":
             raise OwnerTurnNotSubmittedError(result.detail or "Provider startup failed")
+        if result.status == "unsealed_stop":
+            detail = "Antigravity stopped without a verifiable native projection"
+            if resume is not None and result.session_id == resume:
+                raise OwnerAgyStopWithoutProjectionError(detail)
+            raise RuntimeError(detail)
         if result.status != "completed" or result.session_id is None:
             raise RuntimeError(result.detail or "Provider outcome is unknown")
         return await asyncio.to_thread(_verified_result, config, result, input_key)

@@ -92,7 +92,7 @@ _MANAGED_CLAUDE_WORK_TOOLS = (
 )
 type _Session = ClaudeSession | CodexSession | AgySession
 
-type OwnerHarnessStatus = Literal["completed", "not_submitted", "unknown"]
+type OwnerHarnessStatus = Literal["completed", "unsealed_stop", "not_submitted", "unknown"]
 type ClaudeRateLimitObserver = Callable[[RateLimitObserved], Awaitable[None]]
 
 
@@ -500,7 +500,7 @@ class OwnerAgyResident:
         work: ProviderWorkSteps | None = None,
     ) -> OwnerHarnessOutcome:
         observed = _Observed(drafts=drafts, work=work)
-        submitted = confirmed = False
+        submitted = foreground_settled = False
         events: asyncio.Queue[BridgeEvent] | None = None
         registrations = ExitStack()
 
@@ -537,7 +537,7 @@ class OwnerAgyResident:
                     self._session, input.key, self._identity, events=_queued_events(events)
                 )
             outcome = _outcome(terminal, self._identity, observed, agy=True)
-            confirmed = outcome.status == "completed"
+            foreground_settled = outcome.status in ("completed", "unsealed_stop")
             return outcome
         except asyncio.CancelledError:
             if submitted:
@@ -550,7 +550,7 @@ class OwnerAgyResident:
                 "unknown" if submitted else "not_submitted", self._identity, type(error).__name__
             )
         finally:
-            if submitted and not confirmed:
+            if submitted and not foreground_settled:
                 self._unconfirmed_isolation = True
             if events is not None:
                 self._wanted = None
@@ -693,10 +693,10 @@ def _outcome(
 ) -> OwnerHarnessOutcome:
     if agy:
         reason = _agy_stop_reason(terminal)
-        if reason is None or terminal.record_projection is None:
-            return OwnerHarnessOutcome(
-                "unknown", expected, "Antigravity stop has no native projection"
-            )
+        if reason is None:
+            return OwnerHarnessOutcome("unknown", expected, "Antigravity stop is unconfirmed")
+        if terminal.record_projection is None:
+            return OwnerHarnessOutcome("unsealed_stop", expected)
         return OwnerHarnessOutcome(
             "completed", expected, agy_projection=terminal.record_projection, agy_stop_reason=reason
         )

@@ -10,6 +10,7 @@ from uuid import UUID, uuid5
 
 import pytest
 
+from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.owner_write import (
     DeliveryReceipt,
     InboundRequest,
@@ -51,7 +52,9 @@ from services.agent_runner.agent_host.invocation.external.owner_turn_interruptio
 )
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_turn import OwnerTurnExecutor
+from services.agent_runner.agent_host.invocation.owner_turn_store import write_work_step
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
+    OwnerAgyStopWithoutProjectionError,
     OwnerTurnFailure,
     OwnerTurnInput,
     OwnerTurnRecord,
@@ -372,6 +375,65 @@ async def test_offline_interruption_preserves_receipt_and_resumes_only_new_input
     assert (await cold.run_next(AGENT)) is not None
     assert len(sent) == 1 and sent[0].inbound.receipt == resumed and sent[0].previous == _CONFIRMED
     assert await cold.run_next(AGENT) is None
+
+
+@pytest.mark.parametrize("upgrade_blocked", [False, True])
+async def test_automatic_interruption_preserves_legacy_work_and_timing(
+    tmp_path: Path, upgrade_blocked: bool
+) -> None:
+    writes = _owner(tmp_path)
+    writes.append_membership(signed_membership())
+    writes.activate(AGENT, (signed_origin(),))
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = conn.execute(_LEGACY_TURNS)
+        if upgrade_blocked:
+            _ = conn.execute("CREATE VIEW turn_view AS SELECT inbox_id FROM owner_turns")
+    first = writes.accept(_inbound("previous sealed input")).receipt
+    interrupted = writes.accept(_inbound("stop without projection")).receipt
+    successor = writes.accept(_inbound("next input")).receipt
+    step = TimelineItem(item_id="work:1", kind="agent_code", source="read_file", payload="")
+    attempts: list[DeliveryReceipt] = []
+
+    async def execute(turn: OwnerTurnInput) -> OwnerTurnResult:
+        receipt = turn.inbound.receipt
+        attempts.append(receipt)
+        if receipt == first:
+            return _CONFIRMED
+        assert turn.previous == _CONFIRMED
+        if receipt == interrupted:
+            with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+                assert write_work_step(conn, 0, interrupted.inbox_id, step)
+            raise OwnerAgyStopWithoutProjectionError("missing projection")
+        return _CONFIRMED.model_copy(update={"reply_ref": None, "provider_turn_id": "agy:999"})
+
+    turns = OwnerTurnExecutor(writes, execute, _now)
+    proven = await turns.run_next(AGENT)
+    assert proven is not None and proven.result == _CONFIRMED
+    stopped = await turns.run_next(AGENT)
+    assert stopped is not None and stopped.matches(interrupted) and stopped.result is None
+    _assert_preserved_work_and_timing(turns, interrupted.inbox_id, step, upgrade_blocked)
+    if upgrade_blocked:
+        assert stopped.status is OwnerTurnStatus.RECONCILIATION_REQUIRED
+        assert await turns.run_next(AGENT) is None and attempts == [first, interrupted]
+        return
+    assert stopped.status is OwnerTurnStatus.FAILED
+    assert stopped.failure_reason is OwnerTurnFailure.INTERRUPTED
+    following = await turns.run_next(AGENT)
+    assert following is not None and following.matches(successor)
+    assert await turns.run_next(AGENT) is None and attempts == [first, interrupted, successor]
+
+
+def _assert_preserved_work_and_timing(
+    turns: OwnerTurnExecutor, inbox_id: int, step: TimelineItem, upgrade_blocked: bool
+) -> None:
+    (entry,) = turns.read_page(AGENT, after_id=inbox_id - 1, limit=1)
+    assert entry.work_steps == (step,) and entry.timing is not None
+    assert (entry.timing[1] is None) == upgrade_blocked
+    with turns.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert object_of(conn.execute("PRAGMA foreign_key_check").fetchall) == []
+        assert object_of(conn.execute("SELECT count(*) FROM agent_publications").fetchone) == (1,)
+        if upgrade_blocked:
+            assert object_of(conn.execute("SELECT count(*) FROM turn_view").fetchone) == (2,)
 
 
 def _assert_reopened_journal(writes: OwnerLocalWrites) -> None:

@@ -226,7 +226,9 @@ def upgrade_turn_schema_for_interruption(conn: Connection) -> None:
     if schema != _stored_turn_schema(_PRE_INTERRUPTION_SCHEMA):
         raise ValueError("turn journal does not match the supported legacy schema")
     if object_of(conn.execute("PRAGMA foreign_keys").fetchone) != (0,):
-        raise ValueError("turn journal upgrade requires the offline Owner connection")
+        raise ValueError(
+            "turn journal upgrade requires an Owner connection with foreign keys disabled"
+        )
     _rebuild_turn_journal(conn)
     if object_of(conn.execute("PRAGMA foreign_key_check").fetchone) is not None or object_of(
         conn.execute("PRAGMA integrity_check").fetchall
