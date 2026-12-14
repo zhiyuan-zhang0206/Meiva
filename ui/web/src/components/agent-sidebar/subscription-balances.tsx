@@ -80,6 +80,8 @@ export function SubscriptionBalances({
   const cards = rows.flatMap((row) => balanceCards(row, now, t, query.isError,
     rows.some((other) => other.provider === row.provider && other.account !== row.account)));
   const unavailable = query.data?.unavailable_nodes ?? [];
+  const allSatisfied = cards.length > 0 && cards.every((card) => card.value !== null && !card.stale);
+  const showUnavailable = unavailable.length > 0 && !allSatisfied;
   return (
     <section className="px-3 py-2" aria-label={t("statusBalancesSection")}>
       <div className="text-[10px] font-medium tracking-wide text-muted-foreground">
@@ -89,7 +91,7 @@ export function SubscriptionBalances({
       {!query.isLoading && cards.length === 0 ? (
         <p className="py-1 text-muted-foreground">{t("statusQuotasUnavailable")}</p>
       ) : null}
-      {unavailable.length ? (
+      {showUnavailable ? (
         <p className="py-1 text-muted-foreground">{t("statusBalanceNodesUnavailable", {
           nodes: unavailable.join(", "),
         })}</p>

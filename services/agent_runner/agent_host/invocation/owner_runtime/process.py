@@ -559,6 +559,7 @@ async def _run_live_services(
         _ = tasks.create_task(sweep_queues(inbox, outbox, stop))
         _ = tasks.create_task(shells.sweep_loop(stop))
         _ = tasks.create_task(harness.monitor(stop, poll_s=config.poll_s))
+        _ = tasks.create_task(live_status.sync_loop(stop))
         start_schedule_tasks(
             tasks,
             writes,
