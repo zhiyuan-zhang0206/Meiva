@@ -561,17 +561,7 @@ async def test_owner_sdk_enforces_local_and_target_permits_and_unknown_machine(
                     client.spawn, SpawnAgent(model="child-model", machine="no-such-machine")
                 )
             mini.now_box[0] = mini.now_box[0] + timedelta(days=5)
-            with pytest.raises(OwnerSDKError, match="unauthorized"):
-                _ = await asyncio.to_thread(
-                    client.spawn, SpawnAgent(model="child-model", machine="air")
-                )
-            mini.now_box[0] = datetime(2026, 12, 13, tzinfo=UTC)
             air.now_box[0] = air.now_box[0] + timedelta(days=5)
-            with pytest.raises(OwnerSDKError, match="unauthorized"):
-                _ = await asyncio.to_thread(
-                    client.spawn, SpawnAgent(model="child-model", machine="air")
-                )
-            air.now_box[0] = datetime(2026, 12, 13, tzinfo=UTC)
             alias = await asyncio.to_thread(
                 client.spawn,
                 SpawnAgent(

@@ -515,11 +515,7 @@ async def _run_live_services(
             now=process.clock.now,
         )
         live_status = owner_status(
-            config,
-            home,
-            process.euid,
-            writes.read_membership_snapshot,
-            process.clock.now,
+            config, home, process.euid, writes.read_membership_snapshot, process.clock.now,
             None if peer is None else peer.status,
         )
         if peer is not None:
@@ -537,12 +533,8 @@ async def _run_live_services(
             **live_status.routes(),
         }
         server = await start_health_server(
-            "agent_host",
-            config.port,
-            home=home,
-            image=process.image,
-            auth_digests=frozenset({process.local_token_digest}),
-            extra_routes=extra_routes,
+            "agent_host", config.port, home=home, image=process.image,
+            auth_digests=frozenset({process.local_token_digest}), extra_routes=extra_routes,
         )
         _ = listeners.push_async_callback(stop_health_server, server)
         await maybe_start_browser_server(
@@ -748,9 +740,7 @@ async def _serve_peer_listener(
     )
     routes = (
         PeerRoute(AGENT_MESSAGE_PEER_PATH, handler, MAX_AGENT_MESSAGE_PACKET_BYTES),
-        None
-        if operator is None
-        else PeerRoute(OPERATOR_PEER_PATH, operator.receive, MAX_OPERATOR_REQUEST),
+        None if operator is None else PeerRoute(OPERATOR_PEER_PATH, operator.receive, MAX_OPERATOR_REQUEST),
         None if workers is None else workers.route(),
         *(() if peer.status is None else peer.status.routes()),
     )
@@ -760,13 +750,7 @@ async def _serve_peer_listener(
         else digest_local_token(read_local_token(peer.config.cluster_token_file, home=home))
     )
     await serve_peer_listener(
-        peer.config,
-        home,
-        image,
-        stop,
-        routes,
-        poll_s=poll_s,
-        cluster_token_digest=cluster_token_digest,
+        peer.config, home, image, stop, routes, poll_s=poll_s, cluster_token_digest=cluster_token_digest
     )
 
 
