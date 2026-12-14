@@ -205,18 +205,46 @@ def _overlaps(one: Path, other: Path) -> bool:
 
 
 def select_birth_profile(
-    profiles: tuple[ChatBirthConfig, ...],
-    request: SpawnAgent,
-    parent_harness: Harness | None,
+    profiles: tuple[ChatBirthConfig, ...], request: SpawnAgent
 ) -> ChatBirthConfig:
-    harness = request.harness or parent_harness
-    candidates = [
-        profile
-        for profile in profiles
-        if profile.harness is harness
-        and profile.model == request.model
-        and request.reasoning_effort in (None, profile.reasoning_effort)
-    ]
+    if not request.model.strip():
+        raise ValueError("SDK child birth requires an explicit model")
+    candidates = tuple(p for p in profiles if request.harness in (None, p.harness))
+    exact = tuple(p for p in candidates if p.model == request.model)
+    if exact:
+        candidates = exact
+    elif request.harness is None:
+        candidates = _model_family_profiles(candidates, request.model)
     if len(candidates) != 1:
-        raise ValueError("Select one authorized local child profile for the model and harness")
-    return candidates[0]
+        if request.harness is None:
+            raise ValueError("Cannot infer one enrolled child template; pass an explicit harness")
+        raise ValueError("Select a model that identifies one enrolled template for this harness")
+    profile = candidates[0]
+    _ = ChatBirthConfig.model_validate(
+        {
+            **profile.model_dump(),
+            "model": request.model,
+            "reasoning_effort": request.reasoning_effort
+            if request.reasoning_effort is not None
+            else profile.reasoning_effort,
+        }
+    )
+    return profile
+
+
+def _model_family_profiles(
+    profiles: tuple[ChatBirthConfig, ...], model: str
+) -> tuple[ChatBirthConfig, ...]:
+    prefix = model.casefold().partition("-")[0]
+    enrolled = tuple(
+        p
+        for p in profiles
+        if p.model is not None and p.model.casefold().partition("-")[0] == prefix
+    )
+    family = {
+        "claude": Harness.CLAUDE_CODE,
+        "codex": Harness.CODEX,
+        "gpt": Harness.CODEX,
+        "gemini": Harness.ANTIGRAVITY,
+    }.get(prefix)
+    return enrolled or tuple(p for p in profiles if p.harness is family)

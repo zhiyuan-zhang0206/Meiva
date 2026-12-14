@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 from uuid import UUID
 
-from base.agents.incarnation.owner_sdk import OwnerSDKClient, OwnerSDKError
+from base.agents.incarnation.owner_sdk import OwnerSDKClient, OwnerSDKError, SpawnAgent
 from base.host.env.agent_env import OWNER_SDK_SOCKET_ENV
 
 
@@ -15,6 +15,10 @@ def main() -> None:
             action = line.strip()
             if action == "identity":
                 reply = str(client.identity().agent)
+            elif action == "spawn-flexible":
+                reply = str(
+                    client.spawn(SpawnAgent(model="gpt-6.3-astra", reasoning_effort="xhigh"))
+                )
             elif action in {"list", "status", "last", "interrupt", "spawn-without-model"}:
                 os.environ[OWNER_SDK_SOCKET_ENV] = str(client.path)
                 from meiva import agents

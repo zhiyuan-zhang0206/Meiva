@@ -1,6 +1,7 @@
 import asyncio
 import os
-from contextlib import nullcontext
+import sys
+from contextlib import AsyncExitStack, nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -10,6 +11,12 @@ from uuid import UUID
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
+from base.agents.inbox.owner_write import (
+    InboundRequest,
+    OperationKey,
+    OriginPrincipal,
+    PrincipalNotAuthorizedError,
+)
 from base.agents.incarnation.owner_sdk import SpawnAgent
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.placement import LinkKind
@@ -25,10 +32,16 @@ from services.agent_runner.agent_host.invocation.owner_runtime.config import (
     AgentConfig,
     ChatBirthConfig,
     ManagedChatPermit,
+    NodeConfig,
     ScopedChatBirth,
     SignedDocument,
     managed_profile_digest,
     read_config,
+)
+from services.agent_runner.agent_host.invocation.owner_runtime.owner_sdk import (
+    OwnerSDKServer,
+    owner_sdk_socket_path,
+    serve_owner_sdk,
 )
 from services.agent_runner.agent_host.invocation.owner_runtime.peer.operator_activity import (
     OperatorActivity,
@@ -51,6 +64,7 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnNotSubmittedError,
     OwnerTurnResult,
 )
+from services.agent_runner.agent_host.invocation.provider.owner_turn import OwnerHarnessConfig
 
 from .birth_fixture import birth_fixture, birth_writer
 
@@ -262,51 +276,18 @@ def _signed_birth_scope(
     )
 
 
-@pytest.mark.parametrize(
-    ("default", "parent_harness", "spawn", "expected"),
-    [
-        ("allowed", Harness.ANTIGRAVITY, SpawnAgent(model="child-model"), None),
-        (
-            "allowed",
-            Harness.ANTIGRAVITY,
-            SpawnAgent(harness=Harness.CODEX, model="gpt-6.3-astra", reasoning_effort="xhigh"),
-            (Harness.CODEX, "gpt-6.3-astra", "xhigh"),
-        ),
-        (
-            "allowed",
-            Harness.CODEX,
-            SpawnAgent(model="gpt-6.3-astra"),
-            (Harness.CODEX, "gpt-6.3-astra", "xhigh"),
-        ),
-        (
-            "allowed",
-            Harness.CLAUDE_CODE,
-            SpawnAgent(model="child-model"),
-            (Harness.CLAUDE_CODE, "child-model", None),
-        ),
-        ("allowed", Harness.ANTIGRAVITY, SpawnAgent(model="outside-scope"), None),
-        ("shared-model", Harness.ANTIGRAVITY, SpawnAgent(model="child-model"), None),
-        ("absent", Harness.ANTIGRAVITY, SpawnAgent(model="child-model"), None),
-        ("ungranted", Harness.CLAUDE_CODE, SpawnAgent(model="child-model"), None),
-    ],
-)
-async def test_birth_selection_requires_the_parent_or_explicit_harness(
-    tmp_path: Path,
-    default: str,
-    parent_harness: Harness,
-    spawn: SpawnAgent,
-    expected: tuple[Harness, str, str | None] | None,
-) -> None:
-    request, parent, original, now = _managed_worker_fixture(tmp_path)
+def _birth_selection_config(
+    original: ManagedBirthState, parent: AgentConfig, parent_harness: Harness, default: str
+) -> tuple[NodeConfig, ManagedChatPermit]:
     ((sonnet, permit),) = original.profiles
     codex = sonnet.model_copy(
         update={
             "harness": Harness.CODEX,
-            "model": sonnet.model if default == "shared-model" else "gpt-6.3-astra",
-            "reasoning_effort": "xhigh",
+            "model": sonnet.model if default == "shared-model" else "gpt-6.2-sol",
+            "reasoning_effort": "high",
         }
     )
-    parents = (parent.agent,)
+    parents = () if default == "ungranted" else (parent.agent,)
     sonnet_scope = _signed_birth_scope(
         sonnet, permit, (_BIRTH_AGENT,) if default == "ungranted" else parents
     )
@@ -318,7 +299,14 @@ async def test_birth_selection_requires_the_parent_or_explicit_harness(
         profiles.append(_signed_birth_scope(alternate, permit, parents))
     config = original.config.model_copy(
         update={
-            "agents": [parent.model_copy(update={"harness": parent_harness})],
+            "agents": [
+                parent.model_copy(
+                    update={
+                        "harness": parent_harness,
+                        "sdk_disable": ("agents.spawn",) if default == "disabled" else (),
+                    }
+                )
+            ],
             "codex": codex.executable,
             "codex_home": codex.provider_home,
             "antigravity": codex.executable,
@@ -328,6 +316,62 @@ async def test_birth_selection_requires_the_parent_or_explicit_harness(
             "chat_birth_profiles": tuple(profiles),
         }
     )
+    return config, permit
+
+
+@pytest.mark.parametrize(
+    ("default", "parent_harness", "spawn", "expected"),
+    [
+        (
+            "allowed",
+            Harness.ANTIGRAVITY,
+            SpawnAgent(model="child-model"),
+            (Harness.CLAUDE_CODE, "child-model", None),
+        ),
+        (
+            "allowed",
+            Harness.ANTIGRAVITY,
+            SpawnAgent(harness=Harness.CODEX, model="gpt-6.3-astra", reasoning_effort="xhigh"),
+            (Harness.CODEX, "gpt-6.3-astra", "xhigh"),
+        ),
+        (
+            "allowed",
+            Harness.CODEX,
+            SpawnAgent(model="gpt-6.3-astra"),
+            (Harness.CODEX, "gpt-6.3-astra", "high"),
+        ),
+        (
+            "allowed",
+            Harness.CLAUDE_CODE,
+            SpawnAgent(model="child-model"),
+            (Harness.CLAUDE_CODE, "child-model", None),
+        ),
+        ("allowed", Harness.ANTIGRAVITY, SpawnAgent(model="outside-scope"), None),
+        ("shared-model", Harness.ANTIGRAVITY, SpawnAgent(model="child-model"), None),
+        (
+            "absent",
+            Harness.ANTIGRAVITY,
+            SpawnAgent(model="child-model"),
+            (Harness.CLAUDE_CODE, "child-model", None),
+        ),
+        (
+            "ungranted",
+            Harness.CLAUDE_CODE,
+            SpawnAgent(model="gpt-6.3-astra", reasoning_effort="xhigh"),
+            (Harness.CODEX, "gpt-6.3-astra", "xhigh"),
+        ),
+        ("disabled", Harness.CLAUDE_CODE, SpawnAgent(model="child-model"), None),
+    ],
+)
+async def test_birth_selection_uses_local_templates_independently_of_parent(
+    tmp_path: Path,
+    default: str,
+    parent_harness: Harness,
+    spawn: SpawnAgent,
+    expected: tuple[Harness, str, str | None] | None,
+) -> None:
+    request, parent, original, now = _managed_worker_fixture(tmp_path)
+    config, permit = _birth_selection_config(original, parent, parent_harness, default)
     state = prepare_managed_birth(
         config, home=request.home, uid=os.geteuid(), deployment=permit.deployment
     )
@@ -352,7 +396,8 @@ async def test_birth_selection_requires_the_parent_or_explicit_harness(
     assert not birth.permits_spawn(UUID(int=5), SpawnAgent(model="child-model"))
     if expected is None:
         assert not birth.permits_spawn(parent.agent, spawn)
-        with pytest.raises(ValueError, match="Select one authorized"):
+        error = PrincipalNotAuthorizedError if default == "disabled" else ValueError
+        with pytest.raises(error):
             _ = await birth.create_child(parent.agent, spawn, nullcontext)
         assert not registered
         return
@@ -361,9 +406,107 @@ async def test_birth_selection_requires_the_parent_or_explicit_harness(
     _ = await birth.create_child(parent.agent, spawn, nullcontext)
     (child,) = registered
     assert (child.harness, child.model, child.reasoning_effort) == expected
+    reloaded = prepare_managed_birth(
+        config, home=request.home, uid=os.geteuid(), deployment=permit.deployment
+    )
+    assert reloaded is not None
+    assert reloaded.config.agents[-1] == child
 
 
 @pytest.mark.parametrize("fields", [{}, {"model": None}, {"model": ""}, {"model": " \t"}])
 def test_owner_spawn_request_requires_an_explicit_model(fields: dict[str, object]) -> None:
     with pytest.raises(ValidationError, match="model"):
         _ = SpawnAgent.model_validate(fields)
+
+
+async def _spawn_from_sdk_process(
+    sdk: OwnerSDKServer, claim: OwnerTurnInput, profile: OwnerHarnessConfig
+) -> int:
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        str(Path(__file__).with_name("sdk_tool_child.py")),
+        str(sdk.path),
+        str(claim.inbound.receipt.agent),
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        with sdk.tools(claim, profile).register(process.pid):
+            output, errors = await asyncio.wait_for(process.communicate(b"spawn-flexible\n"), 8)
+        assert process.returncode == 0, errors.decode()
+        return int(output)
+    finally:
+        if process.returncode is None:
+            process.kill()
+            _ = await process.wait()
+
+
+async def test_live_sdk_process_spawns_new_model_without_static_parent_grant(
+    tmp_path: Path,
+) -> None:
+    request, parent, original, now = _managed_worker_fixture(tmp_path)
+    config, permit = _birth_selection_config(original, parent, Harness.CLAUDE_CODE, "ungranted")
+    state = prepare_managed_birth(
+        config, home=request.home, uid=os.geteuid(), deployment=permit.deployment
+    )
+    assert state is not None
+    writes = birth_writer(request, state.config)
+    provisioned = provision(writes, state.config, home=request.home)
+    _ = writes.accept(
+        InboundRequest(
+            parent.agent,
+            0,
+            OriginPrincipal("operator:fixture"),
+            OperationKey("node-send-v2:92a0a926-d188-4d2e-a856-c7d492265e2b"),
+            "chat",
+            "Spawn",
+        )
+    )
+    entered: asyncio.Queue[OwnerTurnInput] = asyncio.Queue()
+    registered: asyncio.Queue[AgentConfig] = asyncio.Queue()
+    finish = asyncio.Event()
+
+    async def execute(claim: OwnerTurnInput) -> OwnerTurnResult:
+        entered.put_nowait(claim)
+        _ = await finish.wait()
+        raise OwnerTurnNotSubmittedError("End fixture turn")
+
+    service = ManagedBirthService(
+        state,
+        writes,
+        provisioned.trust,
+        provisioned.aliases,
+        lambda: now,
+        lambda: _BIRTH_AGENT,
+        registered.put,
+        asyncio.Event(),
+        active=provisioned.local_agents,
+    )
+    turns = OwnerTurnExecutor(writes, execute, lambda: now)
+    async with asyncio.TaskGroup() as tasks, AsyncExitStack() as lifetime:
+        _ = tasks.create_task(turns.run_next(parent.agent))
+        try:
+            claim = await asyncio.wait_for(entered.get(), 3)
+            (request.home / "run").mkdir()
+            path = owner_sdk_socket_path(request.home, lifetime)
+            sdk = OwnerSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
+            sdk.register_managed_births(service)
+            _ = await lifetime.enter_async_context(serve_owner_sdk(sdk, euid=os.geteuid()))
+            profile = OwnerHarnessConfig(
+                parent.harness,
+                parent.workspace,
+                {"HOME": str(request.home)},
+                Path(sys.executable),
+                request.home,
+            )
+            alias = await _spawn_from_sdk_process(sdk, claim, profile)
+            child = await asyncio.wait_for(registered.get(), 3)
+            assert child.managed_birth is not None and child.managed_birth.alias == alias
+            assert (child.harness, child.model, child.reasoning_effort) == (
+                Harness.CODEX,
+                "gpt-6.3-astra",
+                "xhigh",
+            )
+        finally:
+            finish.set()
