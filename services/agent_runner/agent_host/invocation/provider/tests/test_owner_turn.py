@@ -188,15 +188,7 @@ async def test_claude_cli_uses_the_owner_permissions_on_start_and_resume(
             peer_tools=("get_status",) if sdk_access else (),
         ),
     )
-    allowed = ["mcp__meiva_owner__ask_user"]
-    if approved and sdk_access:
-        allowed.extend(
-            (
-                "mcp__meiva_owner__agent_identity",
-                "mcp__meiva_owner__get_status",
-                "mcp__meiva_owner__send_message",
-            )
-        )
+    allowed: list[str] = []
     if approved and managed:
         allowed.extend(
             (
@@ -225,7 +217,14 @@ async def test_claude_cli_uses_the_owner_permissions_on_start_and_resume(
         assert reply == {
             "mode": "bypassPermissions" if approved and not managed else "default",
             "allowed": sorted(allowed),
-            "owner_options": ["--peer-tool=get_status"] if approved and sdk_access else [],
+            "owner_mcp": False,
+            "codeact": True,
+            "send_advertised": sdk_access,
+            "sdk_env": [
+                str(Path(__file__).resolve().parents[6] / "base/host/env/harness/meiva_python.sh"),
+                sys.executable,
+                str(config.provider_home / "fixture.sock"),
+            ],
             "managed": managed,
             "scrubbed": managed,
         }

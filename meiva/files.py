@@ -7,6 +7,7 @@ __all_for_meiva__ = [
     "edit",
     "glob",
     "read",
+    "workspace",
     "write",
 ]
 
@@ -52,6 +53,11 @@ def _home() -> Path:
 # SDK's internal exit, not an agent capability: it stays out of `__all_for_meiva__`.
 def agent_workspace(agent_id: int) -> Path:
     return workspace_dir(agent_id, home=process_context.current_context().require_meiva_home())
+
+
+def workspace() -> Path:
+    """Return the path used as the agent workspace by the file SDK."""
+    return workspace_base()
 
 
 # meiva:note

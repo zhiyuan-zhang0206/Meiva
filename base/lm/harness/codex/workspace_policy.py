@@ -5,7 +5,11 @@ from pathlib import Path
 from uuid import UUID
 
 from base.host.boundary.json_values import is_object_dict
-from base.host.env.agent_env import OWNER_SDK_SOCKET_ENV
+from base.host.env.agent_env import (
+    MEIVA_PYTHON_ENV,
+    MEIVA_PYTHON_EXECUTABLE_ENV,
+    OWNER_SDK_SOCKET_ENV,
+)
 
 _PROFILE = "meiva-managed-workspace"
 _FULL_PROFILE = "meiva-managed-full-access"
@@ -38,24 +42,18 @@ _SANDBOX: dict[str, object] = {
 
 
 @dataclass(frozen=True, slots=True)
-class CodexWorkspaceSDK:
-    name: str
-    module: str
-    tools: tuple[str, ...]
-    python: Path
+class CodexCodeAct:
+    environment: Mapping[str, str]
+    read_roots: tuple[Path, ...]
     socket: Path
-    arguments: tuple[str, ...] = ()
-
-    def argv(self) -> list[str]:
-        return ["-I", "-m", self.module, *self.arguments]
 
 
 @dataclass(frozen=True, slots=True)
 class CodexWorkspacePolicy:
     workspace: Path
     disabled_mcp: tuple[str, ...] = ()
-    sdk: CodexWorkspaceSDK | None = None
     full_access: bool = False
+    codeact: CodexCodeAct | None = None
 
     @property
     def profile(self) -> str:
@@ -71,7 +69,37 @@ class CodexWorkspacePolicy:
 
     @property
     def _filesystem(self) -> Mapping[str, str | Mapping[str, str]]:
-        return _FULL_FILESYSTEM if self.full_access else _FILESYSTEM
+        if self.full_access:
+            return _FULL_FILESYSTEM
+        if self.codeact is None:
+            return _FILESYSTEM
+        return {
+            **_FILESYSTEM,
+            **dict.fromkeys((str(root) for root in self.codeact.read_roots), "read"),
+            str(self.codeact.socket.parent): "write",
+        }
+
+    @property
+    def _shell_environment(self) -> Mapping[str, str]:
+        return {} if self.codeact is None else self.codeact.environment
+
+    @property
+    def _socket_proxy(self) -> dict[str, object]:
+        if self.full_access or self.codeact is None:
+            return {}
+        return {
+            "enabled": True,
+            "mode": "limited",
+            "allow_local_binding": False,
+            "enable_socks5": False,
+            "dangerously_allow_all_unix_sockets": False,
+            "domains": {},
+            "unix_sockets": {str(self.codeact.socket): "allow"},
+        }
+
+    @property
+    def _network_enabled(self) -> bool:
+        return self.full_access or bool(self._socket_proxy)
 
     def overrides(self) -> tuple[str, ...]:
         options = (
@@ -79,8 +107,17 @@ class CodexWorkspacePolicy:
             'approval_policy="never"',
             f'web_search="{self.web_search}"',
             'shell_environment_policy.inherit="none"',
+            *(
+                f"shell_environment_policy.set.{key}={json.dumps(value)}"
+                for key, value in self._shell_environment.items()
+            ),
             f'projects={{{json.dumps(str(self.workspace))}={{trust_level="untrusted"}}}}',
-            _permission_override(self.profile, self._filesystem, network=self.full_access),
+            _permission_override(self.profile, self._filesystem, network=self._network_enabled),
+            *(
+                ("features.network_proxy=" + _toml_table(self._socket_proxy),)
+                if self._socket_proxy
+                else ()
+            ),
             *(f"features.{key}=false" for key in _DISABLED_FEATURES),
             *(f"features.{key}=true" for key in _ENABLED_FEATURES),
             self._mcp_override(),
@@ -100,7 +137,7 @@ class CodexWorkspacePolicy:
             or profile.get("extends") is not None
             or profile.get("workspace_roots") is not None
             or _reported_mapping(profile.get("filesystem")) != self._filesystem
-            or _reported_mapping(profile.get("network")) != {"enabled": self.full_access}
+            or _reported_mapping(profile.get("network")) != {"enabled": self._network_enabled}
         ):
             raise ValueError("Codex effective workspace permissions differ from the managed scope")
         self._require_limited_tools(config)
@@ -114,7 +151,15 @@ class CodexWorkspacePolicy:
         cwd = str(self.workspace)
         thread = _reported_mapping(result.get("thread"))
         identifier = thread.get("id")
-        sandbox = {"type": "dangerFullAccess"} if self.full_access else _SANDBOX
+        sandbox = (
+            {"type": "dangerFullAccess"}
+            if self.full_access
+            else {
+                **_SANDBOX,
+                "networkAccess": self._network_enabled,
+                "writableRoots": [] if self.codeact is None else [str(self.codeact.socket.parent)],
+            }
+        )
         if (
             not isinstance(identifier, str)
             or str(UUID(identifier)) != identifier
@@ -130,17 +175,6 @@ class CodexWorkspacePolicy:
 
     def _mcp_override(self) -> str:
         servers = [f"{json.dumps(name)}={{enabled=false}}" for name in self.disabled_mcp]
-        sdk = self.sdk
-        if sdk is not None:
-            if sdk.name in self.disabled_mcp:
-                raise ValueError("Original Codex configuration already owns the managed SDK name")
-            args = json.dumps(sdk.argv())
-            environment = f"{{{OWNER_SDK_SOCKET_ENV}={json.dumps(str(sdk.socket))}}}"
-            servers.append(
-                f"{json.dumps(sdk.name)}={{command={json.dumps(str(sdk.python))},args={args},"
-                f'env={environment},environment_id="local",enabled=true,required=true,'
-                f'default_tools_approval_mode="approve",enabled_tools={json.dumps(sdk.tools)}}}'
-            )
         return f"mcp_servers={{{','.join(servers)}}}"
 
     def _require_limited_tools(self, config: Mapping[str, object]) -> None:
@@ -153,25 +187,30 @@ class CodexWorkspacePolicy:
         }
         if any(features[key] is not False for key in _DISABLED_FEATURES if key in features):
             raise ValueError("Codex reported unmanaged tool features")
-        self._require_sdk(active)
+        if (
+            self._socket_proxy
+            and _reported_mapping(features.get("network_proxy")) != self._socket_proxy
+        ):
+            raise ValueError("Codex did not confirm its local-only SDK socket proxy")
+        if active:
+            raise ValueError("Codex reported an unexpected active MCP server")
+        shell = _reported_mapping(config.get("shell_environment_policy"))
+        exported = _reported_mapping(shell.get("set") or {})
+        codeact = {
+            key: exported[key]
+            for key in (MEIVA_PYTHON_ENV, MEIVA_PYTHON_EXECUTABLE_ENV, OWNER_SDK_SOCKET_ENV)
+            if key in exported
+        }
+        if shell.get("inherit") != "none" or codeact != self._shell_environment:
+            raise ValueError("Codex did not confirm the managed CodeAct shell environment")
 
-    def _require_sdk(self, active: Mapping[str, object]) -> None:
-        sdk = self.sdk
-        if sdk is None:
-            if active:
-                raise ValueError("Codex reported an unexpected active MCP server")
-            return
-        if set(active) != {sdk.name} or _reported_mapping(active[sdk.name]) != {
-            "command": str(sdk.python),
-            "args": sdk.argv(),
-            "env": {OWNER_SDK_SOCKET_ENV: str(sdk.socket)},
-            "environment_id": "local",
-            "enabled": True,
-            "required": True,
-            "default_tools_approval_mode": "approve",
-            "enabled_tools": list(sdk.tools),
-        }:
-            raise ValueError("Codex did not confirm its exact managed SDK server")
+
+def _toml_table(values: Mapping[str, object]) -> str:
+    fields = (
+        f"{json.dumps(key)}=" + (_toml_table(value) if is_object_dict(value) else json.dumps(value))
+        for key, value in values.items()
+    )
+    return "{" + ",".join(fields) + "}"
 
 
 def _permission_override(

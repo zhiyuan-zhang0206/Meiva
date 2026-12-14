@@ -415,10 +415,12 @@ Set `enable_sdk` in Node configuration to grant tools launched by a running
 Native, Claude, Codex, or Antigravity turn a local SDK attachment. For Native,
 the Owner directly registers each `execute_code` process during the running
 claim. Its supported SDK includes verified identity and Agent message sending.
-The external provider gets
-the local Unix socket address and Python interpreter path. It gets no Node
-operator bearer, peer key, or Postgres credentials. Invoke the local SDK with
-`MEIVA_PYTHON` as the Python executable.
+External harnesses receive a Unix socket address and the `MEIVA_PYTHON`
+launcher. Use CodeAct from the harness's command tool:
+
+```sh
+"$MEIVA_PYTHON" -c 'import meiva; meiva.help()'
+```
 
 - `meiva.self.AGENT_UUID` reads the authenticated agent's UUID.
 - `meiva.files.read("relative/path")` resolves relative to the registered
@@ -431,12 +433,9 @@ operator bearer, peer key, or Postgres credentials. Invoke the local SDK with
 - `meiva.self.AGENT_ID` gives the verified legacy number for an imported Agent.
   For Agents without an imported number, use `meiva.self.AGENT_UUID`.
 
-Antigravity can use the same local SDK through its native ACP MCP tools.
-Under `enable_sdk`, the Owner supplies the `meiva_owner` server directly to
-ACP. Its identity read and agent send keep the ordinary SDK rules. Native
-approval applies to the exact tool, current ACP session and process, and
-single-use option. Agent sends require configured Agent delivery. This does
-not grant native shell commands or any other MCP server.
+Antigravity's ACP MCP scopes are reserved for explicitly configured pinned
+workspace reads. The same Python SDK workflow serves Antigravity, Claude Code
+and Codex. The turn prompt describes the enabled SDK capabilities.
 
 The socket derives the peer PID from the kernel. A request must come from the
 live provider process or one of its descendants and match the provider's
@@ -461,13 +460,12 @@ The Owner checks the app-server's effective configuration and chosen thread
 before submitting input. It keeps the existing Codex configuration and login
 storage. Existing launch paths continue to use their established settings.
 
-The managed profile uses a single local stdio MCP server for the existing
-turn-scoped SDK operations. Its absolute
-interpreter, module, socket and tool names are part of the checked settings.
-The Owner SDK still checks the kernel caller, running claim and placement for
-each invocation. Codex approval is limited to the enumerated SDK tools on this
-server. The launch supplies the SDK socket through the MCP configuration.
-Command tools use the [managed shell inheritance policy](../../../../../base/lm/harness/codex/docs/execution-policy.md#managed-profiles-and-explicit-full-access).
+The managed Codex profile explicitly delivers the SDK launcher, interpreter and
+socket path to command tools. A restricted profile grants the required Python
+runtime reads and the socket directory. Its limited network proxy allows the
+specific SDK socket. The Owner checks the kernel caller, running claim and
+placement for each invocation.
+See the [managed shell policy](../../../../../base/lm/harness/codex/docs/execution-policy.md#managed-profiles-and-explicit-full-access).
 
 ### Agent collaboration
 
@@ -475,8 +473,7 @@ A live, SDK-enabled Agent can call `meiva.agents.list_agents`,
 `get_status`, `get_last_message`, and `interrupt` using existing numeric
 Agent numbers. Each call uses the registered process and current claim.
 Per-Agent `sdk_disable` applies to these methods. Isolated Native Agents
-cannot read another Agent's output. Managed Codex and Antigravity expose
-their installed subset of these operations through the same Owner MCP server.
+cannot read another Agent's output. External harnesses call their enabled operations through the Python SDK.
 
 `list_agents` uses the numbered collaboration roster configured on the existing
 signed peers. The Owner uses the configured routes and active profiles to bind

@@ -1,6 +1,7 @@
 import asyncio
 import json
 import sys
+from contextlib import nullcontext
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
@@ -27,7 +28,6 @@ from services.agent_runner.agent_host.invocation.provider.agy_background_record 
     prove_agy_background_reply,
     read_agy_background_reply,
 )
-from services.agent_runner.agent_host.invocation.provider.agy_mcp_sdk import owner_action_scopes
 from services.agent_runner.agent_host.invocation.provider.agy_record import (
     AgyOwnerRecord,
     AgyOwnerRecordError,
@@ -41,6 +41,7 @@ from services.agent_runner.agent_host.invocation.provider.agy_record import (
 from services.agent_runner.agent_host.invocation.provider.owner_turn import (
     OwnerAgyResident,
     OwnerHarnessConfig,
+    OwnerToolLaunch,
     run_owner_turn,
 )
 from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
@@ -508,125 +509,43 @@ async def test_resident_retirement_requires_terminal_foreground_evidence(
             assert await resident.close() == (retirement_confirmed, 0)
 
 
-def test_antigravity_sdk_scope_requires_known_tool_and_matching_single_use_review(
-    tmp_path: Path,
+@pytest.mark.parametrize("resident", [False, True])
+async def test_agy_codeact_prompt_keeps_its_proven_input_key(
+    tmp_path: Path, resident: bool
 ) -> None:
-    scope = owner_action_scopes(
+    root = tmp_path.resolve()
+    tools = OwnerToolLaunch(
+        root / "sdk.sock",
         Path(sys.executable),
-        tmp_path / "owner.sock",
-        lambda pid, session: pid == 7 and session == "current",
-        allow_send=True,
+        lambda _: nullcontext(),
+        may_identify=False,
+        may_send=False,
+        may_ask=True,
     )
-    identity, send = scope
-    assert identity.server is send.server
-    assert identity.server.as_wire()["command"] == sys.executable
-    params: dict[str, object] = {
-        "sessionId": "current",
-        "toolCall": {
-            "toolCallId": "call",
-            "name": "mcp_meiva_owner_send_message",
-            "rawInput": {
-                "toolSummary": "Send agent message",
-                "target": "0190a000-0000-7000-8000-000000000001",
-                "content": "fixture",
-                "operation_key": "operation",
-            },
-        },
-        "options": [{"kind": "allow_once", "optionId": "approved"}],
-    }
-    assert send.option(params, "current") == "approved"
-    assert send.authorize(7, "current")
-    assert not send.authorize(8, "current")
-    assert send.option(params, "old") is None
-    assert identity.option(params, "current") is None
-    assert (
-        send.option(
-            {**params, "options": [{"kind": "allow_always", "optionId": "approved"}]}, "current"
+    config = replace(_fixture_config(root, root), tools=tools)
+    if resident:
+
+        async def publish(_: AgyBackgroundRecord) -> None:
+            pytest.fail("fixture has no detached publication")
+
+        async with asyncio.TaskGroup() as tasks:
+            process = OwnerAgyResident(config, None, system_clock(), publish, tasks)
+            try:
+                result = await process.turn(
+                    HarnessInput.of("codeact-input", "fixture"), tools=tools
+                )
+            finally:
+                assert await process.close() == (True, 0)
+        assert result.session_id and result.agy_projection and result.agy_stop_reason
+        proof = prove_agy_owner_turn(
+            root, result.session_id, "codeact-input", result.agy_projection, result.agy_stop_reason
         )
-        is None
-    )
-    other_call = {
-        "toolCallId": "call",
-        "name": send.name,
-        "rawInput": {"toolSummary": "Some other work"},
-    }
-    assert send.option({**params, "toolCall": other_call}, "current") is None
-    bad_args = {
-        "toolCallId": "call",
-        "name": send.name,
-        "rawInput": {
-            "toolSummary": "Send agent message",
-            "target": True,
-            "content": "fixture",
-            "operation_key": "operation",
-        },
-    }
-    assert send.option({**params, "toolCall": bad_args}, "current") is None
-    assert (
-        len(
-            owner_action_scopes(
-                Path(sys.executable), tmp_path / "owner.sock", send.authorize, allow_send=False
-            )
-        )
-        == 1
-    )
-
-
-def test_managed_spawn_scope_requires_its_separate_parent_grant(tmp_path: Path) -> None:
-    python = Path(sys.executable)
-    socket = tmp_path / "owner.sock"
-
-    def same_claim(pid: int, session: str) -> bool:
-        return pid == 7 and session == "current"
-
-    without = owner_action_scopes(python, socket, same_claim, allow_send=True)
-    with_spawn = owner_action_scopes(
-        python,
-        socket,
-        same_claim,
-        allow_send=True,
-        spawn_authority=(same_claim, lambda spawn: spawn.harness in (None, Harness.CODEX)),
-    )
-    assert len(without) == 2
-    spawn = with_spawn[-1]
-    assert spawn.name == "mcp_meiva_owner_spawn_agent"
-    assert "--allow-spawn" in spawn.server.args
-    assert all("--allow-spawn" not in item.server.args for item in without)
-    assert spawn.authorize(7, "current")
-    assert not spawn.authorize(8, "current")
-    options = [{"kind": "allow_once", "optionId": "yes"}]
-
-    def request(raw: dict[str, object]) -> dict[str, object]:
-        return {
-            "sessionId": "current",
-            "options": options,
-            "toolCall": {"toolCallId": "x", "name": spawn.name, "rawInput": raw},
-        }
-
-    label: dict[str, object] = {"toolSummary": "Spawn managed agent"}
-    valid: dict[str, object] = {
-        **label,
-        "operation_key": "stable",
-        "prompt": "fixture",
-        "model": "gpt-6.3-astra",
-    }
-    assert spawn.option(request(valid), "current") == "yes"
-    assert spawn.option(request(valid), "other-session") is None
-    bad_inputs: tuple[dict[str, object], ...] = (
-        label,
-        {**label, "operation_key": "stable"},
-        {**valid, "model": "  "},
-        {**valid, "operation_key": None},
-        {**valid, "parent": "caller-chosen"},
-        {**valid, "harness": "meiva"},
-        {**valid, "harness": "antigravity"},
-        {**valid, "machine": "other"},
-        {**valid, "provider_home": "caller-chosen"},
-    )
-    for invalid in bad_inputs:
-        assert spawn.option(request(invalid), "current") is None
-    selected = {**valid, "harness": "codex", "reasoning_effort": "xhigh"}
-    assert spawn.option(request(selected), "current") == "yes"
+    else:
+        proof = await _run(config, "codeact-input", "fixture")
+    reply = read_agy_owner_reply(root, proof)
+    assert "Meiva Python SDK (CodeAct)" in reply
+    assert "meiva.ui.ask(" in reply
+    assert "meiva.agents.send_message(" not in reply
 
 
 def test_agy_seals_two_journal_bound_inputs_with_one_final_planner(tmp_path: Path) -> None:

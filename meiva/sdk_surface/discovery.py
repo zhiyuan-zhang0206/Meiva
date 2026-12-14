@@ -181,7 +181,10 @@ def resolve_child(
     through; remaining non-callable attrs wrap in `Constant` so the
     renderer emits `## NAME: type` with the PEP 224 docstring (if any) as
     body. Type comes from the source-level annotation when available,
-    falling back to the runtime value's class name."""
+    falling back to the runtime value's class name. Annotation-only module
+    constants are documented without triggering their runtime lookup."""
+    if isinstance(mod, ModuleType) and name in annotations and name not in vars(mod):
+        return Constant(type_str=annotations[name], doc=docs.get(name, ""))
     attr = object_of(getattr, mod, name, None)
     if attr is None:
         # Names declared via AnnAssign without a value land here — module dict
