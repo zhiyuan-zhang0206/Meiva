@@ -7,11 +7,6 @@ from pydantic import ConfigDict, Field, TypeAdapter, ValidationError, with_confi
 
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.cluster.authority.peer_contract.placement import LinkKind, PlacementLink
-from base.cluster.authority.peer_contract.publication_feed import (
-    PublicationFeedGrant,
-    PublicationFeedRequest,
-)
-from base.cluster.authority.peer_contract.publication_read_ack import PublicationReadAck
 from base.cluster.authority.peer_contract.trust import (
     ED25519_SIGNATURE_BYTES,
     AgentNumbering,
@@ -20,16 +15,12 @@ from base.cluster.authority.peer_contract.trust import (
     PeerContractError,
     PeerRequest,
 )
-from base.cluster.authority.peer_contract.user_origin import ReadStateAction, UserOriginRequest
 
 __all__ = [
     "PeerWireError",
     "decode_membership_document",
     "decode_peer_request",
     "decode_placement_link",
-    "decode_publication_feed_request",
-    "decode_publication_read_ack",
-    "decode_user_origin_request",
 ]
 
 
@@ -84,68 +75,9 @@ class _PeerPayload(TypedDict):
     body: _Digest
 
 
-@with_config(ConfigDict(extra="forbid", strict=True))
-class _UserOriginPayload(TypedDict):
-    domain: str
-    cluster: str
-    ingress: str
-    audience: str
-    principal_kind: str
-    principal_subject: str
-    target: UUID
-    routed_generation: _Generation
-    action: ReadStateAction
-    operation_key: str
-    body: _Digest
-    membership_version: _Revision
-    membership_digest: _Digest
-
-
-@with_config(ConfigDict(extra="forbid", strict=True))
-class _PublicationReadAckPayload(TypedDict):
-    domain: str
-    cluster: str
-    owner: str
-    ingress: str
-    target: UUID
-    generation: _Generation
-    request: _Digest
-    result: _Digest
-
-
-@with_config(ConfigDict(extra="forbid", strict=True))
-class _PublicationFeedGrantPayload(TypedDict):
-    domain: str
-    action: str
-    cluster: str
-    ingress: str
-    membership_version: _Revision
-    membership_digest: _Digest
-
-
-@with_config(ConfigDict(extra="forbid", strict=True))
-class _PublicationFeedRequestPayload(_PublicationFeedGrantPayload):
-    audience: str
-    principal_kind: str
-    principal_subject: str
-    target: UUID
-    routed_generation: _Generation
-    query: _Digest
-
-
 _MEMBERSHIP: TypeAdapter[_MembershipPayload] = TypeAdapter(_MembershipPayload)
 _PLACEMENT: TypeAdapter[_PlacementPayload] = TypeAdapter(_PlacementPayload)
 _PEER: TypeAdapter[_PeerPayload] = TypeAdapter(_PeerPayload)
-_USER_ORIGIN: TypeAdapter[_UserOriginPayload] = TypeAdapter(_UserOriginPayload)
-_PUBLICATION_READ_ACK: TypeAdapter[_PublicationReadAckPayload] = TypeAdapter(
-    _PublicationReadAckPayload
-)
-_PUBLICATION_FEED_GRANT: TypeAdapter[_PublicationFeedGrantPayload] = TypeAdapter(
-    _PublicationFeedGrantPayload
-)
-_PUBLICATION_FEED_REQUEST: TypeAdapter[_PublicationFeedRequestPayload] = TypeAdapter(
-    _PublicationFeedRequestPayload
-)
 
 
 class _SignedPayload(Protocol):
@@ -225,79 +157,6 @@ def decode_peer_request(payload: bytes, signature: bytes) -> PeerRequest:
             generation=raw["generation"],
             action=raw["action"],
             body_digest=raw["body"],
-            signature=bytes(signature),
-        ),
-    )
-
-
-def decode_user_origin_request(payload: bytes, signature: bytes) -> UserOriginRequest:
-    raw = _decode(_USER_ORIGIN, payload, signature)
-    return _require_canonical(
-        payload,
-        UserOriginRequest(
-            cluster_id=raw["cluster"],
-            ingress_node=raw["ingress"],
-            audience_node=raw["audience"],
-            principal_kind=raw["principal_kind"],
-            principal_subject=raw["principal_subject"],
-            target_agent=raw["target"],
-            routed_generation=raw["routed_generation"],
-            action=raw["action"],
-            operation_key=raw["operation_key"],
-            body_digest=raw["body"],
-            membership_version=raw["membership_version"],
-            membership_digest=raw["membership_digest"],
-            signature=bytes(signature),
-        ),
-    )
-
-
-def decode_publication_read_ack(payload: bytes, signature: bytes) -> PublicationReadAck:
-    raw = _decode(_PUBLICATION_READ_ACK, payload, signature)
-    return _require_canonical(
-        payload,
-        PublicationReadAck(
-            cluster_id=raw["cluster"],
-            owner_node=raw["owner"],
-            ingress_node=raw["ingress"],
-            target_agent=raw["target"],
-            generation=raw["generation"],
-            request_digest=raw["request"],
-            result_digest=raw["result"],
-            signature=bytes(signature),
-        ),
-    )
-
-
-def _decode_publication_feed_grant(payload: bytes, signature: bytes) -> PublicationFeedGrant:
-    raw = _decode(_PUBLICATION_FEED_GRANT, payload, signature)
-    return _require_canonical(
-        payload,
-        PublicationFeedGrant(
-            cluster_id=raw["cluster"],
-            ingress_node=raw["ingress"],
-            membership_version=raw["membership_version"],
-            membership_digest=raw["membership_digest"],
-            signature=bytes(signature),
-        ),
-    )
-
-
-def decode_publication_feed_request(
-    payload: bytes, signature: bytes, *, grant_payload: bytes, grant_signature: bytes
-) -> PublicationFeedRequest:
-    raw = _decode(_PUBLICATION_FEED_REQUEST, payload, signature)
-    grant = _decode_publication_feed_grant(grant_payload, grant_signature)
-    return _require_canonical(
-        payload,
-        PublicationFeedRequest(
-            grant=grant,
-            audience_node=raw["audience"],
-            principal_kind=raw["principal_kind"],
-            principal_subject=raw["principal_subject"],
-            target_agent=raw["target"],
-            routed_generation=raw["routed_generation"],
-            query_digest=raw["query"],
             signature=bytes(signature),
         ),
     )

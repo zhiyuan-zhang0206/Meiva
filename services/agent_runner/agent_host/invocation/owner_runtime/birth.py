@@ -550,10 +550,7 @@ class ManagedBirthService:
     def _active_profiles(self) -> tuple[ChatBirthConfig, ...]:
         if self._numbers is None or self._stopping.is_set():
             return ()
-        now = self._now()
-        return tuple(
-            p for p, permit in self._state.profiles if permit.not_before <= now < permit.expires_at
-        )
+        return tuple(profile for profile, _permit in self._state.profiles)
 
     def _parent_profiles(self, parent: UUID) -> tuple[ChatBirthConfig, ...]:
         entry = self._entries.get(parent)

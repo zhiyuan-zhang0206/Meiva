@@ -62,7 +62,6 @@ from base.agents.incarnation.owner_sdk import (
     WorkspaceRead,
 )
 from base.cluster.authority.peer_contract.agent_numbers import AgentNumberConflictError
-from base.cluster.authority.peer_contract.cluster_read import ClusterReadError
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.trust import body_digest, canonical_json
 from base.daemon.schedules.occurrence import OccurrenceKey, OccurrenceRecord, OccurrenceState
@@ -536,7 +535,7 @@ class OwnerSDKServer:
         await asyncio.to_thread(require)
         try:
             result = await read()
-        except (ClusterReadError, TimeoutError):
+        except (OSError, TimeoutError):
             return OwnerSDKRefusal(reason="cluster_unavailable")
         await asyncio.to_thread(require)
         return result

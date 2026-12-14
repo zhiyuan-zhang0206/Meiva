@@ -32,18 +32,10 @@ from base.agents.inbox.owner_write import (
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.agents.to_user.delivery.read_state import (
     PublicationAttention,
-    PublicationFeedPage,
-    PublicationReadState,
-    apply_read_state,
-    decode_read_state_command,
     initialize_read_state,
     read_publication_attention,
-    read_publication_feed_page,
 )
-from base.agents.to_user.delivery.sqlite_store import (
-    ensure_publication_schema,
-    latest_publication_id,
-)
+from base.agents.to_user.delivery.sqlite_store import ensure_publication_schema
 from base.cluster.authority.peer_contract.authority import (
     AuthorityState,
     AuthorityStatus,
@@ -52,31 +44,11 @@ from base.cluster.authority.peer_contract.authority import (
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import PlacementLink, PlacementPrefix
 from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
-from base.cluster.authority.peer_contract.publication_feed import (
-    PublicationFeedRequest,
-    verify_publication_feed_request,
-)
-from base.cluster.authority.peer_contract.publication_read_ack import (
-    PublicationReadAck,
-    verify_publication_read_ack,
-)
-from base.cluster.authority.peer_contract.publication_read_ack import (
-    PublicationReadAttempt as ExpectedPublicationReadAttempt,
-)
 from base.cluster.authority.peer_contract.trust import (
     ClusterTrust,
     MembershipDocument,
     PeerRequest,
     authenticate_peer,
-    body_digest,
-)
-from base.cluster.authority.peer_contract.user_origin import (
-    AuthorizedUserOrigin,
-    ReadStateAction,
-    UserOriginRequest,
-    UserOriginScopeError,
-    user_origin_attempt_digest,
-    verify_user_origin,
 )
 from base.daemon.schedules.occurrence import (
     ClaimStoreResult,
@@ -100,21 +72,6 @@ from base.daemon.schedules.sqlite_store import (
 from base.db.sqlite.write import read_transaction, write_transaction
 
 from .agent_message_wire import INBOX_ACCEPT, PeerInbound
-from .owner_outbox import (
-    PendingPublicationReadState,
-    PublicationOutboxAttemptError,
-    PublicationReadAttempt,
-    QueuedPublicationReadState,
-    enqueue_read_state,
-    find_queued_intent,
-    intent_is_settled,
-    read_pending,
-    record_attempt,
-    settle_attempt,
-    sign_committed_publication_read_state,
-    validate_publication_read_result,
-    verify_local_outbox_origin,
-)
 from .owner_turn_types import OwnerScopeCheck
 
 _log = logging.getLogger(__name__)
@@ -142,82 +99,6 @@ class OwnerLocalWrites:
         with self.node.commit_gate, self._transaction(self.node.node_database) as conn:
             self.node.membership.create_schema(conn)
             self.node.membership.append(conn, document)
-
-    def enqueue_publication_read_state(
-        self, proof: AuthorizedUserOrigin
-    ) -> QueuedPublicationReadState:
-        with self.node.commit_gate, self._transaction(self.node.node_database) as conn:
-            trust = self._committed_trust(conn)
-            verified = verify_local_outbox_origin(trust, proof, ingress_node=self.node.local_node)
-            return enqueue_read_state(conn, verified)
-
-    def record_publication_read_attempt(
-        self, queue_id: int, proof: AuthorizedUserOrigin
-    ) -> PublicationReadAttempt:
-        with self.node.commit_gate:
-            trust = self._read_trust()
-            verified = verify_local_outbox_origin(trust, proof, ingress_node=self.node.local_node)
-            request = verified.request
-            target = request.target_agent
-            database = self._agent_database(target)
-            if not database.is_file():
-                raise PublicationOutboxAttemptError("no committed route for the queued target")
-            with self._transaction(database) as conn:
-                placement = self._authority(target).read(conn).placement
-            if (placement.owner_node, placement.generation) != (
-                request.audience_node,
-                request.routed_generation,
-            ):
-                raise PublicationOutboxAttemptError("outbox request does not use the current route")
-            _ = trust.require_active(request.audience_node)
-            digest = user_origin_attempt_digest(request)
-            with self._transaction(self.node.node_database) as conn:
-                return record_attempt(conn, queue_id, verified, request_digest=digest)
-
-    def settle_publication_read_attempt(
-        self, attempt: PublicationReadAttempt, ack: PublicationReadAck, result: bytes
-    ) -> bool:
-        with self.node.commit_gate:
-            return self._settle_publication_read_attempt(attempt, ack, result)
-
-    def _settle_publication_read_attempt(
-        self, attempt: PublicationReadAttempt, ack: PublicationReadAck, result: bytes
-    ) -> bool:
-        with self._transaction(self.node.node_database) as conn:
-            trust = self._committed_trust(conn)
-            _ = trust.require_user_read_state_ingress(self.node.local_node)
-            expected = ExpectedPublicationReadAttempt(
-                self.node.local_node,
-                attempt.owner_node,
-                attempt.target_agent,
-                attempt.owner_generation,
-                attempt.request_digest,
-            )
-            verified = verify_publication_read_ack(trust, ack, expected=expected, result=result)
-            validate_publication_read_result(verified.result)
-            return settle_attempt(
-                conn,
-                attempt,
-                cluster_id=trust.cluster_id,
-                ingress_node=self.node.local_node,
-                verified_ack_digest=body_digest(
-                    verified.ack.signing_bytes() + verified.ack.signature
-                ),
-            )
-
-    def pending_publication_read_state(
-        self, *, after_id: int = 0, limit: int
-    ) -> list[PendingPublicationReadState]:
-        with self.node.commit_gate, self._transaction(self.node.node_database) as conn:
-            trust = self._committed_trust(conn)
-            _ = trust.require_user_read_state_ingress(self.node.local_node)
-            return read_pending(
-                conn,
-                cluster_id=trust.cluster_id,
-                ingress_node=self.node.local_node,
-                after_id=after_id,
-                limit=limit,
-            )
 
     def read_route_snapshot(
         self, target: UUID
@@ -267,167 +148,6 @@ class OwnerLocalWrites:
                 continue
             if row is not None:
                 yield row
-
-    def update_publication_read_state(
-        self,
-        target: UUID,
-        request: UserOriginRequest,
-        body: bytes,
-        *,
-        action: ReadStateAction,
-    ) -> PublicationReadState:
-        committed, _ = self._commit_publication_read_state(target, request, body, action=action)
-        return committed
-
-    def commit_publication_read_delivery(
-        self,
-        target: UUID,
-        request: UserOriginRequest,
-        body: bytes,
-        *,
-        action: ReadStateAction,
-        sign: Callable[[bytes], bytes],
-    ) -> tuple[PublicationReadAck, bytes]:
-        committed, proof = self._commit_publication_read_state(target, request, body, action=action)
-        return sign_committed_publication_read_state(proof, committed, sign=sign)
-
-    def apply_local_publication_read_state(
-        self, proof: AuthorizedUserOrigin, *, sign: Callable[[bytes], bytes]
-    ) -> PublicationReadState | QueuedPublicationReadState:
-        request = proof.request
-        if request.ingress_node != self.node.local_node:
-            raise UserOriginScopeError("local publication ingress is not this node")
-        with self.node.commit_gate:
-            with (
-                self._authorized_publication_write(
-                    request.target_agent, request, proof.body, action=request.action
-                ) as (conn, verified),
-                self._transaction(self.node.node_database) as node_db,
-            ):
-                queued = find_queued_intent(node_db, verified)
-                if queued is not None:
-                    if not intent_is_settled(node_db, queued):
-                        return queued
-                    receipt = conn.execute(
-                        """
-                        SELECT 1 FROM publication_read_receipts
-                        WHERE principal = ? AND operation_key = ?
-                        """,
-                        (verified.principal, request.operation_key),
-                    )
-                    if receipt.fetchone() is None:
-                        raise PublicationOutboxAttemptError(
-                            "settled publication intent has no owner receipt"
-                        )
-                    return self._apply_verified_publication_read_state(conn, verified)
-                committed = self._apply_verified_publication_read_state(conn, verified)
-                queued = enqueue_read_state(node_db, verified)
-                attempt = record_attempt(
-                    node_db,
-                    queued.queue_id,
-                    verified,
-                    request_digest=user_origin_attempt_digest(request),
-                )
-            ack, result = sign_committed_publication_read_state(verified, committed, sign=sign)
-            if not self._settle_publication_read_attempt(attempt, ack, result):
-                raise PublicationOutboxAttemptError("local publication intent could not settle")
-            return committed
-
-    def _commit_publication_read_state(
-        self,
-        target: UUID,
-        request: UserOriginRequest,
-        body: bytes,
-        *,
-        action: ReadStateAction,
-    ) -> tuple[PublicationReadState, AuthorizedUserOrigin]:
-        with (
-            self.node.commit_gate,
-            self._authorized_publication_write(target, request, body, action=action) as (
-                conn,
-                verified,
-            ),
-        ):
-            committed = self._apply_verified_publication_read_state(conn, verified)
-        return committed, verified
-
-    def _apply_verified_publication_read_state(
-        self, conn: Connection, verified: AuthorizedUserOrigin
-    ) -> PublicationReadState:
-        return apply_read_state(
-            conn,
-            decode_read_state_command(verified.body),
-            principal=verified.principal,
-            operation_key=verified.request.operation_key,
-            latest_delivery_id=latest_publication_id,
-        )
-
-    @contextmanager
-    def _authorized_publication_write(
-        self,
-        target: UUID,
-        request: UserOriginRequest,
-        body: bytes,
-        *,
-        action: ReadStateAction,
-    ) -> Generator[tuple[Connection, AuthorizedUserOrigin]]:
-        trust = self._read_trust()
-        verified = verify_user_origin(
-            trust,
-            request,
-            local_node=self.node.local_node,
-            target_agent=target,
-            action=action,
-            body=body,
-        )
-        database = self._agent_database(target)
-        if not database.is_file():
-            raise NotCurrentOwnerError(f"no active local owner for agent {target}")
-        with self._transaction(database) as conn:
-            state = self._authority(target).read(conn)
-            self._require_local_head(state)
-            if state.status is AuthorityStatus.FROZEN:
-                raise AgentFrozenError(f"agent {target} is frozen for transfer; retry later")
-            if not state.writable:
-                raise NotCurrentOwnerError(f"no active local owner for agent {target}")
-            current = state.placement.generation
-            routed = verified.request.routed_generation
-            if routed < current:
-                raise StaleOwnerRouteError(routed, current)
-            if routed > current:
-                raise UnprovenFutureRouteError(routed, current)
-            yield conn, verified
-
-    def read_publication_page(
-        self,
-        target: UUID,
-        request: PublicationFeedRequest,
-        query_body: bytes,
-        *,
-        authenticated_ingress_node: str | None,
-    ) -> PublicationFeedPage:
-        with self.node.commit_gate:
-            with read_transaction(
-                self.node.node_database, timeout_s=self.node.timeout_s
-            ) as node_db:
-                trust = self._committed_trust(node_db)
-                verified = verify_publication_feed_request(
-                    trust,
-                    request,
-                    query_body,
-                    local_node=self.node.local_node,
-                    target_agent=target,
-                    authenticated_ingress_node=authenticated_ingress_node,
-                )
-            with self._publication_snapshot(target, verified.request.routed_generation) as conn:
-                query = verified.query
-                return read_publication_feed_page(
-                    conn,
-                    pending=query.pending,
-                    after_id=query.after_id,
-                    limit=query.limit,
-                    newest=query.newest,
-                )
 
     def read_roster_publication_attention(
         self, target: UUID, expected_generation: int, *, principal: OriginPrincipal
