@@ -352,8 +352,9 @@ export function TimelineGroupList({
   // source without a competing reader ring can present the first-step wait inline.
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/loading-ring.md
   const lastGroup = groups.length > 0 ? groups[groups.length - 1] : null;
+  const hasLiveTurn = groupEntries.some(({ isLiveTurn }) => isLiveTurn);
   const showPendingActivityWindow =
-    !loading && turnActive && !groupEntries.some(({ isLiveTurn }) => isLiveTurn) &&
+    !loading && turnActive && !hasLiveTurn &&
     (lastGroup === null || isHumanMessageGroup(lastGroup));
   const activeTurnStartedAtMs = parseServerTimestampMs(activeTurnStartedAt);
   const lastItemTimeMs = useMemo(() => {
@@ -375,7 +376,7 @@ export function TimelineGroupList({
       {virtualEnabled && virtualRange.before > 0 ? (
         <div data-timeline-spacer="before" style={{ height: virtualRange.before }} aria-hidden="true" />
       ) : null}
-      <LiveClockGate value={turnActive}>
+      <LiveClockGate value={turnActive || hasLiveTurn}>
         {groupEntries.slice(virtualRange.start, virtualRange.end).map(({ group, groupKey, virtualKey, isLiveTurn, runExpanded }, offset) => {
           const renderedGroup = (() => {
             if (group.kind === "single") {

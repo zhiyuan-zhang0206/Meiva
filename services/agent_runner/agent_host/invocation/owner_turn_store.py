@@ -648,6 +648,29 @@ class OwnerTimelineEntry:
     received_at: str | None = None
     reply_created_at: str | None = None
     timing: tuple[str, str | None] | None = None
+    foreground_inbox_id: int | None = None
+
+
+def read_steered_foregrounds(conn: Connection, inbox_ids: Sequence[int]) -> dict[int, int]:
+    if not inbox_ids or not _table_exists(conn, "owner_turn_steering"):
+        return {}
+    rows = object_sequence(
+        conn.execute(
+            """
+        SELECT inbox_id, foreground_id FROM owner_turn_steering
+        WHERE inbox_id IN (SELECT value FROM json_each(?))
+        """,
+            (json.dumps(tuple(inbox_ids)),),
+        ).fetchall()
+    )
+    result: dict[int, int] = {}
+    for row in rows:
+        match row:
+            case (int() as inbox_id, int() as foreground_id):
+                result[inbox_id] = foreground_id
+            case _:
+                raise ValueError("Invalid Chat steering row")
+    return result
 
 
 def _turn_for_fact(
@@ -667,6 +690,37 @@ def _turn_for_fact(
     return record
 
 
+def _orphan_steered_carriers(
+    claimed: Sequence[tuple[OwnerTurnRecord | None, OwnerInboundFact]],
+    steered: dict[int, int],
+    page_ids: set[int],
+    generation: int,
+) -> dict[int, int]:
+    carriers: dict[int, int] = {}
+    for turn, fact in claimed:
+        if turn is None or turn.generation != generation:
+            continue
+        fg_id = steered.get(fact.receipt.inbox_id)
+        if fg_id is None or fg_id in page_ids:
+            continue
+        prior = carriers.get(fg_id)
+        if prior is None or fact.receipt.inbox_id < prior:
+            carriers[fg_id] = fact.receipt.inbox_id
+    return carriers
+
+
+def _entry_work_steps(
+    inbox_id: int,
+    fg_id: int | None,
+    steps: dict[int, tuple[TimelineItem, ...]],
+    orphan_carriers: dict[int, int],
+) -> tuple[TimelineItem, ...]:
+    work = steps.get(inbox_id, ())
+    if work or fg_id is None or orphan_carriers.get(fg_id) != inbox_id:
+        return work
+    return steps.get(fg_id, ())
+
+
 def timeline_entries(
     conn: Connection,
     facts: Sequence[OwnerInboundFact],
@@ -678,20 +732,20 @@ def timeline_entries(
     claimed = tuple(
         (_turn_for_fact(conn, fact, exists=exists, generation=generation), fact) for fact in facts
     )
-    steps = read_work_steps(
-        conn,
-        generation,
-        tuple(
-            turn.inbox_id
-            for turn, _ in claimed
-            if turn is not None and turn.generation == generation
-        ),
-    )
+    page_ids = {fact.receipt.inbox_id for _, fact in claimed}
+    steered = read_steered_foregrounds(conn, tuple(page_ids))
+    orphan_carriers = _orphan_steered_carriers(claimed, steered, page_ids, generation)
+    owned_ids = [
+        turn.inbox_id for turn, _ in claimed if turn is not None and turn.generation == generation
+    ]
+    steps = read_work_steps(conn, generation, tuple(dict.fromkeys((*owned_ids, *orphan_carriers))))
     received = read_inbound_received_times(conn, tuple(fact.receipt.inbox_id for fact in facts))
     timings = read_turn_timings(conn, tuple(fact.receipt.inbox_id for fact in facts))
     entries: list[OwnerTimelineEntry] = []
     for turn, fact in claimed:
-        work = steps.get(fact.receipt.inbox_id, ())
+        inbox_id = fact.receipt.inbox_id
+        fg_id = None if turn is None else steered.get(inbox_id)
+        work = _entry_work_steps(inbox_id, fg_id, steps, orphan_carriers)
         published = None if turn is None else reply_publication_timestamp(conn, turn)
         replay = (
             may_replay_work
@@ -705,9 +759,10 @@ def timeline_entries(
                 fact,
                 work,
                 replay,
-                received.get(fact.receipt.inbox_id),
+                received.get(inbox_id),
                 published,
-                timings.get(fact.receipt.inbox_id),
+                timings.get(inbox_id),
+                fg_id,
             )
         )
     return tuple(entries)

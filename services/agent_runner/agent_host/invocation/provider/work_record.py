@@ -19,6 +19,7 @@ def project_work_record(
     *,
     offset: int = 0,
     settled_tools_only: bool = False,
+    input_keys: Sequence[str] = (),
 ) -> tuple[TimelineItem, ...]:
     for row in rows:
         _ = scrub(row.fields)
@@ -29,9 +30,11 @@ def project_work_record(
         render_tool=format_tool_use,
         wire_id=lambda key: wire_id(harness, key),
     )
-    projector.register(input_key, (TimelineItem(item_id="input", kind="inbound_chat", payload=""),))
+    keys = tuple(dict.fromkeys((input_key, *input_keys)))
+    for key in keys:
+        projector.register(key, (TimelineItem(item_id="input", kind="inbound_chat", payload=""),))
     projected = projector.feed(reader.entries(files), tail=False, release_held=True)
-    attributed = {turn for turn, key in projected.input_turns if key == input_key}
+    attributed = {turn for turn, key in projected.input_turns if key in keys}
     observed = tuple(row for row in projected.items if row.turn in attributed)
     launches = _agy_tool_launches(files) if harness == "antigravity" else {}
     return _work_items(observed, settled_tools_only=settled_tools_only, launches=launches)

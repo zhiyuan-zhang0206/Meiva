@@ -27,6 +27,7 @@ export interface LiveConversationLink extends Partial<LiveInspectorMetadata> {
   readonly agent: AgentUuid;
   readonly alias?: string | null;
   readonly label?: string | null;
+  readonly status?: "running" | "idling";
   readonly parent_alias?: string;
   readonly chat_view?: LiveChatViewState | null;
   readonly capabilities?: LiveChatCapabilities;

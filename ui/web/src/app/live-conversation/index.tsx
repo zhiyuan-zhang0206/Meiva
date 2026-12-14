@@ -105,8 +105,14 @@ export function LiveChat({ children, client, getJournal }: {
     void queryClient.invalidateQueries({ queryKey: rosterKey }, { cancelRefetch: false });
   }, [agents, client, newOperationKey, queryClient, rosterKey]);
   const onReadingTail = useLiveReadState(continuing, continuation.observedPublication, updateView);
+  const liveAgents = useMemo<readonly LiveChatAgent[]>(() => {
+    if (continuing === undefined || continuation.loading || !continuation.available) return agents;
+    const liveStatus: "running" | "idling" = continuation.hasActiveWork ? "running" : "idling";
+    if (continuing.status === liveStatus) return agents;
+    return agents.map((row) => row.agent === continuing.agent ? { ...row, status: liveStatus } : row);
+  }, [agents, continuing, continuation.available, continuation.hasActiveWork, continuation.loading]);
   const value = useMemo(() => ({
-    agents, updateView, loading,
+    agents: liveAgents, updateView, loading,
     failure: failed ? { retry: () => { void refetch({ cancelRefetch: false }); }, retrying: isFetching } : undefined,
     continuation: selected === null || continuing === undefined || readDocument === undefined ? undefined : {
       ...continuation, address: selected, agent: continuing.agent, generation: continuing.generation,
@@ -126,7 +132,7 @@ export function LiveChat({ children, client, getJournal }: {
       readDocument,
     },
   }), [
-    agents, attachmentUploads, closeWorkspaceTab, continuation, continuing, files.active, files.tabs, onReadingTail,
+    attachmentUploads, closeWorkspaceTab, continuation, continuing, files.active, files.tabs, liveAgents, onReadingTail,
     openWorkspaceFile, readAttachment, readDocument, failed, isFetching, loading, refetch, selected, t, updateView, workspace,
   ]);
   return (

@@ -80,6 +80,36 @@ it("routes the Bot count and Clock to their Inspector sections", () => {
   expect(inspect).toHaveBeenLastCalledWith(agent, "schedules");
 });
 
+it("applies the synced shimmer class to running live sidebar rows and removes it when idle", () => {
+  const runningAgent = "0190a000-0000-7000-8000-000000000405";
+  const idleAgent = "0190a000-0000-7000-8000-000000000406";
+  const { container, rerender } = wrap(
+    <AgentSidebar
+      {...handlers}
+      agents={[]}
+      liveAgents={[
+        { agent: runningAgent, alias: "405", label: "Coordinator", status: "running" },
+        { agent: idleAgent, alias: "406", label: "Idle worker", status: "idling" },
+      ]}
+    />,
+  );
+  const workingTitles = container.querySelectorAll(".agent-title-working");
+  expect(workingTitles).toHaveLength(1);
+  expect(workingTitles[0].textContent).toBe("#405 · Coordinator");
+
+  rerender(
+    <AgentSidebar
+      {...handlers}
+      agents={[]}
+      liveAgents={[
+        { agent: runningAgent, alias: "405", label: "Coordinator", status: "idling" },
+        { agent: idleAgent, alias: "406", label: "Idle worker", status: "idling" },
+      ]}
+    />,
+  );
+  expect(container.querySelectorAll(".agent-title-working")).toHaveLength(0);
+});
+
 it.each([false, true])("groups authorized agents by parent and sorts each branch numerically (mobile=%s)", (mobile) => {
   const roster = [
     { agent: "0190a000-0000-7000-8000-000000000001", alias: "405", label: "Studio", parent_alias: "228", active_workers_count: 1 },

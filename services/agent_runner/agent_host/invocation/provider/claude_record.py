@@ -140,7 +140,9 @@ def read_claude_reply_with_work(
         and row.fields.get("sessionId") == evidence.session_id
         and row.fields.get("isSidechain") is False
     )
-    return body, project_work_record("claude_code", input_key, attributed, offset=evidence.start)
+    return body, project_work_record(
+        "claude_code", input_key, attributed, offset=evidence.start, input_keys=evidence.input_keys
+    )
 
 
 def _sealed_rows(home: Path, workspace: Path, evidence: ClaudeOwnerRecord) -> tuple[RecordRow, ...]:

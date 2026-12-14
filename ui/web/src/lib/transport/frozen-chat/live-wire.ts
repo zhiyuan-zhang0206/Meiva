@@ -35,6 +35,7 @@ export interface LiveWorkItem {
 export interface LiveTurn {
   readonly inbox_id: number;
   readonly inbox_id_decimal?: string;
+  readonly foreground_inbox_id?: number;
   readonly generation: number;
   readonly status: TurnStatus;
   readonly failure_reason?: string | null;
@@ -163,6 +164,7 @@ function agent(value: unknown): value is LiveRosterRow {
     typeof value.node === "string" && value.node.length > 0 &&
     typeof value.harness === "string" && value.harness.length > 0 &&
     (value.alias === null || positiveInt64(value.alias)) &&
+    (value.status === undefined || value.status === "running" || value.status === "idling") &&
     (value.label === null || displayText(value.label)) && displayText(value.llm_model) &&
     displayText(value.reasoning_effort) &&
     (value.spawned_at === undefined || (typeof value.spawned_at === "string" &&
@@ -247,6 +249,7 @@ function utcMessageInstant(value: unknown): value is string {
 function turn(value: unknown): value is LiveTurn {
   return record(value) && integer(value.inbox_id, 1) &&
     (value.inbox_id_decimal === undefined || value.inbox_id_decimal === String(value.inbox_id)) &&
+    (value.foreground_inbox_id === undefined || integer(value.foreground_inbox_id, 1)) &&
     integer(value.generation, 0) && status(value.status) && typeof value.input === "string" &&
     (value.input_created_at == null || utcMessageInstant(value.input_created_at)) &&
     (value.quote === undefined || ownerQuote(value.quote)) &&

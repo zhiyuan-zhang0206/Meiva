@@ -395,7 +395,9 @@ def read_codex_reply_with_work(
     raw, rows = _sealed_reply(home, evidence)
     if input_key != evidence.input_key:
         return None
-    return public_text(raw), project_work_record("codex", input_key, rows)
+    return public_text(raw), project_work_record(
+        "codex", input_key, rows, input_keys=evidence.input_keys
+    )
 
 
 def _sealed_reply(home: Path, evidence: CodexOwnerRecord) -> tuple[str, tuple[RecordRow, ...]]:

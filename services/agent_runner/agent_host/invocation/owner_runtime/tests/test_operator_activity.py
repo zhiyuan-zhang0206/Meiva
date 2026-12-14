@@ -279,6 +279,62 @@ async def _assert_no_active_workers(relay: OperatorRelay) -> None:
     assert "subagents" not in row
 
 
+async def test_operator_live_agents_reports_running_and_idling_status(tmp_path: Path) -> None:
+    request, parent, state, now = _managed_worker_fixture(tmp_path)
+    writes = birth_writer(request, state.config)
+    _ = provision(writes, state.config, home=request.home)
+    roster = {parent.agent: parent.harness}
+    aliases = LegacyAgentAliases("a" * 64, {42: parent.agent}, {parent.agent: 42})
+    activity = OperatorActivity(writes, roster, aliases, lambda _agent, _gen: (), {}, {})
+
+    async def unused(*_args: object) -> tuple[int, bytes, str]:
+        raise AssertionError("Live roster must use the read-only activity path")
+
+    grant = OperatorPeerGrant(
+        domain="meiva.operator-peer-grant.v1",
+        cluster=state.config.cluster,
+        ingress="mini",
+        audience="mini",
+        agent=parent.agent,
+        generation=0,
+        actions=("timeline",),
+    )
+    relay = OperatorRelay(
+        writes, unused, (grant,), None, None, None, lambda: now, activity.read, activity.children
+    )
+    assert (await _only_live_row(relay))["status"] == "idling"
+    running, finish = asyncio.Event(), asyncio.Event()
+
+    async def execute(_turn: OwnerTurnInput) -> OwnerTurnResult:
+        _ = running.set()
+        _ = await finish.wait()
+        raise OwnerTurnNotSubmittedError("End fixture turn")
+
+    with writes.local_turn_transaction(parent.agent, write=True) as (conn, _):
+        _ = writes.stage_inbound(
+            conn,
+            InboundRequest(
+                parent.agent,
+                0,
+                OriginPrincipal(f"agent:{_BIRTH_AGENT}"),
+                OperationKey("parent-active-status"),
+                "chat",
+                "Check live sidebar status",
+            ),
+            target=parent.agent,
+        )
+    async with asyncio.TaskGroup() as tasks:
+        _ = tasks.create_task(
+            OwnerTurnExecutor(writes, execute, lambda: now).run_next(parent.agent)
+        )
+        try:
+            _ = await asyncio.wait_for(running.wait(), timeout=3)
+            assert (await _only_live_row(relay))["status"] == "running"
+        finally:
+            _ = finish.set()
+    assert (await _only_live_row(relay))["status"] == "idling"
+
+
 async def _assert_grandchild_activity(
     relay: OperatorRelay,
     identities: dict[UUID, WorkerIdentity],

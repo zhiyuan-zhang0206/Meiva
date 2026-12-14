@@ -175,6 +175,7 @@ class LiveOperatorAgent(_Wire):
     node: NodeID
     capabilities: LiveOperations
     alias: ConfirmedSeq | None = None
+    status: Literal["running", "idling"] | None = Field(default=None, exclude_if=_unset)
     chat_view: ChatViewState | None = Field(default=None, exclude_if=_unset)
     active_schedules: tuple[ActiveSchedule, ...] | None = Field(default=None, exclude_if=_unset)
     owner_model: LiveOwnerModel | None = Field(default=None, exclude_if=_unset)
