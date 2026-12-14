@@ -81,6 +81,23 @@ describe("live Chat transport", () => {
     }
   });
 
+  it("prefers explicit Owner model settings over imported display metadata", () => {
+    const row = { ...live, llm_model: "archived-model", reasoning_effort: "high" };
+    expect(readLiveRoster({ agents: [row] })).toEqual([row]);
+    for (const effort of [null, "medium"]) {
+      const owner_model = { model: "current-model", reasoning_effort: effort };
+      const [current] = readLiveRoster({ agents: [{ ...row, owner_model }] });
+      expect(current.agent).toBe(row.agent);
+      expect(current.llm_model).toBe("current-model");
+      expect(current.reasoning_effort).toBe(effort ?? undefined);
+    }
+    for (const owner_model of [{ model: "" }, { model: "current-model" }, { model: 5, reasoning_effort: null }]) {
+      const [current] = readLiveRoster({ agents: [{ ...row, owner_model }] });
+      expect(current.llm_model).toBe(row.llm_model);
+      expect(current.reasoning_effort).toBe(row.reasoning_effort);
+    }
+  });
+
   it("accepts the Owner's active platform and harness schedules on their Agent row", () => {
     const platform = {
       id: 7, external_id: null, source: "platform", name: "Check status",

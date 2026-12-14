@@ -120,7 +120,9 @@ function schedule(value: unknown): value is LiveSchedule {
     scheduleInstant(value.run_at) && scheduleInstant(value.next_launch_at);
 }
 
-function agent(value: unknown): value is LiveChatAgent {
+type LiveRosterRow = LiveChatAgent & { readonly owner_model?: unknown };
+
+function agent(value: unknown): value is LiveRosterRow {
   return record(value) && isAgentUuid(value.agent) && integer(value.generation, 0) &&
     typeof value.node === "string" && value.node.length > 0 &&
     typeof value.harness === "string" && value.harness.length > 0 &&
@@ -140,6 +142,14 @@ function agent(value: unknown): value is LiveChatAgent {
       .every((permission) => permission === undefined || typeof permission === "boolean");
 }
 
+function withOwnerModel(row: LiveRosterRow): LiveChatAgent {
+  if (!record(row.owner_model)) return row;
+  const { model, reasoning_effort: effort } = row.owner_model;
+  if (typeof model !== "string" || !displayText(model) ||
+      (effort !== null && (typeof effort !== "string" || !displayText(effort)))) return row;
+  return { ...row, llm_model: model, reasoning_effort: effort ?? undefined };
+}
+
 export function readLiveRoster(value: unknown): LiveChatAgent[] {
   if (!record(value) || !Array.isArray(value.agents) || !value.agents.every(agent) ||
       new Set(value.agents.map(({ agent }) => agent)).size !== value.agents.length) {
@@ -147,7 +157,7 @@ export function readLiveRoster(value: unknown): LiveChatAgent[] {
   }
   const aliases = value.agents.flatMap(({ alias }) => alias === null ? [] : [alias]);
   if (new Set(aliases).size !== aliases.length) throw new Error("Invalid live Chat aliases.");
-  return value.agents;
+  return value.agents.map(withOwnerModel);
 }
 
 const MAX_WORK_STEPS = 64;
