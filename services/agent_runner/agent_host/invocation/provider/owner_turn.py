@@ -60,6 +60,7 @@ from .owner_sdk_mcp import (
     OWNER_TOOL_SUMMARIES,
 )
 from .reply_stream import REPLY_DRAFT_INSTRUCTION, ProviderReplyDrafts, VisibleDraft
+from .work_steps import ProviderWorkSteps
 
 # meiva:link base/lm/harness/docs/owner-turn.md
 
@@ -156,6 +157,7 @@ class _Observed:
     turn_id: str | None = None
     in_context: bool = False
     drafts: ProviderReplyDrafts | None = None
+    work: ProviderWorkSteps | None = None
     provider_turn_id: str | None = None
     draft_origin: tuple[str, int] | None = None
     draft_input: tuple[str, int] | None = None
@@ -182,6 +184,13 @@ class _Observed:
             origin = self.draft_origin
             if self.drafts is not None and origin is not None:
                 self.drafts.observe(event, origin[0], admitted=self.draft_input == origin)
+            if self.work is not None and origin is not None:
+                await self.work.observe(
+                    event,
+                    origin,
+                    admitted=self.draft_input == origin,
+                    current=self.turn_id == origin[0],
+                )
         raise RuntimeError("Provider closed without a matching result")
 
     def _observe(
@@ -455,8 +464,9 @@ class OwnerAgyResident:
         *,
         tools: OwnerToolLaunch | None = None,
         drafts: ProviderReplyDrafts | None = None,
+        work: ProviderWorkSteps | None = None,
     ) -> OwnerHarnessOutcome:
-        observed = _Observed(drafts=drafts)
+        observed = _Observed(drafts=drafts, work=work)
         submitted = confirmed = False
         events: asyncio.Queue[BridgeEvent] | None = None
         registrations = ExitStack()
@@ -565,6 +575,7 @@ async def run_owner_turn(
     resume: str | None,
     clock: SessionClock,
     draft: VisibleDraft | None = None,
+    work: ProviderWorkSteps | None = None,
 ) -> OwnerHarnessOutcome:
     _validate_directories(config)
     if resume is not None:
@@ -572,7 +583,7 @@ async def run_owner_turn(
     drafts = None if draft is None else ProviderReplyDrafts(config.harness, draft)
     match config.harness:
         case Harness.CLAUDE_CODE:
-            return await _run_claude(config, input, resume, clock, drafts=drafts)
+            return await _run_claude(config, input, resume, clock, drafts=drafts, work=work)
         case Harness.CODEX:
             return await _run_session(
                 open_owner_codex_session(config, clock, live_reply=draft is not None),
@@ -582,6 +593,7 @@ async def run_owner_turn(
                 codex_home=config.provider_home if resume is not None else None,
                 tools=config.tools,
                 drafts=drafts,
+                work=work,
             )
         case Harness.ANTIGRAVITY:
             return await _run_session(
@@ -591,6 +603,7 @@ async def run_owner_turn(
                 resume,
                 tools=config.tools,
                 drafts=drafts,
+                work=work,
             )
         case _:
             return OwnerHarnessOutcome("not_submitted", resume, "unsupported owner harness")
@@ -610,6 +623,7 @@ async def _run_claude(
     clock: SessionClock,
     *,
     drafts: ProviderReplyDrafts | None,
+    work: ProviderWorkSteps | None,
 ) -> OwnerHarnessOutcome:
     expected = resume or key_uuid(f"owner-session:{input.key}")
     floor = None
@@ -635,6 +649,7 @@ async def _run_claude(
         expected,
         tools=config.tools,
         drafts=drafts,
+        work=work,
         observe_claude_rate_limit=config.observe_claude_rate_limit,
     )
     return replace(outcome, record_floor=floor)
@@ -680,9 +695,10 @@ async def _run_session(
     codex_home: Path | None = None,
     tools: OwnerToolLaunch | None = None,
     drafts: ProviderReplyDrafts | None = None,
+    work: ProviderWorkSteps | None = None,
     observe_claude_rate_limit: ClaudeRateLimitObserver | None = None,
 ) -> OwnerHarnessOutcome:
-    observed = _Observed(drafts=drafts)
+    observed = _Observed(drafts=drafts, work=work)
     submitted = False
     codex_floor = None
     outcome = OwnerHarnessOutcome("not_submitted", expected)

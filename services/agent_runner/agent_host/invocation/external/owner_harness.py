@@ -5,8 +5,10 @@ import base64
 from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
+from sqlite3 import Error as SQLiteError
 from uuid import UUID, uuid5
 
+from base.agents.inbox.owner_write import AgentFrozenError, NotCurrentOwnerError
 from base.agents.messages.quote import owner_chat_quote, quoted_context
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RULE
 from base.agents.upload_delivery.owner_attachments import (
@@ -28,6 +30,7 @@ from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from base.log import logger
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_turn import require_running_claim
+from services.agent_runner.agent_host.invocation.owner_turn_store import write_work_step
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerProviderStatus,
     OwnerTurnInput,
@@ -65,6 +68,7 @@ from services.agent_runner.agent_host.invocation.provider.reply_stream import (
     ProviderReplyDrafts,
     VisibleDraft,
 )
+from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 
 from .owner_agy_background import OwnerAgyBackground
 from .reply import public_reply
@@ -116,7 +120,11 @@ class OwnerHarnessAdapter:
             self._background.homes[agent] = config.provider_home
 
     async def run_turn(
-        self, request: OwnerTurnInput, *, draft: VisibleDraft | None = None
+        self,
+        request: OwnerTurnInput,
+        *,
+        draft: VisibleDraft | None = None,
+        on_work_step: Callable[[], None] | None = None,
     ) -> OwnerTurnResult:
         inbound = request.inbound
         config = self._configs[inbound.receipt.agent]
@@ -146,12 +154,41 @@ class OwnerHarnessAdapter:
             has_attachments=bool(files),
             images=images,
         )
-        result = await self._invoke(request, config, prompt, resume, draft=draft)
+        work = self._work_observer(request, on_work_step)
+        result = await self._invoke(request, config, prompt, resume, draft=draft, work=work)
         if result.status == "not_submitted":
             raise OwnerTurnNotSubmittedError(result.detail or "Provider startup failed")
         if result.status != "completed" or result.session_id is None:
             raise RuntimeError(result.detail or "Provider outcome is unknown")
         return await asyncio.to_thread(_verified_result, config, result, input_key)
+
+    def _work_observer(
+        self, request: OwnerTurnInput, on_work_step: Callable[[], None] | None
+    ) -> ProviderWorkSteps:
+        unavailable = False
+
+        async def publish(step: OwnerWorkStep) -> None:
+            nonlocal unavailable
+            if unavailable:
+                return
+            try:
+                changed = await asyncio.to_thread(self._write_work, request, step)
+            except (AgentFrozenError, NotCurrentOwnerError, OSError, SQLiteError, ValueError):
+                unavailable = True
+                logger.warning("Owner could not record a Chat work step")
+                return
+            if changed and on_work_step is not None:
+                on_work_step()
+
+        return ProviderWorkSteps(publish)
+
+    def _write_work(self, request: OwnerTurnInput, step: OwnerWorkStep) -> bool:
+        receipt = request.inbound.receipt
+        with self._writes.local_turn_transaction(receipt.agent, write=True) as (conn, state):
+            if not state.writable or state.placement.generation != request.generation:
+                raise NotCurrentOwnerError("Chat work step requires the current owner claim")
+            _ = require_running_claim(conn, request)
+            return write_work_step(conn, request.generation, receipt.inbox_id, step)
 
     async def _inline_images(
         self, request: OwnerTurnInput, harness: Harness, files: list[AttachmentInfo]
@@ -197,11 +234,12 @@ class OwnerHarnessAdapter:
         resume: str | None,
         *,
         draft: VisibleDraft | None,
+        work: ProviderWorkSteps,
     ) -> OwnerHarnessOutcome:
         if config.harness is Harness.ANTIGRAVITY and self._background is not None:
             drafts = None if draft is None else ProviderReplyDrafts(config.harness, draft)
             return await self._run_resident(
-                request, config, input, resume, self._background, drafts=drafts
+                request, config, input, resume, self._background, drafts=drafts, work=work
             )
         return await run_owner_turn(
             config,
@@ -209,6 +247,7 @@ class OwnerHarnessAdapter:
             resume=resume,
             clock=self._clock,
             draft=draft,
+            work=work,
         )
 
     async def _run_resident(
@@ -220,6 +259,7 @@ class OwnerHarnessAdapter:
         background: OwnerAgyBackground,
         *,
         drafts: ProviderReplyDrafts | None,
+        work: ProviderWorkSteps,
     ) -> OwnerHarnessOutcome:
         agent = request.inbound.receipt.agent
         resident = self._residents.get(agent)
@@ -245,7 +285,7 @@ class OwnerHarnessAdapter:
             background.writable, agent, request.generation, resident.writer
         ):
             raise OwnerTurnNotSubmittedError("Agent cannot submit to the resident provider")
-        result = await resident.process.turn(input, tools=config.tools, drafts=drafts)
+        result = await resident.process.turn(input, tools=config.tools, drafts=drafts, work=work)
         if result.status == "not_submitted":
             await self.retire(agent)
         return result

@@ -1,0 +1,99 @@
+import pytest
+
+from base.lm.harness import (
+    InputInContext,
+    ReasoningText,
+    ToolResult,
+    ToolUse,
+    TurnOrigin,
+    TurnStarted,
+)
+from services.agent_runner.agent_host.invocation.owner_turn_types import (
+    MAX_OWNER_WORK_STEPS,
+    OwnerWorkName,
+    OwnerWorkStep,
+)
+from services.agent_runner.agent_host.invocation.provider.work_steps import (
+    ProviderWorkSteps,
+    safe_work_name,
+)
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("ToolSearch", "Search"),
+        ("WebSearch", "Web search"),
+        ("Bash", "Run command"),
+        ("WebFetch", "Read webpage"),
+        ("list_dir", "List files"),
+        ("shell_command", "Run command"),
+        ("read_file", "Read file"),
+        ("write_file", "Write file"),
+        ("mcp:meiva_owner/spawn_agent", "Delegate"),
+        ("mcp__private_server__private_tool", "Use MCP tool"),
+        ("token fixture-secret", "Tool"),
+    ],
+)
+def test_work_names_are_fixed_public_labels(source: str, expected: OwnerWorkName) -> None:
+    assert safe_work_name(source) == expected
+
+
+async def test_work_steps_wait_for_input_and_keep_only_parent_tool_state() -> None:
+    recorded: list[OwnerWorkStep] = []
+
+    async def publish(step: OwnerWorkStep) -> None:
+        recorded.append(step)
+
+    steps = ProviderWorkSteps(publish)
+    origin = ("verified-front-turn", 5)
+    await steps.observe(ReasoningText(origin[0], "private-thought"), origin, admitted=False)
+    await steps.observe(ToolUse("another-turn", "wrong-parent", "Read", {}), origin, admitted=False)
+    await steps.observe(
+        ToolUse(origin[0], "child-private-id", "Grep", {}, parent_tool_use_id="parent"),
+        origin,
+        admitted=False,
+    )
+    start = ToolUse(origin[0], "provider-private-id", "Read", {"path": "/private-name"})
+    await steps.observe(start, origin, admitted=False)
+    assert recorded == []
+    await steps.observe(InputInContext("expected", *origin), origin, admitted=True)
+    await steps.observe(start, origin, admitted=True)
+    await steps.observe(
+        ToolResult(
+            origin[0], start.tool_use_id, False, "child output", parent_tool_use_id="parent"
+        ),
+        origin,
+        admitted=True,
+    )
+    await steps.observe(
+        ToolResult(origin[0], start.tool_use_id, True, "secret"), origin, admitted=True
+    )
+    await steps.observe(
+        ToolResult(origin[0], start.tool_use_id, False, "late"), origin, admitted=True
+    )
+    assert recorded == [
+        OwnerWorkStep(id="1", name="Read file", status="running"),
+        OwnerWorkStep(id="1", name="Read file", status="failed"),
+    ]
+
+
+async def test_buffered_work_remains_bounded_and_a_reused_turn_cannot_cross_generations() -> None:
+    recorded: list[OwnerWorkStep] = []
+
+    async def publish(step: OwnerWorkStep) -> None:
+        recorded.append(step)
+
+    steps = ProviderWorkSteps(publish)
+    origin = ("verified-front-turn", 5)
+    for index in range(MAX_OWNER_WORK_STEPS + 1):
+        await steps.observe(ToolUse(origin[0], str(index), "Bash", {}), origin, admitted=False)
+    await steps.observe(ToolResult(origin[0], "0", False, "private"), origin, admitted=False)
+    await steps.observe(InputInContext("expected", *origin), origin, admitted=True)
+    assert len(recorded) == MAX_OWNER_WORK_STEPS
+    assert recorded[0] == OwnerWorkStep(id="1", name="Run command", status="completed")
+    await steps.observe(
+        TurnStarted(origin[0], TurnOrigin.INPUT, ("expected",), 6), origin, admitted=True
+    )
+    await steps.observe(ToolResult(origin[0], "1", False, "private"), origin, admitted=True)
+    assert len(recorded) == MAX_OWNER_WORK_STEPS

@@ -17,6 +17,8 @@ MAX_OWNER_WORK_STEPS = 64
 
 type OwnerWorkName = Literal[
     "Read file",
+    "List files",
+    "Read webpage",
     "Search",
     "Run command",
     "Edit file",

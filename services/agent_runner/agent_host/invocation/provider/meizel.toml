@@ -8,9 +8,9 @@ exports = ["agy_background_record.py", "agy_mcp_sdk.py", "agy_mcp_workspace.py",
 "claude_record.py" = ["work_steps.py"]
 "codex_record.py" = []
 "owner_sdk_mcp.py" = ["owner_peer_mcp.py"]
-"owner_turn.py" = ["agy_background_record.py", "agy_mcp_workspace.py", "agy_record.py", "codex_record.py", "owner_peer_mcp.py", "owner_sdk_mcp.py", "reply_stream.py"]
+"owner_turn.py" = ["agy_background_record.py", "agy_mcp_workspace.py", "agy_record.py", "codex_record.py", "owner_peer_mcp.py", "owner_sdk_mcp.py", "reply_stream.py", "work_steps.py"]
 "work_steps.py" = []
-"tests" = ["agy_background_record.py", "agy_mcp_sdk.py", "agy_record.py", "claude_record.py", "codex_record.py", "owner_turn.py", "reply_stream.py"]
+"tests" = ["agy_background_record.py", "agy_mcp_sdk.py", "agy_record.py", "claude_record.py", "codex_record.py", "owner_turn.py", "reply_stream.py", "work_steps.py"]
 
 [roots]
 "owner_sdk_mcp.py" = { kinds = ["argv", "environ"], why = "a managed provider child receives the existing SDK endpoint and specific tool scopes from its Owner launcher" }

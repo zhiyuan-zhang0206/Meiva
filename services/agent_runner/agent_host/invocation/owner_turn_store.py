@@ -1,3 +1,5 @@
+import json
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -6,10 +8,12 @@ from sqlite3 import Connection
 from base.agents.inbox.sqlite_store import OwnerInboundFact
 from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
+    MAX_OWNER_WORK_STEPS,
     OwnerTurnFailure,
     OwnerTurnRecord,
     OwnerTurnResult,
     OwnerTurnStatus,
+    OwnerWorkStep,
 )
 
 _SCHEMA = """
@@ -52,6 +56,69 @@ _SELECT = (
     "SELECT inbox_id, inbox_operation_id, receipt_digest, generation, status, "
     "result_json, publication_id, failure_reason FROM owner_turns"
 )
+
+
+_WORK_SCHEMA = f"""
+CREATE TABLE IF NOT EXISTS owner_turn_work_steps (
+    inbox_id INTEGER NOT NULL REFERENCES owner_turns(inbox_id),
+    generation INTEGER NOT NULL CHECK (generation >= 0),
+    ordinal INTEGER NOT NULL CHECK (ordinal BETWEEN 1 AND {MAX_OWNER_WORK_STEPS}),
+    name TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'failed')),
+    PRIMARY KEY (generation, inbox_id, ordinal)
+) STRICT, WITHOUT ROWID
+"""
+
+
+def write_work_step(conn: Connection, generation: int, inbox_id: int, step: OwnerWorkStep) -> bool:
+    if not conn.in_transaction:
+        raise ValueError("A Chat work step requires the current turn transaction")
+    _ = conn.execute(_WORK_SCHEMA)
+    cursor = conn.execute(
+        """
+        INSERT INTO owner_turn_work_steps (inbox_id, generation, ordinal, name, status)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT (generation, inbox_id, ordinal) DO UPDATE SET status = excluded.status
+        WHERE owner_turn_work_steps.name = excluded.name
+          AND owner_turn_work_steps.status = 'running' AND excluded.status <> 'running'
+        """,
+        (inbox_id, generation, int(step.id), step.name, step.status),
+    )
+    return cursor.rowcount == 1
+
+
+def read_work_steps(
+    conn: Connection, generation: int, inbox_ids: Sequence[int]
+) -> dict[int, tuple[OwnerWorkStep, ...]]:
+    if (
+        not inbox_ids
+        or conn.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'owner_turn_work_steps'"
+        ).fetchone()
+        is None
+    ):
+        return {}
+    rows = object_sequence(
+        conn.execute(
+            """
+        SELECT inbox_id, ordinal, name, status FROM owner_turn_work_steps
+        WHERE generation = ? AND inbox_id IN (SELECT value FROM json_each(?))
+        ORDER BY inbox_id, ordinal
+        """,
+            (generation, json.dumps(tuple(inbox_ids))),
+        ).fetchall()
+    )
+    grouped: dict[int, list[OwnerWorkStep]] = {}
+    for row in rows:
+        match row:
+            case (int() as inbox_id, int() as ordinal, str() as name, str() as status):
+                step = OwnerWorkStep.model_validate(
+                    {"id": str(ordinal), "name": name, "status": status}
+                )
+                grouped.setdefault(inbox_id, []).append(step)
+            case _:
+                raise ValueError("Invalid Chat work step row")
+    return {inbox: tuple(steps) for inbox, steps in grouped.items()}
 
 
 def record_directory_activity(conn: Connection, happened_at: datetime) -> None:

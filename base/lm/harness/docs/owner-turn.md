@@ -77,6 +77,13 @@ open. Reasoning, tool content, child output, and unmarked commentary stay
 outside the stream. Native turns emit timeline updates on commit. Every
 durable reply still requires the sealed provider record or Native checkpoint.
 
+Owner Chat records up to 64 attributed tool steps per external turn. A step
+uses a public operation name, an ordinal scoped to the input and the observed
+phase. The Owner confirms the original foreground input before publishing
+steps and commits each change before sending a timeline notification. Tool
+arguments, outputs, provider identifiers, nested frames, and reasoning stay
+out of this projection. A missing result leaves the last observed phase.
+
 ## Codex
 
 The owner sets `CODEX_HOME` to the configured provider home and opens the real

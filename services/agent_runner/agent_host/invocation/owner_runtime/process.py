@@ -145,7 +145,11 @@ def _owner_turns(
                     ),
                 )
 
-            return await harness.run_turn(request, draft=draft)
+            return await harness.run_turn(
+                request,
+                draft=draft,
+                on_work_step=lambda: timeline_changed(receipt.agent, request.generation),
+            )
         return await graph.execute(
             turns,
             request,

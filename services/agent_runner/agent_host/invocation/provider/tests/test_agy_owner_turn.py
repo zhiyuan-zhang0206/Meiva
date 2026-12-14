@@ -13,6 +13,7 @@ from base.lm.harness.antigravity import AntigravityConfig
 from base.lm.harness.base_session import SessionBinding
 from base.lm.harness.delivery import HarnessInput, ImageBlock
 from base.lm.harness.wiring import open_antigravity_session
+from services.agent_runner.agent_host.invocation.owner_turn_types import OwnerWorkStep
 from services.agent_runner.agent_host.invocation.provider.agy_background_record import (
     AgyBackgroundRecord,
     prove_agy_background_reply,
@@ -31,6 +32,7 @@ from services.agent_runner.agent_host.invocation.provider.owner_turn import (
     OwnerHarnessConfig,
     run_owner_turn,
 )
+from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 
 
 def _fixture_config(workspace: Path, home: Path) -> OwnerHarnessConfig:
@@ -105,12 +107,19 @@ async def test_antigravity_owner_requires_current_projection_and_seals_multi_ste
     (root / "multi-step").touch()
     (root / "refuse").touch()
     config = _fixture_config(root, root)
+    steps: list[OwnerWorkStep] = []
+
+    async def publish(step: OwnerWorkStep) -> None:
+        steps.append(step)
+
     result = await run_owner_turn(
         config,
         HarnessInput.of("input-one", "fixture text"),
         resume=None,
         clock=system_clock(),
+        work=ProviderWorkSteps(publish),
     )
+    assert steps[-1:] == [OwnerWorkStep(id="1", name="Read file", status="completed")]
     witness = result.agy_projection
     assert result.status == "completed" and result.session_id and witness, result
     assert result.agy_stop_reason == "refusal"
