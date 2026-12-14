@@ -648,7 +648,7 @@ async def test_stopping_a_claimed_turn_over_http_survives_cold_boot(
                 )
 
             _ = await get_when(web, timeline, settled)
-            await get_when(
+            _ = await get_when(
                 web,
                 _USAGE,
                 lambda r: r.status_code == 200 and b'"reconciliation_required":1' in r.content,
@@ -725,3 +725,43 @@ async def _probe_harness_sdk(home: Path, unused_tcp_port_factory: Callable[[], i
             assert conn.execute("SELECT content FROM owner_inbox").fetchall() == [
                 ("hello through SDK",)
             ]
+
+
+async def test_browser_session_survives_gateway_restart_and_logout_is_durable(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    gateway_port, owner_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+    origin = f"http://127.0.0.1:{gateway_port}"
+    _ = configure_node(tmp_path, owner_port)
+    start = partial(start_gateway, tmp_path, gateway_port, owner_port, browser_origin=origin)
+    headers = {"X-Meiva-Browser-Origin": origin, "Origin": origin}
+    auth = "/api/node/auth"
+    async with httpx.AsyncClient(base_url=origin, headers=headers) as browser:
+        async with serve_fixture(tmp_path, "gateway.log", start):
+            _ = await get_when(
+                browser, f"{auth}/check", lambda response: response.status_code == 200
+            )
+            login = await browser.post(
+                f"{auth}/login", headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"}
+            )
+            assert login.status_code == 200
+            cookie = login.headers["set-cookie"].split(";", 1)[0]
+
+        async with serve_fixture(tmp_path, "gateway.log", start):
+            check = await get_when(
+                browser, f"{auth}/check", lambda response: response.status_code == 200
+            )
+            assert check.json() == {"authenticated": True}
+            rejected = await browser.post(
+                f"{auth}/logout", headers={"Origin": "https://other.test"}
+            )
+            assert rejected.status_code == 403
+            assert (await browser.get(f"{auth}/check")).json() == {"authenticated": True}
+            assert (await browser.post(f"{auth}/logout")).status_code == 200
+
+        async with serve_fixture(tmp_path, "gateway.log", start):
+            browser.headers["Cookie"] = cookie
+            check = await get_when(
+                browser, f"{auth}/check", lambda response: response.status_code == 200
+            )
+            assert check.json() == {"authenticated": False}

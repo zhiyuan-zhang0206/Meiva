@@ -1,10 +1,12 @@
 from hashlib import sha256
+from pathlib import Path
 from random import SystemRandom
 
 import httpx
 import pytest
 from fastapi import APIRouter, Depends, FastAPI
 
+from base.db.sqlite.write import read_transaction
 from base.host.net.auth import new_session_id
 from gateway.http.node_session import NodeSessions
 
@@ -22,12 +24,16 @@ def _headers(origin: str, *, bearer: str | None = None) -> dict[str, str]:
     return result
 
 
-def _gateway(clock: list[float]) -> FastAPI:
+def _gateway(
+    clock: list[float], db_path: Path | None = None, wall: list[float] | None = None
+) -> FastAPI:
     sessions = NodeSessions(
         sha256(_BEARER.encode()).hexdigest(),
         (_FIRST, _SECOND, _HTTPS),
         lambda: clock[0],
         lambda: new_session_id(SystemRandom()),
+        session_db_path=db_path,
+        wall_clock=None if wall is None else lambda: wall[0],
     )
     app = FastAPI()
     app.include_router(sessions.router())
@@ -85,7 +91,7 @@ async def test_https_session_expires_and_bearer_cannot_be_substituted_by_a_cooki
         assert (
             await browser.post("/api/node/protected", headers=_headers(_HTTPS))
         ).status_code == 200
-        clock[0] = 24 * 60 * 60
+        clock[0] = 2 * 60 * 60
         result = await browser.get(f"{_AUTH}/check", headers=_headers(_HTTPS))
         assert result.json() == {"authenticated": False}
         assert (
@@ -114,3 +120,58 @@ async def test_cookie_writes_and_exchange_require_the_browser_origin(origin: str
         _ = await browser.post(f"{_AUTH}/login", headers=_headers(_FIRST, bearer=_BEARER))
         assert (await browser.post("/api/node/protected", headers=headers)).status_code == 403
         assert (await browser.post(f"{_AUTH}/logout", headers=headers)).status_code == 403
+
+
+@pytest.mark.parametrize("idle", [True, False])
+async def test_session_expirations_are_durable_at_the_exact_deadline(
+    tmp_path: Path, idle: bool
+) -> None:
+    db_path = tmp_path / "sessions.sqlite3"
+    wall = [1_800_000_000.0]
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=_gateway([40.0], db_path, wall)), base_url=_FIRST
+    ) as browser:
+        login = await browser.post(f"{_AUTH}/login", headers=_headers(_FIRST, bearer=_BEARER))
+        cookie = login.headers["set-cookie"].split(";", 1)[0]
+
+    token = cookie.split("=", 1)[1]
+    with read_transaction(db_path, timeout_s=3) as conn:
+        assert conn.execute("SELECT token_sha256 FROM browser_sessions").fetchone() == (
+            sha256(token.encode()).hexdigest(),
+        )
+    assert token.encode() not in db_path.read_bytes()
+    assert _BEARER.encode() not in db_path.read_bytes()
+    assert db_path.stat().st_mode & 0o777 == 0o600
+
+    headers = {**_headers(_FIRST), "Cookie": cookie}
+    if not idle:
+        for _ in range(1, 12):
+            wall[0] += 3600
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=_gateway([0.0], db_path, wall)), base_url=_FIRST
+            ) as browser:
+                assert (await browser.get(f"{_AUTH}/check", headers=headers)).json() == {
+                    "authenticated": True
+                }
+    wall[0] += 7200 if idle else 3600
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=_gateway([0.0], db_path, wall)), base_url=_FIRST
+    ) as browser:
+        assert (await browser.get(f"{_AUTH}/check", headers=headers)).json() == {
+            "authenticated": False
+        }
+    with read_transaction(db_path, timeout_s=3) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM browser_sessions").fetchone() == (0,)
+
+
+async def test_clock_rollback_does_not_extend_an_active_process_session(tmp_path: Path) -> None:
+    clock = [0.0]
+    wall = [1_800_000_000.0]
+    transport = httpx.ASGITransport(app=_gateway(clock, tmp_path / "sessions.sqlite3", wall))
+    async with httpx.AsyncClient(transport=transport, base_url=_FIRST) as browser:
+        _ = await browser.post(f"{_AUTH}/login", headers=_headers(_FIRST, bearer=_BEARER))
+        wall[0] -= 3600
+        clock[0] += 7200
+        assert (await browser.get(f"{_AUTH}/check", headers=_headers(_FIRST))).json() == {
+            "authenticated": False
+        }

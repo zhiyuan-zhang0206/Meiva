@@ -205,7 +205,6 @@ async def serve_owner(
         process.config,
         home=home,
         uid=process.euid,
-        deployment=process.image.sha,
     )
     if managed is not None:
         process = replace(process, config=managed.config)

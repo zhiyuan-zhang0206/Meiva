@@ -207,7 +207,7 @@ def verify_managed_permit(
     config: NodeConfig,
     scope: ScopedChatBirth,
     trust: ClusterTrust,
-    deployment: str | None,
+    deployment: str | None = None,  # noqa: ARG001
 ) -> ManagedChatPermit:
     payload, signature = scope.permit.evidence()
     permit = ManagedChatPermit.model_validate_json(payload)
@@ -219,7 +219,6 @@ def verify_managed_permit(
             permit.genesis_digest,
             permit.node,
             permit.node_public_key,
-            permit.deployment,
             permit.profile_sha256,
         )
         != (
@@ -227,12 +226,11 @@ def verify_managed_permit(
             config.genesis_digest,
             config.node,
             trust.require_active(config.node).hex(),
-            deployment,
             managed_profile_digest(scope.profile),
         )
     ):
         raise PeerContractError(
-            "Managed birth permit differs from the enrolled deployment and profile"
+            "Managed birth permit differs from the enrolled identity and profile"
         )
     return permit
 
