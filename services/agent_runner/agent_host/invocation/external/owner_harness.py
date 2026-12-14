@@ -402,21 +402,24 @@ class OwnerHarnessAdapter:
 
     def read_input_timestamp(self, agent: UUID, result: OwnerTurnResult, key: str) -> str | None:
         config = self._configs.get(agent)
-        if config is None or result.harness != config.harness.value:
+        if config is None:
+            return None
+        provider_home = config.record_provider_home(result.harness)
+        if provider_home is None:
             return None
         if result.harness == "antigravity":
             agy = AgyOwnerRecord.model_validate_json(result.evidence_ref)
             _check_identity(result, agy.session_id, agy.turn_id)
             if agy.provider_status != result.provider_status:
                 return None
-            return read_agy_input_timestamp(config.provider_home, agy, key)
+            return read_agy_input_timestamp(provider_home, agy, key)
         if result.harness == "codex":
             codex = CodexOwnerRecord.model_validate_json(result.evidence_ref)
             _check_identity(result, codex.session_id, codex.turn_id)
-            return read_codex_input_timestamp(config.provider_home, codex, key)
+            return read_codex_input_timestamp(provider_home, codex, key)
         claude = ClaudeOwnerRecord.model_validate_json(result.evidence_ref)
         _check_identity(result, claude.session_id, claude.turn_id)
-        return read_claude_input_timestamp(config.provider_home, config.workspace, claude, key)
+        return read_claude_input_timestamp(provider_home, config.workspace, claude, key)
 
     def read_work_steps(
         self, agent: UUID, result: OwnerTurnResult, inbox_operation_id: str

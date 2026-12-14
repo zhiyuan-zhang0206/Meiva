@@ -289,9 +289,10 @@ async def test_harness_handoff_keeps_public_history_and_accepts_the_first_peer_c
     assert await executor.run_next(AGENT) is None
     assert not (new_home / "launches").exists()
     assert await adapter.read_reply(AGENT, previous) == "old answer"
-    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         fact = read_inbound_fact(conn, AGENT, 1)
         assert fact is not None and has_published_reply(conn, fact, 0)
+        _ = conn.execute("DELETE FROM owner_inbox_received WHERE inbox_id = ?", (1,))
     assert adapter.read_work_steps(AGENT, previous, fact.receipt.inbox_operation_id) == (
         "old answer",
         (OwnerWorkStep(id="1", name="Web search", status="completed"),),
@@ -331,10 +332,22 @@ async def _assert_reopened_session(
     clock = system_clock()
     reopened = OwnerHarnessAdapter({AGENT: config}, writes, clock=clock)
     _receive_peer_chat(writes, "after restart")
-    new_executor = OwnerTurnExecutor(writes, reopened.run_turn, clock.now, reopened.read_reply)
+    new_executor = OwnerTurnExecutor(
+        writes,
+        reopened.run_turn,
+        clock.now,
+        reopened.read_reply,
+        resolve_input_timestamp=reopened.read_input_timestamp,
+    )
     resumed = await new_executor.run_next(AGENT)
     assert resumed is not None and resumed.status is OwnerTurnStatus.COMPLETED
     assert resumed.result is not None and resumed.result.session_id == switched.session_id
     assert resumed.result.session_id != previous.session_id
     assert await reopened.read_reply(AGENT, previous) == "old answer"
     assert await reopened.read_reply(AGENT, resumed.result) == "reply 2: after restart"
+    (legacy,) = new_executor.read_page(AGENT, limit=1)
+    assert legacy.turn is not None and legacy.received_at is None
+    assert legacy.reply_created_at is not None
+    assert datetime.fromisoformat(legacy.reply_created_at).utcoffset() == UTC.utcoffset(None)
+    assert await new_executor.replay_input_timestamp(AGENT, legacy.turn) == "2026-12-12T00:00:00Z"
+    assert reopened.read_input_timestamp(AGENT, previous, "unbound") is None
