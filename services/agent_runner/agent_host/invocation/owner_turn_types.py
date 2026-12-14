@@ -1,7 +1,11 @@
+from __future__ import annotations
+
+from asyncio import Event
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from hashlib import sha256
+from operator import not_
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -53,6 +57,7 @@ class OwnerTurnResult(BaseModel):
     reply_ref: _Reference | None = None
     reply_mode: Literal["prefix"] | None = Field(default=None, exclude_if=_omit_unset_mode)
     provider_status: OwnerProviderStatus | None = None
+    input_keys: tuple[str, ...] = Field(default=(), exclude_if=not_)
 
 
 class ExternalHarnessHandoff(BaseModel):
@@ -68,7 +73,7 @@ class ExternalHarnessHandoff(BaseModel):
     alias: Annotated[int, Field(gt=0, le=MAX_SEQ)] | None = None
 
     @model_validator(mode="after")
-    def verify_paths(self) -> "ExternalHarnessHandoff":
+    def verify_paths(self) -> ExternalHarnessHandoff:
         if self.from_provider_home is not None and not self.from_provider_home.is_absolute():
             raise ValueError("An external handoff provider home must be absolute")
         return self
@@ -86,6 +91,16 @@ class OwnerTurnInput:
     inbound: OwnerInboundFact
     generation: int
     previous: OwnerTurnResult | None
+    steering: OwnerChatSteering | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class OwnerChatSteering:
+    wake: Event
+    reserve: Callable[[], OwnerTurnInput | None]
+    acknowledge: Callable[[str], None]
+    reject: Callable[[str], None]
+    results: dict[str, OwnerTurnResult]
 
 
 @dataclass(frozen=True, slots=True)

@@ -26,12 +26,11 @@ from base.lm.harness.antigravity.mapping import (
     text_update,
 )
 from base.lm.harness.antigravity.transcript.input_store import (
-    input_row_digest,
     received_keys,
-    row_input_key,
 )
 from base.lm.harness.antigravity.transcript.snapshot import (
     TranscriptSnapshot,
+    make_record_projection,
     projected_block_key,
 )
 from base.lm.harness.antigravity.transport import AgyTransport
@@ -769,27 +768,9 @@ class PromptTurn:
             not self.capture_record_projection
             or self._projection_degraded
             or not span
-            or len(self.keys) != 1
             or self.stop_reason == "cancelled"
             or transcript.file_id is None
         ):
             return None
-        key = self.keys[0]
-        origin = span[0].input_index
-        if origin < 0 or any(step.input_key != key or step.input_index != origin for step in span):
-            return None
-        input_index = self._verified_base + origin
-        if (
-            input_index >= len(transcript.rows)
-            or row_input_key(transcript.rows[input_index], self.keys) != key
-        ):
-            return None
-        return ProviderRecordProjection(
-            transcript.file_id,
-            key,
-            (transcript.offsets[input_index], input_row_digest(transcript.rows[input_index])),
-            tuple(
-                (transcript.offsets[self._verified_base + step.index], input_row_digest(step.row))
-                for step in span
-            ),
-        )
+        rows = tuple((step.input_key, step.input_index, step.index) for step in span)
+        return make_record_projection(transcript, self.keys, self._verified_base, rows)

@@ -2,7 +2,7 @@
 
 import asyncio
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from sqlite3 import Connection
@@ -19,7 +19,6 @@ from base.agents.inbox.sqlite_store import (
     OwnerInboundFact,
     read_inbound_fact,
     read_inbound_facts,
-    read_inbound_received_times,
 )
 from base.agents.incarnation.prior_messages import read_latest_prior_reply
 from base.agents.to_user.delivery.sqlite_store import append_publication_reference
@@ -30,8 +29,13 @@ from services.agent_runner.agent_host.invocation.owner_local import (
 )
 from services.agent_runner.agent_host.invocation.owner_native_stop import has_native_admission
 from services.agent_runner.agent_host.invocation.owner_turn_store import (
+    OwnerTimelineEntry as OwnerTimelineEntry,
+)
+from services.agent_runner.agent_host.invocation.owner_turn_store import (
+    accept_steered_turn,
     end_turn_timing,
     ensure_turn_schema,
+    finish_steered_group,
     has_turn_schema,
     latest_completed,
     latest_turn,
@@ -40,18 +44,21 @@ from services.agent_runner.agent_host.invocation.owner_turn_store import (
     publication_source_key,
     read_by_publication,
     read_turn,
-    read_turn_timings,
-    read_work_steps,
     record_cancel_request,
     record_directory_activity,
-    reply_publication_timestamp,
+    release_steered_turn,
+    reserve_steered_turn,
     set_running,
     settle_turn,
     start_turn_timing,
+    steered_foreground,
+    steered_turns,
+    timeline_entries,
     upgrade_turn_schema_for_interruption,
 )
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerAgyStopWithoutProjectionError,
+    OwnerChatSteering,
     OwnerScopeCheck,
     OwnerTurnFailure,
     OwnerTurnInput,
@@ -118,17 +125,6 @@ def _replay_key(agent: UUID, turn: OwnerTurnRecord) -> _ReplayKey | None:
     return None
 
 
-@dataclass(frozen=True, slots=True)
-class OwnerTimelineEntry:
-    turn: OwnerTurnRecord | None
-    fact: OwnerInboundFact
-    work_steps: tuple[TimelineItem, ...]
-    may_replay_work: bool
-    received_at: str | None = None
-    reply_created_at: str | None = None
-    timing: tuple[str, str | None] | None = None
-
-
 @dataclass(slots=True)
 class _TurnExecution:
     inbox_id: int
@@ -172,11 +168,15 @@ class OwnerTurnExecutor:
         default_factory=_SettledReplayCache, init=False, compare=False, repr=False
     )
 
-    async def run_next(self, agent: UUID) -> OwnerTurnRecord | None:
+    async def run_next(
+        self, agent: UUID, *, wake: asyncio.Event | None = None
+    ) -> OwnerTurnRecord | None:
         claim = self._claim_next(agent)
         if claim is None:
             return None
         running, turn_input = claim
+        steering = None if wake is None else self._steering(agent, running, wake)
+        turn_input = replace(turn_input, steering=steering)
         await self._observe_activity(agent, running)
         self._notify_timeline(agent, running.generation)
         cooperative = self.cooperative_cancel is not None and self.cooperative_cancel(agent)
@@ -193,7 +193,7 @@ class OwnerTurnExecutor:
                 terminal = _uncertain(running)
             finally:
                 del self._executions[agent]
-        settled = self._settle(agent, running, terminal)
+        settled = self._settle(agent, running, terminal, steering)
         await self._observe_activity(agent, settled)
         self._notify_timeline(agent, running.generation)
         return settled
@@ -258,11 +258,16 @@ class OwnerTurnExecutor:
             _validate_claim(conn, agent, record, current_generation=state.placement.generation)
             if generation != record.generation or generation != state.placement.generation:
                 raise OwnerTurnGenerationMismatchError("owner turn belongs to another generation")
-            already_requested = record.cancel_requested
-            record = record_cancel_request(conn, record)
+            foreground = _foreground_claim(conn, record)
+            already_requested = foreground.cancel_requested
+            foreground = record_cancel_request(conn, foreground)
+            if foreground.inbox_id == record.inbox_id:
+                record = foreground
+            else:
+                record = record_cancel_request(conn, record)
         if record.cancel_requested and not already_requested:
             self._notify_timeline(agent, record.generation)
-        self.signal_cancel(agent, record)
+        self.signal_cancel(agent, foreground)
         return record
 
     def signal_cancel(self, agent: UUID, record: OwnerTurnRecord) -> None:
@@ -285,8 +290,12 @@ class OwnerTurnExecutor:
                 if (
                     current is not None
                     and current.status is OwnerTurnStatus.RUNNING
-                    and (current.inbox_id, current.generation)
-                    == (selected, state.placement.generation)
+                    and current.generation == state.placement.generation
+                    and selected is not None
+                    and (
+                        selected == current.inbox_id
+                        or steered_foreground(conn, selected) == (current.inbox_id, True)
+                    )
                 ):
                     _validate_claim(
                         conn, request.agent, current, current_generation=request.routed_generation
@@ -330,7 +339,7 @@ class OwnerTurnExecutor:
             if current is None or current.status is not OwnerTurnStatus.RUNNING:
                 return None
             _validate_claim(conn, agent, current, current_generation=state.placement.generation)
-            recovered = self._finish(
+            recovered = finish_steered_group(
                 conn,
                 current,
                 replace(
@@ -338,6 +347,7 @@ class OwnerTurnExecutor:
                     status=OwnerTurnStatus.RECONCILIATION_REQUIRED,
                     failure_reason=OwnerTurnFailure.DAEMON_RESTART,
                 ),
+                self._finish,
             )
         if self.observe_activity is not None:
             self.observe_activity(agent, recovered)
@@ -382,7 +392,7 @@ class OwnerTurnExecutor:
                     result=result,
                     failure_reason=None,
                 )
-            settled = self._finish(conn, current, terminal)
+            settled = finish_steered_group(conn, current, terminal, self._finish)
         if self.observe_activity is not None:
             self.observe_activity(agent, settled)
         self.writes.waker.wake(agent)
@@ -465,7 +475,7 @@ class OwnerTurnExecutor:
                 descending=descending,
                 generation=state.placement.generation if current_generation_only else None,
             )
-            return _timeline_entries(
+            return timeline_entries(
                 conn,
                 facts,
                 state.placement.generation,
@@ -577,7 +587,11 @@ class OwnerTurnExecutor:
             return running, claim
 
     def _settle(
-        self, agent: UUID, running: OwnerTurnRecord, terminal: OwnerTurnRecord
+        self,
+        agent: UUID,
+        running: OwnerTurnRecord,
+        terminal: OwnerTurnRecord,
+        steering: OwnerChatSteering | None,
     ) -> OwnerTurnRecord:
         with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
             if state.placement.generation != running.generation:
@@ -597,7 +611,69 @@ class OwnerTurnExecutor:
                 return committed
             if terminal.result is not None and terminal.result.harness == "meiva":
                 terminal = _uncertain(running)
-            return self._finish(conn, running, terminal)
+            return finish_steered_group(
+                conn,
+                running,
+                terminal,
+                self._finish,
+                None if steering is None else steering.results,
+            )
+
+    def _steering(
+        self, agent: UUID, foreground: OwnerTurnRecord, wake: asyncio.Event
+    ) -> OwnerChatSteering:
+        return OwnerChatSteering(
+            wake,
+            lambda: self._reserve_steering(agent, foreground),
+            lambda key: self._mark_steering(agent, foreground, key, accepted=True),
+            lambda key: self._mark_steering(agent, foreground, key, accepted=False),
+            {},
+        )
+
+    def _reserve_steering(self, agent: UUID, foreground: OwnerTurnRecord) -> OwnerTurnInput | None:
+        with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
+            current = read_turn(conn, foreground.inbox_id)
+            if (
+                not state.writable
+                or state.placement.generation != foreground.generation
+                or current is None
+                or current.status is not OwnerTurnStatus.RUNNING
+                or current.cancel_requested
+            ):
+                return None
+            _require_claim_receipt(conn, agent, current)
+            prior = steered_turns(conn, current.inbox_id)
+            after = prior[-1].inbox_id if prior else current.inbox_id
+            facts = read_inbound_facts(conn, agent, after_id=after, limit=1)
+            fact = facts[0] if facts else None
+            if fact is None or fact.kind != "chat" or fact.receipt.generation != current.generation:
+                return None
+            record = set_running(conn, fact, generation=current.generation)
+            reserve_steered_turn(conn, current, record)
+            return OwnerTurnInput(fact, current.generation, None)
+
+    def _mark_steering(
+        self, agent: UUID, foreground: OwnerTurnRecord, key: str, *, accepted: bool
+    ) -> None:
+        with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
+            if state.placement.generation != foreground.generation or not state.writable:
+                raise NotCurrentOwnerError("Steered input belongs to another owner generation")
+            root = read_turn(conn, foreground.inbox_id)
+            if root is None or root.status is not OwnerTurnStatus.RUNNING:
+                raise NotCurrentOwnerError("Steered input no longer has a running foreground")
+            turn = next(
+                turn
+                for turn in steered_turns(conn, foreground.inbox_id)
+                if turn.inbox_operation_id == key
+            )
+            _require_claim_receipt(conn, agent, turn)
+            if accepted:
+                accept_steered_turn(conn, turn)
+                start_turn_timing(conn, turn.inbox_id, self.now())
+            else:
+                release_steered_turn(conn, turn)
+        if accepted:
+            self._notify_timeline(agent, foreground.generation)
 
     def commit_native_checkpoint(
         self, conn: Connection, request: OwnerTurnInput, result: OwnerTurnResult
@@ -627,6 +703,16 @@ class OwnerTurnExecutor:
             )
             record = replace(record, publication_id=publication.id)
         return settle_turn(conn, claim, record)
+
+
+def _foreground_claim(conn: Connection, record: OwnerTurnRecord) -> OwnerTurnRecord:
+    parent = steered_foreground(conn, record.inbox_id)
+    if parent is None or record.status is not OwnerTurnStatus.RUNNING:
+        return record
+    root = read_turn(conn, parent[0])
+    if root is None or not parent[1]:
+        raise OwnerTurnNotFoundError("Steered input has no active foreground claim")
+    return root
 
 
 def require_running_claim(conn: Connection, request: OwnerTurnInput) -> OwnerTurnRecord:
@@ -678,65 +764,6 @@ def _validate_claim(
     if claim.generation > current_generation:
         raise ValueError("owner turn was claimed by an uncommitted generation")
     _require_claim_receipt(conn, agent, claim)
-
-
-def _turn_for_fact(
-    conn: Connection, fact: OwnerInboundFact, *, exists: bool, generation: int
-) -> OwnerTurnRecord | None:
-    record = read_turn(conn, fact.receipt.inbox_id) if exists else None
-    if fact.receipt.generation > generation or (
-        record is not None and record.generation > generation
-    ):
-        raise ValueError("inbox or turn receipt belongs to an uncommitted generation")
-    if record is not None and not record.matches(fact.receipt):
-        raise ValueError("owner turn no longer matches its accepted inbox receipt")
-    return record
-
-
-def _timeline_entries(
-    conn: Connection,
-    facts: Sequence[OwnerInboundFact],
-    generation: int,
-    *,
-    may_replay_work: bool,
-) -> tuple[OwnerTimelineEntry, ...]:
-    exists = has_turn_schema(conn)
-    claimed = tuple(
-        (_turn_for_fact(conn, fact, exists=exists, generation=generation), fact) for fact in facts
-    )
-    steps = read_work_steps(
-        conn,
-        generation,
-        tuple(
-            turn.inbox_id
-            for turn, _ in claimed
-            if turn is not None and turn.generation == generation
-        ),
-    )
-    received = read_inbound_received_times(conn, tuple(fact.receipt.inbox_id for fact in facts))
-    timings = read_turn_timings(conn, tuple(fact.receipt.inbox_id for fact in facts))
-    entries: list[OwnerTimelineEntry] = []
-    for turn, fact in claimed:
-        work = steps.get(fact.receipt.inbox_id, ())
-        published = None if turn is None else reply_publication_timestamp(conn, turn)
-        replay = (
-            may_replay_work
-            and turn is not None
-            and turn.generation == generation
-            and turn.result is not None
-        )
-        entries.append(
-            OwnerTimelineEntry(
-                turn,
-                fact,
-                work,
-                replay,
-                received.get(fact.receipt.inbox_id),
-                published,
-                timings.get(fact.receipt.inbox_id),
-            )
-        )
-    return tuple(entries)
 
 
 def _next_inbound(conn: Connection, agent: UUID, *, after_id: int) -> OwnerInboundFact | None:

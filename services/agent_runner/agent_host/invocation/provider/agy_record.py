@@ -5,6 +5,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from hashlib import sha256
+from operator import not_
 from pathlib import Path
 from stat import S_ISREG
 from typing import Literal, Self
@@ -44,7 +45,7 @@ type AgyTerminalReason = Literal[
 class AgyOwnerRecord(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
-    version: Literal[1, 2] = 1
+    version: Literal[1, 2, 3] = 1
     session_id: str = Field(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
     turn_id: str = Field(pattern=r"^agy:[0-9]{1,19}$")
     start: int = Field(ge=0)
@@ -52,6 +53,7 @@ class AgyOwnerRecord(BaseModel):
     digest: str = Field(pattern=r"^[0-9a-f]{64}$")
     planner_offsets: tuple[int, ...] = Field(default=(), max_length=512)
     stop_reason: AgyTerminalReason | None = None
+    steered_offsets: tuple[int, ...] = Field(default=(), max_length=511, exclude_if=not_)
 
     @property
     def provider_status(self) -> Literal["refused", "permission_denied", "limit_reached"] | None:
@@ -70,6 +72,8 @@ class AgyOwnerRecord(BaseModel):
         offset = int(self.turn_id.removeprefix("agy:"))
         if not 0 < self.end - self.start <= MAX_BLOCK_BYTES or not self.start < offset < self.end:
             raise ValueError("Antigravity reply is outside its sealed record span")
+        if not self._valid_steering_offsets(offset):
+            raise ValueError("Antigravity has an invalid steering projection")
         if self.version == 1:
             if self.planner_offsets or self.stop_reason is not None:
                 raise ValueError("Legacy Antigravity evidence has unexpected terminal data")
@@ -82,6 +86,16 @@ class AgyOwnerRecord(BaseModel):
         ):
             raise ValueError("Antigravity evidence has an invalid planner projection")
         return self
+
+    def _valid_steering_offsets(self, stop: int) -> bool:
+        offsets = self.steered_offsets
+        if not offsets:
+            return self.version != 3
+        return (
+            self.version == 3
+            and offsets == tuple(sorted(set(offsets)))
+            and (self.start < offsets[0] <= offsets[-1] < stop)
+        )
 
 
 def agy_owner_record_path(home: Path, session_id: str) -> Path:
@@ -174,9 +188,12 @@ def prove_agy_owner_turn(
     input_key: str,
     witness: ProviderRecordProjection,
     stop_reason: AgyTerminalReason,
+    *,
+    input_keys: tuple[str, ...] = (),
 ) -> AgyOwnerRecord:
     path = agy_owner_record_path(home, session_id)
-    sent = _sent(_ledger(path), input_key)
+    ledger = _ledger(path)
+    sent = _sent(ledger, input_key)
     start, input_digest = witness.input_row
     offsets = tuple(offset for offset, _digest in witness.planner_rows)
     if witness.input_key != input_key or start < sent.min_offset or not offsets:
@@ -184,15 +201,19 @@ def prove_agy_owner_turn(
     span = read_agy_record_span(
         path, start, offsets[-1], include_last=True, file_id=witness.file_id
     )
-    _, prompt, planners = _projection_rows(span, start, offsets)
+    keys = (input_key, *(key for key, _, _ in witness.steered_rows))
+    if keys != (input_keys or (input_key,)):
+        raise AgyOwnerRecordError("Antigravity projection does not name the acknowledged inputs")
+    steered = tuple(offset for _, offset, _ in witness.steered_rows)
+    rows, prompt, planners = _projection_rows(span, start, offsets, steered)
+    _verify_steered_rows(rows, start, ledger, witness)
     if not answers(prompt.fields, sent) or input_row_digest(prompt.fields) != input_digest:
         raise AgyOwnerRecordError("Antigravity record does not match the attributed ACP input")
-    if tuple(input_row_digest(row.fields) for row in planners) != tuple(
-        digest for _offset, digest in witness.planner_rows
-    ):
+    if not _matches_planner_digests(planners, witness):
         raise AgyOwnerRecordError("Antigravity record does not match the completed ACP projection")
     return AgyOwnerRecord(
-        version=2,
+        version=3 if steered else 2,
+        steered_offsets=steered,
         session_id=session_id,
         turn_id=f"agy:{offsets[-1]}",
         start=start,
@@ -203,8 +224,31 @@ def prove_agy_owner_turn(
     )
 
 
+def _matches_planner_digests(
+    planners: Sequence[RecordRow], witness: ProviderRecordProjection
+) -> bool:
+    return tuple(input_row_digest(row.fields) for row in planners) == tuple(
+        digest for _offset, digest in witness.planner_rows
+    )
+
+
+def _verify_steered_rows(
+    rows: Sequence[RecordRow], start: int, ledger: Ledger, witness: ProviderRecordProjection
+) -> None:
+    native = {start + row.offset: row for row in rows}
+    for key, offset, digest in witness.steered_rows:
+        entry = _sent(ledger, key)
+        row = native[offset]
+        if (
+            offset < entry.min_offset
+            or not answers(row.fields, entry)
+            or input_row_digest(row.fields) != digest
+        ):
+            raise AgyOwnerRecordError("Antigravity steered input does not match its journal")
+
+
 def _projection_rows(
-    data: bytes, start: int, offsets: Sequence[int]
+    data: bytes, start: int, offsets: Sequence[int], steered: Sequence[int] = ()
 ) -> tuple[tuple[RecordRow, ...], RecordRow, tuple[RecordRow, ...]]:
     rows = jsonl_rows(data)
     if isinstance(rows, Indeterminate) or not rows:
@@ -216,15 +260,27 @@ def _projection_rows(
         raise AgyOwnerRecordError("Antigravity projection does not name complete native rows")
     selected = tuple(native[offset] for offset in offsets)
     prompt = rows[0]
-    if not selected or selected[-1] is not rows[-1] or not _foreground_rows(rows, selected):
+    if (
+        not selected
+        or selected[-1] is not rows[-1]
+        or not _foreground_rows(rows, selected, start, steered)
+    ):
         raise AgyOwnerRecordError("Antigravity projection does not seal one attributed input")
     return rows, prompt, selected
 
 
-def _foreground_rows(rows: Sequence[RecordRow], planners: Sequence[RecordRow]) -> bool:
+def _foreground_rows(
+    rows: Sequence[RecordRow], planners: Sequence[RecordRow], start: int, steered: Sequence[int]
+) -> bool:
     return (
         agy_row_role(rows[0]) == ("USER_INPUT", "USER_EXPLICIT", "DONE")
-        and not any(row.fields.get("type") == "USER_INPUT" for row in rows[1:])
+        and tuple(start + row.offset for row in rows[1:] if row.fields.get("type") == "USER_INPUT")
+        == tuple(steered)
+        and all(
+            agy_row_role(row) == ("USER_INPUT", "USER_EXPLICIT", "DONE")
+            for row in rows[1:]
+            if start + row.offset in steered
+        )
         and all(agy_row_role(row) == ("PLANNER_RESPONSE", "MODEL", "DONE") for row in planners)
     )
 
@@ -240,8 +296,10 @@ def read_agy_owner_reply(home: Path, evidence: AgyOwnerRecord) -> str:
 def read_agy_reply_blocks(home: Path, evidence: AgyOwnerRecord) -> tuple[str, ...]:
     path = agy_owner_record_path(home, evidence.session_id)
     span = _sealed_span(path, evidence)
-    if evidence.version == 2:
-        _, _, planners = _projection_rows(span, evidence.start, evidence.planner_offsets)
+    if evidence.version in (2, 3):
+        _, _, planners = _projection_rows(
+            span, evidence.start, evidence.planner_offsets, evidence.steered_offsets
+        )
         return _planner_blocks(planners)
     prompt, reply = _single_turn(span)
     if evidence.turn_id != f"agy:{evidence.start + reply.offset}":
@@ -250,18 +308,23 @@ def read_agy_reply_blocks(home: Path, evidence: AgyOwnerRecord) -> tuple[str, ..
 
 
 def read_agy_input_timestamp(home: Path, evidence: AgyOwnerRecord, input_key: str) -> str | None:
-    if evidence.version != 2:
+    if evidence.version not in (2, 3):
         return None
     path = agy_owner_record_path(home, evidence.session_id)
-    _, prompt, _ = _projection_rows(
-        _sealed_span(path, evidence), evidence.start, evidence.planner_offsets
+    rows, _, _ = _projection_rows(
+        _sealed_span(path, evidence),
+        evidence.start,
+        evidence.planner_offsets,
+        evidence.steered_offsets,
     )
-    raw = prompt.fields.get("created_at")
-    if not isinstance(raw, str) or not _has_current_bound_input(
-        path, evidence.start, prompt, input_key
-    ):
-        return None
-    return raw
+    offsets = (evidence.start, *evidence.steered_offsets)
+    for row in rows:
+        if evidence.start + row.offset in offsets and _has_current_bound_input(
+            path, evidence.start + row.offset, row, input_key
+        ):
+            raw = row.fields.get("created_at")
+            return raw if isinstance(raw, str) else None
+    return None
 
 
 def read_agy_reply_with_work(
@@ -271,11 +334,14 @@ def read_agy_reply_with_work(
     *,
     project_reply: Callable[[tuple[str, ...]], str | None],
 ) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
-    if evidence.version != 2:
+    if evidence.version not in (2, 3):
         return None
     path = agy_owner_record_path(home, evidence.session_id)
     rows, prompt, planners = _projection_rows(
-        _sealed_span(path, evidence), evidence.start, evidence.planner_offsets
+        _sealed_span(path, evidence),
+        evidence.start,
+        evidence.planner_offsets,
+        evidence.steered_offsets,
     )
     if not _has_current_bound_input(path, evidence.start, prompt, input_key):
         return None

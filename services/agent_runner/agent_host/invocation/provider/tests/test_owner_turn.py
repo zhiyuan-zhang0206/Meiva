@@ -29,6 +29,7 @@ from services.agent_runner.agent_host.invocation.provider.owner_turn import (
     OwnerHarnessConfig,
     OwnerHarnessOutcome,
     OwnerToolLaunch,
+    ProviderChatSteering,
     run_owner_turn,
 )
 
@@ -284,3 +285,49 @@ def test_appended_row_over_budget_has_no_completion_proof(config: OwnerHarnessCo
         _ = prove_owner_turn(
             config.provider_home, config.workspace, session_id, "oversize", floor=floor
         )
+
+
+@pytest.mark.parametrize("absorb", [True, False])
+async def test_claude_owner_keeps_the_reader_for_the_steered_prompt(
+    config: OwnerHarnessConfig, absorb: bool
+) -> None:
+    pending = [HarnessInput.of("steered", "added request")]
+    acknowledgements: list[str] = []
+    rejected: list[str] = []
+
+    async def prepare() -> HarnessInput | None:
+        return pending.pop() if pending else None
+
+    prompt = "fixture absorb next message" if absorb else "fixture defer next message"
+    async with asyncio.timeout(5):
+        outcome = await run_owner_turn(
+            config,
+            HarnessInput.of("opening", prompt),
+            resume=None,
+            clock=system_clock(),
+            steering=ProviderChatSteering(
+                asyncio.Event(), prepare, acknowledgements.append, rejected.append
+            ),
+        )
+    assert acknowledgements == ["steered"] and rejected == []
+    assert outcome.status == "completed" and outcome.session_id is not None
+    assert outcome.input_keys == (("opening", "steered") if absorb else ("opening",))
+    first = prove_owner_turn(
+        config.provider_home,
+        config.workspace,
+        outcome.session_id,
+        "opening",
+        input_keys=outcome.input_keys,
+    )
+    assert prompt in read_owner_reply(config.provider_home, config.workspace, first)
+    if absorb:
+        assert outcome.following == ()
+        assert read_claude_input_timestamp(config.provider_home, config.workspace, first, "steered")
+    else:
+        [following] = outcome.following
+        assert following.input_keys == ("steered",)
+        second = prove_owner_turn(
+            config.provider_home, config.workspace, outcome.session_id, "steered"
+        )
+        assert "added request" in read_owner_reply(config.provider_home, config.workspace, second)
+    assert len(_launches(config)) == 1

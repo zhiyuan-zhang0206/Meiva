@@ -33,7 +33,12 @@ from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from base.log import logger
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_turn import require_running_claim
-from services.agent_runner.agent_host.invocation.owner_turn_store import write_work_step
+from services.agent_runner.agent_host.invocation.owner_turn_store import (
+    has_turn_schema,
+    latest_turn,
+    steered_turns,
+    write_work_step,
+)
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
     ExternalHarnessHandoff,
     OwnerAgyStopWithoutProjectionError,
@@ -72,6 +77,7 @@ from services.agent_runner.agent_host.invocation.provider.owner_turn import (
     OwnerHarnessConfig,
     OwnerHarnessOutcome,
     OwnerToolLaunch,
+    ProviderChatSteering,
     run_owner_turn,
 )
 from services.agent_runner.agent_host.invocation.provider.reply_stream import (
@@ -177,25 +183,12 @@ class OwnerHarnessAdapter:
         inbound = request.inbound
         config = self._configs[inbound.receipt.agent]
         _require_managed_subscription(config)
-        content = with_attachment_note(inbound.content, inbound.payload_json)
-        if inbound.kind != "chat" or not content.strip():
-            raise OwnerTurnNotSubmittedError("Owner harness accepts text chat input")
         if config.harness is Harness.MEIVA:
             raise OwnerTurnNotSubmittedError("No owner-local record verifier for this harness")
         resume, handoff_context = await self._prepare_resume(request, config)
-        input_key = inbound.receipt.inbox_operation_id
         if self._register_tools is not None:
             config = replace(config, tools=self._register_tools(request, config))
-        files = inbound_attachments(inbound.payload_json)
-        images = await self._inline_images(request, config.harness, files)
-        prompt = _owner_input(
-            config,
-            input_key,
-            quoted_context(content, owner_chat_quote(inbound.payload_json)),
-            has_attachments=bool(files),
-            images=images,
-            handoff_context=handoff_context,
-        )
+        prompt = await self._prepare_input(request, config, handoff_context)
         work = self._work_observer(request, on_work_step)
         result = await self._invoke(request, config, prompt, resume, draft=draft, work=work)
         if result.status == "not_submitted":
@@ -207,7 +200,64 @@ class OwnerHarnessAdapter:
             raise RuntimeError(detail)
         if result.status != "completed" or result.session_id is None:
             raise RuntimeError(result.detail or "Provider outcome is unknown")
-        return await asyncio.to_thread(_verified_result, config, result, input_key)
+        return await self._verified_turns(config, result, request)
+
+    async def _verified_turns(
+        self, config: OwnerHarnessConfig, result: OwnerHarnessOutcome, request: OwnerTurnInput
+    ) -> OwnerTurnResult:
+        input_key = request.inbound.receipt.inbox_operation_id
+        verified = await asyncio.to_thread(_verified_result, config, result, input_key)
+        if steering := request.steering:
+            for outcome in (result, *result.following):
+                keys = outcome.input_keys or (input_key,)
+                proof = (
+                    verified
+                    if outcome is result
+                    else await asyncio.to_thread(_verified_result, config, outcome, keys[0])
+                )
+                for key in keys:
+                    steering.results[key] = (
+                        proof if key == keys[-1] else proof.model_copy(update={"reply_ref": None})
+                    )
+            return steering.results[input_key]
+        return verified
+
+    async def _prepare_input(
+        self, request: OwnerTurnInput, config: OwnerHarnessConfig, handoff: str | None = None
+    ) -> HarnessInput:
+        inbound = request.inbound
+        content = with_attachment_note(inbound.content, inbound.payload_json)
+        if inbound.kind != "chat" or not content.strip():
+            raise OwnerTurnNotSubmittedError("Owner harness accepts text chat input")
+        files = inbound_attachments(inbound.payload_json)
+        images = await self._inline_images(request, config.harness, files)
+        return _owner_input(
+            config,
+            inbound.receipt.inbox_operation_id,
+            quoted_context(content, owner_chat_quote(inbound.payload_json)),
+            has_attachments=bool(files),
+            images=images,
+            handoff_context=handoff,
+        )
+
+    def _steering(
+        self, request: OwnerTurnInput, config: OwnerHarnessConfig
+    ) -> ProviderChatSteering | None:
+        steering = request.steering
+        if steering is None:
+            return None
+
+        async def prepare() -> HarnessInput | None:
+            entry = steering.reserve()
+            if entry is None:
+                return None
+            try:
+                return await self._prepare_input(entry, config)
+            except OwnerTurnNotSubmittedError:
+                steering.reject(entry.inbound.receipt.inbox_operation_id)
+                return None
+
+        return ProviderChatSteering(steering.wake, prepare, steering.acknowledge, steering.reject)
 
     def _work_observer(
         self, request: OwnerTurnInput, on_work_step: Callable[[], None] | None
@@ -295,6 +345,7 @@ class OwnerHarnessAdapter:
             clock=self._clock,
             draft=draft,
             work=work,
+            steering=self._steering(request, config),
         )
 
     async def _run_resident(
@@ -332,7 +383,13 @@ class OwnerHarnessAdapter:
             background.writable, agent, request.generation, resident.writer
         ):
             raise OwnerTurnNotSubmittedError("Agent cannot submit to the resident provider")
-        result = await resident.process.turn(input, tools=config.tools, drafts=drafts, work=work)
+        result = await resident.process.turn(
+            input,
+            tools=config.tools,
+            drafts=drafts,
+            work=work,
+            steering=self._steering(request, config),
+        )
         if result.status == "not_submitted":
             await self.retire(agent)
         return result
@@ -400,11 +457,24 @@ class OwnerHarnessAdapter:
         config = self._configs[agent]
         if config.harness not in (Harness.CODEX, Harness.CLAUDE_CODE):
             raise ValueError("This harness requires a retained live terminal witness")
-        outcome = OwnerHarnessOutcome("completed", session_id, provider_turn_id=provider_turn_id)
+        keys = self._reconciliation_keys(agent, input_key)
+        outcome = OwnerHarnessOutcome(
+            "completed", session_id, provider_turn_id=provider_turn_id, input_keys=keys
+        )
         result = _verified_result(config, outcome, input_key, recovery=True)
         if provider_turn_id is not None and result.provider_turn_id != provider_turn_id:
             raise ValueError("Provider record belongs to a different turn")
         return result
+
+    def _reconciliation_keys(self, agent: UUID, input_key: str) -> tuple[str, ...]:
+        with self._writes.local_turn_transaction(agent, write=False) as (conn, _):
+            root = latest_turn(conn) if has_turn_schema(conn) else None
+            if root is None or root.inbox_operation_id != input_key:
+                return ()
+            return (
+                input_key,
+                *(turn.inbox_operation_id for turn in steered_turns(conn, root.inbox_id)),
+            )
 
     async def read_reply(self, agent: UUID, result: OwnerTurnResult) -> str:
         config = self._configs[agent]
@@ -510,7 +580,7 @@ def _verified_result(
     *,
     recovery: bool = False,
 ) -> OwnerTurnResult:
-    if outcome.session_id is None:
+    if outcome.status != "completed" or outcome.session_id is None:
         raise RuntimeError("Provider outcome has no session identity")
     provider_status: OwnerProviderStatus | None = None
     if config.harness is Harness.CODEX:
@@ -518,9 +588,11 @@ def _verified_result(
             raise RuntimeError("Codex result has no native turn identity")
         identity = (config.provider_home, outcome.session_id, outcome.provider_turn_id, input_key)
         codex = (
-            recover_codex_owner_turn(*identity)
+            recover_codex_owner_turn(*identity, input_keys=outcome.input_keys)
             if recovery
-            else prove_codex_owner_turn(*identity, floor=outcome.codex_floor)
+            else prove_codex_owner_turn(
+                *identity, floor=outcome.codex_floor, input_keys=outcome.input_keys
+            )
         )
         blocks = (read_codex_owner_reply(config.provider_home, codex),)
         evidence, harness = codex, "codex"
@@ -533,6 +605,7 @@ def _verified_result(
             input_key,
             outcome.agy_projection,
             outcome.agy_stop_reason,
+            input_keys=outcome.input_keys,
         )
         blocks = read_agy_reply_blocks(config.provider_home, agy)
         provider_status = agy.provider_status
@@ -544,6 +617,7 @@ def _verified_result(
             outcome.session_id,
             input_key,
             floor=outcome.record_floor,
+            input_keys=outcome.input_keys,
         )
         blocks = (read_owner_reply(config.provider_home, config.workspace, claude),)
         evidence, harness = claude, "claude_code"
@@ -557,6 +631,7 @@ def _verified_result(
         reply_ref=ref if body is not None else None,
         reply_mode="prefix" if config.user_delivery_mode == "prefix" else None,
         provider_status=provider_status,
+        input_keys=outcome.input_keys if len(outcome.input_keys) > 1 else (),
     )
 
 

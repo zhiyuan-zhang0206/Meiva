@@ -17,7 +17,10 @@ from base.lm.harness.antigravity.acp import (
 )
 from base.lm.harness.antigravity.subagents import INVOKE_SUBAGENT, addressed_child
 from base.lm.harness.antigravity.transcript import snapshot as transcript_snapshot
-from base.lm.harness.antigravity.transcript.input_store import ROW_KEY, row_input_key
+from base.lm.harness.antigravity.transcript.input_store import (
+    ROW_KEY,
+    row_input_key,
+)
 from base.lm.harness.events import (
     AssistantText,
     HarnessCause,

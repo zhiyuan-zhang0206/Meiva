@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from hashlib import sha256
+from operator import not_
 from pathlib import Path
 from typing import Literal, Self
 
@@ -47,6 +48,7 @@ class ClaudeOwnerRecord(BaseModel):
     version: Literal[1] = 1
     session_id: str = Field(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
     turn_id: str = Field(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+    input_keys: tuple[str, ...] = Field(default=(), exclude_if=not_)
     stop_id: str = Field(min_length=1, max_length=256)
     start: int = Field(default=0, ge=0)
     end: int = Field(gt=0)
@@ -66,6 +68,7 @@ def prove_owner_turn(
     input_key: str,
     *,
     floor: ClaudeRecordFloor | None = None,
+    input_keys: tuple[str, ...] = (),
 ) -> ClaudeOwnerRecord:
     data = read_claude_record_append(
         home, workspace, session, floor=floor, max_bytes=MAX_BLOCK_BYTES
@@ -73,7 +76,9 @@ def prove_owner_turn(
     if isinstance(data, LocatorMiss):
         raise ClaudeOwnerRecordError(f"Claude appended record could not be verified: {data.reason}")
     attempt = InputAttempt(RecordBinding(session, session, 1), input_key, input_key)
-    observed = inspect_claude_append(data, attempt)
+    if input_keys and (input_keys[0] != input_key or len(set(input_keys)) != len(input_keys)):
+        raise ClaudeOwnerRecordError("Claude steering receipt sequence is invalid")
+    observed = inspect_claude_append(data, attempt, steered=input_keys[1:])
     stop = observed.seal_row
     if (
         stop is None
@@ -89,6 +94,7 @@ def prove_owner_turn(
         session_id=session,
         turn_id=observed.input_row.uuid,
         stop_id=stop.uuid,
+        input_keys=input_keys if len(input_keys) > 1 else (),
         start=start,
         end=start + stop.end,
         digest=sha256(data[: stop.end]).hexdigest(),
@@ -122,6 +128,8 @@ def read_claude_reply_with_work(
 ) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
     rows = _sealed_rows(home, workspace, evidence)
     body = public_text(_reply_text(rows, evidence, _stop_message(rows[-1], evidence)))
+    if evidence.input_keys and input_key != evidence.input_keys[0]:
+        return None
     anchor = _sealed_input(rows, evidence, input_key)
     if anchor is None:
         return None
@@ -159,10 +167,15 @@ def _sealed_rows(home: Path, workspace: Path, evidence: ClaudeOwnerRecord) -> tu
 def _sealed_input(
     rows: tuple[RecordRow, ...], evidence: ClaudeOwnerRecord, input_key: str
 ) -> RowRef | None:
-    if key_uuid(input_key) != evidence.turn_id:
+    root = evidence.input_keys[0] if evidence.input_keys else input_key
+    if key_uuid(root) != evidence.turn_id or (
+        root != input_key and input_key not in evidence.input_keys
+    ):
         return None
     binding = RecordBinding(evidence.session_id, evidence.session_id, 1)
-    observed = inspect_claude_rows(rows, InputAttempt(binding, input_key, input_key))
+    observed = inspect_claude_rows(
+        rows, InputAttempt(binding, root, root), steered=evidence.input_keys[1:]
+    )
     anchor, stop = observed.input_row, observed.seal_row
     if (
         anchor is None
@@ -173,7 +186,10 @@ def _sealed_input(
         or not isinstance(observed.reconciled.output, ConfirmedOutput)
     ):
         return None
-    return anchor
+    if root == input_key:
+        return anchor
+    joined = inspect_claude_rows(rows, InputAttempt(binding, input_key, input_key)).input_row
+    return joined if joined is not None and anchor.offset < joined.offset < stop.offset else None
 
 
 def _stop_message(stop: RecordRow, evidence: ClaudeOwnerRecord) -> str:

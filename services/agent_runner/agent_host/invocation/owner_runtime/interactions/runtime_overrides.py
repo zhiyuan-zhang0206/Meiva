@@ -329,7 +329,7 @@ class RuntimeHarnesses:
                 while not stop.is_set():
                     async with lock:
                         await self._adapter(agent).quiesce_frozen(agent)
-                        if await turns.run_next(agent) is None:
+                        if await turns.run_next(agent, wake=wake) is None:
                             break
 
     async def _swap(self, agent: UUID, pin: RuntimePin | None) -> OwnerHarnessConfig:

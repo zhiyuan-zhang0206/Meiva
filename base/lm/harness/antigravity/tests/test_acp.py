@@ -171,7 +171,9 @@ async def test_detached_timer_reply_stays_out_of_an_already_active_turn(tmp_path
         tool = await harness.wait_for(
             lambda e: isinstance(e, ToolUse) and e.tool_use_id == "tool-1"
         )
-        await harness.session.deliver([HarnessInput.of("steer", "steer")])
+        assert await harness.session.steer(
+            HarnessInput.of("steer", "steer"), tool.turn_id, harness.session.generation
+        )
         await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "steer")
         harness.release("release-tool")
         await harness.wait_for(lambda e: isinstance(e, ToolResult) and e.tool_use_id == "timer")

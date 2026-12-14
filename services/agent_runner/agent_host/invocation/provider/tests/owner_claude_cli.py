@@ -404,6 +404,7 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
         if prompt in {"fixture work step", "fixture legacy work", "fixture long work"}
         else key
     )
+    stop_parent, deferred = _fixture_steering(prompt, record, common, session, stop_parent)
     message = {
         "role": "assistant",
         "id": f"msg-{key}",
@@ -437,6 +438,42 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
             "usage": {},
         }
     )
+
+    _revive_fixture(deferred, record, session)
+
+
+def _revive_fixture(deferred: dict[str, object] | None, record: Path, session: str) -> None:
+    if deferred is not None:
+        _prompt(deferred, record, session)
+
+
+def _fixture_steering(
+    prompt: str, record: Path, common: dict[str, object], session: str, parent: str
+) -> tuple[str, dict[str, object] | None]:
+    if prompt == "fixture absorb next message":
+        return _absorb_next(record, common, session, parent), None
+    if prompt == "fixture defer next message":
+        return parent, _decode(sys.stdin.readline())
+    return parent, None
+
+
+def _absorb_next(record: Path, common: dict[str, object], session: str, parent: str) -> str:
+    queued = _decode(sys.stdin.readline())
+    key = queued["uuid"]
+    assert isinstance(key, str)
+    row = f"absorbed-{key}"
+    _append(
+        record,
+        dict(
+            common,
+            type="attachment",
+            uuid=row,
+            parentUuid=parent,
+            attachment={"type": "queued_command", "source_uuid": key, "prompt": "added request"},
+        ),
+    )
+    _emit(dict(queued, session_id=session))
+    return row
 
 
 def main() -> None:

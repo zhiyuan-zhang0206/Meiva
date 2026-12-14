@@ -1,12 +1,12 @@
 import json
-from collections.abc import Sequence
-from dataclasses import replace
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from hashlib import sha256
 from sqlite3 import Connection
 
 from base.agents.history.timeline_item import TimelineItem
-from base.agents.inbox.sqlite_store import OwnerInboundFact
+from base.agents.inbox.sqlite_store import OwnerInboundFact, read_inbound_received_times
 from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnFailure,
@@ -319,6 +319,20 @@ def read_by_publication(conn: Connection, key: bytes) -> OwnerTurnRecord | None:
 
 
 def latest_turn(conn: Connection) -> OwnerTurnRecord | None:
+    if _table_exists(conn, "owner_turn_steering"):
+        root = _read(
+            conn,
+            """WHERE status IN ('running', 'reconciliation_required')
+               AND inbox_id IN (
+                   SELECT foreground_id FROM owner_turn_steering
+                   UNION SELECT inbox_id FROM owner_turn_steering
+               )
+               ORDER BY CASE WHEN inbox_id IN (
+                   SELECT foreground_id FROM owner_turn_steering
+               ) THEN 0 ELSE 1 END, inbox_id ASC LIMIT 1""",
+        )
+        if root is not None:
+            return root
     return _read(conn, "ORDER BY inbox_id DESC LIMIT 1")
 
 
@@ -468,3 +482,201 @@ def _record(row: object) -> OwnerTurnRecord:
             )
         case _:
             raise ValueError("malformed owner turn journal row")
+
+
+def reserve_steered_turn(
+    conn: Connection, foreground: OwnerTurnRecord, turn: OwnerTurnRecord
+) -> None:
+    _ = conn.execute("""
+        CREATE TABLE IF NOT EXISTS owner_turn_steering (
+            inbox_id INTEGER PRIMARY KEY REFERENCES owner_turns(inbox_id),
+            foreground_id INTEGER NOT NULL REFERENCES owner_turns(inbox_id),
+            in_context INTEGER NOT NULL DEFAULT 0 CHECK (in_context IN (0, 1))
+        ) STRICT
+        """)
+    _ = conn.execute(
+        "INSERT INTO owner_turn_steering (inbox_id, foreground_id) VALUES (?, ?)",
+        (turn.inbox_id, foreground.inbox_id),
+    )
+
+
+def steered_turns(conn: Connection, foreground_id: int) -> tuple[OwnerTurnRecord, ...]:
+    if not _table_exists(conn, "owner_turn_steering"):
+        return ()
+    rows = object_sequence(
+        conn.execute(
+            f"""{_SELECT} WHERE inbox_id IN (
+            SELECT inbox_id FROM owner_turn_steering WHERE foreground_id = ?
+        ) ORDER BY inbox_id""",  # noqa: S608
+            (foreground_id,),
+        ).fetchall()
+    )
+    return tuple(_with_cancel_request(conn, _record(row)) for row in rows)
+
+
+def steered_foreground(conn: Connection, inbox_id: int) -> tuple[int, bool] | None:
+    if not _table_exists(conn, "owner_turn_steering"):
+        return None
+    match object_of(
+        conn.execute(
+            "SELECT foreground_id, in_context FROM owner_turn_steering WHERE inbox_id = ?",
+            (inbox_id,),
+        ).fetchone
+    ):
+        case (int() as foreground, int() as in_context):
+            return foreground, bool(in_context)
+        case _:
+            return None
+
+
+def accept_steered_turn(conn: Connection, turn: OwnerTurnRecord) -> None:
+    _ = conn.execute(
+        "UPDATE owner_turn_steering SET in_context = 1 WHERE inbox_id = ?", (turn.inbox_id,)
+    )
+
+
+def release_steered_turn(conn: Connection, turn: OwnerTurnRecord) -> None:
+    removed = conn.execute(
+        "DELETE FROM owner_turn_steering WHERE inbox_id = ? AND in_context = 0",
+        (turn.inbox_id,),
+    )
+    if removed.rowcount != 1:
+        raise ValueError("Only a steering reservation without context evidence can be released")
+    _ = conn.execute("DELETE FROM owner_turns WHERE inbox_id = ?", (turn.inbox_id,))
+
+
+def finish_steered_group(
+    conn: Connection,
+    root: OwnerTurnRecord,
+    terminal: OwnerTurnRecord,
+    finish: Callable[[Connection, OwnerTurnRecord, OwnerTurnRecord], OwnerTurnRecord],
+    results: dict[str, OwnerTurnResult] | None = None,
+) -> OwnerTurnRecord:
+    children = steered_turns(conn, root.inbox_id)
+    if not children:
+        return finish(conn, root, terminal)
+    if terminal.failure_reason is OwnerTurnFailure.NOT_SUBMITTED:
+        raise ValueError("An active steering cohort may already have entered provider context")
+    verified = results or {}
+    if terminal.result is not None and results is None:
+        keys = (root.inbox_operation_id, *(turn.inbox_operation_id for turn in children))
+        verified = _reconciled_outcomes(terminal.result, keys)
+    if (proven := verified.get(root.inbox_operation_id)) is not None:
+        terminal = replace(
+            root, status=OwnerTurnStatus.COMPLETED, failure_reason=None, result=proven
+        )
+    settled = finish(conn, root, terminal)
+    for child in children:
+        if child.status in (OwnerTurnStatus.RUNNING, OwnerTurnStatus.RECONCILIATION_REQUIRED):
+            binding = steered_foreground(conn, child.inbox_id)
+            failure = _steered_failure(settled.failure_reason, binding)
+            record = _steered_outcome(child, verified.get(child.inbox_operation_id), failure)
+            _ = finish(conn, child, record)
+    return settled
+
+
+def _steered_failure(
+    failure: OwnerTurnFailure | None, binding: tuple[int, bool] | None
+) -> OwnerTurnFailure | None:
+    if failure is OwnerTurnFailure.INTERRUPTED and (binding is None or not binding[1]):
+        return OwnerTurnFailure.EXECUTION_UNCERTAIN
+    return failure
+
+
+def _steered_outcome(
+    child: OwnerTurnRecord, result: OwnerTurnResult | None, failure: OwnerTurnFailure | None
+) -> OwnerTurnRecord:
+    if result is not None:
+        return replace(child, status=OwnerTurnStatus.COMPLETED, failure_reason=None, result=result)
+    if failure is OwnerTurnFailure.INTERRUPTED:
+        return replace(child, status=OwnerTurnStatus.FAILED, failure_reason=failure)
+    reason = (
+        OwnerTurnFailure.DAEMON_RESTART
+        if failure is OwnerTurnFailure.DAEMON_RESTART
+        else OwnerTurnFailure.EXECUTION_UNCERTAIN
+    )
+    return replace(child, status=OwnerTurnStatus.RECONCILIATION_REQUIRED, failure_reason=reason)
+
+
+def _reconciled_outcomes(
+    result: OwnerTurnResult, keys: tuple[str, ...]
+) -> dict[str, OwnerTurnResult]:
+    if result.input_keys != keys:
+        raise ValueError("Reconciliation must prove every submitted steering receipt")
+    outcomes = dict.fromkeys(keys, result.model_copy(update={"reply_ref": None}))
+    outcomes[keys[-1]] = result
+    return outcomes
+
+
+@dataclass(frozen=True, slots=True)
+class OwnerTimelineEntry:
+    turn: OwnerTurnRecord | None
+    fact: OwnerInboundFact
+    work_steps: tuple[TimelineItem, ...]
+    may_replay_work: bool
+    received_at: str | None = None
+    reply_created_at: str | None = None
+    timing: tuple[str, str | None] | None = None
+
+
+def _turn_for_fact(
+    conn: Connection, fact: OwnerInboundFact, *, exists: bool, generation: int
+) -> OwnerTurnRecord | None:
+    record = read_turn(conn, fact.receipt.inbox_id) if exists else None
+    if fact.receipt.generation > generation or (
+        record is not None and record.generation > generation
+    ):
+        raise ValueError("inbox or turn receipt belongs to an uncommitted generation")
+    if record is not None and not record.matches(fact.receipt):
+        raise ValueError("owner turn no longer matches its accepted inbox receipt")
+    if record is not None and record.status is OwnerTurnStatus.RUNNING:
+        steering = steered_foreground(conn, record.inbox_id)
+        if steering is not None and not steering[1]:
+            return None
+    return record
+
+
+def timeline_entries(
+    conn: Connection,
+    facts: Sequence[OwnerInboundFact],
+    generation: int,
+    *,
+    may_replay_work: bool,
+) -> tuple[OwnerTimelineEntry, ...]:
+    exists = has_turn_schema(conn)
+    claimed = tuple(
+        (_turn_for_fact(conn, fact, exists=exists, generation=generation), fact) for fact in facts
+    )
+    steps = read_work_steps(
+        conn,
+        generation,
+        tuple(
+            turn.inbox_id
+            for turn, _ in claimed
+            if turn is not None and turn.generation == generation
+        ),
+    )
+    received = read_inbound_received_times(conn, tuple(fact.receipt.inbox_id for fact in facts))
+    timings = read_turn_timings(conn, tuple(fact.receipt.inbox_id for fact in facts))
+    entries: list[OwnerTimelineEntry] = []
+    for turn, fact in claimed:
+        work = steps.get(fact.receipt.inbox_id, ())
+        published = None if turn is None else reply_publication_timestamp(conn, turn)
+        replay = (
+            may_replay_work
+            and turn is not None
+            and turn.generation == generation
+            and turn.result is not None
+        )
+        entries.append(
+            OwnerTimelineEntry(
+                turn,
+                fact,
+                work,
+                replay,
+                received.get(fact.receipt.inbox_id),
+                published,
+                timings.get(fact.receipt.inbox_id),
+            )
+        )
+    return tuple(entries)

@@ -17,13 +17,8 @@ from base.host.env.harness_binaries import resolve_harness_binary
 from base.lm.harness import (
     BridgeEvent,
     HarnessInput,
-    InputInContext,
-    ProviderRecordProjection,
-    RateLimitObserved,
     SessionFailed,
-    SessionStarted,
     TurnCompleted,
-    TurnFaulted,
     TurnOrigin,
     TurnStarted,
 )
@@ -33,7 +28,6 @@ from base.lm.harness.claude import OAUTH_TOKEN_ENV, AuthConfig, BridgeConfig, Lo
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.session import ClaudeSession
 from base.lm.harness.claude.transcript.output_evidence import (
-    ClaudeRecordFloor,
     LocatorMiss,
     capture_claude_record_floor,
 )
@@ -48,8 +42,20 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import Externa
 
 from .agy_background_record import AgyBackgroundRecord, prove_agy_background_reply
 from .agy_mcp_workspace import PinnedWorkspaceRead
-from .agy_record import AgyOwnerRecordError, AgyTerminalReason
+from .agy_record import AgyOwnerRecordError
 from .codex_record import CodexOwnerRecordError, CodexRecordFloor, capture_codex_record_floor
+from .foreground import (
+    ClaudeRateLimitObserver as ClaudeRateLimitObserver,
+)
+from .foreground import (
+    ObservedOwnerTurn,
+)
+from .foreground import (
+    OwnerHarnessOutcome as OwnerHarnessOutcome,
+)
+from .foreground import (
+    ProviderChatSteering as ProviderChatSteering,
+)
 from .owner_peer_mcp import peer_tool_arguments
 from .owner_sdk_mcp import (
     OWNER_ASK_TOOL,
@@ -91,9 +97,6 @@ _MANAGED_CLAUDE_WORK_TOOLS = (
     "Write",
 )
 type _Session = ClaudeSession | CodexSession | AgySession
-
-type OwnerHarnessStatus = Literal["completed", "unsealed_stop", "not_submitted", "unknown"]
-type ClaudeRateLimitObserver = Callable[[RateLimitObserved], Awaitable[None]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,91 +161,6 @@ class OwnerHarnessConfig:
                 raise ValueError("Owner harness paths must be absolute")
         if not Path(self.environ.get("HOME", "")).is_absolute():
             raise ValueError("Owner harness requires an explicit absolute HOME")
-
-
-@dataclass(frozen=True, slots=True)
-class OwnerHarnessOutcome:
-    status: OwnerHarnessStatus
-    session_id: str | None
-    detail: str | None = None
-    provider_turn_id: str | None = None
-    record_floor: ClaudeRecordFloor | None = None
-    codex_floor: CodexRecordFloor | None = None
-    agy_projection: ProviderRecordProjection | None = None
-    agy_stop_reason: AgyTerminalReason | None = None
-
-
-class OwnerHarnessStreamError(RuntimeError): ...
-
-
-@dataclass(slots=True)
-class _Observed:
-    turn_id: str | None = None
-    in_context: bool = False
-    drafts: ProviderReplyDrafts | None = None
-    work: ProviderWorkSteps | None = None
-    provider_turn_id: str | None = None
-    draft_origin: tuple[str, int] | None = None
-    draft_input: tuple[str, int] | None = None
-
-    async def wait(
-        self,
-        session: _Session,
-        key: str,
-        expected_session: str,
-        *,
-        events: AsyncIterator[BridgeEvent] | None = None,
-        observe_claude_rate_limit: ClaudeRateLimitObserver | None = None,
-    ) -> TurnCompleted:
-        async for event in session.events() if events is None else events:
-            if isinstance(event, TurnCompleted) and event.turn_id == self.turn_id:
-                return self._verify_completion(event, expected_session)
-            self._observe(event, key, expected_session, session.config.cwd)
-            if (
-                observe_claude_rate_limit is not None
-                and isinstance(event, RateLimitObserved)
-                and event.session_id == expected_session
-            ):
-                await observe_claude_rate_limit(event)
-            if (origin := self.draft_origin) is None:
-                continue
-            if self.drafts is not None and self.turn_id == origin[0]:
-                self.drafts.observe(event, origin[0], admitted=self.draft_input == origin)
-            if self.work is not None:
-                await self.work.observe(
-                    event,
-                    origin,
-                    admitted=self.draft_input == origin,
-                    current=self.turn_id == origin[0],
-                    input_key=key,
-                    reply_proven=self.drafts is not None and self.drafts.proves_reply(event),
-                )
-        raise RuntimeError("Provider closed without a matching result")
-
-    def _observe(
-        self, event: BridgeEvent, key: str, expected_session: str, workspace: Path
-    ) -> None:
-        if isinstance(event, SessionStarted) and (
-            event.session_id != expected_session
-            or (event.cwd is not None and Path(event.cwd) != workspace)
-        ):
-            raise RuntimeError("Provider reported an unexpected session or workspace")
-        if isinstance(event, (SessionFailed, TurnFaulted)):
-            raise OwnerHarnessStreamError("Provider event stream reported a failure")
-        if isinstance(event, TurnStarted) and key in event.keys:
-            if self.turn_id != event.turn_id:
-                self.in_context = False
-            self.turn_id, self.provider_turn_id = event.turn_id, event.provider_turn_id
-            if self.draft_origin is None and event.origin is TurnOrigin.INPUT:
-                self.draft_origin = (event.turn_id, event.generation)
-        if isinstance(event, InputInContext) and event.key == key:
-            self.turn_id, self.in_context = event.turn_id, True
-            self.draft_input = (event.turn_id, event.generation)
-
-    def _verify_completion(self, event: TurnCompleted, expected_session: str) -> TurnCompleted:
-        if not self.in_context or event.session_id != expected_session:
-            raise RuntimeError("The provider did not attribute the result to the submitted input")
-        return event
 
 
 def _require_session_id(value: str) -> str:
@@ -498,8 +416,9 @@ class OwnerAgyResident:
         tools: OwnerToolLaunch | None = None,
         drafts: ProviderReplyDrafts | None = None,
         work: ProviderWorkSteps | None = None,
+        steering: ProviderChatSteering | None = None,
     ) -> OwnerHarnessOutcome:
-        observed = _Observed(drafts=drafts, work=work)
+        observed = ObservedOwnerTurn(drafts=drafts, work=work, steering=steering)
         submitted = foreground_settled = False
         events: asyncio.Queue[BridgeEvent] | None = None
         registrations = ExitStack()
@@ -533,10 +452,9 @@ class OwnerAgyResident:
             self._wanted = events
             with registrations:
                 await self._session.deliver_with_opening((input,), prepare=prepare)
-                terminal = await observed.wait(
+                outcome = await observed.wait(
                     self._session, input.key, self._identity, events=_queued_events(events)
                 )
-            outcome = _outcome(terminal, self._identity, observed, agy=True)
             foreground_settled = outcome.status in ("completed", "unsealed_stop")
             return outcome
         except asyncio.CancelledError:
@@ -609,6 +527,7 @@ async def run_owner_turn(
     clock: SessionClock,
     draft: VisibleDraft | None = None,
     work: ProviderWorkSteps | None = None,
+    steering: ProviderChatSteering | None = None,
 ) -> OwnerHarnessOutcome:
     _validate_directories(config)
     if resume is not None:
@@ -616,7 +535,9 @@ async def run_owner_turn(
     drafts = None if draft is None and work is None else ProviderReplyDrafts(config.harness, draft)
     match config.harness:
         case Harness.CLAUDE_CODE:
-            return await _run_claude(config, input, resume, clock, drafts=drafts, work=work)
+            return await _run_claude(
+                config, input, resume, clock, drafts=drafts, work=work, steering=steering
+            )
         case Harness.CODEX:
             return await _run_session(
                 open_owner_codex_session(config, clock, live_reply=draft is not None),
@@ -627,6 +548,7 @@ async def run_owner_turn(
                 tools=config.tools,
                 drafts=drafts,
                 work=work,
+                steering=steering,
             )
         case Harness.ANTIGRAVITY:
             return await _run_session(
@@ -637,6 +559,7 @@ async def run_owner_turn(
                 tools=config.tools,
                 drafts=drafts,
                 work=work,
+                steering=steering,
             )
         case _:
             return OwnerHarnessOutcome("not_submitted", resume, "unsupported owner harness")
@@ -657,6 +580,7 @@ async def _run_claude(
     *,
     drafts: ProviderReplyDrafts | None,
     work: ProviderWorkSteps | None,
+    steering: ProviderChatSteering | None,
 ) -> OwnerHarnessOutcome:
     expected = resume or key_uuid(f"owner-session:{input.key}")
     floor = None
@@ -684,39 +608,13 @@ async def _run_claude(
         drafts=drafts,
         work=work,
         observe_claude_rate_limit=config.observe_claude_rate_limit,
+        steering=steering,
     )
-    return replace(outcome, record_floor=floor)
-
-
-def _outcome(
-    terminal: TurnCompleted, expected: str, observed: _Observed, *, agy: bool
-) -> OwnerHarnessOutcome:
-    if agy:
-        reason = _agy_stop_reason(terminal)
-        if reason is None:
-            return OwnerHarnessOutcome("unknown", expected, "Antigravity stop is unconfirmed")
-        if terminal.record_projection is None:
-            return OwnerHarnessOutcome("unsealed_stop", expected)
-        return OwnerHarnessOutcome(
-            "completed", expected, agy_projection=terminal.record_projection, agy_stop_reason=reason
-        )
-    if terminal.is_error or terminal.interrupted:
-        return OwnerHarnessOutcome("unknown", expected, "provider reported an unsuccessful turn")
-    return OwnerHarnessOutcome("completed", expected, provider_turn_id=observed.provider_turn_id)
-
-
-def _agy_stop_reason(terminal: TurnCompleted) -> AgyTerminalReason | None:
-    if terminal.interrupted:
-        return None
-    match terminal.stop_reason:
-        case "end_turn" if terminal.permission_denials:
-            return "permission_denied"
-        case "end_turn" if not terminal.is_error:
-            return "end_turn"
-        case "refusal" | "max_tokens" | "max_turn_requests" as reason:
-            return reason
-        case _:
-            return None
+    return replace(
+        outcome,
+        record_floor=floor,
+        following=tuple(replace(turn, record_floor=floor) for turn in outcome.following),
+    )
 
 
 async def _run_session(
@@ -730,8 +628,9 @@ async def _run_session(
     drafts: ProviderReplyDrafts | None = None,
     work: ProviderWorkSteps | None = None,
     observe_claude_rate_limit: ClaudeRateLimitObserver | None = None,
+    steering: ProviderChatSteering | None = None,
 ) -> OwnerHarnessOutcome:
-    observed = _Observed(drafts=drafts, work=work)
+    observed = ObservedOwnerTurn(drafts=drafts, work=work, steering=steering)
     submitted = False
     codex_floor = None
     outcome = OwnerHarnessOutcome("not_submitted", expected)
@@ -754,10 +653,9 @@ async def _run_session(
                 await session.deliver_with_opening((input,), prepare=prepare)
             else:
                 await session.deliver((prepare(input),))
-            terminal = await observed.wait(
+            outcome = await observed.wait(
                 session, input.key, expected, observe_claude_rate_limit=observe_claude_rate_limit
             )
-        outcome = _outcome(terminal, expected, observed, agy=isinstance(session, AgySession))
     except asyncio.CancelledError:
         if submitted:
             await _interrupt(session, observed.turn_id)

@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 from io import BufferedReader
+from operator import not_
 from pathlib import Path
 from stat import S_ISREG
 from typing import BinaryIO, Literal, Self
@@ -54,6 +55,7 @@ class CodexOwnerRecord(BaseModel):
     session_id: str = Field(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
     turn_id: str = Field(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
     input_key: str = Field(min_length=1, max_length=256)
+    input_keys: tuple[str, ...] = Field(default=(), exclude_if=not_)
     start: int = Field(default=0, ge=0)
     end: int = Field(gt=0)
     digest: str = Field(pattern=r"^[0-9a-f]{64}$")
@@ -169,9 +171,19 @@ def _rows(data: bytes, *, start: int = 0) -> tuple[RecordRow, ...]:
     return tuple(RecordRow(start + row.offset, start + row.end, row.fields) for row in rows)
 
 
-def _verify(rows: Sequence[RecordRow], session_id: str, turn_id: str, input_key: str) -> None:
+def _verify(
+    rows: Sequence[RecordRow],
+    session_id: str,
+    turn_id: str,
+    input_key: str,
+    input_keys: tuple[str, ...] = (),
+) -> None:
     attempt = InputAttempt(RecordBinding(session_id, session_id, 1), input_key, input_key)
-    reconciled = inspect_codex_rows(rows, attempt, allow_empty_completion=True)
+    if input_keys and (input_keys[0] != input_key or len(set(input_keys)) != len(input_keys)):
+        raise CodexOwnerRecordError("Codex steering receipt sequence is invalid")
+    reconciled = inspect_codex_rows(
+        rows, attempt, allow_empty_completion=True, steered=input_keys[1:]
+    )
     if (
         not isinstance(reconciled.output, (ConfirmedOutput, AbsentInSealedSegment))
         or reconciled.output.segment.segment_id != turn_id
@@ -221,6 +233,7 @@ def prove_codex_owner_turn(
     input_key: str,
     *,
     floor: CodexRecordFloor | None = None,
+    input_keys: tuple[str, ...] = (),
 ) -> CodexOwnerRecord:
     path = _plain_rollout(home, session_id)
     if path is None:
@@ -231,11 +244,15 @@ def prove_codex_owner_turn(
     stops = [row.end for row in rows if _stopped(row, turn_id) is not None]
     if len(stops) != 1:
         raise CodexOwnerRecordError("Codex rollout has no unique stop for the submitted turn")
-    _verify((*_rows(header), *rows) if header else rows, session_id, turn_id, input_key)
+    sealed = tuple(row for row in rows if row.end <= stops[0]) if len(input_keys) > 1 else rows
+    _verify(
+        (*_rows(header), *sealed) if header else sealed, session_id, turn_id, input_key, input_keys
+    )
     return CodexOwnerRecord(
         session_id=session_id,
         turn_id=turn_id,
         input_key=input_key,
+        input_keys=input_keys if len(input_keys) > 1 else (),
         start=start,
         end=stops[0],
         digest=sha256(data[: stops[0] - start]).hexdigest(),
@@ -244,7 +261,12 @@ def prove_codex_owner_turn(
 
 
 def recover_codex_owner_turn(
-    home: Path, session_id: str, turn_id: str, input_key: str
+    home: Path,
+    session_id: str,
+    turn_id: str,
+    input_key: str,
+    *,
+    input_keys: tuple[str, ...] = (),
 ) -> CodexOwnerRecord:
     path = _plain_rollout(home, session_id)
     if path is None:
@@ -261,7 +283,9 @@ def recover_codex_owner_turn(
             sha256(header).hexdigest(),
             _boundary(stream, start),
         )
-        return prove_codex_owner_turn(home, session_id, turn_id, input_key, floor=floor)
+        return prove_codex_owner_turn(
+            home, session_id, turn_id, input_key, floor=floor, input_keys=input_keys
+        )
 
 
 def _recovery_start(stream: BinaryIO, size: int, turn_id: str, input_key: str) -> int:
@@ -355,7 +379,7 @@ def read_codex_owner_reply(home: Path, evidence: CodexOwnerRecord) -> str:
 
 
 def read_codex_input_timestamp(home: Path, evidence: CodexOwnerRecord, key: str) -> str | None:
-    if key != evidence.input_key:
+    if key not in (evidence.input_keys or (evidence.input_key,)):
         return None
     _, rows = _sealed_reply(home, evidence)
     return codex_input_timestamp(rows, key, evidence.turn_id)
@@ -384,6 +408,7 @@ def _sealed_reply(home: Path, evidence: CodexOwnerRecord) -> tuple[str, tuple[Re
         evidence.session_id,
         evidence.turn_id,
         evidence.input_key,
+        evidence.input_keys,
     )
     stop = _stopped(rows[-1], evidence.turn_id)
     if stop is None:

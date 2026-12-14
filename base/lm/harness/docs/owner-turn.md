@@ -14,6 +14,19 @@ provider adopts an ambient API key. Network proxy settings use the explicit
 environment passed to the session. Custom provider endpoints and trust
 configuration belong in the provider profile or configured executable.
 
+## Chat steering
+
+The Owner offers newly committed local and peer Chat receipts to the running
+foreground. The next eligible receipt is reserved before delivery and becomes
+visible when the provider confirms it in context. Explicit refusals return to
+the queue at the original position. A Claude input that the provider revives
+at a turn boundary stays with the same provider process and event reader.
+
+A provider answer receives one publication after the attributed inputs in
+that provider turn. The sealed record verifies the sequence of receipts. An
+unconfirmed submission holds the inbox for reconciliation after interruption
+or daemon restart.
+
 ## Claude Code
 
 `OwnerHarnessConfig.provider_home` is the Claude configuration directory, separate
@@ -23,8 +36,8 @@ same workspace. A fresh launch gets a deterministic provider UUID in the input
 key's namespace. Input and session UUIDs are distinct. An already existing fresh
 record or a missing resume record requires reconciliation.
 
-The session driver sends one input through the SDK's stream-JSON transport and
-accepts only a result attributed to that input. It closes the session and checks
+The session driver sends inputs through the SDK's stream-JSON transport and
+requires an attributed result. It closes the session and checks
 observed process isolation before returning. A failure before handing the input
 to the transport can be recorded as unsubmitted. A timeout, interruption,
 disconnect, uncertain teardown or provider failure after dispatch requires
@@ -148,8 +161,8 @@ It returns up to 4096 bytes of UTF-8 only when the bytes match the configured
 digest. Newly claimed turns obtain their own grants, including after a cold
 resume. An empty allowlist leaves this server unavailable.
 
-The foreground owner proof requires one submitted input and a recognized ACP
-terminal response. The live adapter must attribute a span without relying on
+The foreground owner proof requires the submitted input receipts and a recognized
+ACP terminal response. The live adapter must attribute a span without relying on
 its degraded projection fallback. A span may include multiple planner rows
 and intervening native tool rows. The owner verifies the input journal and
 the live projection's file identity, row offsets and digests, then seals the
