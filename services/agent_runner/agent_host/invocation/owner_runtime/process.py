@@ -69,11 +69,12 @@ from .peer.machine_peer_wire import (
     MachineScheduleGrant,
 )
 from .peer.operator_activity import OperatorActivity, WorkerIdentity, managed_worker
-from .peer.operator_relay import OperatorRelay, configure_operator_relay
+from .peer.operator_relay import OperatorRelay, configure_operator_peers
+from .peer.operator_roster import OperatorWorkersPeer
 from .peer.operator_wire import MAX_OPERATOR_REQUEST, OPERATOR_PEER_PATH
 from .peer.owner_status import LiveOwnerStatusPeer, owner_status
 from .peer.queue_workers import QueueWake, run_outbox, sweep_queues
-from .provider_settings import harness_config, harness_configs_for
+from .provider_settings import harness_config, harness_configs_for, initial_known_principals
 from .provision import ProvisionedNode, ensure_placement_directory, provision
 from .routes import LocalRoutes, local_operator_routes, operator_worker_identities
 from .schedules import (
@@ -228,10 +229,7 @@ async def serve_owner(
     loop = asyncio.get_running_loop()
     inbox, outbox = QueueWake(loop), QueueWake(loop)
     operator = OriginPrincipal(f"operator:{config.cluster}")
-    known = {OriginPrincipal(f"agent:{entry.agent}") for entry in (*config.agents, *config.routes)}
-    known.update((operator, OriginPrincipal("system")))
-    if config.machine_schedules is not None:
-        known.add(machine_schedule_principal(config.node))
+    known = initial_known_principals(config, operator)
     remote_machines: set[tuple[OriginPrincipal, UUID]] = set()
 
     def admit(principal: OriginPrincipal, agent: UUID) -> bool:
@@ -402,6 +400,8 @@ class _BirthWorkers:
         if worker is not None:
             self.workers[entry.agent] = worker
         self.known.add(OriginPrincipal(f"agent:{entry.agent}"))
+        if facts.parent is not None:
+            self.known.add(OriginPrincipal(f"agent:{facts.parent}"))
         self.active.add(entry.agent)
         self.start(entry.agent)
 
@@ -429,7 +429,6 @@ async def _run_live_services(
     shells: OwnerShells,
 ) -> None:
     config = process.config
-    peer = _register_agent_calls(process, writes, turns, delivery, sdk, peer)
     births = {
         entry.agent: facts for entry in config.agents if (facts := entry.managed_birth) is not None
     }
@@ -460,23 +459,10 @@ async def _run_live_services(
             births,
             worker_identities,
         )
-        birth_service = None
-        if managed is not None:
-            if sdk is None:
-                raise ValueError("Managed child creation requires the local Owner SDK")
-            birth_service = await asyncio.to_thread(
-                ManagedBirthService,
-                managed,
-                writes,
-                provisioned.trust,
-                provisioned.aliases,
-                process.clock.now,
-                partial(fresh_agent, process.clock),
-                workers.register,
-                stop,
-                active=active,
-            )
-            sdk.register_managed_births(birth_service)
+        birth_service = await _start_birth_service(managed, sdk, provisioned, workers)
+        peer = _register_agent_calls(
+            process, writes, turns, delivery, sdk, peer, birth_service=birth_service, known=known
+        )
         local_routes = LocalRoutes(
             writes,
             turns,
@@ -509,7 +495,7 @@ async def _run_live_services(
             worker_identities,
             shells.active_count,
         )
-        operator_relay = configure_operator_relay(
+        operator_workers, operator_relay = configure_operator_peers(
             config,
             writes,
             provisioned.trust,
@@ -571,30 +557,61 @@ async def _run_live_services(
             sdk=sdk,
             machine_peer=None if peer is None else peer.machine,
         )
-        _start_peer_workers(tasks, peer, home, process, stop, operator=operator_relay)
+        _start_peer_tasks(tasks, peer, home, process, stop, operator_relay, operator_workers)
         _ = await stop.wait()
         await listeners.aclose()
         inbox.stop()
         outbox.stop()
 
 
-def _start_peer_workers(
+def _start_peer_tasks(
     tasks: asyncio.TaskGroup,
     peer: "_PeerWorker | None",
     home: Path,
     process: OwnerProcess,
     stop: asyncio.Event,
-    *,
     operator: OperatorRelay | None,
+    workers: OperatorWorkersPeer | None,
 ) -> None:
     if peer is None:
         return
     poll_s = process.config.poll_s
     _ = tasks.create_task(
-        _serve_peer_listener(peer, home, process.image, stop, poll_s=poll_s, operator=operator)
+        _serve_peer_listener(
+            peer, home, process.image, stop, poll_s=poll_s, operator=operator, workers=workers
+        )
     )
     if peer.machine is not None and process.config.machine_schedules is not None:
         _ = tasks.create_task(peer.machine.reconcile_until_stop(peer.exchange, stop, poll_s=poll_s))
+
+
+async def _start_birth_service(
+    managed: ManagedBirthState | None,
+    sdk: OwnerSDKServer | None,
+    provisioned: ProvisionedNode,
+    workers: _BirthWorkers,
+) -> ManagedBirthService | None:
+    if managed is None:
+        return None
+    if sdk is None:
+        raise ValueError("Managed child creation requires the local Owner SDK")
+    clock = workers.process.clock
+    service = await asyncio.to_thread(
+        ManagedBirthService,
+        managed,
+        workers.writes,
+        provisioned.trust,
+        provisioned.aliases,
+        clock.now,
+        partial(fresh_agent, clock),
+        workers.register,
+        workers.stop,
+        active=workers.active,
+    )
+    sdk.register_managed_births(service)
+    for remote_agent in await asyncio.to_thread(service.remote_agents):
+        workers.known.add(OriginPrincipal(f"agent:{remote_agent}"))
+    return service
 
 
 async def _start_sdk(
@@ -716,6 +733,7 @@ async def _serve_peer_listener(
     *,
     poll_s: float,
     operator: OperatorRelay | None,
+    workers: OperatorWorkersPeer | None = None,
 ) -> None:
     calls = peer.agent_calls
     handler = agent_message_peer_route(
@@ -734,6 +752,7 @@ async def _serve_peer_listener(
         None
         if operator is None
         else PeerRoute(OPERATOR_PEER_PATH, operator.receive, MAX_OPERATOR_REQUEST),
+        None if workers is None else workers.route(),
         *(() if peer.status is None else peer.status.routes()),
     )
     await serve_peer_listener(peer.config, home, image, stop, routes, poll_s=poll_s)
@@ -746,11 +765,27 @@ def _register_agent_calls(
     delivery: AgentMessageDelivery | None,
     sdk: OwnerSDKServer | None,
     peer: _PeerWorker | None,
+    *,
+    birth_service: ManagedBirthService | None = None,
+    known: set[OriginPrincipal] | None = None,
 ) -> _PeerWorker | None:
     if sdk is None or not process.config.enable_sdk or process.read_nonce is None:
         return peer
+
+    def on_remote_child(agent: UUID, alias: int) -> None:
+        if birth_service is not None:
+            birth_service.record_remote_alias(agent, alias)
+        if known is not None:
+            known.add(OriginPrincipal(f"agent:{agent}"))
+
     agent_calls = AgentPeerCalls(
-        writes, turns, process.read_nonce, delivery, None if peer is None else peer.exchange
+        writes,
+        turns,
+        process.read_nonce,
+        delivery,
+        None if peer is None else peer.exchange,
+        remote_birth=None if birth_service is None else birth_service.create_remote_child,
+        on_remote_child=on_remote_child,
     )
     sdk.register_peer_calls(agent_calls)
     return None if peer is None else replace(peer, agent_calls=agent_calls)

@@ -545,7 +545,7 @@ class OwnerSDKClient:
                 ListShellSessions,
             ),
         )
-        timeout = 20 if read or isinstance(request, InterruptAgent) else 6
+        timeout = 20 if read or isinstance(request, (InterruptAgent, SpawnAgent)) else 6
         limit = OWNER_SDK_READ_LIMIT if read else OWNER_SDK_FRAME_LIMIT
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:

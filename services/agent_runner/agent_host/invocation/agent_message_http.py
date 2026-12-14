@@ -14,6 +14,7 @@ from base.agents.inbox.owner_write import (
     StaleOwnerRouteError,
     UnprovenFutureRouteError,
 )
+from base.cluster.authority.peer_contract.agent_numbers import AgentNumberConflictError
 from base.cluster.authority.peer_contract.trust import PeerContractError
 from base.cluster.authority.peer_contract.wire import decode_peer_request, decode_placement_link
 from base.daemon.http_transport import RouteHandler
@@ -127,13 +128,19 @@ def agent_message_peer_route(
     *,
     additional_receiver: Callable[[AgentMessagePacket], AgentMessagePacket] | None = None,
     additional_actions: frozenset[str] = frozenset(),
-    agent_call: tuple[str, Callable[[AgentMessagePacket], Awaitable[AgentMessagePacket]]]
+    agent_call: tuple[
+        str | frozenset[str], Callable[[AgentMessagePacket], Awaitable[AgentMessagePacket]]
+    ]
     | None = None,
 ) -> RouteHandler:
     async def handler(raw: bytes) -> tuple[int, bytes, str]:
         try:
             packet = _decode(raw)
-            if agent_call is not None and packet.envelope.action == agent_call[0]:
+            if agent_call is not None and (
+                packet.envelope.action == agent_call[0]
+                if isinstance(agent_call[0], str)
+                else packet.envelope.action in agent_call[0]
+            ):
                 reply = await agent_call[1](packet)
             else:
                 receive = delivery.receive
@@ -141,7 +148,7 @@ def agent_message_peer_route(
                     receive = additional_receiver
                 reply = await asyncio.to_thread(receive, packet)
             return 200, _encode(reply), _JSON
-        except OperationKeyConflictError:
+        except (AgentNumberConflictError, OperationKeyConflictError):
             return 409, b'{"error":"agent message operation key conflict"}', _JSON
         except PrincipalNotAuthorizedError:
             return 403, b'{"error":"agent message principal refused"}', _JSON

@@ -92,6 +92,13 @@ from .machine_schedules import MachineScheduleHost
 from .peer.agent_calls import AgentPeerCalls
 
 _REQUEST_TIMEOUT = 3.0
+_SHELL_REQUESTS = (
+    AllocateShellSession,
+    RenewShellSession,
+    ReleaseShellSession,
+    ListShellSessions,
+    CompleteBackgroundShell,
+)
 type MachineScheduleSender = Callable[[OccurrenceKey, UUID, str, int, str], bool]
 
 
@@ -534,6 +541,33 @@ class OwnerSDKServer:
         await asyncio.to_thread(require)
         return result
 
+    async def _spawn_child(
+        self, launch: _Launch | ScheduleProcess, peer: OwnedProcess, request: SpawnAgent
+    ) -> OwnerSDKResult | OwnerSDKRefusal:
+        births = self._births
+        if not isinstance(launch, _Launch) or births is None:
+            return OwnerSDKRefusal(reason="unauthorized")
+        if not _sdk_allowed(launch.disabled, "agents.spawn"):
+            return OwnerSDKRefusal(reason="unauthorized")
+        parent = launch.turn.inbound.receipt.agent
+        target = births.resolve_machine(request.machine)
+        scope = partial(self._birth_scope, launch, peer)
+        if target == self._writes.node.local_node:
+            return SpawnAccepted(alias=await births.create_child(parent, request, scope))
+        if self._peer_calls is None:
+            return OwnerSDKRefusal(reason="unavailable")
+
+        def authorize_local() -> int | None:
+            with scope():
+                _ = births.authorize_remote_spawn(parent, request)
+            return self._agent_number(parent)
+
+        parent_alias = await asyncio.to_thread(authorize_local)
+        alias = await self._peer_calls.spawn_remote(
+            parent, parent_alias, target, request, launch.require_claim
+        )
+        return SpawnAccepted(alias=alias)
+
     async def _agent_call(
         self, launch: _Launch | ScheduleProcess, request: OwnerAgentCall
     ) -> OwnerSDKResult | OwnerSDKRefusal:
@@ -665,31 +699,11 @@ class OwnerSDKServer:
         self, peer: OwnedProcess, line: bytes
     ) -> OwnerSDKResult | OwnerSDKRefusal:
         request = OWNER_SDK_REQUEST.validate_json(line)
-        if isinstance(
-            request,
-            (
-                AllocateShellSession,
-                RenewShellSession,
-                ReleaseShellSession,
-                ListShellSessions,
-                CompleteBackgroundShell,
-            ),
-        ):
+        if isinstance(request, _SHELL_REQUESTS):
             return await self._handle_shell_request(peer, request)
         launch = self._authenticate(peer)
         if isinstance(request, SpawnAgent):
-            if (
-                not isinstance(launch, _Launch)
-                or self._births is None
-                or not _sdk_allowed(launch.disabled, "agents.spawn")
-            ):
-                return OwnerSDKRefusal(reason="unauthorized")
-            alias = await self._births.create_child(
-                launch.turn.inbound.receipt.agent,
-                request,
-                partial(self._birth_scope, launch, peer),
-            )
-            return SpawnAccepted(alias=alias)
+            return await self._spawn_child(launch, peer, request)
         if isinstance(request, (ReadAgentDirectory, ReadScheduleDirectory, ReadScheduleDetails)):
             return await self._read_directory(launch, request)
         if isinstance(request, (ReadAgentStatus, ReadAgentLastMessage, InterruptAgent)):

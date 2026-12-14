@@ -1,7 +1,9 @@
 import asyncio
+import os
+import sys
 from collections.abc import AsyncGenerator, Callable
-from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from contextlib import AsyncExitStack, asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from itertools import count
 from pathlib import Path
 from sqlite3 import Connection
@@ -10,6 +12,7 @@ from uuid import UUID
 
 import httpx
 import pytest
+from pydantic import TypeAdapter
 
 from base.agents.inbox.owner_write import (
     InboundRequest,
@@ -23,9 +26,14 @@ from base.agents.incarnation.owner_sdk import (
     AgentLastMessageRead,
     AgentStatusRead,
     InterruptAgent,
+    OwnerSDKClient,
+    OwnerSDKError,
     ReadAgentLastMessage,
     ReadAgentStatus,
+    SpawnAgent,
 )
+from base.api_contracts.agent_contract import Harness
+from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import LinkKind, PlacementLink
 from base.cluster.authority.peer_contract.tests.signing import (
@@ -52,6 +60,11 @@ from services.agent_runner.agent_host.invocation.agent_message_http import (
 )
 from services.agent_runner.agent_host.invocation.agent_message_wire import AgentMessagePacket
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
+from services.agent_runner.agent_host.invocation.owner_runtime.owner_sdk import (
+    OwnerSDKServer,
+    owner_sdk_socket_path,
+    serve_owner_sdk,
+)
 from services.agent_runner.agent_host.invocation.owner_runtime.peer.agent_call_wire import (
     AGENT_CALL,
     AgentCall,
@@ -60,10 +73,29 @@ from services.agent_runner.agent_host.invocation.owner_runtime.peer.agent_call_w
 from services.agent_runner.agent_host.invocation.owner_runtime.peer.agent_calls import (
     AgentPeerCalls,
 )
+from services.agent_runner.agent_host.invocation.owner_runtime.peer.operator_relay import (
+    OperatorRelay,
+)
+from services.agent_runner.agent_host.invocation.owner_runtime.peer.operator_wire import (
+    OperatorPeerGrant,
+)
+from services.agent_runner.agent_host.invocation.owner_runtime.provider_settings import (
+    resolve_target_machine,
+)
 from services.agent_runner.agent_host.invocation.owner_turn import OwnerTurnExecutor
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnInput,
     OwnerTurnResult,
+)
+
+from .birth_fixture import (
+    CROSS_CHILD_ONE as _CHILD_ONE,
+)
+from .birth_fixture import (
+    CROSS_PARENT_ALIAS as _PARENT_ALIAS,
+)
+from .birth_fixture import (
+    two_node_birth_cluster as _two_node_cluster,
 )
 
 
@@ -279,3 +311,277 @@ async def test_agent_peer_reads_and_interrupt_replay_leave_the_next_turn_running
                 _ = await calls.call(AGENT, OTHER_AGENT, status, require_claim)
             with pytest.raises(ConnectionError):
                 _ = await calls.call(AGENT, OTHER_AGENT, last, require_claim)
+
+
+def test_resolve_target_machine_aliases_and_refusals() -> None:
+    peers = frozenset({"company-air", "company-mini", "macbook-air"})
+    assert resolve_target_machine(None, local_node="macmini", peer_nodes=peers) == "macmini"
+    assert resolve_target_machine("mac-mini", local_node="macmini", peer_nodes=peers) == "macmini"
+    assert (
+        resolve_target_machine("company_air", local_node="macmini", peer_nodes=peers)
+        == "company-air"
+    )
+    assert (
+        resolve_target_machine("Company Mini", local_node="macmini", peer_nodes=peers)
+        == "company-mini"
+    )
+    assert (
+        resolve_target_machine("macbookair", local_node="macmini", peer_nodes=peers)
+        == "macbook-air"
+    )
+    with pytest.raises(ValueError, match="blank"):
+        _ = resolve_target_machine("   ", local_node="macmini", peer_nodes=peers)
+    with pytest.raises(ValueError, match="Unknown target machine"):
+        _ = resolve_target_machine("unknown-machine", local_node="macmini", peer_nodes=peers)
+
+
+async def test_cross_machine_fork_refused_cleanly(tmp_path: Path) -> None:
+    child_script = Path(__file__).with_name("sdk_tool_child.py")
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable,
+        str(child_script),
+        str(tmp_path / "unused.sock"),
+        str(AGENT),
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    stdout, _ = await asyncio.wait_for(proc.communicate(b"spawn-cross-fork\n"), timeout=10)
+    assert proc.returncode == 0
+    assert "fresh Agent" in stdout.decode()
+
+
+async def test_cross_machine_spawn_idempotency_and_conflict(tmp_path: Path) -> None:
+    async with _two_node_cluster(tmp_path) as (mini, air):
+        request = SpawnAgent(
+            prompt="Run remote checks",
+            label="Remote Worker",
+            operation_key="w5-spawn-1",
+            model="child-model",
+            machine="air",
+            display_to_user=False,
+        )
+        alias = await mini.calls.spawn_remote(AGENT, _PARENT_ALIAS, "air", request, require_claim)
+        assert alias > 1000
+        assert mini.birth.lookup(alias) == _CHILD_ONE
+        assert air.birth.lookup(alias) == _CHILD_ONE
+        assert air.birth.lookup(_PARENT_ALIAS) == AGENT
+        assert (
+            await mini.calls.spawn_remote(AGENT, _PARENT_ALIAS, "air", request, require_claim)
+            == alias
+        )
+        with pytest.raises(OperationKeyConflictError):
+            _ = await mini.calls.spawn_remote(
+                AGENT,
+                _PARENT_ALIAS,
+                "air",
+                request.model_copy(update={"prompt": "Different prompt"}),
+                require_claim,
+            )
+        with air.writes.local_turn_transaction(_CHILD_ONE, write=False) as (conn, _state):
+            facts = read_inbound_facts(conn, _CHILD_ONE, after_id=0, limit=10)
+        assert [f.content for f in facts] == ["Run remote checks"]
+        assert facts[0].receipt.principal.value == f"agent:{AGENT}"
+
+
+async def test_cross_machine_spawn_bidirectional_messaging(tmp_path: Path) -> None:
+    async with _two_node_cluster(tmp_path) as (mini, air):
+        alias = await mini.calls.spawn_remote(
+            AGENT,
+            _PARENT_ALIAS,
+            "air",
+            SpawnAgent(
+                prompt="Initial task",
+                operation_key="w5-bidir-1",
+                model="child-model",
+                machine="air",
+            ),
+            require_claim,
+        )
+        assert await mini.calls.call(
+            AGENT, _CHILD_ONE, ReadAgentStatus(target=alias), require_claim
+        ) == AgentStatusRead(status="idling")
+        assert await air.turns.run_next(_CHILD_ONE) is not None
+        assert await mini.calls.call(
+            AGENT, _CHILD_ONE, ReadAgentLastMessage(target=alias), require_claim
+        ) == AgentLastMessageRead(text="reply:Initial task")
+        assert mini.calls.exchange is not None and air.calls.exchange is not None
+        _ = mini.delivery.enqueue(
+            AGENT, _CHILD_ONE, OperationKey("parent-to-child-1"), "Ping from mini", kind="chat"
+        )
+        assert await mini.delivery.dispatch_pending(AGENT, mini.calls.exchange) == 1
+        _ = air.delivery.enqueue(
+            _CHILD_ONE, AGENT, OperationKey("child-to-parent-1"), "Report from air", kind="chat"
+        )
+        assert await air.delivery.dispatch_pending(_CHILD_ONE, air.calls.exchange) == 1
+        with mini.writes.local_turn_transaction(AGENT, write=False) as (conn, _state):
+            parent_facts = read_inbound_facts(conn, AGENT, after_id=0, limit=10)
+        assert [f.content for f in parent_facts] == ["Report from air"]
+        assert parent_facts[0].receipt.principal.value == f"agent:{_CHILD_ONE}"
+
+
+async def test_cross_machine_operator_relay_rolls_up_remote_hidden_worker(
+    tmp_path: Path,
+) -> None:
+    running, finish = asyncio.Event(), asyncio.Event()
+
+    async def blocking_execute(turn: OwnerTurnInput) -> OwnerTurnResult:
+        running.set()
+        _ = await finish.wait()
+        return OwnerTurnResult(
+            harness=Harness.CLAUDE_CODE.value,
+            session_id="fixture-session",
+            provider_turn_id=turn.inbound.content,
+            evidence_ref="sealed:" + turn.inbound.content,
+            reply_ref="reply:" + turn.inbound.content,
+        )
+
+    async with _two_node_cluster(tmp_path, air_execute=blocking_execute) as (mini, air):
+        alias = await mini.calls.spawn_remote(
+            AGENT,
+            _PARENT_ALIAS,
+            "air",
+            SpawnAgent(
+                prompt="Remote hidden task",
+                label="Air Worker",
+                operation_key="w5-rollup-1",
+                model="child-model",
+                machine="air",
+                display_to_user=False,
+            ),
+            require_claim,
+        )
+
+        async def unused(*_args: object) -> tuple[int, bytes, str]:
+            raise AssertionError("Live roster must use the read-only activity path")
+
+        grant = OperatorPeerGrant(
+            domain="meiva.operator-peer-grant.v1",
+            cluster=CLUSTER,
+            ingress="mini",
+            audience="mini",
+            agent=AGENT,
+            generation=0,
+            actions=("timeline",),
+        )
+        relay = OperatorRelay(
+            mini.writes,
+            unused,
+            (grant,),
+            None,
+            None,
+            None,
+            lambda: mini.now_box[0],
+            mini.activity.read,
+            mini.activity.children,
+            remote_children=mini.workers_peer.query,
+            peer_nodes=frozenset({"air"}),
+        )
+
+        async def parent_row() -> dict[str, object]:
+            status, body, _ = await relay.live_roster(b"{}")
+            assert status == 200
+            payload = TypeAdapter(dict[str, object]).validate_json(body)
+            rows = TypeAdapter(list[dict[str, object]]).validate_python(payload["agents"])
+            assert len(rows) == 1
+            return rows[0]
+
+        assert (await parent_row()).get("active_workers_count", 0) == 0
+        async with asyncio.TaskGroup() as tasks:
+            _ = tasks.create_task(air.turns.run_next(_CHILD_ONE))
+            try:
+                _ = await asyncio.wait_for(running.wait(), timeout=3)
+                active_row = await parent_row()
+                assert active_row["active_workers_count"] == 1
+                subagents = TypeAdapter(list[dict[str, object]]).validate_python(
+                    active_row["subagents"]
+                )
+                assert len(subagents) == 1
+                assert subagents[0]["agent"] == str(_CHILD_ONE)
+                assert subagents[0]["alias"] == str(alias)
+                assert subagents[0]["node"] == "air"
+                assert subagents[0]["status"] == "running"
+            finally:
+                finish.set()
+        assert (await parent_row()).get("active_workers_count", 0) == 0
+
+
+async def test_owner_sdk_enforces_local_and_target_permits_and_unknown_machine(
+    tmp_path: Path,
+) -> None:
+    async with _two_node_cluster(tmp_path) as (mini, air), AsyncExitStack() as stack:
+        sdk = await stack.enter_async_context(
+            serve_owner_sdk(
+                OwnerSDKServer(
+                    owner_sdk_socket_path(mini.home, stack),
+                    Path(sys.executable),
+                    os.getppid(),
+                    mini.writes,
+                    mini.delivery,
+                    aliases=LegacyAgentAliases(
+                        "a" * 64, {_PARENT_ALIAS: AGENT}, {AGENT: _PARENT_ALIAS}
+                    ),
+                ),
+                euid=os.geteuid(),
+            )
+        )
+        sdk.register_managed_births(mini.birth)
+        sdk.register_peer_calls(mini.calls)
+        _ = mini.writes.accept(
+            InboundRequest(
+                AGENT,
+                0,
+                OriginPrincipal(f"agent:{AGENT}"),
+                OperationKey("turn-1"),
+                "chat",
+                "go",
+            )
+        )
+        entered, release = asyncio.Event(), asyncio.Event()
+        client = OwnerSDKClient(sdk.path)
+
+        async def run_parent_turn(turn: OwnerTurnInput) -> OwnerTurnResult:
+            with sdk.register_native_child(turn, mini.home, os.getpid()):
+                entered.set()
+                _ = await release.wait()
+            return OwnerTurnResult(
+                harness="claude_code",
+                session_id="s1",
+                provider_turn_id="p1",
+                evidence_ref="e1",
+                reply_ref="r1",
+            )
+
+        parent_turns = OwnerTurnExecutor(mini.writes, run_parent_turn, lambda: mini.now_box[0])
+        turn_task = asyncio.create_task(parent_turns.run_next(AGENT))
+        _ = await asyncio.wait_for(entered.wait(), timeout=3)
+        try:
+            with pytest.raises(OwnerSDKError, match="invalid_request"):
+                _ = await asyncio.to_thread(
+                    client.spawn, SpawnAgent(model="child-model", machine="no-such-machine")
+                )
+            mini.now_box[0] = mini.now_box[0] + timedelta(days=5)
+            with pytest.raises(OwnerSDKError, match="unauthorized"):
+                _ = await asyncio.to_thread(
+                    client.spawn, SpawnAgent(model="child-model", machine="air")
+                )
+            mini.now_box[0] = datetime(2026, 12, 13, tzinfo=UTC)
+            air.now_box[0] = air.now_box[0] + timedelta(days=5)
+            with pytest.raises(OwnerSDKError, match="unauthorized"):
+                _ = await asyncio.to_thread(
+                    client.spawn, SpawnAgent(model="child-model", machine="air")
+                )
+            air.now_box[0] = datetime(2026, 12, 13, tzinfo=UTC)
+            alias = await asyncio.to_thread(
+                client.spawn,
+                SpawnAgent(
+                    model="child-model",
+                    machine="AIR",
+                    prompt="Hello via SDK",
+                    operation_key="sdk-remote-1",
+                ),
+            )
+            assert alias > 1000 and _CHILD_ONE in air.active
+        finally:
+            release.set()
+            _ = await asyncio.wait_for(turn_task, timeout=3)

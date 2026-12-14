@@ -19,7 +19,14 @@ def main() -> None:
                 reply = str(
                     client.spawn(SpawnAgent(model="gpt-6.3-astra", reasoning_effort="xhigh"))
                 )
-            elif action in {"list", "status", "last", "interrupt", "spawn-without-model"}:
+            elif action in {
+                "list",
+                "status",
+                "last",
+                "interrupt",
+                "spawn-without-model",
+                "spawn-cross-fork",
+            }:
                 os.environ[OWNER_SDK_SOCKET_ENV] = str(client.path)
                 from meiva import agents
 
@@ -32,6 +39,15 @@ def main() -> None:
                         reply = str(agents.get_last_message(42))
                     case "spawn-without-model":
                         reply = str(agents.spawn(config_overlay={"harness": "codex"}))
+                    case "spawn-cross-fork":
+                        reply = str(
+                            agents.spawn(
+                                prompt="fork me",
+                                fork_from=405,
+                                machine="company-air",
+                                config_overlay={"llm_model": "child-model"},
+                            )
+                        )
                     case _:
                         reply = str(agents.interrupt(42, "fixture reason"))
             elif action.startswith("workspace "):

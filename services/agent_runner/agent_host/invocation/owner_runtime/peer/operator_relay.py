@@ -1,5 +1,4 @@
 import asyncio
-from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -19,7 +18,7 @@ from base.agents.inbox.owner_write import (
 )
 from base.agents.messages.quote import OwnerChatQuote, owner_chat_payload
 from base.agents.upload_delivery.owner_attachments import inbound_attachments
-from base.api_contracts.live_chat import ChatViewState, LiveSubagent, is_chat_view_action
+from base.api_contracts.live_chat import ChatViewState, is_chat_view_action
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.placement import PlacementPrefix
 from base.cluster.authority.peer_contract.trust import (
@@ -41,7 +40,14 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import OwnerSc
 
 from ..config import NodeConfig
 from .operator_activity import OperatorActivity
-from .operator_roster import ReadWorkerObservations, collect_roster
+from .operator_roster import (
+    OperatorWorkersPeer,
+    ReadRemoteWorkerObservations,
+    ReadWorkerObservations,
+    build_operator_workers,
+    collect_roster,
+    visible_roster,
+)
 from .operator_wire import (
     MAX_OPERATOR_REPLY,
     MAX_OPERATOR_REQUEST,
@@ -55,7 +61,6 @@ from .operator_wire import (
     OperatorQuery,
     OperatorReply,
     ScopedOperatorCall,
-    WorkerObservation,
     accept_operator_call,
     decode_operator_packet,
     encode_operator_packet,
@@ -253,6 +258,8 @@ class OperatorRelay:
     activity: ReadActivity
     local_children: ReadWorkerObservations
     roster_deadline: float = 3.5
+    remote_children: ReadRemoteWorkerObservations | None = None
+    peer_nodes: frozenset[str] = frozenset()
 
     def _bound_scope(
         self, grant: OperatorPeerGrant, target: PlacementPrefix, action: OperatorQuery
@@ -446,7 +453,13 @@ class OperatorRelay:
         started = self.now()
         try:
             current, local_children, incomplete = await collect_roster(
-                self.writes, self.grants, self._activity, self.local_children, self.roster_deadline
+                self.writes,
+                self.grants,
+                self._activity,
+                self.local_children,
+                self.roster_deadline,
+                remote_children=self.remote_children,
+                peer_nodes=self.peer_nodes,
             )
         except (NotCurrentOwnerError, OSError, SQLiteError, ValueError):
             record_roster_fanout(
@@ -464,7 +477,7 @@ class OperatorRelay:
             incomplete_nodes=sorted(incomplete),
             outcome="ok",
         )
-        payload: dict[str, object] = {"agents": _visible_roster(current, local_children)}
+        payload: dict[str, object] = {"agents": visible_roster(current, local_children)}
         if incomplete:
             payload["incomplete_nodes"] = sorted(incomplete)
         return 200, canonical_json(payload), _JSON_CONTENT
@@ -643,6 +656,7 @@ def configure_operator_relay(
     transport: tuple[AgentMessagePeerExchange, Callable[[bytes], bytes]] | None,
     nonce: Callable[[], str] | None,
     now: Callable[[], datetime],
+    remote_children: ReadRemoteWorkerObservations | None = None,
 ) -> OperatorRelay | None:
     if not config.operator_peer_grants:
         return None
@@ -661,132 +675,45 @@ def configure_operator_relay(
     ):
         raise ValueError("operator relay grant has no enrolled peer endpoint")
     exchange, sign = transport if transport is not None else (None, None)
+    peer_nodes: frozenset[str] = (
+        frozenset(config.peer.endpoints) if config.peer is not None else frozenset()
+    )
     return OperatorRelay(
-        writes, apply, grants, exchange, sign, nonce, now, activity.read, activity.children
+        writes,
+        apply,
+        grants,
+        exchange,
+        sign,
+        nonce,
+        now,
+        activity.read,
+        activity.children,
+        remote_children=remote_children,
+        peer_nodes=peer_nodes,
     )
 
 
-def _owner_observations(row: LiveOperatorAgent) -> tuple[WorkerObservation, ...]:
-    if row.worker_observations is not None:
-        return tuple(item for item in row.worker_observations if item.worker.node == row.node)
-    return tuple(
-        WorkerObservation(parent=row.agent, worker=child)
-        for child in row.subagents or ()
-        if child.node == row.node
+def configure_operator_peers(
+    config: NodeConfig,
+    writes: OwnerLocalWrites,
+    trust: ClusterTrust,
+    apply: ApplyOperator,
+    activity: OperatorActivity,
+    *,
+    transport: tuple[AgentMessagePeerExchange, Callable[[bytes], bytes]] | None,
+    nonce: Callable[[], str] | None,
+    now: Callable[[], datetime],
+) -> tuple[OperatorWorkersPeer | None, OperatorRelay | None]:
+    workers = build_operator_workers(config.node, writes, activity, transport, nonce, now)
+    relay = configure_operator_relay(
+        config,
+        writes,
+        trust,
+        apply,
+        activity,
+        transport=transport,
+        nonce=nonce,
+        now=now,
+        remote_children=None if workers is None else workers.query,
     )
-
-
-def _worker_children(
-    entries: dict[UUID, LiveOperatorAgent],
-    local_children: tuple[WorkerObservation, ...],
-) -> dict[UUID, dict[UUID, LiveSubagent]]:
-    children: dict[UUID, dict[UUID, LiveSubagent]] = {}
-    observations = (
-        *local_children,
-        *(item for row in entries.values() for item in _owner_observations(row)),
-    )
-    for item in observations:
-        child = item.worker
-        if child.agent != item.parent and child.agent not in entries:
-            children.setdefault(item.parent, {})[child.agent] = child
-    for agent, row in entries.items():
-        if (
-            row.worker_parent is not None
-            and row.worker_parent != agent
-            and row.worker is not None
-            and row.worker.agent == agent
-            and row.worker.node == row.node
-        ):
-            children.setdefault(row.worker_parent, {})[agent] = row.worker
-
-    return children
-
-
-def _active_children(
-    children: dict[UUID, dict[UUID, LiveSubagent]],
-) -> dict[UUID, tuple[LiveSubagent, ...]]:
-    hidden: dict[UUID, LiveSubagent] = {}
-    parents: defaultdict[UUID, set[UUID]] = defaultdict(set)
-    for parent, workers in children.items():
-        for worker in workers.values():
-            if not worker.display_to_user:
-                hidden[worker.agent] = worker
-                parents[worker.agent].add(parent)
-
-    active = _active_worker_ids(hidden, parents)
-    grouped: defaultdict[UUID, list[LiveSubagent]] = defaultdict(list)
-    for agent in active:
-        worker = hidden[agent]
-        count = worker.active_workers_count + sum(
-            child in active for child in children.get(agent, {})
-        )
-        worker = worker.model_copy(update={"active_workers_count": count})
-        for parent in parents[agent]:
-            grouped[parent].append(worker)
-    return {
-        parent: tuple(sorted(workers, key=_worker_order, reverse=True))
-        for parent, workers in grouped.items()
-    }
-
-
-def _active_worker_ids(
-    hidden: dict[UUID, LiveSubagent], parents: defaultdict[UUID, set[UUID]]
-) -> set[UUID]:
-    active = {
-        agent
-        for agent, worker in hidden.items()
-        if worker.status == "running"
-        or max(
-            worker.active_shells_count, worker.active_schedules_count, worker.active_workers_count
-        )
-        > 0
-    }
-    pending = list(active)
-    while pending:
-        for parent in parents[pending.pop()]:
-            if parent in hidden and parent not in active:
-                active.add(parent)
-                pending.append(parent)
-
-    return active
-
-
-def _worker_order(worker: LiveSubagent) -> tuple[bool, float, UUID]:
-    recent = worker.last_active_at
-    return (
-        worker.status == "running",
-        float("-inf") if recent is None else recent.timestamp(),
-        worker.agent,
-    )
-
-
-def _visible_roster(
-    entries: dict[UUID, LiveOperatorAgent],
-    local_children: tuple[WorkerObservation, ...],
-) -> list[dict[str, object]]:
-    children = _worker_children(entries, local_children)
-    active = _active_children(children)
-    visible: list[dict[str, object]] = []
-    for agent, row in entries.items():
-        if row.worker is not None and not row.worker.display_to_user:
-            continue
-        value = row.model_dump(
-            mode="json",
-            exclude={
-                "worker",
-                "worker_parent",
-                "subagents",
-                "worker_observations",
-                "harness_workers_count",
-            },
-        )
-        parent = entries.get(row.worker_parent) if row.worker_parent is not None else None
-        if parent is not None and parent.agent != agent and parent.alias is not None:
-            value["parent_alias"] = parent.alias
-        workers = active.get(agent, ())
-        if workers:
-            value["subagents"] = [child.model_dump(mode="json") for child in workers]
-        if agent in children or row.harness_workers_count:
-            value["active_workers_count"] = len(workers) + row.harness_workers_count
-        visible.append(value)
-    return visible
+    return workers, relay

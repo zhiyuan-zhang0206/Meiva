@@ -28,7 +28,6 @@ from base.agents.inbox.owner_write import (
 )
 from base.agents.incarnation.identity import build_agent_uuid, parse_agent_uuid
 from base.agents.incarnation.owner_sdk import SpawnAgent
-from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.cluster.authority.peer_contract.agent_numbers import AgentNumberStore
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
@@ -74,9 +73,11 @@ from .config import (
     managed_profile_digest as managed_profile_digest,
 )
 from .provider_settings import (
+    resolve_target_machine,
     select_birth_profile,
     validate_birth_isolation,
     validate_birth_workspace,
+    with_antigravity_birth_profile,
 )
 from .provision import require_membership_prefix, verify_configured_membership
 
@@ -429,35 +430,6 @@ class ManagedBirthState:
     owner_uid: int
 
 
-def _with_antigravity_birth_profile(
-    config: NodeConfig,
-    profiles: tuple[tuple[ChatBirthConfig, ManagedChatPermit], ...],
-) -> tuple[tuple[ChatBirthConfig, ManagedChatPermit], ...]:
-    if (
-        not profiles
-        or config.antigravity is None
-        or config.antigravity_home is None
-        or any(profile.harness is Harness.ANTIGRAVITY for profile, _ in profiles)
-    ):
-        return profiles
-    base_profile, base_permit = profiles[0]
-    agy_profile = ChatBirthConfig(
-        harness=Harness.ANTIGRAVITY,
-        executable=config.antigravity,
-        provider_home=config.antigravity_home,
-        workspace_root=base_profile.workspace_root,
-        node_key_file=base_profile.node_key_file,
-        model="gemini-4-neon",
-        reasoning_effort="medium",
-        codex_workspace_tools=False,
-        sdk_disable=base_profile.sdk_disable,
-    )
-    agy_permit = base_permit.model_copy(
-        update={"profile_sha256": managed_profile_digest(agy_profile)}
-    )
-    return (*profiles, (agy_profile, agy_permit))
-
-
 def prepare_managed_birth(
     config: NodeConfig,
     *,
@@ -474,7 +446,7 @@ def prepare_managed_birth(
     trust = verify_configured_membership(
         log, tuple(decode_membership_document(*item.evidence()) for item in config.membership)
     )
-    profiles = _with_antigravity_birth_profile(
+    profiles = with_antigravity_birth_profile(
         config,
         tuple(
             (scope.profile, verify_managed_permit(config, scope, trust, deployment))
@@ -557,9 +529,33 @@ class ManagedBirthService:
         with read_transaction(node.node_database, timeout_s=node.timeout_s) as conn:
             return self._numbers.number(conn, agent)
 
-    def _parent_profiles(self, parent: UUID) -> tuple[ChatBirthConfig, ...]:
+    def resolve_machine(self, machine: str | None) -> str:
+        peer = self._state.config.peer
+        peers: frozenset[str] = frozenset(peer.endpoints) if peer is not None else frozenset()
+        return resolve_target_machine(machine, local_node=self._state.config.node, peer_nodes=peers)
+
+    def record_remote_alias(self, agent: UUID, alias: int) -> None:
+        if self._numbers is None:
+            raise PeerContractError("Managed birth has no Agent number slot")
+        with self._number_write() as conn:
+            self._numbers.record_remote(conn, agent, alias)
+
+    def remote_agents(self) -> tuple[UUID, ...]:
+        if self._numbers is None:
+            return ()
+        node = self._writes.node
+        with read_transaction(node.node_database, timeout_s=node.timeout_s) as conn:
+            return self._numbers.remote_agents(conn)
+
+    def _active_profiles(self) -> tuple[ChatBirthConfig, ...]:
         if self._numbers is None or self._stopping.is_set():
             return ()
+        now = self._now()
+        return tuple(
+            p for p, permit in self._state.profiles if permit.not_before <= now < permit.expires_at
+        )
+
+    def _parent_profiles(self, parent: UUID) -> tuple[ChatBirthConfig, ...]:
         entry = self._entries.get(parent)
         if (
             entry is None
@@ -569,15 +565,16 @@ class ManagedBirthService:
             or any(item in ("agents", "agents.spawn") for item in entry.sdk_disable)
         ):
             return ()
-        now = self._now()
-        return tuple(
-            profile
-            for profile, permit in self._state.profiles
-            if permit.not_before <= now < permit.expires_at
-        )
+        return self._active_profiles()
 
     def allows_parent(self, parent: UUID) -> bool:
         return bool(self._parent_profiles(parent))
+
+    def authorize_remote_spawn(self, parent: UUID, request: SpawnAgent) -> str:
+        if not self._parent_profiles(parent):
+            raise PrincipalNotAuthorizedError("Caller has no active managed child birth grant")
+        _require_spawn_text(request)
+        return self.resolve_machine(request.machine)
 
     def permits_spawn(self, parent: UUID, request: SpawnAgent) -> bool:
         try:
@@ -586,16 +583,15 @@ class ManagedBirthService:
             return False
         return True
 
-    def _select_profile(self, parent: UUID, request: SpawnAgent) -> ChatBirthConfig:
-        choices = self._parent_profiles(parent)
+    def _select_profile(
+        self, parent: UUID, request: SpawnAgent, *, remote: bool = False
+    ) -> ChatBirthConfig:
+        choices = self._active_profiles() if remote else self._parent_profiles(parent)
         if not choices:
             raise PrincipalNotAuthorizedError("Caller has no active managed child birth grant")
-        if (
-            request.machine not in (None, self._state.config.node)
-            or (request.prompt is not None and not request.prompt.strip())
-            or (request.label is not None and not request.label.strip())
-        ):
+        if self.resolve_machine(request.machine) != self._state.config.node:
             raise ValueError("Child birth differs from its approved local scope")
+        _require_spawn_text(request)
         return select_birth_profile(choices, request)
 
     def _configure_child(
@@ -603,10 +599,12 @@ class ManagedBirthService:
         parent: UUID,
         request: SpawnAgent,
         scope: BirthCallerScope,
+        *,
+        remote: bool = False,
     ) -> AgentConfig:
         state, numbers = self._state, self._numbers
         with scope():
-            profile = self._select_profile(parent, request)
+            profile = self._select_profile(parent, request, remote=remote)
             if numbers is None:
                 raise PeerContractError("Managed birth has no Agent number slot")
             caller_key = OperationKey(
@@ -670,9 +668,13 @@ class ManagedBirthService:
                 if entry.agent == reserved.agent
             )
 
-    async def create_child(self, parent: UUID, request: SpawnAgent, scope: BirthCallerScope) -> int:
-        async def commit() -> int:
-            entry = await asyncio.to_thread(self._configure_child, parent, request, scope)
+    async def _commit_child(
+        self, parent: UUID, request: SpawnAgent, scope: BirthCallerScope, *, remote: bool
+    ) -> tuple[AgentConfig, int]:
+        async def commit() -> tuple[AgentConfig, int]:
+            entry = await asyncio.to_thread(
+                self._configure_child, parent, request, scope, remote=remote
+            )
             await self._register(entry)
             self._entries[entry.agent] = entry
             facts = entry.managed_birth
@@ -690,9 +692,9 @@ class ManagedBirthService:
                         request.prompt,
                     ),
                 )
-            return facts.alias
+            return entry, facts.alias
 
-        async def outcome() -> int | Exception:
+        async def outcome() -> tuple[AgentConfig, int] | Exception:
             try:
                 return await commit()
             except Exception as exc:
@@ -712,6 +714,31 @@ class ManagedBirthService:
                 raise result
             return result
 
+    async def create_child(self, parent: UUID, request: SpawnAgent, scope: BirthCallerScope) -> int:
+        _, alias = await self._commit_child(parent, request, scope, remote=False)
+        return alias
+
+    async def create_remote_child(
+        self,
+        parent: UUID,
+        parent_alias: int | None,
+        request: SpawnAgent,
+        scope: BirthCallerScope,
+    ) -> tuple[UUID, int, tuple[PlacementLink, ...]]:
+        if parent_alias is not None:
+            await asyncio.to_thread(self.record_remote_alias, parent, parent_alias)
+        entry, alias = await self._commit_child(parent, request, scope, remote=True)
+        return entry.agent, alias, tuple(entry.chain())
+
+
+def _require_spawn_text(request: SpawnAgent) -> None:
+    if (
+        not request.model.strip()
+        or (request.prompt is not None and not request.prompt.strip())
+        or (request.label is not None and not request.label.strip())
+    ):
+        raise ValueError("Child birth has invalid model, prompt, or label")
+
 
 class _Arguments(argparse.Namespace):
     home: Path
@@ -726,23 +753,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Configure a fresh owner-local Agent while the node is stopped."
     )
-    _ = parser.add_argument("--home", type=Path, required=True, help="Absolute node home")
-    _ = parser.add_argument(
-        "--config", type=Path, required=True, help="Node JSON config in the node home"
-    )
-    _ = parser.add_argument(
-        "--workspace-root", type=Path, required=True, help="Parent directory for a fresh workspace"
-    )
-    _ = parser.add_argument(
-        "--node-key-file",
-        type=Path,
-        required=True,
-        help="Private enrolled node key in the node home or configured peer custody",
-    )
-    _ = parser.add_argument(
-        "--operation-key", required=True, help="Stable caller key for this creation"
-    )
-    _ = parser.add_argument("--model", default=None, help="Optional Claude model for the new Agent")
+    _ = parser.add_argument("--home", type=Path, required=True)
+    _ = parser.add_argument("--config", type=Path, required=True)
+    _ = parser.add_argument("--workspace-root", type=Path, required=True)
+    _ = parser.add_argument("--node-key-file", type=Path, required=True)
+    _ = parser.add_argument("--operation-key", required=True)
+    _ = parser.add_argument("--model", default=None)
     args = _Arguments()
     _ = parser.parse_args(namespace=args)
     clock = Clock(
