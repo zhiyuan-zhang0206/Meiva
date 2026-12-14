@@ -286,6 +286,10 @@ The Node gateway uses this token on its internal requests.
 | `/owner-local/cancel` | `agent`, decimal string `inbox_id`, claim `generation` | The target turn's status and durable `cancel_requested` flag |
 | `/owner-local/timeline` | `agent`, optional `order`, `after_id` or `before_id`, and `limit` | Received input, its operator or other source class, status and verified reply, with a next cursor |
 
+The roster is a best-effort discovery view. Agents without a readable local
+placement are omitted. Each returned placement reflects the committed state of
+that Agent when read, and operator commands resolve current custody independently.
+
 For an offline import, place its reviewed reconciled receipt at
 \`state/agents/<agent>/migration-receipt.json\` within the Node home. Use a private
 regular file owned by the service account and pin its SHA-256 as

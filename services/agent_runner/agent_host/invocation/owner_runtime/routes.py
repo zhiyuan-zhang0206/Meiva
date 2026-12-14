@@ -483,10 +483,9 @@ class LocalRoutes:
         def snapshot() -> dict[str, object]:
             agents: list[dict[str, object]] = []
             archived: list[str] = []
-            for agent in sorted(self.agents.keys() | self.history_receipts.keys()):
-                _, placement, _ = self.writes.read_route_snapshot(agent)
-                if placement.owner_node != self.writes.node.local_node:
-                    continue
+            candidates = sorted(self.agents.keys() | self.history_receipts.keys())
+            for placement in self.writes.read_roster_placements(candidates):
+                agent = placement.agent
                 harness = self.agents.get(agent)
                 if harness is None:
                     archived.append(str(agent))
