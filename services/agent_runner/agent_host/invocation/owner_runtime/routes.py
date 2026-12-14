@@ -3,6 +3,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
+from datetime import UTC
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
 from uuid import UUID
@@ -560,7 +561,10 @@ class LocalRoutes:
         next_id = page[query.limit - 1].fact.receipt.inbox_id if len(page) > query.limit else None
         cursor = "next_before_id" if descending else "next_after_id"
         prior = await self._prior_page(agent, query, next_id, authorize)
-        return _json(200, {"entries": entries, cursor: next_id, **prior})
+        payload: dict[str, object] = {"entries": entries, cursor: next_id, **prior}
+        if query.before_prior_id == "latest" and query.before_id is None:
+            payload["server_now"] = self.turns.now().astimezone(UTC).isoformat()
+        return _json(200, payload)
 
     async def _prior_page(
         self,

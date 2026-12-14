@@ -70,6 +70,26 @@ describe("work block expansion", () => {
     expect(screen.getByText("Nothing to report")).toBeTruthy();
   });
 
+  it.each([
+    [true, null, null, "Working"],
+    [false, null, "2026-12-14T12:00:04Z", "Worked"],
+    [false, "2026-12-14T12:00:00Z", null, "Worked"],
+  ] as const)("requires Owner turn timing even when a step is timed (%s, %s, %s)", (active, startedAt, endedAt, label) => {
+    const ownerWorkTurn = { id: "owner-live:test:1:2", active, startedAt, endedAt };
+    const input = { ...makeItem({ item_id: "input", kind: "inbound_chat", source: "user", payload: "Inspect the fixture" }), ownerWorkTurn };
+    const step = {
+      ...makeItem({
+        item_id: "step", kind: "agent_code", payload: "Inspect fixture",
+        started_at: "2026-12-14T12:00:01Z", ended_at: "2026-12-14T12:00:02Z",
+      }),
+      ownerWorkTurn,
+    };
+    const { rerender } = render(<TimelineView items={[input]} turnActive={active} />);
+    if (active) expect(screen.getByTestId("pending-live-activity-window").textContent).toBe("Working");
+    rerender(<TimelineView items={[input, step]} turnActive={active} />);
+    expect(runToggle().textContent).toBe(label);
+  });
+
   it("keeps parent work and reply visible through a background wait and opens a new live block after the return", () => {
     const now = Date.now();
     const startIso = new Date(now - 2_000).toISOString();

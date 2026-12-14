@@ -9,7 +9,7 @@ import { liveWorkspaceQueryKey } from "@/lib/context/use-to-user";
 import { INBOX_REJECTED_BEFORE_ADMISSION, type LiveChatClient } from "@/lib/transport/frozen-chat/live";
 import type { LiveChatAgent, LiveTurn } from "@/lib/transport/frozen-chat/live-wire";
 import { ApiError, loadPendingSends, type PendingSendIO } from "@/lib/transport/api";
-import { useApi } from "@/lib/transport/transport-context";
+import { useApi, useWallNow } from "@/lib/transport/transport-context";
 
 import { completeLiveSend, preserveLiveSend, RetryTextMismatch } from "./send";
 import { currentLiveTurn, currentTimelineItems } from "./timeline";
@@ -25,6 +25,7 @@ type SendIssue = ReturnType<typeof savedSend> | "retryTextMismatch" | "sendUncon
 export function useLiveConversation(row: LiveChatAgent | undefined, client: LiveChatClient, journal: PendingSendIO | null) {
   const t = useTranslations("node");
   const { newOperationKey } = useApi();
+  const wallNow = useWallNow();
   const queryClient = useQueryClient();
   const [sendIssues, setSendIssues] = useState<ReadonlyMap<string, SendIssue>>(() => new Map());
   const [readerPull, setReaderPull] = useState(false);
@@ -37,9 +38,13 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
   const timeline = useInfiniteQuery({
     queryKey: key,
     enabled: row !== undefined,
-    queryFn: ({ pageParam, signal }) => {
+    queryFn: async ({ pageParam, signal }) => {
       if (!row) throw new Error("Missing live Chat grant.");
-      return client.timeline(row.agent, pageParam === 0 ? null : pageParam, signal, row, "latest");
+      const page = await client.timeline(row.agent, pageParam === 0 ? null : pageParam, signal, row, "latest");
+      return {
+        ...page,
+        serverClockOffsetMs: page.server_now === undefined ? undefined : Date.parse(page.server_now) - wallNow(),
+      };
     },
     initialPageParam: 0,
     getNextPageParam: (page) => page.next_before_id,
@@ -159,6 +164,7 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
     items: [...items, ...draftTimelineItems(drafts, active?.reply === null ? active.inbox_id_decimal : undefined)],
     hasActiveWork: active !== null && active.reply === null,
     activeTurnStartedAt: active?.started_at ?? null,
+    serverClockOffsetMs: scopedData?.pages[0]?.serverClockOffsetMs,
     canSend, canStop,
     available,
     observedPublication: scopedData?.pages[0]?.entries.reduce<string | null>((latest, turn) => {

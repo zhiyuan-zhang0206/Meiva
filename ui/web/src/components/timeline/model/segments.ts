@@ -118,11 +118,7 @@ export function groupTimelineSegments(
     const details = run.map((member) => member.item);
     const measured = summarizeTurn(details);
     const ownerWork = details[0]?.ownerWorkTurn;
-    const summary = ownerWork ? {
-      ...measured,
-      startedAtMs: parseServerTimestampMs(ownerWork.startedAt),
-      endedAtMs: parseServerTimestampMs(ownerWork.endedAt),
-    } : workSegmentTiming(measured, pickupAt, closesAt);
+    const summary = ownerWork ? measured : workSegmentTiming(measured, pickupAt, closesAt);
     const members = hasDetails
       ? visibleRun.filter(({ item }) => !isWorkPlaceholder(item) || isLiveExecution(item) ||
         (item.ownerWorkTurn?.active && item.activity_pending))

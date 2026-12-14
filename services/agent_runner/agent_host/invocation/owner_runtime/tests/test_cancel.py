@@ -146,10 +146,16 @@ async def test_proven_completion_wins_a_cancel_and_old_retries_leave_new_turn_al
     turns = OwnerTurnExecutor(writes, execute, _now)
     active = create_task(turns.run_next(AGENT))
     _ = await first_launched.wait()
+    running, queued = turns.read_page(AGENT, limit=2)
+    started_at = _now().isoformat()
+    assert not running.work_steps and running.timing == (started_at, None)
+    assert queued.timing is None
     assert turns.request_cancel(AGENT, first, generation=0).cancel_requested
     completed = await active
     assert completed is not None and completed.result == _reply("first")
     assert completed.cancel_requested and completed.status is OwnerTurnStatus.COMPLETED
+    settled, _ = turns.read_page(AGENT, limit=2)
+    assert settled.timing == (started_at, started_at)
 
     next_turn = create_task(turns.run_next(AGENT))
     _ = await second_launched.wait()

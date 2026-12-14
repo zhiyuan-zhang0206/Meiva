@@ -2,6 +2,7 @@ import asyncio
 import json
 import sys
 from collections.abc import AsyncIterator, Callable
+from datetime import datetime
 from functools import partial
 from importlib.resources import files
 from pathlib import Path
@@ -73,10 +74,15 @@ async def _live_transition(client: httpx.AsyncClient, ingress: str, target: Path
         await _send(client, ingress, "fixture work step")
         while True:
             await _head(lines)
-            row = _rows(await client.get(f"{ingress}{_TIMELINE}"))[0]
+            response = await client.get(f"{ingress}{_TIMELINE}&order=desc&before_prior_id=latest")
+            row = _rows(response)[0]
             if _running(row) and _outputs(row):
                 assert row["status"] == "running" and row["reply"] is None
-                assert isinstance(row["started_at"], str)
+                started_at = row["started_at"]
+                server_now = _OBJECT.validate_json(response.content)["server_now"]
+                assert isinstance(started_at, str) and isinstance(server_now, str)
+                assert datetime.fromisoformat(server_now) >= datetime.fromisoformat(started_at)
+                assert row.get("ended_at") is None
                 assert "fixture-private-query" in str(_calls(row)[0]["payload"])
                 break
         (project,) = (target / "claude-config" / "projects").iterdir()

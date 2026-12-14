@@ -45,8 +45,8 @@ export interface LiveTurn {
   readonly cancel_requested?: boolean;
   readonly attachments?: readonly ChatAttachment[];
   readonly input_origin?: string;
-  readonly started_at?: string;
-  readonly ended_at?: string;
+  readonly started_at?: string | null;
+  readonly ended_at?: string | null;
   readonly work_items?: readonly LiveWorkItem[];
 }
 
@@ -59,6 +59,7 @@ export interface PriorChatMessage {
 
 export interface LiveTimelinePage {
   readonly entries: LiveTurn[];
+  readonly server_now?: string;
   readonly next_before_id: number | null;
   readonly prior_messages?: readonly PriorChatMessage[];
   readonly next_before_prior_id?: string | null;
@@ -207,8 +208,8 @@ function turn(value: unknown): value is LiveTurn {
     (value.reply_unavailable !== true || value.reply === null) &&
     (value.cancel_requested === undefined || typeof value.cancel_requested === "boolean") &&
     (value.input_origin === undefined || typeof value.input_origin === "string") &&
-    (value.started_at === undefined || utcMessageInstant(value.started_at)) &&
-    (value.ended_at === undefined || utcMessageInstant(value.ended_at)) &&
+    (value.started_at == null || utcMessageInstant(value.started_at)) &&
+    (value.ended_at == null || utcMessageInstant(value.ended_at)) &&
     (value.work_items === undefined || workItems(value.work_items)) &&
     (value.attachments === undefined || (Array.isArray(value.attachments) && value.attachments.every(isChatAttachment)));
 }
@@ -262,6 +263,7 @@ export function readLiveTimeline(value: unknown, before: number | null): LiveTim
   }
   return {
     entries: value.entries,
+    ...(utcMessageInstant(value.server_now) ? { server_now: value.server_now } : {}),
     next_before_id: cursor,
     ...(prior === undefined ? {} : { prior_messages: prior }),
     ...(earlier === undefined ? {} : { next_before_prior_id: earlier }),
