@@ -203,7 +203,11 @@ def test_rows_the_cli_chains_after_the_final_row_do_not_unseal_the_turn(tmp_path
     assert sealed.output_row is not None and sealed.output_row.uuid == "seal"
 
 
-_CONNECTOR_LATCH = {"type": "isolation-latch", "sessionId": SESSION, "side": "connectors"}
+_CONNECTOR_LATCH: dict[str, object] = {
+    "type": "isolation-latch",
+    "sessionId": SESSION,
+    "side": "connectors",
+}
 
 
 def test_bound_connector_latch_after_native_end_keeps_the_same_seal(tmp_path: Path) -> None:
