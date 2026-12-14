@@ -293,6 +293,20 @@ def read_agy_owner_reply(home: Path, evidence: AgyOwnerRecord) -> str:
     return "\n".join(read_agy_reply_blocks(home, evidence))
 
 
+def read_agy_sealed_planners(home: Path, evidence: AgyOwnerRecord) -> tuple[RecordRow, ...]:
+    path = agy_owner_record_path(home, evidence.session_id)
+    span = _sealed_span(path, evidence)
+    if evidence.version in (2, 3):
+        _, _, planners = _projection_rows(
+            span, evidence.start, evidence.planner_offsets, evidence.steered_offsets
+        )
+        return planners
+    _, reply = _single_turn(span)
+    if evidence.turn_id != f"agy:{evidence.start + reply.offset}":
+        raise AgyOwnerRecordError("Antigravity reply record names a different planner row")
+    return (reply,)
+
+
 def read_agy_reply_blocks(home: Path, evidence: AgyOwnerRecord) -> tuple[str, ...]:
     path = agy_owner_record_path(home, evidence.session_id)
     span = _sealed_span(path, evidence)

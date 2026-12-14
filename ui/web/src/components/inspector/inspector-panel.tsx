@@ -27,7 +27,7 @@ import { useEventStream } from "@/lib/transport/useEventStream";
 import {
   ContextSection,
   CostActivitySection,
-  EmptyCostActivitySection,
+  CurrentCostActivitySection,
 } from "./inspector-cost-section";
 import {
   ConfigurationSection,
@@ -271,7 +271,7 @@ export function CurrentInspector({ metadata, focusSection, onSectionFocused }: C
           llm_model: metadata.llm_model,
           ...(metadata.reasoning_effort === undefined ? {} : { reasoning_effort: metadata.reasoning_effort }),
         } }} />
-        <EmptyCostActivitySection />
+        <CurrentCostActivitySection />
       </div>
     </ScrollArea>
   );

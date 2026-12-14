@@ -368,6 +368,22 @@ def read_native_owner_reply(
     return reply
 
 
+def read_native_turn_messages(conn: Connection, result: OwnerTurnResult) -> list[BaseMessage]:
+    if result.harness != "meiva":
+        return []
+    ref = _CheckpointReference.model_validate_json(result.evidence_ref)
+    checkpoint = read_native_checkpoint(
+        conn, thread_id=result.session_id, checkpoint_id=ref.checkpoint_id
+    )
+    if checkpoint is None:
+        return []
+    values = object_mapping(checkpoint.checkpoint.get("channel_values"))
+    raw_messages = values.get("messages")
+    if raw_messages is None:
+        return []
+    return as_messages(raw_messages)
+
+
 def verify_native_owner_checkpoint(conn: Connection, result: OwnerTurnResult) -> None:
     if result.harness != "meiva":
         raise ValueError("Native resume requires a committed Native result")

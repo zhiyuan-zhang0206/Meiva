@@ -106,6 +106,12 @@ def read_owner_reply(home: Path, workspace: Path, evidence: ClaudeOwnerRecord) -
     return _reply_text(rows, evidence, _stop_message(rows[-1], evidence))
 
 
+def read_claude_sealed_rows(
+    home: Path, workspace: Path, evidence: ClaudeOwnerRecord
+) -> tuple[RecordRow, ...]:
+    return _sealed_rows(home, workspace, evidence)
+
+
 def read_claude_input_timestamp(
     home: Path, workspace: Path, evidence: ClaudeOwnerRecord, input_key: str
 ) -> str | None:

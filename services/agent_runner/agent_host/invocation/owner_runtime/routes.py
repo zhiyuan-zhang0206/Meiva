@@ -59,6 +59,7 @@ from .history import HistoryEvidenceUnavailableError, read_history, read_verifie
 from .interactions.file_routes import OperatorFiles
 from .interactions.operator_contracts import (
     AgentSend,
+    OperatorActivityQuery,
     OperatorAgentTarget,
     OperatorAnswerQuestions,
     OperatorCancelTurn,
@@ -70,17 +71,15 @@ from .interactions.operator_contracts import (
     OperatorSubmit,
     OperatorTimelinePage,
     OperatorTimelineTail,
-)
-from .interactions.operator_contracts import (
-    operator_json as _json,
-)
-from .interactions.operator_contracts import (
-    operator_receipt as _receipt,
+    RoutedOperatorRequest,
+    operator_json,
+    operator_receipt,
 )
 from .interactions.prior_timeline import read_prior_messages, read_prior_window
 from .interactions.questions import OwnerQuestions, ResolvedQuestions
 from .interactions.quote_admission import valid_owner_quote
 from .interactions.timeline_turn import SenderLookup, render_timeline_entries, render_turn
+from .interactions.usage_ledger import ActivityReader, dispatch_activity_query
 from .peer.chat_view import ChatViewSubmission, write_chat_view
 from .peer.live_chat import LiveChatWatch
 from .peer.operator_activity import WorkerIdentity, directory_worker, managed_worker
@@ -88,6 +87,7 @@ from .peer.operator_relay import OperatorRelay
 from .peer.operator_wire import LiveOwnerModel, OperatorAction
 
 _log = logging.getLogger(__name__)
+_json, _receipt = operator_json, operator_receipt
 type JSONAnswer = tuple[int, bytes, str]
 type RouteMap = dict[tuple[str, str], RouteHandler]
 type OperatorForward = Callable[[OperatorAction, UUID, bytes], Awaitable[JSONAnswer | None]]
@@ -163,6 +163,7 @@ class LocalRoutes:
     sender_lookup: SenderLookup | None = None
 
     prove_reconciliation: Callable[[UUID, str, str | None, str], OwnerTurnResult] | None = None
+    usage_activity: ActivityReader | None = None
 
     def build(
         self,
@@ -171,6 +172,7 @@ class LocalRoutes:
         operator: OperatorForward | None = None,
         operator_roster: RouteHandler | None = None,
     ) -> RouteMap:
+        activity = partial(dispatch_activity_query, self.usage_activity, self.require_agent)
         routes = {
             ("POST", "/owner-local/inbox"): self._routed(
                 "send", OperatorSubmit, self.submit, operator
@@ -183,6 +185,9 @@ class LocalRoutes:
             ("POST", "/owner-local/timeline"): self._routed(
                 "timeline", OperatorTimelinePage, self.read_timeline, operator
             ),
+            ("POST", "/owner-local/activity"): self._routed(
+                "activity", OperatorActivityQuery, activity, operator
+            ),
             ("POST", "/owner-local/history"): _errors(self.read_history),
             ("POST", "/owner-local/background"): _errors(self.read_background),
             ("POST", "/owner-local/resolve-alias"): _errors(self.resolve_alias),
@@ -192,17 +197,13 @@ class LocalRoutes:
         if self.prove_reconciliation is not None:
             routes["POST", "/owner-local/reconcile"] = _errors(self.reconcile_turn)
         if delivery is not None:
-
-            async def send(body: bytes) -> JSONAnswer:
-                return await self.send(body, delivery)
-
-            routes["POST", "/owner-local/send"] = _errors(send)
+            routes["POST", "/owner-local/send"] = _errors(partial(self.send, delivery=delivery))
         return routes
 
     def _routed(
         self,
         action: OperatorAction,
-        model: type[OperatorSubmit | OperatorCancelTurn | OperatorTimelinePage],
+        model: type[RoutedOperatorRequest],
         local: RouteHandler,
         operator: OperatorForward | None,
     ) -> RouteHandler:
@@ -247,19 +248,29 @@ class LocalRoutes:
 
             return await _errors(change_view)(body)
 
+        if action == "activity":
+            return await _errors(
+                partial(
+                    dispatch_activity_query,
+                    self.usage_activity,
+                    self.require_agent,
+                    expected_agent=agent,
+                    authorize=authorize,
+                )
+            )(body)
+
         async def call(raw: bytes) -> JSONAnswer:
             if action in {"questions", "answer_questions"}:
                 return await self._apply_questions(action, agent, generation, raw, authorize)
             if action in ("workspace_document", "workspace_files", "attachment"):
                 _ = self.require_agent(agent)
-                workspace = self.workspaces.get(agent)
                 alias = None if self.aliases is None else self.aliases.by_agent.get(agent)
                 files = OperatorFiles(
                     self.writes,
                     self.local_principal,
                     agent,
                     generation,
-                    workspace,
+                    self.workspaces.get(agent),
                     authorize,
                     self.linked_files,
                     self.turns.read_reply,
@@ -761,32 +772,28 @@ def operator_worker_identities(
     for entry in config.agents:
         if entry.agent not in roster:
             continue
+        worker: WorkerIdentity | None = None
         if entry.managed_birth is not None:
             worker = managed_worker(entry.managed_birth, entry.model)
         elif aliases is not None:
             facts = entry.directory_facts
             alias = aliases.by_agent.get(entry.agent)
-            if (
-                facts is None
-                and alias is not None
-                and entry.directory_source_sha256 is not None
-                and entry.migration_receipt_sha256 is not None
-            ):
+            src_sha, rcpt_sha = entry.directory_source_sha256, entry.migration_receipt_sha256
+            if facts is None and alias is not None and src_sha is not None and rcpt_sha is not None:
                 with writes.local_history_snapshot(entry.agent) as (conn, directory, chain):
                     facts = read_verified_directory_facts(
                         conn,
                         directory,
                         entry.agent,
                         chain,
-                        entry.migration_receipt_sha256,
-                        entry.directory_source_sha256,
+                        rcpt_sha,
+                        src_sha,
                         alias=alias,
                         euid=euid,
                         directory_only=False,
                     )
-            worker = None if facts is None else directory_worker(entry, facts, aliases)
-        else:
-            worker = None
+            if facts is not None:
+                worker = directory_worker(entry, facts, aliases)
         if worker is not None:
             workers[entry.agent] = worker
     return workers

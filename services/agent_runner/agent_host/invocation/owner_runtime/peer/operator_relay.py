@@ -130,6 +130,7 @@ def _verify_effect(
         "workspace_document",
         "workspace_files",
         "questions",
+        "activity",
     }:
         return
     if action == "attachment" and request.get("mode") != "send":

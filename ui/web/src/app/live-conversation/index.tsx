@@ -87,6 +87,9 @@ export function LiveChat({ children, client, getJournal }: {
   const readDocument = useMemo(() => grant
     ? (kind: LiveWorkspaceDocumentKind, signal: AbortSignal) => client.workspaceDocument(grant, kind, signal)
     : undefined, [client, grant]);
+  const readActivity = useMemo(() => grant
+    ? (hours: number | null, signal: AbortSignal) => client.activity(grant, hours, signal)
+    : undefined, [client, grant]);
   const attachmentUploads = useMemo(() => grant?.capabilities.attachments && journal !== null ? client.attachmentUploads(grant, journal.subtle) : undefined, [client, grant, journal]);
   const readAttachment = useMemo(() => grant?.capabilities.attachments
     ? (id: string, signal: AbortSignal) => client.readAttachment(grant, id, signal)
@@ -124,10 +127,11 @@ export function LiveChat({ children, client, getJournal }: {
       closeWorkspaceTab: workspace ? closeWorkspaceTab : undefined,
       openWorkspaceFile: workspace ? openWorkspaceFile : undefined,
       readDocument,
+      readActivity,
     },
   }), [
     agents, attachmentUploads, closeWorkspaceTab, continuation, continuing, files.active, files.tabs, onReadingTail,
-    openWorkspaceFile, readAttachment, readDocument, failed, isFetching, loading, refetch, selected, t, updateView, workspace,
+    openWorkspaceFile, readActivity, readAttachment, readDocument, failed, isFetching, loading, refetch, selected, t, updateView, workspace,
   ]);
   return (
     <LiveChatViewProvider value={value}>

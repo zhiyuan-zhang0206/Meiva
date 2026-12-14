@@ -1,4 +1,4 @@
-import type { AgentUuid, AnswerQuestions, LiveChatViewChange, LiveWorkspaceDocumentKind, OwnerQuoteInput } from "@/lib/contracts/types";
+import type { AgentInspectStatistics, AgentUuid, AnswerQuestions, LiveChatViewChange, LiveWorkspaceDocumentKind, OwnerQuoteInput } from "@/lib/contracts/types";
 
 import { ApiError } from "../gateway/plans";
 import { record } from "./wire-values";
@@ -214,6 +214,15 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       requireScope(session, row);
       return readLiveWorkspaceDocument(payload);
     },
+    async activity(row: LiveChatAgent, hours: number | null, signal: AbortSignal): Promise<AgentInspectStatistics> {
+      const session = authorize();
+      requireScope(session, row);
+      const query = new URLSearchParams({ generation: String(row.generation) });
+      if (hours !== null) query.set("hours", String(hours));
+      const payload = await request(resource(row, "activity", query), signal);
+      requireScope(session, row);
+      return parseLiveActivity(payload);
+    },
     async watch(row: LiveChatAgent, signal: AbortSignal, emit: (frame: LiveChatFrame) => void) {
       const session = authorize();
       requireScope(session, row);
@@ -268,6 +277,78 @@ function fileQuery(path: string, sourceItemId?: string, via?: readonly string[])
   if (sourceItemId !== undefined) query.set("source_item_id", sourceItemId);
   via?.forEach((step) => query.append("via", step));
   return query;
+}
+
+function nonNegativeInt(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function nonNegativeNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+function windowHours(value: unknown): AgentInspectStatistics["window_hours"] | undefined {
+  if (value === null || value === undefined) return null;
+  if (value === 0 || value === 1 || value === 6 || value === 24 || value === 72 || value === 168 || value === 720) {
+    return value;
+  }
+  return undefined;
+}
+
+function parseLiveActivity(payload: unknown): AgentInspectStatistics {
+  if (!record(payload) || !record(payload.cost)) {
+    throw new ApiError(502, "Invalid agent activity statistics response.");
+  }
+  const c = payload.cost;
+  const agentId = nonNegativeInt(payload.agent_id);
+  const reqWindow = windowHours(payload.window_hours);
+  const applied = payload.applied_window_hours === null || payload.applied_window_hours === undefined
+    ? null
+    : nonNegativeInt(payload.applied_window_hours);
+  const costUsd = nonNegativeNumber(c.cost_usd);
+  const costApi = nonNegativeNumber(c.cost_usd_api);
+  const costSub = nonNegativeNumber(c.cost_usd_subscription);
+  const unpriced = nonNegativeInt(c.unpriced_calls);
+  const unpricedApi = nonNegativeInt(c.unpriced_calls_api);
+  const unpricedSub = nonNegativeInt(c.unpriced_calls_subscription);
+  const llmCalls = nonNegativeInt(c.llm_calls);
+  const incomplete = c.incomplete_usage_reports === undefined ? 0 : nonNegativeInt(c.incomplete_usage_reports);
+  const tokensIn = nonNegativeInt(c.tokens_in);
+  const tokensOut = nonNegativeInt(c.tokens_out);
+  const tokensCached = nonNegativeInt(c.tokens_cached);
+  const tokensReasoning = nonNegativeInt(c.tokens_reasoning);
+  const cacheHit = c.cache_hit_pct === null ? null : nonNegativeNumber(c.cache_hit_pct);
+  if (
+    agentId === null || reqWindow === undefined ||
+    (payload.applied_window_hours != null && applied === null) ||
+    costUsd === null || costApi === null || costSub === null ||
+    unpriced === null || unpricedApi === null || unpricedSub === null ||
+    llmCalls === null || incomplete === null ||
+    tokensIn === null || tokensOut === null || tokensCached === null || tokensReasoning === null ||
+    (c.cache_hit_pct !== null && cacheHit === null)
+  ) {
+    throw new ApiError(502, "Invalid agent activity statistics response.");
+  }
+  return {
+    agent_id: agentId,
+    window_hours: reqWindow,
+    applied_window_hours: applied,
+    cost: {
+      cost_usd: costUsd,
+      cost_usd_api: costApi,
+      cost_usd_subscription: costSub,
+      unpriced_calls: unpriced,
+      unpriced_calls_api: unpricedApi,
+      unpriced_calls_subscription: unpricedSub,
+      llm_calls: llmCalls,
+      incomplete_usage_reports: incomplete,
+      tokens_in: tokensIn,
+      tokens_out: tokensOut,
+      tokens_cached: tokensCached,
+      tokens_reasoning: tokensReasoning,
+      cache_hit_pct: cacheHit,
+    },
+  };
 }
 
 export type LiveChatClient = ReturnType<typeof createLiveChatClient>;
