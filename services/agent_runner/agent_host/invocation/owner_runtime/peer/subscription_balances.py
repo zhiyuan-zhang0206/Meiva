@@ -14,6 +14,7 @@ from typing import Literal
 
 from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance, SubscriptionWindow
 from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 from base.host.private_storage import write_private_bytes
 from base.lm.harness import RateLimitObserved
 from base.log import logger
@@ -330,7 +331,7 @@ def _parse_agy_group(entry: object, now: datetime) -> list[SubscriptionWindow]:
 
 def parse_antigravity_usage_json(raw: str, now: datetime) -> tuple[SubscriptionWindow, ...]:
     try:
-        payload: object = json.loads(raw)
+        payload = object_of(json.loads, raw)
     except ValueError:
         return ()
     windows: list[SubscriptionWindow] = []
