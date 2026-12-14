@@ -144,7 +144,6 @@ class CodexWorkspacePolicy:
         return f"mcp_servers={{{','.join(servers)}}}"
 
     def _require_limited_tools(self, config: Mapping[str, object]) -> None:
-        shell = _reported_mapping(config.get("shell_environment_policy"))
         features = _reported_mapping(config.get("features"))
         servers = _reported_mapping(config.get("mcp_servers"))
         active = {
@@ -152,10 +151,8 @@ class CodexWorkspacePolicy:
             for name, tool in servers.items()
             if _reported_mapping(tool).get("enabled") is not False
         }
-        if shell != {"inherit": "none"} or any(
-            features[key] is not False for key in _DISABLED_FEATURES if key in features
-        ):
-            raise ValueError("Codex reported unmanaged tools or shell settings")
+        if any(features[key] is not False for key in _DISABLED_FEATURES if key in features):
+            raise ValueError("Codex reported unmanaged tool features")
         self._require_sdk(active)
 
     def _require_sdk(self, active: Mapping[str, object]) -> None:

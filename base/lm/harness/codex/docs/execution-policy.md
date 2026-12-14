@@ -50,7 +50,10 @@ writes, networking, live web search and no interactive approval. Pass
 Both managed profiles pin the effective launch configuration and the server's
 permission profile, sandbox, workspace, selected model and resumed thread ID
 before sending model input. They keep the same scoped Owner SDK MCP server,
-disabled unmanaged MCP servers and features, and isolated shell environment.
+and disabled unmanaged MCP servers and features. The launch sets
+`shell_environment_policy.inherit="none"` to keep the host environment out
+of command tools. Codex still applies variables explicitly configured in
+`shell_environment_policy.set`.
 The ordinary path uses the original sandbox request and shell environment
 inheritance. It can select live web search with the app-server override
 `-c 'web_search="live"'` while keeping `workspace_policy=None`.

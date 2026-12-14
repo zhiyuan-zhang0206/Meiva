@@ -442,7 +442,8 @@ turn-scoped SDK operations. Its absolute
 interpreter, module, socket and tool names are part of the checked settings.
 The Owner SDK still checks the kernel caller, running claim and placement for
 each invocation. Codex approval is limited to the enumerated SDK tools on this
-server. Command tools inherit no ambient shell variables or SDK socket access.
+server. The launch supplies the SDK socket through the MCP configuration.
+Command tools use the [managed shell inheritance policy](../../../../../base/lm/harness/codex/docs/execution-policy.md#managed-profiles-and-explicit-full-access).
 
 ### Agent collaboration
 

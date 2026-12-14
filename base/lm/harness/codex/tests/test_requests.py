@@ -120,8 +120,18 @@ def test_managed_full_access_rejects_restricted_or_unmanaged_effective_settings(
         "mcp_servers": {"unmanaged": {"enabled": False}},
         "projects": {"/workspace": {"trust_level": "untrusted"}},
     }
-    policy.verify_configuration({"config": config})
+    for shell_set in (
+        {},
+        {
+            "CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING": "1",
+            "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1",
+            "MAX_THINKING_TOKENS": "1024",
+        },
+    ):
+        shell = {"inherit": "none", "set": shell_set}
+        policy.verify_configuration({"config": config | {"shell_environment_policy": shell}})
     for changed in (
+        {"features": {"plugins": True}},
         {"web_search": "disabled"},
         {
             "permissions": {
