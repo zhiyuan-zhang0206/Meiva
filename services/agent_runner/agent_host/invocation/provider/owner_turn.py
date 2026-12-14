@@ -44,6 +44,7 @@ from .agy_background_record import AgyBackgroundRecord, prove_agy_background_rep
 from .agy_mcp_workspace import PinnedWorkspaceRead
 from .agy_record import AgyOwnerRecordError
 from .codex_record import CodexOwnerRecordError, CodexRecordFloor, capture_codex_record_floor
+from .desktop_mcps import desktop_mcp_environment, desktop_mcp_scopes
 from .foreground import (
     ClaudeRateLimitObserver as ClaudeRateLimitObserver,
 )
@@ -181,6 +182,8 @@ def _provider_environment(config: OwnerHarnessConfig) -> dict[str, str]:
     environ = {key: value for key, value in config.environ.items() if key in OWNER_HARNESS_ENV_KEYS}
     if config.tools is not None:
         environ.update(config.tools.environment())
+    socket_path = None if config.tools is None else config.tools.socket_path
+    environ.update(desktop_mcp_environment(socket_path, config.environ))
     return environ
 
 
@@ -346,14 +349,22 @@ def _agy(config: OwnerHarnessConfig, clock: SessionClock) -> AgySession:
         settings = replace(
             settings, model=resolve_antigravity_cli_model(config.model, config.reasoning_effort)
         )
+    workspace_scopes = (
+        config.tools.workspace_mcp
+        if config.tools is not None and config.antigravity_workspace_reads
+        else ()
+    )
+    desktop_scopes = desktop_mcp_scopes(
+        python=None if config.tools is None else config.tools.python,
+        socket_path=None if config.tools is None else config.tools.socket_path,
+        environ=environ,
+    )
     return open_antigravity_session(
         settings,
         environ=environ,
         binding=SessionBinding(),
         clock=clock,
-        mcp_scopes=config.tools.workspace_mcp
-        if config.tools is not None and config.antigravity_workspace_reads
-        else (),
+        mcp_scopes=(*workspace_scopes, *desktop_scopes),
     )
 
 

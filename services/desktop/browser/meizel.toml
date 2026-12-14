@@ -11,7 +11,7 @@ exports = ["mcp_daemon.py", "mcp_wrapper.py", "orphan.py", "probe.py", "profile.
 "routing" = ["mcp_upstream.py", "page_lifecycle.py", "protocol.py", "session.py"]
 "session_restore.py" = ["session.py", "tab_groups"]
 "tab_groups" = ["session.py"]
-"tests" = ["daemon.py", "gateway_session.py", "macos_readiness.py", "mcp_daemon.py", "mcp_upstream.py", "orphan.py", "page_lifecycle.py", "probe.py", "profile.py", "session.py", "session_restore.py", "tab_groups"]
+"tests" = ["daemon.py", "gateway_session.py", "macos_readiness.py", "mcp_daemon.py", "mcp_upstream.py", "mcp_wrapper.py", "orphan.py", "page_lifecycle.py", "probe.py", "profile.py", "session.py", "session_restore.py", "tab_groups"]
 
 [purity]
 "__init__.py" = "strict"
@@ -19,6 +19,6 @@ exports = ["mcp_daemon.py", "mcp_wrapper.py", "orphan.py", "probe.py", "profile.
 "shutdown_budget.py" = "strict"
 
 [roots]
-"daemon.py" = { kinds = ["clock", "home", "platform", "settings"], why = "Service or operator process entry boots configuration before composing its resources; builds the process clock from SYSTEM_TIMERS; builds the host of this process with Host.system(); reads the home it runs under once, in main()" }
-"mcp_daemon.py" = { kinds = ["clock", "home", "random", "settings"], why = "Service or operator process entry boots configuration before composing its resources; builds the process clock from SYSTEM_TIMERS; reads the home it runs under once, in main(); builds the random generator its event pipeline mints the process's `service.instance.id` from" }
-"mcp_wrapper.py" = { kinds = ["clock", "environ", "home", "platform", "settings"], why = "Stdio process entry reads its launch identity, Meiva home, clock and settings while composing the Chrome session." }
+"daemon.py" = { kinds = ["argv", "clock", "environ", "home", "platform", "settings"], why = "Service or operator process entry parses CLI flags, reads launch env, boots configuration before composing its resources; builds the process clock from SYSTEM_TIMERS; builds the host of this process with Host.system(); reads the home it runs under once, in main()" }
+"mcp_daemon.py" = { kinds = ["argv", "clock", "environ", "home", "random", "settings"], why = "Service or operator process entry parses CLI flags, reads launch env, boots configuration before composing its resources; builds the process clock from SYSTEM_TIMERS; reads the home it runs under once, in main(); builds the random generator its event pipeline mints the process's `service.instance.id` from" }
+"mcp_wrapper.py" = { kinds = ["argv", "clock", "environ", "home", "platform", "settings"], why = "Stdio process entry parses optional CLI overrides and reads its launch identity, socket env, Meiva home, clock and settings while composing the Chrome session." }

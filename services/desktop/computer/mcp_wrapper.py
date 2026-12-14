@@ -19,8 +19,13 @@ resolves there:
 
 from __future__ import annotations
 
+import argparse
 import asyncio
-from collections.abc import Awaitable, Callable
+import os
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import suppress
+from dataclasses import dataclass
+from pathlib import Path
 
 from mcp import types
 from mcp.server.lowlevel import Server
@@ -28,7 +33,12 @@ from mcp.server.stdio import stdio_server
 
 from base.config import ConfigBoot
 from base.host.boundary.json_values import is_object_list
-from base.host.env.agent_env import AGENT_ID_ENV
+from base.host.env.agent_env import (
+    AGENT_ID_ENV,
+    COMPUTER_MCP_SOCKET_ENV,
+    MEIVA_HOME_ENV,
+    OWNER_SDK_SOCKET_ENV,
+)
 from base.host.net.resilience import retry_asleep
 from base.paths import computer_mcp_socket, meiva_home
 from services.desktop.browser.routing.mcp_socket_bridge import (
@@ -118,7 +128,58 @@ def timeout_reader(config: ConfigBoot) -> Callable[[], float]:
     return lambda: config.view.sandbox.mcp_connect_timeout_seconds
 
 
-def main() -> None:
+@dataclass(frozen=True)
+class ComputerWrapperArgs:
+    socket: Path | None = None
+    home: Path | None = None
+
+
+def parse_args(argv: Sequence[str] | None = None) -> ComputerWrapperArgs:
+    parser = argparse.ArgumentParser(description="Per-agent computer-use MCP stdio bridge")
+    _ = parser.add_argument("--socket", type=Path, default=None)
+    _ = parser.add_argument("--home", type=Path, default=None)
+    ns = vars(parser.parse_args(argv))
+    return ComputerWrapperArgs(
+        socket=ns["socket"] if isinstance(ns["socket"], Path) else None,
+        home=ns["home"] if isinstance(ns["home"], Path) else None,
+    )
+
+
+def direct_socket_path(
+    args: ComputerWrapperArgs, environ: Mapping[str, str] | None = None
+) -> Path | None:
+    env = os.environ if environ is None else environ
+    if args.socket is not None:
+        return Path(args.socket).expanduser()
+    if explicit := env.get(COMPUTER_MCP_SOCKET_ENV):
+        return Path(explicit).expanduser()
+    home: Path | None = Path(args.home).expanduser() if args.home is not None else None
+    if home is None and env.get(OWNER_SDK_SOCKET_ENV) and not env.get("MEIVA_DB_URL"):
+        if raw_home := env.get(MEIVA_HOME_ENV):
+            home = Path(raw_home).expanduser()
+        else:
+            owner_sock = Path(env[OWNER_SDK_SOCKET_ENV]).expanduser()
+            home = (
+                owner_sock.parent.parent if owner_sock.parent.name == "run" else owner_sock.parent
+            )
+    return None if home is None else computer_mcp_socket(home)
+
+
+def _timeout_from_env() -> float:
+    raw = os.environ.get("MEIVA_MCP_CONNECT_TIMEOUT_SECONDS")
+    if raw:
+        with suppress(ValueError):
+            return float(raw)
+    return 60.0
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    args = parse_args(argv)
+    direct_sock = direct_socket_path(args)
+    if direct_sock is not None:
+        timeout_s = _timeout_from_env()
+        asyncio.run(_serve(sock=str(direct_sock), timeout_reader=lambda: timeout_s))
+        return
     sock = str(computer_mcp_socket(meiva_home()))
     asyncio.run(_serve(sock=sock, timeout_reader=timeout_reader(ConfigBoot())))
 
