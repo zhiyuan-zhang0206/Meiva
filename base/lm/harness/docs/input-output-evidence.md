@@ -42,10 +42,10 @@ count. The comparison runs against the existing projection-based scanner in
   parent chain or message IDs, so interleaved blocks leave the verdict
   indeterminate. A queued command attachment identifies delivery while leaving
   the shared turn's output ownership unresolved. Sidechain records are outside
-  the parent chain. A connector isolation latch carries only `type`, the bound
-  canonical `sessionId`, and `side` set to `connectors`. This metadata leaves
-  the chain unchanged wherever it appears, and the assistant must still record
-  the native closing block.
+  the parent chain. An `isolation-latch` row carries only `type`, the bound
+  canonical `sessionId`, and `side` set to `connectors` or `web`. This metadata
+  leaves the chain unchanged wherever it appears, and the assistant must still
+  record the native closing block.
 - **Antigravity** reports heuristic input candidates from the transcript. The
   current transport lacks a verifiable chain from the attempt and generation to
   a continuous, uniquely owned planner span and its closed cut. A caller

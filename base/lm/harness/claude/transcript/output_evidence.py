@@ -290,10 +290,11 @@ def _unlinked_metadata(
 ) -> bool:
     if fields.get("type") != _ISOLATION_LATCH:
         return not entries and fields.get("isCompactSummary") is not True
-    if fields != {
+    side = fields.get("side")
+    if side not in ("connectors", "web") or fields != {
         "type": _ISOLATION_LATCH,
         "sessionId": session,
-        "side": "connectors",
+        "side": side,
     }:
         return False
     try:

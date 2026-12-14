@@ -1,4 +1,5 @@
 import json
+from asyncio import CancelledError
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -38,6 +39,10 @@ from base.cluster.authority.peer_contract.tests.signing import (
 )
 from base.host.boundary.untyped import object_of
 from base.lm.harness.claude.delivery import key_uuid
+from base.lm.harness.claude.transcript.output_evidence import (
+    ClaudeRecordFloor,
+    capture_claude_record_floor,
+)
 from base.lm.harness.claude.transcript.window import project_record_path
 from services.agent_runner.agent_host.invocation.external.owner_harness import OwnerHarnessAdapter
 from services.agent_runner.agent_host.invocation.external.owner_turn_interruption import (
@@ -49,10 +54,14 @@ from services.agent_runner.agent_host.invocation.owner_turn import OwnerTurnExec
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnFailure,
     OwnerTurnInput,
+    OwnerTurnRecord,
     OwnerTurnResult,
     OwnerTurnStatus,
 )
-from services.agent_runner.agent_host.invocation.provider.claude_record import prove_owner_turn
+from services.agent_runner.agent_host.invocation.provider.claude_record import (
+    ClaudeOwnerRecord,
+    prove_owner_turn,
+)
 from services.agent_runner.agent_host.invocation.provider.owner_turn import OwnerHarnessConfig
 
 _LEGACY_TURNS = """
@@ -116,22 +125,24 @@ def _inbound(text: str) -> InboundRequest:
     )
 
 
-def _write_claude_closed_turn(path: Path, receipt: DeliveryReceipt) -> bytes:
+def _append_claude_closed_turn(
+    path: Path, receipt: DeliveryReceipt, *, parent: str | None, side: str, text: str
+) -> None:
     common = {"sessionId": _SESSION, "isSidechain": False, "timestamp": _now().isoformat()}
     input_id = key_uuid(receipt.inbox_operation_id)
     final_id, end_id = (
-        str(uuid5(AGENT, suffix)) for suffix in ("assistant-final", "assistant-end")
+        str(uuid5(UUID(input_id), suffix)) for suffix in ("assistant-final", "assistant-end")
     )
     assistant = {**common, "type": "assistant"}
-    message = {"role": "assistant", "id": "msg_fixture_terminal", "model": "claude-fixture"}
-    latch = {"type": "isolation-latch", "sessionId": _SESSION, "side": "connectors"}
+    message = {"role": "assistant", "id": f"msg_{final_id}", "model": "claude-fixture"}
+    latch = {"type": "isolation-latch", "sessionId": _SESSION, "side": side}
     rows = (
         {
             **common,
             "type": "user",
             "uuid": input_id,
-            "parentUuid": None,
-            "message": {"role": "user", "content": "Recover this public reply"},
+            "parentUuid": parent,
+            "message": {"role": "user", "content": f"User input for {text}"},
         },
         latch,
         {
@@ -142,7 +153,7 @@ def _write_claude_closed_turn(path: Path, receipt: DeliveryReceipt) -> bytes:
             "message": {
                 **message,
                 "stop_reason": None,
-                "content": [{"type": "text", "text": f"{DISPLAY_TO_USER}\nRecovered reply"}],
+                "content": [{"type": "text", "text": f"{DISPLAY_TO_USER}\n{text}"}],
             },
         },
         latch,
@@ -160,26 +171,57 @@ def _write_claude_closed_turn(path: Path, receipt: DeliveryReceipt) -> bytes:
         latch,
         {"type": "file-history-delta"},
     )
-    original = b"".join(json.dumps(row).encode() + b"\n" for row in rows)
-    path.parent.mkdir(parents=True)
-    _ = path.write_bytes(original)
-    return original
+    data = b"".join(json.dumps(row).encode() + b"\n" for row in rows)
+    with path.open("ab") as record:
+        _ = record.write(data)
 
 
-async def test_recovers_an_uncertain_claude_turn_from_the_unchanged_record(tmp_path: Path) -> None:
+def _claude_result(evidence: ClaudeOwnerRecord) -> OwnerTurnResult:
+    reference = evidence.model_dump_json()
+    return OwnerTurnResult(
+        harness="claude_code",
+        session_id=evidence.session_id,
+        provider_turn_id=evidence.turn_id,
+        evidence_ref=reference,
+        reply_ref=reference,
+        reply_mode="prefix",
+    )
+
+
+async def _assert_claude_reply(
+    turns: OwnerTurnExecutor, receipt: DeliveryReceipt, turn: OwnerTurnRecord | None, text: str
+) -> None:
+    assert turn is not None and turn.status is OwnerTurnStatus.COMPLETED
+    assert turn.matches(receipt) and turn.publication_id is not None
+    assert await turns.read_reply(AGENT, receipt.inbox_id) == text
+
+
+@pytest.mark.parametrize("side", ["connectors", "web"])
+async def test_cold_recovery_publishes_the_original_claude_reply_and_resumes_the_inbox(
+    tmp_path: Path, side: str
+) -> None:
     home = tmp_path.resolve()
     writes = _owner(home)
     writes.append_membership(signed_membership())
     writes.activate(AGENT, (signed_origin(),))
     receipt = writes.accept(_inbound("Recover this public reply")).receipt
+    successor = writes.accept(_inbound("Process the next input")).receipt
     provider, workspace = home / "claude", home / "workspace"
     path = project_record_path(provider, workspace, _SESSION)
-    original = _write_claude_closed_turn(path, receipt)
+    path.parent.mkdir(parents=True)
     attempts: list[DeliveryReceipt] = []
 
-    async def legacy_executor(turn: OwnerTurnInput) -> OwnerTurnResult:
+    async def interrupted(turn: OwnerTurnInput) -> OwnerTurnResult:
         attempts.append(turn.inbound.receipt)
-        raise RuntimeError("The legacy verifier could not attribute the terminal row")
+        _append_claude_closed_turn(
+            path, turn.inbound.receipt, parent=None, side=side, text="Recovered reply"
+        )
+        raise CancelledError
+
+    earlier = OwnerTurnExecutor(writes, interrupted, _now)
+    with pytest.raises(CancelledError):
+        _ = await earlier.run_next(AGENT)
+    original = path.read_bytes()
 
     config = OwnerHarnessConfig(
         Harness.CLAUDE_CODE,
@@ -189,31 +231,42 @@ async def test_recovers_an_uncertain_claude_turn_from_the_unchanged_record(tmp_p
         provider,
         user_delivery_mode="prefix",
     )
-    adapter = OwnerHarnessAdapter({AGENT: config}, writes, clock=system_clock())
-    turns = OwnerTurnExecutor(writes, legacy_executor, _now, adapter.read_reply)
-    pending = await turns.run_next(AGENT)
+    reopened = _owner(home)
+    adapter = OwnerHarnessAdapter({AGENT: config}, reopened, clock=system_clock())
+
+    async def execute_next(turn: OwnerTurnInput) -> OwnerTurnResult:
+        attempts.append(turn.inbound.receipt)
+        assert turn.inbound.receipt == successor and turn.previous == result
+        floor = capture_claude_record_floor(provider, workspace, _SESSION)
+        assert isinstance(floor, ClaudeRecordFloor)
+        _append_claude_closed_turn(
+            path, successor, parent=evidence.stop_id, side=side, text="Next reply"
+        )
+        return _claude_result(
+            prove_owner_turn(
+                provider, workspace, _SESSION, successor.inbox_operation_id, floor=floor
+            )
+        )
+
+    turns = OwnerTurnExecutor(reopened, execute_next, _now, adapter.read_reply)
+    pending = turns.recover(AGENT)
     assert pending is not None and pending.status is OwnerTurnStatus.RECONCILIATION_REQUIRED
+    assert pending.failure_reason is OwnerTurnFailure.DAEMON_RESTART and pending.matches(receipt)
     assert pending.publication_id is None
     assert await turns.run_next(AGENT) is None
+    assert turns.read(AGENT, successor.inbox_id) is None
 
     evidence = prove_owner_turn(provider, workspace, _SESSION, receipt.inbox_operation_id)
-    reference = evidence.model_dump_json()
-    result = OwnerTurnResult(
-        harness="claude_code",
-        session_id=evidence.session_id,
-        provider_turn_id=evidence.turn_id,
-        evidence_ref=reference,
-        reply_ref=reference,
-        reply_mode="prefix",
-    )
+    result = _claude_result(evidence)
     settled = turns.reconcile(AGENT, receipt.inbox_id, proven_outcome=result)
-    assert settled.status is OwnerTurnStatus.COMPLETED and settled.matches(receipt)
-    assert settled.publication_id is not None
-    assert await turns.read_reply(AGENT, receipt.inbox_id) == "Recovered reply"
-    assert await turns.run_next(AGENT) is None and attempts == [receipt]
+    await _assert_claude_reply(turns, receipt, settled, "Recovered reply")
     assert path.read_bytes() == original
-    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+    with reopened.local_turn_transaction(AGENT, write=False) as (conn, _):
         assert conn.execute("SELECT count(*) FROM agent_publications").fetchone() == (1,)
+
+    await _assert_claude_reply(turns, successor, await turns.run_next(AGENT), "Next reply")
+    assert await turns.read_reply(AGENT, receipt.inbox_id) == "Recovered reply"
+    assert await turns.run_next(AGENT) is None and attempts == [receipt, successor]
 
 
 async def _seed(
