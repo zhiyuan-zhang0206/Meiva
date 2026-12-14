@@ -54,10 +54,10 @@ interface QueuedChat {
   quote?: Quote;
 }
 
-export function withoutTimelineDuplicates(
-  pending: readonly PendingMessage[],
+export function withoutTimelineDuplicates<Item extends { readonly id: number }>(
+  pending: readonly Item[],
   timelineItems: readonly { readonly inbound_id: number | null }[],
-): PendingMessage[] {
+): Item[] {
   const inTimeline = new Set<number>();
   for (const item of timelineItems) {
     if (item.inbound_id !== null) inTimeline.add(item.inbound_id);

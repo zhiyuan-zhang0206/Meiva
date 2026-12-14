@@ -42,8 +42,8 @@ async function readSigned(transport: HttpTransport, path: string, origin: string
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     cache: "no-store", credentials: "same-origin", mode: "same-origin", redirect: "error",
   });
+  const issue: unknown = response.ok ? null : await response.json().catch(() => null);
   if (response.status === 409) {
-    const issue: unknown = await response.json().catch(() => null);
     if (typeof issue === "object" && issue !== null && "detail" in issue && issue.detail === FROZEN_CHAT_CHANGED_MESSAGE) {
       throw new ApiError(409, FROZEN_CHAT_CHANGED_MESSAGE);
     }
@@ -59,8 +59,22 @@ async function readSigned(transport: HttpTransport, path: string, origin: string
   if (!response.ok) {
     const proven = body !== undefined && response.status === 422 &&
       response.headers.get("X-Meiva-Inbox-Disposition") === INBOX_REJECTED_BEFORE_ADMISSION;
-    throw new ApiError(response.status, "The node could not verify the Chat request.",
-      proven ? { code: INBOX_REJECTED_BEFORE_ADMISSION } : undefined);
+    const details = typeof issue === "object" && issue !== null && !Array.isArray(issue) ? issue : undefined;
+    const code = details && "code" in details ? details.code : undefined;
+    const files = /\/files\/(?:list|content|raw)\?/.test(path);
+    const message = code === "file_is_directory" ? "Directories cannot be opened as a file." :
+      code === "file_outside_scope" ? "This file is outside the permitted access scope." :
+      code === "file_source_unavailable" ? "The source of this file link is unavailable." :
+      code === "file_changed" ? "The file changed while it was being read. Try again." :
+      code === "request_verification_failed" ? "The node could not verify the Chat request." :
+      response.status === 401 ? "Sign in to view these conversations." :
+      response.status === 403 ? (files ? "This file is outside the permitted access scope." : "This Chat request is not permitted.") :
+      response.status === 404 ? (files ? "File not found." : "The requested Chat resource is unavailable.") :
+      response.status === 409 ? "The agent's placement changed. Refresh the conversation and try again." :
+      response.status === 503 ? "The agent's host is temporarily unreachable." :
+      response.status === 400 || response.status === 422 ? "The Chat request contains invalid data." :
+      "The node could not complete the Chat request.";
+    throw new ApiError(response.status, message, proven ? { code: INBOX_REJECTED_BEFORE_ADMISSION } : typeof code === "string" ? { code } : undefined);
   }
   return response.json();
 }

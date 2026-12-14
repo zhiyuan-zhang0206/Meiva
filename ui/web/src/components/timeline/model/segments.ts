@@ -110,15 +110,25 @@ export function groupTimelineSegments(
     const visibleRun = run.filter(({ item }) => !item.runtimeTurnBoundary);
     const hasDetails = visibleRun.some(({ item }) => !isWorkPlaceholder(item));
     const markersOnly = visibleRun.length === 0 && run.length > 0;
-    const showPending = pending && (visibleRun.length > 0 || owner !== null);
+    const activeOwner = answer === undefined && owner?.item.ownerWorkTurn?.active === true;
+    const showPending = activeOwner || (pending && (visibleRun.length > 0 || owner !== null));
     if (markersOnly || (!hasDetails && !showPending)) {
       run = [];
       return answer !== undefined ? (owner ?? undefined) : undefined;
     }
     const details = run.map((member) => member.item);
-    const summary = workSegmentTiming(summarizeTurn(details), pickupAt, closesAt);
+    const measured = summarizeTurn(details);
+    const ownerWork = details[0]?.ownerWorkTurn ?? owner?.item.ownerWorkTurn;
+    const summary = ownerWork
+      ? details.length === 0 ? {
+        ...measured,
+        startedAtMs: parseServerTimestampMs(ownerWork.startedAt),
+        endedAtMs: parseServerTimestampMs(ownerWork.endedAt),
+      } : measured
+      : workSegmentTiming(measured, pickupAt, closesAt);
     const members = hasDetails
-      ? visibleRun.filter(({ item }) => !isWorkPlaceholder(item) || isLiveExecution(item))
+      ? visibleRun.filter(({ item }) => !isWorkPlaceholder(item) || isLiveExecution(item) ||
+        (item.ownerWorkTurn?.active && item.activity_pending))
       : visibleRun;
     const group: RankedTimelineGroup = {
       kind: "turn", members, hasDetails, summary, prompt: owner,
@@ -131,9 +141,10 @@ export function groupTimelineSegments(
   for (const member of ranked) {
     const { item } = member;
     if (!item.runtimeTurnBoundary && isSilentTimelineItem(item, isMetadataOnly)) continue;
-    if (item.runtimeTurnBoundary || classifyItem(item) === "secondary") {
+    const activeOwnerInput = item.kind === "inbound_chat" && item.ownerWorkTurn?.active === true;
+    if (item.runtimeTurnBoundary || (!activeOwnerInput && classifyItem(item) === "secondary")) {
       const previous = run.at(-1);
-      if (previous && previous.item.ownerWorkStep?.turn !== item.ownerWorkStep?.turn) flush();
+      if (previous && previous.item.ownerWorkTurn?.id !== item.ownerWorkTurn?.id) flush();
       if (run.length === 0) runStartIndex = groups.length;
       run.push(member);
       continue;
@@ -158,7 +169,9 @@ export function groupTimelineSegments(
       run.push(openingBoundary);
     }
     afterReply = false;
-    if (item.kind === "inbound_chat" && item.source === "user" && Boolean(item.browser_send_id)) {
+    if (item.kind === "inbound_chat" && (
+      (item.source === "user" && Boolean(item.browser_send_id)) || activeOwnerInput
+    )) {
       prompt = member;
       workIndex = groups.length;
     } else if (prompt !== null) {

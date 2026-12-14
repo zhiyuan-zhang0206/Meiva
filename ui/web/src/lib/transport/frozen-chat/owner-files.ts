@@ -1,23 +1,16 @@
 import type { WorkspaceDirListing, WorkspaceFileResponse } from "@/lib/contracts/types";
 
-const FILE_LIMIT = 50 * 1024 * 1024;
+import { OWNER_FILE_LIMIT } from "./inbox-wire";
+
 const CHUNK = 24 * 1024;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const SHA = /^[0-9a-f]{64}$/;
 
 export type FileRequest = (path: string, signal?: AbortSignal, body?: unknown) => Promise<unknown>;
 
-export interface ChatAttachment {
-  readonly id: string;
-  readonly name: string;
-  readonly size: number;
-  readonly content_type: string;
-}
-
 export interface OwnerWorkspace {
   list(path: string | undefined, signal: AbortSignal): Promise<WorkspaceDirListing>;
-  content(path: string, signal: AbortSignal, sourceItemId?: string): Promise<WorkspaceFileResponse>;
-  file(path: string, signal: AbortSignal, sourceItemId?: string): Promise<Blob>;
+  content(path: string, signal: AbortSignal, sourceItemId?: string, via?: readonly string[]): Promise<WorkspaceFileResponse>;
+  file(path: string, signal: AbortSignal, sourceItemId?: string, via?: readonly string[]): Promise<Blob>;
 }
 
 export interface OwnerAttachmentUpload {
@@ -29,13 +22,6 @@ export interface OwnerAttachmentUpload {
 
 function object(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-export function isChatAttachment(value: unknown): value is ChatAttachment {
-  return object(value) && typeof value.id === "string" && UUID.test(value.id) &&
-    typeof value.name === "string" && value.name.length > 0 &&
-    typeof value.size === "number" && Number.isSafeInteger(value.size) && value.size > 0 &&
-    value.size <= FILE_LIMIT && typeof value.content_type === "string";
 }
 
 function hex(bytes: Uint8Array): string {
@@ -59,7 +45,7 @@ function base64(data: Uint8Array): string {
 }
 
 export async function stageOwnerAttachment(request: FileRequest, digest: Pick<SubtleCrypto, "digest">, file: File, progress: (pct: number) => void, signal: AbortSignal) {
-  if (file.size === 0 || file.size > FILE_LIMIT) throw new Error("Attachments must be between 1 byte and 50 MiB.");
+  if (file.size === 0 || file.size > OWNER_FILE_LIMIT) throw new Error("Attachments must be between 1 byte and 50 MiB.");
   const data = new Uint8Array(await file.arrayBuffer());
   signal.throwIfAborted();
   const sha256 = await fileDigest(digest, data);
@@ -126,7 +112,7 @@ export async function ownerFileBlob(
   for (;;) {
     const part = await fetchPart(offset, version);
     if (!object(part) || typeof part.size !== "number" || !Number.isSafeInteger(part.size) ||
-        part.size < 0 || part.size > FILE_LIMIT || typeof part.content_type !== "string") throw new Error("Invalid file window.");
+        part.size < 0 || part.size > OWNER_FILE_LIMIT || typeof part.content_type !== "string") throw new Error("Invalid file window.");
     const data = part.content_base64 ?? part.data;
     if (typeof data !== "string" || data.length > 4 * 1024 * 1024) throw new Error("Invalid file data.");
     const bytes = Uint8Array.from(globalThis.atob(data), (value) => value.charCodeAt(0));

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 
@@ -321,7 +322,7 @@ def parent_background_commands(
         )
 
 
-def _native_command_completion(content: str) -> tuple[str, bool | None] | None:
+def _native_command_completion(content: str) -> tuple[str, bool | None, str] | None:
     try:
         notice = classify_system_message(content, exact_envelope=True)
     except UnrecognisedError:
@@ -338,14 +339,15 @@ def _native_command_completion(content: str) -> tuple[str, bool | None] | None:
     else:
         exits = list(_COMMAND_EXIT_RE.finditer(metadata))
         match = exits[0] if len(exits) == 1 and exits[0].end() == len(metadata) else None
-    return notice.sender, (int(match.group(1)) == 0 if match is not None else None)
+    succeeded = int(match.group(1)) == 0 if match is not None else None
+    return notice.sender, succeeded, result.strip()
 
 
 def sealed_command_completions(
     rows: Sequence[Mapping[str, object]], attributed_planners: Collection[int], session_id: str
-) -> dict[int, bool]:
+) -> dict[int, tuple[bool, str]]:
     launched: dict[str, list[tuple[int, int, bool]]] = {}
-    notices: dict[str, list[tuple[int, bool | None]]] = {}
+    notices: dict[str, list[tuple[int, bool | None, str]]] = {}
     planner: Mapping[str, object] | None = None
     attributed = False
     for index, row in enumerate(rows):
@@ -360,24 +362,34 @@ def sealed_command_completions(
                     launched.setdefault(task, []).append((index, step, attributed))
         elif (kind, source, status) == ("SYSTEM_MESSAGE", "SYSTEM", "DONE"):
             content = row.get("content")
-            if (
-                isinstance(content, str)
-                and (notice := _native_command_completion(content)) is not None
-            ):
-                task, succeeded = notice
-                notices.setdefault(task, []).append((index, succeeded))
-    return _unique_sealed_completions(launched, notices)
+            if isinstance(content, str) and (notice := _native_command_completion(content)):
+                task, succeeded, result = notice
+                notices.setdefault(task, []).append((index, succeeded, result))
+    return _unique_sealed_completions(launched, notices, _unique_command_slots(rows))
+
+
+def _unique_command_slots(rows: Sequence[Mapping[str, object]]) -> set[int]:
+    planned: Counter[int] = Counter()
+    for row in rows:
+        kind, step = row.get("type"), row.get("step_index")
+        if type(step) is not int:
+            continue
+        if kind == "PLANNER_RESPONSE" and is_object_list(calls := row.get("tool_calls")):
+            planned.update(range(step + 1, step + 1 + len(calls)))
+    return {step for step, count in planned.items() if count == 1}
 
 
 def _unique_sealed_completions(
     launched: Mapping[str, list[tuple[int, int, bool]]],
-    notices: Mapping[str, list[tuple[int, bool | None]]],
-) -> dict[int, bool]:
-    settled: dict[int, bool] = {}
+    notices: Mapping[str, list[tuple[int, bool | None, str]]],
+    unique_slots: set[int],
+) -> dict[int, tuple[bool, str]]:
+    settled: dict[int, tuple[bool, str]] = {}
     for task, matches in launched.items():
         match matches, notices.get(task):
-            case ([(start, step, True)], [(end, bool() as succeeded)]) if end > start:
-                settled[step] = succeeded
+            case ([(start, step, True)], [(end, bool() as succeeded, result)]):
+                if end > start and step in unique_slots:
+                    settled[start] = succeeded, result
             case _:
                 continue
     return settled

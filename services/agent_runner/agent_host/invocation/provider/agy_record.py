@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 from stat import S_ISREG
@@ -10,10 +11,11 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.agents.history.timeline_item import TimelineItem
 from base.lm.harness import ProviderRecordProjection
 from base.lm.harness.antigravity import sealed_command_completions
 from base.lm.harness.antigravity.transcript.input_store import (
+    ROW_KEY,
     Ledger,
     SentInput,
     answers,
@@ -25,12 +27,8 @@ from base.lm.harness.antigravity.transcript.snapshot import transcript_path
 from base.lm.harness.session.evidence.model import Indeterminate
 from base.lm.harness.session.evidence.record import RecordRow, file_signature, jsonl_rows
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
-from services.agent_runner.agent_host.invocation.owner_turn_types import (
-    OwnerWorkName,
-    OwnerWorkStep,
-)
 
-from .work_steps import safe_work_name
+from .work_record import project_work_record
 
 # meiva:link base/lm/harness/docs/owner-turn.md
 
@@ -272,18 +270,92 @@ def read_agy_reply_with_work(
     input_key: str,
     *,
     project_reply: Callable[[tuple[str, ...]], str | None],
-) -> tuple[str, tuple[OwnerWorkStep, ...]] | None:
+) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
     if evidence.version != 2:
         return None
     path = agy_owner_record_path(home, evidence.session_id)
     rows, prompt, planners = _projection_rows(
         _sealed_span(path, evidence), evidence.start, evidence.planner_offsets
     )
-    if (body := project_reply(_planner_blocks(planners))) is None:
-        return None
     if not _has_current_bound_input(path, evidence.start, prompt, input_key):
-        return body, ()
-    return body, _project_work(rows, frozenset(row.offset for row in planners), evidence.session_id)
+        return None
+    attributed = frozenset(row.offset for row in planners)
+    bound = replace(prompt, fields={**prompt.fields, ROW_KEY: input_key})
+    selected = (bound, *_sealed_work_rows(rows, attributed, evidence.session_id))
+    return project_reply(_planner_blocks(planners)), project_work_record(
+        "antigravity", input_key, selected, offset=evidence.start, settled_tools_only=True
+    )
+
+
+def _sealed_work_rows(
+    rows: Sequence[RecordRow], attributed: frozenset[int], session_id: str
+) -> tuple[RecordRow, ...]:
+    outcomes = sealed_command_completions(
+        [row.fields for row in rows],
+        {index for index, row in enumerate(rows) if row.offset in attributed},
+        session_id,
+    )
+    terminal_steps, notice_status = _sealed_result_status(rows, outcomes)
+    selected: list[RecordRow] = []
+    planner_attributed = False
+    for index, row in enumerate(rows[1:], start=1):
+        role, source, status = agy_row_role(row)
+        if role == "PLANNER_RESPONSE":
+            planner_attributed = row.offset in attributed
+            if planner_attributed:
+                selected.append(row)
+        elif role == "GENERIC" and planner_attributed and source == "MODEL":
+            result = _sealed_tool_result(
+                row, status, outcomes.get(index), terminal_steps, notice_status
+            )
+            if result is not None:
+                selected.append(result)
+    return tuple(selected)
+
+
+def _sealed_result_status(
+    rows: Sequence[RecordRow], outcomes: Mapping[int, tuple[bool, str]]
+) -> tuple[Counter[int], dict[int, str]]:
+    terminal_steps = Counter(
+        step
+        for row in rows
+        if agy_row_role(row)[1:] in {("MODEL", "DONE"), ("MODEL", "ERROR"), ("MODEL", "INVALID")}
+        and row.fields.get("type") == "GENERIC"
+        and type(step := row.fields.get("step_index")) is int
+    )
+    notice_status = {
+        step: "DONE" if succeeded else "ERROR"
+        for index, (succeeded, _) in outcomes.items()
+        if type(step := rows[index].fields.get("step_index")) is int
+    }
+    return terminal_steps, notice_status
+
+
+def _sealed_tool_result(
+    row: RecordRow,
+    status: object,
+    outcome: tuple[bool, str] | None,
+    terminal_steps: Counter[int],
+    notice_status: Mapping[int, str],
+) -> RecordRow | None:
+    step = row.fields.get("step_index")
+    if type(step) is not int:
+        return None
+    if outcome is not None and terminal_steps[step] == 0:
+        succeeded, result = outcome
+        return replace(
+            row,
+            fields={**row.fields, "status": "DONE" if succeeded else "ERROR", "content": result},
+        )
+    return row if _terminal_work_row(status, step, terminal_steps, notice_status) else None
+
+
+def _terminal_work_row(
+    status: object, step: object, counts: Counter[int], notices: Mapping[int, str]
+) -> bool:
+    if status not in ("DONE", "ERROR", "INVALID") or type(step) is not int or counts[step] != 1:
+        return False
+    return notices.get(step) in (None, "DONE" if status == "DONE" else "ERROR")
 
 
 def _sealed_span(path: Path, evidence: AgyOwnerRecord) -> bytes:
@@ -317,82 +389,3 @@ def _has_current_bound_input(path: Path, start: int, prompt: RecordRow, key: str
         and sent.min_offset <= start
         and answers(prompt.fields, sent)
     )
-
-
-@dataclass(slots=True)
-class _Work:
-    name: OwnerWorkName
-    status: Literal["completed", "failed"] | None = None
-    ambiguous: bool = False
-    notice_status: Literal["completed", "failed"] | None = None
-
-    def settled(self) -> Literal["completed", "failed"] | None:
-        if self.ambiguous or (
-            self.status is not None and self.notice_status not in (None, self.status)
-        ):
-            return None
-        return self.status or self.notice_status
-
-
-def _project_work(
-    rows: Sequence[RecordRow], attributed_planners: frozenset[int], session_id: str
-) -> tuple[OwnerWorkStep, ...]:
-    steps: list[_Work] = []
-    current: dict[int, _Work] = {}
-    seen: dict[int, _Work] = {}
-    for row in rows:
-        role, source, status = agy_row_role(row)
-        if role == "PLANNER_RESPONSE":
-            current = _planner_tools(row) if row.offset in attributed_planners else {}
-            _mark_repeated_slots(current, seen)
-            steps.extend(current.values())
-        elif role == "GENERIC" and source == "MODEL" and status in ("DONE", "ERROR", "INVALID"):
-            step = row.fields.get("step_index")
-            if type(step) is int and (matched := current.get(step)) is not None:
-                matched.ambiguous |= matched.status is not None
-                matched.status = "completed" if status == "DONE" else "failed"
-    _apply_command_outcomes(rows, attributed_planners, session_id, seen)
-    return _settled_work(steps)
-
-
-def _apply_command_outcomes(
-    rows: Sequence[RecordRow],
-    attributed_planners: frozenset[int],
-    session_id: str,
-    seen: dict[int, _Work],
-) -> None:
-    outcomes = sealed_command_completions(
-        [row.fields for row in rows],
-        {index for index, row in enumerate(rows) if row.offset in attributed_planners},
-        session_id,
-    )
-    for step, succeeded in outcomes.items():
-        if (work := seen.get(step)) is not None:
-            work.notice_status = "completed" if succeeded else "failed"
-
-
-def _mark_repeated_slots(current: dict[int, _Work], seen: dict[int, _Work]) -> None:
-    for position in current.keys() & seen.keys():
-        seen[position].ambiguous = current[position].ambiguous = True
-    seen.update(current)
-
-
-def _settled_work(steps: Sequence[_Work]) -> tuple[OwnerWorkStep, ...]:
-    settled: list[tuple[OwnerWorkName, Literal["completed", "failed"]]] = [
-        (step.name, status) for step in steps if (status := step.settled()) is not None
-    ]
-    return tuple(
-        OwnerWorkStep(id=str(index), name=name, status=status)
-        for index, (name, status) in enumerate(settled, 1)
-    )
-
-
-def _planner_tools(row: RecordRow) -> dict[int, _Work]:
-    step, calls = row.fields.get("step_index"), row.fields.get("tool_calls")
-    if type(step) is not int or step < 0 or not is_object_list(calls):
-        return {}
-    return {
-        step + ordinal: _Work(safe_work_name(name))
-        for ordinal, call in enumerate(calls, 1)
-        if is_object_dict(call) and isinstance(name := call.get("name"), str) and name
-    }

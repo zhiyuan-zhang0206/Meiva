@@ -1,5 +1,6 @@
 "use client";
 
+import { encodeFile } from "@/lib/context/reference-url";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, File, Folder } from "lucide-react";
 import { useTranslations } from "next-intl";
@@ -17,7 +18,7 @@ import type { OwnerWorkspace } from "@/lib/transport/frozen-chat/live";
 // One folder of the tree, read when it is first opened. Entries come back folders first.
 type TreeScope =
   | { kind: "hosted"; agentId: number; workspaceAgentId: number }
-  | { kind: "owner"; key: string; workspace: OwnerWorkspace; selected?: string; choose: (path: string) => void };
+  | { kind: "owner"; key: string; workspace: OwnerWorkspace; visible: boolean; selected?: string; choose: (path: string) => void };
 
 function TreeFolder({ scope, path, depth }: {
   scope: TreeScope;
@@ -31,8 +32,9 @@ function TreeFolder({ scope, path, depth }: {
   const listing = useQuery({
     queryKey: ["workspace-dir", scope.kind === "owner" ? scope.key : scope.workspaceAgentId, path ?? ""],
     queryFn: ({ signal }) => scope.kind === "owner"
-      ? scope.workspace.list(path, signal)
+      ? scope.workspace.list(path === undefined ? undefined : encodeFile(path), signal)
       : client.listWorkspaceDir(scope.workspaceAgentId, path, signal),
+    enabled: scope.kind !== "owner" || scope.visible,
     staleTime: 10_000,
   });
   const indent = { paddingLeft: `${8 + depth * 12}px` };
@@ -50,7 +52,7 @@ function TreeFolder({ scope, path, depth }: {
       {listing.data.entries.map((entry) => {
         const isDir = entry.kind === "dir";
         const expanded = open.has(entry.path);
-        const selected = !isDir && (scope.kind === "owner" ? scope.selected === entry.path :
+        const selected = !isDir && (scope.kind === "owner" ? scope.selected?.split("#", 1)[0] === encodeFile(entry.path) :
           sameFile(activeFile, { agentId: scope.agentId, machineAgentId: scope.workspaceAgentId, path: entry.path }));
         return (
           <li key={entry.path} role="treeitem" aria-expanded={isDir ? expanded : undefined} aria-selected={selected}>
@@ -66,7 +68,7 @@ function TreeFolder({ scope, path, depth }: {
                     return next;
                   });
                 }
-                else if (scope.kind === "owner") scope.choose(entry.path);
+                else if (scope.kind === "owner") scope.choose(encodeFile(entry.path));
                 else useWorkspaceFileStore.getState().openFile({ agentId: scope.agentId, machineAgentId: scope.workspaceAgentId, path: entry.path });
               }}
               className={cn(
@@ -138,9 +140,10 @@ export function FileTree({ agentId, workspaceAgentId, onWorkspaceChange }: {
   );
 }
 
-export function OwnerFileTree({ workspace, scope, selected, choose }: {
+export function OwnerFileTree({ workspace, scope, selected, choose, visible = true }: {
   workspace: OwnerWorkspace;
   scope: string;
+  visible?: boolean;
   selected?: string;
   choose: (path: string) => void;
 }) {
@@ -149,7 +152,7 @@ export function OwnerFileTree({ workspace, scope, selected, choose }: {
     <nav data-testid="file-tree" aria-label={t("filesPath")} className={cn("w-56 max-w-full shrink-0 border-r", MIN_H_0, FLEX, FLEX_COL)}>
       <ScrollArea className={cn(FLEX_1, MIN_H_0)}>
         <div className="py-1">
-          <TreeFolder key={scope} scope={{ kind: "owner", workspace, key: scope, selected, choose }} path={undefined} depth={0} />
+          <TreeFolder key={scope} scope={{ kind: "owner", workspace, key: scope, selected, choose, visible }} path={undefined} depth={0} />
         </div>
       </ScrollArea>
     </nav>

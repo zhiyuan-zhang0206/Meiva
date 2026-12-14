@@ -13,10 +13,10 @@ from typing import BinaryIO, Literal, Self
 import zstandard
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from base.agents.history.timeline_item import TimelineItem
 from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.codex.transcript.output_evidence import (
     codex_input_timestamp,
-    codex_root_tool_outcomes,
     inspect_codex_rows,
 )
 from base.lm.harness.codex.transcript.window import (
@@ -32,19 +32,15 @@ from base.lm.harness.session.evidence.model import (
     RecordBinding,
 )
 from base.lm.harness.session.evidence.record import RecordRow, file_signature, jsonl_rows
-from base.lm.harness.session.transcript.entries import ToolStatus
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
-from services.agent_runner.agent_host.invocation.owner_turn_types import (
-    OwnerWorkName,
-    OwnerWorkStep,
-)
 
-from .work_steps import safe_work_name
+from .work_record import project_work_record
 
 # meiva:link base/lm/harness/docs/owner-turn.md
 
 _BOUNDARY_BYTES = 64
 _DISCARD_BYTES = 128 * 1024
+_MAX_RECOVERY_BYTES = 128 * 1024 * 1024
 
 
 class CodexOwnerRecordError(RuntimeError): ...
@@ -246,6 +242,55 @@ def prove_codex_owner_turn(
     )
 
 
+def recover_codex_owner_turn(
+    home: Path, session_id: str, turn_id: str, input_key: str
+) -> CodexOwnerRecord:
+    path = _plain_rollout(home, session_id)
+    if path is None:
+        raise CodexOwnerRecordError("Codex rollout is missing from its provider home")
+    with _open_record(path) as (stream, opened):
+        if opened.st_size > _MAX_RECOVERY_BYTES:
+            raise CodexOwnerRecordError("Codex rollout exceeds its recovery read budget")
+        header = _head(stream, session_id)
+        start = _recovery_start(stream, opened.st_size, turn_id, input_key)
+        floor = CodexRecordFloor(
+            start,
+            opened.st_dev,
+            opened.st_ino,
+            sha256(header).hexdigest(),
+            _boundary(stream, start),
+        )
+        return prove_codex_owner_turn(home, session_id, turn_id, input_key, floor=floor)
+
+
+def _recovery_start(stream: BinaryIO, size: int, turn_id: str, input_key: str) -> int:
+    start: int | None = None
+    matches = 0
+    while (offset := stream.tell()) < size:
+        line = stream.readline(min(MAX_BLOCK_BYTES + 1, size - offset))
+        if len(line) > MAX_BLOCK_BYTES:
+            raise CodexOwnerRecordError("Codex rollout row exceeds its read budget")
+        row = _rows(line)[0].fields
+        payload = row.get("payload")
+        if row.get("type") != "event_msg" or not is_object_dict(payload):
+            continue
+        if start is None and payload.get("turn_id") == turn_id:
+            if payload.get("type") != "task_started":
+                raise CodexOwnerRecordError("Codex recovery turn has no leading start")
+            start = offset
+        item = payload.get("item")
+        if (
+            payload.get("type") == "item_completed"
+            and is_object_dict(item)
+            and item.get("type") == "UserMessage"
+            and item.get("client_id") == input_key
+        ):
+            matches += 1
+    if start is None or matches != 1:
+        raise CodexOwnerRecordError("Codex recovery requires a unique submitted input")
+    return start
+
+
 def _skip_to(stream: BinaryIO, offset: int, *, current: int) -> None:
     if stream.seekable():
         _ = stream.seek(offset)
@@ -307,34 +352,11 @@ def read_codex_reply_with_work(
     input_key: str,
     *,
     public_text: Callable[[str], str | None],
-) -> tuple[str, tuple[OwnerWorkStep, ...]] | None:
+) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
     raw, rows = _sealed_reply(home, evidence)
-    if (body := public_text(raw)) is None:
-        return None
     if input_key != evidence.input_key:
-        return body, ()
-    return body, _project_work(rows, evidence)
-
-
-def _project_work(
-    rows: tuple[RecordRow, ...], evidence: CodexOwnerRecord
-) -> tuple[OwnerWorkStep, ...]:
-    names: dict[str, tuple[OwnerWorkName, ToolStatus]] = {}
-    duplicates: set[str] = set()
-    for identifier, tool, status in codex_root_tool_outcomes(
-        rows, evidence.input_key, evidence.turn_id
-    ):
-        if identifier in names:
-            duplicates.add(identifier)
-        elif status is not ToolStatus.BACKGROUND:
-            names[identifier] = (safe_work_name(tool), status)
-    visible = (feature for identifier, feature in names.items() if identifier not in duplicates)
-    return tuple(
-        OwnerWorkStep(
-            id=str(index), name=name, status="completed" if status is ToolStatus.OK else "failed"
-        )
-        for index, (name, status) in enumerate(visible, 1)
-    )
+        return None
+    return public_text(raw), project_work_record("codex", input_key, rows)
 
 
 def _sealed_reply(home: Path, evidence: CodexOwnerRecord) -> tuple[str, tuple[RecordRow, ...]]:

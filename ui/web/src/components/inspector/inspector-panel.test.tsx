@@ -509,7 +509,8 @@ describe("InspectorPanel", () => {
     const clusterButton = within(section!).getByText("cluster-watchdog").closest("button")!;
     expect(clusterButton.querySelector(".agent-title-working")?.textContent).toBe("cluster-watchdog");
     expect(within(clusterButton).getByTestId("schedule-scope-cluster").textContent).toBe("Cluster");
-    const clusterTiming = within(clusterButton).getByText("every 5m · in 5m");
+    const clusterTiming = within(clusterButton).getByText("in 5m").parentElement!;
+    expect(clusterTiming.textContent).toBe("every 5m · in 5m");
     expect(clusterTiming.className).toContain("text-muted-foreground");
     expect(clusterButton.getAttribute("title")).toContain("cron */5 * * * *");
     expect(clusterButton.getAttribute("title")).toContain("gateway");
@@ -536,7 +537,7 @@ describe("InspectorPanel", () => {
     const dailyButton = within(section!).getByText("daily-digest").closest("button")!;
     expect(dailyButton.querySelector(".agent-title-working")).toBeNull();
     expect(within(dailyButton).queryByTestId("schedule-scope-cluster")).toBeNull();
-    expect(within(dailyButton).getByText("daily · in 4h")).toBeTruthy();
+    expect(within(dailyButton).getByText("in 4h").parentElement?.textContent).toBe("daily · in 4h");
     fireEvent.click(dailyButton);
     expect(useStore.getState().settingsModal).toEqual({
       open: true,
@@ -545,7 +546,7 @@ describe("InspectorPanel", () => {
     });
 
     const onceButton = within(section!).getByText("one-shot-check").closest("button")!;
-    expect(within(onceButton).getByText("once · in 30m")).toBeTruthy();
+    expect(within(onceButton).getByText("in 30m").parentElement?.textContent).toBe("once · in 30m");
 
     const pausedButton = within(section!).getByText("paused-job").closest("button")!;
     expect(pausedButton.querySelector(".agent-title-working")).toBeNull();

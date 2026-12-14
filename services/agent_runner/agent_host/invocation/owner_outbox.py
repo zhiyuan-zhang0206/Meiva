@@ -1,5 +1,6 @@
 # meiva:link docs/history/2026-12-12/node-read-state-outbox.md
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from sqlite3 import Connection
 from uuid import UUID
@@ -7,10 +8,20 @@ from uuid import UUID
 from pydantic import ValidationError
 
 from base.agents.incarnation.identity import parse_agent_uuid
+from base.agents.to_user.delivery.read_state import PublicationReadState
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.api_contracts.user_delivery import PublicationReadResult
-from base.cluster.authority.peer_contract.trust import PeerContractError
-from base.cluster.authority.peer_contract.user_origin import AuthorizedUserOrigin, ReadStateAction
+from base.cluster.authority.peer_contract.publication_read_ack import (
+    PublicationReadAck,
+    sign_publication_read_ack,
+)
+from base.cluster.authority.peer_contract.trust import ClusterTrust, PeerContractError
+from base.cluster.authority.peer_contract.user_origin import (
+    AuthorizedUserOrigin,
+    ReadStateAction,
+    UserOriginScopeError,
+    verify_user_origin,
+)
 from base.host.boundary.untyped import object_of, object_sequence
 
 _SCOPE_SCHEMA = """
@@ -319,3 +330,37 @@ def validate_publication_read_result(raw: bytes) -> None:
         raise PublicationOutboxAttemptError("invalid committed publication read result") from exc
     if not 0 <= result.seen_id <= MAX_SEQ or result.model_dump_json().encode("utf-8") != raw:
         raise PublicationOutboxAttemptError("publication read result is not canonical")
+
+
+def sign_committed_publication_read_state(
+    proof: AuthorizedUserOrigin,
+    committed: PublicationReadState,
+    *,
+    sign: Callable[[bytes], bytes],
+) -> tuple[PublicationReadAck, bytes]:
+    revision = committed.manual_unread_revision
+    result = (
+        PublicationReadResult(
+            seen_id=committed.seen_id,
+            manual_unread_revision=None if revision is None else str(revision),
+        )
+        .model_dump_json()
+        .encode("utf-8")
+    )
+    return sign_publication_read_ack(proof, result, sign=sign), result
+
+
+def verify_local_outbox_origin(
+    trust: ClusterTrust, proof: AuthorizedUserOrigin, *, ingress_node: str
+) -> AuthorizedUserOrigin:
+    request = proof.request
+    if request.ingress_node != ingress_node:
+        raise UserOriginScopeError("outbox commands must originate at this node")
+    return verify_user_origin(
+        trust,
+        request,
+        local_node=request.audience_node,
+        target_agent=request.target_agent,
+        action=request.action,
+        body=proof.body,
+    )

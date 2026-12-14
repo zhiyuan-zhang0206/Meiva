@@ -209,7 +209,7 @@ export function useTimelineGroupWindow({
 
   const activeGroup = groups.length - 1;
   const hasActiveOwnerWork = groups.some((group) => group.kind === "turn" &&
-    group.members[0]?.item.ownerWorkStep?.active === true);
+    (group.members.at(0) ?? group.prompt)?.item.ownerWorkTurn?.active === true);
   const groupEntries = useMemo<GroupEntry[]>(() => groups.map((group, index) => {
     const groupKey = activeTurnKeys.turnOverrideKeys[index];
     const virtualKey = activeTurnKeys.virtualKeys[index];
@@ -217,7 +217,7 @@ export function useTimelineGroupWindow({
     // Manual toggles take precedence over the live expansion preference,
     // including when the turn settles.
     // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
-    const ownerWork = group.kind === "turn" ? group.members[0]?.item.ownerWorkStep : undefined;
+    const ownerWork = group.kind === "turn" ? (group.members.at(0) ?? group.prompt)?.item.ownerWorkTurn : undefined;
     const isLiveTurn = group.kind === "turn" && turnActive &&
       (ownerWork?.active ?? (!hasActiveOwnerWork && index === activeGroup));
     const runExpanded = group.kind === "turn" && group.hasDetails && (turnOverrides.has(groupKey)
@@ -306,7 +306,7 @@ export function TimelineGroupList({
       : `canonical:${item.item_id}`;
     const config = cardConfigFor(item);
     const streaming =
-      streamingCode && index === items.length - 1 && item.kind === "agent_code" && !item.ownerWorkStep;
+      streamingCode && index === items.length - 1 && item.kind === "agent_code" && !item.ownerWorkTurn;
 
     if (config === null) {
       return (
@@ -359,7 +359,8 @@ export function TimelineGroupList({
     return null;
   }, [items]);
   const lastKnownMs = trailingMessagesSinceMs(groups) ?? lastItemTimeMs;
-  const emptyBlockStartMs =
+  const ownerInput = lastGroup?.kind === "single" && lastGroup.member.item.ownerWorkTurn;
+  const emptyBlockStartMs = ownerInput ? activeTurnStartedAtMs :
     activeTurnStartedAtMs === null
       ? lastKnownMs
       : Math.max(activeTurnStartedAtMs, lastKnownMs ?? activeTurnStartedAtMs);
@@ -380,7 +381,8 @@ export function TimelineGroupList({
             const first = group.members.at(0);
             const anchor = first ?? group.prompt;
             if (!anchor) return null;
-            const turnId = first ? first.item.item_id : `_work.${anchor.item.item_id}`;
+            const ownerWork = anchor.item.ownerWorkTurn;
+            const turnId = ownerWork?.id ?? first?.item.item_id ?? `_work.${anchor.item.item_id}`;
             const rows = rowRange(virtualRange.start + offset);
             return (
               <TurnBlock
@@ -390,11 +392,13 @@ export function TimelineGroupList({
                 memberRanks={group.members.map((m) => `${m.rank}:${m.item.item_id}`)}
                 memberSources={group.members.map((m) => `${m.source}:${m.rank}:${m.item.item_id}`)}
                 summary={group.summary}
+                hasOwnerNote={group.members.some(({ item }) => item.ownerWorkTurn && item.kind === "agent_chat")}
                 hasDetails={group.hasDetails}
                 expanded={runExpanded}
                 onToggle={toggleTurn}
                 turnActive={isLiveTurn}
-                activeTurnStartedAtMs={isLiveTurn && !first?.item.ownerWorkStep ? emptyBlockStartMs : null}
+                ownerTurn={ownerWork !== undefined}
+                activeTurnStartedAtMs={isLiveTurn && !ownerWork ? emptyBlockStartMs : null}
                 liveWindow={isLiveTurn}
                 timelineSource={anchor.source}
                 displayRank={anchor.rank}

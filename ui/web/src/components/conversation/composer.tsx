@@ -188,6 +188,7 @@ export function Composer({
     session,
     objectUrls,
     composerLocked,
+    sendingRef,
     stageQueue,
     onUploadFiles,
     ownerUploads,

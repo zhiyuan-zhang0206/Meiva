@@ -85,13 +85,13 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
         list: async (path, signal) => readWorkspaceList(await scopedFileRequest(row, "workspace_files")(
           "files/list", signal, undefined, new URLSearchParams(path ? { path } : {}),
         )),
-        content: async (path, signal, sourceItemId) => readWorkspaceFile(await scopedFileRequest(row, "workspace_files")(
-          "files/content", signal, undefined, fileQuery(path, sourceItemId),
+        content: async (path, signal, sourceItemId, via) => readWorkspaceFile(await scopedFileRequest(row, "workspace_files")(
+          "files/content", signal, undefined, fileQuery(path, sourceItemId, via),
         ), sourceItemId !== undefined),
-        file: (path, signal, sourceItemId) => {
+        file: (path, signal, sourceItemId, via) => {
           const scoped = scopedFileRequest(row, "workspace_files");
           return ownerFileBlob((offset, version) => {
-            const query = fileQuery(path, sourceItemId);
+            const query = fileQuery(path, sourceItemId, via);
             query.set("offset", String(offset));
             if (version !== undefined) query.set("version", version);
             return scoped("files/raw", signal, undefined, query);
@@ -212,7 +212,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
         const receipt = await request(resource(current, "inbox", new URLSearchParams({ generation: String(current.generation) })), undefined, {
           operation_key: operationKey, content, ...(quote ? { quote } : {}), ...(attachments.length > 0 ? { attachment_ids: attachments } : {}),
         });
-        checkLiveSubmission(receipt, current, operationKey);
+        return checkLiveSubmission(receipt, current, operationKey);
       };
     },
     async changeChatView(row: LiveChatAgent, change: LiveChatViewChange, key: string) {
@@ -241,9 +241,10 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
   };
 }
 
-function fileQuery(path: string, sourceItemId?: string): URLSearchParams {
+function fileQuery(path: string, sourceItemId?: string, via?: readonly string[]): URLSearchParams {
   const query = new URLSearchParams({ path });
   if (sourceItemId !== undefined) query.set("source_item_id", sourceItemId);
+  via?.forEach((step) => query.append("via", step));
   return query;
 }
 

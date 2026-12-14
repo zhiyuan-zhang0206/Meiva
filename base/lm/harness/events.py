@@ -100,6 +100,12 @@ class ToolResult:
     block: str | None = None
 
 
+def command_output_text(output: str, exit_code: int | None) -> str:
+    if exit_code is None or exit_code == 0:
+        return output
+    return f"Exit status {exit_code}\n{output}".rstrip()
+
+
 @dataclass(frozen=True, slots=True)
 class RateLimitObserved:
     status: str

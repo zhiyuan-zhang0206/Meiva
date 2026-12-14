@@ -60,6 +60,7 @@ class PendingQuestion(OpenQuestion):
 @dataclass(frozen=True, slots=True)
 class ResolvedQuestions:
     inbox_id: int
+    inserted: bool
 
 
 _IDS = TypeAdapter(list[int])
@@ -264,4 +265,4 @@ class OwnerQuestions:
                 inbox_id = accepted.receipt.inbox_id
                 _record(conn, generation, "answer", key, digest, _INBOX_ID.dump_json(inbox_id))
         self.writes.waker.wake(agent)
-        return ResolvedQuestions(inbox_id)
+        return ResolvedQuestions(inbox_id, inserted=previous is None)

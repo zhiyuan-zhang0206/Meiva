@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from pydantic import UUID7, AwareDatetime, BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.live_chat import ChatViewAction, ChatViewState
+from base.api_contracts.live_chat import ChatViewAction, ChatViewState, LiveSubagent
 from base.api_contracts.runtime_event import ConfirmedSeq
 from base.cluster.authority.peer_contract.placement import PlacementPrefix
 from base.cluster.authority.peer_contract.trust import (
@@ -169,6 +169,9 @@ class LiveOperatorAgent(_Wire):
     chat_view: ChatViewState | None = Field(default=None, exclude_if=_unset)
     active_schedules: tuple[ActiveSchedule, ...] | None = Field(default=None, exclude_if=_unset)
     owner_model: LiveOwnerModel | None = Field(default=None, exclude_if=_unset)
+    subagents: tuple[LiveSubagent, ...] | None = Field(default=None, exclude_if=_unset)
+    worker_parent: UUID7 | None = Field(default=None, exclude_if=_unset)
+    worker: LiveSubagent | None = Field(default=None, exclude_if=_unset)
 
 
 def live_operations(grant: OperatorPeerGrant) -> LiveOperations:
@@ -259,10 +262,15 @@ class OperatorAttempt:
 def permits_operator_payload(
     grant: OperatorPeerGrant, action: OperatorAction, values: dict[str, JsonValue]
 ) -> bool:
-    needs_timeline = (action in {"send", "attachment"} and values.get("quote") is not None) or (
-        action == "workspace_files" and values.get("source_item_id") is not None
+    if action == "workspace_files" and (source := values.get("source_item_id")) is not None:
+        if isinstance(source, str) and source.startswith("owner-doc:"):
+            return "workspace_document" in grant.actions
+        return "timeline" in grant.actions
+    return (
+        action not in {"send", "attachment"}
+        or values.get("quote") is None
+        or "timeline" in grant.actions
     )
-    return not needs_timeline or "timeline" in grant.actions
 
 
 def operator_attempt(

@@ -147,7 +147,7 @@ async def _assert_refused_sources(client: httpx.AsyncClient, report: Path, unlin
     href = report.as_uri() + "#heading"
     params = {"generation": 0, "path": href}
     prior = f"owner-prior:{AGENT}:{_PRIOR}"
-    assert (await client.get(f"{_FILES}/content", params=params)).status_code == 404
+    assert (await client.get(f"{_FILES}/content", params=params)).status_code == 403
     for source in (
         f"owner-prior:{AGENT}:{_USER_PRIOR}",
         f"owner-prior:{OTHER_AGENT}:{_PRIOR}",
@@ -161,12 +161,12 @@ async def _assert_refused_sources(client: httpx.AsyncClient, report: Path, unlin
     assert other.status_code == 404
     supplied = {**params, "source_item_id": prior}
     refused = await client.get(f"{_FILES}/content", params={**supplied, "path": unlinked.as_uri()})
-    assert refused.status_code == 404
+    assert refused.status_code == 403
     remote = report.as_uri().replace("file://", "file://ingress", 1)
     assert (
         await client.get(f"{_FILES}/content", params={**supplied, "path": remote})
-    ).status_code == 404
-    assert (await client.get(f"{_FILES}/list", params=supplied)).status_code == 400
+    ).status_code == 403
+    assert (await client.get(f"{_FILES}/list", params=supplied)).status_code == 403
     assert (
         await client.get(f"{_FILES}/content", params={**params, "source_item_id": ""})
     ).status_code == 422
@@ -247,3 +247,72 @@ async def test_message_file_sources_require_both_grants_and_preserve_ordinary_re
             f"{_FILES}/content", params={"generation": 0, "path": "ordinary.md"}
         )
         assert ordinary.status_code == (200 if actions == ["workspace_files"] else 404)
+
+
+async def test_owner_documents_authorize_nested_links_and_images(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    async with _relay(
+        tmp_path.resolve(), unused_tcp_port_factory, ["workspace_document", "workspace_files"]
+    ) as (client, owner):
+        workspace = owner / "workspace"
+        external = owner / "repository"
+        external.mkdir()
+        report = external / "README.md"
+        sibling = owner / "workspaces" / "1818" / "reports" / "shared.md"
+        sibling.parent.mkdir(parents=True)
+        _ = sibling.write_text(_SHOWN)
+        nested = external / "review \u5de5\u4f5c.md"
+        _ = nested.write_text(_SHOWN)
+        image = external / "plot.png"
+        _ = image.write_bytes(b"image fixture")
+        _ = report.write_text(
+            f'[Details]({nested.name.replace(" ", "%20")}#L10-20)\n<img src="./plot.png">'
+        )
+        _ = (workspace / "to_user.md").write_text(f'<a href="{report.as_uri()}">README</a>')
+        _ = (workspace / "ongoing.md").write_text(f"[Sibling]({sibling.as_uri()}#summary)")
+        secrets = owner / "state" / "report.md"
+        _ = secrets.write_text("private")
+        _ = (workspace / "to_user.md").write_text(
+            (workspace / "to_user.md").read_text() + f"\n\n[Secret]({secrets.as_uri()})"
+        )
+        source = f"owner-doc:{AGENT}:0:to-user"
+        opened = await client.get(
+            f"{_FILES}/content",
+            params={"generation": 0, "path": report.as_uri(), "source_item_id": source},
+        )
+        assert opened.status_code == 200, opened.text
+        png = await client.get(
+            f"{_FILES}/raw",
+            params={
+                "generation": 0,
+                "path": "./plot.png",
+                "source_item_id": source,
+                "via": report.as_uri(),
+            },
+        )
+        assert png.status_code == 200, png.text
+        assert WorkspaceFileChunk.model_validate_json(png.content).content_type == "image/png"
+        for path, via, status in [
+            (nested.name.replace(" ", "%20") + "#L10-20", report.as_uri(), 200),
+            ("plot.png", nested.as_uri(), 403),
+            (secrets.as_uri(), None, 403),
+        ]:
+            params: dict[str, int | str] = {"generation": 0, "path": path, "source_item_id": source}
+            if via is not None:
+                params["via"] = via
+            result = await client.get(f"{_FILES}/content", params=params)
+            assert result.status_code == status, result.text
+        for path, generation, status, code in [
+            (sibling.as_uri() + "#summary", 0, 200, None),
+            ("missing.md", 0, 404, "file_not_found"),
+            (".env", 0, 403, "file_outside_scope"),
+            ("missing.md", 1, 409, None),
+        ]:
+            params = {"generation": generation, "path": path}
+            if status == 200:
+                params["source_item_id"] = f"owner-doc:{AGENT}:0:ongoing"
+            result = await client.get(f"{_FILES}/content", params=params)
+            assert result.status_code == status, result.text
+            if code is not None:
+                assert result.json()["code"] == code

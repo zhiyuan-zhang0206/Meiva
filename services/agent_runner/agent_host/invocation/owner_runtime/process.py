@@ -66,14 +66,18 @@ from .peer.machine_peer_wire import (
     MachineScheduleGrant,
     verify_machine_schedule_grant,
 )
-from .peer.operator_activity import OperatorActivity
-from .peer.operator_relay import OperatorRelay, load_operator_grants
+from .peer.operator_activity import (
+    OperatorActivity,
+    WorkerIdentity,
+    managed_worker,
+)
+from .peer.operator_relay import OperatorRelay, configure_operator_relay
 from .peer.operator_wire import MAX_OPERATOR_REQUEST, OPERATOR_PEER_PATH
 from .peer.owner_status import LiveOwnerStatusPeer, owner_status
 from .peer.queue_workers import QueueWake, monitor_residents, run_inbox, run_outbox, sweep_queues
 from .provider_settings import harness_config, harness_configs_for, live_handoff_models
 from .provision import ProvisionedNode, ensure_placement_directory, provision
-from .routes import LocalRoutes, local_operator_routes
+from .routes import LocalRoutes, local_operator_routes, operator_worker_identities
 from .schedules import ScheduleLaunch, start_schedule_tasks
 
 _log = logging.getLogger(__name__)
@@ -164,9 +168,11 @@ def _owner_turns(
             return await asyncio.to_thread(read_native_owner_reply, writes, agent, result)
         return await harness.read_reply(agent, result)
 
+    loop = asyncio.get_running_loop()
+
     def timeline_changed(agent: UUID, generation: int) -> None:
         if watch is not None:
-            watch.publish(agent, generation, TimelineHead())
+            _ = loop.call_soon_threadsafe(watch.publish, agent, generation, TimelineHead())
 
     turns = OwnerTurnExecutor(
         writes,
@@ -327,6 +333,7 @@ class _BirthWorkers:
     turns: OwnerTurnExecutor
     roster: dict[UUID, Harness]
     births: dict[UUID, ManagedBirthFacts]
+    workers: dict[UUID, WorkerIdentity]
 
     def start(self, agent: UUID) -> None:
         poll_s = self.process.config.poll_s
@@ -368,6 +375,9 @@ class _BirthWorkers:
         self.harness.register_birth(entry.agent, settings)
         self.roster[entry.agent] = entry.harness
         self.births[entry.agent] = facts
+        worker = managed_worker(facts, settings.model)
+        if worker is not None:
+            self.workers[entry.agent] = worker
         self.known.add(OriginPrincipal(f"agent:{entry.agent}"))
         self.active.add(entry.agent)
         self.start(entry.agent)
@@ -401,6 +411,14 @@ async def _run_live_services(
     births = {
         entry.agent: facts for entry in config.agents if (facts := entry.managed_birth) is not None
     }
+    worker_identities = await asyncio.to_thread(
+        operator_worker_identities,
+        config,
+        writes,
+        provisioned.aliases,
+        provider_roster,
+        euid=process.euid,
+    )
     async with asyncio.TaskGroup() as tasks, AsyncExitStack() as listeners:
         workers = _BirthWorkers(
             tasks,
@@ -418,6 +436,7 @@ async def _run_live_services(
             turns,
             provider_roster,
             births,
+            worker_identities,
         )
         birth_service = None
         if managed is not None:
@@ -452,13 +471,26 @@ async def _run_live_services(
             workspaces={entry.agent: entry.workspace for entry in config.agents},
             linked_files=process.linked_files,
             questions=OwnerQuestions(writes, process.clock.now),
+            prove_reconciliation=harness.prove_reconciliation,
         )
         models = live_handoff_models(harness_configs)
         operator_activity = OperatorActivity(
-            writes, provider_roster, provisioned.aliases, harness.schedule_work, models
+            writes,
+            provider_roster,
+            provisioned.aliases,
+            harness.schedule_work,
+            models,
+            worker_identities,
         )
-        operator_relay = _operator_relay(
-            process, writes, provisioned.trust, peer, local_routes, operator_activity
+        operator_relay = configure_operator_relay(
+            config,
+            writes,
+            provisioned.trust,
+            local_routes.apply_operator,
+            operator_activity,
+            transport=None if peer is None else (peer.exchange, peer.sign),
+            nonce=process.read_nonce,
+            now=process.clock.now,
         )
         live_status = owner_status(
             config,
@@ -509,43 +541,6 @@ async def _run_live_services(
         await listeners.aclose()
         inbox.stop()
         outbox.stop()
-
-
-def _operator_relay(
-    process: OwnerProcess,
-    writes: OwnerLocalWrites,
-    trust: ClusterTrust,
-    peer: "_PeerWorker | None",
-    routes: LocalRoutes,
-    activity: OperatorActivity,
-) -> OperatorRelay | None:
-    config = process.config
-    if not config.operator_peer_grants:
-        return None
-    grants = load_operator_grants(
-        tuple(grant.evidence() for grant in config.operator_peer_grants), trust, node=config.node
-    )
-    if (peer is None or process.read_nonce is None) and any(
-        grant.ingress != grant.audience for grant in grants
-    ):
-        raise ValueError("Remote operator relay needs an enrolled peer listener and request nonce")
-    if peer is not None and any(
-        grant.ingress == config.node
-        and grant.audience != config.node
-        and grant.audience not in peer.config.endpoints
-        for grant in grants
-    ):
-        raise ValueError("operator relay grant has no enrolled peer endpoint")
-    return OperatorRelay(
-        writes,
-        routes.apply_operator,
-        grants,
-        None if peer is None else peer.exchange,
-        None if peer is None else peer.sign,
-        process.read_nonce,
-        process.clock.now,
-        activity.read,
-    )
 
 
 def _start_peer_workers(

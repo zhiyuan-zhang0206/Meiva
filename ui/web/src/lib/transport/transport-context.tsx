@@ -2,7 +2,7 @@
 
 import { createContext, useContext, type ReactNode } from "react";
 
-import type { AgentUuid, AnswerQuestions, BackendTimelineItem, ChatQuote, ConversationAddress, LiveChatViewChange, QuestionDisplay, LiveConversationLink, LiveInspectorMetadata, LiveWorkspaceDocument, LiveWorkspaceDocumentKind } from "../contracts/types";
+import type { AgentUuid, AnswerQuestions, BackendTimelineItem, ChatQuote, ConversationAddress, LiveChatViewChange, QuestionDisplay, PendingChatMessage, LiveConversationLink, LiveInspectorMetadata, LiveWorkspaceDocument, LiveWorkspaceDocumentKind } from "../contracts/types";
 
 import type { OwnerAttachmentUpload, OwnerWorkspace } from "./frozen-chat/live";
 import type { Api } from "./gateway/api-factory";
@@ -62,6 +62,7 @@ export interface LiveWorkspaceFile {
   readonly lineRange?: string;
   readonly sourceItemId?: string;
   readonly anchor?: string;
+  readonly via?: readonly string[];
 }
 
 export interface LiveContinuationView {
@@ -74,13 +75,18 @@ export interface LiveContinuationView {
   readonly attachmentUploads?: OwnerAttachmentUpload;
   readonly readAttachment?: (id: string, signal: AbortSignal) => Promise<Blob>;
   readonly workspaceFile?: LiveWorkspaceFile;
-  readonly openWorkspaceFile?: (path: string | undefined, lineRange?: string, sourceItemId?: string) => void;
+  readonly workspaceTabs?: readonly LiveWorkspaceFile[];
+  readonly closeWorkspaceTab?: (file: LiveWorkspaceFile) => void;
+  readonly openWorkspaceFile?: (path: string | undefined, lineRange?: string, sourceItemId?: string, via?: readonly string[]) => void;
   readonly readDocument: (kind: LiveWorkspaceDocumentKind, signal: AbortSignal) => Promise<LiveWorkspaceDocument>;
   readonly available: boolean;
   readonly loading: boolean;
   readonly items: readonly BackendTimelineItem[];
   readonly status: ReactNode;
   readonly hasActiveWork: boolean;
+  readonly activeTurnStartedAt?: string | null;
+  readonly pendingMessages?: readonly PendingChatMessage[];
+  readonly serverClockOffsetMs?: number;
   readonly canSend: boolean;
   readonly canStop: boolean;
   readonly pendingQuestions?: readonly QuestionDisplay[];

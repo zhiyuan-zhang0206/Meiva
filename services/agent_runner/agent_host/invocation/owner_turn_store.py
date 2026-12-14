@@ -3,8 +3,9 @@ from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from hashlib import sha256
-from sqlite3 import SQLITE_CONSTRAINT_CHECK, Connection, Error, IntegrityError
+from sqlite3 import Connection
 
+from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.sqlite_store import OwnerInboundFact
 from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
@@ -12,7 +13,6 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnRecord,
     OwnerTurnResult,
     OwnerTurnStatus,
-    OwnerWorkStep,
 )
 
 _SCHEMA = """
@@ -57,143 +57,112 @@ _SELECT = (
 )
 
 
-LEGACY_WORK_STEP_LIMIT = 64
 _WORK_SCHEMA = """
-CREATE TABLE IF NOT EXISTS owner_turn_work_steps (
+CREATE TABLE IF NOT EXISTS owner_turn_work_items (
     inbox_id INTEGER NOT NULL REFERENCES owner_turns(inbox_id),
-    generation INTEGER NOT NULL CHECK (generation >= 0),
-    ordinal INTEGER NOT NULL CHECK (ordinal > 0),
-    name TEXT NOT NULL,
-    status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'failed')),
-    PRIMARY KEY (generation, inbox_id, ordinal)
-) STRICT, WITHOUT ROWID
+    generation INTEGER NOT NULL,
+    item_id TEXT NOT NULL,
+    item_json TEXT NOT NULL,
+    UNIQUE (generation, inbox_id, item_id)
+) STRICT
 """
-_LEGACY_WORK_SCHEMA = (
-    _WORK_SCHEMA.strip()
-    .replace("CREATE TABLE IF NOT EXISTS", "CREATE TABLE", 1)
-    .replace("ordinal > 0", f"ordinal BETWEEN 1 AND {LEGACY_WORK_STEP_LIMIT}", 1)
-)
-_WORK_UPSERT = """
-INSERT INTO owner_turn_work_steps (inbox_id, generation, ordinal, name, status)
-VALUES (?, ?, ?, ?, ?)
-ON CONFLICT (generation, inbox_id, ordinal) DO UPDATE SET status = excluded.status
-WHERE owner_turn_work_steps.name = excluded.name
-  AND owner_turn_work_steps.status = 'running' AND excluded.status <> 'running'
+_TIMING_SCHEMA = """
+CREATE TABLE IF NOT EXISTS owner_turn_timing (
+    inbox_id INTEGER PRIMARY KEY REFERENCES owner_turns(inbox_id),
+    started_at TEXT NOT NULL,
+    ended_at TEXT
+) STRICT
 """
 
 
-def write_work_step(conn: Connection, generation: int, inbox_id: int, step: OwnerWorkStep) -> bool:
+def write_work_step(conn: Connection, generation: int, inbox_id: int, item: TimelineItem) -> bool:
     if not conn.in_transaction:
-        raise ValueError("A Chat work step requires the current turn transaction")
+        raise ValueError("A Chat work item requires the current turn transaction")
     _ = conn.execute(_WORK_SCHEMA)
-    ordinal = int(step.id)
-    parameters = (inbox_id, generation, ordinal, step.name, step.status)
-    try:
-        return conn.execute(_WORK_UPSERT, parameters).rowcount == 1
-    except IntegrityError as error:
-        if (
-            ordinal <= LEGACY_WORK_STEP_LIMIT
-            or error.sqlite_errorcode != SQLITE_CONSTRAINT_CHECK
-            or not _has_legacy_work_step_schema(conn)
-        ):
-            raise
-        return _upgrade_and_write_work_step(conn, parameters)
-
-
-def _upgrade_and_write_work_step(
-    conn: Connection, parameters: tuple[int, int, int, str, str]
-) -> bool:
-    _ = conn.execute("SAVEPOINT work_steps_upgrade")
-    try:
-        _upgrade_work_step_schema(conn)
-        changed = conn.execute(_WORK_UPSERT, parameters).rowcount == 1
-        _ = conn.execute("RELEASE work_steps_upgrade")
-    except BaseException:
-        if conn.in_transaction:
-            try:
-                _ = conn.execute("ROLLBACK TO work_steps_upgrade")
-                _ = conn.execute("RELEASE work_steps_upgrade")
-            except Error:
-                conn.close()
-                raise
-        raise
-    return changed
-
-
-def _has_legacy_work_step_schema(conn: Connection) -> bool:
-    actual = object_of(
-        conn.execute(
-            "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'owner_turn_work_steps'"
-        ).fetchone
+    cursor = conn.execute(
+        """
+        INSERT INTO owner_turn_work_items (inbox_id, generation, item_id, item_json)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT (generation, inbox_id, item_id) DO UPDATE SET item_json = excluded.item_json
+        WHERE owner_turn_work_items.item_json <> excluded.item_json
+        """,
+        (inbox_id, generation, item.item_id, item.model_dump_json(exclude_none=True)),
     )
-    match actual:
-        case (str() as sql,):
-            return (
-                sql.strip().replace(
-                    'CREATE TABLE "owner_turn_work_steps"', "CREATE TABLE owner_turn_work_steps", 1
-                )
-                == _LEGACY_WORK_SCHEMA
-            )
-        case _:
-            return False
-
-
-def _upgrade_work_step_schema(conn: Connection) -> None:
-    objects = object_sequence(
-        conn.execute(
-            "SELECT sql FROM sqlite_schema WHERE tbl_name = 'owner_turn_work_steps' "
-            "AND type IN ('index', 'trigger') AND sql IS NOT NULL ORDER BY type, name"
-        ).fetchall()
-    )
-    _ = conn.execute(
-        _WORK_SCHEMA.replace("IF NOT EXISTS owner_turn_work_steps", "owner_turn_work_steps_new", 1)
-    )
-    _ = conn.execute("""
-        INSERT INTO owner_turn_work_steps_new (inbox_id, generation, ordinal, name, status)
-        SELECT inbox_id, generation, ordinal, name, status FROM owner_turn_work_steps
-        """)
-    _ = conn.execute("DROP TABLE owner_turn_work_steps")
-    _ = conn.execute("ALTER TABLE owner_turn_work_steps_new RENAME TO owner_turn_work_steps")
-    for row in objects:
-        match row:
-            case (str() as sql,):
-                _ = conn.execute(sql)
-            case _:
-                raise ValueError("Work steps have an invalid SQLite schema object")
+    return cursor.rowcount == 1
 
 
 def read_work_steps(
     conn: Connection, generation: int, inbox_ids: Sequence[int]
-) -> dict[int, tuple[OwnerWorkStep, ...]]:
-    if (
-        not inbox_ids
-        or conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'owner_turn_work_steps'"
-        ).fetchone()
-        is None
-    ):
+) -> dict[int, tuple[TimelineItem, ...]]:
+    if not inbox_ids or not _table_exists(conn, "owner_turn_work_items"):
         return {}
     rows = object_sequence(
         conn.execute(
             """
-        SELECT inbox_id, ordinal, name, status FROM owner_turn_work_steps
+        SELECT inbox_id, item_json FROM owner_turn_work_items
         WHERE generation = ? AND inbox_id IN (SELECT value FROM json_each(?))
-        ORDER BY inbox_id, ordinal
+        ORDER BY inbox_id, rowid
         """,
             (generation, json.dumps(tuple(inbox_ids))),
         ).fetchall()
     )
-    grouped: dict[int, list[OwnerWorkStep]] = {}
+    grouped: dict[int, list[TimelineItem]] = {}
     for row in rows:
         match row:
-            case (int() as inbox_id, int() as ordinal, str() as name, str() as status):
-                step = OwnerWorkStep.model_validate(
-                    {"id": str(ordinal), "name": name, "status": status}
-                )
-                grouped.setdefault(inbox_id, []).append(step)
+            case (int() as inbox_id, str() as item_json):
+                grouped.setdefault(inbox_id, []).append(TimelineItem.model_validate_json(item_json))
             case _:
-                raise ValueError("Invalid Chat work step row")
-    return {inbox: tuple(steps) for inbox, steps in grouped.items()}
+                raise ValueError("Invalid Chat work item row")
+    return {inbox: tuple(items) for inbox, items in grouped.items()}
+
+
+def _table_exists(conn: Connection, name: str) -> bool:
+    return (
+        conn.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?", (name,)
+        ).fetchone()
+        is not None
+    )
+
+
+def start_turn_timing(conn: Connection, inbox_id: int, now: datetime) -> None:
+    _ = conn.execute(_TIMING_SCHEMA)
+    _ = conn.execute(
+        "INSERT INTO owner_turn_timing (inbox_id, started_at) VALUES (?, ?)",
+        (inbox_id, now.astimezone(UTC).isoformat()),
+    )
+
+
+def end_turn_timing(conn: Connection, inbox_id: int, now: datetime) -> None:
+    if _table_exists(conn, "owner_turn_timing"):
+        _ = conn.execute(
+            "UPDATE owner_turn_timing SET ended_at = ? WHERE inbox_id = ? AND started_at <= ?",
+            (now.astimezone(UTC).isoformat(), inbox_id, now.astimezone(UTC).isoformat()),
+        )
+
+
+def read_turn_timings(
+    conn: Connection, inbox_ids: Sequence[int]
+) -> dict[int, tuple[str, str | None]]:
+    if not inbox_ids or not _table_exists(conn, "owner_turn_timing"):
+        return {}
+    rows = object_sequence(
+        conn.execute(
+            """
+        SELECT inbox_id, started_at, ended_at FROM owner_turn_timing
+        WHERE inbox_id IN (SELECT value FROM json_each(?))
+        """,
+            (json.dumps(tuple(inbox_ids)),),
+        ).fetchall()
+    )
+    result: dict[int, tuple[str, str | None]] = {}
+    for row in rows:
+        match row:
+            case (int() as inbox_id, str() as start, (str() | None) as end):
+                result[inbox_id] = (start, end)
+            case _:
+                raise ValueError("Invalid Chat work timing row")
+    return result
 
 
 def record_directory_activity(conn: Connection, happened_at: datetime) -> None:

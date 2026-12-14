@@ -10,6 +10,7 @@ from uuid import UUID
 
 from loguru import logger
 
+from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.owner_write import AgentFrozenError, InboundRequest, NotCurrentOwnerError
 from base.agents.inbox.sqlite_store import (
     OwnerInboundFact,
@@ -26,9 +27,8 @@ from services.agent_runner.agent_host.invocation.owner_local import (
 )
 from services.agent_runner.agent_host.invocation.owner_native_stop import has_native_admission
 from services.agent_runner.agent_host.invocation.owner_turn_store import (
-    LEGACY_WORK_STEP_LIMIT,
+    end_turn_timing,
     ensure_turn_schema,
-    has_published_reply,
     has_turn_schema,
     latest_completed,
     latest_turn,
@@ -37,12 +37,14 @@ from services.agent_runner.agent_host.invocation.owner_turn_store import (
     publication_source_key,
     read_by_publication,
     read_turn,
+    read_turn_timings,
     read_work_steps,
     record_cancel_request,
     record_directory_activity,
     reply_publication_timestamp,
     set_running,
     settle_turn,
+    start_turn_timing,
 )
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerScopeCheck,
@@ -52,7 +54,6 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnRecord,
     OwnerTurnResult,
     OwnerTurnStatus,
-    OwnerWorkStep,
 )
 
 _TURN_INBOUND_KINDS = frozenset({"chat", "message"})
@@ -66,17 +67,18 @@ class OwnerTurnNotFoundError(LookupError): ...
 class OwnerTurnGenerationMismatchError(ValueError): ...
 
 
-type OwnerWorkOutput = tuple[str, tuple[OwnerWorkStep, ...]]
+type OwnerWorkOutput = tuple[str | None, tuple[TimelineItem, ...]]
 
 
 @dataclass(frozen=True, slots=True)
 class OwnerTimelineEntry:
     turn: OwnerTurnRecord | None
     fact: OwnerInboundFact
-    work_steps: tuple[OwnerWorkStep, ...]
+    work_steps: tuple[TimelineItem, ...]
     may_replay_work: bool
     received_at: str | None = None
     reply_created_at: str | None = None
+    timing: tuple[str, str | None] | None = None
 
 
 @dataclass(slots=True)
@@ -197,7 +199,10 @@ class OwnerTurnExecutor:
             _validate_claim(conn, agent, record, current_generation=state.placement.generation)
             if generation != record.generation or generation != state.placement.generation:
                 raise OwnerTurnGenerationMismatchError("owner turn belongs to another generation")
+            already_requested = record.cancel_requested
             record = record_cancel_request(conn, record)
+        if record.cancel_requested and not already_requested:
+            self._notify_timeline(agent, record.generation)
         self.signal_cancel(agent, record)
         return record
 
@@ -253,6 +258,8 @@ class OwnerTurnExecutor:
                         result, stopped = True, read_turn(conn, stopped_inbox_id)
                     case _:
                         raise ValueError("owner interrupt receipt has no original outcome")
+        if accepted.inserted:
+            self._notify_timeline(request.agent, accepted.receipt.generation)
         self.writes.waker.wake(request.agent)
         return result, stopped
 
@@ -316,7 +323,12 @@ class OwnerTurnExecutor:
                     result=result,
                     failure_reason=None,
                 )
-            return self._finish(conn, current, terminal)
+            settled = self._finish(conn, current, terminal)
+        if self.observe_activity is not None:
+            self.observe_activity(agent, settled)
+        self.writes.waker.wake(agent)
+        self._notify_timeline(agent, settled.generation)
+        return settled
 
     def read(self, agent: UUID, inbox_id: int) -> OwnerTurnRecord | None:
         if type(inbox_id) is not int or not 0 < inbox_id <= MAX_SEQ:
@@ -439,9 +451,9 @@ class OwnerTurnExecutor:
         ):
             if state.placement.generation != turn.generation:
                 raise OwnerTurnGenerationMismatchError("operator work history scope changed")
-            fact = read_inbound_fact(conn, agent, turn.inbox_id)
-            if fact is None or not has_published_reply(conn, fact, turn.generation):
-                raise OwnerTurnNotFoundError("operator work history no longer has a publication")
+            _require_claim_receipt(conn, agent, turn)
+            if read_turn(conn, turn.inbox_id) != turn:
+                raise OwnerTurnNotFoundError("work history no longer has this turn")
 
     async def read_publication_reply(self, agent: UUID, runtime_source_key: bytes) -> str | None:
         with self.writes.local_turn_transaction(agent, write=False) as (conn, state):
@@ -472,7 +484,9 @@ class OwnerTurnExecutor:
                 return None
             ensure_turn_schema(conn)
             running = set_running(conn, claim.inbound, generation=claim.generation)
-            record_directory_activity(conn, self.now())
+            now = self.now()
+            start_turn_timing(conn, running.inbox_id, now)
+            record_directory_activity(conn, now)
             return running, claim
 
     def _settle(
@@ -511,6 +525,8 @@ class OwnerTurnExecutor:
         self, conn: Connection, claim: OwnerTurnRecord, record: OwnerTurnRecord
     ) -> OwnerTurnRecord:
         now = self.now()
+        if record.status is not OwnerTurnStatus.RECONCILIATION_REQUIRED:
+            end_turn_timing(conn, claim.inbox_id, now)
         record_directory_activity(conn, now)
         if record.result is not None and record.result.reply_ref is not None:
             publication = append_publication_reference(
@@ -594,20 +610,26 @@ def _timeline_entries(
         ),
     )
     received = read_inbound_received_times(conn, tuple(fact.receipt.inbox_id for fact in facts))
+    timings = read_turn_timings(conn, tuple(fact.receipt.inbox_id for fact in facts))
     entries: list[OwnerTimelineEntry] = []
     for turn, fact in claimed:
         work = steps.get(fact.receipt.inbox_id, ())
         published = None if turn is None else reply_publication_timestamp(conn, turn)
         replay = (
             may_replay_work
-            and (not work or len(work) == LEGACY_WORK_STEP_LIMIT)
             and turn is not None
             and turn.generation == generation
-            and published is not None
+            and turn.result is not None
         )
         entries.append(
             OwnerTimelineEntry(
-                turn, fact, work, replay, received.get(fact.receipt.inbox_id), published
+                turn,
+                fact,
+                work,
+                replay,
+                received.get(fact.receipt.inbox_id),
+                published,
+                timings.get(fact.receipt.inbox_id),
             )
         )
     return tuple(entries)

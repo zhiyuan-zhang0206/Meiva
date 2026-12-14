@@ -3,14 +3,16 @@ import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
+from datetime import UTC
+from functools import partial
 from pathlib import Path
-from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
 from pydantic import ValidationError
 
 from base.agents.inbox.owner_write import (
     AgentFrozenError,
+    DeliveryResult,
     InboundRequest,
     LegacyOperatorRetryError,
     NotCurrentOwnerError,
@@ -26,14 +28,12 @@ from base.agents.incarnation.prior_messages import (
     PriorChatCursorStaleError,
     PriorChatPage,
     PriorChatPageUnavailableError,
-    read_prior_chat,
-    read_prior_chat_page,
 )
 from base.agents.messages.quote import owner_chat_payload
 from base.agents.to_user.owner_links import LinkedFilePolicy
 from base.agents.upload_delivery.owner_attachments import AttachmentConflictError
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.live_chat import is_chat_view_action
+from base.api_contracts.live_chat import TimelineHead, is_chat_view_action
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.daemon.health import RouteHandler
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
@@ -48,10 +48,14 @@ from services.agent_runner.agent_host.invocation.owner_turn import (
     OwnerTurnGenerationMismatchError,
     OwnerTurnNotFoundError,
 )
-from services.agent_runner.agent_host.invocation.owner_turn_types import OwnerScopeCheck
+from services.agent_runner.agent_host.invocation.owner_turn_types import (
+    OwnerScopeCheck,
+    OwnerTurnResult,
+    OwnerTurnStatus,
+)
 
-from .config import ManagedBirthFacts, StrictJSON
-from .history import HistoryEvidenceUnavailableError, read_history
+from .config import ManagedBirthFacts, NodeConfig, StrictJSON
+from .history import HistoryEvidenceUnavailableError, read_history, read_verified_directory_facts
 from .interactions.file_routes import OperatorFiles
 from .interactions.operator_contracts import (
     AgentSend,
@@ -60,6 +64,7 @@ from .interactions.operator_contracts import (
     OperatorCancelTurn,
     OperatorHistory,
     OperatorReadTurn,
+    OperatorReconcileTurn,
     OperatorResolveAlias,
     OperatorScopedWatch,
     OperatorSubmit,
@@ -72,11 +77,13 @@ from .interactions.operator_contracts import (
 from .interactions.operator_contracts import (
     operator_receipt as _receipt,
 )
+from .interactions.prior_timeline import read_prior_messages, read_prior_window
 from .interactions.questions import OwnerQuestions, ResolvedQuestions
 from .interactions.quote_admission import valid_owner_quote
 from .interactions.timeline_turn import render_timeline_entry, render_turn
 from .peer.chat_view import ChatViewSubmission, write_chat_view
 from .peer.live_chat import LiveChatWatch
+from .peer.operator_activity import WorkerIdentity, directory_worker, managed_worker
 from .peer.operator_relay import OperatorRelay
 from .peer.operator_wire import OperatorAction
 
@@ -152,6 +159,8 @@ class LocalRoutes:
     linked_files: LinkedFilePolicy | None = None
     questions: OwnerQuestions | None = None
 
+    prove_reconciliation: Callable[[UUID, str, str | None, str], OwnerTurnResult] | None = None
+
     def build(
         self,
         delivery: AgentMessageDelivery | None,
@@ -177,6 +186,8 @@ class LocalRoutes:
             ("POST", "/owner-local/operator-live-agents"): operator_roster
             or self.empty_operator_roster,
         }
+        if self.prove_reconciliation is not None:
+            routes["POST", "/owner-local/reconcile"] = _errors(self.reconcile_turn)
         if delivery is not None:
 
             async def send(body: bytes) -> JSONAnswer:
@@ -217,7 +228,7 @@ class LocalRoutes:
         if self.linked_files is None or workspace is None:
             return None
         roots = (path for path in self.workspaces.values() if path != workspace)
-        return replace(self.linked_files, protected=(*self.linked_files.protected, *roots))
+        return replace(self.linked_files, sibling_workspaces=tuple(roots))
 
     async def apply_operator(
         self,
@@ -256,6 +267,7 @@ class LocalRoutes:
                     self._linked_policy(workspace),
                     self.turns.read_reply,
                     alias,
+                    partial(self._timeline_changed, agent, generation),
                 )
                 return await files.respond(action, raw)
             if action == "send":
@@ -332,6 +344,8 @@ class LocalRoutes:
                 authorize,
             )
             if isinstance(answer, ResolvedQuestions):
+                if answer.inserted:
+                    self._timeline_changed(agent, generation)
                 return _json(
                     200,
                     {
@@ -421,7 +435,7 @@ class LocalRoutes:
                     409, {"code": "quote_unavailable", "error": "The quoted message is unavailable"}
                 )
 
-        def commit() -> dict[str, object]:
+        def commit() -> DeliveryResult:
             current = generation
             if current is None:
                 _, placement, _ = self.writes.read_route_snapshot(agent)
@@ -442,9 +456,16 @@ class LocalRoutes:
             )
             if result is None:
                 raise NotCurrentOwnerError("operator send returned no committed receipt")
-            return {**_receipt(result.receipt), "inserted": result.inserted}
+            return result
 
-        return _json(200, await asyncio.to_thread(commit))
+        result = await asyncio.to_thread(commit)
+        if result.inserted:
+            self._timeline_changed(agent, result.receipt.generation)
+        return _json(200, {**_receipt(result.receipt), "inserted": result.inserted})
+
+    def _timeline_changed(self, agent: UUID, generation: int) -> None:
+        if self.watch is not None:
+            self.watch.publish(agent, generation, TimelineHead())
 
     async def read_turn(self, body: bytes) -> JSONAnswer:
         query = OperatorReadTurn.model_validate_json(body)
@@ -455,6 +476,54 @@ class LocalRoutes:
         response = await render_turn(self.turns, agent, turn)
         status = 503 if response.get("reply_unavailable") else 200
         return _json(status, response)
+
+    async def reconcile_turn(self, body: bytes) -> JSONAnswer:
+        query = OperatorReconcileTurn.model_validate_json(body)
+        agent = self.require_agent(query.agent)
+        prove = self.prove_reconciliation
+        if prove is None or self.agents[agent] not in (Harness.CODEX, Harness.CLAUDE_CODE):
+            return _json(409, {"error": "no recovery verifier for this harness"})
+        return await asyncio.to_thread(self._reconcile_turn, query, agent, prove)
+
+    def _reconcile_turn(
+        self,
+        query: OperatorReconcileTurn,
+        agent: UUID,
+        prove: Callable[[UUID, str, str | None, str], OwnerTurnResult],
+    ) -> JSONAnswer:
+        turn = self.turns.read(agent, query.inbox_id)
+        if turn is None:
+            raise OwnerTurnNotFoundError("turn has not been claimed")
+        if turn.generation != query.generation:
+            raise OwnerTurnGenerationMismatchError("turn placement generation has changed")
+        if turn.status is not OwnerTurnStatus.RECONCILIATION_REQUIRED:
+            return _json(409, {"error": "turn is not awaiting reconciliation"})
+        try:
+            result = prove(agent, query.session_id, query.provider_turn_id, turn.inbox_operation_id)
+        except (OSError, RuntimeError) as error:
+            _log.warning(
+                "Native record reconciliation could not prove the turn: %s", type(error).__name__
+            )
+            return _json(409, {"error": "provider record could not prove completion"})
+        if result.harness != self.agents[agent].value:
+            return _json(409, {"error": "provider record belongs to another harness"})
+        if not query.dry_run:
+            try:
+                turn = self.turns.reconcile(agent, query.inbox_id, proven_outcome=result)
+            except LookupError:
+                return _json(409, {"error": "turn changed during reconciliation"})
+        return _json(
+            200,
+            {
+                "inbox_id": str(turn.inbox_id),
+                "status": turn.status.value,
+                "proven_outcome": OwnerTurnStatus.COMPLETED.value,
+                "session_id": result.session_id,
+                "provider_turn_id": result.provider_turn_id,
+                "would_publish_reply": result.reply_ref is not None,
+                "dry_run": query.dry_run,
+            },
+        )
 
     async def cancel_turn(self, body: bytes) -> JSONAnswer:
         return self._commit_cancel(OperatorCancelTurn.model_validate_json(body))
@@ -483,10 +552,9 @@ class LocalRoutes:
         def snapshot() -> dict[str, object]:
             agents: list[dict[str, object]] = []
             archived: list[str] = []
-            for agent in sorted(self.agents.keys() | self.history_receipts.keys()):
-                _, placement, _ = self.writes.read_route_snapshot(agent)
-                if placement.owner_node != self.writes.node.local_node:
-                    continue
+            candidates = sorted(self.agents.keys() | self.history_receipts.keys())
+            for placement in self.writes.read_roster_placements(candidates):
+                agent = placement.agent
                 harness = self.agents.get(agent)
                 if harness is None:
                     archived.append(str(agent))
@@ -560,7 +628,10 @@ class LocalRoutes:
         next_id = page[query.limit - 1].fact.receipt.inbox_id if len(page) > query.limit else None
         cursor = "next_before_id" if descending else "next_after_id"
         prior = await self._prior_page(agent, query, next_id, authorize)
-        return _json(200, {"entries": entries, cursor: next_id, **prior})
+        payload: dict[str, object] = {"entries": entries, cursor: next_id, **prior}
+        if query.before_prior_id == "latest" and query.before_id is None:
+            payload["server_now"] = self.turns.now().astimezone(UTC).isoformat()
+        return _json(200, payload)
 
     async def _prior_page(
         self,
@@ -575,7 +646,7 @@ class LocalRoutes:
         if query.before_prior_id is not None:
             return dict(await self._prior_window(agent, query, authorize))
         messages = await asyncio.to_thread(
-            self._read_prior, agent, query.scope_generation, authorize
+            read_prior_messages, self.writes, agent, query.scope_generation, authorize
         )
         return {"prior_messages": messages} if messages else {}
 
@@ -597,39 +668,8 @@ class LocalRoutes:
         if generation is None or cursor is None or authorize is None:
             raise ValueError("prior message page requires an authorized cursor scope")
         return await asyncio.to_thread(
-            self._read_prior_window, agent, generation, authorize, cursor
+            read_prior_window, self.writes, agent, generation, authorize, cursor
         )
-
-    def _read_prior_window(
-        self, agent: UUID, generation: int, authorize: OwnerScopeCheck, cursor: str
-    ) -> PriorChatPage:
-        with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
-            conn,
-            state,
-        ):
-            if state.placement.generation != generation:
-                raise OwnerTurnGenerationMismatchError("prior conversation placement changed")
-            try:
-                return read_prior_chat_page(conn, agent, generation, cursor)
-            except SQLiteError as error:
-                raise PriorChatPageUnavailableError(
-                    "Prior message storage is unavailable"
-                ) from error
-
-    def _read_prior(
-        self, agent: UUID, generation: int, authorize: OwnerScopeCheck
-    ) -> list[dict[str, str]]:
-        with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
-            conn,
-            state,
-        ):
-            if state.placement.generation != generation:
-                raise OwnerTurnGenerationMismatchError("prior conversation placement changed")
-            try:
-                return read_prior_chat(conn, agent, generation)
-            except (ValueError, SQLiteError) as error:
-                _log.warning("Operator prior conversation unavailable: %s", type(error).__name__)
-                return []
 
     async def read_history(self, body: bytes) -> JSONAnswer:
         query = OperatorHistory.model_validate_json(body)
@@ -703,3 +743,46 @@ def local_operator_routes(
         **routes.build(delivery, operator=relay.forward, operator_roster=relay.live_roster),
         ("POST", "/owner-local/operator-scoped"): relay.scoped,
     }
+
+
+def operator_worker_identities(
+    config: NodeConfig,
+    writes: OwnerLocalWrites,
+    aliases: LegacyAgentAliases | None,
+    roster: Mapping[UUID, Harness],
+    *,
+    euid: int,
+) -> dict[UUID, WorkerIdentity]:
+    workers: dict[UUID, WorkerIdentity] = {}
+    for entry in config.agents:
+        if entry.agent not in roster:
+            continue
+        if entry.managed_birth is not None:
+            worker = managed_worker(entry.managed_birth, entry.model)
+        elif aliases is not None:
+            facts = entry.directory_facts
+            alias = aliases.by_agent.get(entry.agent)
+            if (
+                facts is None
+                and alias is not None
+                and entry.directory_source_sha256 is not None
+                and entry.migration_receipt_sha256 is not None
+            ):
+                with writes.local_history_snapshot(entry.agent) as (conn, directory, chain):
+                    facts = read_verified_directory_facts(
+                        conn,
+                        directory,
+                        entry.agent,
+                        chain,
+                        entry.migration_receipt_sha256,
+                        entry.directory_source_sha256,
+                        alias=alias,
+                        euid=euid,
+                        directory_only=False,
+                    )
+            worker = None if facts is None else directory_worker(entry, facts, aliases)
+        else:
+            worker = None
+        if worker is not None:
+            workers[entry.agent] = worker
+    return workers

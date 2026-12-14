@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import Path
@@ -21,9 +21,6 @@ from base.lm.harness.session.transcript.entries import (
     MAIN_RECORD,
     Anomaly,
     Notice,
-    ToolCall,
-    ToolResult,
-    ToolStatus,
 )
 
 # meiva:link base/lm/harness/docs/input-output-evidence.md
@@ -131,35 +128,6 @@ def codex_input_timestamp(rows: Sequence[RecordRow], input_key: str, turn_id: st
         return None
     raw = matched[1].fields.get("timestamp")
     return raw if isinstance(raw, str) else None
-
-
-def codex_root_tool_outcomes(
-    rows: Sequence[RecordRow], input_key: str, turn_id: str
-) -> Iterator[tuple[str, str, ToolStatus]]:
-    matched = _input(rows, input_key)
-    if matched is None or matched[0].turn_id != turn_id:
-        return
-    anchor, _ = matched
-    admitted = False
-    for row in rows:
-        event = _payload(row)
-        if (
-            row.fields.get("type") != "event_msg"
-            or event.get("type") != "item_completed"
-            or event.get("turn_id") != turn_id
-            or event.get("root_turn_id", turn_id) != turn_id
-        ):
-            continue
-        item = _item(event)
-        if not admitted:
-            admitted = item.get("type") == "UserMessage" and item.get("id") == anchor.item_id
-            continue
-        parsed = parse_rollout_line({**row.fields, "ordinal": row.offset}, record=MAIN_RECORD)
-        match parsed:
-            case [ToolCall() as call, ToolResult() as result] if call.call_id == result.call_id:
-                yield call.call_id, call.name, result.status
-            case _:
-                continue
 
 
 def _payload(row: RecordRow) -> Mapping[str, object]:
@@ -359,7 +327,20 @@ def _observe(turn: _Turn, row: RecordRow, anchor: CodexInputReceipt) -> bool:
         return True
     if kind == "event_msg":
         return payload.get("type") in ("token_count", "thread_settings_applied")
+    if kind == "compacted":
+        return _matches_compaction(payload, anchor.turn_id)
     return kind in ("turn_context", "world_state", "token_usage_record")
+
+
+def _matches_compaction(payload: Mapping[str, object], turn_id: str) -> bool:
+    # meiva:link docs/history/2026-12-14/codex-owner-turn-reconciliation.md
+    history = payload.get("replacement_history")
+    return (
+        isinstance(payload.get("message"), str)
+        and (history is None or is_object_list(history))
+        and payload.get("turn_id", turn_id) == turn_id
+        and payload.get("root_turn_id", turn_id) == turn_id
+    )
 
 
 def _foreign_event(turn: _Turn, row: RecordRow, native_turn: str, target: str) -> bool:

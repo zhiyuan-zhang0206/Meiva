@@ -57,7 +57,7 @@ def _result(identifier: str, *, error: bool = False) -> dict[str, object]:
     }
 
 
-def test_sealed_claude_projects_only_paired_root_tools(tmp_path: Path) -> None:
+def test_sealed_claude_projects_root_tools_and_hidden_notes(tmp_path: Path) -> None:
     absolute = tmp_path.resolve()
     home, workspace = absolute / "provider", absolute / "workspace"
     workspace.mkdir()
@@ -97,7 +97,7 @@ def test_sealed_claude_projects_only_paired_root_tools(tmp_path: Path) -> None:
             "seal",
             "root-results",
             "assistant",
-            [{"type": "text", "text": "Public reply"}],
+            [{"type": "text", "text": "MEIVA_HIDE_FROM_USER\nHidden note"}],
             stop="end_turn",
         ),
         latch,
@@ -109,22 +109,26 @@ def test_sealed_claude_projects_only_paired_root_tools(tmp_path: Path) -> None:
     )
     assert outcome is not None
     text, steps = outcome
-    assert text == "Public reply"
-    assert [step.model_dump() for step in steps] == [
-        {"id": "1", "name": "Web search", "status": "completed"},
-        {"id": "2", "name": "Read file", "status": "failed"},
-        {"id": "3", "name": "Tool", "status": "completed"},
+    assert text == "MEIVA_HIDE_FROM_USER\nHidden note"
+    assert [step.source for step in steps if step.kind == "agent_code"] == [
+        "WebSearch",
+        "Read",
+        "/private/host-specific-name",
+        "Write",
     ]
-    assert read_claude_reply_with_work(
-        home, workspace, evidence, "wrong-key", public_text=lambda body: body
-    ) == (
-        "Public reply",
-        (),
-    )
+    assert all("private output" in step.payload for step in steps if step.kind == "code_output")
+    assert [(step.payload, step.user_facing) for step in steps if step.kind == "agent_chat"] == [
+        ("Hidden note", False)
+    ]
     assert (
-        read_claude_reply_with_work(home, workspace, evidence, _KEY, public_text=lambda _: None)
+        read_claude_reply_with_work(
+            home, workspace, evidence, "wrong-key", public_text=lambda body: body
+        )
         is None
     )
+    assert read_claude_reply_with_work(
+        home, workspace, evidence, _KEY, public_text=lambda _: None
+    ) == (None, steps)
     _ = path.write_bytes(path.read_bytes().replace(b"private output", b"different data"))
     with pytest.raises(ClaudeOwnerRecordError, match="sealed span"):
         _ = read_claude_reply_with_work(

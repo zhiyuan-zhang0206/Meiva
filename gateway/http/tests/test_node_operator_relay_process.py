@@ -359,10 +359,12 @@ async def _next_event(lines: AsyncIterator[str]) -> tuple[str, dict[str, JsonVal
 
 
 async def _assert_visible_provider_chunks(lines: AsyncIterator[str]) -> None:
-    head, _ = await _next_event(lines)
-    assert head == "timeline_head"
+    name, body = await _next_event(lines)
+    assert name == "timeline_head"
     for index, text in enumerate(("first ", "second")):
-        name, body = await _next_event(lines)
+        while name == "timeline_head":
+            assert body == {"kind": "timeline_head"}
+            name, body = await _next_event(lines)
         assert name == "runtime_draft"
         assert body == {
             "kind": "runtime_draft",
@@ -371,6 +373,8 @@ async def _assert_visible_provider_chunks(lines: AsyncIterator[str]) -> None:
             "index": index,
             "text": text,
         }
+        if index == 0:
+            name, body = await _next_event(lines)
 
 
 async def test_live_chat_stream_forwards_only_scoped_provider_drafts(
@@ -437,6 +441,9 @@ async def _exercise_live_chat(
                 await client.get(f"{ingress}{_AGENT_ROUTE}/timeline?generation=0")
             )
             assert before[0]["reply"] is None and before[0]["status"] == "running"
+            private_work = str(before[0]["work_items"])
+            assert "private plan" in private_work and "private child" not in private_work
+            await _assert_queued_live_head(client, ingress, owner, local_lines, remote_lines)
         async with client.stream("GET", f"{owner}{watch}") as reconnected:
             local_lines = reconnected.aiter_lines()
             assert (await _next_event(local_lines))[0] == "reset"
@@ -445,7 +452,27 @@ async def _exercise_live_chat(
             assert (await _next_event(local_lines))[0] == "timeline_head"
         assert (await _next_event(remote_lines))[0] == "timeline_head"
     after = timeline_rows(await client.get(f"{ingress}{_AGENT_ROUTE}/timeline?generation=0"))
-    assert len(after) == 1 and after[0]["reply"] == "first second"
+    assert len(after) == 2 and after[0]["reply"] == "first second"
+
+
+async def _assert_queued_live_head(
+    client: httpx.AsyncClient,
+    ingress: str,
+    owner: str,
+    local_lines: AsyncIterator[str],
+    remote_lines: AsyncIterator[str],
+) -> None:
+    queued_key = operator_key("enqueue behind active provider")
+    queued = await client.post(
+        f"{owner}{_AGENT_ROUTE}/inbox?generation=0",
+        json={"operation_key": queued_key, "content": "second tab message"},
+    )
+    assert queued.status_code == 200, queued.text
+    assert (await _next_event(local_lines))[0] == "timeline_head"
+    assert (await _next_event(remote_lines))[0] == "timeline_head"
+    busy = timeline_rows(await client.get(f"{ingress}{_AGENT_ROUTE}/timeline?generation=0"))
+    assert [entry["status"] for entry in busy] == ["running", "received"]
+    assert busy[1]["browser_send_id"] == queued_key.replace("node-send-v2:", "web-send:")
 
 
 async def _authorize_live_chat(client: httpx.AsyncClient, ingress: str, watch: str) -> None:

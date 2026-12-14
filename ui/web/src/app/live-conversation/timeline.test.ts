@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 
 import type { LiveTimelinePage, LiveTurn } from "@/lib/transport/frozen-chat/live-wire";
 
-import { currentTimelineItems } from "./timeline";
+import { currentTimelineItems, livePendingMessages } from "./timeline";
 
 const agent = "0190a000-0000-7000-8000-000000000001";
 const prior = [
@@ -54,19 +54,19 @@ it("does not offer a quote from an unpublished reply or non-operator input", () 
 });
 
 it("keeps real Owner work between the prompt and reply with stable, non-quotable IDs", () => {
-  const workSteps = [
-    { id: "1", name: "Read", status: "completed" },
-    { id: "2", name: "Write", status: "running" },
+  const workItems = [
+    { item_id: "call", kind: "agent_code", payload: "Read" },
+    { item_id: "result", kind: "code_output", payload: "Write", activity_pending: true },
   ] as const;
-  const running = currentTimelineItems(undefined, [{ ...fresh, status: "running", reply: null, work_steps: workSteps }], "", agent);
+  const running = currentTimelineItems(undefined, [{ ...fresh, status: "running", reply: null, work_items: workItems }], "", agent);
   const complete = currentTimelineItems(undefined, [{
-    ...fresh, work_steps: [workSteps[0], { ...workSteps[1], status: "failed" }],
+    ...fresh, work_items: [workItems[0], { ...workItems[1], activity_pending: false }],
   }], "", agent);
   expect(running.map(({ payload }) => payload)).toEqual(["New question", "Read", "Write"]);
   expect(complete.map(({ payload }) => payload)).toEqual(["New question", "Read", "Write", "New answer"]);
   expect(complete.slice(0, 3).map(({ item_id }) => item_id)).toEqual(running.map(({ item_id }) => item_id));
-  expect(running[2].ownerWorkStep).toMatchObject({ status: "running", active: true });
-  expect(complete[2]).toMatchObject({ ownerWorkStep: { status: "failed", active: false }, runtimeQuoteEligible: false });
+  expect(running[2]).toMatchObject({ partial: true, ownerWorkTurn: { active: true } });
+  expect(complete[2]).toMatchObject({ ownerWorkTurn: { active: false }, runtimeQuoteEligible: false });
   expect(complete[2]).not.toHaveProperty("reading_locator");
 });
 
@@ -74,7 +74,7 @@ it("keeps input and publication times independent of missing messages and Owner 
   const inputTime = "2026-12-14T03:10:01Z";
   const replyTime = "2026-12-14T03:11:02+00:00";
   const items = currentTimelineItems(undefined, [
-    { ...fresh, input_created_at: inputTime, reply_created_at: replyTime, work_steps: [{ id: "1", name: "Read", status: "completed" }] },
+    { ...fresh, input_created_at: inputTime, reply_created_at: replyTime, work_items: [{ item_id: "call", kind: "agent_code", payload: "Read" }] },
     { ...fresh, inbox_id: 2, input_created_at: null, reply: null, reply_unavailable: true },
     { ...fresh, inbox_id: 3, input_created_at: inputTime, reply_created_at: null },
   ], "Unavailable", agent);
@@ -86,5 +86,24 @@ it("keeps input and publication times independent of missing messages and Owner 
     ["system_marker", null, false],
     ["inbound_chat", inputTime, true],
     ["agent_chat", null, false],
+  ]);
+});
+
+it("moves only unclaimed operator input into the pending queue and keeps its inbox identity", () => {
+  const browserSendId = "web-send:d893592e-bbd0-4af6-9ea0-c95c15f05700";
+  const operator = { ...fresh, status: "received", reply: null, browser_send_id: browserSendId } as const;
+  const other = { ...operator, inbox_id: 2, input_source: "other" } as const;
+  const claimed = { ...operator, status: "running" } as const;
+  expect(livePendingMessages([operator, other], agent)).toEqual([
+    expect.objectContaining({
+      id: operator.inbox_id, content: operator.input, sender: "user", browser_send_id: browserSendId,
+    }),
+  ]);
+  expect(currentTimelineItems(undefined, [operator, other], "", agent).map((item) => item.inbound_id))
+    .toEqual([other.inbox_id]);
+  expect(livePendingMessages([claimed, other], agent)).toEqual([]);
+  expect(currentTimelineItems(undefined, [claimed, other], "", agent)).toEqual([
+    expect.objectContaining({ inbound_id: operator.inbox_id, browser_send_id: browserSendId }),
+    expect.objectContaining({ inbound_id: other.inbox_id }),
   ]);
 });

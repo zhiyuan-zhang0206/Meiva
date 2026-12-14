@@ -10,6 +10,7 @@ from pathlib import Path
 from sqlite3 import Error as SQLiteError
 from uuid import UUID, uuid5
 
+from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.owner_write import AgentFrozenError, NotCurrentOwnerError
 from base.agents.messages.quote import owner_chat_quote, quoted_context
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RULE
@@ -39,7 +40,6 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnInput,
     OwnerTurnNotSubmittedError,
     OwnerTurnResult,
-    OwnerWorkStep,
 )
 from services.agent_runner.agent_host.invocation.provider.agy_background_record import (
     AgyBackgroundRecord,
@@ -64,6 +64,7 @@ from services.agent_runner.agent_host.invocation.provider.codex_record import (
     read_codex_input_timestamp,
     read_codex_owner_reply,
     read_codex_reply_with_work,
+    recover_codex_owner_turn,
 )
 from services.agent_runner.agent_host.invocation.provider.owner_turn import (
     OwnerAgyResident,
@@ -207,7 +208,7 @@ class OwnerHarnessAdapter:
     ) -> ProviderWorkSteps:
         unavailable = False
 
-        async def publish(step: OwnerWorkStep) -> None:
+        async def publish(step: TimelineItem) -> None:
             nonlocal unavailable
             if unavailable:
                 return
@@ -220,9 +221,9 @@ class OwnerHarnessAdapter:
             if changed and on_work_step is not None:
                 on_work_step()
 
-        return ProviderWorkSteps(publish)
+        return ProviderWorkSteps(publish, clock=self._clock.now)
 
-    def _write_work(self, request: OwnerTurnInput, step: OwnerWorkStep) -> bool:
+    def _write_work(self, request: OwnerTurnInput, step: TimelineItem) -> bool:
         receipt = request.inbound.receipt
         with self._writes.local_turn_transaction(receipt.agent, write=True) as (conn, state):
             if not state.writable or state.placement.generation != request.generation:
@@ -387,6 +388,18 @@ class OwnerHarnessAdapter:
             except (OSError, ValueError, RuntimeError):
                 logger.opt(exception=True).warning("Could not retire Antigravity provider writer")
 
+    def prove_reconciliation(
+        self, agent: UUID, session_id: str, provider_turn_id: str | None, input_key: str
+    ) -> OwnerTurnResult:
+        config = self._configs[agent]
+        if config.harness not in (Harness.CODEX, Harness.CLAUDE_CODE):
+            raise ValueError("This harness requires a retained live terminal witness")
+        outcome = OwnerHarnessOutcome("completed", session_id, provider_turn_id=provider_turn_id)
+        result = _verified_result(config, outcome, input_key, recovery=True)
+        if provider_turn_id is not None and result.provider_turn_id != provider_turn_id:
+            raise ValueError("Provider record belongs to a different turn")
+        return result
+
     async def read_reply(self, agent: UUID, result: OwnerTurnResult) -> str:
         config = self._configs[agent]
         provider_home = config.record_provider_home(result.harness)
@@ -423,9 +436,9 @@ class OwnerHarnessAdapter:
 
     def read_work_steps(
         self, agent: UUID, result: OwnerTurnResult, inbox_operation_id: str
-    ) -> tuple[str, tuple[OwnerWorkStep, ...]] | None:
+    ) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
         config = self._configs.get(agent)
-        if config is None or result.reply_ref != result.evidence_ref:
+        if config is None or result.reply_ref not in (None, result.evidence_ref):
             return None
         provider_home = config.record_provider_home(result.harness)
         if provider_home is None:
@@ -485,7 +498,11 @@ def _require_managed_subscription(config: OwnerHarnessConfig) -> None:
 
 
 def _verified_result(
-    config: OwnerHarnessConfig, outcome: OwnerHarnessOutcome, input_key: str
+    config: OwnerHarnessConfig,
+    outcome: OwnerHarnessOutcome,
+    input_key: str,
+    *,
+    recovery: bool = False,
 ) -> OwnerTurnResult:
     if outcome.session_id is None:
         raise RuntimeError("Provider outcome has no session identity")
@@ -493,12 +510,11 @@ def _verified_result(
     if config.harness is Harness.CODEX:
         if outcome.provider_turn_id is None:
             raise RuntimeError("Codex result has no native turn identity")
-        codex = prove_codex_owner_turn(
-            config.provider_home,
-            outcome.session_id,
-            outcome.provider_turn_id,
-            input_key,
-            floor=outcome.codex_floor,
+        identity = (config.provider_home, outcome.session_id, outcome.provider_turn_id, input_key)
+        codex = (
+            recover_codex_owner_turn(*identity)
+            if recovery
+            else prove_codex_owner_turn(*identity, floor=outcome.codex_floor)
         )
         blocks = (read_codex_owner_reply(config.provider_home, codex),)
         evidence, harness = codex, "codex"

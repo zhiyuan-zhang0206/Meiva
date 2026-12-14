@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from sqlite3 import Connection
+from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
 from base.agents.inbox import sqlite_store
@@ -41,7 +43,6 @@ from base.agents.to_user.delivery.sqlite_store import (
     ensure_publication_schema,
     latest_publication_id,
 )
-from base.api_contracts.user_delivery import PublicationReadResult
 from base.cluster.authority.peer_contract.authority import (
     AuthorityState,
     AuthorityStatus,
@@ -56,7 +57,6 @@ from base.cluster.authority.peer_contract.publication_feed import (
 )
 from base.cluster.authority.peer_contract.publication_read_ack import (
     PublicationReadAck,
-    sign_publication_read_ack,
     verify_publication_read_ack,
 )
 from base.cluster.authority.peer_contract.publication_read_ack import (
@@ -110,9 +110,13 @@ from .owner_outbox import (
     read_pending,
     record_attempt,
     settle_attempt,
+    sign_committed_publication_read_state,
     validate_publication_read_result,
+    verify_local_outbox_origin,
 )
 from .owner_turn_types import OwnerScopeCheck
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,7 +147,7 @@ class OwnerLocalWrites:
     ) -> QueuedPublicationReadState:
         with self.node.commit_gate, self._transaction(self.node.node_database) as conn:
             trust = self._committed_trust(conn)
-            verified = self._verify_local_outbox_origin(trust, proof)
+            verified = verify_local_outbox_origin(trust, proof, ingress_node=self.node.local_node)
             return enqueue_read_state(conn, verified)
 
     def record_publication_read_attempt(
@@ -151,7 +155,7 @@ class OwnerLocalWrites:
     ) -> PublicationReadAttempt:
         with self.node.commit_gate:
             trust = self._read_trust()
-            verified = self._verify_local_outbox_origin(trust, proof)
+            verified = verify_local_outbox_origin(trust, proof, ingress_node=self.node.local_node)
             request = verified.request
             target = request.target_agent
             database = self._agent_database(target)
@@ -200,21 +204,6 @@ class OwnerLocalWrites:
                 ),
             )
 
-    def _verify_local_outbox_origin(
-        self, trust: ClusterTrust, proof: AuthorizedUserOrigin
-    ) -> AuthorizedUserOrigin:
-        request = proof.request
-        if request.ingress_node != self.node.local_node:
-            raise UserOriginScopeError("outbox commands must originate at this node")
-        return verify_user_origin(
-            trust,
-            request,
-            local_node=request.audience_node,
-            target_agent=request.target_agent,
-            action=request.action,
-            body=proof.body,
-        )
-
     def pending_publication_read_state(
         self, *, after_id: int = 0, limit: int
     ) -> list[PendingPublicationReadState]:
@@ -243,6 +232,25 @@ class OwnerLocalWrites:
                 raise NotCurrentOwnerError(f"no known placement for agent {target}")
             return trust, state.placement, chain
 
+    def read_roster_placements(self, agents: Sequence[UUID]) -> Generator[PlacementPrefix]:
+        if not agents:
+            return
+        _ = self.read_membership_snapshot()
+        for agent in agents:
+            try:
+                database = self._agent_database(agent)
+                if not database.is_file():
+                    continue
+                with read_transaction(database, timeout_s=self.node.timeout_s) as conn:
+                    placement = self._authority(agent).read(conn).placement
+            except (OSError, SQLiteError, ValueError) as error:
+                _log.debug(
+                    "Roster placement unavailable for agent %s: %s", agent, type(error).__name__
+                )
+                continue
+            if placement.owner_node == self.node.local_node:
+                yield placement
+
     def update_publication_read_state(
         self,
         target: UUID,
@@ -264,7 +272,7 @@ class OwnerLocalWrites:
         sign: Callable[[bytes], bytes],
     ) -> tuple[PublicationReadAck, bytes]:
         committed, proof = self._commit_publication_read_state(target, request, body, action=action)
-        return _sign_committed_publication_read_state(proof, committed, sign=sign)
+        return sign_committed_publication_read_state(proof, committed, sign=sign)
 
     def apply_local_publication_read_state(
         self, proof: AuthorizedUserOrigin, *, sign: Callable[[bytes], bytes]
@@ -303,7 +311,7 @@ class OwnerLocalWrites:
                     verified,
                     request_digest=user_origin_attempt_digest(request),
                 )
-            ack, result = _sign_committed_publication_read_state(verified, committed, sign=sign)
+            ack, result = sign_committed_publication_read_state(verified, committed, sign=sign)
             if not self._settle_publication_read_attempt(attempt, ack, result):
                 raise PublicationOutboxAttemptError("local publication intent could not settle")
             return committed
@@ -750,24 +758,6 @@ class OwnerLocalWrites:
 
     def _transaction(self, database: Path) -> AbstractContextManager[Connection]:
         return write_transaction(database, darwin=self.node.darwin, timeout_s=self.node.timeout_s)
-
-
-def _sign_committed_publication_read_state(
-    proof: AuthorizedUserOrigin,
-    committed: PublicationReadState,
-    *,
-    sign: Callable[[bytes], bytes],
-) -> tuple[PublicationReadAck, bytes]:
-    revision = committed.manual_unread_revision
-    result = (
-        PublicationReadResult(
-            seen_id=committed.seen_id,
-            manual_unread_revision=None if revision is None else str(revision),
-        )
-        .model_dump_json()
-        .encode("utf-8")
-    )
-    return sign_publication_read_ack(proof, result, sign=sign), result
 
 
 @dataclass(frozen=True, slots=True)

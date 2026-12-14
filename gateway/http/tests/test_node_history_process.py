@@ -300,34 +300,7 @@ async def test_node_import_history_requires_proof_and_local_ownership(
             "agents": [],
             "archived_agents": [str(AGENT)],
         }
-        first = await web.get(history, params={"limit": 1})
-        assert first.status_code == 200 and first.headers["Cache-Control"] == "no-store"
-        assert _RECEIPT.validate_json(first.content) == {
-            "entries": [
-                {
-                    "publication_id": "12000",
-                    "created_at": "2026-09-01T00:00:00+00:00",
-                    "content": "A published answer",
-                    "reply_unavailable": False,
-                    "seen": True,
-                }
-            ],
-            "next_after_id": "12000",
-        }
-        second = await web.get(history, params={"after_id": "12000"})
-        assert second.status_code == 200
-        assert _RECEIPT.validate_json(second.content) == {
-            "entries": [
-                {
-                    "publication_id": "9007199254740993",
-                    "created_at": "2026-09-01T00:00:00+00:00",
-                    "content": None,
-                    "reply_unavailable": True,
-                    "seen": False,
-                }
-            ],
-            "next_after_id": None,
-        }
+        await _assert_imported_history_pages(web, history)
         assert (
             await web.get(history, headers={"Authorization": f"Bearer {OWNER_TOKEN}"})
         ).status_code == 401
@@ -340,6 +313,15 @@ async def test_node_import_history_requires_proof_and_local_ownership(
         assert sha256(database.read_bytes()).digest() == before
         assert not (home / "claude-config" / "launches").exists()
 
+        saved = database.rename(database.with_suffix(".saved"))
+        try:
+            roster = await web.get("/api/node/agents")
+            assert roster.status_code == 200
+            assert _RECEIPT.validate_json(roster.content) == {"agents": []}
+            assert not database.exists()
+        finally:
+            _ = saved.rename(database)
+
         origin = signed_origin()
         authority = AgentAuthorityStore(CLUSTER, AGENT, "mini")
         with write_transaction(database, darwin=False, timeout_s=3) as conn:
@@ -349,6 +331,40 @@ async def test_node_import_history_requires_proof_and_local_ownership(
                 chain=[origin, signed_handoff(origin, "air")],
             )
         assert (await web.get(history)).status_code == 503
+        roster = await web.get("/api/node/agents")
+        assert roster.status_code == 200
+        assert _RECEIPT.validate_json(roster.content) == {"agents": []}
+
+
+async def _assert_imported_history_pages(web: httpx.AsyncClient, history: str) -> None:
+    first = await web.get(history, params={"limit": 1})
+    assert first.status_code == 200 and first.headers["Cache-Control"] == "no-store"
+    assert _RECEIPT.validate_json(first.content) == {
+        "entries": [
+            {
+                "publication_id": "12000",
+                "created_at": "2026-09-01T00:00:00+00:00",
+                "content": "A published answer",
+                "reply_unavailable": False,
+                "seen": True,
+            }
+        ],
+        "next_after_id": "12000",
+    }
+    second = await web.get(history, params={"after_id": "12000"})
+    assert second.status_code == 200
+    assert _RECEIPT.validate_json(second.content) == {
+        "entries": [
+            {
+                "publication_id": "9007199254740993",
+                "created_at": "2026-09-01T00:00:00+00:00",
+                "content": None,
+                "reply_unavailable": True,
+                "seen": False,
+            }
+        ],
+        "next_after_id": None,
+    }
 
 
 def _blocked_proof(database: Path, receipt: Path, *, case: str) -> tuple[str, Path]:

@@ -1,5 +1,7 @@
 "use client";
 
+import type { InspectorActivitySection } from "@/lib/state/store";
+
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useRef } from "react";
@@ -8,7 +10,7 @@ import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
 import { useAgent } from "@/lib/agents/use-agents";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useBrowser } from "@/lib/browser/browser-provider";
-import type { AgentInspectStatistics, LiveInspectorMetadata } from "@/lib/contracts/types";
+import type { AgentInspectStatistics, AgentUuid, ConversationAddress, LiveInspectorMetadata } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { useInspectorHours, useInspectorOpen } from "@/lib/inspector/inspector-panel-store";
 import {
@@ -237,10 +239,14 @@ function LiveInspectorPanel({ agentId, onWorkerNavigate }: InspectorPanelProps) 
   );
 }
 
-export function CurrentInspector({ metadata, onSchedulesFocused }: {
+export interface CurrentInspectorProps {
   metadata: LiveInspectorMetadata;
-  onSchedulesFocused?: () => void;
-}) {
+  focusSection?: InspectorActivitySection;
+  onSectionFocused?: () => void;
+  workerAddress?: (agent: AgentUuid) => ConversationAddress | undefined;
+}
+
+export function CurrentInspector({ metadata, focusSection, onSectionFocused, workerAddress }: CurrentInspectorProps) {
   const harness = HARNESSES.find((value) => value === metadata.harness);
   const schedules = metadata.active_schedules?.map((schedule) => ({
     ...schedule, enabled: true, harness, machine: metadata.node,
@@ -248,18 +254,19 @@ export function CurrentInspector({ metadata, onSchedulesFocused }: {
   const { view } = useBrowser();
   const scrollRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!onSchedulesFocused) return;
-    const section = scrollRef.current?.querySelector<HTMLElement>('[data-inspector-section="schedules"]');
+    if (!focusSection) return;
+    const section = scrollRef.current?.querySelector<HTMLElement>(`[data-inspector-section="${focusSection}"]`);
     if (section) {
       section.focus({ preventScroll: true });
       view.scrollIntoView(section, "start");
     }
-    onSchedulesFocused();
-  }, [onSchedulesFocused, view]);
+    onSectionFocused?.();
+  }, [focusSection, onSectionFocused, view]);
   return (
     <ScrollArea viewportRef={scrollRef} data-testid="shared-inspector" className={cn("text-[11.5px]", MIN_H_0, FLEX_1)}>
       <div className="space-y-3.5 px-4 py-3">
         <SchedulesSection schedules={schedules} currentOwner />
+        <SubagentsSection workers={metadata.subagents} workerAddress={workerAddress} />
         <CurrentLivenessSection machine={metadata.node} created={metadata.spawned_at} />
         <ConfigurationSection harness={harness} inspect={{ config_overlay: {
           llm_model: metadata.llm_model,

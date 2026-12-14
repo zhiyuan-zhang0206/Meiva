@@ -122,21 +122,18 @@ describe("live Chat transport", () => {
     }
   });
 
-  it("accepts a full Owner work block and validates step identities", () => {
-    const step = { id: "1", name: "Read file", status: "running" } as const;
+  it("validates rich Owner work and accepts more than 64 items", () => {
+    const item = { item_id: "call", kind: "agent_code", source: "Read", payload: "/path" };
     const page = { entries: [turn], next_before_id: null };
-    const workPage = { ...page, entries: [{ ...turn, work_steps: [step] }] };
+    const work_items = Array.from({ length: 70 }, (_, index) => ({ ...item, item_id: `call-${index}` }));
+    const workPage = { ...page, entries: [{ ...turn, work_items }] };
     expect(readLiveTimeline(page, null)).toEqual(page);
     expect(readLiveTimeline(workPage, null)).toEqual(workPage);
-    const longSteps = Array.from({ length: 129 }, (_, index) => ({ ...step, id: String(index + 1) }));
-    const longPage = { ...page, entries: [{ ...turn, work_steps: longSteps }] };
-    expect(readLiveTimeline(longPage, null)).toEqual(longPage);
-    for (const work_steps of [
-      [step, step], [...longSteps, longSteps[128]], [{ ...step, id: "01" }],
-      [{ ...step, id: "9223372036854775808" }],
-      [{ ...step, status: "cancelled" }], [{ ...step, name: "" }],
+    for (const invalid of [
+      [item, item], [{ ...item, item_id: "" }], [{ ...item, kind: "agent_chat", user_facing: true }],
+      [{ ...item, payload: 1 }], [{ ...item, sdk_calls: [{ method: "Read", count: 0 }] }],
     ]) {
-      expect(() => readLiveTimeline({ ...page, entries: [{ ...turn, work_steps }] }, null))
+      expect(() => readLiveTimeline({ ...page, entries: [{ ...turn, work_items: invalid }] }, null))
         .toThrow("Invalid live Chat timeline");
     }
   });
@@ -244,6 +241,21 @@ describe("live Chat transport", () => {
       [href, source, null, null], [href, source, "0", null], [href, source, "1", version],
       [forbidden, source, null, null], [href, null, null, null],
     ]);
+  });
+
+  it.each([
+    [404, "file_not_found", "File not found."],
+    [403, "file_outside_scope", "This file is outside the permitted access scope."],
+    [409, "file_generation_changed", "The agent's placement changed. Refresh the conversation and try again."],
+    [503, "file_host_unreachable", "The agent's host is temporarily unreachable."],
+    [403, "request_verification_failed", "The node could not verify the Chat request."],
+  ])("reports workspace error %s %s", async (status, code, message) => {
+    const agent = { ...live, capabilities: { ...live.capabilities, workspace_files: true } };
+    const { client } = await connected((path) => Promise.resolve(path === rosterPath
+      ? Response.json({ agents: [agent] })
+      : Response.json({ code }, { status })));
+    const [row] = await client.roster(signalled);
+    await expect(client.workspace(row).content("report.md", signalled)).rejects.toMatchObject({ status, code, message });
   });
 
   it("keeps earlier completed messages on the terminal page outside the inbox cursor", async () => {

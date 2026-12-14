@@ -1,13 +1,16 @@
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ComponentType } from "react";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
+import { Composer } from "@/components/conversation/composer";
+import { PendingStrip } from "@/components/conversation/pending-strip";
 import { TimelineView } from "@/components/timeline";
 import { formatAbsolute } from "@/lib/format/time";
-import { createLiveChatClient, type LiveChatClient, type LiveChatFrame } from "@/lib/transport/frozen-chat/live";
+import { createLiveChatClient, INBOX_REJECTED_BEFORE_ADMISSION, type LiveChatClient, type LiveChatFrame } from "@/lib/transport/frozen-chat/live";
 import { ApiError } from "@/lib/transport/api";
-import type { LiveChatAgent, LiveTurn } from "@/lib/transport/frozen-chat/live-wire";
+import type { LiveChatAgent, LiveTimelinePage, LiveTurn } from "@/lib/transport/frozen-chat/live-wire";
 import { renderWithProviders } from "@/test-support/render";
+import { transport } from "@/test-support/fake-api";
 
 import { useLiveConversation } from "./view";
 
@@ -38,6 +41,7 @@ function ConversationStatus({ client, row = agent }: { client: LiveChatClient; r
       {turn.items.map(({ item_id, ownerSendNotSubmitted, payload }) => (
         <div key={item_id} data-testid="conversation-item" data-not-submitted={ownerSendNotSubmitted}>{payload}</div>
       ))}
+      <PendingStrip items={turn.pendingMessages} />
       <div data-testid="turn-notice">{turn.status}</div>
       <button type="button" disabled={!turn.canStop} onClick={turn.stop}>Stop test turn</button>
       <button type="button" disabled={!turn.canSend}>Send test message</button>
@@ -50,7 +54,7 @@ function renderTurn(
   entry: LiveTurn,
   { cancel, timeline, Surface = ConversationStatus }: {
     cancel?: () => Promise<unknown>;
-    timeline?: () => Promise<unknown>;
+    timeline?: (path: string) => Promise<unknown>;
     Surface?: ComponentType<{ client: LiveChatClient }>;
   } = {},
 ) {
@@ -60,13 +64,13 @@ function renderTurn(
     (path) => {
       if (path.includes("/cancel?") && cancel) return cancel();
       if (path.includes("/questions?")) return Promise.resolve({ open: [] });
-      return timeline ? timeline() : Promise.resolve({ entries: [entry], next_before_id: null });
+      return timeline ? timeline(path) : Promise.resolve({ entries: [entry], next_before_id: null });
     },
     (_path, signal) => new Promise<void>((resolve) => {
       signal.addEventListener("abort", () => resolve(), { once: true });
     }),
   );
-  return renderWithProviders(<Surface client={client} />);
+  return renderWithProviders(<Surface client={client} />, { wallNow: Date.now });
 }
 
 it("shows the answer without a separate success status", async () => {
@@ -97,6 +101,74 @@ it("shows both Owner message times in the original hover and touch footers", asy
     expect(footer?.classList.contains("opacity-0")).toBe(true);
     fireEvent.pointerDown(screen.getByTestId(body), { pointerType: "touch" });
     expect(footer?.classList.contains("opacity-100")).toBe(true);
+  }
+});
+
+it("keeps counting Owner work across SSE updates and freezes the proven duration", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  const startedAt = "2026-12-14T03:10:00Z";
+  const clockSkewMs = 20_000;
+  vi.setSystemTime(Date.parse(startedAt) + clockSkewMs);
+  let entry: LiveTurn = { ...initial, status: "running", reply: null, started_at: startedAt };
+  let publish: ((frame: LiveChatFrame) => void) | undefined;
+  const scope = { roster: null, liveAgents: new Map([[agent.agent, agent]]) };
+  const client = createLiveChatClient(
+    () => scope,
+    (path) => Promise.resolve(path.includes("/questions?") ? { open: [] } : {
+      entries: [entry], next_before_id: null, server_now: new Date(Date.now() - clockSkewMs).toISOString(),
+    }),
+    (_path, signal, emit) => new Promise<void>((resolve) => {
+      publish = emit;
+      signal.addEventListener("abort", () => resolve(), { once: true });
+    }),
+  );
+
+  function ConversationTimeline() {
+    const turn = useLiveConversation(agent, client, null);
+    return <TimelineView items={turn.items} turnActive={turn.hasActiveWork}
+      activeTurnStartedAt={turn.activeTurnStartedAt} serverClockOffsetMs={turn.serverClockOffsetMs} />;
+  }
+
+  const { unmount } = renderWithProviders(<ConversationTimeline />, { wallNow: () => Date.now() });
+  try {
+    await screen.findByText("Working for 0s");
+    expect(screen.getByTestId("pending-live-activity-window")).toBeTruthy();
+    act(() => { vi.advanceTimersByTime(2_000); });
+    expect(screen.getByText("Working for 2s")).toBeTruthy();
+
+    for (const item of [
+      { item_id: "reasoning", kind: "agent_reasoning", payload: "Compare options" },
+      { item_id: "code", kind: "agent_code", payload: "Inspect fixture" },
+      { item_id: "note", kind: "agent_chat", payload: "Internal note", user_facing: false },
+    ] satisfies NonNullable<LiveTurn["work_items"]>) {
+      entry = { ...entry, work_items: [...(entry.work_items ?? []), item] };
+      act(() => publish?.({ kind: "timeline_head" }));
+      await waitFor(() => expect(screen.getByTestId("turn-toggle")).toBeTruthy());
+      await waitFor(() => expect(screen.getByTestId("turn-toggle").closest("[data-turn-id]")
+        ?.getAttribute("data-turn-member-ids")).toContain(item.item_id));
+      expect(screen.getByTestId("turn-toggle").textContent).toBe("Working for 2s");
+    }
+    act(() => { vi.advanceTimersByTime(1_000); });
+    expect(screen.getByTestId("turn-toggle").textContent).toBe("Working for 3s");
+
+    entry = { ...entry, status: "completed", reply: initial.reply, ended_at: "2026-12-14T03:10:04Z" };
+    act(() => publish?.({ kind: "timeline_head" }));
+    await screen.findByText("Worked for 4s");
+    act(() => { vi.advanceTimersByTime(2_000); });
+    expect(screen.getByTestId("turn-toggle").textContent).toBe("Worked for 4s");
+
+    entry = { ...entry, ended_at: null };
+    act(() => publish?.({ kind: "timeline_head" }));
+    await screen.findByText("Worked", { exact: true });
+
+    entry = { ...entry, status: "running", reply: null, started_at: null };
+    act(() => publish?.({ kind: "timeline_head" }));
+    await screen.findByText("Working", { exact: true });
+    act(() => { vi.advanceTimersByTime(2_000); });
+    expect(screen.getByTestId("turn-toggle").textContent).toBe("Working");
+  } finally {
+    unmount();
+    vi.useRealTimers();
   }
 });
 
@@ -205,7 +277,7 @@ it("uses a separate opaque cursor after the oldest live page and keeps earlier p
       signal.addEventListener("abort", () => resolve(), { once: true });
     }),
   );
-  const { queryClient } = renderWithProviders(<ConversationStatus client={client} />);
+  const { queryClient } = renderWithProviders(<ConversationStatus client={client} />, { wallNow: Date.now });
   await screen.findByText("Latest live question");
   expect(screen.queryByText("Newest old fixture message")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Load earlier test messages" }));
@@ -240,7 +312,7 @@ it("retains reply text across work updates and drops it on settle, reset or Agen
       signal.addEventListener("abort", () => resolve(), { once: true });
     }),
   );
-  const { rerender } = renderWithProviders(<ConversationStatus client={client} />);
+  const { rerender } = renderWithProviders(<ConversationStatus client={client} />, { wallNow: Date.now });
   await screen.findByText(initial.input);
   const emit = listeners.get(agent.agent);
   if (!emit) throw new Error("Missing test stream.");
@@ -248,7 +320,7 @@ it("retains reply text across work updates and drops it on settle, reset or Agen
   act(() => emit(draft));
   expect(screen.getByText("One")).toBeTruthy();
 
-  entry = { ...entry, work_steps: [{ id: "1", name: "Read file", status: "running" }] };
+  entry = { ...entry, work_items: [{ item_id: "read", kind: "agent_code", payload: "Read file" }] };
   act(() => emit({ kind: "timeline_head" }));
   await screen.findByText("Read file");
   expect(screen.getByText("One")).toBeTruthy();
@@ -259,7 +331,7 @@ it("retains reply text across work updates and drops it on settle, reset or Agen
   expect(screen.queryByText("One two")).toBeNull();
   act(() => emit({ ...draft, text: "Before settle" }));
   expect(screen.getByText("Before settle")).toBeTruthy();
-  entry = { ...initial, work_steps: [{ id: "1", name: "Read file", status: "completed" }] };
+  entry = { ...initial, work_items: [{ item_id: "read", kind: "agent_code", payload: "Read file" }] };
   act(() => emit({ kind: "timeline_head" }));
   await screen.findByText("The complete answer");
   expect(screen.queryByText("Before settle")).toBeNull();
@@ -276,4 +348,228 @@ it("retains reply text across work updates and drops it on settle, reset or Agen
   rerender(<ConversationStatus client={client} />);
   await screen.findByText(initial.input);
   expect(screen.queryByText("Before switch")).toBeNull();
+});
+
+const queuedText = "A second operator message";
+const quote = {
+  source_agent_id: agent.agent,
+  source_item_id: "owner-message",
+  source_role: "assistant",
+  author: "Agent",
+  text: "Quoted earlier answer",
+  created_at: null,
+} as const;
+const imageId = "65ef71b0-7228-41d7-a217-03231bdb2f94";
+const fileId = "92a0a926-d188-4d2e-a856-c7d492265e2b";
+const stageQueue = { seq: 1, files: [new File(["x"], "draft.txt", { type: "text/plain" })] };
+
+function renderPendingConversation({ upload = false } = {}) {
+  transport.newOperationKey.mockImplementation(() => crypto.randomUUID());
+  const row: LiveChatAgent = { ...agent, capabilities: { ...agent.capabilities, attachments: true } };
+  const files = [
+    { id: fileId, name: "notes.txt", size: 1, content_type: "text/plain" },
+    { id: imageId, name: "preview.png", size: 1, content_type: "image/png" },
+  ];
+  const running = { ...initial, status: "running", reply: null } as const;
+  const queued: LiveTurn = {
+    ...running, inbox_id: 2, inbox_id_decimal: "2", status: "received", input: queuedText,
+    quote: { source_item_id: quote.source_item_id, role: quote.source_role, text: quote.text },
+    attachments: files,
+  };
+  let entries: LiveTurn[] = [running];
+  let emitFrame: ((event: LiveChatFrame) => void) | undefined;
+  const attachmentReads: string[] = [];
+  const requests: unknown[] = [];
+  const submissions: ReturnType<typeof Promise.withResolvers<unknown>>[] = [];
+  const scope = { roster: null, liveAgents: new Map([[row.agent, row]]) };
+  const client = createLiveChatClient(
+    () => scope,
+    async (path, _signal, body) => {
+      if (path.includes("/inbox?")) {
+        requests.push(body);
+        const submission = Promise.withResolvers<unknown>();
+        submissions.push(submission);
+        return await submission.promise;
+      }
+      if (path.includes("/questions?")) return { open: [] };
+      if (path.includes("/attachments/")) {
+        attachmentReads.push(path);
+        return { size: 1, content_type: "image/png", content_base64: "AA==", next_offset: null };
+      }
+      return { entries, next_before_id: null };
+    },
+    async (_path, signal, emit) => {
+      emitFrame = emit;
+      await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+    },
+  );
+  const readAttachment = (id: string, signal: AbortSignal) => client.readAttachment(row, id, signal);
+  const ownerUploads = {
+    stage: (file: File) => Promise.resolve({ file_id: fileId, name: file.name, size: file.size, content_type: file.type }),
+    discard: vi.fn(() => Promise.resolve()),
+  };
+  function Surface() {
+    const turn = useLiveConversation(row, client, { storage: window.sessionStorage, subtle: crypto.subtle });
+    return <>
+      <section aria-label="Timeline">
+        <TimelineView items={turn.items} turnActive={turn.hasActiveWork} activeTurnStartedAt={turn.activeTurnStartedAt} />
+      </section>
+      <div data-testid="composer-bottom-dock">
+        <PendingStrip items={turn.pendingMessages} owner={{ ...row, readAttachment }} />
+        <Composer
+          diagnostics={{ warn: vi.fn(), error: vi.fn() }}
+          mode={turn.hasActiveWork ? "busy" : "idle"}
+          supportsRichDelivery={false}
+          quoteSelection={{ quote, revision: 1 }}
+          quoteAddress={row.agent}
+          onSend={turn.submit}
+          onStop={turn.stop}
+          canSend={turn.canSend}
+          ownerUploads={upload ? ownerUploads : undefined}
+          stageQueue={upload ? stageQueue : undefined}
+        />
+      </div>
+    </>;
+  }
+  return {
+    ...renderWithProviders(<Surface />, { wallNow: () => Date.now() }), attachmentReads, requests, submissions, ownerUploads, files,
+    publish: (state: "received" | "running", operationKey?: string) => {
+      const message = operationKey ? {
+        ...queued, browser_send_id: operationKey.replace(/^node-send-v2:/, "web-send:"),
+      } : queued;
+      entries = state === "received" ? [message, running] : [
+        { ...message, status: "running" }, { ...running, status: "completed", reply: initial.reply },
+      ];
+      if (!emitFrame) throw new Error("Missing live stream");
+      emitFrame({ kind: "timeline_head" });
+    },
+  };
+}
+
+it("spins the Send button until receipt and moves the pending card into the timeline on claim", async () => {
+  window.sessionStorage.clear();
+  const { attachmentReads, publish, requests, submissions, files } = renderPendingConversation();
+  const timeline = within(screen.getByRole("region", { name: "Timeline" }));
+  const first = await timeline.findByText(initial.input);
+  const working = await timeline.findByText(/^Working/);
+  expect(first.compareDocumentPosition(working) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const composer = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message your agent" });
+  fireEvent.change(composer, { target: { value: queuedText } });
+  fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  const sending = screen.getByRole("button", { name: "Sending" });
+  expect(sending.querySelector(".animate-spin")).toBeTruthy();
+  expect(screen.queryByTestId("pending-strip")).toBeNull();
+  expect(composer.value).toBe(queuedText);
+  expect(composer.disabled || composer.readOnly).toBe(false);
+  await waitFor(() => expect(submissions).toHaveLength(1));
+  const request = requests[0] as { operation_key: string };
+  act(() => submissions[0].resolve({
+    ...request, agent: agent.agent, generation: 0, inbox_id: 2, inserted: true,
+    attachment_payload: JSON.stringify({ attachments: files }),
+  }));
+  const dock = within(screen.getByTestId("composer-bottom-dock"));
+  expect(await dock.findByText("1 pending")).toBeTruthy();
+  expect(composer.value).toBe("");
+  expect(dock.queryByRole("button", { name: "Sending" })).toBeNull();
+  expect(within(dock.getByTestId("pending-strip")).getByTestId("pending-quote").textContent).toContain(quote.text);
+  expect(dock.getAllByText(queuedText)).toHaveLength(1);
+  expect(timeline.queryByText(queuedText)).toBeNull();
+
+  const preview = await dock.findByRole("img", { name: "pending image" });
+  expect(preview.getAttribute("src")).toMatch(/^blob:/);
+  expect(preview.classList.contains("h-10")).toBe(true);
+  expect(preview.classList.contains("w-10")).toBe(true);
+  expect(attachmentReads).toEqual([expect.stringContaining(`/attachments/${imageId}?`)]);
+  expect(dock.getAllByTestId("pending-file-chip").map((chip) => chip.textContent)).toEqual([
+    expect.stringContaining("notes.txt"), expect.stringContaining("preview.png"),
+  ]);
+  expect(within(dock.getByTestId("pending-strip")).getByTestId("pending-quote").textContent).toContain(quote.text);
+  expect(timeline.getByText(/^Working/)).toBe(working);
+
+  await act(() => {
+    publish("received", request.operation_key);
+    return Promise.resolve();
+  });
+  expect(dock.getAllByText(queuedText)).toHaveLength(1);
+  act(() => publish("running", request.operation_key));
+  expect(await timeline.findByText(queuedText)).toBeTruthy();
+  expect(screen.queryByTestId("pending-strip")).toBeNull();
+  expect(screen.getAllByText(queuedText)).toHaveLength(1);
+});
+
+it.each([503, 422])("preserves the editable quoted draft, files and send key after HTTP %s", async (status) => {
+  window.sessionStorage.clear();
+  const { requests, submissions } = renderPendingConversation({ upload: true });
+  await screen.findByText(initial.input);
+  const composer = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message your agent" });
+  fireEvent.change(composer, { target: { value: queuedText } });
+  const send = () => fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "Send message" }).disabled).toBe(false));
+  send();
+  expect(screen.getByRole("button", { name: "Sending" })).toBeTruthy();
+  expect(screen.queryByTestId("pending-strip")).toBeNull();
+  await waitFor(() => expect(submissions).toHaveLength(1));
+  act(() => submissions[0].reject(new ApiError(status, "Rejected", status === 422 ? { code: INBOX_REJECTED_BEFORE_ADMISSION } : undefined)));
+  await screen.findByRole("button", { name: "Send message" });
+  expect(screen.queryByTestId("pending-strip")).toBeNull();
+  expect(composer.value).toBe(queuedText);
+  expect(composer.disabled || composer.readOnly).toBe(false);
+  expect(screen.getByText(quote.text)).toBeTruthy();
+  expect(screen.getByText("draft.txt")).toBeTruthy();
+  send();
+  await waitFor(() => expect(requests).toHaveLength(2));
+  expect(requests[0]).toMatchObject({ attachment_ids: [fileId], quote: { text: quote.text } });
+  expect(requests[1]).toEqual(requests[0]);
+  act(() => submissions[1].reject(new ApiError(503, "Unavailable")));
+  await screen.findByRole("button", { name: "Send message" });
+  expect(screen.queryByTestId("pending-strip")).toBeNull();
+  window.sessionStorage.clear();
+});
+
+it("discards staged files on leaving their Owner composer", async () => {
+  window.sessionStorage.clear();
+  const { ownerUploads, unmount } = renderPendingConversation({ upload: true });
+  await screen.findByText("draft.txt");
+  await waitFor(() => expect(screen.getByRole("button", { name: /Remove draft.txt/i })).toBeTruthy());
+  unmount();
+  expect(ownerUploads.discard).toHaveBeenCalledExactlyOnceWith(fileId);
+});
+
+it("waits for the receipt when a timeline read sees the queued row first and preserves edits made during the POST", async () => {
+  window.sessionStorage.clear();
+  const { publish, requests, submissions, queryClient } = renderPendingConversation();
+  await screen.findByText(initial.input);
+  const composer = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message your agent" });
+  fireEvent.change(composer, { target: { value: queuedText } });
+  fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  await waitFor(() => expect(submissions).toHaveLength(1));
+  const request = requests[0] as { operation_key: string };
+  await act(() => {
+    publish("received", request.operation_key);
+    return Promise.resolve();
+  });
+  const [timeline] = queryClient.getQueriesData<{ pages: LiveTimelinePage[] }>({
+    queryKey: ["original-chat", "live-timeline", agent.agent],
+  });
+  expect(timeline[1]?.pages[0]?.entries[0].status).toBe("received");
+  expect(screen.getByRole("button", { name: "Sending" })).toBeTruthy();
+  expect(screen.queryByTestId("pending-strip")).toBeNull();
+  fireEvent.change(composer, { target: { value: "Next draft" } });
+  act(() => submissions[0].resolve({ ...request, agent: agent.agent, generation: 0, inbox_id: 2, inserted: true }));
+  expect(await screen.findByText("1 pending")).toBeTruthy();
+  expect(composer.value).toBe("Next draft");
+  expect(screen.queryByRole("button", { name: "Sending" })).toBeNull();
+  expect(screen.getAllByText(queuedText)).toHaveLength(1);
+});
+
+it("reads through a queue-filled head page to the active turn", async () => {
+  const queued = { ...initial, status: "received", reply: null } as const;
+  renderTurn(initial, { timeline: (path) => Promise.resolve(path.includes("before_id=2") ? {
+    entries: [{ ...initial, status: "running", reply: null }], next_before_id: null,
+  } : {
+    entries: [{ ...queued, inbox_id: 2, inbox_id_decimal: "2", input: queuedText }], next_before_id: 2,
+  }) });
+  expect(await screen.findByText("1 pending")).toBeTruthy();
+  expect(screen.getByTestId("conversation-item").textContent).toBe(initial.input);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Stop test turn" }).disabled).toBe(false);
 });

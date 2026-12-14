@@ -1,6 +1,6 @@
 "use client";
 
-import { isOwnerQuote, type ChatQuote, type Quote } from "@/lib/contracts/types";
+import { isOwnerQuote, liveConversationAddress, type ChatQuote, type Quote } from "@/lib/contracts/types";
 
 import { useSeenPosition } from "@/lib/context/use-seen-position";
 import { useUserMessages, withUserMessages } from "@/lib/context/use-user-messages";
@@ -41,7 +41,7 @@ import { useQuestions } from "@/lib/notifications/use-questions";
 import type { useInspectorOpen } from "@/lib/inspector/inspector-panel-store";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import type { useBreakpoint } from "@/lib/layout/breakpoint";
-import { useStore, type Store } from "@/lib/state/store";
+import { useStore, type InspectorActivitySection, type Store } from "@/lib/state/store";
 import type { useUserSettings } from "@/lib/state/use-user-settings";
 import { timelineMaxWidthCss } from "@/lib/timeline/timeline-width";
 import type { UseTimelineResult } from "@/lib/timeline/timeline-view";
@@ -184,7 +184,7 @@ export function HomePageView(props: HomePageProps) {
   const [mobileContextOpen, setMobileContextOpen] = useState(false);
   const session = useBrowser().session;
   const [currentChoices, setCurrentChoices] = useState<Record<string, string>>({});
-  const [scheduleFocus, setScheduleFocus] = useState<AgentUuid | null>(null);
+  const [activityFocus, setActivityFocus] = useState<{ agent: AgentUuid; section: InspectorActivitySection } | null>(null);
   const current = continuation?.address === selectedAddress && continuation?.inspector ? continuation : undefined;
   const choiceKey = current && `meiva.live-chat.context:${current.agent}`;
   const storedChoice = choiceKey ? session.read(choiceKey) : undefined;
@@ -219,37 +219,31 @@ export function HomePageView(props: HomePageProps) {
     if (isLarge) contextPanel.setOpen(true);
     else setMobileContextOpen(true);
   }, [isLarge, contextPanel]);
-  const inspectLiveSchedules = (agent: AgentUuid) => {
+  const inspectLiveActivity = (agent: AgentUuid, section: InspectorActivitySection) => {
     const key = `meiva.live-chat.context:${agent}`;
     const saved = session.read(key);
     const choice = currentChoices[key] ?? (saved.state === "found" ? saved.value : "");
     saveContextChoice(key, choice.startsWith("ongoing"), true);
-    setScheduleFocus(agent);
+    setActivityFocus({ agent, section });
     openContext();
   };
   const workspaceFile = current?.workspaceFile;
   const openedWorkspaceFiles = useRef(new WeakSet<NonNullable<typeof workspaceFile>>());
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (workspaceFile === undefined || openedWorkspaceFiles.current.has(workspaceFile)) return;
-    let active = true;
-    queueMicrotask(() => {
-      if (!active) return;
-      openedWorkspaceFiles.current.add(workspaceFile);
-      if (currentInspecting) setCurrentChoice(currentOngoing, false);
-      openContext();
-    });
-    return () => { active = false; };
+    openedWorkspaceFiles.current.add(workspaceFile);
+    // Exit Inspector before paint when a file is opened or restored from browser history.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (currentInspecting) setCurrentChoice(currentOngoing, false);
+    openContext();
   }, [workspaceFile, currentInspecting, currentOngoing, openContext, setCurrentChoice]);
   useWorkspaceFileHistory(activeId, (agentId) => {
     openContext();
     inspector.setOpen(false, agentId);
   });
-  // meiva:note
-  // The file viewer fills the page in place of the conversation (desktop only); the sidebar stays.
   const viewerMaximized = useWorkspaceFileStore((s) => s.maximized);
   const maximizeContext = isLarge && showContext && viewerMaximized;
   const dismissContext = () => {
-    current?.openWorkspaceFile?.(undefined);
     const files = useWorkspaceFileStore.getState();
     if (files.activeFile?.agentId === activeId && useStore.getState().activeId === activeId) {
       files.closeFile();
@@ -297,7 +291,7 @@ export function HomePageView(props: HomePageProps) {
         onFork={agents.fork}
         onCompact={agents.compact}
         onOpenInspector={openContext}
-        onInspectLiveSchedules={inspectLiveSchedules}
+        onInspectLiveActivity={inspectLiveActivity}
       />
     </ErrorBoundary>
   );
@@ -346,7 +340,12 @@ export function HomePageView(props: HomePageProps) {
         onOpenSidebar={maximizeContext && sidebar.collapsed ? () => sidebar.setCollapsed(false) : undefined}
         ongoing={currentOngoing}
         inspecting={currentInspecting}
-        onSchedulesFocused={scheduleFocus === current.agent ? () => setScheduleFocus(null) : undefined}
+        focusSection={activityFocus?.agent === current.agent ? activityFocus.section : undefined}
+        onSectionFocused={() => setActivityFocus(null)}
+        workerAddress={(agent) => {
+          const link = liveAgents?.find((row) => row.agent === agent && !row.chat_view?.hidden);
+          return link ? liveConversationAddress(link) : undefined;
+        }}
         onDocument={(ongoing) => setCurrentChoice(ongoing, false)}
         onInspect={() => setCurrentChoice(currentOngoing, !currentInspecting)}
       />
@@ -479,12 +478,7 @@ function HomeContent({
   const [stageQueue, setStageQueue] = useState<StageQueueBatch | null>(null);
   const [deliveringBatch, setDeliveringBatch] = useState<DeliveredUploadStatus | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const [sendingChat, setSendingChat] = useState<{
-    agentId: number;
-    browserSendId: string;
-    content: string;
-    quote?: Quote;
-  } | null>(null);
+  const [inFlightSends, setInFlightSends] = useState<ReadonlyMap<number, string>>(new Map());
 
   const uploadHandler = useCallback(
     (files: File[]): Promise<void> => {
@@ -513,18 +507,15 @@ function HomeContent({
     isFetching,
     retryTimeline,
   } = timeline;
-  const { messages: pendingMessages, refreshAfterSend } = usePendingMessages(frozenChat ? null : activeId, showError);
+  const { messages: legacyPendingMessages, refreshAfterSend } = usePendingMessages(frozenChat ? null : activeId, showError);
+  const pendingMessages = resumed?.pendingMessages ?? legacyPendingMessages;
+  const liveItemsForDedup = resumed?.items ?? items;
+  const inFlightSend = activeId == null ? undefined : inFlightSends.get(activeId);
   const visiblePendingMessages = useMemo(
-    () => withoutTimelineDuplicates(pendingMessages, items),
-    [pendingMessages, items],
+    () => withoutTimelineDuplicates(pendingMessages, liveItemsForDedup)
+      .filter((message) => inFlightSend === undefined || message.browser_send_id !== inFlightSend),
+    [pendingMessages, liveItemsForDedup, inFlightSend],
   );
-  const sendingForSelection = sendingChat?.agentId === activeId ? sendingChat : null;
-  const sendingSeen = sendingForSelection !== null && (
-    pendingMessages.some((item) => item.browser_send_id === sendingForSelection.browserSendId) ||
-    items.some((item) => item.browser_send_id === sendingForSelection.browserSendId)
-  );
-  if (sendingSeen) setSendingChat(null);
-  const visibleSendingChat = sendingSeen ? null : sendingForSelection;
   const activeAgentRunning = isAgentRunning(activeAgent);
   const agentReportsRunning = activeAgent?.status === "running";
   const agentBusy = agentReportsRunning;
@@ -538,8 +529,7 @@ function HomeContent({
     ): Promise<boolean> => {
       if (activeId == null) return false;
       const submitMs = wallNow();
-      const sending = { agentId: activeId, browserSendId: clientMessageId, content, quote };
-      setSendingChat(sending);
+      setInFlightSends((current) => new Map(current).set(activeId, clientMessageId));
       try {
         const receipt = await client.sendMessage(activeId, content, clientMessageId, quote);
         const id = receipt.inbound_id;
@@ -558,7 +548,11 @@ function HomeContent({
         showError(`Send failed: ${errMsg(e)}`);
         return false;
       } finally {
-        setSendingChat((current) => current === sending ? null : current);
+        setInFlightSends((current) => {
+          const next = new Map(current);
+          if (next.get(activeId) === clientMessageId) next.delete(activeId);
+          return next;
+        });
       }
     },
     [activeId, client, refreshAfterSend, retryTimeline, showError, t, wallNow],
@@ -727,8 +721,8 @@ function HomeContent({
             reloadRestore={reloadRestore}
             streamingCode={streamingCode}
             turnActive={timelineWorking}
-            activeTurnStartedAt={timeline.activeTurnStartedAt}
-            serverClockOffsetMs={timeline.serverClockOffsetMs}
+            activeTurnStartedAt={frozenChat ? resumed?.activeTurnStartedAt : timeline.activeTurnStartedAt}
+            serverClockOffsetMs={frozenChat ? resumed?.serverClockOffsetMs : timeline.serverClockOffsetMs}
             hasMoreOlder={hasMoreOlder || resumed?.hasMoreOlder}
             loadingOlder={loadingOlder || (resumed?.hasMoreOlder && resumed.loadingOlder)}
             readerLoadingOlder={readerLoadingOlder || resumed?.readerLoadingOlder}
@@ -779,7 +773,7 @@ function HomeContent({
             >
               <PendingStrip
                 items={visiblePendingMessages}
-                sendingChat={visibleSendingChat}
+                owner={resumed}
                 deliveringBatch={deliveringBatch}
                 maxWidthCss={composerMaxWidth}
               />
@@ -818,7 +812,7 @@ function HomeContent({
                   mode={composerMode}
                   emptyConversation={(resumed?.available === true || (activeId !== null && sourceReady && !timeline.historyUnmigrated && !timelineError)) &&
                     !timelineWorking && !hasMoreOlder && displayedItems.length === 0 &&
-                    visiblePendingMessages.length === 0 && visibleSendingChat === null && pendingQuestions.length === 0 && !resumed?.pendingQuestions?.length}
+                    visiblePendingMessages.length === 0 && pendingQuestions.length === 0 && !resumed?.pendingQuestions?.length}
                   onSend={resumed?.submit ?? ((content, files, key, quote) =>
                     handleSend(content, files, key, quote && !isOwnerQuote(quote) ? quote : undefined))}
                   onStop={resumed?.stop ?? handleStop}

@@ -141,30 +141,17 @@ for persistent deduplication, resume, provider evidence, and the publication
 projection. The existing `python -m gateway` entry continues to serve the
 legacy API.
 
-### Live Chat work steps
+### Live Chat working blocks
 
-An operator Chat turn may include `work_steps` on the existing timeline entry.
-Each step has a turn-local string `id`, a fixed display `name`, and the last
-observed `status` (`running`, `completed`, or `failed`). A step without a proven
-result retains its observed status. The timeline page size applies to turns,
-and each turn carries all recorded steps. Step summaries contain only the
-public name, turn-local identity, and status.
-
-The current Owner uses the same scoped timeline grant for both steps and
-replies. The existing `timeline_head` SSE event asks clients to read the page
-again, including updates to an entry with the same inbox ID. The persisted
-page supplies the steps after browser or Owner restart, on either ingress.
-A completed external turn can also supply steps from its verified public reply
-record. When a prior Owner recorded exactly 64 steps, the page adds a sealed
-tail only if the verified projection matches all recorded entries in order and
-status. This recovery leaves the journal intact. Imported text-only messages
-keep their existing shape.
-
-Deploy the Chat client before Owners can emit more than 64 steps. Keep that
-client when rolling Owners back. An Owner version that validates two-digit
-step IDs can only read an Agent journal with no three-digit step IDs yet.
-The first write beyond the old journal constraint upgrades the table in the
-same SQLite transaction as the new step.
+The scoped timeline grant covers the public reply and expandable work from the
+same turn, including agent and schedule wakes. A timeline head SSE event
+invalidates live work for the existing inbox entry. The owner retains observed
+item identities across settlement and restart, and may recover work from a
+sealed provider record bound to the accepted input. The timeline renders
+execution duration when the owner recorded the corresponding lifecycle
+timestamps. An active turn shows elapsed time before its first visible work
+item. A sealed Antigravity replay can settle an attributed background command
+from its native task completion, keeping the original call identity.
 
 ### Live Chat roster metadata
 

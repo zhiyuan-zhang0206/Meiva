@@ -1,2 +1,4 @@
 [uses]
+"test_birth.py" = ["birth_fixture.py"]
+"test_operator_activity.py" = ["birth_fixture.py"]
 "test_sdk_authority.py" = ["sdk_tool_child.py"]

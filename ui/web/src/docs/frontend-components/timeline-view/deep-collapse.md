@@ -83,6 +83,7 @@ The work-block timer follows server-timestamp definition A (`docs/decisions/2026
 
 - **Server clock.** Runtime events carry their observed `started_at` and `ended_at` in UTC with millisecond precision. Historical rows with unknown timing have null timestamps. Live drafts carry a start and gain an end when done. The runtime pool uses the first valid `server_now` to compute a browser offset.
 - **Working.** The trailing block measures from its in-turn pickup when present, and from its first timed item otherwise. An empty live block uses the later of the active turn start and the last known timestamp, or whichever of the two is available. When the timeline ends on human messages, the last known timestamp is that of the first message in the trailing run of human messages, so a message sent right after another one does not restart the clock.
+- **Owner Chat.** The zero-step window and subsequent work block share the persisted turn start. A settled block needs both persisted endpoints. The latest scoped timeline page samples the Owner clock so a relay host does not set the time base.
 - **Opening evidence on history pages.** A retained scoped opening can travel
   alongside a history page as timing metadata without adding a row. A turn open
   before the pickup uses that pickup as its visual boundary. A turn opened

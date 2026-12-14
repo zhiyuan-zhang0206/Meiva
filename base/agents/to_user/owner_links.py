@@ -1,3 +1,4 @@
+import logging
 import posixpath
 import re
 import unicodedata
@@ -7,6 +8,7 @@ from urllib.parse import unquote, urlsplit
 
 from base.agents.to_user.resources import markdown_links
 
+_log = logging.getLogger(__name__)
 _LINK_BODY_BYTES = 2 << 20
 _LEGACY_WORKSPACE = re.compile(r"(?:^|/)\.meiva/workspaces/([1-9][0-9]{0,18})/(.+)$")
 _CREDENTIAL_NAMES = frozenset(
@@ -25,10 +27,24 @@ _CREDENTIAL_NAMES = frozenset(
         "keychains",
         "agent.db",
         "owner.json",
+        "node.json",
         "node-key",
         "node-key.hex",
         "gateway-token",
         "owner-token",
+    }
+)
+_SAFE_DOT_DIRECTORIES = frozenset({".github", ".worktrees"})
+_PROTECTED_DIRECTORIES = frozenset(
+    {
+        ".antigravity",
+        ".aws",
+        ".claude",
+        ".codex",
+        ".gemini",
+        ".git",
+        ".gnupg",
+        ".ssh",
     }
 )
 _CREDENTIAL_SUFFIXES = (
@@ -66,7 +82,7 @@ _MAC_TEMP = (
 )
 
 
-def _written_path(href: str) -> str:
+def written_path(href: str) -> str:
     uri = urlsplit(href)
     if uri.scheme not in ("", "file") or uri.query or uri.netloc.lower() not in ("", "localhost"):
         raise ValueError("Only local file links can be opened")
@@ -113,15 +129,22 @@ class LinkedFilePolicy:
     protected: tuple[Path, ...]
     darwin: bool
     workspace_parents: tuple[Path, ...]
+    sibling_roots: tuple[Path, ...] = ()
+    sibling_workspaces: tuple[Path, ...] = ()
 
-    def target(self, workspace: Path, href: str, *, legacy_alias: int | None) -> Path:
-        raw = _written_path(href)
+    def target(
+        self, workspace: Path, href: str, *, legacy_alias: int | None, document: Path | None = None
+    ) -> Path:
+        raw = written_path(href)
         explicit = _LEGACY_WORKSPACE.search(raw)
-        if explicit is not None:
+        if explicit is not None and (
+            explicit[1] == str(legacy_alias)
+            or not any(_below(Path(raw), root) for root in self.sibling_roots)
+        ):
             if explicit[1] != str(legacy_alias):
                 raise ValueError("The link names a different Agent workspace")
             target = workspace / _workspace_name(explicit[2])
-            self._require_ordinary(target, workspace)
+            self.require_ordinary(target, workspace)
             return target
 
         if raw == "~" or raw.startswith("~/"):
@@ -129,26 +152,56 @@ class LinkedFilePolicy:
         elif raw.startswith("~"):
             raise ValueError("The link must use the Owner account home")
         else:
-            located = workspace / raw
+            located = (document.parent if document is not None else workspace) / raw
         target = _temporary_alias(Path(posixpath.normpath(located)), darwin=self.darwin)
-        self._require_ordinary(target, workspace)
+        self.require_ordinary(target, workspace)
         return target
 
-    def _require_ordinary(self, target: Path, workspace: Path) -> None:
-        if any(_below(target, root) for root in self.protected) or (
-            any(_below(target, folder) for folder in self.workspace_parents)
-            and not _below(target, workspace)
+    def require_ordinary(self, target: Path, workspace: Path) -> None:
+        siblings = self._matching_siblings(target)
+        if any(_below(target, root) for root in self.protected) or self._outside_known_workspace(
+            target, workspace, siblings
         ):
             raise ValueError("The linked file is unavailable")
         if _system_path(target) or _below(target, self.user_home / "Library"):
             raise ValueError("The linked file is unavailable")
-        parts = _visible_components(target, (workspace, self.user_home / ".codex" / "worktrees"))
-        if len(parts) > 48 or any(
-            part.startswith(".") or part in _CREDENTIAL_NAMES for part in parts
-        ):
+        if any(part in _PROTECTED_DIRECTORIES or part.startswith(".env") for part in _key(target)):
             raise ValueError("The linked file is unavailable")
-        if target.name.casefold().endswith(_CREDENTIAL_SUFFIXES):
+        parts = _visible_components(target, (workspace, *siblings))
+        if len(parts) > 48 or any(not ordinary_component(part) for part in parts):
             raise ValueError("The linked file is unavailable")
+
+    def _matching_siblings(self, target: Path) -> tuple[Path, ...]:
+        explicit = tuple(root for root in self.sibling_workspaces if _below(target, root))
+        numbered = tuple(
+            root / target.parts[len(root.parts)]
+            for root in self.sibling_roots
+            if _below(target, root)
+            and len(target.parts) > len(root.parts) + 1
+            and re.fullmatch(r"[1-9][0-9]{0,18}", target.parts[len(root.parts)])
+        )
+        return explicit + numbered
+
+    def _outside_known_workspace(
+        self, target: Path, workspace: Path, siblings: tuple[Path, ...]
+    ) -> bool:
+        return (
+            any(_below(target, folder) for folder in self.workspace_parents)
+            and not _below(target, workspace)
+            and not siblings
+        )
+
+
+def ordinary_component(value: str) -> bool:
+    part = unicodedata.normalize("NFC", value).casefold()
+    return (
+        bool(part)
+        and (not part.startswith(".") or part in _SAFE_DOT_DIRECTORIES)
+        and part not in _CREDENTIAL_NAMES
+        and not part.endswith(_CREDENTIAL_SUFFIXES)
+        and "\\" not in part
+        and part.isprintable()
+    )
 
 
 def _visible_components(target: Path, known_roots: tuple[Path, ...]) -> tuple[str, ...]:
@@ -173,14 +226,18 @@ def verify_link_target(
     markdown: str,
     *,
     legacy_alias: int | None,
+    document: Path | None = None,
 ) -> Path:
     if len(markdown.encode()) > _LINK_BODY_BYTES:
         raise ValueError("The source message has no available file links")
-    target = policy.target(workspace, href, legacy_alias=legacy_alias)
+    target = policy.target(workspace, href, legacy_alias=legacy_alias, document=document)
     for published in markdown_links(markdown):
         try:
-            verified = policy.target(workspace, published, legacy_alias=legacy_alias)
+            verified = policy.target(
+                workspace, published, legacy_alias=legacy_alias, document=document
+            )
         except ValueError:
+            _log.debug("Skipping an unavailable published file link")
             continue
         if target == verified:
             return target

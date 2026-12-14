@@ -636,3 +636,26 @@ def test_claude_native_blocks_require_unique_complete_chain(tmp_path: Path, cont
     assert isinstance(session, str)
     attempt = replace(_attempt("A"), binding=RecordBinding("binding-1", session, 7))
     assert inspect_claude(path, attempt, max_bytes=BUDGET).output == Indeterminate("ambiguous")
+
+
+def test_codex_compaction_between_turns_does_not_supply_successor_cut(tmp_path: Path) -> None:
+    path = tmp_path / "rollout.jsonl"
+    rows = [
+        {"type": "session_meta", "payload": {"id": SESSION}},
+        _start("turn-a"),
+        _codex_input("turn-a", "A"),
+        _codex_event("turn-a", "task_complete"),
+        {
+            "type": "compacted",
+            "payload": {
+                "message": "",
+                "replacement_history": [_start("turn-b"), _codex_tool("turn-a")],
+            },
+        },
+    ]
+    encoded = _write(path, rows)
+    assert inspect_codex(path, _attempt("A"), max_bytes=BUDGET).output == Indeterminate("unsealed")
+    _ = _write(path, [*rows, _start("turn-b")])
+    absence = inspect_codex(path, _attempt("A"), max_bytes=BUDGET).output
+    assert isinstance(absence, AbsentInSealedSegment)
+    assert absence.closed_cut_ref == f"codex:{sum(map(len, encoded))}"

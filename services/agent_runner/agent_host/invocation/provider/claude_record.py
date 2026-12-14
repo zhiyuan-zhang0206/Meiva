@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from hashlib import sha256
 from pathlib import Path
 from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from base.agents.history.timeline_item import TimelineItem
 from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.output_evidence import (
@@ -28,18 +29,11 @@ from base.lm.harness.session.evidence.model import (
 from base.lm.harness.session.evidence.record import RecordRow, jsonl_rows
 from base.lm.harness.session.transcript.entries import (
     AgentText,
-    ToolCall,
-    ToolResult,
-    ToolStatus,
     TurnEnd,
 )
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
-from services.agent_runner.agent_host.invocation.owner_turn_types import (
-    OwnerWorkName,
-    OwnerWorkStep,
-)
 
-from .work_steps import safe_work_name
+from .work_record import project_work_record
 
 # meiva:link base/lm/harness/docs/owner-turn.md
 
@@ -125,15 +119,20 @@ def read_claude_reply_with_work(
     input_key: str,
     *,
     public_text: Callable[[str], str | None],
-) -> tuple[str, tuple[OwnerWorkStep, ...]] | None:
+) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
     rows = _sealed_rows(home, workspace, evidence)
     body = public_text(_reply_text(rows, evidence, _stop_message(rows[-1], evidence)))
-    if body is None:
+    anchor = _sealed_input(rows, evidence, input_key)
+    if anchor is None:
         return None
-    try:
-        return body, _sealed_work_steps(rows, evidence, input_key)
-    except (TypeError, ValueError, OverflowError):
-        return body, ()
+    attributed = tuple(
+        row
+        for row in rows
+        if row.end >= anchor.end
+        and row.fields.get("sessionId") == evidence.session_id
+        and row.fields.get("isSidechain") is False
+    )
+    return body, project_work_record("claude_code", input_key, attributed, offset=evidence.start)
 
 
 def _sealed_rows(home: Path, workspace: Path, evidence: ClaudeOwnerRecord) -> tuple[RecordRow, ...]:
@@ -157,13 +156,6 @@ def _sealed_rows(home: Path, workspace: Path, evidence: ClaudeOwnerRecord) -> tu
     return rows
 
 
-def _sealed_work_steps(
-    rows: tuple[RecordRow, ...], evidence: ClaudeOwnerRecord, input_key: str
-) -> tuple[OwnerWorkStep, ...]:
-    anchor = _sealed_input(rows, evidence, input_key)
-    return () if anchor is None else _project_work(rows, evidence.session_id, anchor.end)
-
-
 def _sealed_input(
     rows: tuple[RecordRow, ...], evidence: ClaudeOwnerRecord, input_key: str
 ) -> RowRef | None:
@@ -182,61 +174,6 @@ def _sealed_input(
     ):
         return None
     return anchor
-
-
-def _project_work(
-    rows: Sequence[RecordRow], session: str, input_end: int
-) -> tuple[OwnerWorkStep, ...]:
-    calls: dict[str, OwnerWorkName] = {}
-    results: dict[str, ToolStatus] = {}
-    ambiguous: set[str] = set()
-    for entry in _root_tool_events(rows, session, input_end):
-        if isinstance(entry, ToolCall) and entry.call_id and entry.name:
-            if entry.call_id in calls:
-                ambiguous.add(entry.call_id)
-            else:
-                calls[entry.call_id] = safe_work_name(entry.name)
-        elif isinstance(entry, ToolResult) and entry.call_id in calls:
-            if entry.call_id in results:
-                ambiguous.add(entry.call_id)
-            results[entry.call_id] = entry.status
-    return _settled_steps(calls, results, ambiguous)
-
-
-def _settled_steps(
-    calls: Mapping[str, OwnerWorkName], results: Mapping[str, ToolStatus], ambiguous: set[str]
-) -> tuple[OwnerWorkStep, ...]:
-    settled: list[tuple[OwnerWorkName, ToolStatus]] = [
-        (name, status)
-        for call, name in calls.items()
-        if call not in ambiguous
-        and (status := results.get(call)) is not None
-        and status is not ToolStatus.BACKGROUND
-    ]
-    return tuple(
-        OwnerWorkStep(
-            id=str(index), name=name, status="completed" if status is ToolStatus.OK else "failed"
-        )
-        for index, (name, status) in enumerate(settled, 1)
-    )
-
-
-def _root_tool_events(
-    rows: Sequence[RecordRow], session: str, input_end: int
-) -> Iterator[ToolCall | ToolResult]:
-    for row in rows:
-        fields = row.fields
-        if (
-            row.offset < input_end
-            or fields.get("sessionId") != session
-            or fields.get("isSidechain") is not False
-            or fields.get("type") not in ("assistant", "user")
-        ):
-            continue
-        _, entries = parse_row(ParseState(), fields, line=row.offset)
-        for entry in entries:
-            if isinstance(entry, ToolCall | ToolResult):
-                yield entry
 
 
 def _stop_message(stop: RecordRow, evidence: ClaudeOwnerRecord) -> str:
