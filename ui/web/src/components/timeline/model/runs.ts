@@ -225,6 +225,8 @@ export function summarizeTurn(items: readonly BackendTimelineItem[]): TurnSummar
       const sender = inboundKind(it.source);
       if (sender === "agent" || sender === "external_agent") agentMessages += 1;
       else systemNotes += 1;
+    } else if (it.kind === "agent_chat" && it.ownerWorkTurn) {
+      agentMessages += 1;
     } else if (it.kind === "system_marker") {
       if (classifyMarker(it.source, it.payload).kind === "memory") memories += 1;
       else systemNotes += 1;

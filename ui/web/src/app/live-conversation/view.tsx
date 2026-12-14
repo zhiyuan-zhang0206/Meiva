@@ -157,7 +157,8 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
 
   return {
     items: [...items, ...draftTimelineItems(drafts, active?.reply === null ? active.inbox_id_decimal : undefined)],
-    hasActiveWork: items.some((item) => item.ownerWorkStep?.active === true),
+    hasActiveWork: active !== null && active.reply === null,
+    activeTurnStartedAt: active?.started_at ?? null,
     canSend, canStop,
     available,
     observedPublication: scopedData?.pages[0]?.entries.reduce<string | null>((latest, turn) => {

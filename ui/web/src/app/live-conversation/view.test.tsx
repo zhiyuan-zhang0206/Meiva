@@ -248,7 +248,7 @@ it("retains reply text across work updates and drops it on settle, reset or Agen
   act(() => emit(draft));
   expect(screen.getByText("One")).toBeTruthy();
 
-  entry = { ...entry, work_steps: [{ id: "1", name: "Read file", status: "running" }] };
+  entry = { ...entry, work_items: [{ item_id: "read", kind: "agent_code", payload: "Read file" }] };
   act(() => emit({ kind: "timeline_head" }));
   await screen.findByText("Read file");
   expect(screen.getByText("One")).toBeTruthy();
@@ -259,7 +259,7 @@ it("retains reply text across work updates and drops it on settle, reset or Agen
   expect(screen.queryByText("One two")).toBeNull();
   act(() => emit({ ...draft, text: "Before settle" }));
   expect(screen.getByText("Before settle")).toBeTruthy();
-  entry = { ...initial, work_steps: [{ id: "1", name: "Read file", status: "completed" }] };
+  entry = { ...initial, work_items: [{ item_id: "read", kind: "agent_code", payload: "Read file" }] };
   act(() => emit({ kind: "timeline_head" }));
   await screen.findByText("The complete answer");
   expect(screen.queryByText("Before settle")).toBeNull();

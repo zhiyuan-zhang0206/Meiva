@@ -116,9 +116,16 @@ export function groupTimelineSegments(
       return answer !== undefined ? (owner ?? undefined) : undefined;
     }
     const details = run.map((member) => member.item);
-    const summary = workSegmentTiming(summarizeTurn(details), pickupAt, closesAt);
+    const measured = summarizeTurn(details);
+    const ownerWork = details[0]?.ownerWorkTurn;
+    const summary = ownerWork ? {
+      ...measured,
+      startedAtMs: parseServerTimestampMs(ownerWork.startedAt),
+      endedAtMs: parseServerTimestampMs(ownerWork.endedAt),
+    } : workSegmentTiming(measured, pickupAt, closesAt);
     const members = hasDetails
-      ? visibleRun.filter(({ item }) => !isWorkPlaceholder(item) || isLiveExecution(item))
+      ? visibleRun.filter(({ item }) => !isWorkPlaceholder(item) || isLiveExecution(item) ||
+        (item.ownerWorkTurn?.active && item.activity_pending))
       : visibleRun;
     const group: RankedTimelineGroup = {
       kind: "turn", members, hasDetails, summary, prompt: owner,
@@ -133,7 +140,7 @@ export function groupTimelineSegments(
     if (!item.runtimeTurnBoundary && isSilentTimelineItem(item, isMetadataOnly)) continue;
     if (item.runtimeTurnBoundary || classifyItem(item) === "secondary") {
       const previous = run.at(-1);
-      if (previous && previous.item.ownerWorkStep?.turn !== item.ownerWorkStep?.turn) flush();
+      if (previous && previous.item.ownerWorkTurn?.id !== item.ownerWorkTurn?.id) flush();
       if (run.length === 0) runStartIndex = groups.length;
       run.push(member);
       continue;

@@ -727,7 +727,7 @@ function HomeContent({
             reloadRestore={reloadRestore}
             streamingCode={streamingCode}
             turnActive={timelineWorking}
-            activeTurnStartedAt={timeline.activeTurnStartedAt}
+            activeTurnStartedAt={frozenChat ? resumed?.activeTurnStartedAt : timeline.activeTurnStartedAt}
             serverClockOffsetMs={timeline.serverClockOffsetMs}
             hasMoreOlder={hasMoreOlder || resumed?.hasMoreOlder}
             loadingOlder={loadingOlder || (resumed?.hasMoreOlder && resumed.loadingOlder)}

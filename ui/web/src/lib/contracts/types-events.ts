@@ -46,9 +46,10 @@ export interface BackendTimelineItem {
   readonly runtimeTurnBoundary?: "turn_opened" | "turn_ended";
   readonly runtimeQuoteEligible?: boolean;
   readonly ownerSendNotSubmitted?: true;
-  readonly ownerWorkStep?: {
-    readonly turn: string;
-    readonly status: "running" | "completed" | "failed";
+  readonly ownerWorkTurn?: {
+    readonly id: string;
+    readonly startedAt: string | null;
+    readonly endedAt: string | null;
     readonly active: boolean;
   };
   readonly llmWaiting?: boolean;

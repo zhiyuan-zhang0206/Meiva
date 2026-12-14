@@ -122,18 +122,18 @@ describe("live Chat transport", () => {
     }
   });
 
-  it("bounds Owner work projections and accepts older pages without work", () => {
-    const step = { id: "1", name: "Read file", status: "running" } as const;
+  it("validates rich Owner work and accepts more than 64 items", () => {
+    const item = { item_id: "call", kind: "agent_code", source: "Read", payload: "/path" };
     const page = { entries: [turn], next_before_id: null };
-    const workPage = { ...page, entries: [{ ...turn, work_steps: [step] }] };
+    const work_items = Array.from({ length: 70 }, (_, index) => ({ ...item, item_id: `call-${index}` }));
+    const workPage = { ...page, entries: [{ ...turn, work_items }] };
     expect(readLiveTimeline(page, null)).toEqual(page);
     expect(readLiveTimeline(workPage, null)).toEqual(workPage);
-    for (const work_steps of [
-      [step, step], [{ ...step, id: "65" }], [{ ...step, id: "01" }],
-      [{ ...step, status: "cancelled" }], [{ ...step, name: "" }],
-      Array.from({ length: 65 }, (_, index) => ({ ...step, id: String(index + 1) })),
+    for (const invalid of [
+      [item, item], [{ ...item, item_id: "" }], [{ ...item, kind: "agent_chat", user_facing: true }],
+      [{ ...item, payload: 1 }], [{ ...item, sdk_calls: [{ method: "Read", count: 0 }] }],
     ]) {
-      expect(() => readLiveTimeline({ ...page, entries: [{ ...turn, work_steps }] }, null))
+      expect(() => readLiveTimeline({ ...page, entries: [{ ...turn, work_items: invalid }] }, null))
         .toThrow("Invalid live Chat timeline");
     }
   });

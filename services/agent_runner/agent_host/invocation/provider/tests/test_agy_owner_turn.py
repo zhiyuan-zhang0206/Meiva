@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from base.agents.history.timeline_item import TimelineItem
 from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from base.lm.harness import TurnCompleted, TurnOrigin, TurnStarted
@@ -13,7 +14,6 @@ from base.lm.harness.antigravity import AntigravityConfig
 from base.lm.harness.base_session import SessionBinding
 from base.lm.harness.delivery import HarnessInput, ImageBlock
 from base.lm.harness.wiring import open_antigravity_session
-from services.agent_runner.agent_host.invocation.owner_turn_types import OwnerWorkStep
 from services.agent_runner.agent_host.invocation.provider.agy_background_record import (
     AgyBackgroundRecord,
     prove_agy_background_reply,
@@ -111,9 +111,9 @@ async def test_antigravity_owner_requires_current_projection_and_seals_multi_ste
     (root / "multi-step").touch()
     (root / "refuse").touch()
     config = _fixture_config(root, root)
-    steps: list[OwnerWorkStep] = []
+    steps: list[TimelineItem] = []
 
-    async def publish(step: OwnerWorkStep) -> None:
+    async def publish(step: TimelineItem) -> None:
         steps.append(step)
 
     result = await run_owner_turn(
@@ -123,7 +123,8 @@ async def test_antigravity_owner_requires_current_projection_and_seals_multi_ste
         clock=system_clock(),
         work=ProviderWorkSteps(publish),
     )
-    assert steps[-1:] == [OwnerWorkStep(id="1", name="Read file", status="completed")]
+    assert ("agent_code", "read_file") in {(item.kind, item.source) for item in steps}
+    assert {item.activity_pending for item in steps if item.kind == "code_output"} == {True, None}
     witness = result.agy_projection
     assert result.status == "completed" and result.session_id and witness, result
     assert result.agy_stop_reason == "refusal"
@@ -137,20 +138,7 @@ async def test_antigravity_owner_requires_current_projection_and_seals_multi_ste
     assert (
         read_agy_owner_reply(root, verified) == "intermediate planner step\nreply 1: fixture text"
     )
-    work = read_agy_reply_with_work(root, verified, "input-one", project_reply="\n".join)
-    assert work is not None
-    text, recovered_steps = work
-    assert text == "intermediate planner step\nreply 1: fixture text"
-    assert [step.model_dump() for step in recovered_steps] == [
-        {"id": "1", "name": "Read file", "status": "completed"}
-    ]
-    assert read_agy_reply_with_work(root, verified, "other", project_reply="\n".join) == (
-        text,
-        (),
-    )
-    assert (
-        read_agy_reply_with_work(root, verified, "input-one", project_reply=lambda _: None) is None
-    )
+    _assert_recovered_work(root, verified)
 
     with pytest.raises(AgyOwnerRecordError, match="unique current input"):
         _ = prove_agy_owner_turn(root, result.session_id, "another-input", witness, "refusal")
@@ -158,6 +146,20 @@ async def test_antigravity_owner_requires_current_projection_and_seals_multi_ste
     wrong = replace(witness, planner_rows=(*witness.planner_rows[:-1], (position, "0" * 64)))
     with pytest.raises(AgyOwnerRecordError, match="completed ACP projection"):
         _ = prove_agy_owner_turn(root, result.session_id, "input-one", wrong, "refusal")
+
+
+def _assert_recovered_work(root: Path, verified: AgyOwnerRecord) -> None:
+    work = read_agy_reply_with_work(root, verified, "input-one", project_reply="\n".join)
+    assert work is not None
+    text, recovered_steps = work
+    assert text == "intermediate planner step\nreply 1: fixture text"
+    assert [item.source for item in recovered_steps if item.kind == "agent_code"] == ["read_file"]
+    assert [item.payload for item in recovered_steps if item.kind == "code_output"] == ["fixture"]
+    assert read_agy_reply_with_work(root, verified, "other", project_reply="\n".join) is None
+    assert read_agy_reply_with_work(root, verified, "input-one", project_reply=lambda _: None) == (
+        None,
+        recovered_steps,
+    )
 
 
 @pytest.mark.parametrize(

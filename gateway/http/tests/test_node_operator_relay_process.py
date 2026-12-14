@@ -363,6 +363,9 @@ async def _assert_visible_provider_chunks(lines: AsyncIterator[str]) -> None:
     assert head == "timeline_head"
     for index, text in enumerate(("first ", "second")):
         name, body = await _next_event(lines)
+        while name == "timeline_head":
+            assert body == {"kind": "timeline_head"}
+            name, body = await _next_event(lines)
         assert name == "runtime_draft"
         assert body == {
             "kind": "runtime_draft",
@@ -437,6 +440,8 @@ async def _exercise_live_chat(
                 await client.get(f"{ingress}{_AGENT_ROUTE}/timeline?generation=0")
             )
             assert before[0]["reply"] is None and before[0]["status"] == "running"
+            private_work = str(before[0]["work_items"])
+            assert "private plan" in private_work and "private child" not in private_work
         async with client.stream("GET", f"{owner}{watch}") as reconnected:
             local_lines = reconnected.aiter_lines()
             assert (await _next_event(local_lines))[0] == "reset"

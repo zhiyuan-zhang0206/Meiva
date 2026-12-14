@@ -30,14 +30,23 @@ _TIMELINE = f"{_AGENT}/timeline?generation=0"
 def _rows(response: httpx.Response) -> list[dict[str, JsonValue]]:
     assert response.status_code == 200, response.text
     assert "fixture-provider-secret" not in response.text
-    assert "fixture-private-query" not in response.text
-    assert "fixture-private-result" not in response.text
-    assert "fixture-private-thinking" not in response.text
     return _ROWS.validate_python(_OBJECT.validate_json(response.content)["entries"])
 
 
-def _expected(status: str) -> list[dict[str, str]]:
-    return [{"id": "1", "name": "Web search", "status": status}]
+def _work(row: dict[str, JsonValue]) -> list[dict[str, JsonValue]]:
+    return _ROWS.validate_python(row.get("work_items", []))
+
+
+def _calls(row: dict[str, JsonValue]) -> list[dict[str, JsonValue]]:
+    return [item for item in _work(row) if item["kind"] == "agent_code"]
+
+
+def _running(row: dict[str, JsonValue]) -> bool:
+    return any(item.get("activity_pending") is True for item in _calls(row))
+
+
+def _outputs(row: dict[str, JsonValue]) -> list[dict[str, JsonValue]]:
+    return [item for item in _work(row) if item["kind"] == "code_output"]
 
 
 async def _head(lines: AsyncIterator[str]) -> None:
@@ -65,8 +74,10 @@ async def _live_transition(client: httpx.AsyncClient, ingress: str, target: Path
         while True:
             await _head(lines)
             row = _rows(await client.get(f"{ingress}{_TIMELINE}"))[0]
-            if row.get("work_steps") == _expected("running"):
+            if _running(row) and _outputs(row):
                 assert row["status"] == "running" and row["reply"] is None
+                assert isinstance(row["started_at"], str)
+                assert "fixture-private-query" in str(_calls(row)[0]["payload"])
                 break
         (project,) = (target / "claude-config" / "projects").iterdir()
         (project / "release-work-fixture").touch()
@@ -74,9 +85,18 @@ async def _live_transition(client: httpx.AsyncClient, ingress: str, target: Path
             await _head(lines)
             (terminal,) = _rows(await client.get(f"{ingress}{_TIMELINE}"))
             if terminal["status"] == "completed":
-                assert terminal["inbox_id"] == row["inbox_id"]
-                assert terminal["work_steps"] == _expected("completed")
+                _assert_terminal_work(row, terminal)
                 break
+
+
+def _assert_terminal_work(live: dict[str, JsonValue], terminal: dict[str, JsonValue]) -> None:
+    assert terminal["inbox_id"] == live["inbox_id"]
+    assert terminal["started_at"] == live["started_at"]
+    assert isinstance(terminal["ended_at"], str)
+    assert [item["item_id"] for item in _work(terminal)] == [
+        item["item_id"] for item in _work(live)
+    ]
+    assert "fixture-private-result" in str(_outputs(terminal)[0]["payload"])
 
 
 def _settled(response: httpx.Response) -> bool:
@@ -107,12 +127,15 @@ def _agy_fixture(config: dict[str, JsonValue], target: Path, *, record_delayed: 
 
 
 async def _agy_state(
-    client: httpx.AsyncClient, ingress: str, lines: AsyncIterator[str], steps: list[dict[str, str]]
+    client: httpx.AsyncClient,
+    ingress: str,
+    lines: AsyncIterator[str],
+    matches: Callable[[dict[str, JsonValue]], bool],
 ) -> dict[str, JsonValue]:
     while True:
         await _head(lines)
         (row,) = _rows(await client.get(f"{ingress}{_TIMELINE}"))
-        if row.get("work_steps") == steps:
+        if matches(row):
             return row
 
 
@@ -125,8 +148,15 @@ async def _release_agy_evidence(client: httpx.AsyncClient, ingress: str, home: P
             await asyncio.sleep(0.025)
         await asyncio.sleep(0.6)
         (unbound,) = _rows(await client.get(f"{ingress}{_TIMELINE}"))
-        assert unbound["status"] == "running" and not unbound.get("work_steps")
+        assert unbound["status"] == "running" and not _work(unbound)
         (home / release).touch()
+
+
+def _completed_outputs(row: dict[str, JsonValue], count: int) -> bool:
+    outputs = _outputs(row)
+    return len(outputs) == count and all(
+        item.get("activity_pending") is not True for item in outputs
+    )
 
 
 async def _agy_transition(
@@ -140,17 +170,17 @@ async def _agy_transition(
         if record_delayed:
             await _release_agy_evidence(client, ingress, home)
         running = await _agy_state(
-            client, ingress, lines, [{"id": "1", "name": "Read file", "status": "running"}]
+            client, ingress, lines, lambda row: _running(row) and bool(_outputs(row))
         )
         assert running["status"] == "running" and running["reply"] is None
         (home / "release-agy-work-result").touch()
-        steps = [{"id": "1", "name": "Read file", "status": "completed"}]
-        if not record_delayed:
-            steps += [
-                {"id": "2", "name": "List files", "status": "completed"},
-                {"id": "3", "name": "Read file", "status": "completed"},
-            ]
-        worked = await _agy_state(client, ingress, lines, steps)
+        count = 1 if record_delayed else 3
+        worked = await _agy_state(
+            client,
+            ingress,
+            lines,
+            lambda row: _completed_outputs(row, count),
+        )
         assert worked["status"] == "running" and worked["reply"] is None
         assert running["inbox_id"] == worked["inbox_id"]
         (home / "release-agy-work-turn").touch()
@@ -159,10 +189,21 @@ async def _agy_transition(
             response = await client.get(f"{ingress}{_TIMELINE}")
             (terminal,) = _rows(response)
             if terminal["status"] == "completed":
-                assert terminal["inbox_id"] == running["inbox_id"]
-                assert terminal["work_steps"] == worked["work_steps"]
+                _assert_agy_terminal(worked, terminal)
                 assert "fixture AGY final reply" in response.text
                 return
+
+
+def _assert_agy_terminal(worked: dict[str, JsonValue], terminal: dict[str, JsonValue]) -> None:
+    assert terminal["inbox_id"] == worked["inbox_id"]
+    assert [item["item_id"] for item in _calls(terminal)] == [
+        item["item_id"] for item in _calls(worked)
+    ]
+    notes = [item for item in _work(terminal) if item["kind"] == "agent_chat"]
+    assert any(
+        item["user_facing"] is False and item["payload"] == "fixture-private-thinking"
+        for item in notes
+    )
 
 
 @pytest.mark.parametrize("provider", ["claude", "agy-record-first", "agy-notification-first"])
@@ -217,7 +258,9 @@ async def test_work_steps_use_scoped_sse_and_survive_owner_restart(
             if agy_home is None:
                 await _send(client, ingress, "fixture legacy work")
                 before = _rows(await get_when(client, f"{ingress}{_TIMELINE}", _settled))
-                assert [row.get("work_steps") for row in before] == [_expected("completed")] * 2
+                assert [[item["source"] for item in _calls(row)] for row in before] == [
+                    ["WebSearch"]
+                ] * 2
             else:
                 before = _rows(await client.get(f"{ingress}{_TIMELINE}"))
 

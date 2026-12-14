@@ -156,15 +156,16 @@ def test_codex_work_projects_anchored_and_finished_native_items(tmp_path: Path) 
     assert outcome is not None
     text, steps = outcome
     assert text == "answer"
-    assert [step.model_dump() for step in steps] == [
-        {"id": "1", "name": "Web search", "status": "completed"},
-        {"id": "2", "name": "Run command", "status": "failed"},
-    ]
-    assert read_codex_reply_with_work(home, sealed, "other-key", public_text=lambda body: body) == (
-        "answer",
-        (),
+    assert [step.source for step in steps if step.kind == "agent_code"] == ["web_search", "command"]
+    assert any("private-command" in step.payload for step in steps if step.kind == "agent_code")
+    assert any("23" in step.payload for step in steps if step.kind == "code_output")
+    assert (
+        read_codex_reply_with_work(home, sealed, "other-key", public_text=lambda body: body) is None
     )
-    assert read_codex_reply_with_work(home, sealed, _KEY, public_text=lambda _: None) is None
+    assert read_codex_reply_with_work(home, sealed, _KEY, public_text=lambda _: None) == (
+        None,
+        steps,
+    )
 
 
 @pytest.mark.parametrize(

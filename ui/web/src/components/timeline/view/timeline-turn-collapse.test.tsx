@@ -14,50 +14,60 @@ afterEach(() => {
 describe("work block expansion", () => {
   const runToggle = () => screen.getByTestId("turn-toggle");
 
-  it("keeps one Owner block open through live updates and settles without a guessed duration", () => {
+  it("keeps the Owner block and its manually opened tool card across settlement", () => {
     setUserSettings({ "display.expand_working_block": true });
+    const ownerWorkTurn = { id: "owner-live:test:1:1", active: true, startedAt: null, endedAt: null };
     const prompt = makeItem({ item_id: "owner-live:test:1:1:0", kind: "inbound_chat", source: "user", payload: "Open the folder" });
-    const step = {
-      ...makeItem({ item_id: "owner-work:test:1:1:1", kind: "agent_code", payload: "Open folder" }),
-      ownerWorkStep: { turn: "owner-live:test:1:1", status: "running", active: true },
+    const call = {
+      ...makeItem({ item_id: "owner-live:test:1:1:call", kind: "agent_code", source: "run_command", payload: "ls -la /fixture" }),
+      ownerWorkTurn,
+    } satisfies BackendTimelineItem;
+    const note = {
+      ...makeItem({ item_id: "owner-live:test:1:1:note", kind: "agent_chat", payload: "An internal note", user_facing: false }),
+      ownerWorkTurn,
     } satisfies BackendTimelineItem;
     const draft = makeItem({
       item_id: "owner-live-draft:1:0", kind: "agent_chat", payload: "I found it.", partial: true,
     });
-    const { rerender, container, unmount } = render(
-      <TimelineView key="first" items={[prompt]} threadKey="first" />,
+    const { rerender } = render(
+      <TimelineView items={[prompt, call, note, draft]} threadKey="first" turnActive />,
     );
-    expect(screen.queryByTestId("turn-toggle")).toBeNull();
-    rerender(<TimelineView key="first" items={[prompt, step, draft]} threadKey="first" turnActive />);
     const block = runToggle().closest("[data-turn-id]");
     expect(runToggle().getAttribute("aria-expanded")).toBe("true");
     expect(runToggle().textContent).toBe("Working");
-    expect(screen.getByText("Open folder").closest("[data-work-step-status]")?.getAttribute("data-work-step-status")).toBe("running");
+    expect(screen.getByText(note.payload)).toBeTruthy();
+    expect(screen.queryByText(call.payload)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /run_command/ }));
+    expect(screen.getByText(call.payload)).toBeTruthy();
     fireEvent.click(runToggle());
-    expect(screen.queryByText("Open folder")).toBeNull();
     fireEvent.click(runToggle());
 
-    const completed = { ...step, ownerWorkStep: { turn: "owner-live:test:1:1", status: "completed", active: false } } satisfies BackendTimelineItem;
-    const failed = {
-      ...step, item_id: "owner-work:test:1:1:2", payload: "Read report",
-      ownerWorkStep: { turn: "owner-live:test:1:1", status: "failed", active: false },
-    } satisfies BackendTimelineItem;
     const reply = makeItem({ item_id: "owner-live:test:1:1:1", kind: "agent_chat", payload: "Here is the report." });
-    rerender(<TimelineView key="first" items={[prompt, completed, failed, reply]} threadKey="first" />);
+    const settled = [call, note].map((item) => ({ ...item, ownerWorkTurn: { ...ownerWorkTurn, active: false } }));
+    rerender(<TimelineView items={[prompt, ...settled, reply]} threadKey="first" />);
     expect(runToggle().closest("[data-turn-id]")).toBe(block);
     expect(runToggle().getAttribute("aria-expanded")).toBe("true");
     expect(runToggle().textContent).toBe("Worked");
-    expect(Array.from(container.querySelectorAll("[data-work-step-status]"), (row) => row.getAttribute("data-work-step-status")))
-      .toEqual(["completed", "failed"]);
+    expect(screen.getByText(call.payload)).toBeTruthy();
+    expect(screen.getByText(note.payload)).toBeTruthy();
     expect(screen.getByText(reply.payload)).toBeTruthy();
+  });
 
-    rerender(<TimelineView key="second" items={[prompt]} threadKey="second" />);
-    expect(screen.queryByTestId("turn-toggle")).toBeNull();
-    unmount();
-    render(<TimelineView items={[prompt, completed, failed, reply]} threadKey="first" />);
-    expect(runToggle().getAttribute("aria-expanded")).toBe("false");
+  it("renders a settled scheduled turn with just a hidden note and proven timing", () => {
+    const ownerWorkTurn = {
+      id: "owner-live:test:1:2", active: false,
+      startedAt: "2026-12-14T12:00:00Z", endedAt: "2026-12-14T12:00:04Z",
+    };
+    const items = [
+      { ...makeItem({ item_id: "schedule", kind: "inbound_chat", source: "schedule", payload: "Check the status" }), ownerWorkTurn },
+      { ...makeItem({ item_id: "note", kind: "agent_chat", user_facing: false, payload: "Nothing to report" }), ownerWorkTurn },
+    ];
+    render(<TimelineView items={items} />);
+    expect(runToggle().textContent).toBe("Worked for 4s");
+    expect(screen.queryByText("Nothing to report")).toBeNull();
     fireEvent.click(runToggle());
-    expect(screen.getByText("Read report")).toBeTruthy();
+    expect(screen.getByText("Schedule")).toBeTruthy();
+    expect(screen.getByText("Nothing to report")).toBeTruthy();
   });
 
   it("keeps parent work and reply visible through a background wait and opens a new live block after the return", () => {
