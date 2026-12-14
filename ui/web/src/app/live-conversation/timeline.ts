@@ -66,6 +66,10 @@ export function livePendingMessages(entries: readonly LiveTurn[], agent: AgentUu
   }));
 }
 
+function isPublicWork(item: NonNullable<LiveTurn["work_items"]>[number]) {
+  return item.kind === "agent_chat" && item.user_facing === true;
+}
+
 function liveTimelineItems(entries: readonly LiveTurn[], unavailable: string, agent: AgentUuid): BackendTimelineItem[] {
   return entries.filter((entry) => !pendingOperatorInput(entry)).flatMap((entry) => {
     const origin = `owner-live:${agent}:${entry.generation}:${entry.inbox_id}`;
@@ -92,7 +96,8 @@ function liveTimelineItems(entries: readonly LiveTurn[], unavailable: string, ag
       quote: ownerQuote(entry, agent),
       files: ownerFiles(entry, agent),
     };
-    const work = (entry.work_items ?? []).map((item): BackendTimelineItem => ({
+    const settled = entry.status === "completed" && entry.reply !== null;
+    const work = (entry.work_items ?? []).filter((item) => !settled || !isPublicWork(item)).map((item): BackendTimelineItem => ({
       ...base,
       ...item,
       item_id: `${origin}:work:${item.item_id}`,
@@ -100,7 +105,7 @@ function liveTimelineItems(entries: readonly LiveTurn[], unavailable: string, ag
       created_at: item.created_at ?? null,
       show_timestamp: item.created_at !== undefined,
       inbound_id: null,
-      ownerWorkTurn,
+      ownerWorkTurn: isPublicWork(item) ? undefined : ownerWorkTurn,
       partial: ownerWorkTurn.active && item.activity_pending === true,
     }));
     if (entry.reply !== null) {

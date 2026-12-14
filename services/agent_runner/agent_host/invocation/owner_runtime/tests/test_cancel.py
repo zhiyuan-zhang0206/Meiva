@@ -32,6 +32,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_origin,
     verify_document,
 )
+from base.lm.harness import AssistantText
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_turn import (
     OwnerTurnExecutor,
@@ -45,6 +46,7 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnResult,
     OwnerTurnStatus,
 )
+from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 
 from ..interactions.timeline_turn import render_timeline_entry
 from ..peer.live_chat import LiveChatWatch
@@ -373,12 +375,25 @@ async def test_legacy_completed_turn_uses_replayed_work_and_publication_time(
     async def execute(_turn: OwnerTurnInput) -> OwnerTurnResult:
         return _reply("legacy")
 
+    reads: list[str] = []
+    checks: list[bool] = []
+
+    def read_timestamp(_agent: UUID, _result: OwnerTurnResult, _key: str) -> str | None:
+        reads.append("timestamp")
+        return start if native_start else None
+
+    def read_work(
+        _agent: UUID, _result: OwnerTurnResult, _key: str
+    ) -> tuple[str, tuple[TimelineItem, ...]]:
+        reads.append("work")
+        return "legacy reply", (work,)
+
     turns = OwnerTurnExecutor(
         writes,
         execute,
         lambda: publication,
-        resolve_input_timestamp=lambda _agent, _result, _key: start if native_start else None,
-        resolve_work_steps=lambda _agent, _result, _key: ("legacy reply", (work,)),
+        resolve_input_timestamp=read_timestamp,
+        resolve_work_steps=read_work,
     )
     assert await turns.run_next(AGENT) is not None
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
@@ -386,16 +401,19 @@ async def test_legacy_completed_turn_uses_replayed_work_and_publication_time(
     (entry,) = turns.read_page(AGENT, limit=1, current_generation_only=True)
     assert entry.timing is None and not entry.work_steps and entry.may_replay_work
     received_at = _now().isoformat()
-    rendered = await render_timeline_entry(
-        turns,
-        AGENT,
-        replace(entry, received_at=received_at),
-        OriginPrincipal("operator:fixture"),
-        lambda _agent, _state: None,
-    )
-    assert rendered["input_created_at"] == received_at
-    assert rendered["started_at"] == (start if native_start else work_start)
-    assert rendered["ended_at"] == publication.isoformat()
+    for _ in range(2):
+        rendered = await render_timeline_entry(
+            turns,
+            AGENT,
+            replace(entry, received_at=received_at),
+            OriginPrincipal("operator:fixture"),
+            lambda _trust, _state: checks.append(True),
+        )
+        assert rendered["input_created_at"] == received_at
+        assert rendered["started_at"] == (start if native_start else work_start)
+        assert rendered["ended_at"] == publication.isoformat()
+    assert reads == ["timestamp", "work"]
+    assert len(checks) == (4 if native_start else 3)
 
 
 async def test_scoped_browser_timeline_paginates_work_bytes_without_losing_turns(
@@ -473,3 +491,80 @@ async def test_scoped_browser_timeline_paginates_work_bytes_without_losing_turns
         3,
         4,
     ]
+
+
+async def test_scoped_timeline_reconnect_recovers_completed_progress_until_settlement(
+    tmp_path: Path,
+) -> None:
+    writes = _owner(tmp_path)
+    inbox = _submit(writes, "Start")
+    recorded = Event()
+    finish = Event()
+
+    async def publish(step: TimelineItem) -> None:
+        with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+            assert write_work_step(conn, 0, inbox, step)
+
+    async def execute(_turn: OwnerTurnInput) -> OwnerTurnResult:
+        work = ProviderWorkSteps(publish, clock=_now)
+        for block, text, proven in (
+            ("progress", "MEIVA_DISPLAY_TO_USER\nWorking on it.", True),
+            ("note", "MEIVA_HIDE_FROM_USER\nPrivate note", False),
+            ("unknown", "Unmarked", True),
+            ("malformed", "MEIVA_DISPLAY_TO_USERish", True),
+            ("unproven", "MEIVA_DISPLAY_TO_USER\nUnproven", False),
+        ):
+            await work.observe(
+                AssistantText("turn", text, block=block),
+                ("turn", 0),
+                admitted=True,
+                reply_proven=proven,
+            )
+        recorded.set()
+        _ = await finish.wait()
+        return _reply("completed")
+
+    async def resolve_reply(_agent: UUID, _result: OwnerTurnResult) -> str:
+        return "Working on it.\n\nDone."
+
+    turns = OwnerTurnExecutor(writes, execute, _now, resolve_reply=resolve_reply)
+    routes = LocalRoutes(
+        writes,
+        turns,
+        {AGENT: Harness.CLAUDE_CODE},
+        OriginPrincipal("operator:fixture"),
+        {},
+        0,
+        {},
+        {},
+    )
+    request = json.dumps({"agent": str(AGENT), "scope_generation": 0, "order": "desc"}).encode()
+    objects = TypeAdapter(dict[str, JsonValue])
+    rows = TypeAdapter(list[dict[str, JsonValue]])
+
+    async def read_entry() -> dict[str, JsonValue]:
+        status, raw, _ = await routes.apply_operator(
+            "timeline", AGENT, 0, request, lambda _trust, _state: None
+        )
+        assert status == 200
+        (entry,) = rows.validate_python(objects.validate_json(raw)["entries"])
+        return entry
+
+    active = create_task(turns.run_next(AGENT))
+    _ = await recorded.wait()
+    try:
+        for _ in range(2):
+            current = await read_entry()
+            assert current["status"] == "running" and current["reply"] is None
+            assert [
+                (item["payload"], item["user_facing"])
+                for item in rows.validate_python(current["work_items"])
+            ] == [("Working on it.", True), ("Private note", False)]
+    finally:
+        finish.set()
+        _ = await active
+
+    settled = await read_entry()
+    assert settled["status"] == "completed" and settled["reply"] == "Working on it.\n\nDone."
+    (note,) = rows.validate_python(settled["work_items"])
+    assert note["payload"] == "Private note" and note["user_facing"] is False

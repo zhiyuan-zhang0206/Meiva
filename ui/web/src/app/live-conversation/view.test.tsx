@@ -186,7 +186,6 @@ it.each([
 
 it.each([
   { status: "failed", failure_reason: "interrupted" },
-  { status: "reconciliation_required", failure_reason: "execution_uncertain" },
   { status: "failed", failure_reason: "not_submitted", input_source: "other" },
 ] as const)("keeps the message and composer without showing $failure_reason", async (terminal) => {
   renderTurn({ ...initial, ...terminal, reply: null });
@@ -207,6 +206,38 @@ it("reports a rejected timeline read and leaves sending unavailable", async () =
   renderTurn(initial, { timeline: () => Promise.reject(new ApiError(404, "Conversation not found")) });
   expect((await screen.findByRole("alert")).textContent).toBe("The conversation is unavailable.");
   expect(screen.getByRole("button", { name: "Send test message" }).hasAttribute("disabled")).toBe(true);
+});
+
+it("reports a fenced turn even before the operator requests a stop", async () => {
+  renderTurn({ ...initial, status: "reconciliation_required", reply: null });
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "This turn may have produced effects and needs reconciliation.",
+  );
+});
+
+it("shows the selected Agent's cached timeline immediately while the network is pending", async () => {
+  const nextAgent: LiveChatAgent = { ...agent, agent: "0190a000-0000-7000-8000-000000000002", alias: "229" };
+  const scope = { roster: null, liveAgents: new Map([[agent.agent, agent], [nextAgent.agent, nextAgent]]) };
+  const client = createLiveChatClient(
+    () => scope,
+    (path) => path.includes("/questions?") ? Promise.resolve({ open: [] }) : new Promise(() => undefined),
+    (_path, signal) => new Promise<void>((resolve) => {
+      signal.addEventListener("abort", () => resolve(), { once: true });
+    }),
+  );
+  const { queryClient, rerender } = renderWithProviders(<ConversationStatus client={client} />, { wallNow: Date.now });
+  for (const row of [agent, nextAgent]) {
+    queryClient.setQueryData(["original-chat", "live-timeline", row.agent, row.node, row.generation, row.alias], {
+      pages: [{ entries: [{ ...initial, reply: `Cached Agent ${row.alias}` }], next_before_id: null }],
+      pageParams: [0],
+    });
+  }
+  await screen.findByText("Cached Agent 228");
+  rerender(<ConversationStatus client={client} row={nextAgent} />);
+  expect(screen.getByText("Cached Agent 229")).toBeTruthy();
+  expect(screen.queryByText("Cached Agent 228")).toBeNull();
+  rerender(<ConversationStatus client={client} />);
+  expect(screen.getByText("Cached Agent 228")).toBeTruthy();
 });
 
 it("reports when stopping leaves a turn to review", async () => {
@@ -252,11 +283,17 @@ it("keeps the unavailable-reply notice after the turn completes", async () => {
 it("uses a separate opaque cursor after the oldest live page and keeps earlier pages through live refresh", async () => {
   const scope = { roster: null, liveAgents: new Map([[agent.agent, agent]]) };
   const queries: URLSearchParams[] = [];
+  const stream: { emit?: (frame: LiveChatFrame) => void } = {};
+  let questionReads = 0;
+  let latestInput = "Latest live question";
   const client = createLiveChatClient(
     () => scope,
     (path) => {
       const url = new URL(path, "https://fixture.test");
-      if (url.pathname.endsWith("/questions")) return Promise.resolve({ open: [] });
+      if (url.pathname.endsWith("/questions")) {
+        questionReads += 1;
+        return Promise.resolve({ open: [] });
+      }
       const query = url.searchParams;
       queries.push(query);
       const prior = query.get("before_prior_id");
@@ -271,13 +308,14 @@ it("uses a separate opaque cursor after the oldest live page and keeps earlier p
           { id: "b".repeat(64), role: "assistant", content: "Newest old fixture message", created_at: "2026-01-15T08:00:01Z" },
         ],
       });
-      return Promise.resolve({ entries: [{ ...initial, inbox_id: 2, inbox_id_decimal: "2", input: "Latest live question" }], next_before_id: 2 });
+      return Promise.resolve({ entries: [{ ...initial, inbox_id: 2, inbox_id_decimal: "2", input: latestInput }], next_before_id: 2 });
     },
-    (_path, signal) => new Promise<void>((resolve) => {
+    (_path, signal, emit) => new Promise<void>((resolve) => {
+      stream.emit = emit;
       signal.addEventListener("abort", () => resolve(), { once: true });
     }),
   );
-  const { queryClient } = renderWithProviders(<ConversationStatus client={client} />, { wallNow: Date.now });
+  renderWithProviders(<ConversationStatus client={client} />, { wallNow: Date.now });
   await screen.findByText("Latest live question");
   expect(screen.queryByText("Newest old fixture message")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Load earlier test messages" }));
@@ -291,9 +329,15 @@ it("uses a separate opaque cursor after the oldest live page and keeps earlier p
     [null, "latest"], ["2", "latest"], [null, "older:1"],
   ]);
 
-  await act(() => queryClient.invalidateQueries({ queryKey: ["original-chat", "live-timeline"] }));
+  latestInput = "Refreshed latest question";
+  const emit = stream.emit;
+  if (!emit) throw new Error("Missing test stream.");
+  act(() => emit({ kind: "timeline_head" }));
+  await screen.findByText(latestInput);
   expect(screen.getAllByText("Oldest fixture message")).toHaveLength(1);
-  expect(queries.filter((query) => query.get("before_prior_id") === "older:1")).toHaveLength(1);
+  expect(queries.slice(3).map((query) => [query.get("before_id"), query.get("before_prior_id")]))
+    .toEqual([[null, "latest"]]);
+  expect(questionReads).toBe(1);
 });
 
 it("retains reply text across work updates and drops it on settle, reset or Agent switch", async () => {
@@ -327,14 +371,20 @@ it("retains reply text across work updates and drops it on settle, reset or Agen
   act(() => emit({ ...draft, index: 1, text: "two" }));
   expect(screen.getByText("One two")).toBeTruthy();
 
+  const progress = { item_id: "progress", kind: "agent_chat", payload: "One two", user_facing: true } as const;
+  entry = { ...entry, work_items: [...(entry.work_items ?? []), progress] };
+  act(() => emit({ kind: "timeline_head" }));
+  await waitFor(() => expect(screen.getAllByText("One two")).toHaveLength(1));
+
   act(() => emit({ kind: "reset" }));
-  expect(screen.queryByText("One two")).toBeNull();
+  await waitFor(() => expect(screen.getAllByText("One two")).toHaveLength(1));
   act(() => emit({ ...draft, text: "Before settle" }));
   expect(screen.getByText("Before settle")).toBeTruthy();
-  entry = { ...initial, work_items: [{ item_id: "read", kind: "agent_code", payload: "Read file" }] };
+  entry = { ...initial, work_items: [progress, { item_id: "read", kind: "agent_code", payload: "Read file" }] };
   act(() => emit({ kind: "timeline_head" }));
   await screen.findByText("The complete answer");
   expect(screen.queryByText("Before settle")).toBeNull();
+  expect(screen.queryByText("One two")).toBeNull();
 
   entry = { ...entry, status: "running", reply: null };
   act(() => emit({ kind: "timeline_head" }));

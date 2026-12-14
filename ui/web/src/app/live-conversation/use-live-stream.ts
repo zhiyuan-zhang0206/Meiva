@@ -54,6 +54,21 @@ export function useLiveStream(
     if (!row) return;
     const abort = new AbortController();
     let failures = 0;
+    let refreshing = false;
+    let refreshQueued = false;
+    async function refreshHead() {
+      refreshQueued = true;
+      if (refreshing) return;
+      refreshing = true;
+      try {
+        while (refreshQueued && !abort.signal.aborted) {
+          refreshQueued = false;
+          await refresh();
+        }
+      } finally {
+        refreshing = false;
+      }
+    }
     let retry: ReturnType<typeof setTimeout> | undefined;
     async function connect(grant: LiveChatAgent) {
       let reconnect = true;
@@ -63,7 +78,7 @@ export function useLiveStream(
           if (abort.signal.aborted) return;
           connection.opened = true;
           failures = 0;
-          if (frame.kind !== "runtime_draft") void refresh();
+          if (frame.kind !== "runtime_draft") void refreshHead().catch(() => undefined);
           if (frame.kind === "timeline_head") return;
           setSample((previous) => {
             if (previous.row !== grant) return previous;
@@ -76,7 +91,7 @@ export function useLiveStream(
       }
       if (abort.signal.aborted) return;
       setSample((previous) => previous.row === grant ? { row: grant, drafts: EMPTY } : previous);
-      if (connection.opened) void refresh();
+      if (connection.opened) void refreshHead().catch(() => undefined);
       if (reconnect) {
         retry = setTimeout(() => void connect(grant), reconnectDelay(failures++, 1_000, 20_000));
       }
@@ -92,9 +107,24 @@ export function useLiveStream(
   return drafts;
 }
 
-export function draftTimelineItems(drafts: Drafts, activeInbox: string | undefined): BackendTimelineItem[] {
+export function draftTimelineItems(
+  drafts: Drafts, activeInbox: string | undefined, durableText: readonly string[] = [],
+): BackendTimelineItem[] {
+  const unmatched = durableText.map((text) => ({
+    body: text.trimEnd().replace(/\n\[Truncated\]$/, ""),
+    truncated: text.endsWith("\n[Truncated]"),
+  }));
+  function overlaps(text: string) {
+    const draft = text.trimEnd();
+    const match = unmatched.findIndex(({ body, truncated }) =>
+      body.startsWith(draft) || (truncated && draft.startsWith(body))
+    );
+    if (match === -1) return false;
+    unmatched.splice(match, 1);
+    return true;
+  }
   return Array.from(drafts.values(), ({ key, inbox, text }): BackendTimelineItem | null =>
-    inbox === activeInbox ? {
+    inbox === activeInbox && !overlaps(text) ? {
       item_id: `owner-live-draft:${key}`,
       kind: "agent_chat",
       payload: text,

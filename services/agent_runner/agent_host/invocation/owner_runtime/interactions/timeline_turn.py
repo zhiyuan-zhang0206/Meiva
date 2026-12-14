@@ -17,6 +17,7 @@ from services.agent_runner.agent_host.invocation.owner_turn import (
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerScopeCheck,
     OwnerTurnRecord,
+    OwnerTurnStatus,
 )
 
 _log = logging.getLogger(__name__)
@@ -145,36 +146,47 @@ async def render_turn(
         "publication_id_decimal": None if turn.publication_id is None else str(turn.publication_id),
         "failure_reason": turn.failure_reason,
     }
-    if replay_scope is not None:
-        restored = await turns.replay_timeline_work(agent, turn, authorize=replay_scope)
-        if restored is not None:
-            reply, replayed = restored
-            work_steps = _merge_work(work_steps, replayed)
-            return {
-                **response,
-                "reply": reply if turn.publication_id is not None else None,
-                **_work_fields(
-                    work_steps, active=False, ended_at=ended_at, legacy_span=legacy_span
-                ),
-            }
+    reply = None
+    unavailable = False
+    restored = (
+        await turns.replay_timeline_work(agent, turn, authorize=replay_scope)
+        if replay_scope is not None
+        else None
+    )
+    if restored is not None:
+        replayed_reply, replayed = restored
+        work_steps = _merge_work(work_steps, replayed)
+        if turn.publication_id is not None:
+            reply = replayed_reply
+    else:
+        reply, unavailable = await _timeline_reply(turns, agent, turn, replay_scope)
+    if turn.status is OwnerTurnStatus.COMPLETED and reply is not None:
+        work_steps = tuple(
+            step for step in work_steps if step.kind != "agent_chat" or not step.user_facing
+        )
     response.update(
         _work_fields(
             work_steps,
-            active=turn.status.value == "running",
+            active=turn.status is OwnerTurnStatus.RUNNING,
             ended_at=ended_at,
             legacy_span=legacy_span,
         )
     )
+    return {**response, "reply": reply, **({"reply_unavailable": True} if unavailable else {})}
+
+
+async def _timeline_reply(
+    turns: OwnerTurnExecutor, agent: UUID, turn: OwnerTurnRecord, authorize: OwnerScopeCheck | None
+) -> tuple[str | None, bool]:
     if turn.result is None or turn.result.reply_ref is None:
-        return {**response, "reply": None}
+        return None, False
     try:
-        reply = await turns.read_reply(agent, turn.inbox_id)
+        return await turns.read_reply(agent, turn.inbox_id, authorize=authorize), False
     except (LookupError, ValueError, OSError, RuntimeError) as error:
         _log.warning(
             "Owner reply evidence unavailable for agent %s: %s", agent, type(error).__name__
         )
-        return {**response, "reply": None, "reply_unavailable": True}
-    return {**response, "reply": reply}
+        return None, True
 
 
 def _merge_work(

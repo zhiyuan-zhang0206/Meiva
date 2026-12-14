@@ -278,7 +278,7 @@ class OwnerHarnessAdapter:
         work: ProviderWorkSteps,
     ) -> OwnerHarnessOutcome:
         if config.harness is Harness.ANTIGRAVITY and self._background is not None:
-            drafts = None if draft is None else ProviderReplyDrafts(config.harness, draft)
+            drafts = ProviderReplyDrafts(config.harness, draft)
             return await self._run_resident(
                 request, config, input, resume, self._background, drafts=drafts, work=work
             )

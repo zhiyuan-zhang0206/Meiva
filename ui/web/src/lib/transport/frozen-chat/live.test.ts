@@ -129,8 +129,11 @@ describe("live Chat transport", () => {
     const workPage = { ...page, entries: [{ ...turn, work_items }] };
     expect(readLiveTimeline(page, null)).toEqual(page);
     expect(readLiveTimeline(workPage, null)).toEqual(workPage);
+    const progress = { item_id: "progress", kind: "agent_chat", user_facing: true, payload: "Working" };
+    const running = { ...page, entries: [{ ...turn, status: "running", reply: null, work_items: [progress] }] };
+    expect(readLiveTimeline(running, null)).toEqual(running);
     for (const invalid of [
-      [item, item], [{ ...item, item_id: "" }], [{ ...item, kind: "agent_chat", user_facing: true }],
+      [item, item], [{ ...item, item_id: "" }], [{ ...progress, user_facing: undefined }],
       [{ ...item, payload: 1 }], [{ ...item, sdk_calls: [{ method: "Read", count: 0 }] }],
     ]) {
       expect(() => readLiveTimeline({ ...page, entries: [{ ...turn, work_items: invalid }] }, null))

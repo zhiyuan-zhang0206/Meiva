@@ -107,3 +107,19 @@ it("moves only unclaimed operator input into the pending queue and keeps its inb
     expect.objectContaining({ inbound_id: other.inbox_id }),
   ]);
 });
+
+it("shows completed progress in order and keeps private notes in the Workblock", () => {
+  const workItems = [
+    { item_id: "one", kind: "agent_chat", payload: "Started", user_facing: true },
+    { item_id: "note", kind: "agent_chat", payload: "Private note", user_facing: false },
+    { item_id: "two", kind: "agent_chat", payload: "Still working", user_facing: true },
+  ] as const;
+  const running = currentTimelineItems(undefined, [{
+    ...fresh, status: "running", reply: null, work_items: workItems,
+  }], "", agent);
+  expect(running.slice(1).map(({ payload, ownerWorkTurn }) => [payload, Boolean(ownerWorkTurn)])).toEqual([
+    ["Started", false], ["Private note", true], ["Still working", false],
+  ]);
+  const settled = currentTimelineItems(undefined, [{ ...fresh, work_items: workItems }], "", agent);
+  expect(settled.map(({ payload }) => payload)).toEqual(["New question", "Private note", "New answer"]);
+});
