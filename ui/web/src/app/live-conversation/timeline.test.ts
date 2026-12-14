@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 
 import type { LiveTimelinePage, LiveTurn } from "@/lib/transport/frozen-chat/live-wire";
 
-import { currentTimelineItems } from "./timeline";
+import { currentTimelineItems, livePendingMessages } from "./timeline";
 
 const agent = "0190a000-0000-7000-8000-000000000001";
 const prior = [
@@ -87,4 +87,18 @@ it("keeps input and publication times independent of missing messages and Owner 
     ["inbound_chat", inputTime, true],
     ["agent_chat", null, false],
   ]);
+});
+
+it("moves only unclaimed operator input into the pending queue and keeps its inbox identity", () => {
+  const operator = { ...fresh, status: "received", reply: null } as const;
+  const other = { ...operator, inbox_id: 2, input_source: "other" } as const;
+  const claimed = { ...operator, status: "running" } as const;
+  expect(livePendingMessages([operator, other], agent)).toEqual([
+    expect.objectContaining({ id: operator.inbox_id, content: operator.input, sender: "user" }),
+  ]);
+  expect(currentTimelineItems(undefined, [operator, other], "", agent).map((item) => item.inbound_id))
+    .toEqual([other.inbox_id]);
+  expect(livePendingMessages([claimed, other], agent)).toEqual([]);
+  expect(currentTimelineItems(undefined, [claimed, other], "", agent).map((item) => item.inbound_id))
+    .toEqual([operator.inbox_id, other.inbox_id]);
 });

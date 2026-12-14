@@ -1,5 +1,7 @@
-from asyncio import CancelledError, Event, create_task
+import json
+from asyncio import CancelledError, Event, create_task, sleep, wait_for
 from datetime import UTC, datetime
+from functools import partial
 from hashlib import blake2s
 from pathlib import Path
 from threading import Lock
@@ -13,6 +15,8 @@ from base.agents.inbox.owner_write import (
     OperationKey,
     OriginPrincipal,
 )
+from base.api_contracts.agent_contract import Harness
+from base.api_contracts.live_chat import TimelineHead
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.tests.signing import (
     AGENT,
@@ -36,6 +40,9 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnResult,
     OwnerTurnStatus,
 )
+
+from ..peer.live_chat import LiveChatWatch
+from ..routes import LocalRoutes
 
 
 class _Wake:
@@ -196,3 +203,76 @@ async def test_cold_recovery_preserves_the_request_after_lost_stop_confirmation(
     assert cold.request_cancel(AGENT, first, generation=0) == recovered
     assert cold.read(AGENT, second) is None
     assert await cold.run_next(AGENT) is None
+
+
+@pytest.mark.parametrize("fenced", [False, True])
+async def test_operator_enqueue_wakes_chat_watch_behind_existing_turn(
+    tmp_path: Path, fenced: bool
+) -> None:
+    writes = _owner(tmp_path)
+    first = _submit(writes, "first")
+    launched, finish = Event(), Event()
+    watch = LiveChatWatch([AGENT], "a" * 32)
+    watch_head = partial(publish_timeline_head, watch)
+
+    async def execute(_: OwnerTurnInput) -> OwnerTurnResult:
+        launched.set()
+        await finish.wait()
+        return _reply("first")
+
+    turns = OwnerTurnExecutor(writes, execute, _now, on_timeline_head=watch_head)
+    processing = create_task(turns.run_next(AGENT))
+    await launched.wait()
+    if fenced:
+        _ = processing.cancel()
+        with pytest.raises(CancelledError):
+            _ = await processing
+
+    try:
+        if fenced:
+            assert turns.recover(AGENT) is not None
+        routes = LocalRoutes(
+            writes,
+            turns,
+            {AGENT: Harness.CLAUDE_CODE},
+            OriginPrincipal("operator:fixture"),
+            {},
+            0,
+            {},
+            {},
+            watch=watch,
+        )
+        before = await watch.wait(AGENT, 0, None)
+        listening = create_task(watch.wait(AGENT, 0, before.cursor))
+        await sleep(0)
+        body = json.dumps(
+            {
+                "agent": str(AGENT),
+                "operation_key": "node-send-v2:92a0a926-d188-4d2e-a856-c7d492265e2b",
+                "content": "queued",
+            }
+        ).encode()
+        status, response, _ = await routes.submit(body)
+        assert status == 200
+        receipt = json.loads(response)
+        assert receipt["inserted"] is True
+        assert turns.read(AGENT, receipt["inbox_id"]) is None
+        queued = await wait_for(listening, timeout=1)
+        assert queued.events == (TimelineHead(),)
+        _, replay, _ = await routes.submit(body)
+        assert json.loads(replay)["inserted"] is False
+
+        if fenced:
+            _ = turns.reconcile(AGENT, first, proven_outcome=OwnerTurnFailure.NOT_SUBMITTED)
+        else:
+            assert turns.request_cancel(AGENT, first, generation=0).cancel_requested
+        changed = await wait_for(watch.wait(AGENT, 0, queued.cursor), timeout=1)
+        assert changed.events[0] == TimelineHead()
+    finally:
+        finish.set()
+        if not fenced:
+            _ = await processing
+
+
+def publish_timeline_head(watch: LiveChatWatch, agent: UUID, generation: int) -> None:
+    watch.publish(agent, generation, TimelineHead())

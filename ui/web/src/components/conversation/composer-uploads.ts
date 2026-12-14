@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
 import type { Quote } from "@/lib/contracts/types";
 import type { StagedAttachment } from "@/components/conversation/composer-helpers";
@@ -54,6 +54,7 @@ export function useComposerUploads({
   session,
   objectUrls,
   composerLocked,
+  sendingRef,
   stageQueue,
   onUploadFiles,
   ownerUploads,
@@ -65,6 +66,7 @@ export function useComposerUploads({
   session: BrowserStorage;
   objectUrls: BrowserObjectUrls;
   composerLocked: boolean;
+  sendingRef: RefObject<boolean>;
   stageQueue?: StageQueueBatch | null;
   onUploadFiles?: (files: File[]) => void;
   ownerUploads?: OwnerAttachmentUpload;
@@ -83,6 +85,7 @@ export function useComposerUploads({
   );
   const [activeBatchStatus, setActiveBatchStatus] = useState<DeliveredUploadStatus | null>(null);
   const prevAgentIdRef = useRef(agentId);
+  const prevOwnerUploadsRef = useRef(ownerUploads);
   const imagePreviewsRef = useRef(new Map<string, string>());
   const stageControllersRef = useRef(new Map<string, AbortController>());
   const restoredFileIdsRef = useRef(new Set<string>());
@@ -107,6 +110,21 @@ export function useComposerUploads({
     };
   }, [objectUrls]);
 
+  const discardReadyUploads = useCallback((owner?: OwnerAttachmentUpload) => {
+    if (sendingRef.current) return;
+    for (const att of attachmentsRef.current) {
+      if (att.status !== "ready" || !att.fileId || restoredFileIdsRef.current.has(att.fileId)) continue;
+      const discarded = owner
+        ? owner.discard(att.fileId)
+        : client.deleteStagedUploadFile(att.agentId ?? 1, att.fileId);
+      void discarded.catch(() => undefined);
+    }
+  }, [client, sendingRef]);
+
+  useEffect(() => () => {
+    if (prevOwnerUploadsRef.current) discardReadyUploads(prevOwnerUploadsRef.current);
+  }, [discardReadyUploads]);
+
   const runStageUpload = useCallback(
     (key: string, targetAgentId: number | null, file: File, operationKey: string) => {
       const stageAgentId = targetAgentId ?? 1;
@@ -125,6 +143,7 @@ export function useComposerUploads({
         .then((staged) => {
           stageControllersRef.current.delete(key);
           const stillPresent =
+            !controller.signal.aborted &&
             prevAgentIdRef.current === targetAgentId &&
             attachmentsRef.current.some((att) => att.key === key);
           if (!stillPresent) {
@@ -207,17 +226,7 @@ export function useComposerUploads({
     if (prevId !== agentId) {
       for (const controller of stageControllersRef.current.values()) controller.abort();
       stageControllersRef.current.clear();
-      for (const att of attachmentsRef.current) {
-        if (
-          att.status === "ready" &&
-          att.fileId &&
-          !restoredFileIdsRef.current.has(att.fileId)
-        ) {
-          void client
-            .deleteStagedUploadFile(att.agentId ?? 1, att.fileId)
-            .catch(() => undefined);
-        }
-      }
+      discardReadyUploads(prevOwnerUploadsRef.current);
       restoredFileIdsRef.current.clear();
       setAttachments([]);
       const nextBatch = agentId == null ? null : readActiveUploadBatch(session, agentId);
@@ -225,7 +234,8 @@ export function useComposerUploads({
       setActiveBatchStatus(null);
       prevAgentIdRef.current = agentId;
     }
-  }, [agentId, client, session]);
+    prevOwnerUploadsRef.current = ownerUploads;
+  }, [agentId, discardReadyUploads, ownerUploads, session]);
 
   useEffect(() => {
     onDeliveringBatchChange?.(

@@ -164,9 +164,11 @@ def _owner_turns(
             return await asyncio.to_thread(read_native_owner_reply, writes, agent, result)
         return await harness.read_reply(agent, result)
 
+    loop = asyncio.get_running_loop()
+
     def timeline_changed(agent: UUID, generation: int) -> None:
         if watch is not None:
-            watch.publish(agent, generation, TimelineHead())
+            _ = loop.call_soon_threadsafe(watch.publish, agent, generation, TimelineHead())
 
     turns = OwnerTurnExecutor(
         writes,

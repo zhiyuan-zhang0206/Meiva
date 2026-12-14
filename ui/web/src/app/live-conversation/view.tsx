@@ -4,15 +4,14 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { useTranslations } from "next-intl";
 import { useCallback, useMemo, useState } from "react";
 
-import { isOwnerQuote, type AnswerQuestions, type ChatQuote, type QuestionDisplay } from "@/lib/contracts/types";
+import { isOwnerQuote, type AnswerQuestions, type ChatQuote, type PendingChatMessage, type QuestionDisplay } from "@/lib/contracts/types";
 import { liveWorkspaceQueryKey } from "@/lib/context/use-to-user";
 import { INBOX_REJECTED_BEFORE_ADMISSION, type LiveChatClient } from "@/lib/transport/frozen-chat/live";
 import type { LiveChatAgent, LiveTurn } from "@/lib/transport/frozen-chat/live-wire";
 import { ApiError, loadPendingSends, type PendingSendIO } from "@/lib/transport/api";
-import { useApi } from "@/lib/transport/transport-context";
 
 import { completeLiveSend, preserveLiveSend, RetryTextMismatch } from "./send";
-import { currentLiveTurn, currentTimelineItems } from "./timeline";
+import { currentLiveTurn, currentTimelineItems, livePendingMessages, ownerFiles } from "./timeline";
 import { draftTimelineItems, useLiveStream } from "./use-live-stream";
 
 function savedSend(journal: PendingSendIO | null, agent: string) {
@@ -20,13 +19,38 @@ function savedSend(journal: PendingSendIO | null, agent: string) {
   catch { return "sendJournalUnavailable"; }
 }
 
+interface SendingChat {
+  agentId: string;
+  browserSendId: string;
+  content: string;
+  quote?: ChatQuote;
+}
+
+interface PendingReceipt {
+  scope: string;
+  message: PendingChatMessage;
+}
+
 type SendIssue = ReturnType<typeof savedSend> | "retryTextMismatch" | "sendUnconfirmed" | "sendRejected";
+
+async function readLivePage(client: LiveChatClient, row: LiveChatAgent, before: number | null, signal: AbortSignal) {
+  let page = await client.timeline(row.agent, before, signal, row, "latest");
+  if (before !== null) return page;
+
+  const entries = [...page.entries];
+  while (page.next_before_id !== null && page.entries.every(({ status }) => status === "received")) {
+    page = await client.timeline(row.agent, page.next_before_id, signal, row, "latest");
+    entries.push(...page.entries);
+  }
+  return { ...page, entries };
+}
 
 export function useLiveConversation(row: LiveChatAgent | undefined, client: LiveChatClient, journal: PendingSendIO | null) {
   const t = useTranslations("node");
-  const { newOperationKey } = useApi();
   const queryClient = useQueryClient();
   const [sendIssues, setSendIssues] = useState<ReadonlyMap<string, SendIssue>>(() => new Map());
+  const [sendingChat, setSendingChat] = useState<SendingChat | null>(null);
+  const [receipts, setReceipts] = useState<PendingReceipt[]>([]);
   const [readerPull, setReaderPull] = useState(false);
   const agent = row?.agent;
   const pendingSend = useMemo(() => agent === undefined ? null : savedSend(journal, agent), [agent, journal]);
@@ -34,12 +58,13 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
   const { node, generation, alias } = row ?? {};
   const key = useMemo(() => ["original-chat", "live-timeline", agent, node, generation, alias] as const,
     [agent, node, generation, alias]);
+  const scope = JSON.stringify(key);
   const timeline = useInfiniteQuery({
     queryKey: key,
     enabled: row !== undefined,
     queryFn: ({ pageParam, signal }) => {
       if (!row) throw new Error("Missing live Chat grant.");
-      return client.timeline(row.agent, pageParam === 0 ? null : pageParam, signal, row, "latest");
+      return readLivePage(client, row, pageParam === 0 ? null : pageParam, signal);
     },
     initialPageParam: 0,
     getNextPageParam: (page) => page.next_before_id,
@@ -107,12 +132,22 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
     active.cancel_requested === false && !target?.isPending && !target?.isSuccess;
   const canSend = available && row?.capabilities.submit === true && journal !== null &&
     sendIssue !== "sendJournalUnavailable";
-  const latest = entries.at(-1);
+  const latest = entries.findLast((entry) => entry.status !== "received");
+  const observed = new Set(entries.map((entry) => entry.inbox_id));
+  const unseenReceipts = receipts.filter(({ scope: target, message }) =>
+    target !== scope || !observed.has(message.id));
+  if (unseenReceipts.length !== receipts.length) setReceipts(unseenReceipts);
+  const sendingForAgent = sendingChat && sendingChat.agentId === agent ? sendingChat : null;
+  const observedSend = sendingForAgent && entries.some((entry) => entry.browser_send_id === sendingForAgent.browserSendId);
+  const pendingMessages = agent === undefined ? [] : [
+    ...livePendingMessages(entries, agent),
+    ...unseenReceipts.filter((receipt) => receipt.scope === scope).map(({ message }) => message),
+  ].sort((left, right) => left.id - right.id);
   const stopNeedsReview = active === null && latest?.status === "reconciliation_required" &&
     latest.cancel_requested === true;
   const stopUnconfirmed = target?.isError === true && !requested;
 
-  async function submit(content: string, files: string[], _composerKey: string, quote?: ChatQuote) {
+  async function submit(content: string, files: string[], composerKey: string, quote?: ChatQuote) {
     if (!row || !canSend || (files.length > 0 && row.capabilities.attachments !== true) ||
         (quote !== undefined && (!isOwnerQuote(quote) || quote.source_agent_id !== row.agent))) return false;
     const reference = quote && isOwnerQuote(quote) ? {
@@ -127,12 +162,24 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
       const retryContent = reference
         ? JSON.stringify(files.length ? [content, reference, files] : [content, reference])
         : content;
-      attempt = await preserveLiveSend(journal, row.agent, retryContent, newOperationKey, reference ? [] : files);
+      attempt = await preserveLiveSend(journal, row.agent, retryContent, () => composerKey.replace(/^web-send:/, ""), reference ? [] : files);
     } catch (error: unknown) {
       setSendIssue(error instanceof RetryTextMismatch ? "retryTextMismatch" : "sendJournalUnavailable");
       return false;
     }
-    try { await send(attempt.key, content, reference, files); }
+    const sending = { agentId: row.agent, browserSendId: attempt.key.replace(/^node-send-v2:/, "web-send:"), content, quote };
+    setSendingChat(sending);
+    try {
+      const receipt = await send(attempt.key, content, reference, files);
+      if (receipt.inserted) {
+        const message: PendingChatMessage = {
+          id: receipt.inboxId, content, quote, images: null, source: "user", sender: "user",
+          browser_send_id: sending.browserSendId,
+          files: ownerFiles({ attachments: receipt.attachments, generation: row.generation }, row.agent),
+        };
+        setReceipts((current) => [...current, { scope, message }]);
+      }
+    }
     catch (error: unknown) {
       if (attempt.firstAttempt && error instanceof ApiError &&
           ((error.status === 422 && error.code === INBOX_REJECTED_BEFORE_ADMISSION) ||
@@ -146,6 +193,8 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
         void refresh();
       }
       return false;
+    } finally {
+      setSendingChat((current) => current === sending ? null : current);
     }
     try {
       completeLiveSend(journal, row.agent, attempt.key);
@@ -157,7 +206,10 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
 
   return {
     items: [...items, ...draftTimelineItems(drafts, active?.reply === null ? active.inbox_id_decimal : undefined)],
-    hasActiveWork: items.some((item) => item.ownerWorkStep?.active === true),
+    hasActiveWork: active !== null,
+    activeTurnStartedAt: active?.input_created_at ?? null,
+    pendingMessages,
+    sendingChat: observedSend ? null : sendingForAgent,
     canSend, canStop,
     available,
     observedPublication: scopedData?.pages[0]?.entries.reduce<string | null>((latest, turn) => {

@@ -8,16 +8,29 @@ import { QuotePreview } from "./quote-preview";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { assetUrl } from "@/lib/transport/api";
 import { FLEX, FLEX_COL, MIN_W_0 } from "@/lib/layout/layout";
-import type { DeliveredUploadStatus, PendingInbound, Quote } from "@/lib/contracts/types";
-import { cn, formatFileSize } from "@/lib/format/utils";
+import type { ChatQuote, DeliveredUploadStatus, PendingChatMessage } from "@/lib/contracts/types";
+import { useOwnerFileUrl } from "@/lib/context/owner-file-url";
+import { cn, formatFileSize, isRasterImageType } from "@/lib/format/utils";
 
-type PendingMessage = Omit<PendingInbound, "created_at">;
+interface AttachmentReader {
+  agent: string;
+  generation: number;
+  readAttachment?: (id: string, signal: AbortSignal) => Promise<Blob>;
+}
 
-export function userPending(items: readonly PendingMessage[]): PendingMessage[] {
+function PendingOwnerImage({ owner, id, alt }: { owner: AttachmentReader; id: string; alt: string }) {
+  const read = owner.readAttachment;
+  const { url } = useOwnerFileUrl(`${owner.agent}:${owner.generation}`, id,
+    read ? (signal) => read(id, signal) : undefined);
+  if (url === null) return null;
+  return <picture><img src={url} alt={alt} className="h-10 w-10 rounded border border-border object-cover" /></picture>;
+}
+
+export function userPending(items: readonly PendingChatMessage[]): PendingChatMessage[] {
   return items.filter((it) => it.sender === "user" || Boolean(it.files?.length));
 }
 
-function PendingQuoteLine({ quote }: { quote: Quote }) {
+function PendingQuoteLine({ quote }: { quote: ChatQuote }) {
   const t = useTranslations("pendingStrip");
   return (
     <div data-testid="pending-quote" data-quote-exclude className="text-[11px] text-muted-foreground">
@@ -35,7 +48,7 @@ function PendingRow({
   testId,
   children,
 }: {
-  quote: Quote | null | undefined;
+  quote: ChatQuote | null | undefined;
   testId?: string;
   children: ReactNode;
 }) {
@@ -60,15 +73,18 @@ export function PendingStrip({
   sendingChat = null,
   deliveringBatch = null,
   maxWidthCss,
+  owner,
 }: {
-  items: PendingMessage[];
-  sendingChat?: { content: string; quote?: Quote } | null;
+  items: readonly PendingChatMessage[];
+  owner?: AttachmentReader;
+  sendingChat?: { content: string; quote?: ChatQuote } | null;
   deliveringBatch?: DeliveredUploadStatus | null;
   maxWidthCss?: string;
 }) {
   const t = useTranslations("pendingStrip");
   const queued = userPending(items);
   const showDelivering = deliveringBatch?.state === "pending";
+  const ownerPrefix = owner && `owner-attachment:${owner.agent}:${owner.generation}:`;
   const totalCount = queued.length + (showDelivering ? 1 : 0);
   if (totalCount === 0 && sendingChat === null) return null;
   // meiva:note
@@ -113,8 +129,12 @@ export function PendingStrip({
           ) : null}
           {queued.map((it, index) => {
             const prevHasFiles = index > 0 && Boolean(queued[index - 1]?.files?.length);
+            const ownerImages = ownerPrefix ? (it.files ?? []).filter((file) =>
+              file.url.startsWith(ownerPrefix) && isRasterImageType(file.content_type) &&
+              file.size <= 8 * 1024 * 1024,
+            ) : [];
             const hideText =
-              (Boolean(it.images?.length) && it.content === "[image]") ||
+              ((Boolean(it.images?.length) || ownerImages.length > 0) && it.content === "[image]") ||
               ((Boolean(it.files?.length) || prevHasFiles) && it.content === "[files]") ||
               (it.source === "system:upload" && Boolean(it.files?.length));
             return (
@@ -137,6 +157,13 @@ export function PendingStrip({
                           {formatFileSize(f.size)}
                         </span>
                       </span>
+                    ))}
+                  </span>
+                ) : null}
+                {owner && ownerPrefix && ownerImages.length > 0 ? (
+                  <span className={cn("shrink-0 gap-1", FLEX)}>
+                    {ownerImages.map((file) => (
+                      <PendingOwnerImage key={file.url} owner={owner} id={file.url.slice(ownerPrefix.length)} alt={t("imageAlt")} />
                     ))}
                   </span>
                 ) : null}

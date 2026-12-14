@@ -2,7 +2,7 @@
 
 import { createContext, useContext, type ReactNode } from "react";
 
-import type { AgentUuid, AnswerQuestions, BackendTimelineItem, ChatQuote, ConversationAddress, LiveChatViewChange, QuestionDisplay, LiveConversationLink, LiveInspectorMetadata, LiveWorkspaceDocument, LiveWorkspaceDocumentKind } from "../contracts/types";
+import type { AgentUuid, AnswerQuestions, BackendTimelineItem, ChatQuote, ConversationAddress, LiveChatViewChange, QuestionDisplay, PendingChatMessage, LiveConversationLink, LiveInspectorMetadata, LiveWorkspaceDocument, LiveWorkspaceDocumentKind } from "../contracts/types";
 
 import type { OwnerAttachmentUpload, OwnerWorkspace } from "./frozen-chat/live";
 import type { Api } from "./gateway/api-factory";
@@ -81,6 +81,9 @@ export interface LiveContinuationView {
   readonly items: readonly BackendTimelineItem[];
   readonly status: ReactNode;
   readonly hasActiveWork: boolean;
+  readonly activeTurnStartedAt?: string | null;
+  readonly pendingMessages?: readonly PendingChatMessage[];
+  readonly sendingChat?: { content: string; quote?: ChatQuote } | null;
   readonly canSend: boolean;
   readonly canStop: boolean;
   readonly pendingQuestions?: readonly QuestionDisplay[];

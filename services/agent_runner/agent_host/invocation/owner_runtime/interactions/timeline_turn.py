@@ -5,6 +5,7 @@ from uuid import UUID
 from base.agents.inbox.owner_write import OriginPrincipal
 from base.agents.messages.quote import owner_chat_quote
 from base.agents.upload_delivery.owner_attachments import inbound_attachments
+from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX, browser_send_id
 from services.agent_runner.agent_host.invocation.owner_turn import (
     OwnerTimelineEntry,
     OwnerTurnExecutor,
@@ -52,6 +53,11 @@ async def render_timeline_entry(
     attachments = inbound_attachments(fact.payload_json)
     if attachments:
         details["attachments"] = [file.model_dump(mode="json") for file in attachments]
+    key = fact.receipt.operation_key.value
+    if user_chat and key.startswith(NODE_SEND_OPERATION_PREFIX):
+        send_id = browser_send_id(f"web-send:{key.removeprefix(NODE_SEND_OPERATION_PREFIX)}")
+        if send_id is not None:
+            details["browser_send_id"] = send_id
     return {
         **details,
         "input": fact.content,

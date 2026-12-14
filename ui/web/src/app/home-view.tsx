@@ -513,10 +513,12 @@ function HomeContent({
     isFetching,
     retryTimeline,
   } = timeline;
-  const { messages: pendingMessages, refreshAfterSend } = usePendingMessages(frozenChat ? null : activeId, showError);
+  const { messages: legacyPendingMessages, refreshAfterSend } = usePendingMessages(frozenChat ? null : activeId, showError);
+  const pendingMessages = resumed?.pendingMessages ?? legacyPendingMessages;
+  const liveItemsForDedup = resumed?.items ?? items;
   const visiblePendingMessages = useMemo(
-    () => withoutTimelineDuplicates(pendingMessages, items),
-    [pendingMessages, items],
+    () => withoutTimelineDuplicates(pendingMessages, liveItemsForDedup),
+    [pendingMessages, liveItemsForDedup],
   );
   const sendingForSelection = sendingChat?.agentId === activeId ? sendingChat : null;
   const sendingSeen = sendingForSelection !== null && (
@@ -524,7 +526,7 @@ function HomeContent({
     items.some((item) => item.browser_send_id === sendingForSelection.browserSendId)
   );
   if (sendingSeen) setSendingChat(null);
-  const visibleSendingChat = sendingSeen ? null : sendingForSelection;
+  const visibleSendingChat = resumed ? resumed.sendingChat ?? null : sendingSeen ? null : sendingForSelection;
   const activeAgentRunning = isAgentRunning(activeAgent);
   const agentReportsRunning = activeAgent?.status === "running";
   const agentBusy = agentReportsRunning;
@@ -727,7 +729,7 @@ function HomeContent({
             reloadRestore={reloadRestore}
             streamingCode={streamingCode}
             turnActive={timelineWorking}
-            activeTurnStartedAt={timeline.activeTurnStartedAt}
+            activeTurnStartedAt={resumed ? resumed.activeTurnStartedAt ?? null : timeline.activeTurnStartedAt}
             serverClockOffsetMs={timeline.serverClockOffsetMs}
             hasMoreOlder={hasMoreOlder || resumed?.hasMoreOlder}
             loadingOlder={loadingOlder || (resumed?.hasMoreOlder && resumed.loadingOlder)}
@@ -780,6 +782,7 @@ function HomeContent({
               <PendingStrip
                 items={visiblePendingMessages}
                 sendingChat={visibleSendingChat}
+                owner={resumed}
                 deliveringBatch={deliveringBatch}
                 maxWidthCss={composerMaxWidth}
               />
