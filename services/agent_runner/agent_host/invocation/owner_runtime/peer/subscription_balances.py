@@ -1,25 +1,47 @@
 # meiva:link meiva_builtins/plugins/meiva_usage/README.md
 
 import asyncio
+import json
 import os
 import stat
+import subprocess
+import threading
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
 from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance, SubscriptionWindow
+from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.private_storage import write_private_bytes
 from base.lm.harness import RateLimitObserved
 from base.log import logger
 
 _MAX_RECEIPT_BYTES = 4096
 _CLAUDE_FRESHNESS = timedelta(minutes=30)
+_AGY_FRESHNESS = timedelta(minutes=30)
+_AGY_REFRESH_AGE = timedelta(minutes=5)
+_AGY_FAILURE_COOLDOWN = timedelta(seconds=60)
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _CLAUDE_WINDOWS: dict[str, tuple[Literal["session", "weekly"], int]] = {
     "five_hour": ("session", 300),
     "seven_day": ("weekly", 10080),
 }
+_AGY_GROUPS: dict[str, Literal["gemini", "claude_gpt"]] = {
+    "gemini models": "gemini",
+    "claude and gpt models": "claude_gpt",
+}
+_AGY_WINDOWS: dict[str, tuple[Literal["session", "weekly"], int]] = {
+    "5h": ("session", 300),
+    "weekly": ("weekly", 10080),
+}
+
+
+class _AntigravityProbeCache:
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.last_failure: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,10 +51,85 @@ class LocalSubscriptionBalances:
     uid: int
     accounts: tuple[SubscriptionAccount, ...]
     clock: Callable[[], datetime]
+    antigravity: tuple[Path, Path] | None = None
+    _agy_cache: _AntigravityProbeCache = field(
+        default_factory=_AntigravityProbeCache, init=False, repr=False, compare=False
+    )
 
     def read(self) -> tuple[SubscriptionBalance, ...]:
         now = self.clock()
-        return tuple(self._read(account, now) for account in self.accounts)
+        rows = [
+            self._read_antigravity(account, now)
+            if account.provider == "antigravity" and self.antigravity is not None
+            else self._read(account, now)
+            for account in self.accounts
+        ]
+        if self.antigravity is not None and not any(
+            account.provider == "antigravity" for account in self.accounts
+        ):
+            synthetic = self._read_antigravity(
+                SubscriptionAccount(provider="antigravity", account="antigravity"), now
+            )
+            if (
+                synthetic.windows
+                and synthetic.expires_at is not None
+                and synthetic.expires_at > now
+            ):
+                rows.append(synthetic)
+        return tuple(rows)
+
+    def _read_antigravity(self, account: SubscriptionAccount, now: datetime) -> SubscriptionBalance:
+        cached = self._read(account, now)
+        if _is_recent(cached, now):
+            return cached
+        with self._agy_cache.lock:
+            cached = self._read(account, now)
+            if _is_recent(cached, now):
+                return cached
+            failed = self._agy_cache.last_failure
+            if failed is not None and failed <= now and now - failed < _AGY_FAILURE_COOLDOWN:
+                return cached
+            windows = self._probe_antigravity_cli(now)
+            if not windows:
+                self._agy_cache.last_failure = now
+                return cached
+            self._agy_cache.last_failure = None
+            reading = SubscriptionBalance(
+                node=self.node,
+                provider="antigravity",
+                account=account.account,
+                observed_at=now,
+                expires_at=now + _AGY_FRESHNESS,
+                windows=windows,
+            )
+            path = self.home / "subscription-balances" / f"antigravity-{account.account}.json"
+            try:
+                write_private_bytes(path, reading.model_dump_json().encode())
+            except OSError:
+                logger.warning("Unable to persist an observed Antigravity subscription window")
+            return reading
+
+    def _probe_antigravity_cli(self, now: datetime) -> tuple[SubscriptionWindow, ...]:
+        if self.antigravity is None:
+            return ()
+        executable, provider_home = self.antigravity
+        try:
+            proc = subprocess.run(  # noqa: S603 - configured local Antigravity binary with fixed /usage argv
+                [str(executable), "-p", "/usage", "--output-format", "json", "--mode", "plan"],
+                capture_output=True,
+                text=True,
+                timeout=4.0,
+                check=False,
+                env={
+                    "HOME": str(provider_home),
+                    "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+                },
+            )
+        except (OSError, subprocess.SubprocessError):
+            return ()
+        if proc.returncode != 0:
+            return ()
+        return parse_antigravity_usage_json(proc.stdout, now)
 
     async def observe_claude(self, account: SubscriptionAccount, event: RateLimitObserved) -> None:
         if account.provider != "claude" or account not in self.accounts:
@@ -124,3 +221,97 @@ def _claude_window(event: RateLimitObserved, now: datetime) -> SubscriptionWindo
         remaining_percent=(1 - utilization) * 100,
         resets_at=reset,
     )
+
+
+def _is_recent(reading: SubscriptionBalance, now: datetime) -> bool:
+    return (
+        bool(reading.windows)
+        and reading.observed_at is not None
+        and reading.expires_at is not None
+        and reading.expires_at > now
+        and now - reading.observed_at < _AGY_REFRESH_AGE
+    )
+
+
+def _extract_agy_groups(payload: object) -> list[object]:
+    if not is_object_dict(payload) or payload.get("status") != "SUCCESS":
+        return []
+    command = payload.get("command")
+    if (
+        payload.get("num_turns", 0) != 0
+        or not is_object_dict(command)
+        or command.get("name") != "usage"
+    ):
+        return []
+    data = command.get("data")
+    groups = data.get("groups") if is_object_dict(data) else None
+    return groups if is_object_list(groups) else []
+
+
+def _parse_agy_group(entry: object, now: datetime) -> list[SubscriptionWindow]:
+    if not is_object_dict(entry):
+        return []
+    raw_name = entry.get("name")
+    group = _AGY_GROUPS.get(raw_name.strip().lower()) if isinstance(raw_name, str) else None
+    buckets = entry.get("buckets")
+    if group is None or not is_object_list(buckets):
+        return []
+    return [w for b in buckets if (w := _parse_agy_bucket(b, group, now)) is not None]
+
+
+def parse_antigravity_usage_json(raw: str, now: datetime) -> tuple[SubscriptionWindow, ...]:
+    try:
+        payload: object = json.loads(raw)
+    except ValueError:
+        return ()
+    windows: list[SubscriptionWindow] = []
+    seen: set[tuple[str, str]] = set()
+    for entry in _extract_agy_groups(payload):
+        for parsed in _parse_agy_group(entry, now):
+            if (parsed.group, parsed.name) not in seen:
+                seen.add((parsed.group, parsed.name))
+                windows.append(parsed)
+    return tuple(windows)
+
+
+def _parse_agy_bucket(
+    bucket: object, group: Literal["gemini", "claude_gpt"], now: datetime
+) -> SubscriptionWindow | None:
+    if not is_object_dict(bucket) or bucket.get("disabled") is True:
+        return None
+    slot = _AGY_WINDOWS.get(str(bucket.get("window") or ""))
+    fraction = bucket.get("remaining_fraction")
+    if (
+        slot is None
+        or isinstance(fraction, bool)
+        or not isinstance(fraction, (int, float))
+        or not 0 <= fraction <= 1
+    ):
+        return None
+    reset = _parse_reset(bucket.get("reset_time"), now)
+    name, minutes = slot
+    return SubscriptionWindow(
+        group=group,
+        name=name,
+        remaining_percent=float(fraction) * 100,
+        duration_minutes=minutes,
+        resets_at=reset,
+    )
+
+
+def _parse_reset(raw: object, now: datetime) -> datetime | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    text = raw.strip()
+    if text.endswith("Z"):
+        text = f"{text[:-1]}+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    parsed = parsed.astimezone(UTC)
+    if parsed == _EPOCH or parsed <= now:
+        return None
+    return parsed

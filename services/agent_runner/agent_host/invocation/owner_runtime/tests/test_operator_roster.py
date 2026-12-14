@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Callable
 from contextlib import ExitStack
 from datetime import UTC, datetime
 from itertools import count
@@ -159,6 +160,27 @@ def _worker_observations(parent: UUID) -> tuple[WorkerObservation, ...]:
     )
 
 
+async def _peer_response_for_failure(
+    request: httpx.Request,
+    failure: str,
+    blocked: asyncio.Event,
+    on_cancel: Callable[[], None],
+) -> httpx.Response:
+    audience = request.url.host
+    if failure == "healthy" or audience != "air":
+        return _signed_capabilities(request, audience)
+    if failure == "stall":
+        try:
+            _ = await blocked.wait()
+        finally:
+            on_cancel()
+    if failure == "transport":
+        raise httpx.ConnectError("peer offline")
+    if failure.startswith("http-"):
+        return httpx.Response(int(failure.removeprefix("http-")))
+    return _signed_capabilities(request, audience, 404 if failure == "signed-404" else 503)
+
+
 @pytest.mark.parametrize(
     "failure", ["healthy", "stall", "transport", "http-503", "signed-503", "http-404", "signed-404"]
 )
@@ -176,29 +198,19 @@ async def test_live_roster_isolates_an_unavailable_host(
     cancelled = 0
     children_calls: list[tuple[UUID, ...]] = []
 
-    async def transport(request: httpx.Request) -> httpx.Response:
+    def mark_cancelled() -> None:
         nonlocal cancelled
-        audience = request.url.host
-        if failure == "healthy" or audience != "air":
-            return _signed_capabilities(request, audience)
-        if failure == "stall":
-            try:
-                _ = await blocked.wait()
-            finally:
-                cancelled += 1
-        if failure == "transport":
-            raise httpx.ConnectError("peer offline")
-        if failure.startswith("http-"):
-            return httpx.Response(int(failure.removeprefix("http-")))
-        return _signed_capabilities(request, audience, 404 if failure == "signed-404" else 503)
+        cancelled += 1
+
+    async def transport(request: httpx.Request) -> httpx.Response:
+        return await _peer_response_for_failure(request, failure, blocked, mark_cancelled)
 
     async def children(
         *roots: UUID, membership_verified: bool = False
     ) -> tuple[WorkerObservation, ...]:
         assert membership_verified
         children_calls.append(roots)
-        parent = healthy[0]
-        return _worker_observations(parent)
+        return _worker_observations(healthy[0])
 
     nonces = count()
     async with (
@@ -220,8 +232,7 @@ async def test_live_roster_isolates_an_unavailable_host(
         )
         status, body, _ = await relay.live_roster(b"{}")
 
-    assert status == 200
-    assert cancelled == (4 if failure == "stall" else 0)
+    assert (status, cancelled) == (200, 4 if failure == "stall" else 0)
     payload = TypeAdapter(_Roster).validate_json(body)
     expected = [grant.agent for grant in grants if failure == "healthy" or grant.audience != "air"]
     assert [row["agent"] for row in payload["agents"]] == expected
@@ -229,10 +240,10 @@ async def test_live_roster_isolates_an_unavailable_host(
     workers = next(row.get("subagents") for row in payload["agents"] if row["agent"] == healthy[0])
     assert workers is not None and len(workers) == 4
     assert {worker.active_workers_count for worker in workers} == {0, 1}
-    if failure in {"stall", "transport", "http-503", "signed-503"}:
-        assert payload.get("incomplete_nodes") == ["air"]
-    else:
-        assert "incomplete_nodes" not in payload
+    expected_incomplete = (
+        ["air"] if failure in {"stall", "transport", "http-503", "signed-503"} else None
+    )
+    assert payload.get("incomplete_nodes") == expected_incomplete
 
 
 async def test_route_and_roster_read_committed_snapshots_while_writers_hold_locks(

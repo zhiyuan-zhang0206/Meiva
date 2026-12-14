@@ -50,8 +50,8 @@ function balanceCards(
           ? "statusSecondaryWindow" : "statusPrimaryWindow");
       const percent = window.remaining_percent.toLocaleString(undefined, { maximumFractionDigits: 1 });
       values.push(`${name} · ${t("statusBalanceRemaining", { percent })}`);
-      if (window.resets_at === null) details.push(`${name} · ${t("statusBalanceResetMissing")}`);
-      else resets.push({ label: name, resets_at: window.resets_at });
+      if (window.resets_at !== null) resets.push({ label: name, resets_at: window.resets_at });
+      else if (window.remaining_percent < 100) details.push(`${name} · ${t("statusBalanceResetMissing")}`);
     }
     return { key: `${row.provider}/${row.account}/${group}`, label,
       value: values.length ? values.join("\n") : null, detail: details.join("\n"),

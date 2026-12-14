@@ -28,6 +28,7 @@ from base.agents.inbox.owner_write import (
 )
 from base.agents.incarnation.identity import build_agent_uuid, parse_agent_uuid
 from base.agents.incarnation.owner_sdk import SpawnAgent
+from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.cluster.authority.peer_contract.agent_numbers import AgentNumberStore
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
@@ -428,6 +429,35 @@ class ManagedBirthState:
     owner_uid: int
 
 
+def _with_antigravity_birth_profile(
+    config: NodeConfig,
+    profiles: tuple[tuple[ChatBirthConfig, ManagedChatPermit], ...],
+) -> tuple[tuple[ChatBirthConfig, ManagedChatPermit], ...]:
+    if (
+        not profiles
+        or config.antigravity is None
+        or config.antigravity_home is None
+        or any(profile.harness is Harness.ANTIGRAVITY for profile, _ in profiles)
+    ):
+        return profiles
+    base_profile, base_permit = profiles[0]
+    agy_profile = ChatBirthConfig(
+        harness=Harness.ANTIGRAVITY,
+        executable=config.antigravity,
+        provider_home=config.antigravity_home,
+        workspace_root=base_profile.workspace_root,
+        node_key_file=base_profile.node_key_file,
+        model="gemini-4-neon",
+        reasoning_effort="medium",
+        codex_workspace_tools=False,
+        sdk_disable=base_profile.sdk_disable,
+    )
+    agy_permit = base_permit.model_copy(
+        update={"profile_sha256": managed_profile_digest(agy_profile)}
+    )
+    return (*profiles, (agy_profile, agy_permit))
+
+
 def prepare_managed_birth(
     config: NodeConfig,
     *,
@@ -444,9 +474,12 @@ def prepare_managed_birth(
     trust = verify_configured_membership(
         log, tuple(decode_membership_document(*item.evidence()) for item in config.membership)
     )
-    profiles = tuple(
-        (scope.profile, verify_managed_permit(config, scope, trust, deployment))
-        for scope in configured
+    profiles = _with_antigravity_birth_profile(
+        config,
+        tuple(
+            (scope.profile, verify_managed_permit(config, scope, trust, deployment))
+            for scope in configured
+        ),
     )
     by_digest = {permit.profile_sha256: profile for profile, permit in profiles}
     if len(by_digest) != len(profiles):

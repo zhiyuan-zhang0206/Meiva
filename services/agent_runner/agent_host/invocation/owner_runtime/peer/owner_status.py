@@ -280,6 +280,7 @@ class LocalOwnerStatus:
     ) -> LiveSubscriptionBalances:
         now = self.clock()
         values: dict[tuple[str, str], SubscriptionBalance] = {}
+        synthetic_agy: list[SubscriptionBalance] = []
         unavailable: set[str] = set()
         conflicts: set[tuple[str, str]] = set()
         for node, entries in zip([self.node, *names], [local, *remote], strict=True):
@@ -289,17 +290,45 @@ class LocalOwnerStatus:
                 unavailable.add(node)
                 continue
             for entry in entries:
+                if (
+                    entry.provider == "antigravity"
+                    and entry.account == "antigravity"
+                    and entry.expires_at is not None
+                    and entry.expires_at > now
+                ):
+                    synthetic_agy.append(entry)
+                    continue
                 key = entry.provider, entry.account
                 if key in values:
                     conflicts.add(key)
                     unavailable.update((node, values[key].node))
                 else:
                     values[key] = entry
+        _apply_synthetic_antigravity(values, conflicts, synthetic_agy, now)
         return LiveSubscriptionBalances(
             observed_at=now,
             entries=tuple(value for key, value in sorted(values.items()) if key not in conflicts),
             unavailable_nodes=tuple(sorted(unavailable)),
         )
+
+
+def _apply_synthetic_antigravity(
+    values: dict[tuple[str, str], SubscriptionBalance],
+    conflicts: set[tuple[str, str]],
+    synthetic: list[SubscriptionBalance],
+    now: datetime,
+) -> None:
+    if not synthetic:
+        return
+    best = max(synthetic, key=lambda entry: entry.observed_at or now)
+    explicit = [key for key in values if key[0] == "antigravity" and key not in conflicts]
+    if not explicit:
+        values[("antigravity", "antigravity")] = best
+        return
+    if len(explicit) == 1:
+        existing = values[explicit[0]]
+        if existing.expires_at is None or existing.expires_at <= now:
+            values[explicit[0]] = best.model_copy(update={"account": explicit[0][1]})
 
 
 def owner_status(
@@ -310,8 +339,13 @@ def owner_status(
     clock: Callable[[], datetime],
     peer: LiveOwnerStatusPeer | None,
 ) -> LocalOwnerStatus:
+    antigravity = (
+        (config.antigravity, config.antigravity_home)
+        if config.antigravity is not None and config.antigravity_home is not None
+        else None
+    )
     balances = LocalSubscriptionBalances(
-        home, config.node, uid, config.subscription_balances, clock
+        home, config.node, uid, config.subscription_balances, clock, antigravity=antigravity
     )
     bound = None if peer is None else replace(peer, local_balances=balances.read)
     return LocalOwnerStatus(config.node, read_trust, clock, bound, balances.read)

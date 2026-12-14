@@ -170,7 +170,10 @@ def validate_birth_workspace(
         if require_external_directory(directory, home=home) != directory:
             raise PeerContractError("Managed birth directories must be canonical")
         info = directory.stat()
-        if info.st_uid != uid or stat.S_IMODE(info.st_mode) != 0o700:
+        shared_agy_home = (
+            profile.harness is Harness.ANTIGRAVITY and directory == config.antigravity_home
+        )
+        if info.st_uid != uid or (not shared_agy_home and stat.S_IMODE(info.st_mode) != 0o700):
             raise PeerContractError("Managed birth directories must be service-owned and private")
     if (
         require_executable(profile.executable) != profile.executable
@@ -188,16 +191,27 @@ def validate_birth_workspace(
         raise PeerContractError("Managed birth executable differs from the normal provider")
 
 
+def _is_shared_antigravity_home(config: NodeConfig, profile: ChatBirthConfig) -> bool:
+    return (
+        profile.harness is Harness.ANTIGRAVITY and profile.provider_home == config.antigravity_home
+    )
+
+
 def validate_birth_isolation(config: NodeConfig, profiles: tuple[ChatBirthConfig, ...]) -> None:
     new_workspaces = {profile.workspace_root for profile in profiles}
     existing_workspaces = {entry.workspace.resolve() for entry in config.agents}
     provider_homes = {profile.provider_home for profile in profiles}
-    for workspace in new_workspaces | existing_workspaces:
-        if any(_overlaps(workspace, home) for home in provider_homes):
-            raise PeerContractError("Managed child workspaces and provider homes must be separate")
-    for workspace in new_workspaces:
-        if any(_overlaps(workspace, existing) for existing in existing_workspaces):
-            raise PeerContractError("Managed birth root overlaps an existing Agent workspace")
+    private_homes = {
+        profile.provider_home
+        for profile in profiles
+        if not _is_shared_antigravity_home(config, profile)
+    }
+    if any(_overlaps(ws, home) for ws in new_workspaces for home in provider_homes):
+        raise PeerContractError("Managed child workspaces and provider homes must be separate")
+    if any(_overlaps(ws, home) for ws in existing_workspaces for home in private_homes):
+        raise PeerContractError("Managed child workspaces and provider homes must be separate")
+    if any(_overlaps(ws, existing) for ws in new_workspaces for existing in existing_workspaces):
+        raise PeerContractError("Managed birth root overlaps an existing Agent workspace")
 
 
 def _overlaps(one: Path, other: Path) -> bool:

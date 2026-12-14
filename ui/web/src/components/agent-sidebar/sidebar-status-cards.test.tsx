@@ -596,4 +596,39 @@ describe("current Owner Usage popover", () => {
     expect(panel.textContent).toContain("0% remaining");
     expect(balances).toHaveBeenCalledTimes(1);
   });
+
+  it("omits reset-unavailable notices on unused 100% subscription windows", async () => {
+    const now = new Date(SCENARIO_NOW);
+    const stamp = (offset: number) => new Date(now.getTime() + offset * 60_000).toISOString();
+    const balances = vi.fn<() => Promise<LiveSubscriptionBalances>>().mockResolvedValue({
+      observed_at: now.toISOString(), unavailable_nodes: [],
+      entries: [{
+        node: "macmini", account: "antigravity-388", provider: "antigravity",
+        observed_at: stamp(-1), expires_at: stamp(29), windows: [
+          { group: "gemini", name: "weekly", duration_minutes: 10_080, remaining_percent: 81.2, resets_at: stamp(300) },
+          { group: "claude_gpt", name: "weekly", duration_minutes: 10_080, remaining_percent: 100, resets_at: null },
+          { group: "claude_gpt", name: "session", duration_minutes: 300, remaining_percent: 100, resets_at: null },
+        ],
+      }],
+    });
+    const usage = vi.fn<(hours: LiveOwnerUsage["window_hours"]) => Promise<LiveOwnerUsage>>()
+      .mockImplementation((hours) => Promise.resolve({
+        scope: "live_owner_usage", node: "macmini", window_hours: hours, as_of: stamp(0),
+        recording_since: stamp(-120), activity: null, running: 0,
+        tokens: null, cost_usd: null, subscription_cost_usd: null,
+      }));
+    wrap(
+      <ApiProvider frozenChat api={{ ...transport, nodeStatus: { read: vi.fn(), usage, balances } }}>
+        <WallClockProvider wallNow={() => now.getTime()}>
+          <AgentSidebar {...handlers} />
+        </WallClockProvider>
+      </ApiProvider>,
+    );
+    openStatus();
+    await screen.findByRole("region", { name: "Balances" });
+    expect(await screen.findByText(/81\.2% remaining/)).toBeTruthy();
+    expect(screen.getByText(/7d · 100% remaining[\s\S]*5h · 100% remaining/)).toBeTruthy();
+    expect(screen.queryByText(/Reset time unavailable/)).toBeNull();
+    expect(screen.queryByText(/Stale reading/)).toBeNull();
+  });
 });
