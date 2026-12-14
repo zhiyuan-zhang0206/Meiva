@@ -28,9 +28,11 @@ export interface LiveTurn {
   readonly status: TurnStatus;
   readonly failure_reason?: string | null;
   readonly input: string;
+  readonly input_created_at?: string | null;
   readonly input_source?: "operator" | "other";
   readonly quote?: OwnerQuoteInput;
   readonly reply: string | null;
+  readonly reply_created_at?: string | null;
   readonly publication_id_decimal?: string | null;
   readonly reply_unavailable?: boolean;
   readonly cancel_requested?: boolean;
@@ -161,14 +163,21 @@ function workSteps(value: unknown): value is readonly LiveWorkStep[] {
     new Set(value.map(({ id }) => id)).size === value.length;
 }
 
+function utcMessageInstant(value: unknown): value is string {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)$/.test(value) &&
+    Number.isFinite(Date.parse(value));
+}
+
 function turn(value: unknown): value is LiveTurn {
   return record(value) && integer(value.inbox_id, 1) &&
     (value.inbox_id_decimal === undefined || value.inbox_id_decimal === String(value.inbox_id)) &&
     integer(value.generation, 0) && status(value.status) && typeof value.input === "string" &&
+    (value.input_created_at == null || utcMessageInstant(value.input_created_at)) &&
     (value.quote === undefined || ownerQuote(value.quote)) &&
     (value.failure_reason == null || typeof value.failure_reason === "string") &&
     (value.input_source === undefined || value.input_source === "operator" || value.input_source === "other") &&
     (value.reply === null || typeof value.reply === "string") &&
+    (value.reply_created_at == null || utcMessageInstant(value.reply_created_at)) &&
     (value.publication_id_decimal == null || frozenId(value.publication_id_decimal)) &&
     (value.reply_unavailable === undefined || typeof value.reply_unavailable === "boolean") &&
     (value.reply_unavailable !== true || value.reply === null) &&
@@ -180,8 +189,7 @@ function turn(value: unknown): value is LiveTurn {
 function priorMessage(value: unknown): value is PriorChatMessage {
   return record(value) && typeof value.id === "string" && /^[0-9a-f]{64}$/.test(value.id) &&
     (value.role === "user" || value.role === "assistant") && typeof value.content === "string" &&
-    typeof value.created_at === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)$/.test(value.created_at) &&
-    Number.isFinite(Date.parse(value.created_at));
+    utcMessageInstant(value.created_at);
 }
 
 function readPriorMessages(value: unknown, cursor: number | null): readonly PriorChatMessage[] {

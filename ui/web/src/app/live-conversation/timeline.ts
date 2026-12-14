@@ -45,11 +45,13 @@ function liveTimelineItems(entries: readonly LiveTurn[], unavailable: string, ag
     const origin = `owner-live:${agent}:${entry.generation}:${entry.inbox_id}`;
     const identityFor = (part: number) => ({ item_id: `${origin}:${part}`, reading_locator: `${origin}:${part}` });
     const base = { show_timestamp: false, created_at: null, runtimeQuoteEligible: false };
+    const inputTime = entry.input_created_at ?? null;
     const input: BackendTimelineItem = {
-      ...base,
       ...identityFor(0),
       kind: "inbound_chat",
       payload: entry.input,
+      created_at: inputTime,
+      show_timestamp: inputTime !== null,
       source: entry.input_source === "operator" ? "user" : null,
       inbound_id: entry.inbox_id,
       runtimeQuoteEligible: entry.input_source === "operator",
@@ -74,8 +76,10 @@ function liveTimelineItems(entries: readonly LiveTurn[], unavailable: string, ag
       ownerWorkStep: { turn: origin, status: step.status, active: entry.status === "running" && entry.reply === null },
     }));
     if (entry.reply !== null) {
+      const replyTime = entry.reply_created_at ?? null;
       return [input, ...work, {
-        ...base, ...identityFor(1), kind: "agent_chat", payload: entry.reply,
+        ...identityFor(1), kind: "agent_chat", payload: entry.reply,
+        created_at: replyTime, show_timestamp: replyTime !== null,
         source: null, inbound_id: null, user_facing: true, runtimeQuoteEligible: true,
       }];
     }

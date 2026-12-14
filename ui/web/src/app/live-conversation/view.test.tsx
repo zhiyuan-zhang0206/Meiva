@@ -1,6 +1,9 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import type { ComponentType } from "react";
 import { expect, it } from "vitest";
 
+import { TimelineView } from "@/components/timeline";
+import { formatAbsolute } from "@/lib/format/time";
 import { createLiveChatClient, type LiveChatClient, type LiveChatFrame } from "@/lib/transport/frozen-chat/live";
 import { ApiError } from "@/lib/transport/api";
 import type { LiveChatAgent, LiveTurn } from "@/lib/transport/frozen-chat/live-wire";
@@ -45,7 +48,11 @@ function ConversationStatus({ client, row = agent }: { client: LiveChatClient; r
 
 function renderTurn(
   entry: LiveTurn,
-  { cancel, timeline }: { cancel?: () => Promise<unknown>; timeline?: () => Promise<unknown> } = {},
+  { cancel, timeline, Surface = ConversationStatus }: {
+    cancel?: () => Promise<unknown>;
+    timeline?: () => Promise<unknown>;
+    Surface?: ComponentType<{ client: LiveChatClient }>;
+  } = {},
 ) {
   const scope = { roster: null, liveAgents: new Map([[agent.agent, agent]]) };
   const client = createLiveChatClient(
@@ -59,13 +66,38 @@ function renderTurn(
       signal.addEventListener("abort", () => resolve(), { once: true });
     }),
   );
-  return renderWithProviders(<ConversationStatus client={client} />);
+  return renderWithProviders(<Surface client={client} />);
 }
 
 it("shows the answer without a separate success status", async () => {
   renderTurn(initial);
   expect(await screen.findByText("The complete answer")).toBeTruthy();
   expect(screen.getByTestId("turn-notice").childElementCount).toBe(0);
+});
+
+it("shows both Owner message times in the original hover and touch footers", async () => {
+  const inputTime = "2026-12-14T03:10:01+00:00";
+  const replyTime = "2026-12-14T03:11:02+00:00";
+  function ConversationTimeline({ client }: { client: LiveChatClient }) {
+    const turn = useLiveConversation(agent, client, null);
+    return <TimelineView items={turn.items} />;
+  }
+  renderTurn({ ...initial, input_created_at: inputTime, reply_created_at: replyTime }, {
+    Surface: ConversationTimeline,
+  });
+  await screen.findByText(initial.input);
+  for (const [time, body, role] of [
+    [inputTime, "user-message-bubble", "user"],
+    [replyTime, "agent-message-prose", "assistant"],
+  ] as const) {
+    const stamp = screen.getByText(formatAbsolute(time, { weekday: true }));
+    expect(stamp.closest("[data-message-role]")?.getAttribute("data-message-role")).toBe(role);
+    const footer = stamp.closest('[data-testid="card-chrome"]');
+    expect(footer?.classList.contains("group-hover/msgcard:opacity-100")).toBe(true);
+    expect(footer?.classList.contains("opacity-0")).toBe(true);
+    fireEvent.pointerDown(screen.getByTestId(body), { pointerType: "touch" });
+    expect(footer?.classList.contains("opacity-100")).toBe(true);
+  }
 });
 
 it.each([

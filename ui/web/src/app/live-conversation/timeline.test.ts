@@ -69,3 +69,22 @@ it("keeps real Owner work between the prompt and reply with stable, non-quotable
   expect(complete[2]).toMatchObject({ ownerWorkStep: { status: "failed", active: false }, runtimeQuoteEligible: false });
   expect(complete[2]).not.toHaveProperty("reading_locator");
 });
+
+it("keeps input and publication times independent of missing messages and Owner work", () => {
+  const inputTime = "2026-12-14T03:10:01Z";
+  const replyTime = "2026-12-14T03:11:02+00:00";
+  const items = currentTimelineItems(undefined, [
+    { ...fresh, input_created_at: inputTime, reply_created_at: replyTime, work_steps: [{ id: "1", name: "Read", status: "completed" }] },
+    { ...fresh, inbox_id: 2, input_created_at: null, reply: null, reply_unavailable: true },
+    { ...fresh, inbox_id: 3, input_created_at: inputTime, reply_created_at: null },
+  ], "Unavailable", agent);
+  expect(items.map(({ kind, created_at, show_timestamp }) => [kind, created_at, show_timestamp])).toEqual([
+    ["inbound_chat", inputTime, true],
+    ["agent_code", null, false],
+    ["agent_chat", replyTime, true],
+    ["inbound_chat", null, false],
+    ["system_marker", null, false],
+    ["inbound_chat", inputTime, true],
+    ["agent_chat", null, false],
+  ]);
+});

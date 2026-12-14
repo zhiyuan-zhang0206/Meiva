@@ -121,6 +121,24 @@ describe("live Chat transport", () => {
     }
   });
 
+  it("validates optional Owner message timestamps as UTC instants", () => {
+    for (const fields of [
+      {}, { input_created_at: null, reply_created_at: null },
+      { input_created_at: "2026-12-14T03:10:01.123456+00:00", reply_created_at: "2026-12-14T03:11:02Z" },
+    ]) {
+      const page = { entries: [{ ...turn, ...fields }], next_before_id: null };
+      expect(readLiveTimeline(page, null)).toEqual(page);
+    }
+    for (const fields of [
+      { input_created_at: "2026-12-14T03:10:01" },
+      { reply_created_at: "2026-12-14T03:11:02-08:00" },
+      { reply_created_at: 123 },
+    ]) {
+      const page = { entries: [{ ...turn, ...fields }], next_before_id: null };
+      expect(() => readLiveTimeline(page, null)).toThrow("Invalid live Chat timeline");
+    }
+  });
+
   it("uses the same authenticated origin and requires the exact send and cancel receipts", async () => {
     const typed = { ...live, capabilities: { submit: true, stop: true } };
     const base = `/api/node/agents/${live.agent}`;
