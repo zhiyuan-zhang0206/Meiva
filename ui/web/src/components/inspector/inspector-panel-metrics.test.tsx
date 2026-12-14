@@ -197,7 +197,7 @@ describe("Inspector read ownership", () => {
 
     view.rerender(<QueryClientProvider client={client}><InspectorPanel agentId={1} /></QueryClientProvider>);
     expect(screen.getByText("dev-server")).toBeTruthy();
-    expect(screen.queryByLabelText("Liveness loading")).toBeNull();
+    expect(screen.queryByLabelText("Configuration loading")).toBeNull();
 
     await waitFor(() => expect(liveCalls(1)).toBe(liveBefore + 1));
     const revalidated = liveCalls(1) - liveBefore + (statsCalls(1) - statsBefore);

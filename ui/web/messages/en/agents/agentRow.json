@@ -29,7 +29,6 @@
   "launchFailed": "Launch failed",
   "launchFailedCreated": "Agent #{id} was created. Its launch failed.",
   "hoverActive": "Active {time}",
-  "hoverCreated": "Created {time}",
   "hoverCreatedBy": "Created by #{id}",
   "hoverForkedFrom": "Forked from #{id}",
   "hoverModel": "Model",

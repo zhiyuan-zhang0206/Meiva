@@ -226,7 +226,6 @@ export function AgentHoverCard({
   const launchFailed = agent.availability?.reason.startsWith("launch_") === true;
   const frozenChat = useFrozenChat();
   const activeTime = formatRelativeTime(agent.last_active_at, now);
-  const spawnedTime = formatRelativeTime(agent.spawned_at, now);
   const spawnerAgentId = parseSpawnerAgentId(agent.spawner);
   // meiva:note
   // The model and reasoning effort the agent's calls run with, each on its own row: a hover
@@ -259,7 +258,7 @@ export function AgentHoverCard({
           </p>
 
           {!frozenChat && <p className="tabular-nums text-muted-foreground">
-            {t("hoverActive", { time: activeTime })} · {t("hoverCreated", { time: spawnedTime })}
+            {t("hoverActive", { time: activeTime })}
           </p>}
 
           <AgentModelDetails model={agent.llm_model} effort={agent.reasoning_effort} />
@@ -314,8 +313,6 @@ function AgentHoverContent({ children }: { children: ReactNode }) {
 }
 
 export function CurrentAgentHoverCard({ agent, displayLabel }: { agent: LiveConversationLink; displayLabel: string }) {
-  const t = useTranslations("agentRow");
-  const now = useWallDate();
   return (
     <AgentHoverContent>
       <p className="font-mono text-xs font-semibold leading-snug break-words">{displayLabel}</p>
@@ -325,11 +322,6 @@ export function CurrentAgentHoverCard({ agent, displayLabel }: { agent: LiveConv
             <span>{harnessDisplayName(agent.harness)}</span>
             <span aria-hidden>·</span>
             <span className="truncate font-mono">{agent.node}</span>
-          </p>
-        )}
-        {agent.spawned_at && (
-          <p className="tabular-nums text-muted-foreground">
-            {t("hoverCreated", { time: formatRelativeTime(agent.spawned_at, now) })}
           </p>
         )}
         <AgentModelDetails model={agent.llm_model} effort={agent.reasoning_effort} />

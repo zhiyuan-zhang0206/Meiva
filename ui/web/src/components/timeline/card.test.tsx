@@ -266,7 +266,7 @@ describe("messageCardConfig", () => {
     const unknownHarnessCfg = messageCardConfig(
       item("system_marker", { source: "harness_switch", payload: "Switched harness: kimi_code -> meiva" }),
     );
-    expect(unknownHarnessCfg!.titleValues).toEqual({ from: "kimi_code", to: "Meiva" });
+    expect(unknownHarnessCfg!.titleValues).toEqual({ from: "Kimi Code", to: "Meiva" });
 
     const bareSwitchCfg = messageCardConfig(
       item("system_marker", { source: "harness_switch", payload: "Switched harness" }),

@@ -283,7 +283,6 @@ describe("InspectorPanel section layout", () => {
     const subagents = screen.getByRole("region", { name: "Sub-Agents" });
     const shells = screen.getByRole("region", { name: "Background Shells" });
     const schedules = screen.getByText("Schedules");
-    const liveness = screen.getByText("Liveness");
     const configOverlay = screen.getByText("Configuration");
     const context = screen.getByText("Context");
     const activity = screen.getByText("Activity");
@@ -292,10 +291,10 @@ describe("InspectorPanel section layout", () => {
     expect(subagents.parentElement).toBe(shells.parentElement);
     expect(before(shells, subagents)).toBeTruthy();
     expect(before(subagents, schedules)).toBeTruthy();
-    expect(before(schedules, liveness)).toBeTruthy();
-    expect(before(liveness, configOverlay)).toBeTruthy();
+    expect(before(schedules, configOverlay)).toBeTruthy();
     expect(before(configOverlay, context)).toBeTruthy();
     expect(before(context, activity)).toBeTruthy();
+    expect(screen.queryByText("Liveness")).toBeNull();
   });
 
   it("renders without its own header bar or category selector", async () => {
@@ -305,10 +304,10 @@ describe("InspectorPanel section layout", () => {
 
     expect(screen.queryByText("Inspector", { selector: "span" })).toBeNull();
     expect(screen.queryByLabelText("Inspector category")).toBeNull();
-    const liveness = screen.getByText("Liveness");
+    const configuration = screen.getByText("Configuration");
     const costActivity = screen.getByText("Activity");
     expect(
-      liveness.compareDocumentPosition(costActivity) & Node.DOCUMENT_POSITION_FOLLOWING,
+      configuration.compareDocumentPosition(costActivity) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
 });
@@ -386,12 +385,15 @@ it("keeps the original metric sections and omits identity, status and unsupporte
     expect(await screen.findByText("Fixture First Model")).toBeTruthy();
     const aside = screen.getByRole("complementary");
     const headings = Array.from(aside.querySelectorAll("section > div:first-child > span"), (el) => el.textContent);
-    expect(headings).toEqual(["Liveness", "Configuration", "Activity"]);
-    const liveness = screen.getByText("Liveness").closest("section")!;
-    expect(liveness.querySelector(".lucide-heart-pulse")).toBeTruthy();
-    expect(within(liveness).getByText("original fixture machine")).toBeTruthy();
-    expect(within(liveness).getByText("Created").parentElement?.classList).toContain("col-span-2");
-    expect(within(liveness).queryByText("Status")).toBeNull();
+    expect(headings).toEqual(["Configuration", "Activity"]);
+    const configuration = screen.getByText("Configuration").closest("section")!;
+    expect(within(configuration).getByText("original fixture machine")).toBeTruthy();
+    expect(within(configuration).getByText("Codex")).toBeTruthy();
+    expect(within(configuration).getByText("Fixture First Model")).toBeTruthy();
+    expect(within(configuration).getByText("High")).toBeTruthy();
+    expect(screen.queryByText("Liveness")).toBeNull();
+    expect(screen.queryByText("Created")).toBeNull();
+    expect(screen.queryByText("Status")).toBeNull();
     const activity = screen.getByText("Activity").closest("section")!;
     expect(activity.querySelector(".lucide-activity")).toBeTruthy();
     expect(within(activity).getByText("No data")).toBeTruthy();
@@ -507,4 +509,9 @@ it("focuses current Subagents and renders background activity on idling hidden a
   expect(screen.getByTitle("1 running shell")).toBeTruthy();
   expect(screen.getByTitle("1 active schedule")).toBeTruthy();
   expect(screen.getByTitle("1 active sub-agent")).toBeTruthy();
+  const configuration = screen.getByText("Configuration").closest("section")!;
+  expect(within(configuration).getByText("mini")).toBeTruthy();
+  expect(within(configuration).getByText("Codex")).toBeTruthy();
+  expect(screen.queryByText("Liveness")).toBeNull();
+  expect(screen.queryByText("Created")).toBeNull();
 });

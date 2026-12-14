@@ -2,20 +2,21 @@
 
 import { modelLabel } from "@/lib/contracts/models";
 
-import {
-  HeartPulse,
-  SlidersHorizontal,
-} from "lucide-react";
+import { SlidersHorizontal } from "lucide-react";
 import { useTranslations } from "next-intl";
 
 import { Metric, Section } from "@/components/inspector/inspector-section";
 import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
 import { useSyncedShimmer } from "@/components/ui/use-synced-shimmer";
-import type { Harness } from "@/lib/harness/harness";
 import {
   type AgentInspectLive,
   type InspectorScheduleInfo,
 } from "@/lib/contracts/types";
+import {
+  formatConfigKeyDisplayName,
+  formatEffortDisplayName,
+  formatHarnessDisplayName,
+} from "@/lib/format/config/config-display";
 import { formatRelative } from "@/lib/format/time";
 import { useNow } from "@/lib/format/now/use-now";
 import { useTimeFormat } from "@/lib/format/use-time-format";
@@ -227,120 +228,98 @@ function displaySkillName(name: string): string {
   return name === "*" ? name : name.replace(/_/g, "-");
 }
 
-export function ConfigurationSection({ harness, inspect }: {
-  harness?: Harness;
-  inspect: Pick<AgentInspectLive, "config_overlay">;
-}) {
-  const { llm_model: model, ...overlay } = inspect.config_overlay;
-  const entries = Object.entries(overlay);
-  const t = useTranslations("inspector");
-  return (
-    <Section icon={<SlidersHorizontal className="size-3" />} title={t("sectionConfigOverlay")}>
-      <div className="grid grid-cols-2 gap-1">
-        <Metric label={t("metricHarness")} value={harness ? harnessLabel(harness) : "—"} />
-        <Metric label={t("metricModel")} value={typeof model === "string" ? modelLabel(model) : "—"} />
-      </div>
-      {entries.length > 0 && (
-        <dl className="space-y-1">
-          {entries.map(([k, v]) => (
-            <div
-              key={k}
-              className="rounded border border-black/[0.06] dark:border-white/[0.08] bg-sidebar-accent/40 dark:bg-[#33322C] px-2.5 py-1.5 font-mono text-[11px] leading-[16px]"
-            >
-              <dt className="break-all text-[10.5px] text-muted-foreground">{k}</dt>
-              <dd className="mt-0.5 break-all text-foreground dark:text-[#f0ede7]">{formatValue(SKILL_LIST_KEYS.has(k) && Array.isArray(v) ? v.map(displaySkillName) : v)}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
-    </Section>
-  );
-}
-
-interface LiveLiveness {
-  inspect: AgentInspectLive | undefined;
-  pending: boolean;
-  errorMessage: string;
-  fetching: boolean;
-  onRetry: () => void;
-}
-
-interface FrozenLiveness {
-  frozen: true;
-  created: string | null | undefined;
-  machine: string | undefined;
-  pending: boolean;
+interface ConfigurationSectionProps {
+  frozen?: boolean;
+  machine?: string | null;
+  harness?: string | null;
+  effort?: string | null;
+  inspect?: Pick<AgentInspectLive, "config_overlay">;
+  pending?: boolean;
+  errorMessage?: string;
+  fetching?: boolean;
+  onRetry?: () => void;
   failure?: { fetching: boolean; retry: () => void };
 }
 
-export function LivenessSection(props: LiveLiveness | FrozenLiveness) {
+export function ConfigurationSection({
+  frozen = false,
+  machine,
+  harness,
+  effort,
+  inspect,
+  pending = false,
+  errorMessage,
+  fetching = false,
+  onRetry,
+  failure,
+}: ConfigurationSectionProps) {
   const t = useTranslations("inspector");
-  const tStatus = useTranslations("agentRow");
-  const frozen = "frozen" in props;
-  const inspect = frozen ? undefined : props.inspect;
-  const offline = inspect?.liveness_state === "offline";
-  const status = inspect === undefined ? undefined
-    : tStatus(offline ? "statusOffline" : inspect.status === "running" ? "statusWorking" : "statusIdling");
+  const loading = frozen ? pending : !inspect && pending;
+  const {
+    llm_model: model,
+    reasoning_effort: overlayEffort,
+    ...overlay
+  } = inspect?.config_overlay ?? {};
+  const entries = Object.entries(overlay);
+  const resolvedMachine = typeof machine === "string" && machine.length > 0 ? machine : null;
+  const resolvedHarness = typeof harness === "string" && harness.length > 0 ? formatHarnessDisplayName(harness) : null;
+  const resolvedModel = typeof model === "string" && model.length > 0 ? modelLabel(model) : null;
+  const rawEffort = typeof overlayEffort === "string" && overlayEffort.length > 0
+    ? overlayEffort
+    : typeof effort === "string" && effort.length > 0
+      ? effort
+      : null;
+  const resolvedEffort = rawEffort ? formatEffortDisplayName(rawEffort) : null;
+
   return (
     <Section
-      icon={<HeartPulse className={cn("size-3", offline && "text-destructive")} />}
-      title={t("sectionLiveness")}
-      loading={!inspect && props.pending}
+      icon={<SlidersHorizontal className="size-3" />}
+      title={t("sectionConfigOverlay")}
+      loading={loading}
     >
       {frozen || inspect ? (
-        <LivenessMetrics
-          created={frozen ? props.created : inspect?.spawned_at}
-          machine={frozen ? props.machine : inspect?.machine}
-          status={status}
-          unavailable={frozen && props.failure !== undefined}
-        />
-      ) : !props.pending ? (
+        <>
+          <div className="grid grid-cols-2 gap-1">
+            <Metric label={t("metricMachine")} value={resolvedMachine ?? "—"} />
+            <Metric label={t("metricHarness")} value={resolvedHarness ?? "—"} />
+            <Metric label={t("metricModel")} value={resolvedModel ?? "—"} />
+            <Metric label={t("metricEffort")} value={resolvedEffort ?? "—"} />
+          </div>
+          {entries.length > 0 && (
+            <dl className="space-y-1">
+              {entries.map(([k, v]) => (
+                <div
+                  key={k}
+                  className="rounded border border-black/[0.06] dark:border-white/[0.08] bg-sidebar-accent/40 dark:bg-[#33322C] px-2.5 py-1.5 font-mono text-[11px] leading-[16px]"
+                >
+                  <dt className="break-all text-[10.5px] text-muted-foreground">
+                    {formatConfigKeyDisplayName(k)}
+                  </dt>
+                  <dd className="mt-0.5 break-all text-foreground dark:text-[#f0ede7]">
+                    {formatValue(SKILL_LIST_KEYS.has(k) && Array.isArray(v) ? v.map(displaySkillName) : v)}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </>
+      ) : !pending && onRetry ? (
         <InspectReadError
-          message={props.errorMessage}
+          message={errorMessage ?? t("noData")}
           retryLabel={t("retryInspector")}
-          pending={props.fetching}
-          onRetry={props.onRetry}
+          pending={fetching}
+          onRetry={onRetry}
         />
       ) : null}
-      {frozen && props.failure && (
+      {frozen && failure && (
         <InspectReadError
           message={t("loadFailed")}
           retryLabel={t("retryInspector")}
-          pending={props.failure.fetching}
-          onRetry={props.failure.retry}
+          pending={failure.fetching}
+          onRetry={failure.retry}
         />
       )}
     </Section>
-  );
-}
-
-export function CurrentLivenessSection({ machine, created }: { machine: string; created?: string }) {
-  const t = useTranslations("inspector");
-  return (
-    <Section icon={<HeartPulse className="size-3" />} title={t("sectionLiveness")}>
-      <LivenessMetrics machine={machine} created={created} status={undefined} unavailable={false} />
-    </Section>
-  );
-}
-
-function LivenessMetrics({ created, machine, status, unavailable }: {
-  created: string | null | undefined;
-  machine: string | undefined;
-  status: string | undefined;
-  unavailable: boolean;
-}) {
-  const t = useTranslations("inspector");
-  const now = useNow(1_000, useWallNow());
-  const { formatAbsolute } = useTimeFormat();
-  const creation = created
-    ? `${formatRelative(created, now, { capitalize: true })}, ${formatAbsolute(created)}`
-    : t("noData");
-  return (
-    <div className="grid grid-cols-2 gap-1">
-      {(created != null || !unavailable) && <Metric className="col-span-2" label={t("metricCreated")} value={creation} />}
-      {(machine !== undefined || !unavailable) && <Metric label={t("metricMachine")} value={machine ?? t("noData")} />}
-      {status !== undefined && <Metric label={t("metricStatus")} value={status} />}
-    </div>
   );
 }
 
