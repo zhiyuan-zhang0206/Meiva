@@ -20,9 +20,8 @@ from base.api_contracts.live_chat import RuntimeDraft, TimelineHead
 from base.clock import Clock
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.trust import ClusterTrust, body_digest
+from base.cluster.authority.peer_contract.trust import ClusterTrust
 from base.daemon.health import start_health_server, stop_health_server
-from base.daemon.schedules.occurrence import OccurrenceKey
 from base.native_process.loaded_commit import LoadedCommit
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 from services.agent_runner.browser_http.server import (
@@ -47,6 +46,7 @@ from . import cluster_read as signed_directory
 from .birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_managed_birth
 from .config import AgentConfig, ManagedBirthFacts, NodeConfig, PeerConfig
 from .interactions.activity import OWNER_ACTIVITY_PATH, LocalOwnerActivity
+from .interactions.owner_shells import OwnerShells
 from .interactions.questions import OwnerQuestions
 from .interactions.runtime_overrides import (
     RUNTIME_PATH,
@@ -62,18 +62,13 @@ from .peer.cluster_read import CLUSTER_READ_PEER_PATH, MAX_CLUSTER_READ_REQUEST_
 from .peer.endpoint import peer_endpoint, resolve_peer_endpoint
 from .peer.listener import PeerRoute, serve_peer_listener
 from .peer.live_chat import LiveChatWatch
-from .peer.machine_peer import MachineSchedulePeer, MachineScheduleReceiptUnavailableError
+from .peer.machine_peer import MachineSchedulePeer
 from .peer.machine_peer_wire import (
     MACHINE_LOOKUP,
     MACHINE_SUBMIT,
     MachineScheduleGrant,
-    verify_machine_schedule_grant,
 )
-from .peer.operator_activity import (
-    OperatorActivity,
-    WorkerIdentity,
-    managed_worker,
-)
+from .peer.operator_activity import OperatorActivity, WorkerIdentity, managed_worker
 from .peer.operator_relay import OperatorRelay, configure_operator_relay
 from .peer.operator_wire import MAX_OPERATOR_REQUEST, OPERATOR_PEER_PATH
 from .peer.owner_status import LiveOwnerStatusPeer, owner_status
@@ -81,7 +76,13 @@ from .peer.queue_workers import QueueWake, run_outbox, sweep_queues
 from .provider_settings import harness_config, harness_configs_for
 from .provision import ProvisionedNode, ensure_placement_directory, provision
 from .routes import LocalRoutes, local_operator_routes, operator_worker_identities
-from .schedules import ScheduleLaunch, start_schedule_tasks
+from .schedules import (
+    ScheduleLaunch,
+    machine_grants,
+    require_machine_routes,
+    send_machine_schedule,
+    start_schedule_tasks,
+)
 
 _log = logging.getLogger(__name__)
 _SQLITE_TIMEOUT_S = 5.0
@@ -228,7 +229,7 @@ async def serve_owner(
     inbox, outbox = QueueWake(loop), QueueWake(loop)
     operator = OriginPrincipal(f"operator:{config.cluster}")
     known = {OriginPrincipal(f"agent:{entry.agent}") for entry in (*config.agents, *config.routes)}
-    known.add(operator)
+    known.update((operator, OriginPrincipal("system")))
     if config.machine_schedules is not None:
         known.add(machine_schedule_principal(config.node))
     remote_machines: set[tuple[OriginPrincipal, UUID]] = set()
@@ -249,7 +250,7 @@ async def serve_owner(
     provisioned = await asyncio.to_thread(
         provision, writes, resume_config, home=home, euid=process.euid
     )
-    grants = _machine_grants(config, provisioned.trust)
+    grants = machine_grants(config, provisioned.trust)
     remote_machines.update(
         (machine_schedule_principal(grant.source), grant.target)
         for grant in grants.values()
@@ -300,8 +301,9 @@ async def serve_owner(
             else AgentMessageDelivery(writes, managed.sign, outbox.wake)
         )
         watch = _start_live_chat(process, active)
+        shells = OwnerShells(writes, home, process.clock.now, token_factory=process.read_nonce)
         sdk = await _start_sdk(
-            serving, process, writes, peer, home, provisioned.aliases, delivery, watch
+            serving, process, writes, peer, home, provisioned.aliases, delivery, watch, shells
         )
         harness = await open_runtime_harnesses(
             runtime,
@@ -340,6 +342,7 @@ async def serve_owner(
             provider_roster,
             watch,
             activity,
+            shells,
         )
 
 
@@ -423,6 +426,7 @@ async def _run_live_services(
     provider_roster: dict[UUID, Harness],
     watch: LiveChatWatch | None,
     activity: LocalOwnerActivity,
+    shells: OwnerShells,
 ) -> None:
     config = process.config
     peer = _register_agent_calls(process, writes, turns, delivery, sdk, peer)
@@ -503,6 +507,7 @@ async def _run_live_services(
             harness.schedule_work,
             harness.models,
             worker_identities,
+            shells.active_count,
         )
         operator_relay = configure_operator_relay(
             config,
@@ -552,6 +557,7 @@ async def _run_live_services(
         for agent in active:
             workers.start(agent)
         _ = tasks.create_task(sweep_queues(inbox, outbox, stop))
+        _ = tasks.create_task(shells.sweep_loop(stop))
         _ = tasks.create_task(harness.monitor(stop, poll_s=config.poll_s))
         start_schedule_tasks(
             tasks,
@@ -600,6 +606,7 @@ async def _start_sdk(
     aliases: LegacyAgentAliases | None,
     delivery: AgentMessageDelivery | None,
     watch: LiveChatWatch | None,
+    shells: OwnerShells,
 ) -> OwnerSDKServer | None:
     targets = process.config.approved_schedule_targets()
     directory = None if peer is None or peer.cluster_read is None else peer.cluster_read.directory
@@ -610,11 +617,17 @@ async def _start_sdk(
     ):
         raise ValueError("schedule message target differs from the verified legacy alias")
     machine = None if peer is None else peer.machine
-    _require_machine_routes(process.config, machine)
+    require_machine_routes(process.config, machine)
     sender = (
         None
         if peer is None or machine is None
-        else partial(_send_machine_schedule, machine, peer.exchange, asyncio.get_running_loop())
+        else partial(
+            send_machine_schedule,
+            machine,
+            peer.exchange,
+            asyncio.get_running_loop(),
+            timeout_s=_PEER_TIMEOUT_S,
+        )
     )
     authority = OwnerSDKServer(
         owner_sdk_socket_path(home, serving),
@@ -629,62 +642,9 @@ async def _start_sdk(
         None
         if watch is None
         else lambda agent, generation: watch.publish(agent, generation, TimelineHead()),
+        shells=shells,
     )
     return await serving.enter_async_context(serve_owner_sdk(authority, euid=process.euid))
-
-
-def _machine_grants(config: NodeConfig, trust: ClusterTrust) -> dict[str, MachineScheduleGrant]:
-    grants: dict[str, MachineScheduleGrant] = {}
-    routes: set[tuple[str, int, UUID]] = set()
-    for document in config.machine_schedule_peer_grants:
-        payload, signature = document.evidence()
-        grant = verify_machine_schedule_grant(trust, payload, signature)
-        route = grant.source, grant.schedule, grant.target
-        if config.node not in {grant.source, grant.audience} or route in routes:
-            raise ValueError("machine schedule grants must have a unique route involving this node")
-        routes.add(route)
-        grants[body_digest(payload)] = grant
-    return grants
-
-
-def _require_machine_routes(config: NodeConfig, peer: MachineSchedulePeer | None) -> None:
-    machine = config.machine_schedules
-    if machine is None:
-        return
-    local = {entry.agent for entry in config.agents}
-    for sid, targets in machine.schedule_message_targets.items():
-        for target in targets:
-            grant = None if peer is None else peer.approved_route(sid, target.agent)
-            if (target.agent in local) == (grant is not None):
-                raise ValueError(
-                    "machine schedule target requires one local or signed remote route"
-                )
-
-
-def _send_machine_schedule(
-    machine: MachineSchedulePeer,
-    exchange: AgentMessagePeerExchange,
-    loop: asyncio.AbstractEventLoop,
-    slot: OccurrenceKey,
-    target: UUID,
-    caller_birth: str,
-    ordinal: int,
-    content: str,
-) -> bool:
-    grant = machine.approved_route(slot.schedule_id, target)
-    if grant is None:
-        return False
-    task = asyncio.run_coroutine_threadsafe(
-        machine.send(grant, slot, caller_birth, ordinal, content, exchange), loop
-    )
-    try:
-        task.result(timeout=_PEER_TIMEOUT_S)
-    except TimeoutError:
-        _ = task.cancel()
-        raise MachineScheduleReceiptUnavailableError(
-            "machine schedule receipt remains unknown"
-        ) from None
-    return True
 
 
 @dataclass(frozen=True, slots=True)

@@ -86,6 +86,7 @@ class OperatorActivity:
     schedule_work: LiveScheduleWork
     models: Mapping[UUID, LiveOwnerModel]
     workers: Mapping[UUID, WorkerIdentity]
+    shell_counts: Callable[[UUID], int] | None = None
 
     async def read(
         self,
@@ -241,6 +242,7 @@ class OperatorActivity:
             model=identity.model,
             last_active_at=last_active,
             display_to_user=identity.display_to_user,
+            active_shells_count=0 if self.shell_counts is None else self.shell_counts(agent),
             active_schedules_count=len(platform or ()),
         )
 
@@ -309,6 +311,7 @@ class OperatorActivity:
                 if include_schedules and alias is not None
                 else None
             ),
+            active_shells_count=0 if self.shell_counts is None else self.shell_counts(agent),
         )
 
 
@@ -326,7 +329,8 @@ def _with_harness_activity(
 ) -> LiveSubagent:
     return worker.model_copy(
         update={
-            "active_shells_count": sum(item.kind is BackgroundKind.COMMAND for item in native),
+            "active_shells_count": worker.active_shells_count
+            + sum(item.kind is BackgroundKind.COMMAND for item in native),
             "active_schedules_count": worker.active_schedules_count
             + len(_combine_schedules(None, native) or ()),
             "active_workers_count": _harness_workers(native),

@@ -616,7 +616,12 @@ def _legacy_roster_wire(row: LiveOperatorAgent) -> bytes:
     counts = {"active_shells_count", "active_schedules_count", "active_workers_count"}
     value = row.model_dump(
         mode="json",
-        exclude={"worker_observations": True, "harness_workers_count": True, "worker": counts},
+        exclude={
+            "worker_observations": True,
+            "harness_workers_count": True,
+            "active_shells_count": True,
+            "worker": counts,
+        },
     )
     direct = [
         item.worker.model_dump(mode="json", exclude=counts)

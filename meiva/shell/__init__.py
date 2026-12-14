@@ -7,8 +7,9 @@ import os
 import subprocess
 from pathlib import Path
 
+from base.agents.incarnation.owner_sdk import ShellNotifyPolicy
 from meiva.files import agent_workspace
-from meiva.sdk_surface import agent_identity, process_context
+from meiva.sdk_surface import agent_identity, attachment_transport, process_context
 from meiva.sdk_surface.validation import coerce_str, coerce_typed
 
 from . import background, background_plan, log_ring
@@ -39,7 +40,10 @@ def run(
     # back to $HOME — the same base files.resolve uses, never the process
     # cwd, so the two surfaces agree in every state.
     if cwd is None:
-        if process_context.in_exec_turn():
+        owner = attachment_transport.node_owner_client()
+        if owner is not None:
+            cwd = str(owner.identity().workspace)
+        elif process_context.in_exec_turn():
             from meiva.files import cwd as _cwd
 
             cwd = str(_cwd.get())
@@ -82,9 +86,24 @@ def run_background(
     name = coerce_str(name, "name")
     cwd = coerce_str(cwd, "cwd", allow_none=True, allow_types=(os.PathLike,))
     timeout = coerce_typed(timeout, "timeout", (int, float))
-    policy = background_plan.notify_policy(coerce_str(notify, "notify", allow_none=True))
+    raw_notify = coerce_str(notify, "notify", allow_none=True)
     if not cmd.strip():
         raise ValueError("cmd cannot be empty")
+    owner = attachment_transport.node_owner_client()
+    if owner is not None:
+        owner_policy = _owner_notify_policy(raw_notify)
+        start_cwd = owner.identity().workspace if cwd is None else Path(cwd)
+        return background.start_owner(
+            owner,
+            cmd=cmd,
+            name=name,
+            cwd=start_cwd,
+            timeout=timeout,
+            notify=owner_policy,
+            python_executable=sessions.owner_python_executable(),
+            host=sessions.session_host(attachment_transport.owner_process_environ()),
+        )
+    policy = background_plan.notify_policy(raw_notify)
     aid = agent_identity.require_agent_id()
     workspace = agent_workspace(aid)
     start_cwd = sessions.default_cwd(aid) if cwd is None else Path(cwd)
@@ -104,3 +123,15 @@ def run_background(
             host=sessions.session_host(sessions.process_environ()),
         ),
     )
+
+
+def _owner_notify_policy(notify: str | None) -> ShellNotifyPolicy | None:
+    if notify is None:
+        return None
+    if notify == "always":
+        return "always"
+    if notify == "on_failure":
+        return "on_failure"
+    if notify == "never":
+        return "never"
+    raise ValueError(f"notify must be one of ['always', 'on_failure', 'never'], got {notify!r}")

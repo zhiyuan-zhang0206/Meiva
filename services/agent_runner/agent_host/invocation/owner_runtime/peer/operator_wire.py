@@ -183,6 +183,7 @@ class LiveOperatorAgent(_Wire):
         default=None, exclude_if=_unset
     )
     harness_workers_count: int = Field(default=0, ge=0, exclude_if=_zero)
+    active_shells_count: int = Field(default=0, ge=0, exclude_if=_zero)
     worker_parent: UUID7 | None = Field(default=None, exclude_if=_unset)
     worker: LiveSubagent | None = Field(default=None, exclude_if=_unset)
 
