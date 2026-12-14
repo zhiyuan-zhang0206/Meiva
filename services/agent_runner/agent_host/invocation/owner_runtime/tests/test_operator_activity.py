@@ -19,9 +19,11 @@ from base.agents.inbox.owner_write import (
 )
 from base.agents.incarnation.owner_sdk import SpawnAgent
 from base.api_contracts.agent_contract import Harness
+from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.placement import LinkKind
 from base.cluster.authority.peer_contract.tests.signing import KEYS, public_key, signed_membership
 from base.cluster.authority.peer_contract.trust import OPERATOR, AgentNumbering, body_digest
+from base.lm.harness.session import BackgroundItem, BackgroundKind
 from services.agent_runner.agent_host.invocation.owner_runtime.birth import (
     BirthRequest,
     ManagedBirthService,
@@ -137,7 +139,17 @@ def _managed_worker_fixture(
     return request, parent, state, now
 
 
-async def test_operator_live_agents_tracks_a_spawned_hidden_worker(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("kind", "field"),
+    [
+        (BackgroundKind.COMMAND, "active_shells_count"),
+        (BackgroundKind.CRON, "active_schedules_count"),
+        (BackgroundKind.AGENT, "active_workers_count"),
+    ],
+)
+async def test_operator_live_agents_tracks_a_spawned_hidden_worker(
+    tmp_path: Path, kind: BackgroundKind, field: str
+) -> None:
     request, parent, state, now = _managed_worker_fixture(tmp_path)
     writes = birth_writer(request, state.config)
     provisioned = provision(writes, state.config, home=request.home)
@@ -164,8 +176,10 @@ async def test_operator_live_agents_tracks_a_spawned_hidden_worker(tmp_path: Pat
         register,
         asyncio.Event(),
     )
+    work: dict[UUID, tuple[BackgroundItem, ...]] = {}
+    aliases = LegacyAgentAliases("a" * 64, {42: parent.agent}, {parent.agent: 42})
     activity = OperatorActivity(
-        writes, roster, provisioned.aliases, lambda _agent, _gen: (), {}, identities
+        writes, roster, aliases, lambda agent, _gen: work.get(agent, ()), {}, identities
     )
 
     async def unused(*_args: object) -> tuple[int, bytes, str]:
@@ -184,15 +198,7 @@ async def test_operator_live_agents_tracks_a_spawned_hidden_worker(tmp_path: Pat
         writes, unused, (grant,), None, None, None, lambda: now, activity.read, activity.children
     )
 
-    async def live_row() -> dict[str, object]:
-        status, body, _ = await relay.live_roster(b"{}")
-        assert status == 200
-        payload = TypeAdapter(dict[str, object]).validate_json(body)
-        (row,) = TypeAdapter(list[dict[str, object]]).validate_python(payload["agents"])
-        assert row["agent"] == str(parent.agent)
-        return row
-
-    assert "subagents" not in await live_row()
+    await _assert_no_active_workers(relay)
     alias = await birth.create_child(
         parent.agent,
         SpawnAgent(
@@ -203,11 +209,14 @@ async def test_operator_live_agents_tracks_a_spawned_hidden_worker(tmp_path: Pat
     running, finish = asyncio.Event(), asyncio.Event()
 
     async def execute(_turn: OwnerTurnInput) -> OwnerTurnResult:
-        running.set()
-        await finish.wait()
+        _ = running.set()
+        _ = await finish.wait()
         raise OwnerTurnNotSubmittedError("End fixture turn")
 
     expected = {
+        "active_shells_count": 0,
+        "active_schedules_count": 0,
+        "active_workers_count": 0,
         "agent": str(_BIRTH_AGENT),
         "alias": str(alias),
         "display_to_user": False,
@@ -221,15 +230,19 @@ async def test_operator_live_agents_tracks_a_spawned_hidden_worker(tmp_path: Pat
     async with asyncio.TaskGroup() as tasks:
         _ = tasks.create_task(turns.run_next(_BIRTH_AGENT))
         try:
-            await asyncio.wait_for(running.wait(), timeout=3)
-            row = await live_row()
+            _ = await asyncio.wait_for(running.wait(), timeout=3)
+            row = await _only_live_row(relay)
             assert row["active_workers_count"] == 1
             assert row["subagents"] == [{**expected, "status": "running"}]
         finally:
-            finish.set()
-    row = await live_row()
-    assert row["active_workers_count"] == 0
-    assert row["subagents"] == [{**expected, "status": "idling"}]
+            _ = finish.set()
+    await _assert_no_active_workers(relay)
+
+    work[_BIRTH_AGENT] = (BackgroundItem(kind, "Pending fixture work"),)
+    row = await _only_live_row(relay)
+    assert row["active_workers_count"] == 1
+    assert row["subagents"] == [{**expected, "status": "idling", field: 1}]
+    del work[_BIRTH_AGENT]
 
     _ = await birth.create_child(
         parent.agent,
@@ -242,6 +255,56 @@ async def test_operator_live_agents_tracks_a_spawned_hidden_worker(tmp_path: Pat
         nullcontext,
     )
     await _assert_parallel_worker_snapshots(activity, parent.agent)
+    await _assert_grandchild_activity(relay, identities, work, kind, expected)
+
+
+async def _live_rows(relay: OperatorRelay) -> list[dict[str, object]]:
+    status, body, _ = await relay.live_roster(b"{}")
+    assert status == 200
+    payload = TypeAdapter(dict[str, object]).validate_json(body)
+    return TypeAdapter(list[dict[str, object]]).validate_python(payload["agents"])
+
+
+async def _only_live_row(relay: OperatorRelay) -> dict[str, object]:
+    (row,) = await _live_rows(relay)
+    assert row["agent"] == str(relay.grants[0].agent)
+    return row
+
+
+async def _assert_no_active_workers(relay: OperatorRelay) -> None:
+    row = await _only_live_row(relay)
+    assert row.get("active_workers_count", 0) == 0
+    assert "subagents" not in row
+
+
+async def _assert_grandchild_activity(
+    relay: OperatorRelay,
+    identities: dict[UUID, WorkerIdentity],
+    work: dict[UUID, tuple[BackgroundItem, ...]],
+    kind: BackgroundKind,
+    expected: dict[str, int | str | bool],
+) -> None:
+    identities[_SECOND_WORKER] = replace(identities[_SECOND_WORKER], parent=_BIRTH_AGENT)
+    work[_SECOND_WORKER] = (BackgroundItem(kind, "Pending grandchild work"),)
+    row = await _only_live_row(relay)
+    assert row["active_workers_count"] == 1
+    assert row["subagents"] == [{**expected, "status": "idling", "active_workers_count": 1}]
+
+    identities[_BIRTH_AGENT] = replace(identities[_BIRTH_AGENT], display_to_user=True)
+    await _assert_no_active_workers(relay)
+    (grant,) = relay.grants
+    visible = replace(relay, grants=(grant, grant.model_copy(update={"agent": _BIRTH_AGENT})))
+    rows = {row["agent"]: row for row in await _live_rows(visible)}
+    parent_row, child_row = rows[str(grant.agent)], rows[str(_BIRTH_AGENT)]
+    assert parent_row["active_workers_count"] == 0
+    assert "subagents" not in parent_row
+    assert child_row["parent_alias"] == parent_row["alias"]
+    assert child_row["active_workers_count"] == 1
+
+    identities[_BIRTH_AGENT] = replace(
+        identities[_BIRTH_AGENT], parent=_SECOND_WORKER, display_to_user=False
+    )
+    await asyncio.wait_for(_assert_no_active_workers(visible), timeout=3)
 
 
 async def _assert_parallel_worker_snapshots(activity: OperatorActivity, parent: UUID) -> None:
@@ -255,7 +318,7 @@ async def _assert_parallel_worker_snapshots(activity: OperatorActivity, parent: 
             timeout=3,
         )
     assert all(
-        [(child.agent, child.status) for child in snapshot]
+        [(item.worker.agent, item.worker.status) for item in snapshot]
         == [(_BIRTH_AGENT, "idling"), (_SECOND_WORKER, "idling")]
         for snapshot in snapshots
     )

@@ -1,6 +1,6 @@
 import { HARNESSES } from "@/lib/contracts/models";
 
-import { isAgentUuid, type BackendTimelineItem, type LiveChatCapabilities, type LiveConversationLink, type LiveSchedule, type LiveWorkspaceDocument, type OwnerQuoteInput } from "@/lib/contracts/types";
+import { isAgentUuid, type BackendTimelineItem, type LiveChatCapabilities, type LiveConversationLink, type LiveSchedule, type LiveSubagent, type LiveWorkspaceDocument, type OwnerQuoteInput } from "@/lib/contracts/types";
 
 import { isChatView } from "./view-wire";
 import { isBrowserSendId, isChatAttachment, type ChatAttachment } from "./inbox-wire";
@@ -146,10 +146,17 @@ function subagent(value: unknown): boolean {
     HARNESSES.some((harness) => harness === value.harness) &&
     typeof value.node === "string" && value.node.length > 0 &&
     (value.model === null || typeof value.model === "string") &&
-    scheduleInstant(value.last_active_at) && typeof value.display_to_user === "boolean";
+    scheduleInstant(value.last_active_at) && typeof value.display_to_user === "boolean" &&
+    [value.active_shells_count, value.active_schedules_count, value.active_workers_count]
+      .every((count) => count === undefined || integer(count, 0));
 }
 
-type LiveRosterRow = LiveChatAgent & { readonly owner_model?: unknown };
+type ActivityCount = "active_shells_count" | "active_schedules_count" | "active_workers_count";
+type LiveSubagentWire = Omit<LiveSubagent, ActivityCount> & Partial<Pick<LiveSubagent, ActivityCount>>;
+type LiveRosterRow = Omit<LiveChatAgent, "subagents"> & {
+  readonly owner_model?: unknown;
+  readonly subagents?: readonly LiveSubagentWire[];
+};
 
 function agent(value: unknown): value is LiveRosterRow {
   return record(value) && isAgentUuid(value.agent) && integer(value.generation, 0) &&
@@ -173,12 +180,22 @@ function agent(value: unknown): value is LiveRosterRow {
       .every((permission) => permission === undefined || typeof permission === "boolean");
 }
 
-function withOwnerModel(row: LiveRosterRow): LiveChatAgent {
-  if (!record(row.owner_model)) return row;
+function liveAgent(row: LiveRosterRow): LiveChatAgent {
+  const { subagents, ...fields } = row;
+  const agent = subagents === undefined ? fields : {
+    ...fields,
+    subagents: subagents.map((worker) => ({
+      ...worker,
+      active_shells_count: worker.active_shells_count ?? 0,
+      active_schedules_count: worker.active_schedules_count ?? 0,
+      active_workers_count: worker.active_workers_count ?? 0,
+    })),
+  };
+  if (!record(row.owner_model)) return agent;
   const { model, reasoning_effort: effort } = row.owner_model;
   if (typeof model !== "string" || !displayText(model) ||
-      (effort !== null && (typeof effort !== "string" || !displayText(effort)))) return row;
-  return { ...row, llm_model: model, reasoning_effort: effort ?? undefined };
+      (effort !== null && (typeof effort !== "string" || !displayText(effort)))) return agent;
+  return { ...agent, llm_model: model, reasoning_effort: effort ?? undefined };
 }
 
 export function readLiveRoster(value: unknown): LiveChatAgent[] {
@@ -188,7 +205,7 @@ export function readLiveRoster(value: unknown): LiveChatAgent[] {
   }
   const aliases = value.agents.flatMap(({ alias }) => alias === null ? [] : [alias]);
   if (new Set(aliases).size !== aliases.length) throw new Error("Invalid live Chat aliases.");
-  return value.agents.map(withOwnerModel);
+  return value.agents.map(liveAgent);
 }
 
 function workItem(value: unknown): value is LiveWorkItem {

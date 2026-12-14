@@ -109,7 +109,7 @@ export function SharedContextPanel({ agentId, document, mobile, onClose, onColla
 }
 
 
-export function CurrentSharedContextPanel({ metadata, conversation, mobile, onClose, onOpenSidebar, ongoing, inspecting, onDocument, onInspect, focusSection, onSectionFocused, workerAddress }: {
+export function CurrentSharedContextPanel({ metadata, conversation, mobile, onClose, onOpenSidebar, ongoing, inspecting, onDocument, onInspect, focusSection, onSectionFocused }: {
   metadata: LiveInspectorMetadata;
   conversation: Pick<LiveContinuationView, "agent" | "generation" | "readDocument" | "workspace" | "workspaceFile" | "workspaceTabs" | "closeWorkspaceTab" | "openWorkspaceFile">;
   mobile: boolean;
@@ -119,7 +119,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
   inspecting: boolean;
   onDocument: (ongoing: boolean) => void;
   onInspect: () => void;
-} & Pick<CurrentInspectorProps, "focusSection" | "onSectionFocused" | "workerAddress">) {
+} & Pick<CurrentInspectorProps, "focusSection" | "onSectionFocused">) {
   const t = useTranslations("toUser");
   const maximized = useWorkspaceFileStore((state) => state.maximized) && !mobile;
   const [browsing, setBrowsing] = useState(false);
@@ -196,7 +196,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
             <OwnerFileTree workspace={workspace} scope={operatorScope} visible={showTree} selected={currentFile?.path} choose={choose} />
           </div>
         )}
-        {inspecting ? <CurrentInspector metadata={metadata} focusSection={focusSection} onSectionFocused={onSectionFocused} workerAddress={workerAddress} /> : (
+        {inspecting ? <CurrentInspector metadata={metadata} focusSection={focusSection} onSectionFocused={onSectionFocused} /> : (
           <div className={cn(MIN_W_0, MIN_H_0, FLEX_1, FLEX, FLEX_COL)}>
             {currentFile && workspace && openWorkspace ? <WorkspaceFileView
               key={JSON.stringify([operatorScope, currentFile])} target={currentFile}

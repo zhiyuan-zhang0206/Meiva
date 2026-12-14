@@ -61,6 +61,9 @@ export interface LiveSubagent {
   readonly model: string | null;
   readonly last_active_at: string | null;
   readonly display_to_user: boolean;
+  readonly active_shells_count: number;
+  readonly active_schedules_count: number;
+  readonly active_workers_count: number;
 }
 
 export interface LiveSchedule {

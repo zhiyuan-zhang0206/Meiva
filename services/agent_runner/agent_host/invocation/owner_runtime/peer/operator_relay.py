@@ -1,4 +1,5 @@
 import asyncio
+from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -51,6 +52,7 @@ from .operator_wire import (
     OperatorQuery,
     OperatorReply,
     ScopedOperatorCall,
+    WorkerObservation,
     accept_operator_call,
     decode_operator_packet,
     encode_operator_packet,
@@ -80,11 +82,16 @@ class ReadActivity(Protocol):
     ) -> LiveOperatorAgent | None: ...
 
 
+class ReadWorkerObservations(Protocol):
+    async def __call__(self, *roots: UUID) -> tuple[WorkerObservation, ...]: ...
+
+
 _JSON_OBJECT: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 _JSON_CONTENT = "application/json"
 _EXCHANGE_TIMEOUT = 5.0
 _SCHEDULE_CAPABILITY: dict[str, JsonValue] = {"active_schedules": True}
-_ROSTER_CAPABILITY: dict[str, JsonValue] = {"active_schedules": True, "subagents": True}
+_LEGACY_ROSTER_CAPABILITY: dict[str, JsonValue] = {"active_schedules": True, "subagents": True}
+_ROSTER_CAPABILITY: dict[str, JsonValue] = {**_LEGACY_ROSTER_CAPABILITY, "worker_activity": True}
 _UNAVAILABLE: JSONAnswer = (
     503,
     b'{"error":"operator peer unavailable; operation outcome may be unconfirmed"}',
@@ -244,7 +251,7 @@ class OperatorRelay:
     nonce: Callable[[], str] | None
     now: Callable[[], datetime]
     activity: ReadActivity
-    local_children: Callable[[UUID], Awaitable[tuple[LiveSubagent, ...]]]
+    local_children: ReadWorkerObservations
 
     def _bound_scope(
         self, grant: OperatorPeerGrant, target: PlacementPrefix, action: OperatorQuery
@@ -401,18 +408,20 @@ class OperatorRelay:
 
         async def read(
             grant: OperatorPeerGrant,
-        ) -> tuple[LiveOperatorAgent | None, tuple[LiveSubagent, ...]]:
+        ) -> tuple[LiveOperatorAgent | None, tuple[WorkerObservation, ...]]:
             async with limiting:
                 row = await self._activity(grant)
                 local = ()
                 if row is not None and row.node != node:
-                    local = await self.local_children(row.agent)
+                    local = await self.local_children(
+                        row.agent, *(item.worker.agent for item in row.worker_observations or ())
+                    )
                 return row, local
 
         pages = await asyncio.gather(*(read(grant) for grant in eligible))
         entries: dict[UUID, LiveOperatorAgent] = {}
         conflicts: set[UUID] = set()
-        local_children: dict[UUID, tuple[LiveSubagent, ...]] = {}
+        local_children: dict[UUID, tuple[WorkerObservation, ...]] = {}
         for row, local in pages:
             if row is None:
                 continue
@@ -441,12 +450,10 @@ class OperatorRelay:
                     include_workers=True,
                 )
             reply = await self._remote(grant, trust, target, "capabilities", _ROSTER_CAPABILITY)
-            if reply.status == 400:
-                reply = await self._remote(
-                    grant, trust, target, "capabilities", _SCHEDULE_CAPABILITY
-                )
-            if reply.status == 400:
-                reply = await self._remote(grant, trust, target, "capabilities", {})
+            for options in (_LEGACY_ROSTER_CAPABILITY, _SCHEDULE_CAPABILITY, {}):
+                if reply.status != 400:
+                    break
+                reply = await self._remote(grant, trust, target, "capabilities", options)
             if reply.status != 200:
                 return None
             row = LiveOperatorAgent.model_validate_json(
@@ -536,7 +543,12 @@ class OperatorRelay:
                 authorize,
             )
         if call.values and (
-            call.values.keys() not in (_SCHEDULE_CAPABILITY.keys(), _ROSTER_CAPABILITY.keys())
+            call.values.keys()
+            not in (
+                _SCHEDULE_CAPABILITY.keys(),
+                _LEGACY_ROSTER_CAPABILITY.keys(),
+                _ROSTER_CAPABILITY.keys(),
+            )
             or any(option is not True for option in call.values.values())
         ):
             return 400, b'{"error":"invalid operator activity options"}', _JSON_CONTENT
@@ -552,7 +564,25 @@ class OperatorRelay:
             return _UNAVAILABLE
         if row is None:
             return 404, b'{"error":"operator activity requires a runnable Agent"}', _JSON_CONTENT
+        if call.values == _LEGACY_ROSTER_CAPABILITY:
+            return 200, _legacy_roster_wire(row), _JSON_CONTENT
         return 200, row.wire(), _JSON_CONTENT
+
+
+def _legacy_roster_wire(row: LiveOperatorAgent) -> bytes:
+    counts = {"active_shells_count", "active_schedules_count", "active_workers_count"}
+    value = row.model_dump(
+        mode="json",
+        exclude={"worker_observations": True, "harness_workers_count": True, "worker": counts},
+    )
+    direct = [
+        item.worker.model_dump(mode="json", exclude=counts)
+        for item in row.worker_observations or ()
+        if item.parent == row.agent
+    ]
+    if direct:
+        value["subagents"] = direct
+    return canonical_json(value)
 
 
 def configure_operator_relay(
@@ -588,19 +618,26 @@ def configure_operator_relay(
     )
 
 
+def _owner_observations(row: LiveOperatorAgent) -> tuple[WorkerObservation, ...]:
+    if row.worker_observations is not None:
+        return tuple(item for item in row.worker_observations if item.worker.node == row.node)
+    return tuple(
+        WorkerObservation(parent=row.agent, worker=child)
+        for child in row.subagents or ()
+        if child.node == row.node
+    )
+
+
 def _worker_children(
     entries: dict[UUID, LiveOperatorAgent],
-    local_children: dict[UUID, tuple[LiveSubagent, ...]],
+    local_children: dict[UUID, tuple[WorkerObservation, ...]],
 ) -> dict[UUID, dict[UUID, LiveSubagent]]:
     children: dict[UUID, dict[UUID, LiveSubagent]] = {}
     for agent, row in entries.items():
-        observed = (
-            *(child for child in row.subagents or () if child.node == row.node),
-            *local_children.get(agent, ()),
-        )
-        for child in observed:
-            if child.agent != agent and child.agent not in entries:
-                children.setdefault(agent, {})[child.agent] = child
+        for item in (*_owner_observations(row), *local_children.get(agent, ())):
+            child = item.worker
+            if child.agent != item.parent and child.agent not in entries:
+                children.setdefault(item.parent, {})[child.agent] = child
         if (
             row.worker_parent is not None
             and row.worker_parent != agent
@@ -613,31 +650,91 @@ def _worker_children(
     return children
 
 
+def _active_children(
+    children: dict[UUID, dict[UUID, LiveSubagent]],
+) -> dict[UUID, tuple[LiveSubagent, ...]]:
+    hidden: dict[UUID, LiveSubagent] = {}
+    parents: defaultdict[UUID, set[UUID]] = defaultdict(set)
+    for parent, workers in children.items():
+        for worker in workers.values():
+            if not worker.display_to_user:
+                hidden[worker.agent] = worker
+                parents[worker.agent].add(parent)
+
+    active = _active_worker_ids(hidden, parents)
+    grouped: defaultdict[UUID, list[LiveSubagent]] = defaultdict(list)
+    for agent in active:
+        worker = hidden[agent]
+        count = worker.active_workers_count + sum(
+            child in active for child in children.get(agent, {})
+        )
+        worker = worker.model_copy(update={"active_workers_count": count})
+        for parent in parents[agent]:
+            grouped[parent].append(worker)
+    return {
+        parent: tuple(sorted(workers, key=_worker_order, reverse=True))
+        for parent, workers in grouped.items()
+    }
+
+
+def _active_worker_ids(
+    hidden: dict[UUID, LiveSubagent], parents: defaultdict[UUID, set[UUID]]
+) -> set[UUID]:
+    active = {
+        agent
+        for agent, worker in hidden.items()
+        if worker.status == "running"
+        or max(
+            worker.active_shells_count, worker.active_schedules_count, worker.active_workers_count
+        )
+        > 0
+    }
+    pending = list(active)
+    while pending:
+        for parent in parents[pending.pop()]:
+            if parent in hidden and parent not in active:
+                active.add(parent)
+                pending.append(parent)
+
+    return active
+
+
+def _worker_order(worker: LiveSubagent) -> tuple[bool, float, UUID]:
+    recent = worker.last_active_at
+    return (
+        worker.status == "running",
+        float("-inf") if recent is None else recent.timestamp(),
+        worker.agent,
+    )
+
+
 def _visible_roster(
     entries: dict[UUID, LiveOperatorAgent],
-    local_children: dict[UUID, tuple[LiveSubagent, ...]],
+    local_children: dict[UUID, tuple[WorkerObservation, ...]],
 ) -> list[dict[str, object]]:
     children = _worker_children(entries, local_children)
+    active = _active_children(children)
     visible: list[dict[str, object]] = []
     for agent, row in entries.items():
         if row.worker is not None and not row.worker.display_to_user:
             continue
-        value = row.model_dump(mode="json", exclude={"worker", "worker_parent", "subagents"})
-        if workers := children.get(agent):
-            ordered = sorted(
-                workers.values(),
-                key=lambda child: (
-                    child.status == "running",
-                    float("-inf")
-                    if child.last_active_at is None
-                    else child.last_active_at.timestamp(),
-                    child.agent,
-                ),
-                reverse=True,
-            )
-            value["subagents"] = [child.model_dump(mode="json") for child in ordered]
-            value["active_workers_count"] = sum(
-                child.status == "running" and not child.display_to_user for child in ordered
-            )
+        value = row.model_dump(
+            mode="json",
+            exclude={
+                "worker",
+                "worker_parent",
+                "subagents",
+                "worker_observations",
+                "harness_workers_count",
+            },
+        )
+        parent = entries.get(row.worker_parent) if row.worker_parent is not None else None
+        if parent is not None and parent.agent != agent and parent.alias is not None:
+            value["parent_alias"] = parent.alias
+        workers = active.get(agent, ())
+        if workers:
+            value["subagents"] = [child.model_dump(mode="json") for child in workers]
+        if agent in children or row.harness_workers_count:
+            value["active_workers_count"] = len(workers) + row.harness_workers_count
         visible.append(value)
     return visible

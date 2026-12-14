@@ -480,23 +480,31 @@ it("renders the five issued Activity windows through the original metrics withou
 });
 
 
-it("focuses current Subagents and links only visible roster conversations", () => {
-  const hidden = "0190a000-0000-7000-8000-000000000010";
-  const visible = "0190a000-0000-7000-8000-000000000011";
+it("focuses current Subagents and renders background activity on idling hidden agents", () => {
+  const common = {
+    harness: "codex", node: "mini", model: "worker-model", last_active_at: null,
+    active_shells_count: 0, active_schedules_count: 0, active_workers_count: 0,
+    status: "idling", display_to_user: false,
+  } as const;
   const focused = vi.fn();
-  const common = { harness: "codex", node: "mini", model: "worker-model", last_active_at: null } as const;
   const { container } = render(<WallClockProvider wallNow={() => 0}><CurrentInspector
     focusSection="subagents"
     onSectionFocused={focused}
-    workerAddress={(agent) => agent === visible ? 9710 : undefined}
     metadata={{ node: "mini", harness: "codex", subagents: [
-      { ...common, agent: hidden, alias: "9694", status: "running", label: "Hidden checks", display_to_user: false },
-      { ...common, agent: visible, alias: "9710", status: "idling", label: "Visible checks", display_to_user: true },
+      { ...common, agent: "0190a000-0000-7000-8000-000000000010", alias: "9694", status: "running", label: "Running checks" },
+      { ...common, agent: "0190a000-0000-7000-8000-000000000011", alias: "9710", status: "running", label: "Visible checks", display_to_user: true },
+      { ...common, agent: "0190a000-0000-7000-8000-000000000012", alias: "9711", label: "Finished checks" },
+      { ...common, agent: "0190a000-0000-7000-8000-000000000013", alias: "9712", label: "Background checks",
+        active_shells_count: 1, active_schedules_count: 1, active_workers_count: 1 },
     ] }}
   /></WallClockProvider>);
   const section = container.querySelector('[data-inspector-section="subagents"]');
   expect(section).toBe(document.activeElement);
   expect(focused).toHaveBeenCalledOnce();
-  expect(screen.getByText("#9694 · Hidden checks").closest("a")).toBeNull();
-  expect(screen.getByRole("link", { name: /#9710 · Visible checks/ }).getAttribute("href")).toBe("/?agent_id=9710");
+  expect(screen.getByText("#9694 · Running checks").closest("a")).toBeNull();
+  expect(screen.queryByText(/Visible checks|Finished checks/)).toBeNull();
+  expect(screen.getByText("#9712 · Background checks")).toBeTruthy();
+  expect(screen.getByTitle("1 running shell")).toBeTruthy();
+  expect(screen.getByTitle("1 active schedule")).toBeTruthy();
+  expect(screen.getByTitle("1 active sub-agent")).toBeTruthy();
 });

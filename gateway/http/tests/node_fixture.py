@@ -96,9 +96,9 @@ def configure_node(
     config = home / "owner.json"
     sdk_scope, sdk_agents = _sdk_config(home, sdk_peer_port)
     if legacy_aliases:
-        sdk_scope["legacy_aliases"] = _signed_aliases(((42, AGENT), (43, OTHER_AGENT)))
+        sdk_scope["legacy_aliases"] = signed_aliases(((42, AGENT), (43, OTHER_AGENT)))
     if blocked_history_receipt is not None:
-        sdk_scope["legacy_aliases"] = _signed_aliases(((blocked_history_alias, AGENT),))
+        sdk_scope["legacy_aliases"] = signed_aliases(((blocked_history_alias, AGENT),))
     _ = config.write_text(
         json.dumps(
             {
@@ -143,7 +143,7 @@ def configure_node(
     return config
 
 
-def _signed_aliases(entries: tuple[tuple[int, UUID], ...]) -> dict[str, object]:
+def signed_aliases(entries: tuple[tuple[int, UUID], ...]) -> dict[str, object]:
     payload = legacy_alias_payload(CLUSTER, _ALIAS_CUT, entries)
     return {
         "source_sha256": _ALIAS_CUT,

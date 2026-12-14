@@ -82,14 +82,14 @@ it("routes the Bot count and Clock to their Inspector sections", () => {
 
 it.each([false, true])("groups authorized agents by parent and sorts each branch numerically (mobile=%s)", (mobile) => {
   const roster = [
-    { agent: "0190a000-0000-7000-8000-000000000001", alias: "405", label: "Studio", parent_alias: "228" },
-    { agent: "0190a000-0000-7000-8000-000000000002", alias: "228", label: "Parent" },
+    { agent: "0190a000-0000-7000-8000-000000000001", alias: "405", label: "Studio", parent_alias: "228", active_workers_count: 1 },
+    { agent: "0190a000-0000-7000-8000-000000000002", alias: "228", label: "Parent", active_workers_count: 0 },
     { agent: "0190a000-0000-7000-8000-000000000003", alias: "6942", parent_alias: "228" },
     { agent: "0190a000-0000-7000-8000-000000000004", alias: "2697", parent_alias: "228" },
     { agent: "0190a000-0000-7000-8000-000000000005", alias: "47", parent_alias: "12", ancestors: [{ alias: "12" }] },
   ] as const;
   const { container } = wrap(
-    <AgentSidebar {...handlers} agents={[]} liveAgents={roster} />,
+    <AgentSidebar {...handlers} agents={[]} liveAgents={roster} onInspectLiveActivity={vi.fn()} />,
     {},
     mobile ? { media: NARROW_MEDIA, mobileSidebarOpen: true } : {},
   );
@@ -97,6 +97,7 @@ it.each([false, true])("groups authorized agents by parent and sorts each branch
   const children = [...(parent?.querySelectorAll("[data-live-agent-alias]") ?? [])];
   expect(children.map((element) => element.getAttribute("data-live-agent-alias"))).toEqual(["6942", "2697", "405"]);
   expect(screen.getByRole("button", { name: "#405 · Studio" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "1 active sub-agent" }).closest("li")?.getAttribute("data-live-agent-alias")).toBe("405");
   expect(screen.queryByRole("button", { name: "#12" })).toBeNull();
   expect(screen.queryByRole("button", { name: /open inspector for/i })).toBeNull();
   expect(screen.queryByRole("button", { name: /collapse #228/i })).toBeNull();

@@ -110,6 +110,10 @@ def _unset(value: object) -> bool:
     return value is None
 
 
+def _zero(value: int) -> bool:
+    return value == 0
+
+
 class LiveOperations(_Wire):
     submit: bool
     stop: bool
@@ -159,6 +163,11 @@ class LiveOwnerModel(_Wire):
     reasoning_effort: _DisplayText | None
 
 
+class WorkerObservation(_Wire):
+    parent: UUID7
+    worker: LiveSubagent
+
+
 class LiveOperatorAgent(_Wire):
     agent: UUID7
     generation: Generation
@@ -170,6 +179,10 @@ class LiveOperatorAgent(_Wire):
     active_schedules: tuple[ActiveSchedule, ...] | None = Field(default=None, exclude_if=_unset)
     owner_model: LiveOwnerModel | None = Field(default=None, exclude_if=_unset)
     subagents: tuple[LiveSubagent, ...] | None = Field(default=None, exclude_if=_unset)
+    worker_observations: tuple[WorkerObservation, ...] | None = Field(
+        default=None, exclude_if=_unset
+    )
+    harness_workers_count: int = Field(default=0, ge=0, exclude_if=_zero)
     worker_parent: UUID7 | None = Field(default=None, exclude_if=_unset)
     worker: LiveSubagent | None = Field(default=None, exclude_if=_unset)
 

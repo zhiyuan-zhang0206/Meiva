@@ -90,6 +90,23 @@ describe("live Chat transport", () => {
     }
   });
 
+  it("maps hidden worker activity counts and accepts older worker rows", () => {
+    const worker = {
+      agent: "018f4a49-52fd-7afd-8291-c1e0ec45a122", alias: null, label: null,
+      status: "idling", harness: "codex", node: "node-y", model: null,
+      last_active_at: null, display_to_user: false,
+    };
+    const parse = (subagent: object) => readLiveRoster({
+      agents: [{ ...live, active_workers_count: 1, subagents: [subagent] }],
+    })[0];
+    const counts = { active_shells_count: 2, active_schedules_count: 3, active_workers_count: 4 };
+    expect(parse({ ...worker, ...counts }).subagents).toEqual([{ ...worker, ...counts }]);
+    expect(parse(worker).subagents).toEqual([{
+      ...worker, active_shells_count: 0, active_schedules_count: 0, active_workers_count: 0,
+    }]);
+    expect(() => parse({ ...worker, active_workers_count: -1 })).toThrow("Invalid live Chat roster");
+  });
+
   it("accepts the Owner's active platform and harness schedules on their Agent row", () => {
     const platform = {
       id: 7, external_id: null, source: "platform", name: "Check status",

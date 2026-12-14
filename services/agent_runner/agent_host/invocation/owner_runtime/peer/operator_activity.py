@@ -1,4 +1,5 @@
 import asyncio
+from collections import defaultdict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -28,9 +29,17 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
 
 from ..config import AgentConfig, DirectoryFacts, ManagedBirthFacts
 from .chat_view import read_chat_view
-from .operator_wire import ActiveSchedule, LiveOperations, LiveOperatorAgent, LiveOwnerModel
+from .operator_wire import (
+    ActiveSchedule,
+    LiveOperations,
+    LiveOperatorAgent,
+    LiveOwnerModel,
+    WorkerObservation,
+)
 
 _STATUS_ORDER = {"running": 0, "error": 1, "scheduled": 2, "stopped": 3}
+
+_SCHEDULE_KINDS = (BackgroundKind.SCHEDULE, BackgroundKind.CRON, BackgroundKind.WAKEUP)
 
 type LiveScheduleWork = Callable[[UUID, int], tuple[BackgroundItem, ...]]
 
@@ -91,61 +100,85 @@ class OperatorActivity:
         )
         if row is None:
             return None
+        native = (
+            self.schedule_work(agent, row.generation)
+            if include_schedules or include_workers
+            else ()
+        )
         if include_schedules:
-            native = self.schedule_work(agent, row.generation)
             schedules = _combine_schedules(row.active_schedules, native)
             row = row.model_copy(update={"active_schedules": schedules})
         if include_workers:
-            return await asyncio.to_thread(self._with_workers, row)
+            row = row.model_copy(update={"harness_workers_count": _harness_workers(native)})
+            return await self._with_workers(row)
         return row
 
-    def _with_workers(self, row: LiveOperatorAgent) -> LiveOperatorAgent:
-        identities = self._child_identities(row.agent)
+    async def _with_workers(self, row: LiveOperatorAgent) -> LiveOperatorAgent:
+        identities = self._descendant_identities((row.agent,))
         own_identity = self.workers.get(row.agent)
         if own_identity is not None:
             identities[row.agent] = own_identity
-        workers = self._read_workers(identities, expected=(row.agent, row.generation))
+        workers = await self._read_workers(identities, expected=(row.agent, row.generation))
         own_worker = workers.pop(row.agent, None)
         return row.model_copy(
             update={
-                "subagents": tuple(workers.values()) or None,
+                "worker_observations": _observations(workers, identities) or None,
                 "worker": own_worker,
+                "alias": row.alias if own_worker is None else own_worker.alias,
                 "worker_parent": own_identity.parent if own_identity and own_worker else None,
             }
         )
 
-    async def children(self, parent: UUID) -> tuple[LiveSubagent, ...]:
-        return await asyncio.to_thread(self._children, parent)
+    async def children(self, *roots: UUID) -> tuple[WorkerObservation, ...]:
+        identities = self._descendant_identities(roots)
+        return _observations(await self._read_workers(identities), identities)
 
-    def _child_identities(self, parent: UUID) -> dict[UUID, WorkerIdentity]:
-        return {
-            agent: identity
-            for agent, identity in tuple(self.workers.items())
-            if identity.parent == parent and agent != parent
-        }
+    def _descendant_identities(self, roots: tuple[UUID, ...]) -> dict[UUID, WorkerIdentity]:
+        children: defaultdict[UUID, dict[UUID, WorkerIdentity]] = defaultdict(dict)
+        for agent, identity in tuple(self.workers.items()):
+            if not identity.display_to_user:
+                children[identity.parent][agent] = identity
 
-    def _children(self, parent: UUID) -> tuple[LiveSubagent, ...]:
-        return tuple(self._read_workers(self._child_identities(parent)).values())
+        found: dict[UUID, WorkerIdentity] = {}
+        visited = set(roots)
+        pending = list(roots)
+        while pending:
+            for agent, identity in children.pop(pending.pop(), {}).items():
+                if agent not in visited:
+                    found[agent] = identity
+                    visited.add(agent)
+                    pending.append(agent)
+        return found
 
-    def _read_workers(
+    async def _read_workers(
         self, identities: Mapping[UUID, WorkerIdentity], *, expected: tuple[UUID, int] | None = None
     ) -> dict[UUID, LiveSubagent]:
-        def project(agent: UUID, conn: Connection, state: AuthorityState) -> LiveSubagent | None:
+        snapshots = await asyncio.to_thread(self._snapshot_workers, identities, expected)
+        return {
+            worker.agent: _with_harness_activity(
+                worker, self.schedule_work(worker.agent, generation)
+            )
+            for worker, generation in snapshots
+        }
+
+    def _snapshot_workers(
+        self, identities: Mapping[UUID, WorkerIdentity], expected: tuple[UUID, int] | None
+    ) -> tuple[tuple[LiveSubagent, int], ...]:
+        def project(
+            agent: UUID, conn: Connection, state: AuthorityState
+        ) -> tuple[LiveSubagent, int] | None:
             generation = state.placement.generation
             if not state.writable or (
                 expected is not None and agent == expected[0] and generation != expected[1]
             ):
                 return None
-            return self._worker(agent, identities[agent], conn, generation)
+            return self._worker(agent, identities[agent], conn, generation), generation
 
         agents = [agent for agent in identities if agent in self.agents]
         try:
-            return {
-                worker.agent: worker
-                for worker in self.writes.read_roster_snapshots(agents, project)
-            }
+            return tuple(self.writes.read_roster_snapshots(agents, project))
         except (NotCurrentOwnerError, OSError, SQLiteError, ValueError):
-            return {}
+            return ()
 
     def _worker(
         self, agent: UUID, identity: WorkerIdentity, conn: Connection, generation: int
@@ -160,16 +193,23 @@ class OperatorActivity:
         last_active = identity.last_active_at
         if activity is not None:
             last_active = activity[1] if last_active is None else max(last_active, activity[1])
+        node = self.writes.node.local_node
+        platform = (
+            None
+            if identity.alias is None
+            else _read_agent_schedules(conn, node, identity.alias, generation)
+        )
         return LiveSubagent(
             agent=agent,
             alias=None if identity.alias is None else str(identity.alias),
             label=identity.label,
             status="running" if running else "idling",
             harness=self.agents[agent],
-            node=self.writes.node.local_node,
+            node=node,
             model=identity.model,
             last_active_at=last_active,
             display_to_user=identity.display_to_user,
+            active_schedules_count=len(platform or ()),
         )
 
     def _read(
@@ -220,6 +260,32 @@ class OperatorActivity:
             )
 
 
+def _observations(
+    workers: Mapping[UUID, LiveSubagent], identities: Mapping[UUID, WorkerIdentity]
+) -> tuple[WorkerObservation, ...]:
+    return tuple(
+        WorkerObservation(parent=identities[agent].parent, worker=worker)
+        for agent, worker in workers.items()
+    )
+
+
+def _with_harness_activity(
+    worker: LiveSubagent, native: tuple[BackgroundItem, ...]
+) -> LiveSubagent:
+    return worker.model_copy(
+        update={
+            "active_shells_count": sum(item.kind is BackgroundKind.COMMAND for item in native),
+            "active_schedules_count": worker.active_schedules_count
+            + len(_combine_schedules(None, native) or ()),
+            "active_workers_count": _harness_workers(native),
+        }
+    )
+
+
+def _harness_workers(native: tuple[BackgroundItem, ...]) -> int:
+    return sum(item.kind is BackgroundKind.AGENT for item in native)
+
+
 def _read_agent_schedules(
     conn: Connection, node: str, alias: int, generation: int
 ) -> tuple[ActiveSchedule, ...] | None:
@@ -254,12 +320,13 @@ def _active_platform_schedule(row: ScheduleReadRow) -> ActiveSchedule | None:
 def _combine_schedules(
     platform: tuple[ActiveSchedule, ...] | None, native: tuple[BackgroundItem, ...]
 ) -> tuple[ActiveSchedule, ...] | None:
-    if platform is None and not native:
-        return None
     native_rows: dict[str, ActiveSchedule] = {}
     for index, item in enumerate(native):
-        row = _native_schedule(index, item)
-        native_rows[row.external_id or ""] = row
+        if item.kind in _SCHEDULE_KINDS:
+            row = _native_schedule(index, item)
+            native_rows[row.external_id or ""] = row
+    if platform is None and not native_rows:
+        return None
     return tuple(sorted((*(platform or ()), *native_rows.values()), key=_schedule_order))
 
 

@@ -2,6 +2,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
+from uuid import UUID
 
 import httpx
 import pytest
@@ -23,16 +24,24 @@ from base.daemon.schedules.owner_read import (
 )
 from base.db.sqlite.write import write_transaction
 
-from .node_fixture import GATEWAY_TOKEN, get_when, serve_fixture, start_gateway, start_owner
+from .node_fixture import (
+    GATEWAY_TOKEN,
+    get_when,
+    serve_fixture,
+    signed_aliases,
+    start_gateway,
+    start_owner,
+)
 from .node_operator_fixture import configure_operator_relay
 
 _LIVE_AGENTS = "/api/node/chat/live/agents"
 _ROWS = TypeAdapter(list[dict[str, JsonValue]])
 _VALUES = TypeAdapter(dict[str, JsonValue])
+_GRANDCHILD = UUID("0190a000-0000-7000-8000-000000000003")
 _DUE = datetime(2099, 12, 13, 17, 0, tzinfo=UTC)
 
 
-def _seed_rows(database: Path, *, alias: int) -> None:
+def _seed_rows(database: Path, *, alias: int, machine: str = "mini") -> None:
     definitions: tuple[tuple[int, bool, ScheduleStatus], ...] = (
         (17, True, "scheduled"),
         (18, False, "stopped"),
@@ -76,12 +85,14 @@ def _seed_rows(database: Path, *, alias: int) -> None:
                 )
             )
         seed_owner_schedule_reads(
-            conn, machine="mini", owner_agent_id=alias, generation=0, rows=tuple(rows)
+            conn, machine=machine, owner_agent_id=alias, generation=0, rows=tuple(rows)
         )
 
 
-def _add_migrated_worker(config: Path, *, node: str) -> None:
-    workspace = config.parent / "worker"
+def _add_migrated_worker(
+    config: Path, *, node: str, agent: UUID = OTHER_AGENT, parent_alias: int = 42
+) -> None:
+    workspace = config.parent / str(agent)
     workspace.mkdir()
     origin = signed_link(
         index=0,
@@ -89,27 +100,29 @@ def _add_migrated_worker(config: Path, *, node: str) -> None:
         kind=LinkKind.ORIGIN,
         previous=None,
         signer=OPERATOR,
-        agent=OTHER_AGENT,
+        agent=agent,
     )
     value = _VALUES.validate_json(config.read_bytes())
     entries = _ROWS.validate_python(value["agents"])
     value["agents"] = [
         *entries,
         {
-            "agent": str(OTHER_AGENT),
+            "agent": str(agent),
             "activate": True,
             "workspace": str(workspace),
             "placement": [
                 {"payload": origin.signing_bytes().decode(), "signature": origin.signature.hex()}
             ],
             "directory_facts": {
-                "spawner": "agent:42",
+                "spawner": f"agent:{parent_alias}",
                 "display_to_user": False,
                 "label": "Migrated checks",
                 "last_active_at": _DUE.isoformat(),
             },
         },
     ]
+    aliases = ((42, AGENT), (43, OTHER_AGENT), (44, _GRANDCHILD))
+    value["legacy_aliases"] = _VALUES.validate_python(signed_aliases(aliases))
     _ = config.write_bytes(_VALUES.dump_json(value))
 
 
@@ -134,6 +147,8 @@ async def test_signed_live_roster_shows_current_agent_schedule_metadata(
         actions=["timeline"],
     )
     _add_migrated_worker({"mini": owner, "air": ingress}[worker_node], node=worker_node)
+    if worker_node == "mini":
+        _add_migrated_worker(ingress, node="air", agent=_GRANDCHILD, parent_alias=43)
     async with (
         serve_fixture(source, "ingress.log", partial(start_owner, source, ingress)),
         serve_fixture(target, "owner.log", partial(start_owner, target, owner)),
@@ -155,46 +170,70 @@ async def test_signed_live_roster_shows_current_agent_schedule_metadata(
             ),
         )
         (old_row,) = _ROWS.validate_python(_VALUES.validate_json(available.content)["agents"])
-        assert old_row["agent"] == str(AGENT)
-        assert old_row["alias"] == "42"
-        assert old_row["active_workers_count"] == 0
-        assert old_row["subagents"] == [
-            {
-                "agent": str(OTHER_AGENT),
-                "alias": "43",
-                "display_to_user": False,
-                "harness": "claude_code",
-                "label": "Migrated checks",
-                "last_active_at": "2099-12-13T17:00:00Z",
-                "model": None,
-                "node": worker_node,
-                "status": "idling",
-            }
-        ]
-        assert "active_schedules" not in old_row
-        assert "owner_model" not in old_row
+        await _assert_parent_schedule(client, target, old_row)
+        await _assert_worker_schedule(client, source, worker_node)
 
-        database = target / "state" / "agents" / str(AGENT) / "agent.db"
-        _seed_rows(database, alias=42)
 
-        response = await client.get(_LIVE_AGENTS)
-        assert response.status_code == 200
-        assert response.headers["Cache-Control"] == "no-store"
-        (row,) = _ROWS.validate_python(_VALUES.validate_json(response.content)["agents"])
-        assert row["active_schedules"] == [
-            {
-                "id": 17,
-                "external_id": None,
-                "source": "platform",
-                "name": "Planning 17",
-                "status": "scheduled",
-                "trigger_kind": "at",
-                "cron_expr": None,
-                "interval_seconds": None,
-                "run_at": "2099-12-13T17:00:00Z",
-                "timezone": "UTC",
-                "next_launch_at": "2099-12-13T17:00:00Z",
-            }
-        ]
-        assert "PRIVATE_" not in response.text
-        assert {key: value for key, value in row.items() if key != "active_schedules"} == old_row
+async def _assert_parent_schedule(
+    client: httpx.AsyncClient, target: Path, old_row: dict[str, JsonValue]
+) -> None:
+    assert old_row["agent"] == str(AGENT)
+    assert old_row["alias"] == "42"
+    assert old_row["active_workers_count"] == 0
+    assert "subagents" not in old_row
+    assert "active_schedules" not in old_row
+    assert "owner_model" not in old_row
+
+    database = target / "state" / "agents" / str(AGENT) / "agent.db"
+    _seed_rows(database, alias=42)
+
+    response = await client.get(_LIVE_AGENTS)
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    (row,) = _ROWS.validate_python(_VALUES.validate_json(response.content)["agents"])
+    assert row["active_schedules"] == [
+        {
+            "id": 17,
+            "external_id": None,
+            "source": "platform",
+            "name": "Planning 17",
+            "status": "scheduled",
+            "trigger_kind": "at",
+            "cron_expr": None,
+            "interval_seconds": None,
+            "run_at": "2099-12-13T17:00:00Z",
+            "timezone": "UTC",
+            "next_launch_at": "2099-12-13T17:00:00Z",
+        }
+    ]
+    assert "PRIVATE_" not in response.text
+    assert {key: value for key, value in row.items() if key != "active_schedules"} == old_row
+
+
+async def _assert_worker_schedule(
+    client: httpx.AsyncClient, source: Path, worker_node: str
+) -> None:
+    nested = worker_node == "mini"
+    scheduled_worker = _GRANDCHILD if nested else OTHER_AGENT
+    worker_db = source / "state" / "agents" / str(scheduled_worker) / "agent.db"
+    _seed_rows(worker_db, alias=44 if nested else 43, machine="air")
+    response = await client.get(_LIVE_AGENTS)
+    assert response.status_code == 200
+    (worker_row,) = _ROWS.validate_python(_VALUES.validate_json(response.content)["agents"])
+    assert worker_row["active_workers_count"] == 1
+    assert worker_row["subagents"] == [
+        {
+            "active_shells_count": 0,
+            "active_schedules_count": 0 if nested else 1,
+            "active_workers_count": 1 if nested else 0,
+            "agent": str(OTHER_AGENT),
+            "alias": "43",
+            "display_to_user": False,
+            "harness": "claude_code",
+            "label": "Migrated checks",
+            "last_active_at": "2099-12-13T17:00:00Z",
+            "model": None,
+            "node": worker_node,
+            "status": "idling",
+        }
+    ]

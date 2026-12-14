@@ -34,7 +34,7 @@ from base.lm.harness.claude.transcript.output_evidence import (
 from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.codex import CodexConfig, CodexWorkspacePolicy, CodexWorkspaceSDK
 from base.lm.harness.codex.session import CodexSession
-from base.lm.harness.session import BackgroundItem, BackgroundKind
+from base.lm.harness.session import BackgroundItem
 from base.lm.harness.session.acp.transport import StdioMcpToolScope
 from base.lm.harness.wiring import cli_timezone, explicit_claude_environ, open_antigravity_session
 from base.log import logger
@@ -496,10 +496,7 @@ class OwnerAgyResident:
     def schedule_work(self) -> tuple[BackgroundItem, ...]:
         if self._task is None or self._task.done():
             return ()
-        scheduled = (BackgroundKind.SCHEDULE, BackgroundKind.CRON, BackgroundKind.WAKEUP)
-        return tuple(
-            item for item in self._session.background_work().items if item.kind in scheduled
-        )
+        return self._session.background_work().items
 
     @property
     def has_background_work(self) -> bool:

@@ -13,3 +13,6 @@ signed legacy alias map. Peer observations travel through the existing
 operator authorization. A directory record establishes lineage while the
 current Owner supplies the execution state. The Inspector only links to
 workers that have visible conversations in the live roster.
+
+The Inspector visibility and activity rules were superseded by
+[Use active hidden subagents in Live Chat](live-chat-active-hidden-subagents.md).

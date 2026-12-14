@@ -26,6 +26,9 @@ class LiveSubagent(_Wire):
     model: str | None
     last_active_at: AwareDatetime | None
     display_to_user: bool
+    active_shells_count: int = Field(default=0, ge=0)
+    active_schedules_count: int = Field(default=0, ge=0)
+    active_workers_count: int = Field(default=0, ge=0)
 
 
 class LiveWatch(_Wire):

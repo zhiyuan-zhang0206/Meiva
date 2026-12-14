@@ -1,6 +1,6 @@
 "use client";
 
-import { isOwnerQuote, liveConversationAddress, type ChatQuote, type Quote } from "@/lib/contracts/types";
+import { isOwnerQuote, type ChatQuote, type Quote } from "@/lib/contracts/types";
 
 import { useSeenPosition } from "@/lib/context/use-seen-position";
 import { useUserMessages, withUserMessages } from "@/lib/context/use-user-messages";
@@ -339,10 +339,6 @@ export function HomePageView(props: HomePageProps) {
         inspecting={currentInspecting}
         focusSection={activityFocus?.agent === current.agent ? activityFocus.section : undefined}
         onSectionFocused={() => setActivityFocus(null)}
-        workerAddress={(agent) => {
-          const link = liveAgents?.find((row) => row.agent === agent && !row.chat_view?.hidden);
-          return link ? liveConversationAddress(link) : undefined;
-        }}
         onDocument={(ongoing) => setCurrentChoice(ongoing, false)}
         onInspect={() => setCurrentChoice(currentOngoing, !currentInspecting)}
       />

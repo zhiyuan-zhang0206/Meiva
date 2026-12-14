@@ -3,16 +3,15 @@ import Link from "next/link";
 
 import { RowActivity } from "@/components/agents/row-activity";
 import { useSyncedShimmer } from "@/components/ui/use-synced-shimmer";
-import { liveConversationLabel, type ConversationAddress, type LiveSubagent, type MeivaWorker } from "@/lib/contracts/types";
+import { liveConversationLabel, type LiveSubagent, type MeivaWorker } from "@/lib/contracts/types";
 import { formatRelative } from "@/lib/format/time";
 import { cn } from "@/lib/format/utils";
 import { harnessLabel } from "@/lib/harness/harness";
 import { FLEX, FLEX_1, MIN_W_0 } from "@/lib/layout/layout";
 import { useStore } from "@/lib/state/store";
 
-export function MeivaWorkerRow({ worker, now, onNavigate, liveAddress }: {
+export function MeivaWorkerRow({ worker, now, onNavigate }: {
   worker: MeivaWorker | LiveSubagent;
-  liveAddress?: ConversationAddress;
   now: Date;
   onNavigate?: () => void;
 }) {
@@ -50,7 +49,7 @@ export function MeivaWorkerRow({ worker, now, onNavigate, liveAddress }: {
           {subtitle}
         </span>
       </span>
-      {!live && (worker.active_schedules_count > 0 || worker.active_shells_count > 0 || worker.active_workers_count > 0) ? (
+      {(worker.active_schedules_count > 0 || worker.active_shells_count > 0 || worker.active_workers_count > 0) ? (
         <span className={cn(FLEX, "shrink-0 items-center")}>
           <RowActivity agent={worker} />
         </span>
@@ -67,7 +66,7 @@ export function MeivaWorkerRow({ worker, now, onNavigate, liveAddress }: {
     </>
   );
 
-  const address = live ? liveAddress : isHarness ? undefined : worker.id;
+  const address = live || isHarness ? undefined : worker.id;
   if (address == null) {
     return (
       <li>
