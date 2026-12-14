@@ -9,7 +9,7 @@ import {
   checkLiveSubmission,
   readLiveCancellation,
   readEarlierChatTimeline,
-  readLiveRoster,
+  readLiveRosterResult,
   readLiveTimeline,
   readLiveWorkspaceDocument,
   type LiveChatAgent,
@@ -24,6 +24,14 @@ export type { LiveChatFrame } from "./live-stream";
 export const LIVE_ROSTER = "/api/node/chat/live/agents";
 
 export const INBOX_REJECTED_BEFORE_ADMISSION = "rejected-before-admission";
+
+export function isRetryableLiveRosterError(error: unknown): boolean {
+  if (error instanceof ApiError) {
+    return error.retryable && (error.status === 408 || error.status === 429 || error.status >= 500);
+  }
+  return error instanceof TypeError ||
+    (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "NetworkError"));
+}
 
 interface LiveSession {
   liveAgents: ReadonlyMap<AgentUuid, LiveChatAgent>;
@@ -107,12 +115,18 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
     async roster(signal: AbortSignal) {
       const session = authorize();
       try {
-        const rows = readLiveRoster(await request(LIVE_ROSTER, signal));
-        session.liveAgents = new Map(rows.map((row) => [row.agent, row]));
-        return rows;
+        const { agents: rows, incompleteNodes } = readLiveRosterResult(await request(LIVE_ROSTER, signal));
+        const agents = new Map(rows.map((row) => [row.agent, row]));
+        for (const previous of session.liveAgents.values()) {
+          if (incompleteNodes.has(previous.node) && !agents.has(previous.agent)) {
+            agents.set(previous.agent, previous);
+          }
+        }
+        session.liveAgents = agents;
+        return [...agents.values()];
       } catch (error: unknown) {
         if (signal.aborted) throw error;
-        session.liveAgents = new Map();
+        if (!isRetryableLiveRosterError(error)) session.liveAgents = new Map();
         if (error instanceof ApiError && [403, 404, 405].includes(error.status)) return [];
         throw error;
       }

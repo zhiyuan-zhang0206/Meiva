@@ -46,9 +46,12 @@ only the composition root itself imports `api.ts`.
 
 In live-only Node Chat, the browser cookie check establishes the session before
 the agent roster loads. Live Chat's query fetches the roster and installs the
-verified grants for per-agent actions. A stalled or failed roster read shows a
-retry in Chat and pauses automatic refresh until the next successful read. A
-401 still invalidates the browser session.
+verified grants for per-agent actions. Transient failures back off and keep
+the open conversation and its verified grant. The retry notice appears when
+Chat has no roster yet or its selected conversation is unavailable. A partial
+response keeps omitted rows and grants for nodes named in `incomplete_nodes`.
+An authoritative omission or roster refusal clears the affected grants. A 401
+invalidates the browser session.
 
 ## Test boundary
 

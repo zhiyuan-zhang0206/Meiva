@@ -13,6 +13,7 @@ from base.api_contracts.agent_contract import Harness, parse_spawner_agent_id
 from base.api_contracts.live_chat import LiveSubagent
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
+from base.cluster.authority.peer_contract.trust import ClusterTrust
 from base.daemon.schedules.owner_read import ScheduleReadRow, read_local_schedule_rows
 from base.daemon.schedules.owner_read_store import ScheduleReadUnavailableError
 from base.lm.harness.session import BackgroundItem, BackgroundKind
@@ -94,9 +95,15 @@ class OperatorActivity:
         *,
         include_schedules: bool,
         include_workers: bool = False,
+        trust: ClusterTrust | None = None,
     ) -> LiveOperatorAgent | None:
         row = await asyncio.to_thread(
-            self._read, agent, capabilities, authorize, include_schedules=include_schedules
+            self._read,
+            agent,
+            capabilities,
+            authorize,
+            include_schedules=include_schedules,
+            trust=trust,
         )
         if row is None:
             return None
@@ -110,15 +117,21 @@ class OperatorActivity:
             row = row.model_copy(update={"active_schedules": schedules})
         if include_workers:
             row = row.model_copy(update={"harness_workers_count": _harness_workers(native)})
-            return await self._with_workers(row)
+            return await self._with_workers(row, membership_verified=trust is not None)
         return row
 
-    async def _with_workers(self, row: LiveOperatorAgent) -> LiveOperatorAgent:
+    async def _with_workers(
+        self, row: LiveOperatorAgent, *, membership_verified: bool
+    ) -> LiveOperatorAgent:
         identities = self._descendant_identities((row.agent,))
         own_identity = self.workers.get(row.agent)
         if own_identity is not None:
             identities[row.agent] = own_identity
-        workers = await self._read_workers(identities, expected=(row.agent, row.generation))
+        workers = await self._read_workers(
+            identities,
+            expected=(row.agent, row.generation),
+            membership_verified=membership_verified,
+        )
         own_worker = workers.pop(row.agent, None)
         return row.model_copy(
             update={
@@ -129,9 +142,14 @@ class OperatorActivity:
             }
         )
 
-    async def children(self, *roots: UUID) -> tuple[WorkerObservation, ...]:
+    async def children(
+        self, *roots: UUID, membership_verified: bool = False
+    ) -> tuple[WorkerObservation, ...]:
         identities = self._descendant_identities(roots)
-        return _observations(await self._read_workers(identities), identities)
+        return _observations(
+            await self._read_workers(identities, membership_verified=membership_verified),
+            identities,
+        )
 
     def _descendant_identities(self, roots: tuple[UUID, ...]) -> dict[UUID, WorkerIdentity]:
         children: defaultdict[UUID, dict[UUID, WorkerIdentity]] = defaultdict(dict)
@@ -151,9 +169,15 @@ class OperatorActivity:
         return found
 
     async def _read_workers(
-        self, identities: Mapping[UUID, WorkerIdentity], *, expected: tuple[UUID, int] | None = None
+        self,
+        identities: Mapping[UUID, WorkerIdentity],
+        *,
+        expected: tuple[UUID, int] | None = None,
+        membership_verified: bool,
     ) -> dict[UUID, LiveSubagent]:
-        snapshots = await asyncio.to_thread(self._snapshot_workers, identities, expected)
+        snapshots = await asyncio.to_thread(
+            self._snapshot_workers, identities, expected, membership_verified=membership_verified
+        )
         return {
             worker.agent: _with_harness_activity(
                 worker, self.schedule_work(worker.agent, generation)
@@ -162,7 +186,11 @@ class OperatorActivity:
         }
 
     def _snapshot_workers(
-        self, identities: Mapping[UUID, WorkerIdentity], expected: tuple[UUID, int] | None
+        self,
+        identities: Mapping[UUID, WorkerIdentity],
+        expected: tuple[UUID, int] | None,
+        *,
+        membership_verified: bool,
     ) -> tuple[tuple[LiveSubagent, int], ...]:
         def project(
             agent: UUID, conn: Connection, state: AuthorityState
@@ -176,7 +204,11 @@ class OperatorActivity:
 
         agents = [agent for agent in identities if agent in self.agents]
         try:
-            return tuple(self.writes.read_roster_snapshots(agents, project))
+            return tuple(
+                self.writes.read_roster_snapshots(
+                    agents, project, membership_verified=membership_verified
+                )
+            )
         except (NotCurrentOwnerError, OSError, SQLiteError, ValueError):
             return ()
 
@@ -219,45 +251,65 @@ class OperatorActivity:
         authorize: OwnerScopeCheck,
         *,
         include_schedules: bool,
+        trust: ClusterTrust | None,
     ) -> LiveOperatorAgent | None:
         harness = self.agents.get(agent)
         if harness is None:
             return None
-        with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
-            conn,
-            state,
-        ):
+        current_trust = trust or self.writes.read_membership_snapshot()
+
+        def project(
+            _agent: UUID, conn: Connection, state: AuthorityState
+        ) -> LiveOperatorAgent | None:
             if not state.writable:
                 return None
-            alias = None if self.aliases is None else self.aliases.by_agent.get(agent)
-            generation = state.placement.generation
-            node = self.writes.node.local_node
-            return LiveOperatorAgent(
-                agent=agent,
-                generation=generation,
-                harness=harness,
-                node=node,
-                capabilities=capabilities,
-                chat_view=(
-                    read_chat_view(conn, generation)
-                    if any(
-                        (
-                            capabilities.set_chat_visibility,
-                            capabilities.advance_chat_seen,
-                            capabilities.mark_chat_unread,
-                            capabilities.clear_chat_unread,
-                        )
-                    )
-                    else None
-                ),
-                alias=None if alias is None else str(alias),
-                owner_model=self.models.get(agent),
-                active_schedules=(
-                    _read_agent_schedules(conn, node, alias, generation)
-                    if include_schedules and alias is not None
-                    else None
-                ),
+            authorize(current_trust, state)
+            return self._project_activity(
+                agent, conn, state, harness, capabilities, include_schedules=include_schedules
             )
+
+        rows = tuple(self.writes.read_roster_snapshots((agent,), project, membership_verified=True))
+        return rows[0] if rows else None
+
+    def _project_activity(
+        self,
+        agent: UUID,
+        conn: Connection,
+        state: AuthorityState,
+        harness: Harness,
+        capabilities: LiveOperations,
+        *,
+        include_schedules: bool,
+    ) -> LiveOperatorAgent:
+        alias = None if self.aliases is None else self.aliases.by_agent.get(agent)
+        generation = state.placement.generation
+        node = self.writes.node.local_node
+        return LiveOperatorAgent(
+            agent=agent,
+            generation=generation,
+            harness=harness,
+            node=node,
+            capabilities=capabilities,
+            chat_view=(
+                read_chat_view(conn, generation)
+                if any(
+                    (
+                        capabilities.set_chat_visibility,
+                        capabilities.advance_chat_seen,
+                        capabilities.mark_chat_unread,
+                        capabilities.clear_chat_unread,
+                    )
+                )
+                else None
+            ),
+            alias=None if alias is None else str(alias),
+            owner_model=self.models.get(agent),
+            active_schedules=(
+                _read_agent_schedules(conn, node, alias, generation)
+                if include_schedules and alias is not None
+                else None
+            ),
+        )
 
 
 def _observations(

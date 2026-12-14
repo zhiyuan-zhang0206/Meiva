@@ -70,7 +70,12 @@ async function readSigned(transport: HttpTransport, path: string, origin: string
       response.status === 503 ? "The agent's host is temporarily unreachable." :
       response.status === 400 || response.status === 422 ? "The Chat request contains invalid data." :
       "The node could not complete the Chat request.";
-    throw new ApiError(response.status, message, proven ? { code: INBOX_REJECTED_BEFORE_ADMISSION } : typeof code === "string" ? { code } : undefined);
+    const retryable = path === LIVE_ROSTER && details && "retryable" in details ? details.retryable : undefined;
+    const errorCode = proven ? INBOX_REJECTED_BEFORE_ADMISSION : code;
+    throw new ApiError(response.status, message, {
+      code: errorCode,
+      ...(typeof retryable === "boolean" ? { retryable } : {}),
+    });
   }
   return response.json();
 }

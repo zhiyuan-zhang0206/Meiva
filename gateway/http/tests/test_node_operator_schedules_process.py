@@ -169,7 +169,9 @@ async def test_signed_live_roster_shows_current_agent_schedule_metadata(
                 and bool(_VALUES.validate_json(response.content)["agents"])
             ),
         )
-        (old_row,) = _ROWS.validate_python(_VALUES.validate_json(available.content)["agents"])
+        payload = _VALUES.validate_json(available.content)
+        assert set(payload) == {"agents"}
+        (old_row,) = _ROWS.validate_python(payload["agents"])
         await _assert_parent_schedule(client, target, old_row)
         await _assert_worker_schedule(client, source, worker_node)
 

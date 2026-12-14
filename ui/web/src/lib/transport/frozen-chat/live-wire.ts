@@ -198,14 +198,26 @@ function liveAgent(row: LiveRosterRow): LiveChatAgent {
   return { ...agent, llm_model: model, reasoning_effort: effort ?? undefined };
 }
 
-export function readLiveRoster(value: unknown): LiveChatAgent[] {
+export function readLiveRosterResult(value: unknown): {
+  agents: LiveChatAgent[];
+  incompleteNodes: ReadonlySet<string>;
+} {
   if (!record(value) || !Array.isArray(value.agents) || !value.agents.every(agent) ||
       new Set(value.agents.map(({ agent }) => agent)).size !== value.agents.length) {
     throw new Error("Invalid live Chat roster.");
   }
   const aliases = value.agents.flatMap(({ alias }) => alias === null ? [] : [alias]);
   if (new Set(aliases).size !== aliases.length) throw new Error("Invalid live Chat aliases.");
-  return value.agents.map(liveAgent);
+  const nodes: unknown = value.incomplete_nodes;
+  if ("incomplete_nodes" in value && (!Array.isArray(nodes) ||
+      !nodes.every((node: unknown) => typeof node === "string" && node.trim().length > 0))) {
+    throw new Error("Invalid live Chat roster nodes.");
+  }
+  return { agents: value.agents.map(liveAgent), incompleteNodes: new Set<string>(Array.isArray(nodes) ? nodes : []) };
+}
+
+export function readLiveRoster(value: unknown): LiveChatAgent[] {
+  return readLiveRosterResult(value).agents;
 }
 
 function workItem(value: unknown): value is LiveWorkItem {

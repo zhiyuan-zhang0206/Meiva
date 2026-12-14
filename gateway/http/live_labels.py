@@ -77,6 +77,7 @@ class _Roster(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
 
     agents: list[dict[str, JsonValue]]
+    incomplete_nodes: list[_DisplayText] = Field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,7 +109,7 @@ class LiveChatLabels:
             agent, alias, node = row.get("agent"), row.get("alias"), row.get("node")
             if isinstance(agent, str) and isinstance(alias, str) and isinstance(node, str):
                 row.update(self.metadata.get((agent, alias, node), {}))
-        return roster.model_dump_json().encode()
+        return roster.model_dump_json(exclude_unset=True).encode()
 
 
 def _read_file(path: Path, euid: int) -> bytes:

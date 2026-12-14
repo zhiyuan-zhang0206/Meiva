@@ -2,11 +2,11 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { liveConversationLabel, type AgentUuid, type LiveChatViewChange, type LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
 import { useStore } from "@/lib/state/store";
-import type { LiveChatClient } from "@/lib/transport/frozen-chat/live";
+import { isRetryableLiveRosterError, type LiveChatClient } from "@/lib/transport/frozen-chat/live";
 import type { LiveChatAgent } from "@/lib/transport/frozen-chat/live-wire";
 import type { PendingSendIO } from "@/lib/transport/api";
 import { LiveChatViewProvider, useApi, type LiveContinuationView } from "@/lib/transport/transport-context";
@@ -27,17 +27,33 @@ export function LiveChat({ children, client, getJournal }: {
   const t = useTranslations("agentRow");
   const viewAttempts = useRef(new Map<string, { fingerprint: string; key: string }>());
   const { newOperationKey } = useApi();
+  const scope = useId();
+  const rosterKey = useMemo(() => ["live-chat", "roster", scope] as const, [scope]);
   const roster = useQuery({
-    queryKey: ["live-chat", "roster"],
-    queryFn: ({ signal }) => client.roster(signal),
-    refetchInterval: (query) => query.state.status === "error" ? false : 5_000,
-    retry: false,
+    queryKey: rosterKey,
+    queryFn: async ({ signal }) => {
+      try {
+        return await client.roster(signal);
+      } catch (error: unknown) {
+        if (!signal.aborted && !isRetryableLiveRosterError(error)) {
+          queryClient.setQueryData<readonly LiveChatAgent[]>(rosterKey, (previous) =>
+            previous === undefined ? undefined : EMPTY_ROSTER);
+        }
+        throw error;
+      }
+    },
+    gcTime: 0,
+    refetchInterval: 5_000,
+    retry: (_failureCount, error) => isRetryableLiveRosterError(error),
+    retryDelay: (attempt) => Math.min(1_000 * 2 ** attempt, 30_000),
   });
-  const { isError, isFetching, isPending, refetch } = roster;
+  const { failureReason, isError, isFetching, isPending, refetch } = roster;
   const selected = useStore((state) => state.activeId);
-  const agents = roster.isSuccess && roster.isFetchedAfterMount ? roster.data : EMPTY_ROSTER;
+  const agents = roster.data ?? EMPTY_ROSTER;
   const continuing = agents.find((row) =>
     typeof selected === "number" ? row.alias === String(selected) : row.agent === selected);
+  const failed = (isError || failureReason !== null) &&
+    (roster.data === undefined || (selected !== null && continuing === undefined));
   const { agent, node, generation, harness, alias } = continuing ?? {};
   const { submit, stop, attachments, workspace_files: workspaceFiles } = continuing?.capabilities ?? {};
   const grant = useMemo<LiveChatAgent | undefined>(() => {
@@ -78,12 +94,12 @@ export function LiveChat({ children, client, getJournal }: {
     viewAttempts.current.set(target, current);
     await client.changeChatView(row, change, current.key);
     if (viewAttempts.current.get(target) === current) viewAttempts.current.delete(target);
-    await queryClient.invalidateQueries({ queryKey: ["live-chat", "roster"] });
-  }, [agents, client, newOperationKey, queryClient]);
+    void queryClient.invalidateQueries({ queryKey: rosterKey }, { cancelRefetch: false });
+  }, [agents, client, newOperationKey, queryClient, rosterKey]);
   const onReadingTail = useLiveReadState(continuing, continuation.observedPublication, updateView);
   const value = useMemo(() => ({
     agents, updateView, loading: isPending,
-    failure: isError ? { retry: () => { void refetch({ cancelRefetch: false }); }, retrying: isFetching } : undefined,
+    failure: failed ? { retry: () => { void refetch({ cancelRefetch: false }); }, retrying: isFetching } : undefined,
     continuation: selected === null || continuing === undefined || readDocument === undefined ? undefined : {
       ...continuation, address: selected, agent: continuing.agent, generation: continuing.generation,
       label: continuing.alias === null ? liveConversationLabel(continuing) : `Agent ${liveConversationLabel(continuing)}`,
@@ -103,7 +119,7 @@ export function LiveChat({ children, client, getJournal }: {
     },
   }), [
     agents, attachmentUploads, closeWorkspaceTab, continuation, continuing, files.active, files.tabs, onReadingTail,
-    openWorkspaceFile, readAttachment, readDocument, isError, isFetching, isPending, refetch, selected, t, updateView, workspace,
+    openWorkspaceFile, readAttachment, readDocument, failed, isFetching, isPending, refetch, selected, t, updateView, workspace,
   ]);
   return (
     <LiveChatViewProvider value={value}>

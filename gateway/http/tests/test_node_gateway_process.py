@@ -33,6 +33,7 @@ from gateway.http.tests.node_fixture import (
     GATEWAY_TOKEN,
     OWNER_TOKEN,
     configure_node,
+    delayed_owner_roster_reply,
     get_when,
     serve_fixture,
     start_gateway,
@@ -98,6 +99,34 @@ def _seed_existing_operator_receipt(home: Path) -> None:
             "INSERT INTO owner_inbox_receipts VALUES (?, ?, 0, ?, 1, ?)",
             (principal.value, key.value, request_digest(request), operation),
         )
+
+
+async def test_gateway_gives_labeled_live_roster_its_own_owner_read_timeout(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    home = tmp_path.resolve()
+    owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+    _ = configure_node(home, owner_port)
+    labels = home / "labels.json"
+    _ = labels.write_text('{"agents":[]}')
+    labels.chmod(0o600)
+    gateway = partial(
+        start_gateway, home, gateway_port, owner_port, live_chat_labels_file=labels.name
+    )
+    path = "/api/node/chat/live/agents"
+    async with (
+        await asyncio.start_server(delayed_owner_roster_reply, "127.0.0.1", owner_port),
+        serve_fixture(home, "gateway.log", gateway),
+        httpx.AsyncClient(
+            base_url=f"http://127.0.0.1:{gateway_port}", timeout=10, trust_env=False
+        ) as client,
+    ):
+        _ = await get_when(client, path, lambda reply: reply.status_code == 401)
+        client.headers["Authorization"] = f"Bearer {GATEWAY_TOKEN}"
+        live, ordinary = await asyncio.gather(client.get(path), client.get("/api/node/agents"))
+        assert live.status_code == 200
+        assert _RECEIPT.validate_json(live.content) == {"agents": [], "incomplete_nodes": ["mini"]}
+        assert ordinary.status_code == 503
 
 
 async def test_node_operator_keyspace_preserves_receipts_and_refuses_old_keys(

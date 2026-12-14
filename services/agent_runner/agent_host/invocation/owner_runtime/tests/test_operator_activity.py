@@ -198,7 +198,8 @@ async def test_operator_live_agents_tracks_a_spawned_hidden_worker(
         writes, unused, (grant,), None, None, None, lambda: now, activity.read, activity.children
     )
 
-    await _assert_no_active_workers(relay)
+    with writes.node.commit_gate:
+        await asyncio.wait_for(_assert_no_active_workers(relay), timeout=1)
     alias = await birth.create_child(
         parent.agent,
         SpawnAgent(
@@ -226,9 +227,10 @@ async def test_operator_live_agents_tracks_a_spawned_hidden_worker(
         "model": "child-model",
         "node": "mini",
     }
-    turns = OwnerTurnExecutor(writes, execute, lambda: now)
     async with asyncio.TaskGroup() as tasks:
-        _ = tasks.create_task(turns.run_next(_BIRTH_AGENT))
+        _ = tasks.create_task(
+            OwnerTurnExecutor(writes, execute, lambda: now).run_next(_BIRTH_AGENT)
+        )
         try:
             _ = await asyncio.wait_for(running.wait(), timeout=3)
             row = await _only_live_row(relay)

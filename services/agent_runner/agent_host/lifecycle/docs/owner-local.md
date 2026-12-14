@@ -568,10 +568,13 @@ unchanged.
 The existing gateway operator can read `GET /api/node/chat/live/agents`. An
 Agent enters that view only with a signed timeline grant and current runnable
 owner authority. A remote Node returns a fresh signed capability reply for
-its own Agent. If that reply is unavailable or placement has changed, the
-entry is withheld. The view reports independently granted submit and stop
-capabilities. The write path still validates the grant and local Agent
-authority when handling each request.
+its own Agent. Roster reads use committed membership and placement snapshots,
+so an active turn writer can keep writing while Chat refreshes. The owner gives
+each peer its own concurrency allowance and returns the verified rows within a
+3.5-second budget. It lists unreachable peers in the optional `incomplete_nodes`
+field so Chat can keep their previously verified rows during an outage. Changed
+placement and definitive refusals withhold the entry. The write path still
+validates the grant and local Agent authority when handling each request.
 
 Each request carries the committed membership revision, signed placement head,
 request time and nonce. The destination checks the grant and current placement

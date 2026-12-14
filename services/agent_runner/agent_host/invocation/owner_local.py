@@ -222,16 +222,19 @@ class OwnerLocalWrites:
     def read_route_snapshot(
         self, target: UUID
     ) -> tuple[ClusterTrust, PlacementPrefix, tuple[PlacementLink, ...]]:
-        with self.node.commit_gate:
-            trust = self._read_trust()
-            database = self._agent_database(target)
-            if not database.is_file():
-                raise NotCurrentOwnerError(f"no known placement for agent {target}")
-            with self._transaction(database) as conn:
-                state, chain = self._authority(target).read_placement_evidence(conn)
-            if state.placement.owner_node is None:
-                raise NotCurrentOwnerError(f"no known placement for agent {target}")
-            return trust, state.placement, chain
+        return self.read_membership_snapshot(), *self.read_route_evidence(target)
+
+    def read_route_evidence(
+        self, target: UUID
+    ) -> tuple[PlacementPrefix, tuple[PlacementLink, ...]]:
+        database = self._agent_database(target)
+        if not database.is_file():
+            raise NotCurrentOwnerError(f"no known placement for agent {target}")
+        with read_transaction(database, timeout_s=self.node.timeout_s) as conn:
+            state, chain = self._authority(target).read_placement_evidence(conn)
+        if state.placement.owner_node is None:
+            raise NotCurrentOwnerError(f"no known placement for agent {target}")
+        return state.placement, chain
 
     def read_roster_placements(self, agents: Sequence[UUID]) -> Generator[PlacementPrefix]:
         yield from self.read_roster_snapshots(agents, lambda _agent, _conn, state: state.placement)
@@ -240,10 +243,13 @@ class OwnerLocalWrites:
         self,
         agents: Sequence[UUID],
         project: Callable[[UUID, Connection, AuthorityState], Row | None],
+        *,
+        membership_verified: bool = False,
     ) -> Generator[Row]:
         if not agents:
             return
-        _ = self.read_membership_snapshot()
+        if not membership_verified:
+            _ = self.read_membership_snapshot()
         for agent in agents:
             try:
                 database = self._agent_database(agent)

@@ -27,6 +27,7 @@ from base.cluster.authority.peer_contract.trust import (
     PeerContractError,
     canonical_json,
 )
+from base.host.net.peer_exchange import PeerHTTPStatusError
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from services.agent_runner.agent_host.invocation.agent_message_wire import (
     AgentMessageScope,
@@ -39,6 +40,7 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import OwnerSc
 
 from ..config import NodeConfig
 from .operator_activity import OperatorActivity
+from .operator_roster import ReadWorkerObservations, collect_roster
 from .operator_wire import (
     MAX_OPERATOR_REPLY,
     MAX_OPERATOR_REQUEST,
@@ -79,11 +81,8 @@ class ReadActivity(Protocol):
         *,
         include_schedules: bool,
         include_workers: bool = False,
+        trust: ClusterTrust | None = None,
     ) -> LiveOperatorAgent | None: ...
-
-
-class ReadWorkerObservations(Protocol):
-    async def __call__(self, *roots: UUID) -> tuple[WorkerObservation, ...]: ...
 
 
 _JSON_OBJECT: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
@@ -252,6 +251,7 @@ class OperatorRelay:
     now: Callable[[], datetime]
     activity: ReadActivity
     local_children: ReadWorkerObservations
+    roster_deadline: float = 3.5
 
     def _bound_scope(
         self, grant: OperatorPeerGrant, target: PlacementPrefix, action: OperatorQuery
@@ -272,6 +272,8 @@ class OperatorRelay:
         target: PlacementPrefix,
         action: OperatorQuery,
         values: dict[str, JsonValue],
+        *,
+        roster: bool = False,
     ) -> OperatorReply:
         if self.exchange is None or self.sign is None or self.nonce is None:
             raise ConnectionError("operator relay has no enrolled peer exchange")
@@ -285,9 +287,15 @@ class OperatorRelay:
             reply = await self.exchange.post_peer(
                 grant.audience, OPERATOR_PEER_PATH, outgoing, limit=MAX_OPERATOR_REPLY
             )
-        current_trust, current_target, _ = await asyncio.to_thread(
-            self.writes.read_route_snapshot, grant.agent
-        )
+        if roster:
+            current_target, _ = await asyncio.to_thread(
+                self.writes.read_route_evidence, grant.agent
+            )
+            current_trust = trust
+        else:
+            current_trust, current_target, _ = await asyncio.to_thread(
+                self.writes.read_route_snapshot, grant.agent
+            )
         if target != current_target:
             raise NotCurrentOwnerError("operator relay placement changed while awaiting the reply")
         try:
@@ -400,47 +408,21 @@ class OperatorRelay:
             parameters = None
         if parameters != {}:
             return 400, b'{"error":"operator live roster takes no parameters"}', _JSON_CONTENT
-        node = self.writes.node.local_node
-        eligible = [
-            grant for grant in self.grants if grant.ingress == node and "timeline" in grant.actions
-        ]
-        limiting = asyncio.Semaphore(8)
-
-        async def read(
-            grant: OperatorPeerGrant,
-        ) -> tuple[LiveOperatorAgent | None, tuple[WorkerObservation, ...]]:
-            async with limiting:
-                row = await self._activity(grant)
-                local = ()
-                if row is not None and row.node != node:
-                    local = await self.local_children(
-                        row.agent, *(item.worker.agent for item in row.worker_observations or ())
-                    )
-                return row, local
-
-        pages = await asyncio.gather(*(read(grant) for grant in eligible))
-        entries: dict[UUID, LiveOperatorAgent] = {}
-        conflicts: set[UUID] = set()
-        local_children: dict[UUID, tuple[WorkerObservation, ...]] = {}
-        for row, local in pages:
-            if row is None:
-                continue
-            if row.agent in entries:
-                conflicts.add(row.agent)
-            entries[row.agent] = row
-            if local:
-                local_children[row.agent] = local
-        current = {agent: entries[agent] for agent in sorted(entries.keys() - conflicts)}
-        return (
-            200,
-            canonical_json({"agents": _visible_roster(current, local_children)}),
-            _JSON_CONTENT,
-        )
-
-    async def _activity(self, grant: OperatorPeerGrant) -> LiveOperatorAgent | None:
         try:
-            trust, target, _ = await asyncio.to_thread(self.writes.read_route_snapshot, grant.agent)
-            require_operator_scope(grant, target, "capabilities")
+            current, local_children, incomplete = await collect_roster(
+                self.writes, self.grants, self._activity, self.local_children, self.roster_deadline
+            )
+        except (NotCurrentOwnerError, OSError, SQLiteError, ValueError):
+            return _UNAVAILABLE
+        payload: dict[str, object] = {"agents": _visible_roster(current, local_children)}
+        if incomplete:
+            payload["incomplete_nodes"] = sorted(incomplete)
+        return 200, canonical_json(payload), _JSON_CONTENT
+
+    async def _activity(
+        self, grant: OperatorPeerGrant, trust: ClusterTrust, target: PlacementPrefix
+    ) -> LiveOperatorAgent | None:
+        try:
             if grant.audience == self.writes.node.local_node:
                 return await self.activity(
                     grant.agent,
@@ -448,12 +430,19 @@ class OperatorRelay:
                     self._bound_scope(grant, target, "capabilities"),
                     include_schedules=True,
                     include_workers=True,
+                    trust=trust,
                 )
-            reply = await self._remote(grant, trust, target, "capabilities", _ROSTER_CAPABILITY)
+            reply = await self._remote(
+                grant, trust, target, "capabilities", _ROSTER_CAPABILITY, roster=True
+            )
             for options in (_LEGACY_ROSTER_CAPABILITY, _SCHEDULE_CAPABILITY, {}):
                 if reply.status != 400:
                     break
-                reply = await self._remote(grant, trust, target, "capabilities", options)
+                reply = await self._remote(
+                    grant, trust, target, "capabilities", options, roster=True
+                )
+            if reply.status >= 500:
+                raise ConnectionError(f"operator capabilities failed with status {reply.status}")
             if reply.status != 200:
                 return None
             row = LiveOperatorAgent.model_validate_json(
@@ -467,7 +456,11 @@ class OperatorRelay:
             ):
                 raise PeerContractError("operator activity differs from its granted scope")
             return row
-        except (NotCurrentOwnerError, OSError, SQLiteError, ValueError):
+        except PeerHTTPStatusError as error:
+            if error.status >= 500:
+                raise
+            return None
+        except (NotCurrentOwnerError, SQLiteError, ValueError):
             return None
 
     async def receive(self, raw: bytes) -> JSONAnswer:
@@ -630,14 +623,18 @@ def _owner_observations(row: LiveOperatorAgent) -> tuple[WorkerObservation, ...]
 
 def _worker_children(
     entries: dict[UUID, LiveOperatorAgent],
-    local_children: dict[UUID, tuple[WorkerObservation, ...]],
+    local_children: tuple[WorkerObservation, ...],
 ) -> dict[UUID, dict[UUID, LiveSubagent]]:
     children: dict[UUID, dict[UUID, LiveSubagent]] = {}
+    observations = (
+        *local_children,
+        *(item for row in entries.values() for item in _owner_observations(row)),
+    )
+    for item in observations:
+        child = item.worker
+        if child.agent != item.parent and child.agent not in entries:
+            children.setdefault(item.parent, {})[child.agent] = child
     for agent, row in entries.items():
-        for item in (*_owner_observations(row), *local_children.get(agent, ())):
-            child = item.worker
-            if child.agent != item.parent and child.agent not in entries:
-                children.setdefault(item.parent, {})[child.agent] = child
         if (
             row.worker_parent is not None
             and row.worker_parent != agent
@@ -710,7 +707,7 @@ def _worker_order(worker: LiveSubagent) -> tuple[bool, float, UUID]:
 
 def _visible_roster(
     entries: dict[UUID, LiveOperatorAgent],
-    local_children: dict[UUID, tuple[WorkerObservation, ...]],
+    local_children: tuple[WorkerObservation, ...],
 ) -> list[dict[str, object]]:
     children = _worker_children(entries, local_children)
     active = _active_children(children)

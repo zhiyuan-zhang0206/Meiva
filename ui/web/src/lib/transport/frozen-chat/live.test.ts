@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { HttpTransport } from "../transport";
 import { createFrozenChatApi } from "./api";
-import { readEarlierChatTimeline, readLiveRoster, readLiveTimeline, type LiveChatAgent, type LiveTurn } from "./live-wire";
+import { readEarlierChatTimeline, readLiveRoster, readLiveRosterResult, readLiveTimeline, type LiveChatAgent, type LiveTurn } from "./live-wire";
 
 const live: LiveChatAgent = {
   agent: "018f4a49-52fd-7afd-8291-c1e0ec45a121", alias: "42",
@@ -354,6 +354,35 @@ describe("live Chat transport", () => {
     await client.roster(signalled);
     await expect(previousLogin("once", "Hello")).rejects.toMatchObject({ status: 403 });
     expect(fetch.mock.calls.some(([, options]) => options.method === "POST")).toBe(false);
+  });
+
+  it.each([200, 403])("keeps outage-scoped grants until a definitive %i", async (status) => {
+    const healthy = { ...live, agent: "018f4a49-52fd-7afd-8291-c1e0ec45a122", alias: "43", node: "healthy" };
+    const roster = vi.fn<() => Promise<Response>>()
+      .mockResolvedValueOnce(Response.json({ agents: [live, healthy] }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockRejectedValueOnce(new TypeError("Network connection lost"))
+      .mockResolvedValueOnce(Response.json({ agents: [], incomplete_nodes: [live.node] }))
+      .mockResolvedValueOnce(Response.json({ agents: [] }, { status }));
+    const { client } = await connected(() => roster());
+    const [row, omitted] = await client.roster(signalled);
+    await expect(client.roster(signalled)).rejects.toMatchObject({ status: 503, retryable: true });
+    expect(() => client.prepareSubmit(row)).not.toThrow();
+    await expect(client.roster(signalled)).rejects.toThrow(TypeError);
+    expect(() => client.prepareSubmit(row)).not.toThrow();
+    await expect(client.roster(signalled)).resolves.toEqual([row]);
+    expect(() => client.prepareSubmit(row)).not.toThrow();
+    expect(() => client.prepareSubmit(omitted)).toThrow("unavailable");
+    await expect(client.roster(signalled)).resolves.toEqual([]);
+    expect(() => client.prepareSubmit(row)).toThrow("unavailable");
+  });
+
+  it("checks the shape of optional incomplete peer metadata", () => {
+    expect(readLiveRosterResult({ agents: [] }).incompleteNodes).toEqual(new Set());
+    expect(readLiveRosterResult({ agents: [], incomplete_nodes: ["macmini"] }).incompleteNodes).toEqual(new Set(["macmini"]));
+    for (const invalid of [null, "macmini", [""], [405]]) {
+      expect(() => readLiveRoster({ agents: [], incomplete_nodes: invalid })).toThrow("Invalid live Chat roster nodes");
+    }
   });
 
   it("rejects an unrelated receipt and unsafe cancellation instead of claiming success", async () => {

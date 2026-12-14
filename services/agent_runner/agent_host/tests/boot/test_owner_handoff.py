@@ -260,7 +260,8 @@ def test_offline_handoff_transfers_live_wal_and_recovers_lost_outputs(tmp_path: 
     with pytest.raises(NotCurrentOwnerError):
         _ = _deliver(source.host(), generation=0)
     active = target.host()
-    _, placement, chain = active.read_route_snapshot(AGENT)
+    with write_transaction(target.agent_db, timeout_s=0, darwin=False):
+        _, placement, chain = active.read_route_snapshot(AGENT)
     assert placement.owner_node == "air" and placement.generation == 1
     third.host().observe(AGENT, chain)
     assert third.host().read_route_snapshot(AGENT)[1] == placement

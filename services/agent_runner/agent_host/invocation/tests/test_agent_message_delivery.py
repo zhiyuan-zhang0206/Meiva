@@ -291,7 +291,8 @@ async def test_signed_redirect_preserves_original_receipt_across_target_handoff(
         return replace(reply, placement=(genesis, different_grant))
 
     assert await source.dispatch_pending(OTHER_AGENT, substitute_placement) == 0
-    assert source.writes.read_route_snapshot(AGENT)[1].owner_node == "air"
+    with write_transaction(source.writes.node.node_database, timeout_s=0, darwin=False):
+        assert source.writes.read_route_snapshot(AGENT)[1].owner_node == "air"
 
     async def exchange(packet: AgentMessagePacket) -> AgentMessagePacket:
         node = packet.envelope.audience_node

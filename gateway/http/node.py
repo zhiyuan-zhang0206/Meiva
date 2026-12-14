@@ -398,7 +398,10 @@ def create_app(
 
     async def call_owner(path: str, payload: dict[str, object]) -> Response:
         try:
-            reply = await owner.post(path, json=payload)
+            if path == "operator-live-agents":
+                reply = await owner.post(path, json=payload, timeout=httpx.Timeout(5.0, read=10.0))
+            else:
+                reply = await owner.post(path, json=payload)
         except httpx.RequestError as exc:
             raise HTTPException(503, "Local agent owner is unavailable") from exc
         if reply.status_code == 403 and reply.content == b'{"error":"operator peer proof refused"}':

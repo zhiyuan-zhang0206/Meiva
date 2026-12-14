@@ -6,7 +6,6 @@
 // meiva:link ui/web/src/docs/frontend-state/frontend-state.md
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, screen } from "@testing-library/react";
-import {  } from "@/test-support/render";
 import { useState } from "react";
 import { ApiProvider, useLiveChatView, WallClockProvider, type LiveContinuationView } from "@/lib/transport/transport-context";
 import { createFrozenChatApi } from "@/lib/transport/frozen-chat/api";
@@ -16,25 +15,32 @@ import { FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0 } from "@/lib/layout/layout";
 import { LAYOUT_INVARIANTS, LAYOUT_VIEWPORT_TIERS } from "@/lib/layout/layout";
 import { transport } from "@/test-support/fake-api";
 import { deferred } from "@/test-support/deferred";
+import { useStore } from "@/lib/state/store";
 import { cleanupHomePageTest, HomePageBound as HomePage, homePageProps, HomePageView, hooksState, inspectorMockState, makeAgent, makeItem, resetHomePageTestState, setReplySuggestions, setPendingQuestions, wrap } from "./page-test-mock";
 import { LiveChat } from "./live-conversation";
 
 afterEach(cleanupHomePageTest);
 beforeEach(resetHomePageTestState);
 
-it("shows a retry after an authenticated live roster fails and clears it on recovery", async () => {
-  const roster = vi.fn<() => Promise<Response>>()
-    .mockResolvedValueOnce(Response.json({ detail: "Roster unavailable" }, { status: 503 }))
-    .mockResolvedValueOnce(Response.json({ agents: [] }));
-  const fetch = vi.fn<HttpTransport["fetch"]>((path) => {
+function liveRosterApi(roster: () => Promise<Response>, respond?: HttpTransport["fetch"]) {
+  const fetch = vi.fn<HttpTransport["fetch"]>((path, options) => {
     if (path === "/api/node/auth/check") return Promise.resolve(Response.json({ authenticated: true }));
-    expect(path).toBe("/api/node/chat/live/agents");
-    return roster();
+    if (path === "/api/node/chat/live/agents") return roster();
+    if (respond) return respond(path, options);
+    throw new Error(`Unexpected live Chat request: ${path}`);
   });
-  const api = createFrozenChatApi({
+  return createFrozenChatApi({
     fetch, openUpload: vi.fn(), now: () => 0,
     keys: { randomUUID: () => "fixture", getRandomValues: (data) => data },
   }, vi.fn(), () => "http://localhost:3000");
+}
+
+it("automatically backs off and reloads the first live roster", async () => {
+  const roster = vi.fn<() => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ detail: "Roster unavailable" }, { status: 503 }))
+    .mockRejectedValueOnce(new TypeError("Network connection lost"))
+    .mockResolvedValueOnce(Response.json({ agents: [] }));
+  const api = liveRosterApi(roster);
   await expect(api.checkAuth()).resolves.toEqual({ authenticated: true });
 
   function SelectedChat() {
@@ -43,19 +49,110 @@ it("shows a retry after an authenticated live roster fails and clears it on reco
     return <HomePageView {...props} agents={{ ...props.agents, activeId: null, activeAgent: undefined }}
       selectedAddress={405} liveRoster={live ?? undefined} />;
   }
-  wrap(<ApiProvider api={api} frozenChat>
-    <LiveChat client={api.liveChat} getJournal={() => null}><SelectedChat /></LiveChat>
-  </ApiProvider>);
+  vi.useFakeTimers();
+  try {
+    wrap(<ApiProvider api={api} frozenChat>
+      <LiveChat client={api.liveChat} getJournal={() => null}><SelectedChat /></LiveChat>
+    </ApiProvider>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(screen.getByText("Could not load live conversations.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(roster).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(roster).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(roster).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(screen.getByText("This conversation is unavailable.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(roster).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
-  expect(await screen.findByText("Could not load live conversations.")).toBeTruthy();
-  expect(roster).toHaveBeenCalledTimes(1);
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  expect(await screen.findByText("This conversation is unavailable.")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-  expect(roster).toHaveBeenCalledTimes(2);
-  expect(fetch.mock.calls.map(([path]) => path)).toEqual([
-    "/api/node/auth/check", "/api/node/chat/live/agents", "/api/node/chat/live/agents",
-  ]);
+it.each([200, 403])("keeps Chat mounted during roster outages until a definitive %i", async (status) => {
+  const row = {
+    agent: "018f4a49-52fd-7afd-8291-c1e0ec45a121", alias: "405", node: "macmini",
+    generation: 3, harness: "claude_code", capabilities: { submit: true, stop: true },
+  };
+  const roster = vi.fn<() => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ agents: [row] }))
+    .mockResolvedValueOnce(Response.json({}, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ agents: [], incomplete_nodes: ["macmini"] }))
+    .mockResolvedValueOnce(Response.json({ agents: [] }, { status }));
+  const opened = vi.fn();
+  const closed = vi.fn();
+  const api = liveRosterApi(roster, (path, { signal }) => {
+    if (path.includes("/stream?")) {
+      opened();
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          signal?.addEventListener("abort", () => {
+            closed();
+            controller.close();
+          }, { once: true });
+        },
+      });
+      return Promise.resolve(new Response(body, { headers: { "content-type": "text/event-stream" } }));
+    }
+    if (path.includes("/timeline?")) return Promise.resolve(Response.json({ entries: [], next_before_id: null }));
+    if (path.includes("/questions?")) return Promise.resolve(Response.json({ questions: [] }));
+    return Promise.resolve(new Response(null, { status: 403 }));
+  });
+  await api.checkAuth();
+  const previousSelection = useStore.getState().activeId;
+  useStore.getState().setActiveId(405);
+
+  function Draft() {
+    return <input aria-label="Draft" />;
+  }
+  function SelectedChat() {
+    const live = useLiveChatView();
+    const continuation = live?.continuation;
+    return <>
+      <output aria-label="Roster">{live?.agents.map((agent) => agent.alias).join(",")}</output>
+      <output aria-label="Conversation">{continuation?.available ? continuation.label : ""}</output>
+      <HomePageView {...homePageProps()} selectedAddress={405}
+        continuation={continuation && { ...continuation, answerQuestions: undefined }}
+        liveRoster={live ?? undefined} Composer={Draft} />
+    </>;
+  }
+
+  vi.useFakeTimers();
+  try {
+    wrap(<ApiProvider api={api} frozenChat>
+      <LiveChat client={api.liveChat} getJournal={() => null}><SelectedChat /></LiveChat>
+    </ApiProvider>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    expect(screen.getByLabelText("Roster").textContent).toBe("405");
+    expect(screen.getByLabelText("Conversation").textContent).toBe("Agent #405");
+    const draft = screen.getByRole<HTMLInputElement>("textbox", { name: "Draft" });
+    fireEvent.change(draft, { target: { value: "A draft" } });
+
+    expect(opened).toHaveBeenCalledOnce();
+    for (const [elapsed, calls] of [[5_000, 2], [1_000, 3]]) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(elapsed); });
+      expect(roster).toHaveBeenCalledTimes(calls);
+      expect(screen.getByLabelText("Roster").textContent).toBe("405");
+      expect(screen.getByLabelText("Conversation").textContent).toBe("Agent #405");
+      expect(screen.getByRole("textbox", { name: "Draft" })).toBe(draft);
+      expect(draft.value).toBe("A draft");
+      expect(screen.queryByText("Could not load live conversations.")).toBeNull();
+      expect(opened).toHaveBeenCalledOnce();
+      expect(closed).not.toHaveBeenCalled();
+    }
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(roster).toHaveBeenCalledTimes(4);
+    expect(closed).toHaveBeenCalledOnce();
+    expect(screen.getByLabelText("Roster").textContent).toBe("");
+    expect(screen.getByLabelText("Conversation").textContent).toBe("");
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Draft" }).value).toBe("");
+  } finally {
+    useStore.getState().setActiveId(previousSelection);
+    vi.useRealTimers();
+  }
 });
 
 it("opens a reply file from Inspector and remembers it when toggling Inspector", async () => {

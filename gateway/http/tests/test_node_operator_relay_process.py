@@ -273,7 +273,10 @@ async def test_operator_relay_real_nodes_drop_ack_cold_retry_and_cancel(
             _ = await get_when(client, "/api/node/agents", lambda r: r.status_code == 200)
             assert (await _send(client, "offline-before-start", "not delivered")).status_code == 503
             assert (await client.get(timeline)).status_code == 503
-            assert (await client.get(_LIVE_AGENTS)).json() == {"agents": []}
+            assert (await client.get(_LIVE_AGENTS)).json() == {
+                "agents": [],
+                "incomplete_nodes": ["mini"],
+            }
 
         async with (
             serve_fixture(target, "owner.log", receiver),

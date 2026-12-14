@@ -188,6 +188,25 @@ def _sdk_config(home: Path, port: int | None) -> tuple[dict[str, object], list[d
     return {"enable_sdk": True, "peer": peer}, [target]
 
 
+async def delayed_owner_roster_reply(
+    reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+) -> None:
+    try:
+        request = await reader.readuntil(b"\r\n\r\n")
+        await asyncio.sleep(5.25)
+        assert request.startswith(b"POST ")
+        body = b'{"agents":[],"incomplete_nodes":["mini"]}'
+        writer.write(
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n"
+            + f"Content-Length: {len(body)}\r\n\r\n".encode()
+            + body
+        )
+        await writer.drain()
+    finally:
+        writer.close()
+        await writer.wait_closed()
+
+
 async def start_gateway(
     home: Path,
     port: int,
@@ -196,6 +215,7 @@ async def start_gateway(
     log: BinaryIO,
     *,
     browser_origin: str | None = None,
+    live_chat_labels_file: str | None = None,
 ) -> asyncio.subprocess.Process:
     return await asyncio.create_subprocess_exec(
         sys.executable,
@@ -212,6 +232,7 @@ async def start_gateway(
         "--token-file",
         "gateway-token",
         *(("--browser-origin", browser_origin) if browser_origin else ()),
+        *(("--live-chat-labels-file", live_chat_labels_file) if live_chat_labels_file else ()),
         env=env,
         stdout=log,
         stderr=asyncio.subprocess.STDOUT,

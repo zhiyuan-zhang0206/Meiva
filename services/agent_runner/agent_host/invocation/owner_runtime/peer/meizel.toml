@@ -6,8 +6,9 @@ exports = ["agent_call_wire.py", "agent_calls.py", "chat_view.py", "cluster_read
 "cluster_read.py" = ["read_floor.py"]
 "machine_peer.py" = ["machine_peer_wire.py"]
 "operator_activity.py" = ["chat_view.py", "operator_wire.py"]
-"operator_relay.py" = ["operator_activity.py", "operator_wire.py"]
-"owner_status.py" = ["listener.py", "owner_status_wire.py", "subscription_balances.py"]
+"operator_relay.py" = ["operator_activity.py", "operator_roster.py", "operator_wire.py"]
+"operator_roster.py" = ["operator_wire.py"]
+"owner_status.py" = ["listener.py", "subscription_balances.py"]
 
 [purity]
 "__init__.py" = "strict"
