@@ -4,6 +4,7 @@ from contextlib import nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from threading import Lock
 from uuid import UUID
 
 from pydantic import TypeAdapter
@@ -53,6 +54,7 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
 from .birth_fixture import birth_fixture, birth_writer
 
 _BIRTH_AGENT = UUID("0190a000-0000-7000-8000-000000000003")
+_SECOND_WORKER = UUID("0190a000-0000-7000-8000-000000000004")
 
 
 def _managed_worker_fixture(
@@ -136,13 +138,14 @@ async def test_operator_live_agents_tracks_a_spawned_hidden_worker(tmp_path: Pat
         roster[entry.agent] = entry.harness
         identities[entry.agent] = worker
 
+    worker_ids = iter((_BIRTH_AGENT, _SECOND_WORKER))
     birth = ManagedBirthService(
         state,
         writes,
         provisioned.trust,
         provisioned.aliases,
         lambda: now,
-        lambda: _BIRTH_AGENT,
+        lambda: next(worker_ids),
         register,
         asyncio.Event(),
     )
@@ -210,3 +213,27 @@ async def test_operator_live_agents_tracks_a_spawned_hidden_worker(tmp_path: Pat
     row = await live_row()
     assert row["active_workers_count"] == 0
     assert row["subagents"] == [{**expected, "status": "idling"}]
+
+    _ = await birth.create_child(
+        parent.agent,
+        SpawnAgent(prompt="Review changes", label="Review", operation_key="second-worker"),
+        nullcontext,
+    )
+    await _assert_parallel_worker_snapshots(activity, parent.agent)
+
+
+async def _assert_parallel_worker_snapshots(activity: OperatorActivity, parent: UUID) -> None:
+    gate = Lock()
+    writes = activity.writes
+    claimed_writes = replace(writes, node=replace(writes.node, commit_gate=gate))
+    concurrent_activity = replace(activity, writes=claimed_writes)
+    with gate:
+        snapshots = await asyncio.wait_for(
+            asyncio.gather(*(concurrent_activity.children(parent) for _ in range(4))),
+            timeout=3,
+        )
+    assert all(
+        [(child.agent, child.status) for child in snapshot]
+        == [(_BIRTH_AGENT, "idling"), (_SECOND_WORKER, "idling")]
+        for snapshot in snapshots
+    )

@@ -10,6 +10,7 @@ from uuid import UUID
 from base.agents.inbox.owner_write import NotCurrentOwnerError
 from base.api_contracts.agent_contract import Harness, parse_spawner_agent_id
 from base.api_contracts.live_chat import LiveSubagent
+from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.daemon.schedules.owner_read import ScheduleReadRow, read_local_schedule_rows
 from base.daemon.schedules.owner_read_store import ScheduleReadUnavailableError
@@ -99,16 +100,15 @@ class OperatorActivity:
         return row
 
     def _with_workers(self, row: LiveOperatorAgent) -> LiveOperatorAgent:
-        children = self._children(row.agent)
+        identities = self._child_identities(row.agent)
         own_identity = self.workers.get(row.agent)
-        own_worker = (
-            None
-            if own_identity is None
-            else self._worker(row.agent, own_identity, generation=row.generation)
-        )
+        if own_identity is not None:
+            identities[row.agent] = own_identity
+        workers = self._read_workers(identities, expected=(row.agent, row.generation))
+        own_worker = workers.pop(row.agent, None)
         return row.model_copy(
             update={
-                "subagents": children or None,
+                "subagents": tuple(workers.values()) or None,
                 "worker": own_worker,
                 "worker_parent": own_identity.parent if own_identity and own_worker else None,
             }
@@ -117,33 +117,44 @@ class OperatorActivity:
     async def children(self, parent: UUID) -> tuple[LiveSubagent, ...]:
         return await asyncio.to_thread(self._children, parent)
 
-    def _children(self, parent: UUID) -> tuple[LiveSubagent, ...]:
-        identities = tuple(self.workers.items())
-        return tuple(
-            child
-            for agent, identity in identities
+    def _child_identities(self, parent: UUID) -> dict[UUID, WorkerIdentity]:
+        return {
+            agent: identity
+            for agent, identity in tuple(self.workers.items())
             if identity.parent == parent and agent != parent
-            if (child := self._worker(agent, identity)) is not None
-        )
+        }
+
+    def _children(self, parent: UUID) -> tuple[LiveSubagent, ...]:
+        return tuple(self._read_workers(self._child_identities(parent)).values())
+
+    def _read_workers(
+        self, identities: Mapping[UUID, WorkerIdentity], *, expected: tuple[UUID, int] | None = None
+    ) -> dict[UUID, LiveSubagent]:
+        def project(agent: UUID, conn: Connection, state: AuthorityState) -> LiveSubagent | None:
+            generation = state.placement.generation
+            if not state.writable or (
+                expected is not None and agent == expected[0] and generation != expected[1]
+            ):
+                return None
+            return self._worker(agent, identities[agent], conn, generation)
+
+        agents = [agent for agent in identities if agent in self.agents]
+        try:
+            return {
+                worker.agent: worker
+                for worker in self.writes.read_roster_snapshots(agents, project)
+            }
+        except (NotCurrentOwnerError, OSError, SQLiteError, ValueError):
+            return {}
 
     def _worker(
-        self, agent: UUID, identity: WorkerIdentity, *, generation: int | None = None
-    ) -> LiveSubagent | None:
-        harness = self.agents.get(agent)
-        if harness is None:
-            return None
-        try:
-            with self.writes.local_turn_transaction(agent, write=False) as (conn, state):
-                current = state.placement.generation
-                if not state.writable or (generation is not None and generation != current):
-                    return None
-                activity = read_directory_activity(conn)
-                turn = latest_turn(conn) if has_turn_schema(conn) else None
-        except (NotCurrentOwnerError, OSError, SQLiteError, ValueError):
-            return None
+        self, agent: UUID, identity: WorkerIdentity, conn: Connection, generation: int
+    ) -> LiveSubagent:
+        activity = read_directory_activity(conn)
+        turn = latest_turn(conn) if has_turn_schema(conn) else None
         running = (
             turn is not None
-            and turn.generation == current
+            and turn.generation == generation
             and turn.status is OwnerTurnStatus.RUNNING
         )
         last_active = identity.last_active_at
@@ -154,7 +165,7 @@ class OperatorActivity:
             alias=None if identity.alias is None else str(identity.alias),
             label=identity.label,
             status="running" if running else "idling",
-            harness=harness,
+            harness=self.agents[agent],
             node=self.writes.node.local_node,
             model=identity.model,
             last_active_at=last_active,

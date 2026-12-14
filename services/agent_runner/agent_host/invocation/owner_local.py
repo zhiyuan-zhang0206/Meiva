@@ -233,6 +233,13 @@ class OwnerLocalWrites:
             return trust, state.placement, chain
 
     def read_roster_placements(self, agents: Sequence[UUID]) -> Generator[PlacementPrefix]:
+        yield from self.read_roster_snapshots(agents, lambda _agent, _conn, state: state.placement)
+
+    def read_roster_snapshots[Row](
+        self,
+        agents: Sequence[UUID],
+        project: Callable[[UUID, Connection, AuthorityState], Row | None],
+    ) -> Generator[Row]:
         if not agents:
             return
         _ = self.read_membership_snapshot()
@@ -242,14 +249,17 @@ class OwnerLocalWrites:
                 if not database.is_file():
                     continue
                 with read_transaction(database, timeout_s=self.node.timeout_s) as conn:
-                    placement = self._authority(agent).read(conn).placement
-            except (OSError, SQLiteError, ValueError) as error:
+                    state = self._authority(agent).read(conn)
+                    if state.placement.owner_node != self.node.local_node:
+                        continue
+                    row = project(agent, conn, state)
+            except (NotCurrentOwnerError, OSError, SQLiteError, ValueError) as error:
                 _log.debug(
-                    "Roster placement unavailable for agent %s: %s", agent, type(error).__name__
+                    "Roster snapshot unavailable for agent %s: %s", agent, type(error).__name__
                 )
                 continue
-            if placement.owner_node == self.node.local_node:
-                yield placement
+            if row is not None:
+                yield row
 
     def update_publication_read_state(
         self,
