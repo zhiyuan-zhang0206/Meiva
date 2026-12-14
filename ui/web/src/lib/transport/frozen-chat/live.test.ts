@@ -122,16 +122,19 @@ describe("live Chat transport", () => {
     }
   });
 
-  it("bounds Owner work projections and accepts older pages without work", () => {
+  it("accepts a full Owner work block and validates step identities", () => {
     const step = { id: "1", name: "Read file", status: "running" } as const;
     const page = { entries: [turn], next_before_id: null };
     const workPage = { ...page, entries: [{ ...turn, work_steps: [step] }] };
     expect(readLiveTimeline(page, null)).toEqual(page);
     expect(readLiveTimeline(workPage, null)).toEqual(workPage);
+    const longSteps = Array.from({ length: 129 }, (_, index) => ({ ...step, id: String(index + 1) }));
+    const longPage = { ...page, entries: [{ ...turn, work_steps: longSteps }] };
+    expect(readLiveTimeline(longPage, null)).toEqual(longPage);
     for (const work_steps of [
-      [step, step], [{ ...step, id: "65" }], [{ ...step, id: "01" }],
+      [step, step], [...longSteps, longSteps[128]], [{ ...step, id: "01" }],
+      [{ ...step, id: "9223372036854775808" }],
       [{ ...step, status: "cancelled" }], [{ ...step, name: "" }],
-      Array.from({ length: 65 }, (_, index) => ({ ...step, id: String(index + 1) })),
     ]) {
       expect(() => readLiveTimeline({ ...page, entries: [{ ...turn, work_steps }] }, null))
         .toThrow("Invalid live Chat timeline");

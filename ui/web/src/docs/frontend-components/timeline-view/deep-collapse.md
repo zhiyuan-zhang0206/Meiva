@@ -135,4 +135,4 @@ is already shown inserts the Worked row above it, which moves the reply down by
 one header row; live reasoning overlays normally arrive before the reply, so
 this happens only when a harness records reasoning it did not stream.
 
-On an Owner-backed conversation, recorded work steps appear between the input and the reply. The same disclosure and auto-expand preference apply, including while reply text is streaming. Step names and outcomes are shown inside the block. Owner steps without time evidence use the undated header. Imported message bodies alone do not create steps.
+On an Owner-backed conversation, recorded work steps appear between the input and the reply. The same disclosure and auto-expand preference apply, including while reply text is streaming. All recorded steps are available in the block, with only the nearby rows mounted by the timeline window. Owner steps without time evidence use the undated header. Imported message bodies alone do not create steps.

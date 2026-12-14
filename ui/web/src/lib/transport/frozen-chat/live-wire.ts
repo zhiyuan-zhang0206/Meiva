@@ -160,16 +160,14 @@ export function readLiveRoster(value: unknown): LiveChatAgent[] {
   return value.agents.map(withOwnerModel);
 }
 
-const MAX_WORK_STEPS = 64;
-
 function workStep(value: unknown): value is LiveWorkStep {
-  return record(value) && frozenId(value.id) && Number(value.id) <= MAX_WORK_STEPS &&
+  return record(value) && frozenId(value.id) &&
     typeof value.name === "string" && value.name.length <= 64 && value.name.trim() !== "" &&
     (value.status === "running" || value.status === "completed" || value.status === "failed");
 }
 
 function workSteps(value: unknown): value is readonly LiveWorkStep[] {
-  return Array.isArray(value) && value.length <= MAX_WORK_STEPS && value.every(workStep) &&
+  return Array.isArray(value) && value.every(workStep) &&
     new Set(value.map(({ id }) => id)).size === value.length;
 }
 
