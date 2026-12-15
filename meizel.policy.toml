@@ -125,11 +125,9 @@ plugin-mechanism-files = "reasons"
 "meiva_builtins/tests/test_watcher_wake_delivery.py" = ["meiva_builtins/skills"]
 "base/events/loader.py" = ["base/events/declarations"]
 "base/events/tests/test_declarations_layout.py" = ["base/events/declarations"]
-"cli/tests/bootstrap/_logging_entry_child.py" = ["services/agent_runner/agent_ops"]
 "schedules/tests/children/run_scripts.py" = ["schedules"]
 "scripts/host_ops/tcc/tests/test_tcc_onboard_helper_grants.py" = ["scripts/host_ops/tcc"]
 "services/agent_runner/agent_host/tests/agent_host/child_sdk_host_posture.py" = ["services/agent_runner/agent_host"]
-"services/backup/scheduler/operation/worker_bootstrap.py" = ["services/backup/scheduler"]
 "services/supervision/meiva_root/probes.py" = ["services/supervision/healthchecks"]
 "tests/ci/test_path_scopes.py" = ["tests/path_scoped"]
 "tests/components/schedules/test_goal_watch_filter.py" = ["meiva_builtins/skills"]
@@ -398,7 +396,6 @@ family-modules = [
 "base/host/proc.py::_TERMINATE_GRACE_S" = "independent: TERM->KILL ladder wait in the terminate step, no lattice neighbour"
 "base/lm/registry.py::claude_thinking_budget_tokens" = "token/character budget, not a time value"
 "base/native_process/exec_domain.py::KILL_GRACE_S" = "independent: SIGINT/SIGTERM -> SIGKILL grace ladder for the exec child, no lattice neighbour"
-"services/backup/scheduler/operation/staging.py::TERMINATE_GRACE_S" = "independent: bounded TERM grace for a scheduled worker to unwind private cleanup; no family-disappearance proof or lattice neighbour"
 "services/desktop/computer/config.py::_MIN_STALL_S" = "not a clock: a sanity floor on the operator-configured loop-stall window (settings.daemon.computer_use_loop_stall_s) — it only keeps a below-floor misconfiguration from restart-looping a healthy daemon, no lattice neighbour"
 "services/upkeep/ttl_reaper/shells.py::STALE_ROW_GRACE" = "independent: the stale sweep's exemption window for a young tracking row — the host's session listing can lag the row's creation, so a younger row is never judged; not a deadline and no lattice neighbour or ordering depends on it"
 
@@ -424,9 +421,6 @@ bootstrap-mirror-owners = ["base/host/env/bootstrap.py"]
 
 [single-owner.sqlite-connect]
 "base/lm/usage/receipt.py" = "legacy usage receipt spool owns its separate file and lock until authority storage cutover"
-"ops/agent_transfer/agy_transfer.py" = "reads and merges Antigravity-owned databases, including an in-memory snapshot"
-"ops/agent_transfer/harness_transfer.py" = "transfers Codex-owned databases with their original schema and temporary copies"
-"ops/agent_transfer/tests/test_harness_transfer.py" = "seeds and inspects temporary provider databases to exercise transfer"
 "services/agent_runner/agent_host/tests/runtime/shutdown/test_usage_receipt_shutdown.py" = "reads the separate usage receipt spool to verify shutdown persistence"
 "services/derived/memory_indexer/embeddings/tests/test_usage_receipts.py" = "reads the separate usage receipt spool in a fixture"
 

@@ -194,11 +194,7 @@ ALLOWED: dict[str, tuple[Category, str]] = {
     ),
     "tests/components/lifecycle/db_authority/test_api_tokens.py": (
         "integration",
-        "the machine API token acceptance matrix across the cli, the gateway, ops and agent ops: spans base, cli, gateway, ops, services.agent_runner.agent_ops, no one of which may import all the others",
-    ),
-    "tests/components/lifecycle/db_authority/test_backup_owner.py": (
-        "integration",
-        "logical backup maintenance on an authenticated home across the cli, the backup scheduler and scripts: spans base, cli, scripts, services.backup.scheduler, no one of which may import all the others",
+        "the machine API token acceptance matrix across the cli, the gateway and unit capabilities: spans base, cli, gateway, no one of which may import all the others",
     ),
     "tests/components/plugins/test_grafana_dashboard_render.py": (
         "contract",
@@ -246,7 +242,7 @@ ALLOWED: dict[str, tuple[Category, str]] = {
     ),
     "tests/scripts/test_rotate_cluster_secret.py": (
         "integration",
-        "the rotation script keeps the backup passphrase pinned across the backup service and its artifact layer: spans scripts, services.backup.dump, services.backup.artifact, no one of which may import all the others",
+        "the rotation script keeps the backup passphrase pinned across scripts and the backup artifact layer: spans scripts, services.backup.artifact, no one of which may import all the others",
     ),
     "tests/scripts/test_test_selector_contract.py": (
         "contract",
@@ -267,10 +263,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
     "tests/components/services/test_meiva_root_custody_contract.py": (
         "contract",
         "compiles the permissions helper's Swift source with tests/components/services/helper_child_custody.swift and checks the native reaper cannot race owned signal delivery",
-    ),
-    "tests/components/services/test_backup_recovery_contract.py": (
-        "contract",
-        "asserts the conversation-recovery sources named by services/backup/dump.py, the checkpoint module and db/schema.sql are checkpoint tables, not the events archive",
     ),
     "tests/skills/test_inspect_a_trace_fetch.py": (
         "contract",

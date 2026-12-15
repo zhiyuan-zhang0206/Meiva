@@ -6,10 +6,8 @@ on stdout is the observation checked by the parent.
 
 from __future__ import annotations
 
-import importlib.abc
 import json
 import os
-import runpy
 import sys
 from pathlib import Path
 
@@ -150,30 +148,6 @@ def no_agent_child() -> None:
     )
 
 
-def fresh_ops() -> None:
-    records: list[str] = []
-    logger.add(lambda message: records.append(message.record["message"]), diagnose=False)
-
-    class ConfigurationReachedError(Exception):
-        pass
-
-    class ConfigurationBoundary(importlib.abc.MetaPathFinder):
-        def find_spec(self, fullname, path=None, target=None):  # type: ignore[no-untyped-def]
-            if fullname == "base.config":
-                raise ConfigurationReachedError
-
-    sys.meta_path.insert(0, ConfigurationBoundary())
-    del sys.argv[1:]
-    try:
-        runpy.run_module("services.agent_runner.agent_ops.daemon", run_name="__main__")
-    except ConfigurationReachedError:
-        reached = True
-    else:
-        reached = False
-    logger.warning("must be quiet before process initialization")
-    emit(json.dumps({"reached": reached, "records": records}))
-
-
 if __name__ == "__main__":
     scenario, root = sys.argv[1], sys.argv[2]
     sys.path.insert(0, root)
@@ -184,5 +158,4 @@ if __name__ == "__main__":
             "import_and_embedded_dispatch": import_and_embedded_dispatch,
             "fresh_entry": fresh_entry,
             "no_agent_child": no_agent_child,
-            "fresh_ops": fresh_ops,
         }[scenario]()

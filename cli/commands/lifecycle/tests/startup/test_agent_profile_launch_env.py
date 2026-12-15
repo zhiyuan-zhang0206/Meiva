@@ -36,9 +36,9 @@ def test_root_manifest_projects_runner_url_for_agent_profile(
         requires_db=True,
         profile="agent",
     )
-    ops = ServiceSpec(
-        session="ops",
-        cmd=".venv/bin/python -m services.agent_runner.agent_ops",
+    runner_unit = ServiceSpec(
+        session="pty-sessions",
+        cmd=".venv/bin/python -m services.agent_runner.pty_sessions.daemon",
         capabilities=AGENT_RUNNER,
         requires_db=True,
     )
@@ -51,13 +51,13 @@ def test_root_manifest_projects_runner_url_for_agent_profile(
     )
     environments = {
         spec.session: root_driver.service_extra_env(spec, delivery=launch, roles=AGENT_RUNNER)
-        for spec in (agent, ops)
+        for spec in (agent, runner_unit)
     }
     path = generate(
         tmp_path / "manifest.json",
         capabilities=["agent-runner"],
         repo_root=tmp_path,
-        specs=(agent, ops),
+        specs=(agent, runner_unit),
         environments=environments,
         home=unit_home,
     )
@@ -66,4 +66,4 @@ def test_root_manifest_projects_runner_url_for_agent_profile(
         "MEIVA_PROCESS_PROFILE": "agent",
         "MEIVA_DB_URL": projected,
     }
-    assert "MEIVA_DB_URL" not in dict(units["ops"].env)
+    assert "MEIVA_DB_URL" not in dict(units["pty-sessions"].env)

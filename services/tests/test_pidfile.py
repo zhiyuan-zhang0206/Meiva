@@ -11,15 +11,11 @@ import pytest
 
 from base.config import ConfigBoot
 from base.host.proc import process_cmdline
-from services.agent_runner.agent_ops import boot as ops_boot
-from services.agent_runner.agent_ops import daemon as agent_ops_daemon
-from services.backup.scheduler import daemon as backup_scheduler_daemon
 from services.derived.labeler import daemon as labeler_daemon
 from services.derived.memory_indexer import daemon as memory_indexer_daemon
 from services.pidfile import acquire_pidfile, pidfile_holds_daemon, remove_pidfile
 from services.upkeep.events_maintenance import daemon as events_maintenance_daemon
 from services.wake.delivery_watchdog import daemon as delivery_watchdog_daemon
-from services.wake.heartbeat import daemon as heartbeat_daemon
 
 
 # meiva:note
@@ -40,11 +36,6 @@ def _await_argv(pid: int, module: str, timeout_s: float = 10.0) -> None:
 
 
 def _guard(daemon: ModuleType, config: ConfigBoot, runtime: Path) -> tuple[Path, bool]:
-    module_name = daemon.__name__
-    if module_name == "services.agent_runner.agent_ops.daemon":
-        return ops_boot.pidfile(config, runtime=runtime), ops_boot.is_running(
-            config, runtime=runtime
-        )
     return daemon._pidfile(config, runtime=runtime), daemon._is_running(config, runtime=runtime)
 
 
@@ -52,12 +43,9 @@ def _guard(daemon: ModuleType, config: ConfigBoot, runtime: Path) -> tuple[Path,
     "daemon",
     [
         labeler_daemon,
-        heartbeat_daemon,
-        backup_scheduler_daemon,
         memory_indexer_daemon,
         delivery_watchdog_daemon,
         events_maintenance_daemon,
-        agent_ops_daemon,
     ],
     ids=lambda module: module.__name__.split(".")[-2],
 )

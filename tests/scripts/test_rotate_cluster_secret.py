@@ -14,25 +14,18 @@ from __future__ import annotations
 
 import itertools
 import json
-import os
 import subprocess
-import sys
 from collections.abc import Callable
 from dataclasses import asdict
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from dotenv import dotenv_values
 
 from base import paths
-from base.cluster.dataplane.runtime_binaries import vendored_pg_dir
-from base.config import settings
 from base.paths.tests.homes import point_home
 from scripts.data_plane_ops import rotate_cluster_secret as rotate
-from services.backup import dump as backup
 from services.backup.artifact import passphrase
-from services.backup.layout import BackupTree
 
 _OLD = "old-bearer-" + "o" * 32
 _RESTORES = itertools.count()
@@ -111,48 +104,68 @@ def test_a_born_homes_rotation_keeps_its_minted_passphrase(born: Path) -> None:
 
 
 @pytest.fixture
-def backups(tmp_path: Path, db_url: str) -> Callable[[], Path]:
-    """Take one logical backup of this process's home through `run_backup`
+def backups(tmp_path: Path) -> Callable[[], Path]:
+    """Encrypt one artifact under the current home's resolved backup passphrase
     (real openssl encryption)."""
-    _ = db_url
     directory = tmp_path / "backups-db"
+    directory.mkdir(mode=0o700)
     stamps = iter(range(1, 60))
 
     def take() -> Path:
         current_home = paths.meiva_home()
-        bin_dir = vendored_pg_dir(current_home) / "bin"
-        bin_dir.mkdir(parents=True, exist_ok=True)
-        initdb = bin_dir / "initdb"
-        if not initdb.exists():
-            initdb.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-            initdb.chmod(0o755)
-        fake_dump = bin_dir / "pg_dump"
-        if not fake_dump.exists():
-            fake_dump.write_text(
-                f"#!{sys.executable}\nimport sys\nsys.stdout.buffer.write(b'PGDMP fake dump')\n",
-                encoding="utf-8",
-            )
-            fake_dump.chmod(0o755)
-        now = datetime(2026, 9, 27, 3, next(stamps), tzinfo=UTC)
-        staging = directory / f"stage-{now.minute}"
-        return backup.run_backup(
-            now,
-            tree=BackupTree(current_home),
-            db_url="dbname=meiva",
-            keep=settings.services.backup_keep,
-            staging=staging,
-            env=dict(os.environ),
+        key = passphrase.resolve(current_home)
+        idx = next(stamps)
+        key_file = directory / f"encrypt-{idx}.key"
+        key_file.write_text(key, encoding="utf-8")
+        plain = directory / f"plain-{idx}.dump"
+        plain.write_bytes(b"PGDMP fake dump")
+        artifact = directory / f"meiva-{idx:02d}.dump.enc"
+        subprocess.run(  # noqa: S603 — fixed openssl argv over test-owned files
+            [
+                "openssl",
+                "enc",
+                "-e",
+                "-aes-256-cbc",
+                "-pbkdf2",
+                "-salt",
+                "-kfile",
+                str(key_file),
+                "-in",
+                str(plain),
+                "-out",
+                str(artifact),
+            ],
+            check=True,
+            capture_output=True,
         )
+        return artifact
 
     return take
 
 
 def _restored(artifact: Path) -> bytes:
-    """The restore path's decryption (`decrypt_artifact`, shared by the snapshot
-    verification and the restore drill); a fresh output file per call."""
-    out = artifact.parent / f"restored-{next(_RESTORES)}.dump"
-    backup.decrypt_artifact(
-        artifact, out, tree=BackupTree(paths.meiva_home()), env=dict(os.environ)
+    """Decrypt `artifact` using `passphrase.resolve(meiva_home())`."""
+    idx = next(_RESTORES)
+    key_file = artifact.parent / f"decrypt-{idx}.key"
+    key_file.write_text(passphrase.resolve(paths.meiva_home()), encoding="utf-8")
+    out = artifact.parent / f"restored-{idx}.dump"
+    subprocess.run(  # noqa: S603 — fixed openssl argv over test-owned files
+        [
+            "openssl",
+            "enc",
+            "-d",
+            "-aes-256-cbc",
+            "-pbkdf2",
+            "-salt",
+            "-kfile",
+            str(key_file),
+            "-in",
+            str(artifact),
+            "-out",
+            str(out),
+        ],
+        check=True,
+        capture_output=True,
     )
     return out.read_bytes()
 
@@ -185,8 +198,6 @@ def test_a_home_without_a_pin_has_no_backup_key(home: Path, backups: Callable[[]
         backups()
     with pytest.raises(passphrase.PassphrasePinError, match="mints one at birth"):
         passphrase.resolve(paths.meiva_home())
-    directory = BackupTree(paths.meiva_home()).managed
-    assert not list(directory.rglob("*.dump.enc")) and not list(directory.rglob(".backup-key-*"))
 
 
 def test_an_empty_secret_home_encrypts_for_real(

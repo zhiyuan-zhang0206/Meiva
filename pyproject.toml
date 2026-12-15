@@ -927,9 +927,6 @@ root = "meiva_builtins/skills/coordination/meiva-dynamic-workflow/tests"
 root = "meiva_builtins/skills/platform/meiva-self-evolution/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "ops/agent_transfer/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "ops/agents/tests"
 
 [[tool.pyright.executionEnvironments]]
@@ -1035,9 +1032,6 @@ root = "services/agent_runner/agent_host/scheduling/record_recovery/tests"
 root = "services/agent_runner/agent_host/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "services/agent_runner/agent_ops/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "services/agent_runner/exec_host/tests"
 
 [[tool.pyright.executionEnvironments]]
@@ -1054,12 +1048,6 @@ root = "services/agent_runner/understanding/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "services/backup/artifact/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/backup/scheduler/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/backup/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "services/derived/embeddinggemma/tests"

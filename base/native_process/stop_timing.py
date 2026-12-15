@@ -58,7 +58,6 @@ HOST_STOP_CEILING_S = 50.0
 # New connections are refused from the moment SIGTERM arrives. Ops stops after the agent host,
 # so what is left comes from the gateway or a remote runner and is short; a request still
 # running at the deadline is named at ERROR and cancelled.
-# meiva:link services/agent_runner/agent_ops/daemon.py
 OPS_DRAIN_S = 15.0
 
 # meiva:note

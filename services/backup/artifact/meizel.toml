@@ -1,10 +1,7 @@
-exports = ["intermediates.py", "names.py", "passphrase.py", "tests"]
+exports = ["passphrase.py", "tests"]
 
 [uses]
-"tests" = ["names.py", "passphrase.py"]
-
-[purity]
-"names.py" = "strict"
+"tests" = ["passphrase.py"]
 
 [roots]
 "passphrase.py" = { kinds = ["random"], why = "Mints a random 256-bit logical-backup passphrase at home birth" }

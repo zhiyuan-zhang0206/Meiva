@@ -427,6 +427,8 @@ def test_the_real_hook_selects_docs_hidden_links_and_gitlinks(
             "./pre-commit",
             "run",
             "lint-code-structure",
+            "--hook-stage",
+            "manual",
             "--verbose",
             "--files",
             "docs/guide.md",

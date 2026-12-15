@@ -1,1 +1,1 @@
-"""Gateway machine liveness and hourly completion-notice delivery."""
+"""Remote observatory-station reachability probe."""

@@ -480,7 +480,9 @@ def _injected_calls(tree: ast.Module) -> list[ast.Call]:
     return calls
 
 
-def _daemon_literals(source: str, *, module: str | None = None) -> dict[str, list[str | None]]:
+def _daemon_literals(
+    source: str, *, module: str | None = None, repo_root: Path = _REPO
+) -> dict[str, list[str | None]]:
     tree = ast.parse(source)
     constants = _module_constants(tree)
     found: dict[str, list[str | None]] = {}
@@ -497,8 +499,8 @@ def _daemon_literals(source: str, *, module: str | None = None) -> dict[str, lis
     # Composition entries may delegate logging or pidfiles to their public owner.
     missing = {*_HEALTH_NAME_CALLS, *_MODULE_CALLS} - found.keys()
     if module is not None:
-        for delegated in _called_function_sources(tree, module):
-            for callee, values in _daemon_literals(delegated).items():
+        for delegated in _called_function_sources(tree, module, repo_root=repo_root):
+            for callee, values in _daemon_literals(delegated, repo_root=repo_root).items():
                 if callee in missing:
                     found.setdefault(callee, []).extend(values)
     return found
@@ -581,12 +583,14 @@ def _called_imports(tree: ast.Module, module: str) -> list[tuple[str, str]]:
     return found
 
 
-def _called_function_sources(tree: ast.Module, module: str) -> list[str]:
+def _called_function_sources(
+    tree: ast.Module, module: str, *, repo_root: Path = _REPO
+) -> list[str]:
     found: list[str] = []
     for target, name in _called_imports(tree, module):
-        path = _REPO / (target.replace(".", "/") + ".py")
+        path = repo_root / (target.replace(".", "/") + ".py")
         if not path.exists():
-            path = _REPO / target.replace(".", "/") / "__init__.py"
+            path = repo_root / target.replace(".", "/") / "__init__.py"
         if not path.exists():
             continue
         delegated = ast.parse(path.read_text(encoding="utf-8"))
@@ -698,22 +702,12 @@ def test_the_literal_finder_refuses_an_unproven_dependency_instance(change: str)
     assert _daemon_literals(source) == {}
 
 
-@pytest.mark.parametrize(
-    ("module", "call", "health_name"),
-    [
-        ("services.agent_runner.agent_ops.daemon", 'install_graceful_shutdown("ops")', "ops"),
-        (
-            "services.agent_runner.agent_host.daemon",
-            'install_graceful_shutdown("agent_host")',
-            "agent_host",
-        ),
-    ],
-)
-def test_the_literal_finder_exposes_a_real_daemon_shutdown_name_mismatch(
-    module: str,
-    call: str,
-    health_name: str,
-) -> None:
+def test_the_literal_finder_exposes_a_real_daemon_shutdown_name_mismatch() -> None:
+    module, call, health_name = (
+        "services.agent_runner.agent_host.daemon",
+        'install_graceful_shutdown("agent_host")',
+        "agent_host",
+    )
     source = (_REPO / (module.replace(".", "/") + ".py")).read_text()
     assert call in source
     changed = source.replace(call, call.replace(health_name, "wrong-name"))
@@ -737,59 +731,65 @@ def test_the_literal_finder_does_not_follow_a_rebound_or_nested_default(body: st
     assert _daemon_literals(f"def boot(start=start_health_server):\n    {body}\n") == {}
 
 
-def test_the_literal_finder_follows_an_injected_public_pidfile_owner() -> None:
+def _seed_boot(tmp_path: Path) -> Path:
+    pkg = tmp_path / "pkg"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "boot.py").write_text(
+        'M = "pkg.daemon"\ndef write_pidfile(c, *, runtime): acquire_pidfile(p, M)\n'
+        "def is_running(c, *, runtime): return pidfile_holds_daemon(p, M)\n",
+        encoding="utf-8",
+    )
+    return tmp_path
+
+
+def test_the_literal_finder_follows_an_injected_public_pidfile_owner(tmp_path: Path) -> None:
+    repo = _seed_boot(tmp_path)
     source = (
-        "from services.agent_runner.agent_ops import boot\n"
+        "from pkg import boot\n"
         "def run(is_running=boot.is_running, write_pidfile=boot.write_pidfile):\n"
         "    is_running(config, runtime=runtime)\n"
         "    write_pidfile(config, runtime=runtime)\n"
     )
-    assert _daemon_literals(source, module="services.agent_runner.agent_ops.daemon") == {
-        "pidfile_holds_daemon": ["services.agent_runner.agent_ops.daemon"],
-        "acquire_pidfile": ["services.agent_runner.agent_ops.daemon"],
+    assert _daemon_literals(source, module="pkg.daemon", repo_root=repo) == {
+        "pidfile_holds_daemon": ["pkg.daemon"],
+        "acquire_pidfile": ["pkg.daemon"],
     }
 
 
-def test_the_literal_finder_follows_the_public_pidfile_owner() -> None:
+def test_the_literal_finder_follows_the_public_pidfile_owner(tmp_path: Path) -> None:
+    repo = _seed_boot(tmp_path)
     source = (
-        "from services.agent_runner.agent_ops import boot as owned\n"
+        "from pkg import boot as owned\n"
         "def main():\n"
         "    owned.write_pidfile(config, runtime=runtime)\n"
         "    owned.is_running(config, runtime=runtime)\n"
     )
-    found = _daemon_literals(source, module="services.agent_runner.agent_ops.daemon")
+    found = _daemon_literals(source, module="pkg.daemon", repo_root=repo)
     assert found == {
-        "acquire_pidfile": ["services.agent_runner.agent_ops.daemon"],
-        "pidfile_holds_daemon": ["services.agent_runner.agent_ops.daemon"],
+        "acquire_pidfile": ["pkg.daemon"],
+        "pidfile_holds_daemon": ["pkg.daemon"],
     }
-    delegated = "\n".join(
-        _called_function_sources(ast.parse(source), "services.agent_runner.agent_ops.daemon")
-    )
-    wrong_name = delegated.replace("services.agent_runner.agent_ops.daemon", "wrong.daemon")
+    delegated = "\n".join(_called_function_sources(ast.parse(source), "pkg.daemon", repo_root=repo))
+    wrong_name = delegated.replace("pkg.daemon", "wrong.daemon")
     assert _daemon_literals(wrong_name) == {
         "acquire_pidfile": ["wrong.daemon"],
         "pidfile_holds_daemon": ["wrong.daemon"],
     }
 
 
-@pytest.mark.parametrize(
-    "source",
-    [
-        "from services.agent_runner.agent_ops import boot as owned\n"
-        "owned = other\nowned.write_pidfile(config, runtime=runtime)\n",
-        "from services.agent_runner.agent_ops import boot as owned\n"
-        "def main(owned):\n    owned.write_pidfile(config, runtime=runtime)\n",
-        "from services.agent_runner.agent_ops import boot as owned\n"
-        "def main():\n    owned = other\n    owned.write_pidfile(config, runtime=runtime)\n",
-        "from services.agent_runner.agent_ops import boot as owned\n"
-        "other.write_pidfile(config, runtime=runtime)\n",
-        "from services.agent_runner.agent_ops import boot as owned\n"
-        "from other import resources as owned\nowned.write_pidfile(config, runtime=runtime)\n",
-    ],
-)
-def test_the_literal_finder_does_not_attribute_an_unknown_resource_owner(source: str) -> None:
-    assert _called_imports(ast.parse(source), "services.agent_runner.agent_ops.daemon") == []
-    assert _daemon_literals(source, module="services.agent_runner.agent_ops.daemon") == {}
+def test_the_literal_finder_does_not_attribute_an_unknown_resource_owner(tmp_path: Path) -> None:
+    repo = _seed_boot(tmp_path)
+    cases = (
+        "from pkg import boot as owned\nowned = other\nowned.write_pidfile(config, runtime=runtime)\n",
+        "from pkg import boot as owned\ndef main(owned):\n    owned.write_pidfile(config, runtime=runtime)\n",
+        "from pkg import boot as owned\ndef main():\n    owned = other\n    owned.write_pidfile(config, runtime=runtime)\n",
+        "from pkg import boot as owned\nother.write_pidfile(config, runtime=runtime)\n",
+        "from pkg import boot as owned\nfrom other import resources as owned\nowned.write_pidfile(config, runtime=runtime)\n",
+    )
+    for source in cases:
+        assert _called_imports(ast.parse(source), "pkg.daemon") == []
+        assert _daemon_literals(source, module="pkg.daemon", repo_root=repo) == {}
 
 
 def test_the_public_probe_builder_is_still_the_roster_door() -> None:

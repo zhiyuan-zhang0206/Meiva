@@ -87,8 +87,3 @@ def test_fresh_cli_executables_stay_quiet(executable: str, tmp_path: Path) -> No
 def test_no_agent_child_prepares_before_main_without_telemetry(tmp_path: Path) -> None:
     observed = run_probe("no_agent_child", tmp_path / "home")
     assert observed == {"records": [], "loaded": []}
-
-
-def test_fresh_ops_prepares_before_configuration(tmp_path: Path) -> None:
-    observed = run_probe("fresh_ops", tmp_path / "home")
-    assert observed == {"reached": True, "records": []}
