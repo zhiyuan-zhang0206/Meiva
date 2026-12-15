@@ -379,6 +379,15 @@ def deferred_clock_now() -> datetime:
     return Clock.from_settings().now()
 
 
+def _env_machine_name() -> str:
+    from base.cluster.machine import MachineNameMissing
+
+    raw = os.environ.get("MEIVA_MACHINE_NAME", "").strip()
+    if not raw:
+        raise MachineNameMissing("MEIVA_MACHINE_NAME is not set in the process environment")
+    return raw
+
+
 # meiva:note
 # The label a process gets when the SDK is what brought it here: `process_name()` documents
 # `sdk` as "a process that used the SDK without running a boot seam". Bound on plugin load, not
@@ -397,6 +406,7 @@ def bind_sdk_identity(home: Path) -> bool:
         home=home,
         now=deferred_clock_now,
         deployed_sha=LoadedCommit.capture().sha,
+        machine_reader=_env_machine_name,
     )
 
 
