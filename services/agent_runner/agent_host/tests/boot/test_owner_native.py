@@ -113,7 +113,7 @@ def _incarnation(inbox_id: int) -> RuntimeIncarnation:
 
 def _install_failure(host: OwnerLocalWrites) -> None:
     with host.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = conn.execute("""CREATE TRIGGER refuse_native_reply BEFORE UPDATE ON owner_turns
+        _ = conn.execute("""CREATE TRIGGER refuse_native_reply BEFORE UPDATE ON host_turns
              WHEN NEW.status = 'completed' BEGIN SELECT RAISE(ABORT, 'refused'); END""")
 
 
@@ -323,7 +323,7 @@ def _interrupt_outcome(host: OwnerLocalWrites, inbox_id: int) -> tuple[object, o
     with host.local_turn_transaction(AGENT, write=False) as (conn, _):
         row = object_of(
             conn.execute(
-                "SELECT outcome, checkpoint_id FROM owner_native_stops "
+                "SELECT outcome, checkpoint_id FROM host_native_stops "
                 "WHERE inbox_id = ? AND kind = 'interrupt'",
                 (inbox_id,),
             ).fetchone

@@ -277,7 +277,7 @@ async def test_legacy_antigravity_timestamp_requires_a_bound_input(tmp_path: Pat
     assert executor.read_page(AGENT, limit=1) == (new,)
 
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = conn.execute("DROP TABLE owner_inbox_received")
+        _ = conn.execute("DROP TABLE host_inbox_received")
     (legacy,) = executor.read_page(AGENT, limit=1)
     assert legacy.received_at is None and legacy.fact.receipt == receipt
     assert not writes.accept(request).inserted
@@ -426,7 +426,7 @@ async def test_harness_handoff_keeps_public_history_and_accepts_the_first_peer_c
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         fact = read_inbound_fact(conn, AGENT, 1)
         assert fact is not None and has_published_reply(conn, fact, 0)
-        _ = conn.execute("DELETE FROM owner_inbox_received WHERE inbox_id = ?", (1,))
+        _ = conn.execute("DELETE FROM host_inbox_received WHERE inbox_id = ?", (1,))
     work = adapter.read_work_steps(AGENT, previous, fact.receipt.inbox_operation_id)
     assert work is not None and work[0] == "old answer"
     assert [item.source for item in work[1] if item.kind == "agent_code"] == ["web_search"]

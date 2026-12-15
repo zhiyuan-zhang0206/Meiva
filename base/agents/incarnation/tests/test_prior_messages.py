@@ -21,7 +21,7 @@ def _write_messages(database: Path, contents: list[str]) -> None:
     with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
         install_prior_chat_schema(conn)
         _ = conn.executemany(
-            "INSERT INTO owner_prior_chat_messages "
+            "INSERT INTO host_prior_chat_messages "
             "(agent, generation, position, id, role, content, created_at) "
             "VALUES (?, 0, ?, ?, 'user', ?, '2026-12-13T00:00:00Z')",
             [
@@ -45,7 +45,7 @@ def test_prior_page_byte_limit_keeps_the_remaining_rows_reachable(tmp_path: Path
 
     with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
         _ = conn.execute(
-            "UPDATE owner_prior_chat_messages SET content = content || 'x' WHERE position = 2"
+            "UPDATE host_prior_chat_messages SET content = content || 'x' WHERE position = 2"
         )
     with (
         read_transaction(database, timeout_s=5.0) as conn,
@@ -67,7 +67,7 @@ def test_prior_cursor_is_bound_to_the_scope_and_page_boundary(tmp_path: Path) ->
 
     with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
         _ = conn.execute(
-            "UPDATE owner_prior_chat_messages SET id = ? WHERE position = 2", (f"{66:064x}",)
+            "UPDATE host_prior_chat_messages SET id = ? WHERE position = 2", (f"{66:064x}",)
         )
     with (
         read_transaction(database, timeout_s=5.0) as conn,
@@ -81,7 +81,7 @@ def test_latest_prior_reply_preserves_position_and_skips_user_mail(tmp_path: Pat
     _write_messages(database, ["previous user", "restored output", "latest question"])
     with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
         _ = conn.execute(
-            "UPDATE owner_prior_chat_messages SET role = 'assistant' WHERE position = 2"
+            "UPDATE host_prior_chat_messages SET role = 'assistant' WHERE position = 2"
         )
     with read_transaction(database, timeout_s=5.0) as conn:
         assert read_latest_prior_reply(conn, _AGENT, 0) == "restored output"

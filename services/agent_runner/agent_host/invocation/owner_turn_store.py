@@ -7,6 +7,7 @@ from sqlite3 import Connection
 
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.sqlite_store import HostInboundFact, read_inbound_received_times
+from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnFailure,
@@ -16,8 +17,8 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
 )
 
 _SCHEMA = """
-CREATE TABLE IF NOT EXISTS owner_turns (
-    inbox_id INTEGER PRIMARY KEY REFERENCES owner_inbox (id),
+CREATE TABLE IF NOT EXISTS host_turns (
+    inbox_id INTEGER PRIMARY KEY REFERENCES host_inbox (id),
     inbox_operation_id TEXT NOT NULL UNIQUE CHECK (length(inbox_operation_id) = 64),
     receipt_digest TEXT NOT NULL CHECK (length(receipt_digest) = 64),
     generation INTEGER NOT NULL CHECK (generation >= 0),
@@ -53,13 +54,13 @@ _COLUMNS = (
 )
 _SELECT = (
     "SELECT inbox_id, inbox_operation_id, receipt_digest, generation, status, "
-    "result_json, publication_id, failure_reason FROM owner_turns"
+    "result_json, publication_id, failure_reason FROM host_turns"
 )
 
 
 _WORK_SCHEMA = """
-CREATE TABLE IF NOT EXISTS owner_turn_work_items (
-    inbox_id INTEGER NOT NULL REFERENCES owner_turns(inbox_id),
+CREATE TABLE IF NOT EXISTS host_turn_work_items (
+    inbox_id INTEGER NOT NULL REFERENCES host_turns(inbox_id),
     generation INTEGER NOT NULL,
     item_id TEXT NOT NULL,
     item_json TEXT NOT NULL,
@@ -68,8 +69,8 @@ CREATE TABLE IF NOT EXISTS owner_turn_work_items (
 ) STRICT
 """
 _TIMING_SCHEMA = """
-CREATE TABLE IF NOT EXISTS owner_turn_timing (
-    inbox_id INTEGER PRIMARY KEY REFERENCES owner_turns(inbox_id),
+CREATE TABLE IF NOT EXISTS host_turn_timing (
+    inbox_id INTEGER PRIMARY KEY REFERENCES host_turns(inbox_id),
     started_at TEXT NOT NULL,
     ended_at TEXT
 ) STRICT
@@ -86,9 +87,11 @@ def _has_column(conn: Connection, table: str, column: str) -> bool:
 
 
 def _ensure_work_schema(conn: Connection) -> None:
-    _ = conn.execute(_WORK_SCHEMA)
-    if not _has_column(conn, "owner_turn_work_items", "ordinal"):
-        _ = conn.execute("ALTER TABLE owner_turn_work_items ADD COLUMN ordinal INTEGER")
+    if not _table_exists(conn, "host_turn_work_items"):
+        _ = migrate_agent_db(conn)
+        _ = conn.execute(_WORK_SCHEMA)
+    if not _has_column(conn, "host_turn_work_items", "ordinal"):
+        _ = conn.execute("ALTER TABLE host_turn_work_items ADD COLUMN ordinal INTEGER")
 
 
 def write_work_step(
@@ -104,13 +107,13 @@ def write_work_step(
     _ensure_work_schema(conn)
     cursor = conn.execute(
         """
-        INSERT INTO owner_turn_work_items (inbox_id, generation, item_id, item_json, ordinal)
+        INSERT INTO host_turn_work_items (inbox_id, generation, item_id, item_json, ordinal)
         VALUES (?, ?, ?, ?, ?)
         ON CONFLICT (generation, inbox_id, item_id) DO UPDATE SET
             item_json = excluded.item_json,
-            ordinal = COALESCE(owner_turn_work_items.ordinal, excluded.ordinal)
-        WHERE owner_turn_work_items.item_json <> excluded.item_json
-           OR (owner_turn_work_items.ordinal IS NULL AND excluded.ordinal IS NOT NULL)
+            ordinal = COALESCE(host_turn_work_items.ordinal, excluded.ordinal)
+        WHERE host_turn_work_items.item_json <> excluded.item_json
+           OR (host_turn_work_items.ordinal IS NULL AND excluded.ordinal IS NOT NULL)
         """,
         (inbox_id, generation, item.item_id, item.model_dump_json(exclude_none=True), ordinal),
     )
@@ -120,17 +123,17 @@ def write_work_step(
 def read_work_steps(
     conn: Connection, generation: int, inbox_ids: Sequence[int]
 ) -> dict[int, tuple[TimelineItem, ...]]:
-    if not inbox_ids or not _table_exists(conn, "owner_turn_work_items"):
+    if not inbox_ids or not _table_exists(conn, "host_turn_work_items"):
         return {}
     order_clause = (
         "ORDER BY inbox_id, COALESCE(ordinal, rowid), rowid"
-        if _has_column(conn, "owner_turn_work_items", "ordinal")
+        if _has_column(conn, "host_turn_work_items", "ordinal")
         else "ORDER BY inbox_id, rowid"
     )
     rows = object_sequence(
         conn.execute(
             f"""
-        SELECT inbox_id, item_json FROM owner_turn_work_items
+        SELECT inbox_id, item_json FROM host_turn_work_items
         WHERE generation = ? AND inbox_id IN (SELECT value FROM json_each(?))
         {order_clause}
         """,  # noqa: S608
@@ -157,17 +160,18 @@ def _table_exists(conn: Connection, name: str) -> bool:
 
 
 def start_turn_timing(conn: Connection, inbox_id: int, now: datetime) -> None:
+    _ = migrate_agent_db(conn)
     _ = conn.execute(_TIMING_SCHEMA)
     _ = conn.execute(
-        "INSERT INTO owner_turn_timing (inbox_id, started_at) VALUES (?, ?)",
+        "INSERT INTO host_turn_timing (inbox_id, started_at) VALUES (?, ?)",
         (inbox_id, now.astimezone(UTC).isoformat()),
     )
 
 
 def end_turn_timing(conn: Connection, inbox_id: int, now: datetime) -> None:
-    if _table_exists(conn, "owner_turn_timing"):
+    if _table_exists(conn, "host_turn_timing"):
         _ = conn.execute(
-            "UPDATE owner_turn_timing SET ended_at = ? WHERE inbox_id = ? AND started_at <= ?",
+            "UPDATE host_turn_timing SET ended_at = ? WHERE inbox_id = ? AND started_at <= ?",
             (now.astimezone(UTC).isoformat(), inbox_id, now.astimezone(UTC).isoformat()),
         )
 
@@ -175,12 +179,12 @@ def end_turn_timing(conn: Connection, inbox_id: int, now: datetime) -> None:
 def read_turn_timings(
     conn: Connection, inbox_ids: Sequence[int]
 ) -> dict[int, tuple[str, str | None]]:
-    if not inbox_ids or not _table_exists(conn, "owner_turn_timing"):
+    if not inbox_ids or not _table_exists(conn, "host_turn_timing"):
         return {}
     rows = object_sequence(
         conn.execute(
             """
-        SELECT inbox_id, started_at, ended_at FROM owner_turn_timing
+        SELECT inbox_id, started_at, ended_at FROM host_turn_timing
         WHERE inbox_id IN (SELECT value FROM json_each(?))
         """,
             (json.dumps(tuple(inbox_ids)),),
@@ -199,8 +203,9 @@ def read_turn_timings(
 def record_directory_activity(conn: Connection, happened_at: datetime) -> None:
     if not conn.in_transaction or happened_at.utcoffset() is None:
         raise ValueError("directory activity requires a committed turn transaction and aware clock")
+    _ = migrate_agent_db(conn)
     _ = conn.execute("""
-        CREATE TABLE IF NOT EXISTS owner_directory_activity (
+        CREATE TABLE IF NOT EXISTS host_directory_activity (
             singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
             revision INTEGER NOT NULL CHECK (revision > 0),
             last_active_at TEXT NOT NULL
@@ -208,7 +213,7 @@ def record_directory_activity(conn: Connection, happened_at: datetime) -> None:
         """)
     _ = conn.execute(
         """
-        INSERT INTO owner_directory_activity (singleton, revision, last_active_at) VALUES (1, 1, ?)
+        INSERT INTO host_directory_activity (singleton, revision, last_active_at) VALUES (1, 1, ?)
         ON CONFLICT(singleton) DO UPDATE SET
             revision = revision + 1, last_active_at = max(last_active_at, excluded.last_active_at)
         """,
@@ -218,11 +223,11 @@ def record_directory_activity(conn: Connection, happened_at: datetime) -> None:
 
 def read_directory_activity(conn: Connection) -> tuple[int, datetime] | None:
     table = conn.execute(
-        "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'owner_directory_activity'"
+        "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'host_directory_activity'"
     )
     if table.fetchone() is None:
         return None
-    found = conn.execute("SELECT revision, last_active_at FROM owner_directory_activity")
+    found = conn.execute("SELECT revision, last_active_at FROM host_directory_activity")
     match object_of(found.fetchall):
         case [(int() as revision, str() as timestamp)] if revision > 0:
             parsed = datetime.fromisoformat(timestamp)
@@ -234,21 +239,25 @@ def read_directory_activity(conn: Connection) -> tuple[int, datetime] | None:
 
 
 def ensure_turn_schema(conn: Connection) -> None:
+    _ = migrate_agent_db(conn)
     _ = conn.execute(_SCHEMA)
 
 
 def upgrade_turn_schema_for_interruption(conn: Connection) -> None:
     if not conn.in_transaction:
         raise ValueError("turn journal upgrade requires an Owner write transaction")
+    _ = migrate_agent_db(conn)
     actual = object_of(
         conn.execute(
-            "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'owner_turns'"
+            "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'host_turns'"
         ).fetchone
     )
     match actual:
         case (str() as sql,):
-            schema = sql.strip().replace(
-                'CREATE TABLE "owner_turns"', "CREATE TABLE owner_turns", 1
+            schema = (
+                sql.strip()
+                .replace('CREATE TABLE "host_turns"', "CREATE TABLE host_turns", 1)
+                .replace('REFERENCES "host_inbox"', "REFERENCES host_inbox", 1)
             )
         case _:
             raise ValueError("turn journal does not have a valid table definition")
@@ -268,31 +277,31 @@ def upgrade_turn_schema_for_interruption(conn: Connection) -> None:
 
 
 def _stored_turn_schema(statement: str) -> str:
-    return statement.strip().replace("IF NOT EXISTS owner_turns", "owner_turns", 1)
+    return statement.strip().replace("IF NOT EXISTS host_turns", "host_turns", 1)
 
 
 def _rebuild_turn_journal(conn: Connection) -> None:
     objects = object_sequence(
         conn.execute(
-            "SELECT sql FROM sqlite_schema WHERE tbl_name = 'owner_turns' "
+            "SELECT sql FROM sqlite_schema WHERE tbl_name = 'host_turns' "
             "AND type IN ('index', 'trigger') AND sql IS NOT NULL ORDER BY type, name"
         ).fetchall()
     )
-    _ = conn.execute(_SCHEMA.replace("IF NOT EXISTS owner_turns", "owner_turns_upgrade", 1))
+    _ = conn.execute(_SCHEMA.replace("IF NOT EXISTS host_turns", "host_turns_upgrade", 1))
     _ = conn.execute(
-        f"INSERT INTO owner_turns_upgrade ({_COLUMNS}) SELECT {_COLUMNS} FROM owner_turns"  # noqa: S608
+        f"INSERT INTO host_turns_upgrade ({_COLUMNS}) SELECT {_COLUMNS} FROM host_turns"  # noqa: S608
     )
     if (
         object_of(
             conn.execute(
-                f"SELECT {_COLUMNS} FROM owner_turns EXCEPT SELECT {_COLUMNS} FROM owner_turns_upgrade"  # noqa: S608
+                f"SELECT {_COLUMNS} FROM host_turns EXCEPT SELECT {_COLUMNS} FROM host_turns_upgrade"  # noqa: S608
             ).fetchone
         )
         is not None
     ):
         raise ValueError("turn journal upgrade changed existing turn rows")
-    _ = conn.execute("DROP TABLE owner_turns")
-    _ = conn.execute("ALTER TABLE owner_turns_upgrade RENAME TO owner_turns")
+    _ = conn.execute("DROP TABLE host_turns")
+    _ = conn.execute("ALTER TABLE host_turns_upgrade RENAME TO host_turns")
     for row in objects:
         match row:
             case (str() as sql,):
@@ -304,7 +313,7 @@ def _rebuild_turn_journal(conn: Connection) -> None:
 def has_turn_schema(conn: Connection) -> bool:
     return object_of(
         conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'owner_turns'"
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'host_turns'"
         ).fetchone
     ) == (1,)
 
@@ -317,13 +326,14 @@ def read_turn(conn: Connection, inbox_id: int) -> OwnerTurnRecord | None:
 def record_cancel_request(conn: Connection, record: OwnerTurnRecord) -> OwnerTurnRecord:
     if record.status is not OwnerTurnStatus.RUNNING:
         return record
+    _ = migrate_agent_db(conn)
     _ = conn.execute("""
-        CREATE TABLE IF NOT EXISTS owner_turn_cancel_requests (
-            inbox_id INTEGER PRIMARY KEY REFERENCES owner_turns(inbox_id)
+        CREATE TABLE IF NOT EXISTS host_turn_cancel_requests (
+            inbox_id INTEGER PRIMARY KEY REFERENCES host_turns(inbox_id)
         ) STRICT
         """)
     _ = conn.execute(
-        "INSERT INTO owner_turn_cancel_requests (inbox_id) VALUES (?) "
+        "INSERT INTO host_turn_cancel_requests (inbox_id) VALUES (?) "
         "ON CONFLICT(inbox_id) DO NOTHING",
         (record.inbox_id,),
     )
@@ -333,13 +343,13 @@ def record_cancel_request(conn: Connection, record: OwnerTurnRecord) -> OwnerTur
 def _with_cancel_request(conn: Connection, record: OwnerTurnRecord) -> OwnerTurnRecord:
     if object_of(
         conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='owner_turn_cancel_requests'"
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='host_turn_cancel_requests'"
         ).fetchone
     ) != (1,):
         return record
     found = object_of(
         conn.execute(
-            "SELECT 1 FROM owner_turn_cancel_requests WHERE inbox_id = ?", (record.inbox_id,)
+            "SELECT 1 FROM host_turn_cancel_requests WHERE inbox_id = ?", (record.inbox_id,)
         ).fetchone
     )
     return replace(record, cancel_requested=found == (1,))
@@ -350,16 +360,16 @@ def read_by_publication(conn: Connection, key: bytes) -> OwnerTurnRecord | None:
 
 
 def latest_turn(conn: Connection) -> OwnerTurnRecord | None:
-    if _table_exists(conn, "owner_turn_steering"):
+    if _table_exists(conn, "host_turn_steering"):
         root = _read(
             conn,
             """WHERE status IN ('running', 'reconciliation_required')
                AND inbox_id IN (
-                   SELECT foreground_id FROM owner_turn_steering
-                   UNION SELECT inbox_id FROM owner_turn_steering
+                   SELECT foreground_id FROM host_turn_steering
+                   UNION SELECT inbox_id FROM host_turn_steering
                )
                ORDER BY CASE WHEN inbox_id IN (
-                   SELECT foreground_id FROM owner_turn_steering
+                   SELECT foreground_id FROM host_turn_steering
                ) THEN 0 ELSE 1 END, inbox_id ASC LIMIT 1""",
         )
         if root is not None:
@@ -388,7 +398,7 @@ def set_running(conn: Connection, inbound: HostInboundFact, *, generation: int) 
     )
     _ = conn.execute(
         """
-        INSERT INTO owner_turns (inbox_id, inbox_operation_id, receipt_digest, generation, status)
+        INSERT INTO host_turns (inbox_id, inbox_operation_id, receipt_digest, generation, status)
         VALUES (?, ?, ?, ?, ?)
         """,
         (
@@ -452,7 +462,7 @@ def settle_turn(
 ) -> OwnerTurnRecord:
     cursor = conn.execute(
         """
-        UPDATE owner_turns SET status = ?, result_json = ?, publication_id = ?,
+        UPDATE host_turns SET status = ?, result_json = ?, publication_id = ?,
                                publication_key = ?, failure_reason = ?
         WHERE inbox_id = ? AND generation = ? AND status = ?
           AND inbox_operation_id = ? AND receipt_digest = ?
@@ -518,26 +528,27 @@ def _record(row: object) -> OwnerTurnRecord:
 def reserve_steered_turn(
     conn: Connection, foreground: OwnerTurnRecord, turn: OwnerTurnRecord
 ) -> None:
+    _ = migrate_agent_db(conn)
     _ = conn.execute("""
-        CREATE TABLE IF NOT EXISTS owner_turn_steering (
-            inbox_id INTEGER PRIMARY KEY REFERENCES owner_turns(inbox_id),
-            foreground_id INTEGER NOT NULL REFERENCES owner_turns(inbox_id),
+        CREATE TABLE IF NOT EXISTS host_turn_steering (
+            inbox_id INTEGER PRIMARY KEY REFERENCES host_turns(inbox_id),
+            foreground_id INTEGER NOT NULL REFERENCES host_turns(inbox_id),
             in_context INTEGER NOT NULL DEFAULT 0 CHECK (in_context IN (0, 1))
         ) STRICT
         """)
     _ = conn.execute(
-        "INSERT INTO owner_turn_steering (inbox_id, foreground_id) VALUES (?, ?)",
+        "INSERT INTO host_turn_steering (inbox_id, foreground_id) VALUES (?, ?)",
         (turn.inbox_id, foreground.inbox_id),
     )
 
 
 def steered_turns(conn: Connection, foreground_id: int) -> tuple[OwnerTurnRecord, ...]:
-    if not _table_exists(conn, "owner_turn_steering"):
+    if not _table_exists(conn, "host_turn_steering"):
         return ()
     rows = object_sequence(
         conn.execute(
             f"""{_SELECT} WHERE inbox_id IN (
-            SELECT inbox_id FROM owner_turn_steering WHERE foreground_id = ?
+            SELECT inbox_id FROM host_turn_steering WHERE foreground_id = ?
         ) ORDER BY inbox_id""",  # noqa: S608
             (foreground_id,),
         ).fetchall()
@@ -546,11 +557,11 @@ def steered_turns(conn: Connection, foreground_id: int) -> tuple[OwnerTurnRecord
 
 
 def steered_foreground(conn: Connection, inbox_id: int) -> tuple[int, bool] | None:
-    if not _table_exists(conn, "owner_turn_steering"):
+    if not _table_exists(conn, "host_turn_steering"):
         return None
     match object_of(
         conn.execute(
-            "SELECT foreground_id, in_context FROM owner_turn_steering WHERE inbox_id = ?",
+            "SELECT foreground_id, in_context FROM host_turn_steering WHERE inbox_id = ?",
             (inbox_id,),
         ).fetchone
     ):
@@ -562,18 +573,18 @@ def steered_foreground(conn: Connection, inbox_id: int) -> tuple[int, bool] | No
 
 def accept_steered_turn(conn: Connection, turn: OwnerTurnRecord) -> None:
     _ = conn.execute(
-        "UPDATE owner_turn_steering SET in_context = 1 WHERE inbox_id = ?", (turn.inbox_id,)
+        "UPDATE host_turn_steering SET in_context = 1 WHERE inbox_id = ?", (turn.inbox_id,)
     )
 
 
 def release_steered_turn(conn: Connection, turn: OwnerTurnRecord) -> None:
     removed = conn.execute(
-        "DELETE FROM owner_turn_steering WHERE inbox_id = ? AND in_context = 0",
+        "DELETE FROM host_turn_steering WHERE inbox_id = ? AND in_context = 0",
         (turn.inbox_id,),
     )
     if removed.rowcount != 1:
         raise ValueError("Only a steering reservation without context evidence can be released")
-    _ = conn.execute("DELETE FROM owner_turns WHERE inbox_id = ?", (turn.inbox_id,))
+    _ = conn.execute("DELETE FROM host_turns WHERE inbox_id = ?", (turn.inbox_id,))
 
 
 def finish_steered_group(
@@ -652,12 +663,12 @@ class OwnerTimelineEntry:
 
 
 def read_steered_foregrounds(conn: Connection, inbox_ids: Sequence[int]) -> dict[int, int]:
-    if not inbox_ids or not _table_exists(conn, "owner_turn_steering"):
+    if not inbox_ids or not _table_exists(conn, "host_turn_steering"):
         return {}
     rows = object_sequence(
         conn.execute(
             """
-        SELECT inbox_id, foreground_id FROM owner_turn_steering
+        SELECT inbox_id, foreground_id FROM host_turn_steering
         WHERE inbox_id IN (SELECT value FROM json_each(?))
         """,
             (json.dumps(tuple(inbox_ids)),),

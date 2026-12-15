@@ -122,7 +122,7 @@ def test_agent_authority_persists_scope_freeze_and_handoff_atomically(tmp_path: 
             verified_placement(origin), AuthorityStatus.FROZEN, local_node="mini"
         )
         _ = conn.execute("""
-            CREATE TEMP TRIGGER fail_authority_update BEFORE UPDATE ON owner_authority BEGIN
+            CREATE TEMP TRIGGER fail_authority_update BEFORE UPDATE ON host_authority BEGIN
                 SELECT RAISE(ABORT, 'authority write failed');
             END
         """)
@@ -141,7 +141,7 @@ def test_agent_authority_persists_scope_freeze_and_handoff_atomically(tmp_path: 
         with pytest.raises(PeerContractError, match="requires active local"):
             store.freeze_for_transfer(conn)
         assert store.read(conn) == state
-        _ = conn.execute("UPDATE owner_authority SET status = 'invalid'")
+        _ = conn.execute("UPDATE host_authority SET status = 'invalid'")
         with pytest.raises(ValueError, match="invalid"):
             _ = store.read(conn)
 

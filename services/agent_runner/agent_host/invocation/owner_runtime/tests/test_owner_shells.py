@@ -191,7 +191,7 @@ async def _run_codeact_in_turn(
 def _read_system_inbox(writes: OwnerLocalWrites) -> list[tuple[str, str, str]]:
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _state):
         rows = conn.execute(
-            "SELECT principal, kind, content FROM owner_inbox WHERE principal = 'system' ORDER BY id"
+            "SELECT principal, kind, content FROM host_inbox WHERE principal = 'system' ORDER BY id"
         ).fetchall()
     return [(str(r[0]), str(r[1]), str(r[2])) for r in rows]
 

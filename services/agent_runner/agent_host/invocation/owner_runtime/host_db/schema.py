@@ -3,9 +3,10 @@ from __future__ import annotations
 import sqlite3
 from typing import Final, TypeGuard
 
+from base.db.sqlite.agent_migration import migrate_host_db_legacy_owner_schema
 from base.host.boundary.untyped import object_sequence
 
-HOST_SCHEMA_VERSION: Final[int] = 9
+HOST_SCHEMA_VERSION: Final[int] = 10
 
 _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
     """
@@ -497,6 +498,7 @@ def ensure_host_schema(
     if ext_pks.get("alias") == 1 or ext_pks.get("uuid") == 0:
         _migrate_external_agents_v5_to_v6(conn)
     _migrate_external_schedules_v7_to_v8(conn)
+    _ = migrate_host_db_legacy_owner_schema(conn)
     reply_cols = _table_columns(conn, "external_agent_replies")
     if "suggestions_json" not in reply_cols:
         _ = conn.execute(

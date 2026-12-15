@@ -23,6 +23,7 @@ from base.api_contracts.question import (
     validate_answer,
 )
 from base.cluster.authority.peer_contract.trust import body_digest, canonical_json
+from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.owner_local import (
     OwnerLocalWrites,
@@ -33,7 +34,7 @@ from .operator_contracts import OperatorAgentTarget, OperatorAnswerQuestions, op
 
 _MAX_OPEN = 32
 _SCHEMA = """
-CREATE TABLE IF NOT EXISTS owner_questions (
+CREATE TABLE IF NOT EXISTS host_questions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     generation INTEGER NOT NULL,
     item TEXT NOT NULL,
@@ -42,7 +43,7 @@ CREATE TABLE IF NOT EXISTS owner_questions (
 ) STRICT
 """
 _OPERATIONS = """
-CREATE TABLE IF NOT EXISTS owner_question_operations (
+CREATE TABLE IF NOT EXISTS host_question_operations (
     generation INTEGER NOT NULL,
     action TEXT NOT NULL,
     operation_key TEXT NOT NULL,
@@ -73,14 +74,14 @@ _INBOX_ID = TypeAdapter(int)
 def _open(conn: Connection, generation: int) -> list[PendingQuestion]:
     table = object_of(
         conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='owner_questions'"
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='host_questions'"
         ).fetchone
     )
     if table is None:
         return []
     rows = object_sequence(
         conn.execute(
-            "SELECT item FROM owner_questions WHERE generation=? AND resolution IS NULL ORDER BY id",
+            "SELECT item FROM host_questions WHERE generation=? AND resolution IS NULL ORDER BY id",
             (generation,),
         ).fetchall()
     )
@@ -100,7 +101,7 @@ def _receipt(
 ) -> str | None:
     row = object_of(
         conn.execute(
-            "SELECT digest, result FROM owner_question_operations "
+            "SELECT digest, result FROM host_question_operations "
             "WHERE generation=? AND action=? AND operation_key=?",
             (generation, action, key.value),
         ).fetchone
@@ -118,7 +119,7 @@ def _record(
     conn: Connection, generation: int, action: str, key: OperationKey, digest: str, result: bytes
 ) -> None:
     _ = conn.execute(
-        "INSERT INTO owner_question_operations "
+        "INSERT INTO host_question_operations "
         "(generation, action, operation_key, digest, result) VALUES (?, ?, ?, ?, ?)",
         (generation, action, key.value, digest, result.decode()),
     )
@@ -161,6 +162,7 @@ class OwnerQuestions:
             if not state.writable:
                 raise NotCurrentHostError("Questions require the current writable Owner")
             authorize(conn, generation)
+            _ = migrate_agent_db(conn)
             _ = conn.execute(_SCHEMA)
             _ = conn.execute(_OPERATIONS)
             previous = _receipt(conn, generation, "ask", key, digest)
@@ -172,7 +174,7 @@ class OwnerQuestions:
             created_at = self.now()
             for item in body.questions:
                 insert = conn.execute(
-                    "INSERT INTO owner_questions(generation, item) VALUES(?, '')", (generation,)
+                    "INSERT INTO host_questions(generation, item) VALUES(?, '')", (generation,)
                 )
                 identifier = insert.lastrowid
                 if identifier is None:
@@ -185,7 +187,7 @@ class OwnerQuestions:
                     question=item.question,
                 )
                 _ = conn.execute(
-                    "UPDATE owner_questions SET item=? WHERE id=?",
+                    "UPDATE host_questions SET item=? WHERE id=?",
                     (question.model_dump_json(), identifier),
                 )
                 ids.append(identifier)
@@ -202,13 +204,13 @@ class OwnerQuestions:
                 row = (
                     object_of(
                         conn.execute(
-                            "SELECT resolution FROM owner_questions WHERE generation=? AND id=?",
+                            "SELECT resolution FROM host_questions WHERE generation=? AND id=?",
                             (generation, question_id),
                         ).fetchone
                     )
                     if object_of(
                         conn.execute(
-                            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='owner_questions'"
+                            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='host_questions'"
                         ).fetchone
                     )
                     is not None
@@ -220,7 +222,7 @@ class OwnerQuestions:
                     raise KeyError(question_id)
                 raise OperationKeyConflictError("The user has already resolved this question")
             _ = conn.execute(
-                "UPDATE owner_questions SET resolution='withdrawn' WHERE id=?", (question_id,)
+                "UPDATE host_questions SET resolution='withdrawn' WHERE id=?", (question_id,)
             )
 
     def answer(
@@ -242,6 +244,7 @@ class OwnerQuestions:
             generation = state.placement.generation
             if not state.writable:
                 raise NotCurrentHostError("Question answers require the current writable Owner")
+            _ = migrate_agent_db(conn)
             _ = conn.execute(_OPERATIONS)
             previous = _receipt(conn, generation, "answer", key, digest)
             if previous is not None:
@@ -254,7 +257,7 @@ class OwnerQuestions:
                 for question, result in zip(open_questions, ordered, strict=True):
                     reply, resolution, answer = _resolve(question, result)
                     _ = conn.execute(
-                        "UPDATE owner_questions SET resolution=?, answer=? WHERE id=?",
+                        "UPDATE host_questions SET resolution=?, answer=? WHERE id=?",
                         (resolution, answer, question.id),
                     )
                     blocks.append(f'Re: question #{question.id} "{question.title}"\n\n{reply}')

@@ -84,6 +84,42 @@ def _entry(config: NodeConfig, base: AgentConfig, harness: Harness) -> AgentConf
     )
 
 
+def _migrate_runtime_overrides(conn: Connection) -> None:
+    # domain-owner-ok: sqlite migration from legacy owner schema
+    has_old = (
+        conn.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'owner_runtime_overrides'"
+        ).fetchone()
+        is not None
+    )
+    if not has_old:
+        return
+    has_new = (
+        conn.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'host_runtime_overrides'"
+        ).fetchone()
+        is not None
+    )
+    if has_new:
+        # domain-owner-ok: sqlite migration from legacy owner schema
+        raise RuntimeError(
+            "cannot rename owner_runtime_overrides: host_runtime_overrides already exists"
+        )
+    # domain-owner-ok: sqlite migration from legacy owner schema
+    _ = conn.execute("ALTER TABLE owner_runtime_overrides RENAME TO host_runtime_overrides")
+
+
+def _ensure_overrides_schema(conn: Connection) -> None:
+    _migrate_runtime_overrides(conn)
+    _ = conn.execute("""
+        CREATE TABLE IF NOT EXISTS host_runtime_overrides (
+            agent TEXT PRIMARY KEY,
+            pin TEXT,
+            switched INTEGER NOT NULL CHECK (switched IN (0, 1))
+        ) STRICT
+    """)
+
+
 class RuntimeStore:
     def __init__(self, writes: OwnerLocalWrites, config: NodeConfig) -> None:
         self.writes = writes
@@ -96,14 +132,8 @@ class RuntimeStore:
         node = self.writes.node
         os.close(open_private_file(str(self.database), os.O_RDWR | os.O_CREAT))
         with node.commit_gate, self._write() as conn:
-            _ = conn.execute("""
-                CREATE TABLE IF NOT EXISTS owner_runtime_overrides (
-                    agent TEXT PRIMARY KEY,
-                    pin TEXT,
-                    switched INTEGER NOT NULL CHECK (switched IN (0, 1))
-                ) STRICT
-            """)
-            cursor = conn.execute("SELECT agent, pin, switched FROM owner_runtime_overrides")
+            _ensure_overrides_schema(conn)
+            cursor = conn.execute("SELECT agent, pin, switched FROM host_runtime_overrides")
             rows = TypeAdapter(list[tuple[str, str | None, int]]).validate_python(
                 object_of(cursor.fetchall), strict=True
             )
@@ -127,8 +157,10 @@ class RuntimeStore:
             raise ValueError("Agent runtime database must belong to the locked Owner home")
         if not database.is_file():
             return entry
-        with node.commit_gate, read_transaction(database, timeout_s=node.timeout_s) as conn:
-            previous = latest_completed(conn) if has_turn_schema(conn) else None
+        with node.commit_gate:
+            self.writes.ensure_agent_migrated(database)
+            with read_transaction(database, timeout_s=node.timeout_s) as conn:
+                previous = latest_completed(conn) if has_turn_schema(conn) else None
         if previous is None or previous.result is None:
             return entry
         handoff = entry.external_handoff
@@ -170,14 +202,15 @@ class RuntimeStore:
         previous = self.saved.get(agent)
         switched = switched or (previous is not None and previous.switched)
         with self.writes.node.commit_gate, self._write() as conn:
+            _ensure_overrides_schema(conn)
             if pin is None and not switched:
                 _ = conn.execute(
-                    "DELETE FROM owner_runtime_overrides WHERE agent = ?", (str(agent),)
+                    "DELETE FROM host_runtime_overrides WHERE agent = ?", (str(agent),)
                 )
             else:
                 _ = conn.execute(
                     """
-                    INSERT INTO owner_runtime_overrides (agent, pin, switched) VALUES (?, ?, ?)
+                    INSERT INTO host_runtime_overrides (agent, pin, switched) VALUES (?, ?, ?)
                     ON CONFLICT(agent) DO UPDATE SET pin = excluded.pin, switched = excluded.switched
                 """,
                     (str(agent), None if pin is None else pin.model_dump_json(), int(switched)),

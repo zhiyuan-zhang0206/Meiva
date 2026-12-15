@@ -11,6 +11,7 @@ from base.cluster.authority.peer_contract.trust import (
     PeerContractError,
     body_digest,
 )
+from base.db.sqlite.agent_migration import migrate_host_number_tables
 from base.host.boundary.untyped import object_of
 
 
@@ -41,16 +42,16 @@ class AgentNumberStore:
         _ = self.source.alias(self.node, 0)
 
     def initialize(self, conn: Connection) -> None:
-        # domain-owner-ok: SQLite table names (owner_agent_number_head, owner_agent_numbers, owner_remote_agent_numbers) are preserved until Wave 2B migration
+        _ = migrate_host_number_tables(conn)
         _ = conn.execute("""
-            CREATE TABLE IF NOT EXISTS owner_agent_number_head (
+            CREATE TABLE IF NOT EXISTS host_agent_number_head (
                 singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
                 namespace TEXT NOT NULL,
                 next_ordinal INTEGER NOT NULL CHECK (next_ordinal >= 0)
             ) STRICT
         """)
         _ = conn.execute("""
-            CREATE TABLE IF NOT EXISTS owner_agent_numbers (
+            CREATE TABLE IF NOT EXISTS host_agent_numbers (
                 operation_digest TEXT PRIMARY KEY,
                 intent_digest TEXT NOT NULL,
                 agent TEXT UNIQUE NOT NULL,
@@ -58,7 +59,7 @@ class AgentNumberStore:
             ) STRICT
         """)
         _ = conn.execute("""
-            CREATE TABLE IF NOT EXISTS owner_remote_agent_numbers (
+            CREATE TABLE IF NOT EXISTS host_remote_agent_numbers (
                 agent TEXT PRIMARY KEY,
                 alias INTEGER UNIQUE NOT NULL CHECK (alias > 0)
             ) STRICT
@@ -67,13 +68,13 @@ class AgentNumberStore:
             f"{self.node}:{self.source.source_sha256}:{self.source.alias(self.node, 0)}".encode()
         )
         _ = conn.execute(
-            "INSERT INTO owner_agent_number_head (singleton, namespace, next_ordinal) "
+            "INSERT INTO host_agent_number_head (singleton, namespace, next_ordinal) "
             "VALUES (1, ?, 0) ON CONFLICT DO NOTHING",
             (namespace,),
         )
         row = object_of(
             conn.execute(
-                "SELECT namespace FROM owner_agent_number_head WHERE singleton = 1"
+                "SELECT namespace FROM host_agent_number_head WHERE singleton = 1"
             ).fetchone
         )
         if row != (namespace,):
@@ -90,7 +91,7 @@ class AgentNumberStore:
             raise PeerContractError("Agent numbers require a local write transaction")
         row = object_of(
             conn.execute(
-                "SELECT intent_digest, agent, alias FROM owner_agent_numbers WHERE operation_digest = ?",
+                "SELECT intent_digest, agent, alias FROM host_agent_numbers WHERE operation_digest = ?",
                 (operation_digest,),
             ).fetchone
         )
@@ -104,7 +105,7 @@ class AgentNumberStore:
 
         head = object_of(
             conn.execute(
-                "UPDATE owner_agent_number_head SET next_ordinal = next_ordinal + 1 "
+                "UPDATE host_agent_number_head SET next_ordinal = next_ordinal + 1 "
                 "WHERE singleton = 1 RETURNING next_ordinal - 1"
             ).fetchone
         )
@@ -117,7 +118,7 @@ class AgentNumberStore:
         if agent.version != 7:
             raise PeerContractError("Agent number allocation requires a UUIDv7 birth")
         _ = conn.execute(
-            "INSERT INTO owner_agent_numbers (operation_digest, intent_digest, agent, alias) "
+            "INSERT INTO host_agent_numbers (operation_digest, intent_digest, agent, alias) "
             "VALUES (?, ?, ?, ?)",
             (operation_digest, intent_digest, str(agent), alias),
         )
@@ -135,12 +136,12 @@ class AgentNumberStore:
         if existing_alias is not None or existing_agent is not None:
             raise AgentNumberConflictError("Remote Agent number conflicts with an existing binding")
         _ = conn.execute(
-            "INSERT INTO owner_remote_agent_numbers (agent, alias) VALUES (?, ?)",
+            "INSERT INTO host_remote_agent_numbers (agent, alias) VALUES (?, ?)",
             (str(agent), alias),
         )
 
     def remote_agents(self, conn: Connection) -> tuple[UUID, ...]:
-        cursor = conn.execute("SELECT agent FROM owner_remote_agent_numbers")
+        cursor = conn.execute("SELECT agent FROM host_remote_agent_numbers")
         result: list[UUID] = []
         while (row := object_of(cursor.fetchone)) is not None:
             match row:
@@ -152,8 +153,8 @@ class AgentNumberStore:
 
     def number(self, conn: Connection, agent: UUID) -> int | None:
         for query in (
-            "SELECT alias FROM owner_agent_numbers WHERE agent = ?",
-            "SELECT alias FROM owner_remote_agent_numbers WHERE agent = ?",
+            "SELECT alias FROM host_agent_numbers WHERE agent = ?",
+            "SELECT alias FROM host_remote_agent_numbers WHERE agent = ?",
         ):
             match object_of(conn.execute(query, (str(agent),)).fetchone):
                 case (int() as alias,):
@@ -166,8 +167,8 @@ class AgentNumberStore:
 
     def agent(self, conn: Connection, alias: int) -> UUID | None:
         for query in (
-            "SELECT agent FROM owner_agent_numbers WHERE alias = ?",
-            "SELECT agent FROM owner_remote_agent_numbers WHERE alias = ?",
+            "SELECT agent FROM host_agent_numbers WHERE alias = ?",
+            "SELECT agent FROM host_remote_agent_numbers WHERE alias = ?",
         ):
             match object_of(conn.execute(query, (alias,)).fetchone):
                 case (str() as agent,):

@@ -3,6 +3,7 @@ from sqlite3 import Connection
 from uuid import UUID
 
 from base.agents.inbox.host_write import OperationKeyConflictError
+from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of
 
 from .agent_call_wire import Selection
@@ -13,8 +14,9 @@ def interrupt_intent(
 ) -> Selection | None:
     digest = sha256(message.encode()).hexdigest()
     if selection is not None:
+        _ = migrate_agent_db(conn)
         _ = conn.execute("""
-            CREATE TABLE IF NOT EXISTS owner_interrupt_intents (
+            CREATE TABLE IF NOT EXISTS host_interrupt_intents (
                 operation_key TEXT PRIMARY KEY,
                 target TEXT NOT NULL,
                 digest TEXT NOT NULL,
@@ -23,21 +25,21 @@ def interrupt_intent(
             ) STRICT
             """)
         _ = conn.execute(
-            "INSERT INTO owner_interrupt_intents "
+            "INSERT INTO host_interrupt_intents "
             "(operation_key, target, digest, generation, inbox_id) VALUES (?, ?, ?, ?, ?) "
             "ON CONFLICT(operation_key) DO NOTHING",
             (key, str(target), digest, selection.generation, selection.inbox_id),
         )
     elif (
         conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='owner_interrupt_intents'"
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='host_interrupt_intents'"
         ).fetchone()
         is None
     ):
         return None
     row = object_of(
         conn.execute(
-            "SELECT target, digest, generation, inbox_id FROM owner_interrupt_intents WHERE operation_key=?",
+            "SELECT target, digest, generation, inbox_id FROM host_interrupt_intents WHERE operation_key=?",
             (key,),
         ).fetchone
     )

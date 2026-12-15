@@ -29,6 +29,7 @@ from base.cluster.authority.peer_contract.trust import (
 )
 from base.cluster.authority.peer_contract.wire import decode_membership_document
 from base.daemon.schedules.host_definition import read_host_schedules
+from base.db.sqlite.agent_migration import ensure_agent_db_migrated, migrate_agent_db
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.paths import memory_dir
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
@@ -141,6 +142,7 @@ def _seal_directory_only(
         node.commit_gate,
         write_transaction(database, darwin=node.darwin, timeout_s=node.timeout_s) as conn,
     ):
+        _ = migrate_agent_db(conn)
         current, chain = authority.read_placement_evidence(conn)
         if (
             not chain
@@ -166,10 +168,10 @@ def _seal_directory_only(
 
 def _pending_directory_work(conn: Connection) -> bool:
     checks = (
-        ("owner_inbox", "SELECT 1 FROM owner_inbox LIMIT 1"),
+        ("host_inbox", "SELECT 1 FROM host_inbox LIMIT 1"),
         (
-            "owner_turns",
-            "SELECT 1 FROM owner_turns WHERE status IN ('running', 'reconciliation_required') LIMIT 1",
+            "host_turns",
+            "SELECT 1 FROM host_turns WHERE status IN ('running', 'reconciliation_required') LIMIT 1",
         ),
         (
             "agent_message_outbox",
@@ -315,8 +317,10 @@ def _agent_snapshot(writes: OwnerLocalWrites, agent: UUID) -> Generator[Connecti
     if not database.is_file():
         yield None
         return
-    with node.commit_gate, read_transaction(database, timeout_s=node.timeout_s) as connection:
-        yield connection
+    with node.commit_gate:
+        _ = ensure_agent_db_migrated(database, darwin=node.darwin, timeout_s=node.timeout_s)
+        with read_transaction(database, timeout_s=node.timeout_s) as connection:
+            yield connection
 
 
 def _stored_authority(
@@ -327,7 +331,7 @@ def _stored_authority(
     node = writes.node
     authority = AgentAuthorityStore(node.membership.cluster_id, agent, node.local_node)
     table = conn.execute(
-        "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'owner_authority'"
+        "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'host_authority'"
     )
     return None if table.fetchone() is None else authority.read(conn)
 

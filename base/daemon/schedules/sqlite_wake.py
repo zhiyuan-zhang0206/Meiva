@@ -3,6 +3,7 @@ from sqlite3 import Connection
 
 from base.daemon.schedules.occurrence import CustodyGate, OccurrenceKey, OccurrenceState
 from base.daemon.schedules.sqlite_store import claim_occurrence, read_occurrence
+from base.db.sqlite.agent_migration import migrate_schedule_generation_columns
 from base.host.boundary.untyped import object_of
 
 
@@ -18,11 +19,12 @@ def prepare_wake_intent(
         raise ValueError("schedule wake intent must share the occurrence transaction")
     if not custody.is_host or custody.frozen:
         return None
+    _ = migrate_schedule_generation_columns(conn)
     _ = conn.execute("""
         CREATE TABLE IF NOT EXISTS schedule_wake_intents (
             schedule_id TEXT NOT NULL,
             nominal_fire_at TEXT NOT NULL,
-            owner_generation INTEGER NOT NULL CHECK(owner_generation >= 0),
+            host_generation INTEGER NOT NULL CHECK(host_generation >= 0),
             approval_digest TEXT NOT NULL,
             PRIMARY KEY(schedule_id, nominal_fire_at)
         ) STRICT, WITHOUT ROWID
@@ -35,7 +37,7 @@ def prepare_wake_intent(
         ):
             return None
         held = conn.execute(
-            "SELECT owner_generation, approval_digest FROM schedule_wake_intents "
+            "SELECT host_generation, approval_digest FROM schedule_wake_intents "
             "WHERE schedule_id = ? AND nominal_fire_at = ?",
             key.as_tuple(),
         )
@@ -47,7 +49,7 @@ def prepare_wake_intent(
         return None
     _ = conn.execute(
         "INSERT INTO schedule_wake_intents "
-        "(schedule_id, nominal_fire_at, owner_generation, approval_digest) VALUES (?, ?, ?, ?)",
+        "(schedule_id, nominal_fire_at, host_generation, approval_digest) VALUES (?, ?, ?, ?)",
         (*key.as_tuple(), claim.record.host_generation, approval_digest),
     )
     return claim.record.host_generation

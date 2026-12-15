@@ -444,7 +444,7 @@ async def test_owner_turn_settlement_rolls_back_reply_with_failed_journal_update
     async def execute(_turn: OwnerTurnInput) -> OwnerTurnResult:
         with write_transaction(_datapath(tmp_path), darwin=False, timeout_s=0) as conn:
             _ = conn.execute("""
-                CREATE TRIGGER fail_settlement BEFORE UPDATE ON owner_turns
+                CREATE TRIGGER fail_settlement BEFORE UPDATE ON host_turns
                 WHEN NEW.status = 'completed'
                 BEGIN SELECT RAISE(ABORT, 'settlement fault'); END
             """)
@@ -468,10 +468,10 @@ def test_signed_inbound_wakes_after_commit_and_replays(tmp_path: Path) -> None:
     def check_committed(agent: UUID) -> None:
         assert agent == AGENT
         with write_transaction(_datapath(tmp_path), darwin=False, timeout_s=0) as conn:
-            assert conn.execute("SELECT content FROM owner_inbox").fetchall() == [
+            assert conn.execute("SELECT content FROM host_inbox").fetchall() == [
                 ("hello from another runner",)
             ]
-            assert conn.execute("SELECT count(*) FROM owner_inbox_receipts").fetchone() == (1,)
+            assert conn.execute("SELECT count(*) FROM host_inbox_receipts").fetchone() == (1,)
 
     host = _host(tmp_path, "mini", wake=check_committed)
     host.activate(AGENT, (signed_origin(),))
@@ -480,7 +480,7 @@ def test_signed_inbound_wakes_after_commit_and_replays(tmp_path: Path) -> None:
     assert first.inserted and not replay.inserted and first.receipt == replay.receipt
     assert isinstance(host.waker, _Wake) and host.waker.calls == [AGENT, AGENT]
     with write_transaction(_datapath(tmp_path), darwin=False, timeout_s=0) as conn:
-        assert conn.execute("SELECT inbox_operation_id FROM owner_inbox_receipts").fetchone() == (
+        assert conn.execute("SELECT inbox_operation_id FROM host_inbox_receipts").fetchone() == (
             first.receipt.inbox_operation_id,
         )
         (fact,) = read_inbound_facts(conn, AGENT, after_id=0, limit=1)
@@ -512,7 +512,7 @@ def test_retry_after_wake_failure_recovers_receipt_and_wakes_again(tmp_path: Pat
     with pytest.raises(OSError, match="wake interrupted"):
         _ = _accept(host)
     with write_transaction(_datapath(tmp_path), darwin=False, timeout_s=0) as conn:
-        assert conn.execute("SELECT count(*) FROM owner_inbox_receipts").fetchone() == (1,)
+        assert conn.execute("SELECT count(*) FROM host_inbox_receipts").fetchone() == (1,)
     replay = _accept(replace(host))
     assert not replay.inserted
     assert attempts == [AGENT, AGENT]
@@ -523,7 +523,7 @@ def test_receipt_write_failure_rolls_back_inbox_and_skips_wake(tmp_path: Path) -
     host.activate(AGENT, (signed_origin(),))
     with write_transaction(_datapath(tmp_path), darwin=False, timeout_s=0) as conn:
         _ = conn.execute("""
-            CREATE TRIGGER force_receipt_failure BEFORE INSERT ON owner_inbox_receipts
+            CREATE TRIGGER force_receipt_failure BEFORE INSERT ON host_inbox_receipts
             BEGIN
                 SELECT RAISE(ABORT, 'receipt write failed');
             END
@@ -532,15 +532,15 @@ def test_receipt_write_failure_rolls_back_inbox_and_skips_wake(tmp_path: Path) -
         _ = _accept(host)
     assert isinstance(host.waker, _Wake) and not host.waker.calls
     with write_transaction(_datapath(tmp_path), darwin=False, timeout_s=0) as conn:
-        assert conn.execute("SELECT count(*) FROM owner_inbox").fetchone() == (0,)
-        assert conn.execute("SELECT count(*) FROM owner_inbox_receipts").fetchone() == (0,)
+        assert conn.execute("SELECT count(*) FROM host_inbox").fetchone() == (0,)
+        assert conn.execute("SELECT count(*) FROM host_inbox_receipts").fetchone() == (0,)
 
 
 def test_wrong_target_and_unapproved_or_future_route_do_not_read_receipts(tmp_path: Path) -> None:
     host = _host(tmp_path, "mini")
     host.activate(AGENT, (signed_origin(),))
     with write_transaction(_datapath(tmp_path), darwin=False, timeout_s=0) as conn:
-        _ = conn.execute("DROP TABLE owner_inbox_receipts")
+        _ = conn.execute("DROP TABLE host_inbox_receipts")
 
     with pytest.raises(UnprovenFutureHostError):
         _ = _accept(host, generation=1)
@@ -561,8 +561,8 @@ def test_unknown_durable_status_rejects_before_receipt_read(tmp_path: Path) -> N
     host = _host(tmp_path, "mini")
     host.activate(AGENT, (signed_origin(),))
     with write_transaction(_datapath(tmp_path), darwin=False, timeout_s=0) as conn:
-        _ = conn.execute("UPDATE owner_authority SET status = 'unknown'")
-        _ = conn.execute("DROP TABLE owner_inbox_receipts")
+        _ = conn.execute("UPDATE host_authority SET status = 'unknown'")
+        _ = conn.execute("DROP TABLE host_inbox_receipts")
     with pytest.raises(ValueError, match="unknown"):
         _ = _accept(host)
 
@@ -578,7 +578,7 @@ def test_frozen_owner_cannot_read_receipt_or_occurrence(tmp_path: Path) -> None:
     assert store.read_occurrence(key) is not None
     host.freeze_for_transfer(AGENT)
     with write_transaction(_datapath(tmp_path), darwin=False, timeout_s=0) as conn:
-        _ = conn.execute("DROP TABLE owner_inbox_receipts")
+        _ = conn.execute("DROP TABLE host_inbox_receipts")
         _ = conn.execute("DROP TABLE schedule_occurrences")
     with pytest.raises(AgentFrozenError):
         _ = _accept(host)
@@ -667,7 +667,7 @@ def test_inflight_inbound_commits_before_waiting_revocation(tmp_path: Path) -> N
     def revoke_and_check_receipt() -> None:
         membership_writer.append_membership(_revocation())
         with write_transaction(_datapath(tmp_path), darwin=False, timeout_s=0) as conn:
-            assert conn.execute("SELECT count(*) FROM owner_inbox_receipts").fetchone() == (1,)
+            assert conn.execute("SELECT count(*) FROM host_inbox_receipts").fetchone() == (1,)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         incoming = pool.submit(_accept, host)
@@ -683,7 +683,7 @@ def test_inflight_inbound_commits_before_waiting_revocation(tmp_path: Path) -> N
 
     reopened = replace(host)
     with write_transaction(_datapath(tmp_path), darwin=False, timeout_s=0) as conn:
-        assert conn.execute("SELECT count(*) FROM owner_inbox_receipts").fetchone() == (1,)
+        assert conn.execute("SELECT count(*) FROM host_inbox_receipts").fetchone() == (1,)
     with pytest.raises(RevokedNodeError):
         _ = _accept(reopened)
 
@@ -714,7 +714,7 @@ def test_inbound_waiting_on_membership_uses_committed_revocation(tmp_path: Path)
         with pytest.raises(RevokedNodeError):
             _ = incoming.result(timeout=5)
     with write_transaction(_datapath(tmp_path), darwin=False, timeout_s=0) as conn:
-        assert conn.execute("SELECT count(*) FROM owner_inbox_receipts").fetchone() == (0,)
+        assert conn.execute("SELECT count(*) FROM host_inbox_receipts").fetchone() == (0,)
 
 
 def test_settlement_checks_the_handle_generation_against_the_committed_claim(
@@ -759,12 +759,12 @@ def test_settlement_checks_the_handle_generation_against_the_committed_claim(
 @pytest.mark.parametrize(
     ("mutation", "error"),
     [
-        ("UPDATE owner_inbox SET content = 'changed'", "request digest does not match"),
-        ("UPDATE owner_inbox SET kind = 'changed'", "request digest does not match"),
-        ("UPDATE owner_inbox SET payload_json = '{}'", "request digest does not match"),
-        ("UPDATE owner_inbox SET principal = 'agent:another'", "principal does not match"),
-        ("DELETE FROM owner_inbox", "incomplete or malformed"),
-        ("DELETE FROM owner_inbox_receipts", "incomplete or malformed"),
+        ("UPDATE host_inbox SET content = 'changed'", "request digest does not match"),
+        ("UPDATE host_inbox SET kind = 'changed'", "request digest does not match"),
+        ("UPDATE host_inbox SET payload_json = '{}'", "request digest does not match"),
+        ("UPDATE host_inbox SET principal = 'agent:another'", "principal does not match"),
+        ("DELETE FROM host_inbox", "incomplete or malformed"),
+        ("DELETE FROM host_inbox_receipts", "incomplete or malformed"),
     ],
     ids=["content", "kind", "metadata", "principal", "missing-input", "missing-receipt"],
 )
@@ -778,7 +778,7 @@ def test_damaged_inbox_pair_rejects_single_read_page_and_replay(
     with write_transaction(_datapath(tmp_path), darwin=False, timeout_s=0) as conn:
         _ = conn.execute(mutation)
         rows = conn.execute(
-            "SELECT (SELECT COUNT(*) FROM owner_inbox), (SELECT COUNT(*) FROM owner_inbox_receipts)"
+            "SELECT (SELECT COUNT(*) FROM host_inbox), (SELECT COUNT(*) FROM host_inbox_receipts)"
         )
         counts = object_of(rows.fetchone)
     with write_transaction(_datapath(tmp_path), darwin=False, timeout_s=0) as conn:
@@ -793,8 +793,8 @@ def test_damaged_inbox_pair_rejects_single_read_page_and_replay(
     with write_transaction(_datapath(tmp_path), darwin=False, timeout_s=0) as conn:
         assert (
             conn.execute(
-                "SELECT (SELECT COUNT(*) FROM owner_inbox), "
-                "(SELECT COUNT(*) FROM owner_inbox_receipts)"
+                "SELECT (SELECT COUNT(*) FROM host_inbox), "
+                "(SELECT COUNT(*) FROM host_inbox_receipts)"
             ).fetchone()
             == counts
         )

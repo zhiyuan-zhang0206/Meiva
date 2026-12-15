@@ -168,11 +168,11 @@ def _seed_agent_db(
     with write_transaction(db_path, darwin=False, timeout_s=2) as conn:
         _ = conn.execute(
             "CREATE TABLE placement_link (generation INTEGER PRIMARY KEY, digest TEXT NOT NULL, "
-            "owner_node TEXT NOT NULL, payload BLOB NOT NULL, signature BLOB NOT NULL, "
+            "host_node TEXT NOT NULL, payload BLOB NOT NULL, signature BLOB NOT NULL, "
             "evidence_digest TEXT NOT NULL) STRICT"
         )
         _ = conn.execute(
-            "CREATE TABLE owner_authority (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), "
+            "CREATE TABLE host_authority (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), "
             "cluster_id TEXT NOT NULL, agent TEXT NOT NULL, generation INTEGER, status TEXT) STRICT"
         )
         _ = conn.execute(
@@ -180,7 +180,7 @@ def _seed_agent_db(
             (0, link.digest(), _NODE, link.signing_bytes(), link.signature, "d"),
         )
         _ = conn.execute(
-            "INSERT INTO owner_authority VALUES (1, ?, ?, ?, ?)",
+            "INSERT INTO host_authority VALUES (1, ?, ?, ?, ?)",
             (_CLUSTER, str(_AGENT), generation, status),
         )
         install_occurrence_schema(conn)
@@ -433,7 +433,7 @@ def test_agent_scope_recovery_and_frozen_authority_refusal(tmp_path: Path) -> No
         )
 
     with write_transaction(db_path, darwin=False, timeout_s=2) as conn:
-        _ = conn.execute("UPDATE owner_authority SET status = 'active'")
+        _ = conn.execute("UPDATE host_authority SET status = 'active'")
 
     report = recover_schedule_occurrences(
         db_path,

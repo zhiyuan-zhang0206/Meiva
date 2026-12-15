@@ -261,8 +261,19 @@ def _commit(pid: int) -> str | None:
 def running_turns(host: Host) -> int:
     url = Path(host.host_db).as_uri() + "?mode=ro"
     with closing(sqlite3.connect(url, uri=True, timeout=5)) as db:
+        turns_table = (
+            "host_turns"
+            if db.execute(
+                "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'host_turns'"
+            ).fetchone()
+            is not None
+            # domain-owner-ok: rolling-deploy fallback for pre-migration agent.db
+            else "owner_turns"
+        )
         row = _object_of(
-            db.execute("SELECT count(*) FROM owner_turns WHERE status = 'running'").fetchone
+            db.execute(
+                f"SELECT count(*) FROM {turns_table} WHERE status = 'running'"  # noqa: S608
+            ).fetchone
         )
     if _is_row(row) and len(row) == 1 and isinstance(row[0], int):
         return row[0]

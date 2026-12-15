@@ -272,12 +272,12 @@ async def test_operator_relay_real_nodes_drop_ack_cold_retry_and_cancel(
         db = origin_dir / "state" / "agents" / str(AGENT) / "agent.db"
         with read_transaction(db, timeout_s=3) as conn:
             table = object_of(
-                conn.execute("SELECT 1 FROM sqlite_schema WHERE name='owner_inbox'").fetchone
+                conn.execute("SELECT 1 FROM sqlite_schema WHERE name='host_inbox'").fetchone
             )
             assert (table is not None) == expected
             if expected:
                 (count,) = cast(
-                    tuple[int], conn.execute("SELECT count(*) FROM owner_inbox").fetchone()
+                    tuple[int], conn.execute("SELECT count(*) FROM host_inbox").fetchone()
                 )
                 assert count == 2
 
@@ -629,7 +629,7 @@ async def _assert_prior_custody(
 ) -> None:
     with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
         _ = conn.execute(
-            "UPDATE owner_prior_chat_messages SET content = content || 'x' "
+            "UPDATE host_prior_chat_messages SET content = content || 'x' "
             "WHERE agent = ? AND generation = 0 AND position = 1",
             (str(AGENT),),
         )
@@ -637,7 +637,7 @@ async def _assert_prior_custody(
     assert "prior_messages" not in too_large and too_large["next_before_id"] is None
     with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
         _ = conn.execute(
-            "UPDATE owner_prior_chat_messages SET agent = ?, content = substr(content, 1, 512) "
+            "UPDATE host_prior_chat_messages SET agent = ?, content = substr(content, 1, 512) "
             "WHERE agent = ? AND generation = 0",
             (str(OTHER_AGENT), str(AGENT)),
         )
@@ -649,7 +649,7 @@ async def _assert_prior_custody(
     )
     with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
         _ = conn.execute(
-            "UPDATE owner_prior_chat_messages SET agent = ?, position = position + 4096 "
+            "UPDATE host_prior_chat_messages SET agent = ?, position = position + 4096 "
             "WHERE agent = ? AND generation = 0",
             (str(AGENT), str(OTHER_AGENT)),
         )
@@ -661,7 +661,7 @@ def seed_prior_chat(database: Path, messages: list[dict[str, str]]) -> None:
     with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
         install_prior_chat_schema(conn)
         _ = conn.executemany(
-            "INSERT INTO owner_prior_chat_messages "
+            "INSERT INTO host_prior_chat_messages "
             "(agent, generation, position, id, role, content, created_at) "
             "VALUES (?, 0, ?, ?, ?, ?, ?)",
             [
@@ -673,9 +673,9 @@ def seed_prior_chat(database: Path, messages: list[dict[str, str]]) -> None:
 
 async def _assert_prior_pagination(client: httpx.AsyncClient, database: Path) -> None:
     with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
-        _ = conn.execute("DELETE FROM owner_prior_chat_messages WHERE agent = ?", (str(AGENT),))
+        _ = conn.execute("DELETE FROM host_prior_chat_messages WHERE agent = ?", (str(AGENT),))
         _ = conn.execute(
-            "INSERT INTO owner_prior_chat_messages "
+            "INSERT INTO host_prior_chat_messages "
             "(agent, generation, position, id, role, content, created_at) "
             "WITH RECURSIVE rows(position) AS (VALUES (1) UNION ALL "
             "SELECT position + 1 FROM rows WHERE position < 10050) "
@@ -711,7 +711,7 @@ async def _assert_prior_pagination(client: httpx.AsyncClient, database: Path) ->
     assert (await client.get(f"{route}&before_id=1&before_prior_id={initial}")).status_code == 400
     with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
         _ = conn.execute(
-            "UPDATE owner_prior_chat_messages SET id = printf('%064x', 10051) "
+            "UPDATE host_prior_chat_messages SET id = printf('%064x', 10051) "
             "WHERE agent = ? AND position = 10050",
             (str(AGENT),),
         )
