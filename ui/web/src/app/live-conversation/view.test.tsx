@@ -1099,3 +1099,239 @@ it("loads live steps, refreshes them on SSE wakeups, and hides cleanly on 404/40
   act(() => emit?.({ kind: "steps_updated" }));
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
 });
+
+it("fetches past steered running head pages to include the cohort root on initial load and SSE refresh", async () => {
+  const scope = { roster: null, liveAgents: new Map([[agent.agent, agent]]) };
+  const queries: (string | null)[] = [];
+  let publish: ((frame: LiveChatFrame) => void) | undefined;
+  let rootWorkItems: NonNullable<LiveTurn["work_items"]> = [
+    {
+      item_id: "chat-1",
+      kind: "agent_chat",
+      payload: "First root reply",
+      user_facing: true,
+      created_at: "2026-12-15T00:00:01Z",
+    },
+  ];
+  const steeredEntries: LiveTurn[] = [
+    {
+      inbox_id: 65,
+      inbox_id_decimal: "65",
+      foreground_inbox_id: 51,
+      generation: 0,
+      status: "running",
+      input: "Second steer",
+      input_source: "operator",
+      input_created_at: "2026-12-15T00:00:03Z",
+      started_at: "2026-12-15T00:00:03Z",
+      reply: null,
+      cancel_requested: false,
+      work_items: [],
+    },
+    {
+      inbox_id: 64,
+      inbox_id_decimal: "64",
+      foreground_inbox_id: 51,
+      generation: 0,
+      status: "running",
+      input: "First steer",
+      input_source: "operator",
+      input_created_at: "2026-12-15T00:00:02Z",
+      started_at: "2026-12-15T00:00:02Z",
+      reply: null,
+      cancel_requested: false,
+      work_items: [],
+    },
+  ];
+  const client = createLiveChatClient(
+    () => scope,
+    (path) => {
+      const url = new URL(path, "https://fixture.test");
+      if (url.pathname.endsWith("/questions")) return Promise.resolve({ open: [] });
+      if (url.pathname.endsWith("/steps")) return Promise.resolve({ steps: [], updated_at: null, max_visible_items: 6 });
+      const before = url.searchParams.get("before_id");
+      queries.push(before);
+      if (before === "64") {
+        return Promise.resolve({
+          entries: [
+            {
+              inbox_id: 51,
+              inbox_id_decimal: "51",
+              generation: 0,
+              status: "running",
+              input: "Cohort root request",
+              input_source: "operator",
+              input_created_at: "2026-12-15T00:00:00Z",
+              started_at: "2026-12-15T00:00:00Z",
+              reply: null,
+              cancel_requested: false,
+              work_items: rootWorkItems,
+            },
+          ],
+          next_before_id: null,
+        } satisfies LiveTimelinePage);
+      }
+      return Promise.resolve({
+        entries: steeredEntries,
+        next_before_id: 64,
+      } satisfies LiveTimelinePage);
+    },
+    (_path, signal, emit) => new Promise<void>((resolve) => {
+      publish = emit;
+      signal.addEventListener("abort", () => resolve(), { once: true });
+    }),
+  );
+
+  renderWithProviders(<ConversationStatus client={client} />, { wallNow: Date.now });
+  expect(await screen.findByText("First root reply")).toBeTruthy();
+  expect(queries).toEqual([null, "64"]);
+
+  rootWorkItems = [
+    ...rootWorkItems,
+    {
+      item_id: "chat-2",
+      kind: "agent_chat",
+      payload: "Second root reply",
+      user_facing: true,
+      created_at: "2026-12-15T00:00:04Z",
+    },
+  ];
+  act(() => publish?.({ kind: "timeline_head" }));
+  expect(await screen.findByText("Second root reply")).toBeTruthy();
+  expect(queries).toEqual([null, "64", null, "64"]);
+});
+
+it("fetches older head pages on legacy hosts omitting foreground_inbox_id when head entries are workless running turns", async () => {
+  const queries: (string | null)[] = [];
+  renderTurn(initial, {
+    timeline: (path) => {
+      const before = new URL(path, "https://fixture.test").searchParams.get("before_id");
+      queries.push(before);
+      if (before === "64") {
+        return Promise.resolve({
+          entries: [
+            {
+              inbox_id: 51,
+              inbox_id_decimal: "51",
+              generation: 0,
+              status: "running",
+              input: "Legacy cohort root",
+              input_source: "operator",
+              input_created_at: "2026-12-15T00:00:00Z",
+              started_at: "2026-12-15T00:00:00Z",
+              reply: null,
+              cancel_requested: false,
+              work_items: [
+                {
+                  item_id: "chat-legacy",
+                  kind: "agent_chat",
+                  payload: "Legacy root reply",
+                  user_facing: true,
+                  created_at: "2026-12-15T00:00:01Z",
+                },
+              ],
+            },
+          ],
+          next_before_id: null,
+        } satisfies LiveTimelinePage);
+      }
+      return Promise.resolve({
+        entries: [
+          {
+            inbox_id: 65,
+            inbox_id_decimal: "65",
+            generation: 0,
+            status: "running",
+            input: "Legacy second steer",
+            input_source: "operator",
+            input_created_at: "2026-12-15T00:00:03Z",
+            started_at: "2026-12-15T00:00:03Z",
+            reply: null,
+            cancel_requested: false,
+            work_items: [],
+          },
+          {
+            inbox_id: 64,
+            inbox_id_decimal: "64",
+            generation: 0,
+            status: "running",
+            input: "Legacy first steer",
+            input_source: "operator",
+            input_created_at: "2026-12-15T00:00:02Z",
+            started_at: "2026-12-15T00:00:02Z",
+            reply: null,
+            cancel_requested: false,
+            work_items: [],
+          },
+        ],
+        next_before_id: 64,
+      } satisfies LiveTimelinePage);
+    },
+  });
+
+  expect(await screen.findByText("Legacy root reply")).toBeTruthy();
+  expect(queries).toEqual([null, "64"]);
+});
+
+it.each([
+  {
+    name: "completed turn",
+    entry: { ...initial, inbox_id: 11, inbox_id_decimal: "11", reply: "Single page completed answer" },
+    expectedText: "Single page completed answer",
+  },
+  {
+    name: "running turn with work_items",
+    entry: {
+      ...initial,
+      inbox_id: 11,
+      inbox_id_decimal: "11",
+      status: "running" as const,
+      reply: null,
+      work_items: [{ item_id: "w-1", kind: "agent_code" as const, payload: "Running step" }],
+    },
+    expectedText: "Running step",
+  },
+])("makes only 1 timeline request for a normal non-steered $name", async ({ entry, expectedText }) => {
+  let timelineRequests = 0;
+  renderTurn(entry, {
+    timeline: () => {
+      timelineRequests += 1;
+      return Promise.resolve({ entries: [entry], next_before_id: 11 });
+    },
+  });
+  expect(await screen.findByText(expectedText)).toBeTruthy();
+  expect(timelineRequests).toBe(1);
+});
+
+it("stops head continuation cleanly after 8 pages", async () => {
+  const queries: (string | null)[] = [];
+  renderTurn(initial, {
+    timeline: (path) => {
+      const before = new URL(path, "https://fixture.test").searchParams.get("before_id");
+      queries.push(before);
+      const id = before === null ? 100 : Number(before) - 1;
+      return Promise.resolve({
+        entries: [
+          {
+            inbox_id: id,
+            inbox_id_decimal: String(id),
+            foreground_inbox_id: 51,
+            generation: 0,
+            status: "running",
+            input: `Steered message ${id}`,
+            input_source: "operator",
+            reply: null,
+            cancel_requested: false,
+            work_items: [],
+          },
+        ],
+        next_before_id: id,
+      } satisfies LiveTimelinePage);
+    },
+  });
+
+  expect(await screen.findByText("Steered message 100")).toBeTruthy();
+  expect(await screen.findByText("Steered message 93")).toBeTruthy();
+  expect(queries).toHaveLength(8);
+  expect(queries).toEqual([null, "100", "99", "98", "97", "96", "95", "94"]);
+});
