@@ -17,7 +17,9 @@ from .agy_port import AgyConversationPort
 
 
 def default_antigravity_transcript_path(session_id: str, *, app_data_dir: Path) -> Path:
-    return app_data_dir / "brain" / session_id / ".system_generated" / "logs" / "transcript.jsonl"
+    return (
+        app_data_dir / "brain" / session_id / ".system_generated" / "logs" / "transcript_full.jsonl"
+    )
 
 
 @dataclass(slots=True)
