@@ -29,7 +29,6 @@ export interface ExternalHeaderInfo {
   readonly harness: string;
   readonly host: string;
   readonly status: LiveAgentStatus;
-  readonly unreadCount: number;
   readonly clientName?: string | null;
 }
 
@@ -200,14 +199,6 @@ function ExternalHeaderBadges({ external }: { external: ExternalHeaderInfo }) {
       <span data-testid="header-external-status" className="text-muted-foreground">
         {t(statusKey)}
       </span>
-      {external.unreadCount > 0 && (
-        <span
-          data-testid="header-unread-count"
-          className="rounded-full bg-meiva-sunset-orange px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-white"
-        >
-          {t("unreadCount", { count: external.unreadCount })}
-        </span>
-      )}
     </span>
   );
 }

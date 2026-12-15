@@ -210,15 +210,6 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
                       {t("externalBadge")}
                     </span>
                   )}
-                  {unreadCount > 0 && (
-                    <span
-                      data-testid="unread-count-badge"
-                      aria-label={t("unreadCount", { count: unreadCount })}
-                      className="ml-1 shrink-0 rounded-full bg-meiva-sunset-orange px-1.5 py-0.5 text-[9.5px] font-semibold tabular-nums leading-none text-white"
-                    >
-                      {unreadCount > 99 ? "99+" : unreadCount}
-                    </span>
-                  )}
                   {link && address !== null && onInspectActivity && (
                     <RowActivity agent={{
                       active_schedules_count: link.active_schedules?.length,
