@@ -229,6 +229,8 @@ def advance_schedule_read(
     next_definition: OwnerScheduleDefinition,
     key: OccurrenceKey,
     generation: int,
+    *,
+    clear_error: bool = False,
 ) -> None:
     scope = read_scope(conn)
     if scope is None:
@@ -246,7 +248,7 @@ def advance_schedule_read(
         raise ScheduleReadUnavailableError("schedule advancement lacks a verified run outcome")
     status: ScheduleStatus = "error"
     error = ScheduleError.FAILED
-    if evidence.outcome is ScheduleOutcome.SUCCEEDED:
+    if evidence.outcome is ScheduleOutcome.SUCCEEDED or clear_error:
         status = "scheduled" if next_definition.enabled else "completed"
         error = None
     changed = row.model_copy(
@@ -263,6 +265,36 @@ def advance_schedule_read(
         "UPDATE owner_schedule_read_entries SET payload=? WHERE schedule_id=?",
         (changed.model_dump_json(), row.id),
     )
+
+
+def clear_schedule_configuration_error(
+    conn: Connection,
+    definition: OwnerScheduleDefinition,
+    *,
+    observed_at: datetime,
+) -> bool:
+    if read_scope(conn) is None:
+        return False
+    row = _read_entry(conn, definition.schedule_id)
+    if row is None or row.source_digest != _digest(definition):
+        return False
+    if row.last_error is not ScheduleError.CONFIGURATION:
+        return False
+    if observed_at.utcoffset() is None:
+        raise ValueError("schedule error time must be timezone-aware")
+    status: ScheduleStatus = "scheduled" if definition.enabled else "stopped"
+    changed = row.model_copy(
+        update={
+            "status": status,
+            "last_error": None,
+            "updated_at": max(row.updated_at, observed_at),
+        }
+    )
+    _ = conn.execute(
+        "UPDATE owner_schedule_read_entries SET payload=? WHERE schedule_id=?",
+        (changed.model_dump_json(), row.id),
+    )
+    return True
 
 
 def record_schedule_configuration_error(
