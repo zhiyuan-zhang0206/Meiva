@@ -3,12 +3,13 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from functools import partial
 from pathlib import Path
 from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
+from threading import Lock
 from uuid import UUID
 
 from base.agents.inbox import sqlite_store
@@ -69,6 +70,7 @@ from base.daemon.schedules.sqlite_store import (
     read_occurrence,
     transition_occurrence,
 )
+from base.db.sqlite.agent_migration import ensure_agent_db_migrated, migrate_agent_db
 from base.db.sqlite.write import read_transaction, write_transaction
 
 from .agent_message_wire import INBOX_ACCEPT, PeerInbound
@@ -86,6 +88,41 @@ class OwnerLocalNode:
     darwin: bool
     timeout_s: float
     commit_gate: AbstractContextManager[object]
+    _migrated_dbs: dict[Path, tuple[int, int]] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
+    _migrated_lock: Lock = field(default_factory=Lock, init=False, repr=False, compare=False)
+
+    def ensure_agent_migrated(self, database: Path) -> None:
+        try:
+            st = database.stat()
+        except FileNotFoundError:
+            return
+        identity = (st.st_dev, st.st_ino)
+        with self._migrated_lock:
+            if self._migrated_dbs.get(database) == identity:
+                return
+        _ = ensure_agent_db_migrated(database, darwin=self.darwin, timeout_s=self.timeout_s)
+        with self._migrated_lock:
+            self._migrated_dbs[database] = identity
+
+    def is_agent_migrated(self, database: Path) -> bool:
+        try:
+            st = database.stat()
+        except FileNotFoundError:
+            return False
+        identity = (st.st_dev, st.st_ino)
+        with self._migrated_lock:
+            return self._migrated_dbs.get(database) == identity
+
+    def record_agent_migrated(self, database: Path) -> None:
+        try:
+            st = database.stat()
+        except FileNotFoundError:
+            return
+        identity = (st.st_dev, st.st_ino)
+        with self._migrated_lock:
+            self._migrated_dbs[database] = identity
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,6 +131,12 @@ class OwnerLocalWrites:
     admit_inbound: Callable[[OriginPrincipal, UUID], bool]
     waker: HostWake
     admit_attention: Callable[[OriginPrincipal, UUID], bool] | None = None
+
+    def ensure_agent_migrated(self, database: Path) -> None:
+        self.node.ensure_agent_migrated(database)
+
+    def _record_agent_migrated(self, database: Path) -> None:
+        self.node.record_agent_migrated(database)
 
     def append_membership(self, document: MembershipDocument) -> None:
         with self.node.commit_gate, self._transaction(self.node.node_database) as conn:
@@ -111,6 +154,7 @@ class OwnerLocalWrites:
         database = self._agent_database(target)
         if not database.is_file():
             raise NotCurrentHostError(f"no known placement for agent {target}")
+        self.ensure_agent_migrated(database)
         with read_transaction(database, timeout_s=self.node.timeout_s) as conn:
             state, chain = self._authority(target).read_placement_evidence(conn)
         if state.placement.host_node is None:
@@ -136,6 +180,7 @@ class OwnerLocalWrites:
                 database = self._agent_database(agent)
                 if not database.is_file():
                     continue
+                self.ensure_agent_migrated(database)
                 with read_transaction(database, timeout_s=self.node.timeout_s) as conn:
                     state = self._authority(agent).read(conn)
                     if state.placement.host_node != self.node.local_node:
@@ -169,6 +214,7 @@ class OwnerLocalWrites:
         database = self._agent_database(target)
         if not database.is_file():
             raise NotCurrentHostError(f"no committed local placement for agent {target}")
+        self.ensure_agent_migrated(database)
         with read_transaction(database, timeout_s=self.node.timeout_s) as conn:
             state = self._authority(target).read(conn)
             self._require_local_head(state)
@@ -258,6 +304,8 @@ class OwnerLocalWrites:
     ) -> OriginPrincipal:
         node = self.node
         database = self._agent_database(owner) if isinstance(owner, UUID) else node.node_database
+        if isinstance(owner, UUID):
+            self.ensure_agent_migrated(database)
         with read_transaction(database, timeout_s=node.timeout_s) as conn:
             if isinstance(owner, UUID):
                 state = self._authority(owner).read(conn)
@@ -284,12 +332,17 @@ class OwnerLocalWrites:
             trust = self.read_membership_snapshot()
             if not database.is_file():
                 raise NotCurrentHostError(f"no committed local placement for agent {agent}")
+            if not write:
+                self.ensure_agent_migrated(database)
             transaction = (
                 self._transaction(database)
                 if write
                 else read_transaction(database, timeout_s=self.node.timeout_s)
             )
             with transaction as conn:
+                if write and not self.node.is_agent_migrated(database):
+                    _ = migrate_agent_db(conn)
+                    self._record_agent_migrated(database)
                 state = self._authority(agent).read(conn)
                 self._require_local_head(state)
                 if authorize is not None:
@@ -305,6 +358,7 @@ class OwnerLocalWrites:
             _ = self.read_membership_snapshot()
             if not database.is_file():
                 raise NotCurrentHostError(f"no committed placement for agent {agent}")
+            self.ensure_agent_migrated(database)
             with read_transaction(database, timeout_s=self.node.timeout_s) as conn:
                 state, chain = self._authority(agent).read_placement_evidence(conn)
                 if (
@@ -470,6 +524,7 @@ class OwnerLocalWrites:
         with self.node.commit_gate:
             _ = self._read_trust()
             with self._transaction(self._agent_database(agent)) as conn:
+                _ = migrate_agent_db(conn)
                 yield conn, self._authority(agent).read(conn)
 
     def _read_trust(self) -> ClusterTrust:

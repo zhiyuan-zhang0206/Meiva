@@ -403,7 +403,7 @@ async def test_legacy_completed_turn_uses_replayed_work_and_publication_time(
     )
     assert await turns.run_next(AGENT) is not None
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = conn.execute("DELETE FROM owner_turn_timing")
+        _ = conn.execute("DELETE FROM host_turn_timing")
     (entry,) = turns.read_page(AGENT, limit=1, current_generation_only=True)
     assert entry.timing is None and not entry.work_steps and entry.may_replay_work
     received_at = _now().isoformat()
@@ -442,7 +442,7 @@ async def test_scoped_browser_timeline_paginates_work_bytes_without_losing_turns
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         install_prior_chat_schema(conn)
         _ = conn.execute(
-            "INSERT INTO owner_prior_chat_messages "
+            "INSERT INTO host_prior_chat_messages "
             "(agent, generation, position, id, role, content, created_at) "
             "VALUES (?, 0, 1, ?, 'user', 'original archive', ?)",
             (str(AGENT), "1" * 64, _now().isoformat()),

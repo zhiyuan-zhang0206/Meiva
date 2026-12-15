@@ -9,6 +9,7 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
 from base.api_contracts.runtime_event import MAX_SEQ
+from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of
 
 _MAX_BYTES = 2 << 20
@@ -20,7 +21,7 @@ _CURSOR = re.compile(
 _UTC_TEXT = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|\+00:00)")
 
 _SCHEMA = """
-CREATE TABLE IF NOT EXISTS owner_prior_chat_messages (
+CREATE TABLE IF NOT EXISTS host_prior_chat_messages (
     agent TEXT NOT NULL,
     generation INTEGER NOT NULL CHECK (generation >= 0),
     position INTEGER NOT NULL CHECK (position > 0),
@@ -33,7 +34,7 @@ CREATE TABLE IF NOT EXISTS owner_prior_chat_messages (
 ) STRICT, WITHOUT ROWID
 """
 
-_SCOPE = "FROM owner_prior_chat_messages WHERE agent = ? AND generation = ?"
+_SCOPE = "FROM host_prior_chat_messages WHERE agent = ? AND generation = ?"
 _PROJECTION = ("position", "id", "role", "content", "created_at")
 
 
@@ -108,6 +109,7 @@ def _read_timestamp(value: object) -> datetime:
 
 
 def install_prior_chat_schema(conn: Connection) -> None:
+    _ = migrate_agent_db(conn)
     _ = conn.execute(_SCHEMA)
 
 
@@ -116,7 +118,7 @@ def _verify_bounds(conn: Connection, scope: tuple[str, int]) -> None:
         conn.execute(
             "SELECT COUNT(*), COALESCE(SUM(content_size), 0) FROM ("
             "SELECT length(CAST(content AS BLOB)) AS content_size "
-            "FROM owner_prior_chat_messages WHERE agent = ? AND generation = ? LIMIT ?)",
+            "FROM host_prior_chat_messages WHERE agent = ? AND generation = ? LIMIT ?)",
             (*scope, _MAX_MESSAGES + 1),
         ).fetchone
     )
@@ -156,7 +158,7 @@ def _has_prior_table(conn: Connection) -> bool:
     return (
         object_of(
             conn.execute(
-                "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'owner_prior_chat_messages'"
+                "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'host_prior_chat_messages'"
             ).fetchone
         )
         is not None

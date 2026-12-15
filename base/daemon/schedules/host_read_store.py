@@ -3,6 +3,7 @@ from datetime import datetime
 from enum import StrEnum
 from sqlite3 import Connection
 
+from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of, object_sequence
 
 from .occurrence import OccurrenceKey, canonical_nominal_fire_at
@@ -45,22 +46,22 @@ class ScheduleRuntimeRun:
 
 _TABLES = (
     """
-    CREATE TABLE IF NOT EXISTS owner_schedule_read_scope (
+    CREATE TABLE IF NOT EXISTS host_schedule_read_scope (
         singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
         machine TEXT NOT NULL,
-        owner_agent_id INTEGER,
+        host_agent_id INTEGER,
         generation INTEGER NOT NULL CHECK(generation >= 0),
         revision INTEGER NOT NULL CHECK(revision > 0)
     ) STRICT
     """,
     """
-    CREATE TABLE IF NOT EXISTS owner_schedule_read_entries (
+    CREATE TABLE IF NOT EXISTS host_schedule_read_entries (
         schedule_id INTEGER PRIMARY KEY,
         payload TEXT NOT NULL CHECK(json_valid(payload))
     ) STRICT
     """,
     """
-    CREATE TABLE IF NOT EXISTS owner_schedule_read_runtime (
+    CREATE TABLE IF NOT EXISTS host_schedule_read_runtime (
         schedule_id TEXT NOT NULL,
         nominal_fire_at TEXT NOT NULL,
         generation INTEGER NOT NULL CHECK(generation >= 0),
@@ -72,10 +73,10 @@ _TABLES = (
     ) STRICT, WITHOUT ROWID
     """,
 )
-_READ_ENTRIES = "owner_schedule_read_entries"
-_READ_RUNTIME = "owner_schedule_read_runtime"
-_READ_TABLES = ("owner_schedule_read_scope", _READ_ENTRIES, _READ_RUNTIME)
-_TRACKED = ("owner_schedule_definitions", "schedule_occurrences", _READ_ENTRIES, _READ_RUNTIME)
+_READ_ENTRIES = "host_schedule_read_entries"
+_READ_RUNTIME = "host_schedule_read_runtime"
+_READ_TABLES = ("host_schedule_read_scope", _READ_ENTRIES, _READ_RUNTIME)
+_TRACKED = ("host_schedule_definitions", "schedule_occurrences", _READ_ENTRIES, _READ_RUNTIME)
 _REVISION_TRIGGERS = tuple(
     (table, event, f"{table}_revision_{event.lower()}")
     for table in _TRACKED
@@ -91,6 +92,7 @@ _SEAL_NAMES = frozenset(name for _, name in _SEAL_SCHEMA)
 def install_read_store(conn: Connection) -> None:
     if not conn.in_transaction:
         raise ValueError("schedule read store must be initialized in its host transaction")
+    _ = migrate_agent_db(conn)
     for statement in _TABLES:
         _ = conn.execute(statement)
     for table, event, name in _REVISION_TRIGGERS:
@@ -98,7 +100,7 @@ def install_read_store(conn: Connection) -> None:
             CREATE TRIGGER IF NOT EXISTS {name}
             AFTER {event} ON {table}
             BEGIN
-              UPDATE owner_schedule_read_scope SET revision=revision+1 WHERE singleton=1;
+              UPDATE host_schedule_read_scope SET revision=revision+1 WHERE singleton=1;
             END
         """)  # noqa: S608
 
@@ -106,14 +108,14 @@ def install_read_store(conn: Connection) -> None:
 def read_scope(conn: Connection) -> tuple[str, int | None, int, int] | None:
     schema = object_of(
         conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='owner_schedule_read_scope'"
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='host_schedule_read_scope'"
         ).fetchone
     )
     if schema is None:
         return None
     row = object_of(
         conn.execute(
-            "SELECT machine,owner_agent_id,generation,revision FROM owner_schedule_read_scope"
+            "SELECT machine,host_agent_id,generation,revision FROM host_schedule_read_scope"
         ).fetchone
     )
     match row:
@@ -167,8 +169,8 @@ def rebind_schedule_reads(
         raise ScheduleReadUnavailableError("schedule read scope differs from the signed transfer")
     updated = conn.execute(
         """
-        UPDATE owner_schedule_read_scope SET machine=?,generation=?,revision=revision+1
-        WHERE singleton=1 AND machine=? AND owner_agent_id=? AND generation=? AND revision=?
+        UPDATE host_schedule_read_scope SET machine=?,generation=?,revision=revision+1
+        WHERE singleton=1 AND machine=? AND host_agent_id=? AND generation=? AND revision=?
         """,
         (target, generation + 1, source, alias, generation, revision),
     )
@@ -188,7 +190,7 @@ def record_schedule_admission(
         raise ScheduleReadUnavailableError("schedule read scope differs from admitted generation")
     admitted = canonical_nominal_fire_at(admitted_at)
     _ = conn.execute(
-        "INSERT INTO owner_schedule_read_runtime "
+        "INSERT INTO host_schedule_read_runtime "
         "(schedule_id, nominal_fire_at, generation, admitted_at, finished_at, outcome) "
         "VALUES (?, ?, ?, ?, NULL, NULL)",
         (*key.as_tuple(), generation, admitted.isoformat()),
@@ -200,7 +202,7 @@ def read_runtime_evidence(
 ) -> RuntimeEvidence | None:
     row = object_of(
         conn.execute(
-            "SELECT admitted_at,finished_at,outcome FROM owner_schedule_read_runtime "
+            "SELECT admitted_at,finished_at,outcome FROM host_schedule_read_runtime "
             "WHERE schedule_id=? AND nominal_fire_at=? AND generation=?",
             (*key.as_tuple(), generation),
         ).fetchone
@@ -245,7 +247,7 @@ def record_schedule_outcome(
         raise ScheduleReadUnavailableError("schedule outcome conflicts with durable evidence")
     finished = max(evidence.started_at, canonical_nominal_fire_at(finished_at))
     _ = conn.execute(
-        "UPDATE owner_schedule_read_runtime SET finished_at=?,outcome=? "
+        "UPDATE host_schedule_read_runtime SET finished_at=?,outcome=? "
         "WHERE schedule_id=? AND nominal_fire_at=? AND generation=?",
         (finished.isoformat(), outcome.value, *key.as_tuple(), generation),
     )
@@ -258,7 +260,7 @@ def read_recent_schedule_runs(
         raise ValueError("schedule run limit must be positive")
     table = object_of(
         conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='owner_schedule_read_runtime'"
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='host_schedule_read_runtime'"
         ).fetchone
     )
     if table is None:
@@ -266,7 +268,7 @@ def read_recent_schedule_runs(
     rows = object_sequence(
         conn.execute(
             "SELECT schedule_id, nominal_fire_at, generation, admitted_at, finished_at, outcome "
-            "FROM owner_schedule_read_runtime "
+            "FROM host_schedule_read_runtime "
             "WHERE schedule_id = ? "
             "ORDER BY admitted_at DESC, nominal_fire_at DESC, generation DESC "
             "LIMIT ?",

@@ -13,6 +13,7 @@ from base.agents.runtime_events.host_provider_writer import (
     release_provider_writer,
 )
 from base.agents.to_user.delivery.sqlite_store import append_publication_reference
+from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_turn_store import record_directory_activity
@@ -24,7 +25,7 @@ from services.agent_runner.agent_host.invocation.provider.agy_background_record 
 from .reply import public_reply
 
 _CREATE = """
-CREATE TABLE IF NOT EXISTS owner_agy_background (
+CREATE TABLE IF NOT EXISTS host_agy_background (
     publication_id INTEGER PRIMARY KEY CHECK (publication_id > 0),
     source_key BLOB NOT NULL UNIQUE CHECK (length(source_key) = 32),
     generation INTEGER NOT NULL CHECK (generation >= 0),
@@ -32,7 +33,7 @@ CREATE TABLE IF NOT EXISTS owner_agy_background (
 ) STRICT
 """
 _CREATE_UNCERTAIN = """
-CREATE TABLE IF NOT EXISTS owner_agy_background_uncertain (
+CREATE TABLE IF NOT EXISTS host_agy_background_uncertain (
     writer TEXT PRIMARY KEY,
     generation INTEGER NOT NULL CHECK (generation >= 0),
     unconfirmed INTEGER NOT NULL CHECK (unconfirmed > 0)
@@ -65,9 +66,10 @@ class OwnerAgyBackground:
     def retired(self, agent: UUID, generation: int, writer: UUID, *, unconfirmed: int = 0) -> None:
         with self.writes.local_turn_transaction(agent, write=True) as (conn, _authority):
             if unconfirmed:
+                _ = migrate_agent_db(conn)
                 _ = conn.execute(_CREATE_UNCERTAIN)
                 _ = conn.execute(
-                    "INSERT INTO owner_agy_background_uncertain "
+                    "INSERT INTO host_agy_background_uncertain "
                     "(writer, generation, unconfirmed) VALUES (?, ?, ?)",
                     (str(writer), generation, unconfirmed),
                 )
@@ -93,6 +95,7 @@ class OwnerAgyBackground:
                 conn, writer=writer, generation=generation
             ):
                 raise NotCurrentHostError("Background reply has no current provider writer")
+            _ = migrate_agent_db(conn)
             _ = conn.execute(_CREATE)
             original = _read_evidence(conn, source)
             if original is not None:
@@ -107,7 +110,7 @@ class OwnerAgyBackground:
             )
             record_directory_activity(conn, now)
             _ = conn.execute(
-                "INSERT INTO owner_agy_background "
+                "INSERT INTO host_agy_background "
                 "(publication_id, source_key, generation, evidence) VALUES (?, ?, ?, ?)",
                 (publication.id, source, generation, evidence.model_dump_json()),
             )
@@ -117,11 +120,11 @@ class OwnerAgyBackground:
     ) -> tuple[int, tuple[tuple[int, AgyBackgroundRecord, str], ...]]:
         with self.writes.local_turn_transaction(agent, write=False) as (conn, _authority):
             uncertain = _unconfirmed(conn)
-            if not _has_schema(conn, "owner_agy_background"):
+            if not _has_schema(conn, "host_agy_background"):
                 return uncertain, ()
             rows = object_sequence(
                 conn.execute(
-                    "SELECT publication_id, evidence FROM owner_agy_background "
+                    "SELECT publication_id, evidence FROM host_agy_background "
                     "WHERE publication_id > ? ORDER BY publication_id LIMIT ?",
                     (after_id, limit),
                 ).fetchall()
@@ -139,9 +142,9 @@ def _has_schema(conn: Connection, name: str) -> bool:
 
 
 def _unconfirmed(conn: Connection) -> int:
-    if _has_schema(conn, "owner_agy_background_uncertain"):
+    if _has_schema(conn, "host_agy_background_uncertain"):
         row = conn.execute(
-            "SELECT COALESCE(SUM(unconfirmed), 0) FROM owner_agy_background_uncertain"
+            "SELECT COALESCE(SUM(unconfirmed), 0) FROM host_agy_background_uncertain"
         )
         match object_of(row.fetchone):
             case (int() as value,):
@@ -153,7 +156,7 @@ def _unconfirmed(conn: Connection) -> int:
 
 def _read_evidence(conn: Connection, source: bytes) -> AgyBackgroundRecord | None:
     result = conn.execute(
-        "SELECT evidence FROM owner_agy_background WHERE source_key = ?", (source,)
+        "SELECT evidence FROM host_agy_background WHERE source_key = ?", (source,)
     )
     match object_of(result.fetchone):
         case None:

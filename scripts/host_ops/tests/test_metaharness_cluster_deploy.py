@@ -130,9 +130,20 @@ def test_render_is_idempotent_and_dry_by_default(
     assert config.read_text() == rendered
 
 
-def test_status_readsrunning_turns_owner_turns(tmp_path: Path) -> None:
+def test_status_reads_running_turns_host_turns(tmp_path: Path) -> None:
     database = tmp_path / "host.sqlite"
     with closing(sqlite3.connect(database)) as conn:
+        _ = conn.execute("CREATE TABLE host_turns (status TEXT)")
+        _ = conn.executemany("INSERT INTO host_turns VALUES (?)", [("running",), ("completed",)])
+        conn.commit()
+    host = Host(str(tmp_path), str(tmp_path), str(database), "/httpd.conf", [], [])
+    assert running_turns(host) == 1
+
+
+def test_status_falls_back_to_legacy_owner_turns(tmp_path: Path) -> None:
+    database = tmp_path / "legacy-owner.sqlite"
+    with closing(sqlite3.connect(database)) as conn:
+        # domain-owner-ok: rolling-deploy fallback test for pre-migration agent.db
         _ = conn.execute("CREATE TABLE owner_turns (status TEXT)")
         _ = conn.executemany("INSERT INTO owner_turns VALUES (?)", [("running",), ("completed",)])
         conn.commit()

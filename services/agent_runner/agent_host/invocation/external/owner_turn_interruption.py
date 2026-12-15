@@ -67,8 +67,8 @@ def interrupt_unknown_agy_turn(
             )
         current = _require_interruption_target(conn, interruption)
         if (
-            _has_table(conn, "owner_agy_background_uncertain")
-            and conn.execute("SELECT 1 FROM owner_agy_background_uncertain LIMIT 1").fetchone()
+            _has_table(conn, "host_agy_background_uncertain")
+            and conn.execute("SELECT 1 FROM host_agy_background_uncertain LIMIT 1").fetchone()
             is not None
         ):
             raise ValueError("Antigravity has unconfirmed background work")
@@ -157,7 +157,7 @@ def _require_chat_receipt(conn: Connection, agent: UUID, turn: OwnerTurnRecord) 
     result = conn.execute(
         """
         SELECT receipt.principal, receipt.operation_key, receipt.generation, receipt.digest
-        FROM owner_inbox_receipts AS receipt JOIN owner_inbox AS inbox ON inbox.id = receipt.inbox_id
+        FROM host_inbox_receipts AS receipt JOIN host_inbox AS inbox ON inbox.id = receipt.inbox_id
         WHERE receipt.inbox_id = ? AND receipt.inbox_operation_id = ?
           AND inbox.inbox_operation_id = receipt.inbox_operation_id
           AND inbox.principal = receipt.principal AND inbox.kind = 'chat'

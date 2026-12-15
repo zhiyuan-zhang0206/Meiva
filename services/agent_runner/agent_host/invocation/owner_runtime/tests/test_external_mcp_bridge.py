@@ -482,7 +482,7 @@ async def test_bridge_bidirectional_messaging_and_cluster_status(tmp_path: Path)
         ) as conn:
             assert object_of(
                 conn.execute(
-                    "SELECT content FROM owner_inbox WHERE id = ?", (sent["inbox_id"],)
+                    "SELECT content FROM host_inbox WHERE id = ?", (sent["inbox_id"],)
                 ).fetchone
             ) == ("Hello #1",)
 

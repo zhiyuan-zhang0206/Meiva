@@ -3,6 +3,7 @@ from uuid import UUID
 
 from base.agents.history.runtime_locators import RecordHarness
 from base.agents.incarnation.identity import parse_agent_uuid
+from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of
 
 
@@ -28,8 +29,9 @@ def record_provider_resume(
         raise ValueError(
             f"selected {harness} resume binding belongs to another legacy agent or epoch"
         )
+    _ = migrate_agent_db(conn)
     _ = conn.execute("""
-        CREATE TABLE IF NOT EXISTS owner_resume_provider (
+        CREATE TABLE IF NOT EXISTS host_resume_provider (
             singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
             agent_uuid TEXT NOT NULL,
             binding_id TEXT NOT NULL
@@ -38,7 +40,7 @@ def record_provider_resume(
     selected = read_provider_resume(conn, agent=agent)
     if selected is None:
         _ = conn.execute(
-            "INSERT INTO owner_resume_provider (singleton, agent_uuid, binding_id) VALUES (1, ?, ?)",
+            "INSERT INTO host_resume_provider (singleton, agent_uuid, binding_id) VALUES (1, ?, ?)",
             (str(agent), str(binding_id)),
         )
     elif selected != binding_id:
@@ -56,11 +58,11 @@ def read_provider_resume(conn: Connection, *, agent: UUID) -> UUID | None:
     agent = parse_agent_uuid(agent)
     _require_transaction(conn)
     table = conn.execute(
-        "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'owner_resume_provider'"
+        "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'host_resume_provider'"
     )
     if table.fetchone() is None:
         return None
-    row = conn.execute("SELECT agent_uuid, binding_id FROM owner_resume_provider WHERE singleton=1")
+    row = conn.execute("SELECT agent_uuid, binding_id FROM host_resume_provider WHERE singleton=1")
     match object_of(row.fetchone):
         case None:
             return None

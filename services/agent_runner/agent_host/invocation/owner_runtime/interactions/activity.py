@@ -545,7 +545,7 @@ class HostUsageSync:
                 with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
                     has_ledger = object_of(
                         conn.execute(
-                            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'owner_llm_usage_ledger'"
+                            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'host_llm_usage_ledger'"
                         ).fetchone
                     )
                     if has_ledger is None:
@@ -557,7 +557,7 @@ class HostUsageSync:
                                    tokens_in, tokens_out, cache_read,
                                    cache_write_5m, cache_write_1h, cache_write_30m,
                                    cost_usd, priced
-                            FROM owner_llm_usage_ledger
+                            FROM host_llm_usage_ledger
                             WHERE occurred_at >= ?
                             """,
                             (cutoff_s,),

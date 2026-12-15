@@ -37,8 +37,8 @@ def _seed_sqlite_databases(home: Path) -> None:
     agent_dir = state_dir / "agents" / "0190a000-0000-7000-8000-000000000001"
     agent_dir.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(str(agent_dir / "agent.db")) as conn:
-        _ = conn.execute("CREATE TABLE owner_turns (inbox_id INTEGER PRIMARY KEY, status TEXT)")
-        _ = conn.execute("INSERT INTO owner_turns VALUES (1, 'running')")
+        _ = conn.execute("CREATE TABLE host_turns (inbox_id INTEGER PRIMARY KEY, status TEXT)")
+        _ = conn.execute("INSERT INTO host_turns VALUES (1, 'running')")
 
 
 def test_render_plist_forwards_env_and_args(tmp_path: Path) -> None:
@@ -166,7 +166,7 @@ def test_activate_drains_backs_up_flips_and_auto_rollbacks(tmp_path: Path) -> No
         mono[0] += secs
         if len(sleeps) == 2:
             with sqlite3.connect(str(agent_db)) as conn:
-                _ = conn.execute("UPDATE owner_turns SET status = 'completed' WHERE inbox_id = 1")
+                _ = conn.execute("UPDATE host_turns SET status = 'completed' WHERE inbox_id = 1")
 
     deployer = NodeDeployer(
         home=home,
@@ -277,8 +277,8 @@ def test_backups_and_drain_scope_to_active_configured_agents(tmp_path: Path) -> 
     archived = home / "state" / "agents" / "0190a000-0000-7000-8000-000000000099"
     archived.mkdir(parents=True)
     with sqlite3.connect(str(archived / "agent.db")) as conn:
-        _ = conn.execute("CREATE TABLE owner_turns (inbox_id INTEGER PRIMARY KEY, status TEXT)")
-        _ = conn.execute("INSERT INTO owner_turns VALUES (1, 'running')")
+        _ = conn.execute("CREATE TABLE host_turns (inbox_id INTEGER PRIMARY KEY, status TEXT)")
+        _ = conn.execute("INSERT INTO host_turns VALUES (1, 'running')")
     config = home / "node.json"
     _ = config.write_text(
         '{"agents":[{"agent":"0190a000-0000-7000-8000-000000000001","activate":true}]}',
@@ -297,7 +297,7 @@ def test_backups_and_drain_scope_to_active_configured_agents(tmp_path: Path) -> 
     with sqlite3.connect(
         str(home / "state" / "agents" / "0190a000-0000-7000-8000-000000000001" / "agent.db")
     ) as conn:
-        _ = conn.execute("UPDATE owner_turns SET status = 'completed'")
+        _ = conn.execute("UPDATE host_turns SET status = 'completed'")
     act = deployer.activate("scoped", drain_timeout_s=0.1, poll_s=0.05)
     assert act.status == "active"
     backup_agents = home / "state" / "backups" / "scoped" / "agents"

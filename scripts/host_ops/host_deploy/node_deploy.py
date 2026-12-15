@@ -92,9 +92,18 @@ def _count_running_turns(home: Path, config_path: Path) -> int:
         uri = f"file:{db}?mode=ro"
         try:
             with sqlite3.connect(uri, uri=True, timeout=2.0) as conn:
+                turns_table = (
+                    "host_turns"
+                    if conn.execute(
+                        "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'host_turns'"
+                    ).fetchone()
+                    is not None
+                    # domain-owner-ok: rolling-deploy fallback for pre-migration agent.db
+                    else "owner_turns"
+                )
                 row = object_of(
                     conn.execute(
-                        "SELECT COUNT(*) FROM owner_turns WHERE status = 'running'"
+                        f"SELECT COUNT(*) FROM {turns_table} WHERE status = 'running'"  # noqa: S608
                     ).fetchone
                 )
         except sqlite3.Error:

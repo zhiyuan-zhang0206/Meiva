@@ -15,6 +15,7 @@ from base.daemon.schedules.occurrence import (
     evaluate_claim,
     evaluate_transition,
 )
+from base.db.sqlite.agent_migration import migrate_schedule_generation_columns
 from base.host.boundary.untyped import object_of
 
 from .host_read_store import record_schedule_admission
@@ -24,7 +25,7 @@ CREATE TABLE IF NOT EXISTS schedule_occurrences (
     schedule_id TEXT NOT NULL,
     nominal_fire_at TEXT NOT NULL,
     state TEXT NOT NULL,
-    owner_generation INTEGER NOT NULL CHECK (owner_generation >= 0),
+    host_generation INTEGER NOT NULL CHECK (host_generation >= 0),
     PRIMARY KEY (schedule_id, nominal_fire_at)
 ) STRICT, WITHOUT ROWID
 """
@@ -72,13 +73,14 @@ class MachineScheduleScope:
 
 
 def install_occurrence_schema(conn: Connection) -> None:
+    _ = migrate_schedule_generation_columns(conn)
     _ = conn.execute(_SCHEMA)
 
 
 def read_occurrence(conn: Connection, key: OccurrenceKey) -> OccurrenceRecord | None:
     query = conn.execute(
         """
-        SELECT state, owner_generation
+        SELECT state, host_generation
         FROM schedule_occurrences
         WHERE schedule_id = ? AND nominal_fire_at = ?
         """,
@@ -96,7 +98,7 @@ def read_occurrence(conn: Connection, key: OccurrenceKey) -> OccurrenceRecord | 
 def insert_occurrence(conn: Connection, record: OccurrenceRecord) -> None:
     _ = conn.execute(
         """
-        INSERT INTO schedule_occurrences (schedule_id, nominal_fire_at, state, owner_generation)
+        INSERT INTO schedule_occurrences (schedule_id, nominal_fire_at, state, host_generation)
         VALUES (?, ?, ?, ?)
         """,
         (*record.key.as_tuple(), record.state.value, record.host_generation),
@@ -108,7 +110,7 @@ def update_occurrence(conn: Connection, record: OccurrenceRecord) -> None:
         """
         UPDATE schedule_occurrences
         SET state = ?
-        WHERE schedule_id = ? AND nominal_fire_at = ? AND owner_generation = ? AND state <> ?
+        WHERE schedule_id = ? AND nominal_fire_at = ? AND host_generation = ? AND state <> ?
         """,
         (
             record.state.value,

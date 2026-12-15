@@ -216,7 +216,7 @@ async def test_failed_recipient_transaction_keeps_outbox_pending(tmp_path: Path)
     assert source.enqueue(OTHER_AGENT, AGENT, _KEY, "rollback").receipt is None
     with write_transaction(_database(target, AGENT), darwin=False, timeout_s=2) as conn:
         _ = conn.execute("""
-            CREATE TRIGGER fail_receipt BEFORE INSERT ON owner_inbox_receipts BEGIN
+            CREATE TRIGGER fail_receipt BEFORE INSERT ON host_inbox_receipts BEGIN
                 SELECT RAISE(ABORT, 'injected receipt failure');
             END
         """)

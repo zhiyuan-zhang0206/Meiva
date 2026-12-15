@@ -227,7 +227,7 @@ def read_cluster_running_inbox(writes: OwnerLocalWrites, agent: UUID) -> tuple[i
         try:
             row = object_of(
                 conn.execute(
-                    "SELECT inbox_id FROM owner_turns WHERE status = 'running' ORDER BY inbox_id DESC LIMIT 1"
+                    "SELECT inbox_id FROM host_turns WHERE status = 'running' ORDER BY inbox_id DESC LIMIT 1"
                 ).fetchone
             )
         except OperationalError:

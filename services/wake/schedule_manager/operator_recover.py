@@ -34,6 +34,7 @@ from base.daemon.schedules.occurrence import (
     OccurrenceTransition,
 )
 from base.daemon.schedules.sqlite_store import transition_occurrence
+from base.db.sqlite.agent_migration import migrate_agent_db, migrate_host_db_legacy_owner_schema
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.boundary.untyped import object_of, object_sequence
 from base.native_process.process_control import ProcessControl
@@ -146,10 +147,10 @@ def _has_table(conn: Connection, table_name: str) -> bool:
 
 def _read_scope(conn: Connection) -> _DatabaseScope:
     has_machine = _has_table(conn, "machine_schedule_scope")
-    has_agent = _has_table(conn, "owner_authority")
+    has_agent = _has_table(conn, "host_authority")
     if has_machine == has_agent:
         raise ScheduleRecoveryError(
-            "database must contain exactly one of machine_schedule_scope or owner_authority"
+            "database must contain exactly one of machine_schedule_scope or host_authority"
         )
     if has_machine:
         row = object_of(
@@ -171,7 +172,7 @@ def _read_scope(conn: Connection) -> _DatabaseScope:
                 raise ScheduleRecoveryError("machine_schedule_scope is absent or malformed")
     row = object_of(
         conn.execute(
-            "SELECT cluster_id, agent, generation, status FROM owner_authority WHERE singleton = 1"
+            "SELECT cluster_id, agent, generation, status FROM host_authority WHERE singleton = 1"
         ).fetchone
     )
     match row:
@@ -185,7 +186,7 @@ def _read_scope(conn: Connection) -> _DatabaseScope:
             try:
                 agent = parse_agent_uuid(UUID(raw_agent))
             except ValueError as exc:
-                raise ScheduleRecoveryError("owner_authority holds an invalid agent UUID") from exc
+                raise ScheduleRecoveryError("host_authority holds an invalid agent UUID") from exc
             return _DatabaseScope(
                 kind="agent",
                 host=agent,
@@ -193,7 +194,7 @@ def _read_scope(conn: Connection) -> _DatabaseScope:
                 custody=CustodyGate(is_host=True, frozen=False, host_generation=generation),
             )
         case _:
-            raise ScheduleRecoveryError("owner_authority is absent or malformed")
+            raise ScheduleRecoveryError("host_authority is absent or malformed")
 
 
 def _read_non_completed(conn: Connection) -> dict[int, list[OccurrenceRecord]]:
@@ -201,7 +202,7 @@ def _read_non_completed(conn: Connection) -> dict[int, list[OccurrenceRecord]]:
         return {}
     rows = object_sequence(
         conn.execute(
-            "SELECT schedule_id, nominal_fire_at, state, owner_generation "
+            "SELECT schedule_id, nominal_fire_at, state, host_generation "
             "FROM schedule_occurrences WHERE state <> ? ORDER BY schedule_id, nominal_fire_at",
             (OccurrenceState.COMPLETED.value,),
         ).fetchall()
@@ -244,7 +245,7 @@ def _select_definitions(
             defn = by_id.get(sid)
             if defn is None:
                 raise ScheduleRecoveryError(
-                    f"schedule {sid} not found in owner_schedule_definitions"
+                    f"schedule {sid} not found in host_schedule_definitions"
                 )
             selected.append(defn)
         return tuple(selected)
@@ -532,6 +533,10 @@ def recover_schedule_occurrences(
                 skipped=tuple(skipped),
             )
         with write_transaction(canonical_db, darwin=darwin, timeout_s=timeout_s) as conn:
+            if _has_table(conn, "machine_schedule_scope"):
+                _ = migrate_host_db_legacy_owner_schema(conn)
+            else:
+                _ = migrate_agent_db(conn)
             scope, selected, planned, no_occurrence = _plan_for_database(
                 conn,
                 state_dir,

@@ -187,7 +187,8 @@ def _has_legacy_external_session(connection: Connection) -> bool:
     return (
         connection.execute(
             "SELECT 1 FROM sqlite_schema WHERE type = 'table' "
-            "AND name IN ('owner_forward_resume', 'owner_resume_provider') LIMIT 1"
+            # domain-owner-ok: legacy forward resume table marker
+            "AND name IN ('owner_forward_resume', 'host_resume_provider') LIMIT 1"
         ).fetchone()
         is not None
     )

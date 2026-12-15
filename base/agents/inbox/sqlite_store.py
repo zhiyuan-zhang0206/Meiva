@@ -18,10 +18,11 @@ from base.agents.inbox.host_write import (
 )
 from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
 from base.api_contracts.runtime_event import MAX_SEQ
+from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of, object_sequence
 
 _INBOX_SCHEMA = """
-CREATE TABLE IF NOT EXISTS owner_inbox (
+CREATE TABLE IF NOT EXISTS host_inbox (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     inbox_operation_id TEXT NOT NULL UNIQUE,
     principal TEXT NOT NULL,
@@ -31,13 +32,13 @@ CREATE TABLE IF NOT EXISTS owner_inbox (
 ) STRICT
 """
 _RECEIVED_SCHEMA = """
-CREATE TABLE IF NOT EXISTS owner_inbox_received (
-    inbox_id INTEGER PRIMARY KEY REFERENCES owner_inbox (id) ON DELETE CASCADE,
+CREATE TABLE IF NOT EXISTS host_inbox_received (
+    inbox_id INTEGER PRIMARY KEY REFERENCES host_inbox (id) ON DELETE CASCADE,
     received_at TEXT NOT NULL
 ) STRICT
 """
 _RECEIPT_SCHEMA = """
-CREATE TABLE IF NOT EXISTS owner_inbox_receipts (
+CREATE TABLE IF NOT EXISTS host_inbox_receipts (
     principal TEXT NOT NULL,
     operation_key TEXT NOT NULL,
     generation INTEGER NOT NULL CHECK (generation >= 0),
@@ -50,6 +51,7 @@ CREATE TABLE IF NOT EXISTS owner_inbox_receipts (
 
 
 def install_inbox_schema(conn: Connection) -> None:
+    _ = migrate_agent_db(conn)
     _ = conn.execute(_INBOX_SCHEMA)
     _ = conn.execute(_RECEIPT_SCHEMA)
 
@@ -61,17 +63,17 @@ def read_receipt(
     query = conn.execute(
         """
         WITH inbox_ids(id) AS (
-            SELECT inbox_id FROM owner_inbox_receipts WHERE principal = ? AND operation_key = ?
+            SELECT inbox_id FROM host_inbox_receipts WHERE principal = ? AND operation_key = ?
             UNION
-            SELECT id FROM owner_inbox WHERE inbox_operation_id = ?
+            SELECT id FROM host_inbox WHERE inbox_operation_id = ?
         )
         SELECT inbox_ids.id, receipts.principal, receipts.operation_key,
                receipts.generation, receipts.digest, receipts.inbox_operation_id,
                inbox.principal, inbox.inbox_operation_id,
                inbox.kind, inbox.content, inbox.payload_json
         FROM inbox_ids
-        LEFT JOIN owner_inbox AS inbox ON inbox.id = inbox_ids.id
-        LEFT JOIN owner_inbox_receipts AS receipts ON receipts.inbox_id = inbox_ids.id
+        LEFT JOIN host_inbox AS inbox ON inbox.id = inbox_ids.id
+        LEFT JOIN host_inbox_receipts AS receipts ON receipts.inbox_id = inbox_ids.id
         """,
         (principal.value, operation_key.value, operation_id),
     )
@@ -108,7 +110,7 @@ def insert_inbound(
     operation_id = inbox_operation_id(request.agent, request.principal, request.operation_key)
     query = conn.execute(
         """
-        INSERT INTO owner_inbox (inbox_operation_id, principal, kind, content, payload_json)
+        INSERT INTO host_inbox (inbox_operation_id, principal, kind, content, payload_json)
         VALUES (?, ?, ?, ?, ?)
         RETURNING id
         """,
@@ -130,7 +132,7 @@ def insert_inbound(
     )
     _ = conn.execute(
         """
-        INSERT INTO owner_inbox_receipts
+        INSERT INTO host_inbox_receipts
             (principal, operation_key, generation, digest, inbox_id, inbox_operation_id)
         VALUES (?, ?, ?, ?, ?, ?)
         """,
@@ -145,7 +147,7 @@ def insert_inbound(
     )
     _ = conn.execute(_RECEIVED_SCHEMA)
     _ = conn.execute(
-        "INSERT INTO owner_inbox_received (inbox_id, received_at) "
+        "INSERT INTO host_inbox_received (inbox_id, received_at) "
         "VALUES (?, strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now'))",
         (inbox_id,),
     )
@@ -156,13 +158,13 @@ def read_inbound_received_times(conn: Connection, inbox_ids: tuple[int, ...]) ->
     if (
         not inbox_ids
         or conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'owner_inbox_received'"
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'host_inbox_received'"
         ).fetchone()
         is None
     ):
         return {}
     rows = conn.execute(
-        "SELECT inbox_id, received_at FROM owner_inbox_received "
+        "SELECT inbox_id, received_at FROM host_inbox_received "
         "WHERE inbox_id IN (SELECT value FROM json_each(?))",
         (json.dumps(inbox_ids),),
     )
@@ -234,10 +236,10 @@ def read_inbound_fact(conn: Connection, agent: UUID, inbox_id: int) -> HostInbou
 
 _INBOX_FACT_QUERY = """
 WITH input_ids(id) AS (
-    SELECT id FROM owner_inbox
+    SELECT id FROM host_inbox
     WHERE id > ? AND id <= ? {inbox_generation} ORDER BY id {order} LIMIT ?
 ), receipt_ids(id) AS (
-    SELECT inbox_id FROM owner_inbox_receipts
+    SELECT inbox_id FROM host_inbox_receipts
     WHERE inbox_id > ? AND inbox_id <= ? {receipt_generation} ORDER BY inbox_id {order} LIMIT ?
 ), inbox_ids(id) AS (
     SELECT id FROM input_ids
@@ -250,8 +252,8 @@ SELECT inbox_ids.id, receipts.principal, receipts.operation_key,
        inbox.principal, inbox.inbox_operation_id,
        inbox.kind, inbox.content, inbox.payload_json
 FROM inbox_ids
-LEFT JOIN owner_inbox AS inbox ON inbox.id = inbox_ids.id
-LEFT JOIN owner_inbox_receipts AS receipts ON receipts.inbox_id = inbox_ids.id
+LEFT JOIN host_inbox AS inbox ON inbox.id = inbox_ids.id
+LEFT JOIN host_inbox_receipts AS receipts ON receipts.inbox_id = inbox_ids.id
 ORDER BY inbox_ids.id {order}
 """
 _INBOX_FACT_ASC, _INBOX_FACT_DESC = (
@@ -261,8 +263,8 @@ _INBOX_FACT_ASC, _INBOX_FACT_DESC = (
 _INBOX_GENERATION_ASC, _INBOX_GENERATION_DESC = (
     _INBOX_FACT_QUERY.format(
         order=order,
-        inbox_generation="AND EXISTS (SELECT 1 FROM owner_inbox_receipts "
-        "WHERE inbox_id = owner_inbox.id AND generation = ?)",
+        inbox_generation="AND EXISTS (SELECT 1 FROM host_inbox_receipts "
+        "WHERE inbox_id = host_inbox.id AND generation = ?)",
         receipt_generation="AND generation = ?",
     )
     for order in ("ASC", "DESC")

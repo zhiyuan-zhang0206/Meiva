@@ -19,6 +19,7 @@ from base.agents.upload_delivery.paths import (
     MAX_AGENT_UPLOAD_FILES,
     MAX_UPLOAD_BYTES,
 )
+from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of
 
 CHUNK_BYTES = 24 << 10
@@ -33,7 +34,7 @@ type Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 type AttachmentIds = Annotated[tuple[AttachmentId, ...], Field(max_length=16)]
 
 _SCHEMA = """
-CREATE TABLE IF NOT EXISTS owner_chat_attachments (
+CREATE TABLE IF NOT EXISTS host_chat_attachments (
     generation INTEGER NOT NULL CHECK (generation >= 0),
     id TEXT NOT NULL,
     name TEXT NOT NULL,
@@ -95,7 +96,7 @@ _ROW: TypeAdapter[_FileRow | None] = TypeAdapter(_FileRow | None)
 def _stored(conn: Connection, generation: int, key: UUID) -> _FileRow | None:
     table = object_of(
         conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE name = 'owner_chat_attachments' AND type = 'table'"
+            "SELECT 1 FROM sqlite_schema WHERE name = 'host_chat_attachments' AND type = 'table'"
         ).fetchone
     )
     if table is None:
@@ -103,7 +104,7 @@ def _stored(conn: Connection, generation: int, key: UUID) -> _FileRow | None:
     return _ROW.validate_python(
         conn.execute(
             "SELECT rowid, name, sha256, size, received, claimed "
-            "FROM owner_chat_attachments WHERE generation = ? AND id = ?",
+            "FROM host_chat_attachments WHERE generation = ? AND id = ?",
             (generation, str(key)),
         ).fetchone(),
         strict=True,
@@ -119,7 +120,7 @@ def _reserve(conn: Connection, generation: int, part: AttachmentPart, name: str)
     if part.offset != 0:
         raise AttachmentConflictError("Upload must begin at zero")
     totals = object_of(
-        conn.execute("SELECT COUNT(*), COALESCE(SUM(size), 0) FROM owner_chat_attachments").fetchone
+        conn.execute("SELECT COUNT(*), COALESCE(SUM(size), 0) FROM host_chat_attachments").fetchone
     )
     match totals:
         case (int() as count, int() as size) if (
@@ -129,7 +130,7 @@ def _reserve(conn: Connection, generation: int, part: AttachmentPart, name: str)
         case _:
             raise ValueError("Workspace upload quota exceeded")
     _ = conn.execute(
-        "INSERT INTO owner_chat_attachments (generation, id, name, sha256, size, received, data) "
+        "INSERT INTO host_chat_attachments (generation, id, name, sha256, size, received, data) "
         "VALUES (?, ?, ?, ?, ?, 0, zeroblob(?))",
         (generation, str(part.id), name, part.sha256, part.size, part.size),
     )
@@ -155,9 +156,10 @@ def stage_attachment(conn: Connection, generation: int, part: AttachmentPart) ->
     end = part.offset + len(block)
     if not block or len(block) > CHUNK_BYTES or end > part.size:
         raise ValueError("Invalid attachment window")
+    _ = migrate_agent_db(conn)
     _ = conn.execute(_SCHEMA)
     rowid, _, digest, size, reached, _ = _reserve(conn, generation, part, name)
-    with conn.blobopen("owner_chat_attachments", "data", rowid) as blob:
+    with conn.blobopen("host_chat_attachments", "data", rowid) as blob:
         blob.seek(part.offset)
         if part.offset < reached:
             if end > reached or blob.read(len(block)) != block:
@@ -168,7 +170,7 @@ def stage_attachment(conn: Connection, generation: int, part: AttachmentPart) ->
         blob.write(block)
         if end == size and _digest(blob) != digest:
             raise AttachmentConflictError("Attachment digest is incorrect")
-    _ = conn.execute("UPDATE owner_chat_attachments SET received = ? WHERE rowid = ?", (end, rowid))
+    _ = conn.execute("UPDATE host_chat_attachments SET received = ? WHERE rowid = ?", (end, rowid))
     return end
 
 
@@ -185,7 +187,7 @@ def read_attachment(
     rowid, name, _, size, _, _ = _ready(conn, generation, request.id)
     if request.offset > size:
         raise ValueError("Attachment window exceeds the file size")
-    with conn.blobopen("owner_chat_attachments", "data", rowid, readonly=True) as blob:
+    with conn.blobopen("host_chat_attachments", "data", rowid, readonly=True) as blob:
         blob.seek(request.offset)
         data = blob.read(READ_BYTES)
     end = request.offset + len(data)
@@ -203,9 +205,7 @@ def discard_attachment(conn: Connection, generation: int, file_id: UUID) -> None
     row = _stored(conn, generation, file_id)
     if row is None or row[5]:
         return
-    _ = conn.execute(
-        "DELETE FROM owner_chat_attachments WHERE rowid = ? AND claimed = 0", (row[0],)
-    )
+    _ = conn.execute("DELETE FROM host_chat_attachments WHERE rowid = ? AND claimed = 0", (row[0],))
 
 
 def _info(file_id: UUID, row: _FileRow) -> AttachmentInfo:
@@ -279,7 +279,7 @@ def read_claimed_attachment(conn: Connection, generation: int, info: AttachmentI
     row = _ready(conn, generation, info.id)
     if not row[5] or _info(info.id, row) != info:
         raise AttachmentConflictError("The attachment no longer matches the accepted input")
-    with conn.blobopen("owner_chat_attachments", "data", row[0], readonly=True) as blob:
+    with conn.blobopen("host_chat_attachments", "data", row[0], readonly=True) as blob:
         data = blob.read(info.size)
     if hashlib.sha256(data).hexdigest() != row[2]:
         raise AttachmentConflictError("The accepted attachment failed its stored digest")
@@ -298,11 +298,11 @@ def commit_chat_attachments(
         for file_id, row in files:
             with (
                 _child_directory(uploads, str(file_id)) as directory,
-                conn.blobopen("owner_chat_attachments", "data", row[0], readonly=True) as blob,
+                conn.blobopen("host_chat_attachments", "data", row[0], readonly=True) as blob,
             ):
                 _copy_to_workspace(directory, row, blob)
             _ = conn.execute(
-                "UPDATE owner_chat_attachments SET claimed = 1 WHERE rowid = ?", (row[0],)
+                "UPDATE host_chat_attachments SET claimed = 1 WHERE rowid = ?", (row[0],)
             )
 
 

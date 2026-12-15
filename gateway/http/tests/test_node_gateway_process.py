@@ -91,12 +91,12 @@ def _seed_existing_operator_receipt(home: Path) -> None:
     database = home / "state" / "agents" / str(AGENT) / "agent.db"
     with write_transaction(database, timeout_s=2, darwin=False) as conn:
         _ = conn.execute(
-            "INSERT INTO owner_inbox (id, inbox_operation_id, principal, kind, content) "
+            "INSERT INTO host_inbox (id, inbox_operation_id, principal, kind, content) "
             "VALUES (1, ?, ?, 'chat', ?)",
             (operation, principal.value, request.content),
         )
         _ = conn.execute(
-            "INSERT INTO owner_inbox_receipts VALUES (?, ?, 0, ?, 1, ?)",
+            "INSERT INTO host_inbox_receipts VALUES (?, ?, 0, ?, 1, ?)",
             (principal.value, key.value, request_digest(request), operation),
         )
 
@@ -609,13 +609,13 @@ async def test_owner_shutdown_drains_active_turn_without_picking_up_queued_input
 
     database = home / "state" / "agents" / str(AGENT) / "agent.db"
     with read_transaction(database, timeout_s=2) as conn:
-        states = conn.execute("SELECT inbox_id, status FROM owner_turns ORDER BY inbox_id")
+        states = conn.execute("SELECT inbox_id, status FROM host_turns ORDER BY inbox_id")
         assert states.fetchall() == [
             (first["inbox_id"], "completed"),
             (queued["inbox_id"], "completed"),
         ]
         assert conn.execute(
-            "SELECT COUNT(*) FROM owner_inbox WHERE id = ?", (queued["inbox_id"],)
+            "SELECT COUNT(*) FROM host_inbox WHERE id = ?", (queued["inbox_id"],)
         ).fetchone() == (1,)
     assert len((provider / "launches").read_text(encoding="utf-8").splitlines()) == 1
 
@@ -753,11 +753,11 @@ async def _probe_harness_sdk(home: Path, unused_tcp_port_factory: Callable[[], i
         database = home / "state" / "agents" / str(OTHER_AGENT) / "agent.db"
         with read_transaction(database, timeout_s=3) as conn:
             assert conn.execute(
-                "SELECT principal, operation_key FROM owner_inbox_receipts"
+                "SELECT principal, operation_key FROM host_inbox_receipts"
             ).fetchall() == [
                 (f"agent:{AGENT}", "fixture-sdk-send"),
             ]
-            assert conn.execute("SELECT content FROM owner_inbox").fetchall() == [
+            assert conn.execute("SELECT content FROM host_inbox").fetchall() == [
                 ("hello through SDK",)
             ]
 

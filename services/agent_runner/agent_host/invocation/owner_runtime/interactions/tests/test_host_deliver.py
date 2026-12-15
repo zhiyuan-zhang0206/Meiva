@@ -250,7 +250,7 @@ async def test_host_deliver_round_trip_and_idempotency(tmp_path: Path) -> None:
     with read_transaction(tmp_path / str(AGENT) / "agent.db", timeout_s=2.0) as conn:
         row = object_of(
             conn.execute(
-                "SELECT principal, content, payload_json FROM owner_inbox WHERE id = ?",
+                "SELECT principal, content, payload_json FROM host_inbox WHERE id = ?",
                 (first["inbox_id"],),
             ).fetchone
         )

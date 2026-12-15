@@ -314,7 +314,7 @@ def test_machine_allowlist_holds_other_old_slots_and_read_metadata(tmp_path: Pat
     def held_rows():
         with read_transaction(db, timeout_s=2) as conn:
             return conn.execute(
-                "SELECT schedule_id,payload FROM owner_schedule_read_entries "
+                "SELECT schedule_id,payload FROM host_schedule_read_entries "
                 "WHERE schedule_id IN (2,3) ORDER BY schedule_id"
             ).fetchall()
 

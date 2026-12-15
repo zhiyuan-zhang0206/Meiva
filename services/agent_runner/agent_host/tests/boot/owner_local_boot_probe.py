@@ -49,8 +49,8 @@ class CommittedWake:
         assert agent == AGENT
         file = self.home / "state" / "agents" / str(agent) / "agent.db"
         with write_transaction(file, darwin=False, timeout_s=0) as conn:
-            assert conn.execute("SELECT count(*) FROM owner_inbox").fetchone() == (1,)
-            assert conn.execute("SELECT count(*) FROM owner_inbox_receipts").fetchone() == (1,)
+            assert conn.execute("SELECT count(*) FROM host_inbox").fetchone() == (1,)
+            assert conn.execute("SELECT count(*) FROM host_inbox_receipts").fetchone() == (1,)
         with (self.home / "wakes").open("a") as log:
             _ = log.write(f"{agent}\n")
 

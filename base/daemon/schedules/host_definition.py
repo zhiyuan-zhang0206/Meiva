@@ -9,10 +9,11 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validato
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.clock.recurring import CronExprError, RecurringTrigger, validate_timezone
 from base.cluster.authority.peer_contract.trust import body_digest, canonical_json
+from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of, object_sequence
 
 _SCHEMA = """
-CREATE TABLE IF NOT EXISTS owner_schedule_definitions (
+CREATE TABLE IF NOT EXISTS host_schedule_definitions (
     schedule_id INTEGER PRIMARY KEY CHECK (schedule_id > 0),
     definition_json TEXT NOT NULL CHECK (json_valid(definition_json) = 1)
 ) STRICT
@@ -110,6 +111,7 @@ class HostScheduleDefinition(BaseModel):
 
 
 def install_host_schedule_schema(conn: Connection) -> None:
+    _ = migrate_agent_db(conn)
     _ = conn.execute(_SCHEMA)
 
 
@@ -117,7 +119,7 @@ def read_host_schedule(conn: Connection, schedule_id: int) -> HostScheduleDefini
     if not _has_schema(conn):
         return None
     result = conn.execute(
-        "SELECT schedule_id, definition_json FROM owner_schedule_definitions WHERE schedule_id = ?",
+        "SELECT schedule_id, definition_json FROM host_schedule_definitions WHERE schedule_id = ?",
         (schedule_id,),
     )
     row = object_of(result.fetchone)
@@ -128,7 +130,7 @@ def read_host_schedules(conn: Connection) -> tuple[HostScheduleDefinition, ...]:
     if not _has_schema(conn):
         return ()
     rows = conn.execute(
-        "SELECT schedule_id, definition_json FROM owner_schedule_definitions ORDER BY schedule_id"
+        "SELECT schedule_id, definition_json FROM host_schedule_definitions ORDER BY schedule_id"
     )
     return tuple(_decode(row) for row in object_sequence(rows.fetchall()))
 
@@ -142,7 +144,7 @@ def import_host_schedule(conn: Connection, definition: HostScheduleDefinition) -
             raise ValueError("schedule definition conflicts with a committed definition")
         return
     _ = conn.execute(
-        "INSERT INTO owner_schedule_definitions (schedule_id, definition_json) VALUES (?, ?)",
+        "INSERT INTO host_schedule_definitions (schedule_id, definition_json) VALUES (?, ?)",
         (definition.schedule_id, definition.model_dump_json(exclude_unset=True)),
     )
 
@@ -165,7 +167,7 @@ def advance_host_schedule(
         update={"next_launch_at": next_launch, "enabled": next_launch is not None}
     )
     cursor = conn.execute(
-        "UPDATE owner_schedule_definitions SET definition_json = ? "
+        "UPDATE host_schedule_definitions SET definition_json = ? "
         "WHERE schedule_id = ? AND definition_json = ?",
         (
             updated.model_dump_json(exclude_unset=True),
@@ -201,7 +203,7 @@ def set_host_schedule_enabled(
         )
     updated = definition.model_copy(update={"enabled": enabled, "next_launch_at": next_launch})
     cursor = conn.execute(
-        "UPDATE owner_schedule_definitions SET definition_json = ? "
+        "UPDATE host_schedule_definitions SET definition_json = ? "
         "WHERE schedule_id = ? AND definition_json = ?",
         (
             updated.model_dump_json(exclude_unset=True),
@@ -217,7 +219,7 @@ def set_host_schedule_enabled(
 def _has_schema(conn: Connection) -> bool:
     return object_of(
         conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'owner_schedule_definitions'"
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'host_schedule_definitions'"
         ).fetchone
     ) == (1,)
 

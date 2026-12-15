@@ -97,12 +97,12 @@ def seed_host_schedule_reads(
         _verify_seed_replay(conn, entries)
         return
     _ = conn.executemany(
-        "INSERT INTO owner_schedule_read_entries (schedule_id, payload) VALUES (?,?)",
+        "INSERT INTO host_schedule_read_entries (schedule_id, payload) VALUES (?,?)",
         ((row.id, row.model_dump_json()) for row in entries),
     )
     _ = conn.execute(
-        "INSERT INTO owner_schedule_read_scope "
-        "(singleton, machine, owner_agent_id, generation, revision) VALUES (1,?,?,?,1)",
+        "INSERT INTO host_schedule_read_scope "
+        "(singleton, machine, host_agent_id, generation, revision) VALUES (1,?,?,?,1)",
         identity,
     )
 
@@ -125,7 +125,7 @@ def _verify_seed_replay(conn: Connection, entries: tuple[_Stored, ...]) -> None:
 def _read_entry(conn: Connection, schedule_id: int) -> _Stored | None:
     row = object_of(
         conn.execute(
-            "SELECT payload FROM owner_schedule_read_entries WHERE schedule_id=?", (schedule_id,)
+            "SELECT payload FROM host_schedule_read_entries WHERE schedule_id=?", (schedule_id,)
         ).fetchone
     )
     if row is None:
@@ -183,7 +183,7 @@ def read_local_schedule_rows(
     scope = read_scope(conn)
     if scope is None or scope[:3] != (machine, host_agent_id, generation):
         raise ScheduleReadUnavailableError("schedule read scope has no current coverage proof")
-    count = object_of(conn.execute("SELECT count(*) FROM owner_schedule_read_entries").fetchone)
+    count = object_of(conn.execute("SELECT count(*) FROM host_schedule_read_entries").fetchone)
     try:
         definitions = read_host_schedules(conn)
         if count != (len(definitions),):
@@ -262,7 +262,7 @@ def advance_schedule_read(
         }
     )
     _ = conn.execute(
-        "UPDATE owner_schedule_read_entries SET payload=? WHERE schedule_id=?",
+        "UPDATE host_schedule_read_entries SET payload=? WHERE schedule_id=?",
         (changed.model_dump_json(), row.id),
     )
 
@@ -291,7 +291,7 @@ def clear_schedule_configuration_error(
         }
     )
     _ = conn.execute(
-        "UPDATE owner_schedule_read_entries SET payload=? WHERE schedule_id=?",
+        "UPDATE host_schedule_read_entries SET payload=? WHERE schedule_id=?",
         (changed.model_dump_json(), row.id),
     )
     return True
@@ -327,7 +327,7 @@ def set_schedule_read_enabled(
         }
     )
     _ = conn.execute(
-        "UPDATE owner_schedule_read_entries SET payload=? WHERE schedule_id=?",
+        "UPDATE host_schedule_read_entries SET payload=? WHERE schedule_id=?",
         (changed.model_dump_json(), row.id),
     )
 
@@ -355,6 +355,6 @@ def record_schedule_configuration_error(
         }
     )
     _ = conn.execute(
-        "UPDATE owner_schedule_read_entries SET payload=? WHERE schedule_id=?",
+        "UPDATE host_schedule_read_entries SET payload=? WHERE schedule_id=?",
         (changed.model_dump_json(), row.id),
     )

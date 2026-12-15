@@ -8,6 +8,10 @@ from uuid import UUID
 from base.agents.inbox.host_write import HostWake, OriginPrincipal
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.daemon.health import RouteHandler
+from base.db.sqlite.agent_migration import (
+    ensure_agent_db_migrated,
+    migrate_host_db_legacy_owner_schema,
+)
 from base.db.sqlite.write import backup_to, read_transaction, write_transaction
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
@@ -71,6 +75,7 @@ def migrate_node_db_to_host_db(
 
     with write_transaction(host_db, darwin=darwin, timeout_s=effective_timeout_s) as conn:
         _ = conn.execute(f"PRAGMA busy_timeout={busy_timeout_ms}")
+        _ = migrate_host_db_legacy_owner_schema(conn)
     host_db.chmod(0o600)
     return host_db
 
@@ -94,6 +99,9 @@ class OwnerLocalBoot:
             raise ValueError("owner-local databases must belong to the locked daemon home")
         agents.mkdir(parents=True, exist_ok=True)
         host_database = migrate_node_db_to_host_db(state, darwin=darwin, timeout_s=self.timeout_s)
+        for agent_db in sorted(agents.glob("*/agent.db")):
+            if agent_db.resolve() == agent_db:
+                _ = ensure_agent_db_migrated(agent_db, darwin=darwin, timeout_s=self.timeout_s)
         node = OwnerLocalNode(
             agents,
             host_database,

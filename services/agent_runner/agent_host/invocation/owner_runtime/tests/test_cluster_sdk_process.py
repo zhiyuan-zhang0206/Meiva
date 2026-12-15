@@ -361,8 +361,8 @@ def _damage_directory_fixture(
         if damage == "missing_scope":
             _ = conn.execute("DELETE FROM legacy_offline_scope")
         elif damage == "pending_work":
-            _ = conn.execute("CREATE TABLE owner_inbox(id INTEGER)")
-            _ = conn.execute("INSERT INTO owner_inbox VALUES (1)")
+            _ = conn.execute("CREATE TABLE host_inbox(id INTEGER)")
+            _ = conn.execute("INSERT INTO host_inbox VALUES (1)")
         elif damage == "active":
             trust = verify_document(
                 signed_membership(

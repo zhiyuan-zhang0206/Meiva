@@ -237,9 +237,9 @@ def test_committed_placement_evidence_is_consistent_with_the_bound_store(
                 "UPDATE placement_link SET signature = ? WHERE generation = 0", (b"\0" * 64,)
             )
         elif damage == "owner":
-            _ = conn.execute("UPDATE placement_link SET owner_node = 'laptop-air' WHERE generation = 1")
+            _ = conn.execute("UPDATE placement_link SET host_node = 'laptop-air' WHERE generation = 1")
         else:
-            _ = conn.execute("UPDATE owner_authority SET generation = 0")
+            _ = conn.execute("UPDATE host_authority SET generation = 0")
     with (
         write_transaction(database, darwin=False, timeout_s=0) as conn,
         pytest.raises(PeerContractError, match=r"committed|accepted placement head"),

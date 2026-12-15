@@ -14,12 +14,13 @@ from base.api_contracts.user_delivery import (
     StepItem,
     StepItemIn,
 )
+from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of
 
 from .model import EMPTY_STEPS, AgentStep, AgentSteps, merge_step_timestamps
 
 _SCHEMA: Final = """
-CREATE TABLE IF NOT EXISTS owner_agent_steps (
+CREATE TABLE IF NOT EXISTS host_agent_steps (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     steps_json TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -32,7 +33,7 @@ def _table_exists(conn: sqlite3.Connection) -> bool:
     return (
         object_of(
             conn.execute(
-                "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'owner_agent_steps'"
+                "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'host_agent_steps'"
             ).fetchone
         )
         is not None
@@ -56,7 +57,7 @@ def read_agent_steps(conn: sqlite3.Connection) -> AgentSteps:
     if not _table_exists(conn):
         return EMPTY_STEPS
     row = object_of(
-        conn.execute("SELECT steps_json, updated_at FROM owner_agent_steps WHERE id = 1").fetchone
+        conn.execute("SELECT steps_json, updated_at FROM host_agent_steps WHERE id = 1").fetchone
     )
     if row is None:
         return EMPTY_STEPS
@@ -67,7 +68,7 @@ def read_agent_steps(conn: sqlite3.Connection) -> AgentSteps:
                 updated_at=datetime.fromisoformat(updated_at),
             )
         case _:
-            raise ValueError("Invalid persisted owner_agent_steps row")
+            raise ValueError("Invalid persisted host_agent_steps row")
 
 
 def write_agent_steps(
@@ -82,6 +83,7 @@ def write_agent_steps(
     if len(items) > MAX_AGENT_STEPS:
         raise ValueError(f"steps must contain at most {MAX_AGENT_STEPS} items")
     utc_now = now.astimezone(UTC)
+    _ = migrate_agent_db(conn)
     _ = conn.execute(_SCHEMA)
     previous = read_agent_steps(conn)
     merged = merge_step_timestamps(previous.steps, items, now=utc_now)
@@ -90,7 +92,7 @@ def write_agent_steps(
     )
     steps_json = json.dumps([item.model_dump(mode="json") for item in snapshot.steps])
     _ = conn.execute(
-        "INSERT INTO owner_agent_steps (id, steps_json, updated_at) "
+        "INSERT INTO host_agent_steps (id, steps_json, updated_at) "
         "VALUES (1, ?, ?) "
         "ON CONFLICT(id) DO UPDATE SET steps_json = excluded.steps_json, updated_at = excluded.updated_at",
         (steps_json, utc_now.isoformat()),
