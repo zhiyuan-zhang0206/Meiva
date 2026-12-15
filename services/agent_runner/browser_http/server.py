@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 from base.clock import Clock
 from base.daemon.health import RouteHandler
 
-from .app import CallOwner, create_browser_app
+from .app import CallHost, create_browser_app
 from .live_labels import LiveChatLabels
 
 _log = logging.getLogger(__name__)
@@ -70,8 +70,8 @@ def build_browser_listener(
     )
 
 
-def local_route_caller(routes: Mapping[tuple[str, str], RouteHandler]) -> CallOwner:
-    async def call_owner(path: str, payload: dict[str, object]) -> Response:
+def local_route_caller(routes: Mapping[tuple[str, str], RouteHandler]) -> CallHost:
+    async def call_host(path: str, payload: dict[str, object]) -> Response:
         handler = routes.get(("POST", f"/owner-local/{path}"))
         if handler is None:
             raise HTTPException(503, "Local agent host is unavailable")
@@ -92,7 +92,7 @@ def local_route_caller(routes: Mapping[tuple[str, str], RouteHandler]) -> CallOw
             headers={"Cache-Control": "no-store"},
         )
 
-    return call_owner
+    return call_host
 
 
 class _EmbeddedUvicornServer(uvicorn.Server):

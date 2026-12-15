@@ -156,8 +156,8 @@ export function SchedulesPanel({
     (schedule) => schedule.status !== "completed" && schedule.status !== "cancelled",
   );
   const shown = registered.filter((schedule) => {
-    if (filter === "system") return schedule.owner_agent_id == null;
-    if (filter === "agent") return schedule.owner_agent_id != null;
+    if (filter === "system") return schedule.host_agent_id == null;
+    if (filter === "agent") return schedule.host_agent_id != null;
     return true;
   });
 

@@ -21,7 +21,7 @@ from base.agents.inbox.host_write import (
     request_digest,
 )
 from base.agents.incarnation.host_sdk import HostSDKClient, HostSDKError
-from base.api_contracts.status import LiveOwnerUsage
+from base.api_contracts.status import LiveHostUsage
 from base.cluster.authority.peer_contract.tests.signing import (
     AGENT,
     CLUSTER,
@@ -333,20 +333,20 @@ async def _newest_first(client: httpx.AsyncClient, first: _Entry, second: _Entry
 _USAGE = "/api/node/status/usage?hours=0"
 
 
-async def _observed_usage(web: httpx.AsyncClient, *, completed: int) -> LiveOwnerUsage:
+async def _observed_usage(web: httpx.AsyncClient, *, completed: int) -> LiveHostUsage:
     def observed(reply: httpx.Response) -> bool:
         if reply.status_code != 200:
             return False
-        activity = LiveOwnerUsage.model_validate_json(reply.content).activity
+        activity = LiveHostUsage.model_validate_json(reply.content).activity
         return activity is not None and activity.completed == completed
 
     reply = await get_when(web, _USAGE, observed)
     assert reply.headers["cache-control"] == "no-store"
-    return LiveOwnerUsage.model_validate_json(reply.content)
+    return LiveHostUsage.model_validate_json(reply.content)
 
 
 async def _assert_empty_usage(web: httpx.AsyncClient) -> None:
-    empty = LiveOwnerUsage.model_validate_json((await web.get(_USAGE)).content)
+    empty = LiveHostUsage.model_validate_json((await web.get(_USAGE)).content)
     assert empty.activity is None and empty.running == 0
     assert (empty.tokens, empty.cost_usd, empty.subscription_cost_usd) == (None, None, None)
     assert (await web.get(_USAGE + "&hours=1")).status_code == 400
@@ -356,7 +356,7 @@ async def _assert_empty_usage(web: httpx.AsyncClient) -> None:
     ).status_code == 401
 
 
-def _assert_usage_after_restart(one: LiveOwnerUsage, two: LiveOwnerUsage) -> None:
+def _assert_usage_after_restart(one: LiveHostUsage, two: LiveHostUsage) -> None:
     assert two.activity is not None and two.activity.started == 2 and two.activity.agents == 1
     assert two.recording_since == one.recording_since
 
@@ -623,7 +623,7 @@ async def test_owner_shutdown_drains_active_turn_without_picking_up_queued_input
 def _usage_reconciling(reply: httpx.Response) -> bool:
     if reply.status_code != 200:
         return False
-    activity = LiveOwnerUsage.model_validate_json(reply.content).activity
+    activity = LiveHostUsage.model_validate_json(reply.content).activity
     return activity is not None and activity.reconciliation_required >= 1
 
 
@@ -663,7 +663,7 @@ async def test_stopping_a_claimed_turn_over_http_survives_cold_boot(
                     and any(f.stat().st_size for f in provider.glob("projects/*/*.jsonl"))
                 ),
             )
-            running = LiveOwnerUsage.model_validate_json((await web.get(_USAGE)).content)
+            running = LiveHostUsage.model_validate_json((await web.get(_USAGE)).content)
             assert (
                 running.running == 1
                 and running.activity is not None

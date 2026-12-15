@@ -5,14 +5,14 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import AwareDatetime, BaseModel
 
 from base.api_contracts.status import (
-    LiveOwnerStatus,
-    LiveOwnerUsage,
+    HostUsageRequest,
+    LiveHostStatus,
+    LiveHostUsage,
     LiveSubscriptionBalances,
-    OwnerUsageRequest,
 )
 
 type ReadState = Literal["responding", "degraded", "unavailable", "unverified"]
-type ServiceName = Literal["entry_gateway", "local_agent_owner", "agent_owner_peer"]
+type ServiceName = Literal["entry_gateway", "local_agent_host", "agent_host_peer"]
 
 _NO_CACHE = {"Cache-Control": "no-store"}
 
@@ -33,7 +33,7 @@ class _Node(BaseModel):
 
 
 class NodeStatusSnapshot(BaseModel):
-    scope: Literal["live_node_owners"] = "live_node_owners"
+    scope: Literal["live_node_hosts"] = "live_node_hosts"
     observed_at: AwareDatetime
     nodes: tuple[_Node, ...]
     full_cluster_status: Literal["unavailable"] = "unavailable"
@@ -41,7 +41,7 @@ class NodeStatusSnapshot(BaseModel):
 
 def live_node_status_router(
     authenticate: Callable[..., Awaitable[None] | None],
-    call_owner: Callable[[str, dict[str, object]], Awaitable[Response]],
+    call_host: Callable[[str, dict[str, object]], Awaitable[Response]],
 ) -> APIRouter:
     router = APIRouter(prefix="/api/node/status", dependencies=[Depends(authenticate)])
 
@@ -49,11 +49,11 @@ def live_node_status_router(
     async def status(request: Request) -> Response:
         if request.query_params:
             raise HTTPException(400, "Live Node Status takes no parameters", headers=_NO_CACHE)
-        reply = await call_owner("status", {})
+        reply = await call_host("status", {})
         if reply.status_code != 200:
             raise HTTPException(503, "Local agent host is unavailable", headers=_NO_CACHE)
         try:
-            result = _live_snapshot(LiveOwnerStatus.model_validate_json(bytes(reply.body)))
+            result = _live_snapshot(LiveHostStatus.model_validate_json(bytes(reply.body)))
         except ValueError:
             raise HTTPException(
                 503, "Local agent host status is unavailable", headers=_NO_CACHE
@@ -68,12 +68,12 @@ def live_node_status_router(
         raw = pairs[0][1]
         if raw not in {"0", "1", "6", "24", "72", "168", "720"}:
             raise HTTPException(400, "Invalid Agent Host usage window", headers=_NO_CACHE)
-        query = OwnerUsageRequest.model_validate({"hours": int(raw)})
-        reply = await call_owner("usage", {"hours": query.hours})
+        query = HostUsageRequest.model_validate({"hours": int(raw)})
+        reply = await call_host("usage", {"hours": query.hours})
         if reply.status_code != 200:
             raise HTTPException(503, "Local Agent Host usage is unavailable", headers=_NO_CACHE)
         try:
-            result = LiveOwnerUsage.model_validate_json(bytes(reply.body))
+            result = LiveHostUsage.model_validate_json(bytes(reply.body))
         except ValueError:
             raise HTTPException(
                 503, "Local Agent Host usage is unavailable", headers=_NO_CACHE
@@ -88,7 +88,7 @@ def live_node_status_router(
     async def balances(request: Request) -> Response:
         if request.query_params:
             raise HTTPException(400, "Subscription balances take no parameters", headers=_NO_CACHE)
-        reply = await call_owner("balances", {})
+        reply = await call_host("balances", {})
         if reply.status_code != 200:
             raise HTTPException(503, "Subscription balances are unavailable", headers=_NO_CACHE)
         try:
@@ -102,22 +102,22 @@ def live_node_status_router(
     return router
 
 
-def _live_snapshot(owner: LiveOwnerStatus) -> NodeStatusSnapshot:
-    seen = owner.observed_at
+def _live_snapshot(host: LiveHostStatus) -> NodeStatusSnapshot:
+    seen = host.observed_at
     local = _Node(
-        node=owner.node,
+        node=host.node,
         state="responding",
         observed_at=seen,
         services=(
             _Service(service="entry_gateway", state="responding", observed_at=seen),
-            _Service(service="local_agent_owner", state="responding", observed_at=seen),
+            _Service(service="local_agent_host", state="responding", observed_at=seen),
         ),
     )
     peers: list[_Node] = []
-    for peer in owner.peers:
+    for peer in host.peers:
         seen_at = None if peer.state == "unverified" else seen
-        observed = _Service(service="agent_owner_peer", state=peer.state, observed_at=seen_at)
+        observed = _Service(service="agent_host_peer", state=peer.state, observed_at=seen_at)
         peers.append(
             _Node(node=peer.node, state=peer.state, observed_at=seen_at, services=(observed,))
         )
-    return NodeStatusSnapshot(scope="live_node_owners", observed_at=seen, nodes=(local, *peers))
+    return NodeStatusSnapshot(scope="live_node_hosts", observed_at=seen, nodes=(local, *peers))

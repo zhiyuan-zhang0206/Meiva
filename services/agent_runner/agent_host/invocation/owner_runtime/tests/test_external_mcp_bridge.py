@@ -346,13 +346,13 @@ def _browser_client(bridge: HostExternalMcpBridge) -> httpx.AsyncClient:
     )
     route_map = local_operator_routes(local_routes, None, None)
 
-    async def call_owner(path: str, payload: dict[str, object]) -> Response:
+    async def call_host(path: str, payload: dict[str, object]) -> Response:
         handler = route_map[("POST", f"/owner-local/{path}")]
         status, body_bytes, ctype = await handler(json.dumps(payload).encode())
         return Response(content=body_bytes, status_code=status, media_type=ctype)
 
     browser_app = create_browser_app(
-        call_owner,
+        call_host,
         gateway_token_digest=_TOKEN_DIGEST,
         monotonic=lambda: 100.0,
         wall_clock=lambda: 1_700_000_000.0,

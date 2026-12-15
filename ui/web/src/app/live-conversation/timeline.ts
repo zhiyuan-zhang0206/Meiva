@@ -23,7 +23,7 @@ export function currentTimelineItems(
   olderPages: readonly LiveTimelinePage[] = [],
 ): BackendTimelineItem[] {
   const prior: BackendTimelineItem[] = earlierMessages(pages?.at(-1), olderPages).map((message) => {
-    const id = `owner-prior:${agent}:${message.id}`;
+    const id = `host-prior:${agent}:${message.id}`;
     const input = message.role === "user";
     return {
       item_id: id,
@@ -88,7 +88,7 @@ function workTimeMs(item: LiveWorkItem): number | null {
 }
 
 function liveOrigin(agent: AgentUuid, entry: LiveTurn): string {
-  return `owner-live:${agent}:${entry.generation}:${entry.inbox_id}`;
+  return `host-live:${agent}:${entry.generation}:${entry.inbox_id}`;
 }
 
 function makeInputItem(

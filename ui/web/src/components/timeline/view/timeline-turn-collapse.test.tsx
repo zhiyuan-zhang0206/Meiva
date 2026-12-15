@@ -16,14 +16,14 @@ describe("work block expansion", () => {
 
   it("keeps the Host block and its manually opened tool card across settlement", () => {
     setUserSettings({ "display.expand_working_block": true });
-    const hostWorkTurn = { id: "owner-live:test:1:1", active: true, startedAt: null, endedAt: null };
-    const prompt = makeItem({ item_id: "owner-live:test:1:1:0", kind: "inbound_chat", source: "user", payload: "Open the folder" });
+    const hostWorkTurn = { id: "host-live:test:1:1", active: true, startedAt: null, endedAt: null };
+    const prompt = makeItem({ item_id: "host-live:test:1:1:0", kind: "inbound_chat", source: "user", payload: "Open the folder" });
     const call = {
-      ...makeItem({ item_id: "owner-live:test:1:1:call", kind: "agent_code", source: "run_command", payload: "ls -la /fixture", created_at: null }),
+      ...makeItem({ item_id: "host-live:test:1:1:call", kind: "agent_code", source: "run_command", payload: "ls -la /fixture", created_at: null }),
       hostWorkTurn,
     } satisfies BackendTimelineItem;
     const note = {
-      ...makeItem({ item_id: "owner-live:test:1:1:note", kind: "agent_chat", payload: "An internal note", user_facing: false, created_at: null }),
+      ...makeItem({ item_id: "host-live:test:1:1:note", kind: "agent_chat", payload: "An internal note", user_facing: false, created_at: null }),
       hostWorkTurn,
     } satisfies BackendTimelineItem;
     const draft = makeItem({
@@ -42,7 +42,7 @@ describe("work block expansion", () => {
     fireEvent.click(runToggle());
     fireEvent.click(runToggle());
 
-    const reply = makeItem({ item_id: "owner-live:test:1:1:1", kind: "agent_chat", payload: "Here is the report." });
+    const reply = makeItem({ item_id: "host-live:test:1:1:1", kind: "agent_chat", payload: "Here is the report." });
     const settled = [call, note].map((item) => ({ ...item, hostWorkTurn: { ...hostWorkTurn, active: false } }));
     rerender(<TimelineView items={[prompt, ...settled, reply]} threadKey="first" />);
     expect(runToggle().closest("[data-turn-id]")).toBe(block);
@@ -55,7 +55,7 @@ describe("work block expansion", () => {
 
   it("renders a settled scheduled turn with just a hidden note and proven timing", () => {
     const hostWorkTurn = {
-      id: "owner-live:test:1:2", active: false,
+      id: "host-live:test:1:2", active: false,
       startedAt: "2026-12-14T12:00:00Z", endedAt: "2026-12-14T12:00:04Z",
     };
     const items = [
@@ -75,7 +75,7 @@ describe("work block expansion", () => {
     try {
       const now = Date.now();
       const hostWorkTurn = {
-        id: "owner-live:test:1:3", active: true, startedAt: new Date(now).toISOString(), endedAt: null,
+        id: "host-live:test:1:3", active: true, startedAt: new Date(now).toISOString(), endedAt: null,
       };
       const input = { ...makeItem({ item_id: "schedule", kind: "inbound_chat", source: "schedule", payload: "Check status" }), hostWorkTurn };
       const step = { ...makeItem({ item_id: "step", kind: "agent_reasoning", payload: "Check status" }), hostWorkTurn };
@@ -98,7 +98,7 @@ describe("work block expansion", () => {
     [false, "2026-12-14T12:00:01.800Z", "2026-12-14T12:00:02Z", "Worked for 1s"],
     [false, "2026-12-14T12:00:05Z", null, "Worked"],
   ] as const)("uses step timing when Host turn timing predates the timing table (%s, %s, %s)", (active, startedAt, endedAt, label) => {
-    const hostWorkTurn = { id: "owner-live:test:1:2", active, startedAt, endedAt };
+    const hostWorkTurn = { id: "host-live:test:1:2", active, startedAt, endedAt };
     const input = { ...makeItem({ item_id: "input", kind: "inbound_chat", source: "user", payload: "Inspect the fixture" }), hostWorkTurn };
     const step = {
       ...makeItem({

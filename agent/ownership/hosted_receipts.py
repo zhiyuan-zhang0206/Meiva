@@ -24,7 +24,7 @@ def admission_receipt_payload(
 ) -> dict[str, object]:
     payload: dict[str, object] = {
         "admission_attempt_id": str(attempt_id),
-        "runtime_owner": str(incarnation.owner),
+        "runtime_host": str(incarnation.owner),
         "runtime_generation": str(incarnation.generation),
     }
     lease = incarnation.write_lease
@@ -64,7 +64,7 @@ async def read_admission_receipt(
             "attributes->>'write_lease_session_id' AS session_id, "
             "(attributes->>'runtime_activation_version')::int AS activation_version "
             "FROM audit_events WHERE agent_id=%s AND event_name='status_change' "
-            "AND attributes->>'runtime_owner'=%s AND attributes->>'admission_attempt_id'=%s",
+            "AND attributes->>'runtime_host'=%s AND attributes->>'admission_attempt_id'=%s",
             (agent_id, str(owner), str(attempt_id)),
         )
         row = await cur.fetchone()

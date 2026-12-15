@@ -140,7 +140,7 @@ def stats_route(host: AgentHost, scheduler: TurnScheduler, *, pid: int, home: Pa
             "kept_alive_sessions": host.kept_alive_sessions(),
             **host.admission.payload(),
             "maintenance_protocol": 1,
-            "runtime_owner": str(host.runtime_owner),
+            "runtime_host": str(host.runtime_owner),
             "home": str(home),
             "pid": pid,
             "active_agents": sorted(scheduler.active_agents),

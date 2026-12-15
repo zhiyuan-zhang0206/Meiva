@@ -31,7 +31,7 @@ _AGENT = {
     "observation": {
         "machine_probe_at": None,
         "machine_probe_valid_until": None,
-        "runtime_owner": "unknown",
+        "runtime_host": "unknown",
     },
 }
 

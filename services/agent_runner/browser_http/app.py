@@ -30,7 +30,7 @@ from .schedules import node_schedules_router
 from .session import NodeSessions
 from .status import live_node_status_router
 
-type CallOwner = Callable[[str, dict[str, object]], Awaitable[Response]]
+type CallHost = Callable[[str, dict[str, object]], Awaitable[Response]]
 type RequestedGeneration = Annotated[int | None, Query(ge=0, le=MAX_SEQ)]
 type InvokeAction = Literal[
     "send",
@@ -135,7 +135,7 @@ def _register_question_and_display_routes(router: APIRouter, invoke: _InvokeFn) 
         )
 
 
-def _agent_routes(sessions: NodeSessions, call_owner: CallOwner) -> APIRouter:
+def _agent_routes(sessions: NodeSessions, call_host: CallHost) -> APIRouter:
     router = APIRouter(prefix="/api/node/agents", dependencies=[Depends(sessions.authenticate)])
 
     async def invoke(
@@ -146,19 +146,19 @@ def _agent_routes(sessions: NodeSessions, call_owner: CallOwner) -> APIRouter:
     ) -> Response:
         payload = {**values, "agent": str(agent)}
         if generation is None:
-            return await call_owner("inbox" if action == "send" else action, payload)
-        return await call_owner(
+            return await call_host("inbox" if action == "send" else action, payload)
+        return await call_host(
             "operator-scoped",
             {"action": action, "agent": str(agent), "generation": generation, "values": payload},
         )
 
     @router.get("")
     async def roster() -> Response:
-        return await call_owner("roster", {})
+        return await call_host("roster", {})
 
     @router.get("/aliases/{alias}")
     async def resolve_alias(alias: LegacyAgentAlias) -> Response:
-        return await call_owner("resolve-alias", {"alias": alias})
+        return await call_host("resolve-alias", {"alias": alias})
 
     @router.get("/{agent}/timeline")
     async def timeline(
@@ -201,7 +201,7 @@ def _agent_routes(sessions: NodeSessions, call_owner: CallOwner) -> APIRouter:
         agent: UUID7,
         generation: Annotated[int, Query(ge=0, le=MAX_SEQ)],
     ) -> Response:
-        return await stream_live_chat(request, call_owner, agent, generation, sessions.authorized)
+        return await stream_live_chat(request, call_host, agent, generation, sessions.authorized)
 
     @router.get("/{agent}/workspace/{kind}")
     async def workspace_document(
@@ -305,7 +305,7 @@ def _agent_routes(sessions: NodeSessions, call_owner: CallOwner) -> APIRouter:
             payload["after_id"] = after_id
         if limit is not None:
             payload["limit"] = limit
-        return await call_owner("history", payload)
+        return await call_host("history", payload)
 
     @router.post("/{agent}/turns/{inbox_id}/cancel")
     async def cancel(
@@ -363,7 +363,7 @@ async def _invalid_request(request: Request, error: Exception) -> Response:
 
 
 def create_browser_app(
-    call_owner: CallOwner,
+    call_host: CallHost,
     *,
     gateway_token_digest: str,
     monotonic: Callable[[], float],
@@ -385,16 +385,16 @@ def create_browser_app(
     )
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.include_router(sessions.router())
-    app.include_router(_agent_routes(sessions, call_owner))
-    app.include_router(node_chat_view_router(sessions, call_owner))
-    app.include_router(live_node_status_router(sessions.authenticate, call_owner))
-    app.include_router(node_schedules_router(sessions.authenticate, call_owner))
+    app.include_router(_agent_routes(sessions, call_host))
+    app.include_router(node_chat_view_router(sessions, call_host))
+    app.include_router(live_node_status_router(sessions.authenticate, call_host))
+    app.include_router(node_schedules_router(sessions.authenticate, call_host))
     for extra in extra_routers:
         app.include_router(extra)
 
     @app.get("/api/node/chat/live/agents", dependencies=[Depends(sessions.authenticate)])
     async def operator_live_agents() -> Response:
-        response = await call_owner("operator-live-agents", {})
+        response = await call_host("operator-live-agents", {})
         if live_chat_labels is None or response.status_code != 200:
             return response
         try:

@@ -28,10 +28,10 @@ function state(value: unknown): NodeObservationState {
 function readService(value: unknown): NodeStatusObservation["services"][number] {
   const data = object(value);
   const service = data.service;
-  if (service !== "entry_gateway" && service !== "local_agent_owner" && service !== "agent_owner_peer") return invalid();
+  if (service !== "entry_gateway" && service !== "local_agent_host" && service !== "agent_host_peer") return invalid();
   return {
     service,
-    state: service === "local_agent_owner" && data.state === "degraded" ? "degraded" : state(data.state),
+    state: service === "local_agent_host" && data.state === "degraded" ? "degraded" : state(data.state),
     observed_at: data.observed_at === null ? null : instant(data.observed_at),
   };
 }
@@ -54,7 +54,7 @@ function readNode(value: unknown): NodeStatusObservation {
 
 export function readNodeStatus(value: unknown): NodeSystemStatus {
   const data = object(value);
-  if (data.scope !== "live_node_owners" || data.full_cluster_status !== "unavailable" || !Array.isArray(data.nodes)) {
+  if (data.scope !== "live_node_hosts" || data.full_cluster_status !== "unavailable" || !Array.isArray(data.nodes)) {
     return invalid();
   }
   const nodes = data.nodes.map(readNode);
@@ -96,7 +96,7 @@ function readOptionalCost(value: unknown): number | null | undefined {
 
 export function readNodeUsage(value: unknown, hours: LiveHostUsage["window_hours"]): LiveHostUsage {
   const data = object(value);
-  if (data.scope !== "live_owner_usage" || data.window_hours !== hours ||
+  if (data.scope !== "live_host_usage" || data.window_hours !== hours ||
       typeof data.node !== "string" || data.node.trim() === "") return invalid();
   const tokens = readLiveTokens(data.tokens);
   const costUsd = data.cost_usd === null ? null : nonnegative(data.cost_usd);

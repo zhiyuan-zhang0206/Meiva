@@ -9,20 +9,20 @@ from pydantic import ValidationError
 
 from base.api_contracts.live_chat import LiveWatchPage
 
-type CallOwner = Callable[[str, dict[str, object]], Awaitable[Response]]
+type CallHost = Callable[[str, dict[str, object]], Awaitable[Response]]
 
 _HEADERS = {"Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"}
 
 
 async def stream_live_chat(
     request: Request,
-    call_owner: CallOwner,
+    call_host: CallHost,
     agent: UUID,
     generation: int,
     authorized: Callable[[Request], bool],
 ) -> StreamingResponse:
     async def read(cursor: str | None) -> LiveWatchPage:
-        reply = await call_owner(
+        reply = await call_host(
             "operator-scoped",
             {
                 "action": "timeline",

@@ -540,8 +540,8 @@ export const ItemView = memo(function ItemView({
   const liveChat = useLiveChatView();
   const current = liveChat?.continuation;
   const replySource = current && !item.partial && (
-    item.item_id.startsWith(`owner-prior:${current.agent}:`) ||
-    (item.item_id.startsWith(`owner-live:${current.agent}:`) && item.item_id.endsWith(":1"))
+    item.item_id.startsWith(`host-prior:${current.agent}:`) ||
+    (item.item_id.startsWith(`host-live:${current.agent}:`) && item.item_id.endsWith(":1"))
   ) ? item.item_id : undefined;
   const openReplyFile = replySource || item.partial ? current?.openWorkspaceFile : undefined;
   const unavailableAttachment = item.frozenChat?.attachmentUnavailable

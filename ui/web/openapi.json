@@ -1001,10 +1001,10 @@
             ],
             "title": "Machine Probe Valid Until"
           },
-          "runtime_owner": {
+          "runtime_host": {
             "const": "unknown",
             "default": "unknown",
-            "title": "Runtime Owner",
+            "title": "Runtime Host",
             "type": "string"
           }
         },
@@ -2638,7 +2638,7 @@
             ],
             "title": "Next Launch At"
           },
-          "owner_agent_id": {
+          "host_agent_id": {
             "anyOf": [
               {
                 "type": "integer"
@@ -2647,7 +2647,7 @@
                 "type": "null"
               }
             ],
-            "title": "Owner Agent Id"
+            "title": "Host Agent Id"
           },
           "created_by_agent_id": {
             "anyOf": [
@@ -5732,7 +5732,7 @@
             ],
             "title": "Machine"
           },
-          "owner_agent_id": {
+          "host_agent_id": {
             "anyOf": [
               {
                 "type": "integer"
@@ -5741,7 +5741,7 @@
                 "type": "null"
               }
             ],
-            "title": "Owner Agent Id"
+            "title": "Host Agent Id"
           },
           "created_by_agent_id": {
             "anyOf": [
@@ -5908,7 +5908,7 @@
             "title": "Machine",
             "type": "string"
           },
-          "owner_plugin": {
+          "host_plugin": {
             "anyOf": [
               {
                 "type": "string"
@@ -5917,9 +5917,9 @@
                 "type": "null"
               }
             ],
-            "title": "Owner Plugin"
+            "title": "Host Plugin"
           },
-          "owner_agent_id": {
+          "host_agent_id": {
             "anyOf": [
               {
                 "type": "integer"
@@ -5928,7 +5928,7 @@
                 "type": "null"
               }
             ],
-            "title": "Owner Agent Id"
+            "title": "Host Agent Id"
           },
           "created_by_agent_id": {
             "anyOf": [
@@ -6114,7 +6114,7 @@
             ],
             "title": "Machine"
           },
-          "owner_agent_id": {
+          "host_agent_id": {
             "anyOf": [
               {
                 "type": "integer"
@@ -6123,7 +6123,7 @@
                 "type": "null"
               }
             ],
-            "title": "Owner Agent Id"
+            "title": "Host Agent Id"
           },
           "timeout_seconds": {
             "anyOf": [
@@ -6199,7 +6199,7 @@
             "title": "Machine",
             "type": "string"
           },
-          "owner_plugin": {
+          "host_plugin": {
             "anyOf": [
               {
                 "type": "string"
@@ -6208,9 +6208,9 @@
                 "type": "null"
               }
             ],
-            "title": "Owner Plugin"
+            "title": "Host Plugin"
           },
-          "owner_agent_id": {
+          "host_agent_id": {
             "anyOf": [
               {
                 "type": "integer"
@@ -6219,7 +6219,7 @@
                 "type": "null"
               }
             ],
-            "title": "Owner Agent Id"
+            "title": "Host Agent Id"
           },
           "created_by_agent_id": {
             "anyOf": [

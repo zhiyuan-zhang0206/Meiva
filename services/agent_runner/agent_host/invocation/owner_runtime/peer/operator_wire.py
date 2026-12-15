@@ -143,7 +143,7 @@ class ActiveSchedule(_Wire):
 type _DisplayText = Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")]
 
 
-class LiveOwnerModel(_Wire):
+class LiveHostModel(_Wire):
     model: _DisplayText
     reasoning_effort: _DisplayText | None
 
@@ -163,7 +163,7 @@ class LiveOperatorAgent(_Wire):
     status: Literal["running", "idling"] | None = Field(default=None, exclude_if=_unset)
     chat_view: ChatViewState | None = Field(default=None, exclude_if=_unset)
     active_schedules: tuple[ActiveSchedule, ...] | None = Field(default=None, exclude_if=_unset)
-    owner_model: LiveOwnerModel | None = Field(default=None, exclude_if=_unset)
+    host_model: LiveHostModel | None = Field(default=None, exclude_if=_unset)
     subagents: tuple[LiveSubagent, ...] | None = Field(default=None, exclude_if=_unset)
     worker_observations: tuple[WorkerObservation, ...] | None = Field(
         default=None, exclude_if=_unset

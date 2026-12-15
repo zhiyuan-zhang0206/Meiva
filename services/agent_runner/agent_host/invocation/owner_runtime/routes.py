@@ -91,7 +91,7 @@ from .peer.chat_view import ChatViewSubmission, write_chat_view
 from .peer.live_chat import LiveChatWatch
 from .peer.operator_activity import WorkerIdentity, directory_worker, managed_worker
 from .peer.operator_relay import OperatorRelay
-from .peer.operator_wire import LiveOwnerModel, OperatorAction
+from .peer.operator_wire import LiveHostModel, OperatorAction
 
 _log = logging.getLogger(__name__)
 _json, _receipt = operator_json, operator_receipt
@@ -171,7 +171,7 @@ class LocalRoutes:
     linked_files: LinkedFilePolicy | None = None
     questions: OwnerQuestions | None = None
     steps: OwnerSteps | None = None
-    models: Mapping[UUID, LiveOwnerModel] = field(default_factory=dict[UUID, LiveOwnerModel])
+    models: Mapping[UUID, LiveHostModel] = field(default_factory=dict[UUID, LiveHostModel])
     sender_lookup: SenderLookup | None = None
     prove_reconciliation: Callable[[UUID, str, str | None, str], OwnerTurnResult] | None = None
     usage_activity: ActivityReader | None = None
@@ -596,7 +596,7 @@ class LocalRoutes:
                             "generation": placement.generation,
                             "harness": harness.value,
                             "node": placement.host_node,
-                            **({"owner_model": model.model_dump()} if model else {}),
+                            **({"host_model": model.model_dump()} if model else {}),
                             **({"alias": alias} if alias is not None else {}),
                         }
                     )

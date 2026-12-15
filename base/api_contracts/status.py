@@ -157,40 +157,40 @@ class MachineStatus(BaseModel):
     resource: ResourceSample | None = None
 
 
-type LiveOwnerState = Literal["responding", "unavailable", "unverified"]
+type LiveHostState = Literal["responding", "unavailable", "unverified"]
 
 
-class LiveOwnerPeerObservation(BaseModel):
+class LiveHostPeerObservation(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     node: str
-    state: LiveOwnerState
+    state: LiveHostState
 
 
-class LiveOwnerStatus(BaseModel):
+class LiveHostStatus(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     node: str
     observed_at: AwareDatetime
-    peers: tuple[LiveOwnerPeerObservation, ...]
+    peers: tuple[LiveHostPeerObservation, ...]
 
     @model_validator(mode="after")
     def validate_nodes(self) -> Self:
         names = {peer.node for peer in self.peers}
         if not self.node or self.node in names or "" in names or len(names) != len(self.peers):
-            raise ValueError("Owner status requires unique enrolled Nodes")
+            raise ValueError("Host status requires unique enrolled Nodes")
         return self
 
 
-type OwnerUsageWindow = Literal[0, 1, 6, 24, 72, 168, 720]
+type HostUsageWindow = Literal[0, 1, 6, 24, 72, 168, 720]
 
 
-class OwnerUsageRequest(BaseModel):
+class HostUsageRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    hours: OwnerUsageWindow
+    hours: HostUsageWindow
 
 
-class OwnerTurnActivity(BaseModel):
+class HostTurnActivity(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     agents: int
     started: int
@@ -199,14 +199,14 @@ class OwnerTurnActivity(BaseModel):
     reconciliation_required: int
 
 
-class LiveOwnerUsage(BaseModel):
+class LiveHostUsage(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    scope: Literal["live_owner_usage"] = "live_owner_usage"
+    scope: Literal["live_host_usage"] = "live_host_usage"
     node: str
     as_of: AwareDatetime
-    window_hours: OwnerUsageWindow
+    window_hours: HostUsageWindow
     recording_since: AwareDatetime
-    activity: OwnerTurnActivity | None
+    activity: HostTurnActivity | None
     running: int
     tokens: StatsTokens | None = None
     cost_usd: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None

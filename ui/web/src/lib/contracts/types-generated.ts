@@ -149,7 +149,7 @@ export interface components {
         AgentObservation: {
             machine_probe_at?: string | null;
             machine_probe_valid_until?: string | null;
-            runtime_owner: "unknown";
+            runtime_host: "unknown";
         };
         AgentRoster: {
             agents: components["schemas"]["AgentCard"][];
@@ -399,7 +399,7 @@ export interface components {
             interval_seconds?: number | null;
             run_at?: string | null;
             next_launch_at?: string | null;
-            owner_agent_id?: number | null;
+            host_agent_id?: number | null;
             created_by_agent_id?: number | null;
             machine: string;
             placement_status: "ok" | "unregistered" | "paused" | "stopped" | "offline";
@@ -816,7 +816,7 @@ export interface components {
             description?: string | null;
             enabled: boolean;
             machine?: string | null;
-            owner_agent_id?: number | null;
+            host_agent_id?: number | null;
             created_by_agent_id?: number | null;
         };
         ScheduleLogsView: {
@@ -842,8 +842,8 @@ export interface components {
             created_at: string;
             updated_at: string;
             machine: string;
-            owner_plugin?: string | null;
-            owner_agent_id?: number | null;
+            host_plugin?: string | null;
+            host_agent_id?: number | null;
             created_by_agent_id?: number | null;
             managed: boolean;
             trigger_kind: components["schemas"]["TriggerKind"];
@@ -863,7 +863,7 @@ export interface components {
             description?: string | null;
             enabled?: boolean | null;
             machine?: string | null;
-            owner_agent_id?: number | null;
+            host_agent_id?: number | null;
             timeout_seconds?: number | null;
         };
         ScheduleView: {
@@ -877,8 +877,8 @@ export interface components {
             created_at: string;
             updated_at: string;
             machine: string;
-            owner_plugin?: string | null;
-            owner_agent_id?: number | null;
+            host_plugin?: string | null;
+            host_agent_id?: number | null;
             created_by_agent_id?: number | null;
             managed: boolean;
             trigger_kind: components["schemas"]["TriggerKind"];
