@@ -21,7 +21,8 @@ from base.host.proc import run_bounded
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text())
 WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
-HOOKS = {hook["id"]: hook for repo in CONFIG["repos"] for hook in repo["hooks"]}
+ALL_HOOKS = [hook for repo in CONFIG["repos"] for hook in repo["hooks"]]
+HOOKS = {hook["id"]: hook for hook in ALL_HOOKS}
 CODEGEN = {hook_id for hook_id in HOOKS if hook_id.endswith("-fresh")}
 JOB = WORKFLOW["jobs"]["backend-structure"]
 STEPS = {step["name"]: step for step in JOB["steps"] if "name" in step}
@@ -68,6 +69,11 @@ PREPUSH_LOCAL_ONLY = {
     "prepush-branch-checks",
     "lint-tests-location-full",
     "check-merge-conflict",
+}
+PREPUSH_LOCAL_ONLY_ALIASES = {
+    "prepush-branch-checks",
+    "lint-tests-location-full",
+    "check-committed-merge-conflict",
 }
 LOCAL_ONLY = {"check-git-hooks-install"}
 
@@ -354,16 +360,25 @@ def test_required_job_identity_and_unconditional_lint() -> None:
     assert JOB["name"] == "backend structure (pre-commit lint + codegen freshness)"
     assert JOB["timeout-minutes"] == 25
     assert JOB["needs"] == ["classify"]
-    assert JOB["if"] == "${{ needs.classify.result == 'success' }}"
+    assert (
+        JOB["if"]
+        == "${{ github.event_name != 'pull_request' && needs.classify.result == 'success' }}"
+    )
     assert LINT["if"] == "github.event_name != 'pull_request'"
     assert INCREMENTAL_LINT["if"] == "github.event_name == 'pull_request'"
     assert "continue-on-error" not in JOB
     assert "continue-on-error" not in LINT
     assert "continue-on-error" not in INCREMENTAL_LINT
-    assert LINT["run"] == "env -u VIRTUAL_ENV uv run pre-commit run --all-files"
+    lint_lines = [line.strip() for line in LINT["run"].splitlines() if line.strip()]
+    assert lint_lines == [
+        "env -u VIRTUAL_ENV uv run pre-commit run --all-files",
+        "env -u VIRTUAL_ENV uv run pre-commit run --hook-stage manual --all-files",
+    ]
     assert INCREMENTAL_LINT["env"]["SKIP"] == LINT["env"]["SKIP"]
     assert "pre-commit run --files" in INCREMENTAL_LINT["run"]
     assert "pre-commit run --all-files" in INCREMENTAL_LINT["run"]
+    assert "pre-commit run --hook-stage manual --files" in INCREMENTAL_LINT["run"]
+    assert "pre-commit run --hook-stage manual --all-files" in INCREMENTAL_LINT["run"]
 
 
 def test_codegen_invokes_exactly_the_four_configured_hooks() -> None:
@@ -379,8 +394,11 @@ def test_codegen_invokes_exactly_the_four_configured_hooks() -> None:
         command[:6] == ["env", "-u", "VIRTUAL_ENV", "uv", "run", "pre-commit"]
         for command in commands
     )
-    assert all(command[6] == "run" and command[8:] == ["--all-files"] for command in commands)
-    invoked = [command[7] for command in commands]
+    assert all(
+        command[6:9] == ["run", "--hook-stage", "manual"] and command[10:] == ["--all-files"]
+        for command in commands
+    )
+    invoked = [command[9] for command in commands]
     assert set(invoked) == CODEGEN
 
     assert "SKIP" not in JOB["env"]
@@ -390,15 +408,24 @@ def test_codegen_invokes_exactly_the_four_configured_hooks() -> None:
 
 def test_four_hooks_exactly_partition_the_existing_structure_gate() -> None:
     skipped = set(LINT["env"]["SKIP"].split(","))
-    assert skipped == OTHER_CI | CI_OWNED | LOCAL_ONLY | CODEGEN
-    commit_hooks = {
-        hook_id
-        for hook_id, hook in HOOKS.items()
-        if "pre-commit" in hook.get("stages", CONFIG["default_stages"])
+    expected_skipped = (
+        OTHER_CI
+        | CI_OWNED
+        | LOCAL_ONLY
+        | CODEGEN
+        | PREPUSH_MANUAL
+        | PREPUSH_MANUAL_LOCAL_ONLY
+        | PREPUSH_LOCAL_ONLY_ALIASES
+    )
+    assert skipped == expected_skipped
+    structure_stage_hooks = {
+        hook.get("alias") or hook["id"]
+        for hook in ALL_HOOKS
+        if set(hook.get("stages", CONFIG["default_stages"])) & {"pre-commit", "manual"}
     }
-    lint_hooks = commit_hooks - skipped
+    lint_hooks = structure_stage_hooks - skipped
     assert not lint_hooks & CODEGEN
-    assert lint_hooks | CODEGEN == commit_hooks - OTHER_CI - LOCAL_ONLY - CI_OWNED
+    assert lint_hooks | CODEGEN == structure_stage_hooks - (expected_skipped - CODEGEN)
 
 
 def test_selector_ids_and_regexes_follow_hook_config() -> None:
@@ -696,10 +723,10 @@ def test_selector_import_failure_defaults_to_run() -> None:
 def test_prepush_migration_keeps_direct_ci_owners(tmp_path: Path) -> None:
     assert {
         hook_id for hook_id, hook in HOOKS.items() if hook.get("stages") == ["pre-push"]
-    } == PREPUSH_LOCAL_ONLY
-    assert {
-        hook_id for hook_id, hook in HOOKS.items() if hook.get("stages") == ["manual"]
-    } == PREPUSH_MANUAL | PREPUSH_MANUAL_LOCAL_ONLY
+    } == set()
+    assert HOOKS["refuse-prod-source"]["stages"] == ["pre-commit", "pre-push"]
+    manual_hooks = {hook_id for hook_id, hook in HOOKS.items() if hook.get("stages") == ["manual"]}
+    assert manual_hooks >= PREPUSH_MANUAL | PREPUSH_MANUAL_LOCAL_ONLY | PREPUSH_LOCAL_ONLY
     for hook_id in PREPUSH_LOCAL_ONLY | PREPUSH_MANUAL_LOCAL_ONLY:
         assert HOOKS[hook_id]["always_run"] is True
     backend = WORKFLOW["jobs"]["backend-static"]["steps"]

@@ -112,7 +112,7 @@ def test_stage_contract() -> None:
         assert hook["always_run"] is True
         assert hook["pass_filenames"] is False
     check = hooks["check-git-hooks-install"]
-    assert check["stages"] == ["pre-commit"]
+    assert check["stages"] == ["manual"]
     assert check["always_run"] is True
     assert check["verbose"] is True
 
@@ -177,9 +177,9 @@ def test_artifact_freshness_hook_list_matches_config() -> None:
     hooks = {hook["id"]: hook for repo in config["repos"] for hook in repo["hooks"]}
     for hook_id in listed:
         hook = hooks[hook_id]
-        # Each must still be a normal filtered pre-commit-stage hook: the freshness script
-        # decides when to re-run it over the whole repository, not the hook's own definition.
-        assert "pre-commit" in hook.get("stages", config["default_stages"])
+        # Each must remain a files:-filtered manual-stage hook (not always_run): the freshness
+        # script decides when to re-run it over the whole repository on delete-only diffs.
+        assert hook.get("stages", config["default_stages"]) == ["manual"]
         assert hook.get("always_run") is not True
         assert hook["files"], (
             f"{hook_id} must be files:-filtered for the delete-only test to mean anything"

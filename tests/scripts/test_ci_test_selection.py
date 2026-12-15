@@ -51,6 +51,7 @@ def _backend_verdict(
     backend: str,
     results: dict[str, str],
     *,
+    event_name: str = "workflow_dispatch",
     mode: str = "enforce",
     decision: str = "FULL",
     selector: str = "success",
@@ -70,7 +71,8 @@ def _backend_verdict(
     assert "${{" not in script
     return subprocess.run(  # noqa: S603 - checked-in verifier over closed test-owned results
         ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
-        env=os.environ | {"TEST_SELECTION_MODE": mode, "DECISION": decision},
+        env=os.environ
+        | {"EVENT_NAME": event_name, "TEST_SELECTION_MODE": mode, "DECISION": decision},
         capture_output=True,
         text=True,
         check=False,
@@ -79,13 +81,7 @@ def _backend_verdict(
 
 def _assert_backend_verdicts(script: str, dependencies: list[str]) -> None:
     results = dict.fromkeys(["classify", *dependencies], "success")
-    _assert_structure_outcomes(script, dict.fromkeys(results, "skipped") | {"classify": "success"})
-    _assert_mode_outcomes(script, results)
-    _assert_optional_skips(script, results)
-    _assert_required_dependencies(script, results)
-
-
-def _assert_structure_outcomes(script: str, non_backend: dict[str, str]) -> None:
+    non_backend = dict.fromkeys(results, "skipped") | {"classify": "success"}
     for outcome in ("success", "failure", "cancelled", "skipped"):
         actual = _backend_verdict(script, "false", non_backend | {"backend-structure": outcome})
         assert actual.returncode == (0 if outcome == "success" else 1), actual.stdout
@@ -94,51 +90,76 @@ def _assert_structure_outcomes(script: str, non_backend: dict[str, str]) -> None
             script, "false", non_backend | {"classify": outcome, "backend-structure": "success"}
         )
         assert actual.returncode == (0 if outcome == "success" else 1), actual.stdout
-
-
-def _assert_mode_outcomes(script: str, results: dict[str, str]) -> None:
     for mode, decision, changes, expected in (
         ("enforce", "FULL", {}, 0),
         ("shadow", "SELECTED", {"backend-shard": "failure"}, 1),
         ("enforce", "SELECTED", {"backend-shard": "skipped"}, 0),
         ("enforce", "SELECTED", {"backend-shard": "failure"}, 1),
-        (
-            "enforce",
-            "SELECTED",
-            {"backend-shard": "skipped", "backend-selected": "failure"},
-            1,
-        ),
+        ("enforce", "SELECTED", {"backend-shard": "skipped", "backend-selected": "failure"}, 1),
     ):
-        actual = _backend_verdict(script, "true", results | changes, mode=mode, decision=decision)
-        assert actual.returncode == expected, actual.stdout
+        assert (
+            _backend_verdict(
+                script, "true", results | changes, mode=mode, decision=decision
+            ).returncode
+            == expected
+        )
+    _assert_optional_skips(script, results)
+    _assert_required_dependencies(script, results)
+    _assert_pr_verdicts(script, results)
 
 
-def _assert_optional_skips(script: str, results: dict[str, str]) -> None:
-    optional_skipped = results | {
-        "backend-shard": "skipped",
-        "backend-serial": "skipped",
-        "backend-pgvector-smoke": "skipped",
-        "helper-signing-smoke": "skipped",
-        "host-marks": "skipped",
-    }
-    actual = _backend_verdict(
-        script,
-        "true",
-        optional_skipped,
-        mode="enforce",
-        decision="SELECTED",
-        run_serial="false",
-        run_pgvector_smoke="false",
-        run_helper_smoke="false",
-        run_host_marks="false",
-    )
-    assert actual.returncode == 0, actual.stdout
-    for optional_job in (
+def _assert_pr_verdicts(script: str, results: dict[str, str]) -> None:
+    skipped = (
+        "backend-structure",
+        "backend-shard",
         "backend-serial",
         "backend-pgvector-smoke",
         "helper-signing-smoke",
         "host-marks",
-    ):
+    )
+    pr_skipped = results | dict.fromkeys(skipped, "skipped")
+    no_sel = {"backend-selected": "skipped", "backend-static-tests": "skipped"}
+    cases: list[tuple[str, str, str, dict[str, str], int]] = [
+        ("false", "enforce", "FULL", {"classify": "failure"}, 1),
+        ("false", "enforce", "FULL", {"backend-static": "skipped", **no_sel}, 0),
+        ("true", "enforce", "SELECTED", {}, 0),
+        ("true", "enforce", "FULL", no_sel, 0),
+        ("true", "shadow", "SELECTED", no_sel, 0),
+        ("true", "enforce", "FULL", {"backend-static": "failure", **no_sel}, 1),
+        ("true", "shadow", "SELECTED", {"backend-static": "failure", **no_sel}, 1),
+        *(
+            ("true", "enforce", "SELECTED", {job: "failure"}, 1)
+            for job in ("backend-static", "backend-selected", "backend-static-tests")
+        ),
+    ]
+    for backend, mode, decision, overrides, expected in cases:
+        rc = _backend_verdict(
+            script,
+            backend,
+            pr_skipped | overrides,
+            event_name="pull_request",
+            mode=mode,
+            decision=decision,
+        ).returncode
+        assert rc == expected, (backend, mode, decision, overrides)
+
+
+def _assert_optional_skips(script: str, results: dict[str, str]) -> None:
+    optional_jobs = (
+        "backend-serial",
+        "backend-pgvector-smoke",
+        "helper-signing-smoke",
+        "host-marks",
+    )
+    optional_skipped = results | dict.fromkeys(("backend-shard", *optional_jobs), "skipped")
+    lanes_off = dict.fromkeys(
+        ("run_serial", "run_pgvector_smoke", "run_helper_smoke", "run_host_marks"), "false"
+    )
+    actual = _backend_verdict(
+        script, "true", optional_skipped, mode="enforce", decision="SELECTED", **lanes_off
+    )
+    assert actual.returncode == 0, actual.stdout
+    for optional_job in optional_jobs:
         for bad_outcome in ("failure", "cancelled"):
             actual = _backend_verdict(
                 script,
@@ -146,10 +167,7 @@ def _assert_optional_skips(script: str, results: dict[str, str]) -> None:
                 optional_skipped | {optional_job: bad_outcome},
                 mode="enforce",
                 decision="SELECTED",
-                run_serial="false",
-                run_pgvector_smoke="false",
-                run_helper_smoke="false",
-                run_host_marks="false",
+                **lanes_off,
             )
             assert actual.returncode == 1, actual.stdout
 
@@ -205,15 +223,15 @@ def test_selector_step_is_non_fatal_and_computes_its_own_diff() -> None:
 
 
 def test_shards_are_skipped_only_on_the_enforced_subset_path(tmp_path: Path) -> None:
-    """Everything except enforce+SELECTED runs the full fan-out: shadow, FULL,
-    SKIP, and a selector failure (empty decision) all keep the gate."""
+    """Full 8-shard fan-out runs outside pull requests when backend applies."""
     shard = _workflow_jobs()["backend-shard"]
     assert shard["needs"] == ["classify"]
     condition = shard["if"]
-    # A status function admits skipped needs on main, but respects run cancellation.
-    assert "!cancelled()" in condition
-    assert "needs.classify.outputs.mode != 'enforce'" in condition
-    assert "needs.classify.outputs.decision != 'SELECTED'" in condition
+    # PRs skip the 8-shard fan-out; non-PR runs keep it while respecting run cancellation.
+    assert condition == (
+        "${{ github.event_name != 'pull_request' && !cancelled() "
+        "&& needs.classify.outputs.backend == 'true' }}"
+    )
     run = _step(shard, "Run pytest shard")["run"]
     assert "-m scripts.ci.pull_requests.plan_file_shards" in run
     assert "--count 8 --plan tmp/file-shards/plan.json" in run
@@ -464,39 +482,36 @@ def test_aggregator_requires_whichever_pytest_path_ran() -> None:
         "host-marks",
     ]
     assert aggregator["if"] == (
-        "${{ !cancelled() && (needs.classify.result == 'failure' || "
-        "(needs.classify.result == 'success' && (needs.classify.outputs.backend == 'true' || "
-        "needs.backend-structure.result != 'success'))) }}"
+        "${{ !cancelled() && (github.event_name != 'pull_request' || "
+        "github.event.pull_request.draft == false) }}"
     )
     verify = _step(aggregator, "Verify backend job results")["run"]
+    assert '"$EVENT_NAME" = "pull_request"' in verify
     assert '"$TEST_SELECTION_MODE" = "enforce"' in verify
     assert '"$DECISION" = "SELECTED"' in verify
     assert 'check backend-selected "${{ needs.backend-selected.result }}"' in verify
     assert 'check backend-shard "${{ needs.backend-shard.result }}"' in verify
-    assert verify.index('check backend-structure "${{ needs.backend-structure.result }}"') < (
-        verify.index('if [ "$TEST_SELECTION_MODE" = "enforce" ]')
+    assert verify.index('if [ "$EVENT_NAME" = "pull_request" ]; then') < (
+        verify.index('check backend-structure "${{ needs.backend-structure.result }}"')
     )
     _assert_backend_verdicts(verify, aggregator["needs"][1:])
 
 
 def test_backend_admission_preserves_draft_skip_and_propagates_classify_failure() -> None:
     condition = _workflow_jobs()["backend"]["if"].removeprefix("${{").removesuffix("}}")
-    for classify, backend, structure, cancelled, expected in (
-        ("skipped", "", "skipped", False, False),  # draft PR
-        ("failure", "", "skipped", False, True),  # runtime analysis failure
-        ("success", "true", "success", False, True),
-        ("success", "false", "success", False, False),
-        ("success", "false", "failure", False, True),
-        ("failure", "", "skipped", True, False),
+    for event_name, draft, cancelled, expected in (
+        ("pull_request", True, False, False),  # draft PR
+        ("pull_request", False, False, True),
+        ("pull_request", False, True, False),
+        ("schedule", False, False, True),  # non-PR runs always evaluate backend admission
+        ("workflow_dispatch", True, False, True),
+        ("schedule", False, True, False),
     ):
         closed = condition.replace("!cancelled()", "0 == 1" if cancelled else "1 == 1")
-        for key, value in (
-            ("needs.classify.result", classify),
-            ("needs.classify.outputs.backend", backend),
-            ("needs.backend-structure.result", structure),
-        ):
-            closed = closed.replace(key, repr(value))
+        closed = closed.replace("github.event_name", repr(event_name))
+        closed = closed.replace("github.event.pull_request.draft", "true" if draft else "false")
         assert "needs." not in closed
+        assert "github." not in closed
         result = subprocess.run(  # noqa: S603 - repository predicate with closed test-owned values
             ["bash", "--noprofile", "--norc", "-c", f"[[ {closed} ]]"],
             capture_output=True,
@@ -504,13 +519,17 @@ def test_backend_admission_preserves_draft_skip_and_propagates_classify_failure(
             check=False,
         )
         assert result.returncode in (0, 1), result.stderr
-        assert (result.returncode == 0) is expected, (classify, backend, structure, cancelled)
+        assert (result.returncode == 0) is expected, (event_name, draft, cancelled)
 
 
 def test_static_contracts_job_has_no_native_toolchain() -> None:
     static_job = _workflow_jobs()["backend-static-tests"]
     assert static_job["needs"] == ["classify"]
-    assert static_job["if"] == "${{ needs.classify.outputs.backend == 'true' }}"
+    assert static_job["if"] == (
+        "${{ needs.classify.outputs.backend == 'true' && "
+        "(github.event_name != 'pull_request' || "
+        "(needs.classify.outputs.mode == 'enforce' && needs.classify.outputs.decision == 'SELECTED')) }}"
+    )
     assert static_job["container"]["options"] == "--init --shm-size=2g"
     assert "needs.classify.outputs.static_matrix" in static_job["strategy"]["matrix"]
     assert "continue-on-error" not in static_job
@@ -585,7 +604,8 @@ def test_static_test_failure_reaches_every_backend_pytest_path(
 def test_coverage_gate_stays_on_the_full_fanout() -> None:
     coverage = _step(_workflow_jobs()["backend"], "Combine coverage + gate")
     assert coverage["if"] == (
-        "${{ !(env.TEST_SELECTION_MODE == 'enforce'"
+        "${{ github.event_name != 'pull_request' && needs.classify.outputs.backend == 'true' "
+        "&& !(env.TEST_SELECTION_MODE == 'enforce'"
         " && needs.classify.outputs.decision == 'SELECTED') }}"
     )
 

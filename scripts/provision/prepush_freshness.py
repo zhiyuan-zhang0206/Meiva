@@ -1,4 +1,4 @@
-"""At push, re-run the commit-stage artifact hooks whose inputs the branch only DELETED.
+"""At push, re-run the manual-stage artifact hooks whose inputs the branch only DELETED.
 
 pre-commit never hands a deleted path to a hook, on any compared range, so a hook filtered by
 `files:` is blind to a change that only deletes the last file behind a generated artifact: the
@@ -153,7 +153,7 @@ def main() -> int:
             )
             continue
         run = subprocess.run(  # noqa: S603 — fixed argv, repo-local executable
-            [".venv/bin/pre-commit", "run", "--hook-stage", "pre-commit", "--all-files", hook],
+            [".venv/bin/pre-commit", "run", "--hook-stage", "manual", "--all-files", hook],
             cwd=_ROOT,
             check=False,
         )

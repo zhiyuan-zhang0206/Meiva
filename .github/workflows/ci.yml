@@ -457,7 +457,7 @@ jobs:
         run: |
           status=0
           for hook in check-doc-references lint-agents-md-size lint-skill-descriptions lint-skill-md-size; do
-            uv run pre-commit run --all-files "$hook" || status=1
+            uv run pre-commit run --hook-stage manual --all-files "$hook" || status=1
           done
           exit $status
 
@@ -1001,7 +1001,7 @@ jobs:
           )
           if [[ "$IS_PR_SELECTED" == "true" ]]; then
             listing="tmp/selected/static-${{ matrix.group }}.txt"
-            printf '%s  %s\n' "$SHARD_DIGEST" "$listing" | sha256sum --check
+            printf '%s  %s\n' "$SHARD_DIGEST" "$listing" | sha256sum -c -
             mapfile -t static_targets < "$listing"
             if [[ "$STATIC_MIN_TESTS" == "0" && "${#static_targets[@]}" -eq 0 ]]; then
               echo "No static tests in selected subset; writing empty JUnit report."
@@ -1227,14 +1227,16 @@ jobs:
       - name: Run pre-commit structural gates (--all-files)
         if: github.event_name != 'pull_request'
         env:
-          SKIP: ruff,ruff-format,pyright,meizel-check-changed,lint-migrations,lint-clock-lattice,frontend-tsc,frontend-eslint,frontend-vitest,lint-core-content-manifests,check-git-hooks-install,types-codegen-fresh,constants-codegen-fresh,events-registry-fresh,config-lite-table-fresh
-        run: env -u VIRTUAL_ENV uv run pre-commit run --all-files
+          SKIP: ruff,ruff-format,pyright,meizel-check-changed,lint-migrations,lint-clock-lattice,frontend-tsc,frontend-eslint,frontend-vitest,lint-core-content-manifests,check-git-hooks-install,types-codegen-fresh,constants-codegen-fresh,events-registry-fresh,config-lite-table-fresh,prepush-branch-checks,meizel-check-full,frontend-eslint-full,lint-prepush-branch-diff,lint-prepush-artifact-freshness,lint-tests-location-full,check-committed-merge-conflict
+        run: |
+          env -u VIRTUAL_ENV uv run pre-commit run --all-files
+          env -u VIRTUAL_ENV uv run pre-commit run --hook-stage manual --all-files
 
       - name: Run pre-commit structural gates (incremental PR)
         if: github.event_name == 'pull_request'
         shell: bash
         env:
-          SKIP: ruff,ruff-format,pyright,meizel-check-changed,lint-migrations,lint-clock-lattice,frontend-tsc,frontend-eslint,frontend-vitest,lint-core-content-manifests,check-git-hooks-install,types-codegen-fresh,constants-codegen-fresh,events-registry-fresh,config-lite-table-fresh
+          SKIP: ruff,ruff-format,pyright,meizel-check-changed,lint-migrations,lint-clock-lattice,frontend-tsc,frontend-eslint,frontend-vitest,lint-core-content-manifests,check-git-hooks-install,types-codegen-fresh,constants-codegen-fresh,events-registry-fresh,config-lite-table-fresh,prepush-branch-checks,meizel-check-full,frontend-eslint-full,lint-prepush-branch-diff,lint-prepush-artifact-freshness,lint-tests-location-full,check-committed-merge-conflict
         run: |
           path_file="$(mktemp)"
           trap 'rm -f "$path_file"' EXIT
@@ -1257,8 +1259,10 @@ jobs:
           if [[ "$widen" == true ]]; then
             echo "Structural tooling or file deletion detected; widening pre-commit to --all-files."
             env -u VIRTUAL_ENV uv run pre-commit run --all-files
+            env -u VIRTUAL_ENV uv run pre-commit run --hook-stage manual --all-files
           elif [[ "${#files[@]}" -gt 0 ]]; then
             env -u VIRTUAL_ENV uv run pre-commit run --files "${files[@]}"
+            env -u VIRTUAL_ENV uv run pre-commit run --hook-stage manual --files "${files[@]}"
           else
             echo "No changed files in PR diff; skipping pre-commit structural hooks."
           fi
@@ -1415,10 +1419,10 @@ jobs:
       - name: Run codegen freshness hooks (--all-files)
         if: steps.codegen.outcome != 'success' || steps.codegen.outputs.run != 'false'
         run: |
-          env -u VIRTUAL_ENV uv run pre-commit run types-codegen-fresh --all-files
-          env -u VIRTUAL_ENV uv run pre-commit run constants-codegen-fresh --all-files
-          env -u VIRTUAL_ENV uv run pre-commit run events-registry-fresh --all-files
-          env -u VIRTUAL_ENV uv run pre-commit run config-lite-table-fresh --all-files
+          env -u VIRTUAL_ENV uv run pre-commit run --hook-stage manual types-codegen-fresh --all-files
+          env -u VIRTUAL_ENV uv run pre-commit run --hook-stage manual constants-codegen-fresh --all-files
+          env -u VIRTUAL_ENV uv run pre-commit run --hook-stage manual events-registry-fresh --all-files
+          env -u VIRTUAL_ENV uv run pre-commit run --hook-stage manual config-lite-table-fresh --all-files
 
   backend-shard:
     name: backend shard (${{ matrix.group }}/8)
