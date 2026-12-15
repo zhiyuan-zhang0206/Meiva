@@ -4,14 +4,14 @@ import { type InfiniteData, useInfiniteQuery, useMutation, useQuery, useQueryCli
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { isOwnerQuote, type AnswerQuestions, type ChatQuote, type PendingChatMessage, type QuestionDisplay } from "@/lib/contracts/types";
+import { isExternalAgent, isOwnerQuote, type AnswerQuestions, type ChatQuote, type PendingChatMessage, type QuestionDisplay } from "@/lib/contracts/types";
 import { INBOX_REJECTED_BEFORE_ADMISSION, type LiveChatClient } from "@/lib/transport/frozen-chat/live";
 import type { LiveChatAgent, LiveTimelinePage, LiveTurn } from "@/lib/transport/frozen-chat/live-wire";
 import { ApiError, loadPendingSends, type PendingSendIO } from "@/lib/transport/api";
 import { useWallNow } from "@/lib/transport/transport-context";
 
 import { completeLiveSend, preserveLiveSend, RetryTextMismatch } from "./send";
-import { currentLiveTurn, currentTimelineItems, livePendingMessages, ownerFiles } from "./timeline";
+import { currentLiveTurn, currentTimelineItems, latestEntrySuggestions, livePendingMessages, ownerFiles } from "./timeline";
 import { draftTimelineItems, useLiveStream } from "./use-live-stream";
 
 function savedSend(journal: PendingSendIO | null, agent: string) {
@@ -46,7 +46,13 @@ async function readLivePage(
   return { page: { ...page, entries }, offsetSample, rttMs };
 }
 
-export function useLiveConversation(row: LiveChatAgent | undefined, client: LiveChatClient, journal: PendingSendIO | null) {
+export function useLiveConversation(
+  row: LiveChatAgent | undefined,
+  client: LiveChatClient,
+  journal: PendingSendIO | null,
+  unreadCount = row?.unread_count,
+  onDisplaysRead?: () => void,
+) {
   const t = useTranslations("node");
   const wallNow = useWallNow();
   const queryClient = useQueryClient();
@@ -257,6 +263,11 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
     return true;
   }
 
+  const suggestions = useMemo(() => latestEntrySuggestions(entries), [entries]);
+  const observedDisplayId = useMemo(() => entries.reduce<number | null>((max, entry) => {
+    if (entry.display_id === undefined) return max;
+    return max === null || entry.display_id > max ? entry.display_id : max;
+  }, null), [entries]);
   const activeInbox = active?.reply === null ? active.inbox_id_decimal : undefined;
   const resumedItems = useMemo(
     () => [...items, ...draftTimelineItems(drafts, activeInbox, active?.work_items?.flatMap((item) =>
@@ -265,8 +276,18 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
     [items, drafts, activeInbox, active?.work_items],
   );
 
+  const clearExternalUnreadOnInteract = useCallback(() => {
+    if (!row || (!isExternalAgent(row) && row.capabilities.mark_displays_read !== true) ||
+        row.capabilities.mark_displays_read === false || (unreadCount ?? 0) <= 0) return;
+    void client.markDisplaysRead(row, observedDisplayId ?? undefined)
+      .then(() => onDisplaysRead?.())
+      .catch(() => undefined);
+  }, [client, observedDisplayId, onDisplaysRead, row, unreadCount]);
+
   return {
     items: resumedItems,
+    suggestions,
+    observedDisplayId,
     hasActiveWork: active !== null && active.reply === null,
     activeTurnStartedAt: active?.started_at ?? null,
     serverClockOffsetMs: scopedData?.pages[0]?.serverClockOffsetMs,
@@ -293,13 +314,19 @@ export function useLiveConversation(row: LiveChatAgent | undefined, client: Live
       } else if (priorChanged) void refresh();
       else if (hasOlderPrior) void prior.fetchNextPage({ cancelRefetch: false });
     },
-    submit,
+    submit: async (content: string, files: string[], composerKey: string, quote?: ChatQuote) => {
+      const ok = await submit(content, files, composerKey, quote);
+      if (ok) clearExternalUnreadOnInteract();
+      return ok;
+    },
     pendingQuestions: questions.isFetchedAfterMount ? questions.data ?? [] : [],
     questionsFailed: questions.isError,
     replaceQuestions(open: QuestionDisplay[]) { queryClient.setQueryData(questionKey, open); },
-    answerQuestions(body: AnswerQuestions, operationKey: string) {
+    answerQuestions: async (body: AnswerQuestions, operationKey: string) => {
       if (!row) throw new Error("Missing live Chat grant.");
-      return client.answerQuestions(row, body, operationKey);
+      const res = await client.answerQuestions(row, body, operationKey);
+      if (res.kind === "settled") clearExternalUnreadOnInteract();
+      return res;
     },
     refreshQuestions,
     stop: () => {

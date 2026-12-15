@@ -2,399 +2,475 @@ from __future__ import annotations
 
 import base64
 import hashlib
-from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
-from fastapi import FastAPI
-from pydantic import TypeAdapter
 
-from services.agent_runner.external_mcp import (
-    AuthConfig,
-    EventHub,
-    McpAuthService,
-    McpService,
-    OAuthClientInfo,
-    SubscriptionTarget,
-    create_external_mcp_router,
-    sign_webhook_payload,
-    validate_webhook_url,
-)
+from services.agent_runner.external_mcp import sign_webhook_payload, validate_webhook_url
 
-_OBJ = TypeAdapter(dict[str, object])
-_ROWS = TypeAdapter(list[dict[str, object]])
-_TOKEN = hashlib.sha256(b"unit-fixture-token").hexdigest()
-_TOKEN_DIGEST = hashlib.sha256(_TOKEN.encode("ascii")).hexdigest()
+from ._fakes import OBJ, ROWS, TEST_TOKEN, call_tool, make_unit_app, resolve_public
 
 
-def _resolve_public(_host: str) -> tuple[str, ...]:
-    return ("93.184.216.34",)
-
-
-class _MemoryOAuthStore:
-    def __init__(self) -> None:
-        self.clients: dict[str, OAuthClientInfo] = {}
-        self.codes: dict[str, tuple[str, str, str, str, str, float, bool]] = {}
-        self.tokens: dict[str, tuple[str, str, str, float, bool]] = {}
-
-    def register_client(
-        self, client_id: str, client_name: str, redirect_uris: tuple[str, ...], now: str
-    ) -> OAuthClientInfo:
-        del now
-        info = OAuthClientInfo(
-            client_id=client_id, client_name=client_name, redirect_uris=redirect_uris
-        )
-        self.clients[client_id] = info
-        return info
-
-    def get_client(self, client_id: str) -> OAuthClientInfo | None:
-        return self.clients.get(client_id)
-
-    def issue_auth_code(
-        self,
-        *,
-        code_hash: str,
-        client_id: str,
-        redirect_uri: str,
-        code_challenge: str,
-        code_challenge_method: str,
-        scope: str,
-        expires_at: float,
-    ) -> None:
-        self.codes[code_hash] = (
-            client_id,
-            redirect_uri,
-            code_challenge,
-            code_challenge_method,
-            scope,
-            expires_at,
-            False,
-        )
-
-    def consume_auth_code(
-        self, *, code_hash: str, client_id: str, redirect_uri: str, now_ts: float
-    ) -> tuple[str, str, str] | None:
-        rec = self.codes.get(code_hash)
-        if rec is None:
-            return None
-        cid, ruri, chall, meth, scope, exp, used = rec
-        if used or exp <= now_ts or cid != client_id or ruri != redirect_uri:
-            return None
-        self.codes[code_hash] = (cid, ruri, chall, meth, scope, exp, True)
-        return chall, meth, scope
-
-    def store_token(
-        self,
-        *,
-        token_hash: str,
-        token_kind: str,
-        client_id: str,
-        scope: str,
-        expires_at: float,
-        now: str,
-    ) -> None:
-        del now
-        self.tokens[token_hash] = (token_kind, client_id, scope, expires_at, False)
-
-    def verify_token(
-        self, *, token_hash: str, token_kind: str, now_ts: float
-    ) -> tuple[str, str] | None:
-        rec = self.tokens.get(token_hash)
-        if rec is None:
-            return None
-        kind, cid, scope, exp, revoked = rec
-        if revoked or kind != token_kind or exp <= now_ts:
-            return None
-        return cid, scope
-
-    def revoke_token(self, *, token_hash: str) -> None:
-        rec = self.tokens.get(token_hash)
-        if rec is not None:
-            kind, cid, scope, exp, _ = rec
-            self.tokens[token_hash] = (kind, cid, scope, exp, True)
-
-
-class _MemoryBackend:
-    def __init__(self, hub: EventHub) -> None:
-        self.hub = hub
-        self.subs: list[dict[str, object]] = []
-        self.spawned: list[dict[str, object]] = []
-
-    async def claim_identity(
-        self, client_name: str, label: str | None, harness: str
-    ) -> dict[str, object]:
-        return {
-            "alias": 9001,
-            "uuid": "u-9001",
-            "client_name": client_name,
-            "label": label or client_name,
-            "harness": harness,
-        }
-
-    async def get_inbox(
-        self, agent_alias: int, *, unread_only: bool, after_id: int, limit: int
-    ) -> list[dict[str, object]]:
-        del agent_alias, unread_only, after_id, limit
-        return [{"id": 1, "content": "hi"}]
-
-    async def ack_inbox(self, agent_alias: int, inbox_ids: Sequence[int]) -> int:
-        del agent_alias
-        return len(inbox_ids)
-
-    async def post_reply(
-        self, agent_alias: int, content: str, inbox_id: int | None
-    ) -> dict[str, object]:
-        payload: dict[str, object] = {
-            "agent_alias": agent_alias,
-            "content": content,
-            "inbox_id": inbox_id,
-        }
-        targets = [
-            SubscriptionTarget(
-                "s1",
-                "u-9001",
-                ("agent_reply",),
-                str(s["delivery_mode"]),
-                str(s["webhook_url"]),
-                str(s["hmac_secret"]),
-            )
-            for s in self.subs
-        ]
-        _ = await self.hub.publish("agent_reply", "u-9001", payload, targets)
-        return payload
-
-    async def list_agents(self) -> list[dict[str, object]]:
-        return [{"alias": 405, "kind": "cluster"}, {"alias": 9001, "kind": "external"}]
-
-    async def get_status(self, target: int | str) -> dict[str, object]:
-        return {"agent": target, "status": "idling"}
-
-    async def get_last_message(self, target: int | str) -> dict[str, object]:
-        return {"agent": target, "text": "ok"}
-
-    async def send_message(
-        self, to: int | str, content: str, *, from_alias: int | None, operation_key: str | None
-    ) -> dict[str, object]:
-        return {
-            "to": to,
-            "content": content,
-            "from_alias": from_alias,
-            "operation_key": operation_key,
-        }
-
-    async def spawn_agent(self, params: Mapping[str, object]) -> dict[str, object]:
-        self.spawned.append(dict(params))
-        return {
-            "alias": 406,
-            "model": params.get("model"),
-            "harness": params.get("harness", "antigravity"),
-        }
-
-    async def interrupt_agent(self, target: int | str) -> dict[str, object]:
-        return {"agent": target, "interrupted": False}
-
-    async def create_subscription(
-        self,
-        agent_alias: int,
-        event_types: tuple[str, ...],
-        delivery_mode: str,
-        webhook_url: str | None,
-        hmac_secret: str | None,
-    ) -> dict[str, object]:
-        sub: dict[str, object] = {
-            "id": "sub-1",
-            "agent_alias": agent_alias,
-            "event_types": list(event_types),
-            "delivery_mode": delivery_mode,
-            "webhook_url": webhook_url,
-            "hmac_secret": hmac_secret,
-        }
-        self.subs.append(sub)
-        return sub
-
-    async def list_subscriptions(self, agent_alias: int | None) -> list[dict[str, object]]:
-        del agent_alias
-        return list(self.subs)
-
-    async def delete_subscription(self, subscription_id: str) -> bool:
-        before = len(self.subs)
-        self.subs = [s for s in self.subs if s["id"] != subscription_id]
-        return len(self.subs) < before
-
-    async def poll_events(
-        self, agent_alias: int | None, *, after_id: int, limit: int
-    ) -> list[dict[str, object]]:
-        del agent_alias
-        return [e.to_wire() for e in self.hub.poll_since(None, after_id=after_id, limit=limit)]
-
-
-def _make_unit_app(
-    *, webhook_transport: httpx.MockTransport | None = None
-) -> tuple[FastAPI, list[datetime], _MemoryBackend]:
-    now_box = [datetime(2026, 12, 15, 12, 0, tzinfo=UTC)]
-    secrets_iter = iter(f"tok-{i:024d}" for i in range(1, 50))
-    http_client = (
-        None
-        if webhook_transport is None
-        else httpx.AsyncClient(transport=webhook_transport, timeout=5.0)
+async def _init_session(client: httpx.AsyncClient, hdrs: dict[str, str]) -> dict[str, str]:
+    init = await client.post(
+        "/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "initialize"}, headers=hdrs
     )
-    hub = EventHub(clock=lambda: now_box[0], http_client=http_client, allow_loopback_webhooks=True)
-    backend = _MemoryBackend(hub)
-    store = _MemoryOAuthStore()
-    auth = McpAuthService(
-        AuthConfig(_TOKEN_DIGEST, lambda: now_box[0], lambda: next(secrets_iter)), store
-    )
-    app = FastAPI()
-    app.include_router(
-        create_external_mcp_router(
-            auth,
-            McpService(backend, allow_loopback_webhooks=True, resolve_host=_resolve_public),
-            hub,
+    assert OBJ.validate_python(init.json()["result"])["protocolVersion"] == "2025-03-26"
+    session_id = init.headers["mcp-session-id"]
+    assert session_id.startswith("fixture-tok-")
+    assert "Mcp-Session-Id" in init.headers["access-control-expose-headers"]
+    return {**hdrs, "Mcp-Session-Id": session_id}
+
+
+async def test_mcp_rpc_options_unauth_and_session_lifecycle_unit() -> None:
+    app, _now, _backend = make_unit_app()
+    hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
+    async with httpx.AsyncClient(
+        base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
+    ) as client:
+        preflight = await client.options("/mcp")
+        assert preflight.status_code == 204
+        assert preflight.headers["allow"] == "POST, GET, DELETE, OPTIONS"
+        assert "Mcp-Session-Id" in preflight.headers["access-control-expose-headers"]
+
+        unauth = await client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"})
+        assert unauth.status_code == 401
+        assert "resource_metadata" in unauth.headers["www-authenticate"]
+
+        session_hdrs = await _init_session(client, hdrs)
+        session_id = session_hdrs["Mcp-Session-Id"]
+        notif = await client.post(
+            "/mcp",
+            json={"jsonrpc": "2.0", "method": "notifications/initialized"},
+            headers=session_hdrs,
         )
-    )
-    return app, now_box, backend
+        assert notif.status_code == 202
+        assert notif.headers["mcp-session-id"] == session_id
+
+        closed = await client.delete("/mcp", headers=session_hdrs)
+        assert closed.status_code == 204
+        assert closed.headers["mcp-session-id"] == session_id
 
 
-async def test_mcp_rpc_events_and_sse_unit() -> None:
+async def test_mcp_tools_list_and_spawn_unit() -> None:
+    app, _now, backend = make_unit_app()
+    hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
+    async with httpx.AsyncClient(
+        base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
+    ) as client:
+        session_hdrs = await _init_session(client, hdrs)
+        session_id = session_hdrs["Mcp-Session-Id"]
+        tools_resp = await client.post(
+            "/mcp",
+            json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+            headers=session_hdrs,
+        )
+        assert tools_resp.headers["mcp-session-id"] == session_id
+        by_name = {
+            str(t["name"]): t for t in ROWS.validate_python(tools_resp.json()["result"]["tools"])
+        }
+        assert "post_reply" not in by_name
+        expected_tools = {
+            "claim_identity",
+            "set_label",
+            "get_inbox",
+            "ack_inbox",
+            "display_to_user",
+            "ask",
+            "close_question",
+            "list_open_questions",
+            "list_agents",
+            "get_status",
+            "get_last_message",
+            "send_message",
+            "spawn_agent",
+            "interrupt_agent",
+            "list_machines",
+            "list_schedules",
+            "get_schedule",
+            "create_schedule",
+            "manage_schedule",
+            "memory_search",
+            "memory_read",
+            "subscribe_events",
+            "unsubscribe_events",
+            "list_subscriptions",
+        }
+        assert expected_tools <= set(by_name)
+        assert "human user" in str(by_name["display_to_user"]["description"]).lower()
+        assert "agent-to-agent" in str(by_name["send_message"]["description"]).lower()
+
+        removed = await call_tool(
+            client, 3, "post_reply", {"agent_alias": 9001, "content": "nope"}, session_hdrs
+        )
+        assert removed["isError"] is True
+        spawned = await call_tool(
+            client,
+            4,
+            "spawn_agent",
+            {"model": "gemini-4-hydrogen", "fork_from": 405},
+            session_hdrs,
+        )
+        assert spawned["isError"] is False
+        assert backend.spawned == [{"model": "gemini-4-hydrogen", "fork_from": 405}]
+
+
+async def test_mcp_webhook_subscription_delivery_and_sse_unit() -> None:
     captured: list[tuple[dict[str, str], bytes]] = []
 
     def handler(req: httpx.Request) -> httpx.Response:
         captured.append((dict(req.headers), req.content))
         return httpx.Response(202)
 
-    app, _now, backend = _make_unit_app(webhook_transport=httpx.MockTransport(handler))
-    hdrs = {"Authorization": f"Bearer {_TOKEN}"}
-    secret = hashlib.sha256(b"unit-hmac").hexdigest()
+    app, _now, _backend = make_unit_app(webhook_transport=httpx.MockTransport(handler))
+    hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
+    secret = "fixture-" + hashlib.sha256(b"unit-hmac").hexdigest()
     async with httpx.AsyncClient(
         base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
     ) as client:
-        unauth = await client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"})
-        assert (
-            unauth.status_code == 401 and "resource_metadata" in unauth.headers["www-authenticate"]
-        )
-
-        init = await client.post(
-            "/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "initialize"}, headers=hdrs
-        )
-        assert _OBJ.validate_python(init.json()["result"])["protocolVersion"] == "2025-03-26"
-
-        tools = await client.post(
-            "/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, headers=hdrs
-        )
-        names = {t["name"] for t in _ROWS.validate_python(tools.json()["result"]["tools"])}
-        assert "spawn_agent" in names and "claim_identity" in names
-
-        _ = await client.post(
-            "/mcp",
-            json={
-                "jsonrpc": "2.0",
-                "id": 3,
-                "method": "tools/call",
-                "params": {"name": "spawn_agent", "arguments": {"model": "gemini-4-hydrogen"}},
+        session_hdrs = await _init_session(client, hdrs)
+        session_id = session_hdrs["Mcp-Session-Id"]
+        sub_res = await call_tool(
+            client,
+            5,
+            "subscribe_events",
+            {
+                "agent_alias": 9001,
+                "event_types": ["agent_reply"],
+                "delivery_mode": "webhook",
+                "webhook_url": "https://hooks.example.com/cb",
+                "hmac_secret": secret,
             },
-            headers=hdrs,
+            session_hdrs,
         )
-        assert backend.spawned == [{"model": "gemini-4-hydrogen"}]
+        assert sub_res["isError"] is False
 
-        _ = await client.post(
-            "/mcp",
-            json={
-                "jsonrpc": "2.0",
-                "id": 4,
-                "method": "events/subscribe",
-                "params": {
-                    "agent_alias": 9001,
-                    "event_types": ["agent_reply"],
-                    "delivery_mode": "webhook",
-                    "webhook_url": "https://hooks.example.com/cb",
-                    "hmac_secret": secret,
-                },
+        disp_res = await call_tool(
+            client,
+            6,
+            "display_to_user",
+            {
+                "agent_alias": 9001,
+                "content": "Deployment ready",
+                "suggestions": ["Ship it"],
+                "inbox_id": 1,
+                "operation_key": "op-disp-1",
             },
-            headers=hdrs,
+            session_hdrs,
         )
-        _ = await client.post(
-            "/mcp",
-            json={
-                "jsonrpc": "2.0",
-                "id": 5,
-                "method": "tools/call",
-                "params": {
-                    "name": "post_reply",
-                    "arguments": {"agent_alias": 9001, "content": "ok"},
-                },
-            },
-            headers=hdrs,
-        )
+        assert disp_res["isError"] is False
         assert len(captured) == 1
         req_hdrs, body = captured[0]
         assert req_hdrs["x-meiva-signature"] == sign_webhook_payload(
             secret, req_hdrs["x-meiva-timestamp"], body
         )
 
-        sse = await client.get("/mcp?agent_uuid=u-9001&once=1", headers=hdrs)
-        assert sse.status_code == 200 and "event: message" in sse.text
+        sse = await client.get("/mcp?agent_uuid=u-9001&once=1", headers=session_hdrs)
+        assert sse.status_code == 200
+        assert sse.headers["mcp-session-id"] == session_id
+        assert "event: message" in sse.text
 
 
-async def test_oauth_pkce_dcr_and_token_rotation_unit() -> None:
-    app, now_box, _backend = _make_unit_app()
+async def test_mcp_identity_and_inbox_tools_unit() -> None:
+    app, _now, _backend = make_unit_app()
+    hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
+    async with httpx.AsyncClient(
+        base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
+    ) as client:
+        claimed = await call_tool(
+            client,
+            1,
+            "claim_identity",
+            {"client_name": "Claude Duet", "label": "Architect"},
+            hdrs,
+        )
+        assert OBJ.validate_python(claimed["structuredContent"])["alias"] == 9001
+        relabeled = await call_tool(
+            client, 2, "set_label", {"agent_alias": 9001, "label": "MCP Steward"}, hdrs
+        )
+        assert OBJ.validate_python(relabeled["structuredContent"])["label"] == "MCP Steward"
+        cleared = await call_tool(client, 3, "set_label", {"agent_alias": 9001, "label": ""}, hdrs)
+        assert OBJ.validate_python(cleared["structuredContent"])["label"] == ""
+
+        inbox = await call_tool(client, 4, "get_inbox", {"agent_alias": 9001}, hdrs)
+        assert (
+            len(ROWS.validate_python(OBJ.validate_python(inbox["structuredContent"])["messages"]))
+            == 1
+        )
+        acked = await call_tool(
+            client, 5, "ack_inbox", {"agent_alias": 9001, "inbox_ids": [1]}, hdrs
+        )
+        assert OBJ.validate_python(acked["structuredContent"])["acked"] == 1
+
+
+async def test_mcp_ask_and_question_lifecycle_tools_unit() -> None:
+    app, _now, _backend = make_unit_app()
+    hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
+    async with httpx.AsyncClient(
+        base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
+    ) as client:
+        asked = await call_tool(
+            client,
+            6,
+            "ask",
+            {
+                "agent_alias": 9001,
+                "questions": [
+                    {
+                        "title": "Select rollout mode",
+                        "content": "Choose one option",
+                        "type": "single_select",
+                        "options": [
+                            {"id": "canary", "label": "Canary", "description": "10% traffic"},
+                            {"id": "full", "label": "Full"},
+                        ],
+                        "note_suggestion": "Start with canary",
+                    },
+                    {"title": "Extra notes"},
+                ],
+                "operation_key": "ask-op-1",
+            },
+            hdrs,
+        )
+        assert OBJ.validate_python(asked["structuredContent"])["question_ids"] == [1, 2]
+        bad_ask = await call_tool(
+            client,
+            7,
+            "ask",
+            {
+                "agent_alias": 9001,
+                "questions": [{"title": "Bad", "options": [{"id": "a", "label": "A"}]}],
+            },
+            hdrs,
+        )
+        assert bad_ask["isError"] is True
+
+        open_q = await call_tool(client, 8, "list_open_questions", {"agent_alias": 9001}, hdrs)
+        assert (
+            len(ROWS.validate_python(OBJ.validate_python(open_q["structuredContent"])["questions"]))
+            == 2
+        )
+        closed_q = await call_tool(
+            client, 9, "close_question", {"agent_alias": 9001, "question_id": 1}, hdrs
+        )
+        assert OBJ.validate_python(closed_q["structuredContent"])["closed"] is True
+        open_q2 = await call_tool(client, 10, "list_open_questions", {"agent_alias": 9001}, hdrs)
+        assert (
+            len(
+                ROWS.validate_python(OBJ.validate_python(open_q2["structuredContent"])["questions"])
+            )
+            == 1
+        )
+
+
+async def test_mcp_agent_listing_messaging_and_interrupt_tools_unit() -> None:
+    app, _now, _backend = make_unit_app()
+    hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
+    async with httpx.AsyncClient(
+        base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
+    ) as client:
+        agents_page = await call_tool(
+            client,
+            11,
+            "list_agents",
+            {
+                "display_to_user": True,
+                "query": "Lead",
+                "kind": "cluster",
+                "host": "mac-mini",
+                "harness": "meiva",
+                "status": "idling",
+                "before_alias": 500,
+                "limit": 10,
+            },
+            hdrs,
+        )
+        page_data = OBJ.validate_python(agents_page["structuredContent"])
+        assert page_data["total"] == 1
+        assert page_data["next_cursor"] is None
+
+        status_res = await call_tool(client, 12, "get_status", {"agent": 405}, hdrs)
+        assert OBJ.validate_python(status_res["structuredContent"])["status"] == "idling"
+        last_res = await call_tool(client, 13, "get_last_message", {"agent": 405}, hdrs)
+        assert OBJ.validate_python(last_res["structuredContent"])["text"] == "ok"
+        sent_res = await call_tool(
+            client,
+            14,
+            "send_message",
+            {"to": 405, "content": "ping", "from_alias": 9001, "operation_key": "msg-1"},
+            hdrs,
+        )
+        assert OBJ.validate_python(sent_res["structuredContent"])["to"] == 405
+
+        interrupted = await call_tool(
+            client,
+            15,
+            "interrupt_agent",
+            {"agent": 405, "message": "Stop and re-read spec", "operation_key": "int-1"},
+            hdrs,
+        )
+        assert (
+            OBJ.validate_python(interrupted["structuredContent"])["message"]
+            == "Stop and re-read spec"
+        )
+
+
+async def test_mcp_machines_schedules_memory_and_events_tools_unit() -> None:
+    app, _now, _backend = make_unit_app()
+    hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
+    async with httpx.AsyncClient(
+        base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
+    ) as client:
+        machines = await call_tool(client, 16, "list_machines", {}, hdrs)
+        assert (
+            len(
+                ROWS.validate_python(OBJ.validate_python(machines["structuredContent"])["machines"])
+            )
+            == 1
+        )
+        scheds = await call_tool(client, 17, "list_schedules", {}, hdrs)
+        assert (
+            len(ROWS.validate_python(OBJ.validate_python(scheds["structuredContent"])["schedules"]))
+            == 1
+        )
+        sched = await call_tool(client, 18, "get_schedule", {"schedule_id": 1}, hdrs)
+        assert OBJ.validate_python(sched["structuredContent"])["name"] == "nightly-audit"
+
+        created_sched = await call_tool(
+            client,
+            19,
+            "create_schedule",
+            {
+                "name": "ping-worker",
+                "trigger_kind": "every",
+                "interval_seconds": 60,
+                "message": "Check health",
+                "target_agent": 405,
+                "owner_agent": 9001,
+                "machine": "mac-mini",
+            },
+            hdrs,
+        )
+        assert OBJ.validate_python(created_sched["structuredContent"])["id"] == 2
+        bad_sched = await call_tool(
+            client,
+            20,
+            "create_schedule",
+            {"name": "bad", "trigger_kind": "every", "interval_seconds": 10, "message": "x"},
+            hdrs,
+        )
+        assert bad_sched["isError"] is True
+        managed = await call_tool(
+            client, 21, "manage_schedule", {"schedule_id": 2, "action": "disable"}, hdrs
+        )
+        assert OBJ.validate_python(managed["structuredContent"])["action"] == "disable"
+
+        mem_hits = await call_tool(
+            client, 22, "memory_search", {"query": "deployment rules", "k": 3}, hdrs
+        )
+        assert (
+            len(ROWS.validate_python(OBJ.validate_python(mem_hits["structuredContent"])["results"]))
+            == 1
+        )
+        mem_note = await call_tool(client, 23, "memory_read", {"path": "rulings/test.md"}, hdrs)
+        assert "Note rulings/test.md" in str(
+            OBJ.validate_python(mem_note["structuredContent"])["content"]
+        )
+        bad_mem = await call_tool(client, 24, "memory_read", {"path": "../secret.md"}, hdrs)
+        assert bad_mem["isError"] is True
+
+        sub = await call_tool(
+            client, 25, "subscribe_events", {"agent_alias": 9001, "delivery_mode": "poll"}, hdrs
+        )
+        sub_id = str(
+            OBJ.validate_python(OBJ.validate_python(sub["structuredContent"])["subscription"])["id"]
+        )
+        listed_subs = await call_tool(client, 26, "list_subscriptions", {"agent_alias": 9001}, hdrs)
+        assert (
+            len(
+                ROWS.validate_python(
+                    OBJ.validate_python(listed_subs["structuredContent"])["subscriptions"]
+                )
+            )
+            == 1
+        )
+        unsub = await call_tool(client, 27, "unsubscribe_events", {"subscription_id": sub_id}, hdrs)
+        assert OBJ.validate_python(unsub["structuredContent"])["deleted"] is True
+
+
+async def test_oauth_pkce_dcr_claude_duet_resource_and_rotation_unit() -> None:
+    app, now_box, _backend = make_unit_app()
     async with httpx.AsyncClient(
         base_url="https://net.ts.net", transport=httpx.ASGITransport(app=app)
     ) as client:
-        assert (await client.get("/.well-known/oauth-protected-resource")).json()[
-            "resource"
-        ] == "https://net.ts.net/mcp"
+        root_meta = await client.get("/.well-known/oauth-protected-resource")
+        scoped_meta = await client.get("/.well-known/oauth-protected-resource/mcp")
+        assert root_meta.status_code == 200 and scoped_meta.status_code == 200
+        assert (
+            root_meta.json() == scoped_meta.json()
+            and root_meta.json()["resource"] == "https://net.ts.net/mcp"
+        )
+
         reg = await client.post(
             "/oauth/register",
-            json={"client_name": "ChatGPT Dot", "redirect_uris": ["https://chatgpt.com/cb"]},
+            json={
+                "client_name": "Claude Duet",
+                "redirect_uris": ["https://claude.ai/api/mcp/auth_callback"],
+            },
         )
-        client_id = str(_OBJ.validate_python(reg.json())["client_id"])
-        verifier = "verifier-0123456789abcdef0123456789abcdef"
+        client_id = str(OBJ.validate_python(reg.json())["client_id"])
+        verifier = "fixture-verifier-0123456789abcdef0123456789abcdef"
         challenge = (
             base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest())
             .decode("ascii")
             .rstrip("=")
         )
+        resource_uri = "https://net.ts.net/mcp"
 
         consent = await client.get(
             "/oauth/authorize",
             params={
                 "client_id": client_id,
-                "redirect_uri": "https://chatgpt.com/cb",
+                "redirect_uri": "https://claude.ai/api/mcp/auth_callback",
                 "response_type": "code",
                 "code_challenge": challenge,
                 "code_challenge_method": "S256",
+                "resource": resource_uri,
             },
         )
-        assert consent.status_code == 200 and "ChatGPT Dot" in consent.text
+        assert consent.status_code == 200 and "Claude Duet" in consent.text
+        assert f'name="resource" value="{resource_uri}"' in consent.text
 
         bad = await client.post(
             "/oauth/authorize",
             data={
                 "client_id": client_id,
-                "redirect_uri": "https://chatgpt.com/cb",
+                "redirect_uri": "https://claude.ai/api/mcp/auth_callback",
                 "scope": "mcp:cluster",
                 "state": "s1",
                 "code_challenge": challenge,
                 "code_challenge_method": "S256",
-                "gateway_token": "wrong",
+                "resource": resource_uri,
+                "gateway_token": "fixture-wrong",
                 "decision": "approve",
             },
             follow_redirects=False,
         )
-        assert bad.status_code == 401
+        assert bad.status_code == 401 and f'name="resource" value="{resource_uri}"' in bad.text
 
         ok = await client.post(
             "/oauth/authorize",
             data={
                 "client_id": client_id,
-                "redirect_uri": "https://chatgpt.com/cb",
+                "redirect_uri": "https://claude.ai/api/mcp/auth_callback",
                 "scope": "mcp:cluster",
                 "state": "s1",
                 "code_challenge": challenge,
                 "code_challenge_method": "S256",
-                "gateway_token": _TOKEN,
+                "resource": resource_uri,
+                "gateway_token": TEST_TOKEN,
                 "decision": "approve",
             },
             follow_redirects=False,
@@ -406,13 +482,14 @@ async def test_oauth_pkce_dcr_and_token_rotation_unit() -> None:
                 "grant_type": "authorization_code",
                 "client_id": client_id,
                 "code": code,
-                "redirect_uri": "https://chatgpt.com/cb",
+                "redirect_uri": "https://claude.ai/api/mcp/auth_callback",
                 "code_verifier": verifier,
+                "resource": resource_uri,
             },
         )
         assert tok.status_code == 200
-        access = str(_OBJ.validate_python(tok.json())["access_token"])
-        refresh = str(_OBJ.validate_python(tok.json())["refresh_token"])
+        access = str(OBJ.validate_python(tok.json())["access_token"])
+        refresh = str(OBJ.validate_python(tok.json())["refresh_token"])
 
         ping = await client.post(
             "/mcp",
@@ -424,11 +501,16 @@ async def test_oauth_pkce_dcr_and_token_rotation_unit() -> None:
         now_box[0] = now_box[0] + timedelta(minutes=5)
         refreshed = await client.post(
             "/oauth/token",
-            data={"grant_type": "refresh_token", "client_id": client_id, "refresh_token": refresh},
+            data={
+                "grant_type": "refresh_token",
+                "client_id": client_id,
+                "refresh_token": refresh,
+                "resource": resource_uri,
+            },
         )
         assert (
             refreshed.status_code == 200
-            and _OBJ.validate_python(refreshed.json())["access_token"] != access
+            and OBJ.validate_python(refreshed.json())["access_token"] != access
         )
 
 
@@ -447,6 +529,6 @@ def test_webhook_ssrf_validation() -> None:
             "https://internal.local/h", resolve_host=lambda _h: ("192.168.1.5",)
         )
     assert (
-        validate_webhook_url("https://hooks.example.com/h", resolve_host=_resolve_public)
+        validate_webhook_url("https://hooks.example.com/h", resolve_host=resolve_public)
         == "https://hooks.example.com/h"
     )

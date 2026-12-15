@@ -4,11 +4,71 @@ import json
 import sqlite3
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import TypeGuard
 
-from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.api_contracts.ask import AnswerQuestions, AskBatch, AskResult
+from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of, object_sequence
 
+from .external_displays import (
+    ExternalReplyItem,
+)
+from .external_displays import (
+    display_to_user as display_external_to_user,
+)
+from .external_displays import (
+    list_displays as list_external_displays,
+)
+from .external_displays import (
+    mark_displays_read as mark_external_displays_read,
+)
+from .external_displays import (
+    read_latest_reply as read_latest_external_reply,
+)
+from .external_displays import (
+    unread_display_count as count_unread_external_displays,
+)
+from .external_questions import (
+    ExternalPendingQuestion,
+)
+from .external_questions import (
+    answer_questions as answer_external_questions,
+)
+from .external_questions import (
+    ask_questions as ask_external_questions,
+)
+from .external_questions import (
+    close_question as close_external_question,
+)
+from .external_questions import (
+    list_open_questions as list_open_external_questions,
+)
+from .external_subscriptions import (
+    ExternalSubscription,
+)
+from .external_subscriptions import (
+    advance_subscription_cursor as advance_external_subscription_cursor,
+)
+from .external_subscriptions import (
+    create_subscription as create_external_subscription,
+)
+from .external_subscriptions import (
+    delete_subscription as delete_external_subscription,
+)
+from .external_subscriptions import (
+    list_subscriptions as list_external_subscriptions,
+)
+from .oauth_store import (
+    OAuthClientRecord,
+    consume_auth_code,
+    get_oauth_client,
+    issue_auth_code,
+    register_oauth_client,
+    revoke_token,
+    store_token,
+    verify_token,
+)
 from .outbox import append_sync_event
 
 
@@ -44,22 +104,6 @@ def _cell_opt_str(value: object) -> str | None:
     if value is None:
         return None
     return _cell_str(value)
-
-
-def _cell_float(value: object) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise TypeError(f"expected float column, got {type(value).__name__}")
-    return float(value)
-
-
-def _decode_str_tuple(raw: str) -> tuple[str, ...]:
-    parsed = object_of(json.loads, raw)
-    if not is_object_list(parsed):
-        raise TypeError("expected JSON array of strings")
-    items: list[str] = []
-    for item in parsed:
-        items.append(_cell_str(item))
-    return tuple(items)
 
 
 def _decode_meta(raw: str) -> dict[str, object]:
@@ -123,62 +167,6 @@ class ExternalInboxItem:
             created_at=_cell_str(row[6]),
             acked_at=_cell_opt_str(row[7]),
         )
-
-
-@dataclass(frozen=True, slots=True)
-class ExternalReplyItem:
-    id: int
-    agent_uuid: str
-    inbox_id: int | None
-    content: str
-    reply_key: str
-    created_at: str
-
-    @classmethod
-    def from_row(cls, raw_row: object) -> ExternalReplyItem:
-        row = _row(raw_row)
-        return cls(
-            id=_cell_int(row[0]),
-            agent_uuid=_cell_str(row[1]),
-            inbox_id=_cell_opt_int(row[2]),
-            content=_cell_str(row[3]),
-            reply_key=_cell_str(row[4]),
-            created_at=_cell_str(row[5]),
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class ExternalSubscription:
-    id: str
-    agent_uuid: str
-    event_types: tuple[str, ...]
-    delivery_mode: str
-    webhook_url: str | None
-    hmac_secret: str | None
-    created_at: str
-    last_cursor: int
-
-    @classmethod
-    def from_row(cls, raw_row: object) -> ExternalSubscription:
-        row = _row(raw_row)
-        return cls(
-            id=_cell_str(row[0]),
-            agent_uuid=_cell_str(row[1]),
-            event_types=_decode_str_tuple(_cell_str(row[2])),
-            delivery_mode=_cell_str(row[3]),
-            webhook_url=_cell_opt_str(row[4]),
-            hmac_secret=_cell_opt_str(row[5]),
-            created_at=_cell_str(row[6]),
-            last_cursor=_cell_int(row[7]),
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class OAuthClientRecord:
-    client_id: str
-    client_name: str
-    redirect_uris: tuple[str, ...]
-    created_at: str
 
 
 class ExternalAgentStore:
@@ -298,6 +286,33 @@ class ExternalAgentStore:
             ).fetchone
         )
         return None if raw is None else ExternalAgentRecord.from_row(raw)
+
+    def update_label(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        agent_uuid: str,
+        label: str,
+        now: str,
+    ) -> ExternalAgentRecord:
+        chosen_label = label.strip()
+        if not chosen_label:
+            raise ValueError("label must not be blank")
+        cursor = conn.execute(
+            """
+            UPDATE external_agents
+            SET label = ?, last_seen_at = ?
+            WHERE uuid = ?
+            """,
+            (chosen_label, now, agent_uuid),
+        )
+        if cursor.rowcount <= 0:
+            raise KeyError(agent_uuid)
+        updated = self.get_by_uuid(conn, agent_uuid)
+        if updated is None:
+            raise RuntimeError("External agent disappeared after label update")
+        self._emit_agent_outbox(conn, updated, now=now)
+        return updated
 
     def list_agents(self, conn: sqlite3.Connection) -> tuple[ExternalAgentRecord, ...]:
         rows = object_sequence(
@@ -449,6 +464,27 @@ class ExternalAgentStore:
                     )
         return acked
 
+    def display_to_user(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        agent_uuid: str,
+        content: str | None,
+        suggestions: Sequence[str] = (),
+        inbox_id: int | None = None,
+        reply_key: str,
+        now: str,
+    ) -> ExternalReplyItem:
+        return display_external_to_user(
+            conn,
+            agent_uuid=agent_uuid,
+            content=content,
+            suggestions=suggestions,
+            inbox_id=inbox_id,
+            reply_key=reply_key,
+            now=now,
+        )
+
     def post_reply(
         self,
         conn: sqlite3.Connection,
@@ -459,62 +495,97 @@ class ExternalAgentStore:
         reply_key: str,
         now: str,
     ) -> ExternalReplyItem:
-        existing_raw = object_of(
-            conn.execute(
-                """
-                SELECT id, agent_uuid, inbox_id, content, reply_key, created_at
-                FROM external_agent_replies WHERE reply_key = ?
-                """,
-                (reply_key,),
-            ).fetchone
-        )
-        if existing_raw is not None:
-            return ExternalReplyItem.from_row(existing_raw)
-        cursor = conn.execute(
-            """
-            INSERT INTO external_agent_replies (agent_uuid, inbox_id, content, reply_key, created_at)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (agent_uuid, inbox_id, content, reply_key, now),
-        )
-        _ = append_sync_event(
+        return self.display_to_user(
             conn,
-            kind="external_reply",
-            entity_key=reply_key,
-            payload={
-                "agent_uuid": agent_uuid,
-                "inbox_id": inbox_id,
-                "content": content,
-                "reply_key": reply_key,
-                "created_at": now,
-            },
-            updated_at=now,
-            compact_entity=False,
+            agent_uuid=agent_uuid,
+            content=content,
+            suggestions=(),
+            inbox_id=inbox_id,
+            reply_key=reply_key,
+            now=now,
         )
-        raw = object_of(
-            conn.execute(
-                """
-                SELECT id, agent_uuid, inbox_id, content, reply_key, created_at
-                FROM external_agent_replies WHERE id = ?
-                """,
-                (int(cursor.lastrowid or 0),),
-            ).fetchone
-        )
-        return ExternalReplyItem.from_row(raw)
+
+    def list_displays(
+        self, conn: sqlite3.Connection, agent_uuid: str, *, limit: int = 50
+    ) -> list[ExternalReplyItem]:
+        return list_external_displays(conn, agent_uuid, limit=limit)
+
+    def mark_displays_read(
+        self,
+        conn: sqlite3.Connection,
+        agent_uuid: str,
+        *,
+        up_to_id: int | None = None,
+        now: str,
+    ) -> int:
+        return mark_external_displays_read(conn, agent_uuid, up_to_id=up_to_id, now=now)
+
+    def unread_display_count(self, conn: sqlite3.Connection, agent_uuid: str) -> int:
+        return count_unread_external_displays(conn, agent_uuid)
 
     def read_latest_reply(
         self, conn: sqlite3.Connection, agent_uuid: str
     ) -> ExternalReplyItem | None:
-        raw = object_of(
-            conn.execute(
-                """
-                SELECT id, agent_uuid, inbox_id, content, reply_key, created_at
-                FROM external_agent_replies WHERE agent_uuid = ? ORDER BY id DESC LIMIT 1
-                """,
-                (agent_uuid,),
-            ).fetchone
+        return read_latest_external_reply(conn, agent_uuid)
+
+    def ask_questions(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        agent_uuid: str,
+        body: AskBatch,
+        operation_key: str,
+        now: datetime,
+    ) -> AskResult:
+        return ask_external_questions(
+            conn, agent_uuid=agent_uuid, body=body, operation_key=operation_key, now=now
         )
-        return None if raw is None else ExternalReplyItem.from_row(raw)
+
+    def close_question(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        agent_uuid: str,
+        question_id: int,
+        now: str,
+    ) -> None:
+        close_external_question(conn, agent_uuid=agent_uuid, question_id=question_id, now=now)
+
+    def list_open_questions(
+        self, conn: sqlite3.Connection, agent_uuid: str
+    ) -> list[ExternalPendingQuestion]:
+        return list_open_external_questions(conn, agent_uuid)
+
+    def answer_questions(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        agent_uuid: str,
+        body: AnswerQuestions,
+        operation_key: str,
+        from_principal: str = "user",
+        now: str,
+    ) -> tuple[int, bool] | list[ExternalPendingQuestion]:
+        def _enqueue(content: str, op_key: str) -> tuple[int, bool]:
+            item, inserted = self.enqueue_inbox(
+                conn,
+                agent_uuid=agent_uuid,
+                from_principal=from_principal,
+                from_alias=None,
+                content=content,
+                operation_key=op_key,
+                now=now,
+            )
+            return item.id, inserted
+
+        return answer_external_questions(
+            conn,
+            agent_uuid=agent_uuid,
+            body=body,
+            operation_key=operation_key,
+            enqueue_reply=_enqueue,
+            now=now,
+        )
 
     def create_subscription(
         self,
@@ -528,99 +599,31 @@ class ExternalAgentStore:
         hmac_secret: str | None,
         now: str,
     ) -> ExternalSubscription:
-        types_json = json.dumps(list(event_types), separators=(",", ":"))
-        _ = conn.execute(
-            """
-            INSERT OR REPLACE INTO external_event_subscriptions (
-                id, agent_uuid, event_types_json, delivery_mode, webhook_url, hmac_secret, created_at, last_cursor
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 0)
-            """,
-            (subscription_id, agent_uuid, types_json, delivery_mode, webhook_url, hmac_secret, now),
-        )
-        _ = append_sync_event(
+        return create_external_subscription(
             conn,
-            kind="external_subscription",
-            entity_key=subscription_id,
-            payload={
-                "id": subscription_id,
-                "agent_uuid": agent_uuid,
-                "event_types_json": types_json,
-                "delivery_mode": delivery_mode,
-                "webhook_url": webhook_url,
-                "hmac_secret": hmac_secret,
-                "created_at": now,
-                "last_cursor": 0,
-            },
-            updated_at=now,
-            compact_entity=True,
-        )
-        return ExternalSubscription(
-            id=subscription_id,
+            subscription_id=subscription_id,
             agent_uuid=agent_uuid,
             event_types=event_types,
             delivery_mode=delivery_mode,
             webhook_url=webhook_url,
             hmac_secret=hmac_secret,
-            created_at=now,
-            last_cursor=0,
+            now=now,
         )
 
     def list_subscriptions(
         self, conn: sqlite3.Connection, *, agent_uuid: str | None = None
     ) -> tuple[ExternalSubscription, ...]:
-        if agent_uuid is None:
-            rows = object_sequence(
-                conn.execute(
-                    """
-                    SELECT id, agent_uuid, event_types_json, delivery_mode,
-                           webhook_url, hmac_secret, created_at, last_cursor
-                    FROM external_event_subscriptions ORDER BY created_at ASC
-                    """
-                ).fetchall()
-            )
-        else:
-            rows = object_sequence(
-                conn.execute(
-                    """
-                    SELECT id, agent_uuid, event_types_json, delivery_mode,
-                           webhook_url, hmac_secret, created_at, last_cursor
-                    FROM external_event_subscriptions WHERE agent_uuid = ? ORDER BY created_at ASC
-                    """,
-                    (agent_uuid,),
-                ).fetchall()
-            )
-        return tuple(ExternalSubscription.from_row(row) for row in rows)
+        return list_external_subscriptions(conn, agent_uuid=agent_uuid)
 
     def delete_subscription(
         self, conn: sqlite3.Connection, subscription_id: str, *, now: str
     ) -> bool:
-        cursor = conn.execute(
-            "DELETE FROM external_event_subscriptions WHERE id = ?",
-            (subscription_id,),
-        )
-        if cursor.rowcount <= 0:
-            return False
-        _ = append_sync_event(
-            conn,
-            kind="external_subscription",
-            entity_key=subscription_id,
-            payload={"id": subscription_id, "deleted": 1},
-            updated_at=now,
-            compact_entity=True,
-        )
-        return True
+        return delete_external_subscription(conn, subscription_id, now=now)
 
     def advance_subscription_cursor(
         self, conn: sqlite3.Connection, subscription_id: str, cursor_val: int
     ) -> None:
-        _ = conn.execute(
-            """
-            UPDATE external_event_subscriptions
-            SET last_cursor = MAX(last_cursor, ?)
-            WHERE id = ?
-            """,
-            (cursor_val, subscription_id),
-        )
+        advance_external_subscription_cursor(conn, subscription_id, cursor_val)
 
     def register_oauth_client(
         self,
@@ -631,39 +634,14 @@ class ExternalAgentStore:
         redirect_uris: tuple[str, ...],
         now: str,
     ) -> OAuthClientRecord:
-        uris_json = json.dumps(list(redirect_uris), separators=(",", ":"))
-        _ = conn.execute(
-            """
-            INSERT INTO mcp_oauth_clients (client_id, client_name, redirect_uris_json, created_at)
-            VALUES (?, ?, ?, ?)
-            """,
-            (client_id, client_name, uris_json, now),
-        )
-        return OAuthClientRecord(
-            client_id=client_id,
-            client_name=client_name,
-            redirect_uris=redirect_uris,
-            created_at=now,
+        return register_oauth_client(
+            conn, client_id=client_id, client_name=client_name, redirect_uris=redirect_uris, now=now
         )
 
     def get_oauth_client(
         self, conn: sqlite3.Connection, client_id: str
     ) -> OAuthClientRecord | None:
-        raw = object_of(
-            conn.execute(
-                "SELECT client_id, client_name, redirect_uris_json, created_at FROM mcp_oauth_clients WHERE client_id = ?",
-                (client_id,),
-            ).fetchone
-        )
-        if raw is None:
-            return None
-        row = _row(raw)
-        return OAuthClientRecord(
-            client_id=_cell_str(row[0]),
-            client_name=_cell_str(row[1]),
-            redirect_uris=_decode_str_tuple(_cell_str(row[2])),
-            created_at=_cell_str(row[3]),
-        )
+        return get_oauth_client(conn, client_id)
 
     def issue_auth_code(
         self,
@@ -677,21 +655,15 @@ class ExternalAgentStore:
         scope: str,
         expires_at: float,
     ) -> None:
-        _ = conn.execute(
-            """
-            INSERT INTO mcp_oauth_codes (
-                code_hash, client_id, redirect_uri, code_challenge, code_challenge_method, scope, expires_at, used
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 0)
-            """,
-            (
-                code_hash,
-                client_id,
-                redirect_uri,
-                code_challenge,
-                code_challenge_method,
-                scope,
-                expires_at,
-            ),
+        issue_auth_code(
+            conn,
+            code_hash=code_hash,
+            client_id=client_id,
+            redirect_uri=redirect_uri,
+            code_challenge=code_challenge,
+            code_challenge_method=code_challenge_method,
+            scope=scope,
+            expires_at=expires_at,
         )
 
     def consume_auth_code(
@@ -703,23 +675,9 @@ class ExternalAgentStore:
         redirect_uri: str,
         now_ts: float,
     ) -> tuple[str, str, str] | None:
-        raw = object_of(
-            conn.execute(
-                """
-                SELECT code_challenge, code_challenge_method, scope, expires_at, used
-                FROM mcp_oauth_codes
-                WHERE code_hash = ? AND client_id = ? AND redirect_uri = ?
-                """,
-                (code_hash, client_id, redirect_uri),
-            ).fetchone
+        return consume_auth_code(
+            conn, code_hash=code_hash, client_id=client_id, redirect_uri=redirect_uri, now_ts=now_ts
         )
-        if raw is None:
-            return None
-        row = _row(raw)
-        if _cell_int(row[4]) != 0 or _cell_float(row[3]) <= now_ts:
-            return None
-        _ = conn.execute("UPDATE mcp_oauth_codes SET used = 1 WHERE code_hash = ?", (code_hash,))
-        return _cell_str(row[0]), _cell_str(row[1]), _cell_str(row[2])
 
     def store_token(
         self,
@@ -732,13 +690,14 @@ class ExternalAgentStore:
         expires_at: float,
         now: str,
     ) -> None:
-        _ = conn.execute(
-            """
-            INSERT INTO mcp_oauth_tokens (
-                token_hash, token_kind, client_id, scope, expires_at, revoked, created_at
-            ) VALUES (?, ?, ?, ?, ?, 0, ?)
-            """,
-            (token_hash, token_kind, client_id, scope, expires_at, now),
+        store_token(
+            conn,
+            token_hash=token_hash,
+            token_kind=token_kind,
+            client_id=client_id,
+            scope=scope,
+            expires_at=expires_at,
+            now=now,
         )
 
     def verify_token(
@@ -749,24 +708,7 @@ class ExternalAgentStore:
         token_kind: str,
         now_ts: float,
     ) -> tuple[str, str] | None:
-        raw = object_of(
-            conn.execute(
-                """
-                SELECT client_id, scope, expires_at, revoked
-                FROM mcp_oauth_tokens
-                WHERE token_hash = ? AND token_kind = ?
-                """,
-                (token_hash, token_kind),
-            ).fetchone
-        )
-        if raw is None:
-            return None
-        row = _row(raw)
-        if _cell_int(row[3]) != 0 or _cell_float(row[2]) <= now_ts:
-            return None
-        return _cell_str(row[0]), _cell_str(row[1])
+        return verify_token(conn, token_hash=token_hash, token_kind=token_kind, now_ts=now_ts)
 
     def revoke_token(self, conn: sqlite3.Connection, *, token_hash: str) -> None:
-        _ = conn.execute(
-            "UPDATE mcp_oauth_tokens SET revoked = 1 WHERE token_hash = ?", (token_hash,)
-        )
+        revoke_token(conn, token_hash=token_hash)

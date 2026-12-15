@@ -63,6 +63,7 @@ checkout, not the installed skill copy. For a deployment, that source is
 | Look up or search what Meiva's agents have recorded (conventions, incidents, machine facts); decide whether something belongs in Memory | [memory](memory/SKILL.md) |
 | Write, create, inspect, or change persistent scheduled work | [schedules](schedules/SKILL.md) |
 | Launch and supervise an external harness agent (Claude Code, Codex, Antigravity) | [external-agents](external-agents/SKILL.md) |
+| Connect a remote external MCP agent (Claude Duet, Streamable HTTP `/mcp`), follow channel-alignment rules (`display_to_user` / `ask` vs `send_message`), or set up MCP OAuth | [external-agents](external-agents/SKILL.md), then [remote external MCP](external-agents/references/external-mcp.md) |
 | Ask why a harness shows unavailable when spawning an agent | [external-agents](external-agents/SKILL.md), then [harness availability](external-agents/references/harness-availability.md) |
 | Archive inactive agents' workspaces | [workspace-cleanup](workspace-cleanup/SKILL.md) |
 | Begin using Meiva or migrate from another tool | [onboarding](onboarding/SKILL.md) |

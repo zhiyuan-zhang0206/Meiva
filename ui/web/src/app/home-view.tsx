@@ -739,6 +739,7 @@ function HomeContent({
           />
           <HeaderBar
             label={activeLabel}
+            external={resumed?.external}
             onUnhide={resumed?.unhide ?? onUnhide}
             onOpenSidebar={() => store.setMobileSidebarOpen(true)}
             sidebarCollapsed={sidebar.collapsed}
@@ -824,8 +825,8 @@ function HomeContent({
                   onUploadError={handleUploadError}
                   focusToken={store.composerFocusToken}
                   agentId={activeId}
-                  suggestions={replySuggestion?.suggestions}
-                  suggestionOfferId={replySuggestion?.offer_id}
+                  suggestions={resumed ? (resumed.suggestions ?? replySuggestion?.suggestions) : replySuggestion?.suggestions}
+                  suggestionOfferId={resumed ? undefined : replySuggestion?.offer_id}
                 >
                   {(!frozenChat || resumed?.attachmentUploads) && <UploadButton
                     agentId={frozenChat ? null : activeId}

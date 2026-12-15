@@ -22,7 +22,7 @@ import {
 
 import { formatRelativeTime } from "@/lib/agents/sidebar";
 import { modelLabel, reasoningEffortLabel } from "@/lib/contracts/models";
-import { type AgentRow, type AgentStatus, type LiveConversationLink } from "@/lib/contracts/types";
+import { isExternalAgent, type AgentRow, type AgentStatus, type LiveAgentStatus, type LiveConversationLink } from "@/lib/contracts/types";
 import { useWallDate } from "@/lib/format/now/use-wall-date";
 import { cn } from "@/lib/format/utils";
 import { harnessDisplayName, harnessLabel } from "@/lib/harness/harness";
@@ -312,19 +312,55 @@ function AgentHoverContent({ children }: { children: ReactNode }) {
   );
 }
 
+const LIVE_STATUS_LABEL_KEY: Record<LiveAgentStatus, AgentRowKey> = {
+  online: "statusOnline",
+  running: "statusWorking",
+  idling: "statusIdling",
+};
+
 export function CurrentAgentHoverCard({ agent, displayLabel }: { agent: LiveConversationLink; displayLabel: string }) {
+  const t = useTranslations("agentRow");
+  const now = useWallDate();
+  const external = isExternalAgent(agent);
+  const unreadCount = agent.unread_count ?? 0;
+  const activeTime = agent.last_seen_at ? formatRelativeTime(agent.last_seen_at, now) : null;
   return (
     <AgentHoverContent>
-      <p className="font-mono text-xs font-semibold leading-snug break-words">{displayLabel}</p>
+      <p className={cn("items-center gap-1.5 font-mono text-xs font-semibold leading-snug break-words", FLEX)}>
+        <span>{displayLabel}</span>
+        {external && (
+          <span className="shrink-0 rounded bg-sidebar-accent px-1 py-0.5 text-[10px] font-normal text-muted-foreground">
+            {t("externalBadge")}
+          </span>
+        )}
+      </p>
       <div className="mt-1.5 space-y-1 text-[11px]">
-        {agent.harness && agent.node && (
+        {(agent.status != null || Boolean(agent.harness && agent.node)) && (
           <p className={cn("items-center gap-1.5 text-muted-foreground", MIN_W_0, FLEX)}>
-            <span>{harnessDisplayName(agent.harness)}</span>
-            <span aria-hidden>·</span>
-            <span className="truncate font-mono">{agent.node}</span>
+            {agent.status && (
+              <>
+                <span className="text-popover-foreground">{t(LIVE_STATUS_LABEL_KEY[agent.status])}</span>
+                {Boolean(agent.harness ?? agent.node) && <span aria-hidden>·</span>}
+              </>
+            )}
+            {agent.harness && <span>{harnessDisplayName(agent.harness)}</span>}
+            {agent.harness && agent.node && <span aria-hidden>·</span>}
+            {agent.node && <span className="truncate font-mono">{agent.node}</span>}
           </p>
         )}
+        {agent.client_name && agent.client_name !== agent.label && (
+          <p className="truncate font-mono text-[10.5px] text-muted-foreground">{agent.client_name}</p>
+        )}
+        {activeTime && (
+          <p className="tabular-nums text-muted-foreground">{t("hoverActive", { time: activeTime })}</p>
+        )}
         <AgentModelDetails model={agent.llm_model} effort={agent.reasoning_effort} />
+        {unreadCount > 0 && (
+          <p className={cn("items-center gap-1.5 text-[10.5px]", FLEX)}>
+            <AttentionMark question={false} />
+            <span>{t("unreadCount", { count: unreadCount })}</span>
+          </p>
+        )}
       </div>
     </AgentHoverContent>
   );

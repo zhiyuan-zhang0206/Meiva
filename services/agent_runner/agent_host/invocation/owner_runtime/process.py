@@ -17,6 +17,7 @@ from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.daemon.health import start_health_server, stop_health_server
 from base.native_process.loaded_commit import LoadedCommit
+from base.paths import memory_dir
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 from services.agent_runner.browser_http.server import (
     BrowserListenerConfig,
@@ -68,6 +69,22 @@ from .schedules import (
 _log = logging.getLogger(__name__)
 _SQLITE_TIMEOUT_S = 5.0
 _PEER_TIMEOUT_S = 5.0
+
+
+def _available_harnesses(config: NodeConfig) -> tuple[str, ...]:
+    return tuple(
+        h.value for h in Harness if h is Harness.MEIVA or config.executable_for(h) is not None
+    )
+
+
+def _resolve_memory_root(home: Path, user_home: Path) -> Path:
+    local_mem = home / "vault" / "memory"
+    if local_mem.is_dir():
+        return local_mem
+    user_mem = user_home / ".meiva" / "vault" / "memory"
+    if user_mem.is_dir():
+        return user_mem
+    return memory_dir(home=home)
 
 
 class _NativeTurnGraph(Protocol):
@@ -466,6 +483,44 @@ async def _run_live_services(
         peer = _register_agent_calls(
             process, writes, turns, delivery, sdk, peer, birth_service=birth_service, known=known
         )
+        live_status = owner_status(
+            config,
+            home,
+            process.euid,
+            writes.read_membership_snapshot,
+            process.clock.now,
+            None if peer is None else peer.status,
+            user_home=process.user_home,
+        )
+        if peer is not None:
+            peer = replace(peer, status=live_status.peer)
+        mcp_bridge, mcp_router = build_external_mcp_router(
+            state_dir=home / "state",
+            local_node=config.node,
+            darwin=process.darwin,
+            gateway_token_digest=process.local_token_digest
+            if process.browser is None
+            else process.browser.token_digest,
+            clock=process.clock.now,
+            allocate_uuid=partial(fresh_agent, process.clock),
+            mint_secret=process.read_nonce or (lambda: str(fresh_agent(process.clock))),
+            writes=writes,
+            provider_roster=provider_roster,
+            aliases=provisioned.aliases,
+            turns=turns,
+            birth_service=birth_service,
+            loop=asyncio.get_running_loop(),
+            issuer_url=config.external_mcp_issuer_url,
+            delivery=delivery,
+            agent_calls=None if peer is None else peer.agent_calls,
+            peer_status=live_status.peer,
+            managed_births=births,
+            available_harnesses=_available_harnesses(config),
+            memory_root=_resolve_memory_root(home, process.user_home),
+            memory_search_uri=config.memory_search_uri,
+        )
+        if sdk is not None:
+            sdk.register_external_bridge(mcp_bridge)
         local_routes = LocalRoutes(
             writes,
             turns,
@@ -491,26 +546,8 @@ async def _run_live_services(
             usage_activity=lambda agent, hours, authorize: usage_ledger.query_activity(
                 agent, hours=hours, authorize=authorize
             ),
+            external_bridge=mcp_bridge,
         )
-        mcp_bridge, mcp_router = build_external_mcp_router(
-            state_dir=home / "state",
-            local_node=config.node,
-            darwin=process.darwin,
-            gateway_token_digest=process.local_token_digest
-            if process.browser is None
-            else process.browser.token_digest,
-            clock=process.clock.now,
-            allocate_uuid=partial(fresh_agent, process.clock),
-            mint_secret=process.read_nonce or (lambda: str(fresh_agent(process.clock))),
-            writes=writes,
-            provider_roster=provider_roster,
-            aliases=provisioned.aliases,
-            turns=turns,
-            birth_service=birth_service,
-            loop=asyncio.get_running_loop(),
-        )
-        if sdk is not None:
-            sdk.register_external_bridge(mcp_bridge)
         operator_activity = OperatorActivity(
             writes,
             provider_roster,
@@ -530,17 +567,6 @@ async def _run_live_services(
             nonce=process.read_nonce,
             now=process.clock.now,
         )
-        live_status = owner_status(
-            config,
-            home,
-            process.euid,
-            writes.read_membership_snapshot,
-            process.clock.now,
-            None if peer is None else peer.status,
-            user_home=process.user_home,
-        )
-        if peer is not None:
-            peer = replace(peer, status=live_status.peer)
 
         async def read_usage(raw: bytes) -> tuple[int, bytes, str]:
             return await activity.read(raw, turns.running_count)
@@ -580,6 +606,7 @@ async def _run_live_services(
         _ = tasks.create_task(harness.monitor(stop, poll_s=config.poll_s))
         _ = tasks.create_task(live_status.sync_loop(stop))
         _ = tasks.create_task(mcp_bridge.hub.run_webhook_worker(stop))
+        _ = tasks.create_task(mcp_bridge.run_schedule_loop(stop, poll_s=config.poll_s))
         start_schedule_tasks(
             tasks,
             writes,

@@ -43,6 +43,7 @@ _BALANCES_DOMAIN = "meiva.subscription-balances.challenge.v1"
 _QUERY_TIMEOUT_S = 1.5
 _FRESHNESS = timedelta(seconds=10)
 _PEER_REFRESH_INTERVAL = timedelta(seconds=60)
+_PEER_FAILURE_RETRY_INTERVAL = timedelta(seconds=2)
 
 type _Answer = tuple[int, bytes, str]
 type _Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
@@ -332,7 +333,10 @@ class LocalOwnerStatus:
         if self.peer is None or not names:
             return
         started = self._peer_cache.last_refresh_started
-        if started is not None and started <= now and now - started < _PEER_REFRESH_INTERVAL:
+        interval = (
+            _PEER_FAILURE_RETRY_INTERVAL if self._peer_cache.failed else _PEER_REFRESH_INTERVAL
+        )
+        if started is not None and started <= now and now - started < interval:
             return
         self._peer_cache.wake.set()
 

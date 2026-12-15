@@ -139,6 +139,32 @@ writes nothing there without the user's approval; see [memory](../memory/SKILL.m
 The numbered harness agents above are Meiva agents and follow the Meiva
 instructions they receive.
 
+## Remote External MCP Clients & Channel Alignment
+
+Remote external agents (such as Claude Duet or remote IDE/app sessions connecting
+over Streamable HTTP `/mcp`) register via `claim_identity` (receiving a stable
+`alias >= 9000` and UUID) and read inbound messages with `get_inbox` / `ack_inbox`.
+
+- **Channel-Alignment Rule:** Whenever a human user initiates an interaction
+  through a Meiva channel (Meiva Web/App UI or Meiva cluster inbox), the
+  external agent **must** reply through Meiva's user-facing MCP tools
+  (`display_to_user` and `ask`), not only in the external agent's native IDE or
+  app UI, because the user's attention is often on Meiva UI.
+- **Strict Semantic Separation:**
+  - `display_to_user`: durable human-facing status/results/answers (rendered in
+    Meiva UI with unread notification state and optional `suggestions` quick
+    replies).
+  - `ask` / `close_question` / `list_open_questions`: structured persistent
+    questions (`text`, `single_select`, `multi_select`) in Meiva UI; answers
+    return to `get_inbox` with `Re: question #<id>` blocks.
+  - `send_message`: agent-to-agent orchestration only (cluster or external
+    peers) — never use `send_message` to reply to the human user.
+
+See [remote external MCP guide](references/external-mcp.md) for `list_agents`
+filters, `spawn_agent`, `interrupt_agent`, `list_machines`, schedules,
+read-only `memory_search` / `memory_read`, `subscribe_events`, and Claude Duet
+Remote MCP OAuth setup.
+
 ## Availability Diagnosis and Published Client Skills
 
 - The spawn picker prints one word — `unavailable` — for three different probe

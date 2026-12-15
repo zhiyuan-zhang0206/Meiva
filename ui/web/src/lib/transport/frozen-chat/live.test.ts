@@ -518,3 +518,51 @@ it("authenticates when the live roster is empty", async () => {
   await expect(api.login("operator", "fixture")).resolves.toEqual({ ok: true });
   expect(await api.liveChat.roster(signalled)).toEqual([]);
 });
+
+it("parses external MCP roster metadata, display_to_user timeline entries, and marks displays read", async () => {
+  const external: LiveChatAgent = {
+    agent: "0190a000-0000-7000-8000-000000009001",
+    alias: "9001",
+    label: "Architect",
+    kind: "external",
+    generation: 0,
+    node: "mac-mini",
+    harness: "claude_duet",
+    status: "online",
+    client_name: "Claude Duet",
+    last_seen_at: "2026-12-15T08:00:00Z",
+    unread_count: 2,
+    capabilities: { submit: true, stop: false, mark_displays_read: true },
+  };
+  const displayEntry: LiveTurn = {
+    inbox_id: 50,
+    generation: 0,
+    status: "completed",
+    input: "",
+    input_source: "other",
+    reply: "Rollout is ready.",
+    reply_created_at: "2026-12-15T08:01:00Z",
+    entry_kind: "display_to_user",
+    display_id: 12,
+    suggestions: ["Approve rollout", "Hold"],
+    unread: true,
+  };
+  const base = `/api/node/agents/${external.agent}`;
+  const { client, fetch } = await connected((path) => {
+    if (path === rosterPath) return Promise.resolve(Response.json({ agents: [external] }));
+    if (path.startsWith(`${base}/timeline`)) return Promise.resolve(Response.json({ entries: [displayEntry], next_before_id: null }));
+    if (path === `${base}/displays/read?generation=0`) return Promise.resolve(Response.json({ ok: true, unread_count: 0 }));
+    return Promise.resolve(new Response(null, { status: 404 }));
+  });
+
+  const [row] = await client.roster(signalled);
+  expect(row).toEqual(external);
+  const page = await client.timeline(row.agent, null, signalled);
+  expect(page.entries).toEqual([displayEntry]);
+  await client.markDisplaysRead(row, 12);
+  expect(fetch.mock.calls.at(-1)?.[0]).toBe(`${base}/displays/read?generation=0`);
+  expect(fetch.mock.calls.at(-1)?.[1].body).toBe(JSON.stringify({ up_to_id: 12 }));
+
+  expect(() => readLiveRoster({ agents: [{ ...external, unread_count: -1 }] })).toThrow("Invalid live Chat roster");
+  expect(() => readLiveRoster({ agents: [{ ...external, kind: "unknown" }] })).toThrow("Invalid live Chat roster");
+});
