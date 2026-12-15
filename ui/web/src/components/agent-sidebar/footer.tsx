@@ -94,27 +94,36 @@ export function StatusCards({
       : null;
   const windowedPlaceholder = windowMismatch ? "…" : placeholder;
   const windowedTitle = windowMismatch ? t("statusPanelUpdatingFor", { win }) : null;
+  const tokens = stats?.tokens ?? liveUsage?.tokens ?? null;
+  const costUsd = stats?.cost_usd ?? liveUsage?.cost_usd ?? null;
+  const subscriptionCostUsd = stats?.subscription_cost_usd ?? liveUsage?.subscription_cost_usd ?? null;
+  const openaiCostUsd = stats ? stats.openai_cost_usd : (liveUsage?.openai_cost_usd ?? null);
+  const anthropicCostUsd = stats ? stats.anthropic_cost_usd : (liveUsage?.anthropic_cost_usd ?? null);
+  const googleCostUsd = stats ? stats.google_cost_usd : (liveUsage?.google_cost_usd ?? null);
+  const liveHasMetrics =
+    liveUsage !== undefined &&
+    (liveUsage.tokens !== null || liveUsage.cost_usd !== null || liveUsage.subscription_cost_usd !== null);
   const coreCards: { label: string; value: string; title?: string }[] = [
     {
       label: t("tokens"),
       value: windowMismatch
         ? windowedPlaceholder
-        : stats
-          ? formatTokensCompact(stats.tokens.input + stats.tokens.output)
+        : tokens
+          ? formatTokensCompact(tokens.input + tokens.output)
           : placeholder,
       title:
         windowedTitle ??
         errMsg ??
-        (stats && stats.tokens.cache_hit_pct !== null
-          ? t("tokensTitleDetail", { inp: stats.tokens.input.toLocaleString(), out: stats.tokens.output.toLocaleString(), cache: stats.tokens.cache_hit_pct })
+        (tokens && tokens.cache_hit_pct !== null
+          ? t("tokensTitleDetail", { inp: tokens.input.toLocaleString(), out: tokens.output.toLocaleString(), cache: tokens.cache_hit_pct })
           : t("tokensTitle", { win })),
     },
     {
       label: t("cacheHit"),
       value: windowMismatch
         ? windowedPlaceholder
-        : stats
-          ? stats.tokens.cache_hit_pct === null ? "N/A" : `${stats.tokens.cache_hit_pct.toFixed(2)}%`
+        : tokens
+          ? tokens.cache_hit_pct === null ? "N/A" : `${tokens.cache_hit_pct.toFixed(2)}%`
           : placeholder,
       title: windowedTitle ?? errMsg ?? t("cacheHitTitle", { win }),
     },
@@ -128,57 +137,57 @@ export function StatusCards({
       label: t("costApi"),
       value: windowMismatch
         ? windowedPlaceholder
-        : stats
-          ? `$${stats.cost_usd.toFixed(2)}`
+        : costUsd !== null
+          ? `$${costUsd.toFixed(2)}`
           : placeholder,
       title:
         windowedTitle ??
         errMsg ??
-        (stats
-          ? t("costApiTitleDetail", { win, amount: stats.cost_usd.toFixed(2) })
+        (costUsd !== null
+          ? t("costApiTitleDetail", { win, amount: costUsd.toFixed(2) })
           : t("costApiTitle", { win })),
     },
     {
       label: t("costSubscription"),
       value: windowMismatch
         ? windowedPlaceholder
-        : stats
-          ? `$${stats.subscription_cost_usd.toFixed(2)}`
+        : subscriptionCostUsd !== null
+          ? `$${subscriptionCostUsd.toFixed(2)}`
           : placeholder,
       title:
         windowedTitle ??
         errMsg ??
-        (stats
-          ? t("costSubscriptionTitleDetail", { win, amount: stats.subscription_cost_usd.toFixed(2) })
+        (subscriptionCostUsd !== null
+          ? t("costSubscriptionTitleDetail", { win, amount: subscriptionCostUsd.toFixed(2) })
           : t("costSubscriptionTitle", { win })),
     },
   ];
   const providerCards: { label: string; value: string; title?: string }[] = [
     {
       label: t("openaiCost"),
-      cost: stats?.openai_cost_usd,
+      cost: openaiCostUsd,
       title: t("openaiCostTitle", { win }),
       detail:
-        stats?.openai_cost_usd != null
-          ? t("openaiCostTitleDetail", { win, amount: stats.openai_cost_usd.toFixed(2) })
+        openaiCostUsd != null
+          ? t("openaiCostTitleDetail", { win, amount: openaiCostUsd.toFixed(2) })
           : undefined,
     },
     {
       label: t("anthropicCost"),
-      cost: stats?.anthropic_cost_usd,
+      cost: anthropicCostUsd,
       title: t("anthropicCostTitle", { win }),
       detail:
-        stats?.anthropic_cost_usd != null
-          ? t("anthropicCostTitleDetail", { win, amount: stats.anthropic_cost_usd.toFixed(2) })
+        anthropicCostUsd != null
+          ? t("anthropicCostTitleDetail", { win, amount: anthropicCostUsd.toFixed(2) })
           : undefined,
     },
     {
       label: t("googleCost"),
-      cost: stats?.google_cost_usd,
+      cost: googleCostUsd,
       title: t("googleCostTitle", { win }),
       detail:
-        stats?.google_cost_usd != null
-          ? t("googleCostTitleDetail", { win, amount: stats.google_cost_usd.toFixed(2) })
+        googleCostUsd != null
+          ? t("googleCostTitleDetail", { win, amount: googleCostUsd.toFixed(2) })
           : undefined,
     },
   ].map(({ label, cost, title, detail }) => ({
@@ -313,7 +322,11 @@ export function StatusCards({
         </div>
         {frozen && (
           <div className="px-3 pb-2 text-muted-foreground">
-            {liveUsage ? t("statusLiveUsageSource", { node: liveUsage.node, since: formatAbsolute(liveUsage.recording_since) }) : errMsg}
+            {liveUsage
+              ? liveHasMetrics
+                ? t("statusLiveUsageClusterSource", { since: formatAbsolute(liveUsage.recording_since) })
+                : t("statusLiveUsageSource", { node: liveUsage.node, since: formatAbsolute(liveUsage.recording_since) })
+              : errMsg}
           </div>
         )}
         {liveUsage && !windowMismatch && (

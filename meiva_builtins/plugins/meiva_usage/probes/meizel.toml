@@ -4,7 +4,7 @@ exports = ["__init__.py", "antigravity.py", "claude.py"]
 "transport.py" = "strict"
 
 [uses]
-"__init__.py" = ["anthropic_costs.py", "antigravity.py", "claude.py", "codex.py", "deepseek.py", "http_client.py", "openai_costs.py", "transport.py"]
+"__init__.py" = ["anthropic_costs.py", "antigravity.py", "claude.py", "codex.py", "deepseek.py", "http_client.py", "openai_costs.py", "terminal.py", "transport.py"]
 "anthropic_costs.py" = ["transport.py"]
 "antigravity.py" = ["terminal.py"]
 "claude.py" = ["terminal.py"]

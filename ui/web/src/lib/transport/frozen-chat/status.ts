@@ -72,11 +72,38 @@ function count(value: unknown): number {
   return Number.isSafeInteger(number) ? number : invalid();
 }
 
+function readLiveTokens(value: unknown): LiveHostUsage["tokens"] {
+  if (value === null) return null;
+  const row = object(value);
+  let cacheHit: number | null = null;
+  if (row.cache_hit_pct !== null) {
+    cacheHit = nonnegative(row.cache_hit_pct);
+    if (cacheHit > 100) return invalid();
+  }
+  return {
+    input: count(row.input),
+    output: count(row.output),
+    cache_read: count(row.cache_read),
+    cache_hit_pct: cacheHit,
+  };
+}
+
+function readOptionalCost(value: unknown): number | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  return nonnegative(value);
+}
+
 export function readNodeUsage(value: unknown, hours: LiveHostUsage["window_hours"]): LiveHostUsage {
   const data = object(value);
   if (data.scope !== "live_owner_usage" || data.window_hours !== hours ||
-      typeof data.node !== "string" || data.node.trim() === "" || data.tokens !== null ||
-      data.cost_usd !== null || data.subscription_cost_usd !== null) return invalid();
+      typeof data.node !== "string" || data.node.trim() === "") return invalid();
+  const tokens = readLiveTokens(data.tokens);
+  const costUsd = data.cost_usd === null ? null : nonnegative(data.cost_usd);
+  const subCostUsd = data.subscription_cost_usd === null ? null : nonnegative(data.subscription_cost_usd);
+  const openaiCost = readOptionalCost(data.openai_cost_usd);
+  const anthropicCost = readOptionalCost(data.anthropic_cost_usd);
+  const googleCost = readOptionalCost(data.google_cost_usd);
   const observed = data.activity === null ? null : object(data.activity);
   const activity = observed === null ? null : {
     agents: count(observed.agents), started: count(observed.started), completed: count(observed.completed),
@@ -87,7 +114,10 @@ export function readNodeUsage(value: unknown, hours: LiveHostUsage["window_hours
   if (Date.parse(since) > Date.parse(asOf)) return invalid();
   return {
     scope: data.scope, node: data.node, as_of: asOf, window_hours: hours, recording_since: since,
-    activity, running: count(data.running), tokens: null, cost_usd: null, subscription_cost_usd: null,
+    activity, running: count(data.running), tokens, cost_usd: costUsd, subscription_cost_usd: subCostUsd,
+    ...(openaiCost !== undefined ? { openai_cost_usd: openaiCost } : {}),
+    ...(anthropicCost !== undefined ? { anthropic_cost_usd: anthropicCost } : {}),
+    ...(googleCost !== undefined ? { google_cost_usd: googleCost } : {}),
   };
 }
 

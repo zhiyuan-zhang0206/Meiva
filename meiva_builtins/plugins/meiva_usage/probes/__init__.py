@@ -21,6 +21,7 @@ from meiva_builtins.plugins.meiva_usage.probes.codex import (
 from meiva_builtins.plugins.meiva_usage.probes.deepseek import probe_deepseek
 from meiva_builtins.plugins.meiva_usage.probes.http_client import urllib_json_fetcher
 from meiva_builtins.plugins.meiva_usage.probes.openai_costs import probe_openai
+from meiva_builtins.plugins.meiva_usage.probes.terminal import capture_usage_panel
 from meiva_builtins.plugins.meiva_usage.probes.transport import (
     HttpJsonFetcher,
     HttpJsonRequest,
@@ -33,6 +34,7 @@ __all__ = (
     "HttpJsonFetcher",
     "HttpJsonRequest",
     "HttpStatusError",
+    "capture_usage_panel",
     "default_codex_rpc_runner",
     "find_codex_binary",
     "probe_anthropic",

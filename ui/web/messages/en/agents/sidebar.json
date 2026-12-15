@@ -18,6 +18,7 @@
   "statusArchiveAsOf": "Usage through {time}",
   "statusLiveUsageUnavailable": "Current Agent Host usage is unavailable.",
   "statusLiveUsageSource": "Observed on {node} since {since}. Provider tokens and costs are unavailable.",
+  "statusLiveUsageClusterSource": "Cluster usage since {since}.",
   "statusObservedAgents": "Agents with activity",
   "statusStartedTurns": "Turns started",
   "statusCompletedTurns": "Turns completed",
