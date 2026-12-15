@@ -1,5 +1,3 @@
-# meiva:link gateway/agents/docs/agents-router/router-spawn.md
-
 from typing import LiteralString
 
 import psycopg
@@ -12,7 +10,6 @@ _SET_VISIBILITY = (
 
 
 def set_visibility(conn: psycopg.Connection, agent_id: int, *, visible: bool) -> bool:
-    # meiva:link gateway/agents/docs/agents-router/router-spawn.md
     return conn.execute(_SET_VISIBILITY, (visible, agent_id, visible)).rowcount == 1
 
 

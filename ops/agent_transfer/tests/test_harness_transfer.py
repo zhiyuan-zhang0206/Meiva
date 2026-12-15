@@ -1,8 +1,6 @@
 # meiva:note
 # Comprehensive tests for external harness transcript and session relocation
 # across cross-machine workspace transfer (Claude Code, Antigravity, Codex).
-#
-# meiva:link gateway/agents/docs/agent-transfer.md
 
 from __future__ import annotations
 
@@ -580,7 +578,6 @@ def _write_record(home: Path, agent_id: int, harness: str, session_id: str, cwd:
 # An agent with a session on several harnesses moves with every session whose transcript can be
 # carried; one that cannot (here a Codex record with no transcript on disk, and a record of a
 # harness with no collector) is named, stays on the source, and is not copied to the target.
-# meiva:link gateway/agents/docs/agent-transfer.md
 def test_every_harness_with_a_transcript_moves_and_the_rest_is_named(tmp_path: Path) -> None:
     src_home, dst_home = tmp_path / "src_home", tmp_path / "dst_home"
     src_user, dst_user = tmp_path / "src_user", tmp_path / "dst_user"
@@ -727,7 +724,6 @@ def _assert_rewritten_agy_target(
 # pre-existing target `conversation_summaries.db` row) with recomputed protobuf varint lengths,
 # snapshot WAL frames into a single portable `.db` without carrying `.db-shm`, and also rewrite
 # legacy `.pb` trajectory metadata when present.
-# meiva:link gateway/agents/docs/agent-transfer.md
 def test_antigravity_transfer_rewrites_sqlite_metadata_and_summary_across_different_length_homes(
     tmp_path: Path,
 ) -> None:

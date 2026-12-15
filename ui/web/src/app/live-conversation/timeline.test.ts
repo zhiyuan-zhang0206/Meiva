@@ -167,3 +167,123 @@ it("folds consecutive Owner wakeups and hidden replies through the last queued i
     summary: { startedAtMs: Date.parse(start), endedAtMs: Date.parse(stopped) },
   });
 });
+
+it("preserves pre-steer and post-steer public replies in settled steered cohorts without duplicating tail", () => {
+  const root: LiveTurn = {
+    inbox_id: 10,
+    generation: 0,
+    input_source: "operator",
+    input: "Root question",
+    input_created_at: "2026-12-15T00:00:00Z",
+    started_at: "2026-12-15T00:00:00Z",
+    ended_at: "2026-12-15T00:00:08Z",
+    status: "completed",
+    reply: null,
+    work_items: [
+      {
+        item_id: "pre-reply",
+        kind: "agent_chat",
+        payload: "Pre-steer reply",
+        user_facing: true,
+        created_at: "2026-12-15T00:00:02Z",
+      },
+      {
+        item_id: "post-reply",
+        kind: "agent_chat",
+        payload: "Post-steer reply",
+        user_facing: true,
+        created_at: "2026-12-15T00:00:07Z",
+      },
+    ],
+  };
+  const steered: LiveTurn = {
+    inbox_id: 11,
+    foreground_inbox_id: 10,
+    generation: 0,
+    input_source: "operator",
+    input: "Steered follow-up",
+    input_created_at: "2026-12-15T00:00:04Z",
+    started_at: "2026-12-15T00:00:04Z",
+    ended_at: "2026-12-15T00:00:08Z",
+    status: "completed",
+    reply: "Pre-steer reply\n\nPost-steer reply",
+    reply_created_at: "2026-12-15T00:00:08Z",
+  };
+  const items = currentTimelineItems(undefined, [root, steered], "Unavailable", agent);
+  expect(items.map(({ kind, payload }) => [kind, payload])).toEqual([
+    ["inbound_chat", "Root question"],
+    ["agent_chat", "Pre-steer reply"],
+    ["inbound_chat", "Steered follow-up"],
+    ["agent_chat", "Post-steer reply"],
+  ]);
+  expect(items[1]).toMatchObject({ user_facing: true, ownerWorkTurn: undefined });
+  expect(items[3]).toMatchObject({ user_facing: true, ownerWorkTurn: undefined });
+  expect(groupTimelineSegments(items).map(({ kind }) => kind)).toEqual(["single", "single", "single", "single"]);
+
+  const legacyRoot: LiveTurn = {
+    ...root,
+    work_items: [{ item_id: "call-1", kind: "agent_code", payload: "Read", started_at: "2026-12-15T00:00:01Z" }],
+  };
+  const legacyItems = currentTimelineItems(undefined, [legacyRoot, steered], "Unavailable", agent);
+  expect(legacyItems.map(({ kind, payload }) => [kind, payload])).toEqual([
+    ["inbound_chat", "Root question"],
+    ["agent_code", "Read"],
+    ["inbound_chat", "Steered follow-up"],
+    ["agent_chat", "Pre-steer reply\n\nPost-steer reply"],
+  ]);
+});
+
+it("keeps earlier-timestamped reasoning before a steering boundary after a later-timestamped agent_chat", () => {
+  const root: LiveTurn = {
+    inbox_id: 20,
+    generation: 0,
+    input_source: "operator",
+    input: "Start task",
+    input_created_at: "2026-12-15T00:00:00Z",
+    started_at: "2026-12-15T00:00:00Z",
+    ended_at: "2026-12-15T00:00:15Z",
+    status: "completed",
+    reply: null,
+    work_items: [
+      {
+        item_id: "late-chat",
+        kind: "agent_chat",
+        payload: "Post-steer reply",
+        user_facing: true,
+        created_at: "2026-12-15T00:00:12Z",
+      },
+      {
+        item_id: "early-reasoning",
+        kind: "agent_reasoning",
+        payload: "Pre-steer thinking",
+        started_at: "2026-12-15T00:00:05Z",
+      },
+      {
+        item_id: "untimed-tool",
+        kind: "agent_code",
+        payload: "Pre-steer tool",
+      },
+    ],
+  };
+  const steered: LiveTurn = {
+    inbox_id: 21,
+    foreground_inbox_id: 20,
+    generation: 0,
+    input_source: "operator",
+    input: "Steer mid-turn",
+    input_created_at: "2026-12-15T00:00:10Z",
+    started_at: "2026-12-15T00:00:10Z",
+    ended_at: "2026-12-15T00:00:15Z",
+    status: "completed",
+    reply: "Post-steer reply",
+    reply_created_at: "2026-12-15T00:00:15Z",
+  };
+  const items = currentTimelineItems(undefined, [root, steered], "Unavailable", agent);
+  expect(items.map(({ kind, payload }) => [kind, payload])).toEqual([
+    ["inbound_chat", "Start task"],
+    ["agent_reasoning", "Pre-steer thinking"],
+    ["agent_code", "Pre-steer tool"],
+    ["inbound_chat", "Steer mid-turn"],
+    ["agent_chat", "Post-steer reply"],
+  ]);
+});

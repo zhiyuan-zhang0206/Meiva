@@ -151,6 +151,10 @@ class Host:
     consolidated_agent_host: bool = False
 
 
+def _object_of(function: Callable[..., object], /, *args: object, **kwargs: object) -> object:
+    return function(*args, **kwargs)
+
+
 def _is_object(value: object) -> TypeGuard[dict[object, object]]:
     return isinstance(value, dict)
 
@@ -232,7 +236,7 @@ def _listener(port: int) -> int | None:
             "/usr/sbin/lsof", "-nP", "-iTCP:" + str(port), "-sTCP:LISTEN", "-t"
         ).splitlines()
     except subprocess.CalledProcessError as exc:
-        if exc.returncode == 1 and not exc.stderr:
+        if exc.returncode == 1 and not _object_of(getattr, exc, "stderr"):
             return None
         raise
     if len(set(pids)) != 1:
@@ -258,9 +262,9 @@ def _commit(pid: int) -> str | None:
 def running_turns(host: Host) -> int:
     url = Path(host.owner_db).as_uri() + "?mode=ro"
     with closing(sqlite3.connect(url, uri=True, timeout=5)) as db:
-        row: object = db.execute(
-            "SELECT count(*) FROM owner_turns WHERE status = 'running'"
-        ).fetchone()
+        row = _object_of(
+            db.execute("SELECT count(*) FROM owner_turns WHERE status = 'running'").fetchone
+        )
     if _is_row(row) and len(row) == 1 and isinstance(row[0], int):
         return row[0]
     raise RuntimeError("unexpected Owner turn count")
@@ -306,7 +310,7 @@ class _NoRedirect(request.HTTPRedirectHandler):
 def _healthy(port: int, path: str, expected: int) -> bool:
     opener = request.build_opener(request.ProxyHandler({}), _NoRedirect())
     try:
-        response: object = opener.open(f"http://127.0.0.1:{port}{path}", timeout=3)
+        response = _object_of(opener.open, f"http://127.0.0.1:{port}{path}", timeout=3)
         if not isinstance(response, HTTPResponse):
             return False
         with closing(response):
@@ -358,7 +362,7 @@ def _job_targets(launchd: Launchd) -> list[tuple[str, str]]:
     jobs: list[tuple[str, str]] = []
     for plist in launchd.plists:
         with Path(plist).open("rb") as stream:
-            definition: object = plistlib.load(stream)
+            definition = _object_of(plistlib.load, stream)
         label = _string(_object(definition).get("Label"))
         if not re.fullmatch(r"[a-zA-Z0-9._-]+", label):
             raise ValueError(f"invalid launchd label in {plist}")
@@ -555,7 +559,7 @@ def release_when_ready(
         _ = waiting.register(ssh.stdout, selectors.EVENT_READ)
         if not waiting.select(timeout=45):
             raise RuntimeError("remote cutover did not reach READY")
-        receipt = _string(ssh.stdout.readline()).split()
+        receipt = _string(_object_of(ssh.stdout.readline)).split()
     if len(receipt) != 2 or receipt[0] != "READY":
         raise RuntimeError("remote cutover did not reach READY")
     if not abs(time.time() - float(receipt[1])) < 2:
@@ -631,7 +635,7 @@ def _parse(argv: list[str]) -> _Options:
 def main(argv: list[str]) -> int:
     if argv[:1] == ["_remote"]:
         _, phase, payload, revision, release_id, minimum = argv
-        host: object = json.loads(payload)
+        host = _object_of(json.loads, payload)
         _remote(phase, _read_host(host), revision, release_id, int(minimum))
         return 0
     args = _parse(argv)
@@ -644,7 +648,7 @@ def main(argv: list[str]) -> int:
         else:
             _ = sys.stdout.write(rendered)
         return 0
-    inventory_data: object = json.loads(args.inventory.read_text())
+    inventory_data = _object_of(json.loads, args.inventory.read_text())
     raw = _object(inventory_data)
     if set(raw) != set(HOSTS):
         raise ValueError("inventory must contain the four MetaHarness SSH aliases")

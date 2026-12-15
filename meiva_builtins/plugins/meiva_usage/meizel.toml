@@ -1,4 +1,4 @@
-exports = ["default_config.py", "runner.py"]
+exports = ["runner.py"]
 
 [purity]
 "__init__.py" = "strict"

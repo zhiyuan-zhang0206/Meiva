@@ -100,7 +100,6 @@ async def drain_transfer_source(
 async def _drain_live_source(
     agent_id: int, *, transfer_id: str, host: LocalAgentHost, pid: int
 ) -> None:
-    # meiva:link gateway/agents/docs/agent-transfer.md
     timeout = 2 * CANCEL_UNWIND_TIMEOUT_S + CLOCK_READ_TIMEOUT_S + PROBE_TIMEOUT_S
     identity = {"pid": pid, "home": str(host.home), "transfer_id": transfer_id}
     async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:

@@ -14,8 +14,6 @@
 # - `CortexTrajectoryMetadata`: #1 `workspaces` (repeated CortexWorkspaceMetadata), #7 `workspace_uris` (repeated string)
 # - `CortexTrajectory`: #6 `trajectory_metadata` (CortexTrajectoryMetadata)
 # - `CascadeTrajectorySummary`: #9 `workspaces` (repeated CortexWorkspaceMetadata), #17 `trajectory_metadata` (CortexTrajectoryMetadata)
-#
-# meiva:link gateway/agents/docs/agent-transfer.md
 
 from __future__ import annotations
 

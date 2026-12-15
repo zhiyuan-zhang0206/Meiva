@@ -2,4 +2,3 @@ exports = ["alerts.py", "attention.py", "commands.py", "feedback.py", "inventory
 
 [uses]
 "schedules.py" = ["placement.py"]
-"shell.py" = ["commands.py"]

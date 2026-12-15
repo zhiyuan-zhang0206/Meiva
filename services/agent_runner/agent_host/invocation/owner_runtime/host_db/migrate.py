@@ -19,7 +19,6 @@ def host_db_connection(
     read_only: bool = False,
     darwin: bool = False,
 ) -> Generator[sqlite3.Connection]:
-    """Open a WAL/durability-verified transaction on ``host.db`` via ``base.db.sqlite.write``."""
     effective_timeout_s = max(timeout_s, HOST_DB_BUSY_TIMEOUT_MS / 1000.0)
     busy_timeout_ms = max(HOST_DB_BUSY_TIMEOUT_MS, int(effective_timeout_s * 1000))
     if read_only:
@@ -39,7 +38,6 @@ def ensure_host_db(
     timeout_s: float = 5.0,
     applied_at: str = "1970-01-01T00:00:00Z",
 ) -> Path:
-    """Atomically migrate ``node.db`` -> ``host.db`` (if needed) and ensure Wave 6 schema."""
     host_db = migrate_node_db_to_host_db(state_dir, darwin=darwin, timeout_s=timeout_s)
     with host_db_connection(host_db, darwin=darwin, timeout_s=timeout_s) as conn:
         _ = ensure_host_schema(conn, applied_at=applied_at)

@@ -218,10 +218,6 @@ export function readLiveRosterResult(value: unknown): {
   return { agents: value.agents.map(liveAgent), incompleteNodes: new Set<string>(Array.isArray(nodes) ? nodes : []) };
 }
 
-export function readLiveRoster(value: unknown): LiveChatAgent[] {
-  return readLiveRosterResult(value).agents;
-}
-
 function workItem(value: unknown): value is LiveWorkItem {
   return record(value) && typeof value.item_id === "string" && value.item_id.length > 0 &&
     typeof value.payload === "string" &&

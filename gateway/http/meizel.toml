@@ -1,5 +1,5 @@
 [uses]
-"tests" = ["node.py", "live_labels.py", "node_session.py"]
+"tests" = ["node.py", "node_session.py"]
 
 [purity]
 "__init__.py" = "strict"

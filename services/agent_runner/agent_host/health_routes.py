@@ -59,7 +59,6 @@ def drain_transfer_source_route(
     pid: int,
     home: Path,
 ) -> RouteHandler:
-    # meiva:link gateway/agents/docs/agent-transfer.md
     import json
 
     drained_tickets: set[tuple[int, str]] = set()

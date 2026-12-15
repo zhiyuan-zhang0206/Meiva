@@ -59,7 +59,6 @@ class ToUserReadRequest(BaseModel):
 # `file_access` is the gateway's reach setting, so the owning runner applies the gateway's
 # decision. The gateway leaves default fields off the wire, so a runner that predates a field
 # still accepts the reads it already knew.
-# meiva:link gateway/agents/docs/to-user-resources.md
 class WorkspaceFileRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     agent_id: int = Field(gt=0)

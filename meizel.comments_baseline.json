@@ -3198,7 +3198,6 @@
   "services/desktop/browser/tests/test_profile_seed_exit.py": 1,
   "services/desktop/browser/tests/upstream_health/test_daemon_exit.py": 6,
   "services/desktop/browser/tests/upstream_health/test_upstream_health.py": 10,
-  "services/desktop/computer/audit_coords.py": 6,
   "services/desktop/computer/ax_act.py": 5,
   "services/desktop/computer/ax_gap.py": 6,
   "services/desktop/computer/ax_ids.py": 10,

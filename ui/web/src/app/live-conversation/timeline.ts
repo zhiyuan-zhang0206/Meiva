@@ -247,16 +247,19 @@ function renderSteeredCohort(cohort: readonly LiveTurn[], unavailable: string, a
   const allWork: CohortWorkStep[] = [];
   for (const entry of cohort) {
     for (const item of entry.work_items ?? []) {
-      if ((cohortSettled && isPublicWork(item)) || seenWork.has(item.item_id)) continue;
+      if (seenWork.has(item.item_id)) continue;
       seenWork.add(item.item_id);
       allWork.push({ origin: entry, item });
     }
   }
+  const hasPublicWork = allWork.some(({ item }) => isPublicWork(item));
   const cohortStartedAt = cohort[0].started_at ?? null;
   const cohortEndedAt = cohortRunning
     ? null
     : (cohort.findLast((entry) => entry.ended_at != null)?.ended_at ?? null);
-  const tail = makeReplyItem(replyEntry, unavailableEntry, unavailable, agent);
+  const tail = cohortSettled && hasPublicWork
+    ? null
+    : makeReplyItem(replyEntry, unavailableEntry, unavailable, agent);
   const humanIndices = cohort.flatMap((entry, index) => entry.input_source === "operator" ? [index] : []);
 
   if (humanIndices.length === 0) {
@@ -298,18 +301,22 @@ function renderSteeredCohort(cohort: readonly LiveTurn[], unavailable: string, a
     }
     buckets[secBucket].secondaryEntries.push(entry);
   }
-  let workBucket = 0;
+  let lastWorkBucket = 0;
   for (const step of allWork) {
     const wTime = workTimeMs(step.item);
-    while (workBucket + 1 < buckets.length) {
-      const nextBoundary = buckets[workBucket + 1].boundaryMs;
-      if (nextBoundary !== null && wTime !== null && wTime >= nextBoundary) {
-        workBucket += 1;
-      } else {
-        break;
+    let targetBucket = lastWorkBucket;
+    if (wTime !== null) {
+      targetBucket = 0;
+      for (let b = buckets.length - 1; b >= 1; b -= 1) {
+        const boundary = buckets[b].boundaryMs;
+        if (boundary !== null && wTime >= boundary) {
+          targetBucket = b;
+          break;
+        }
       }
+      lastWorkBucket = targetBucket;
     }
-    buckets[workBucket].workItems.push(step);
+    buckets[targetBucket].workItems.push(step);
   }
 
   const items: BackendTimelineItem[] = [];

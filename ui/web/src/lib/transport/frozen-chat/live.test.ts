@@ -3,7 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { HttpTransport } from "../transport";
 import { createFrozenChatApi } from "./api";
-import { readEarlierChatTimeline, readLiveRoster, readLiveRosterResult, readLiveTimeline, type LiveChatAgent, type LiveTurn } from "./live-wire";
+import { readEarlierChatTimeline, readLiveRosterResult, readLiveTimeline, type LiveChatAgent, type LiveTurn } from "./live-wire";
+
+const readLiveRoster = (value: unknown) => readLiveRosterResult(value).agents;
 
 const live: LiveChatAgent = {
   agent: "018f4a49-52fd-7afd-8291-c1e0ec45a121", alias: "42",

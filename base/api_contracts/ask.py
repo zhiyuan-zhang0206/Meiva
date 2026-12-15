@@ -54,7 +54,6 @@ class AskResult(BaseModel):
 
 # meiva:note
 # An empty result and a legacy explicit skip share the same normalized receipt payload.
-# meiva:link gateway/agents/docs/operation-receipts.md
 class QuestionResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: int = Field(ge=1)

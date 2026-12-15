@@ -112,7 +112,8 @@ class SqliteAuditStore:
     ) -> int:
         event_source = source if source is not None else f"agent:{agent_id}"
         payload_dict = dict(payload)
-        ts = "1970-01-01T00:00:00Z" if now is None else _iso_utc(now)
+        ts_dt = datetime(1970, 1, 1, tzinfo=UTC) if now is None else now.astimezone(UTC)
+        ts = _iso_utc(ts_dt)
         payload_json = json.dumps(payload_dict, ensure_ascii=False, default=str)
         with (
             self._lock,
@@ -125,7 +126,7 @@ class SqliteAuditStore:
             )
             row_id = int(cur.lastrowid or 0)
         _chmod_sidecars(self.path)
-        self._emit_telemetry(event_type, agent_id, event_source, payload_dict, ts=ts)
+        self._emit_telemetry(event_type, agent_id, event_source, payload_dict, ts=ts_dt)
         return row_id
 
     @staticmethod
@@ -135,7 +136,7 @@ class SqliteAuditStore:
         source: str,
         payload: dict[str, object],
         *,
-        ts: str,
+        ts: datetime,
     ) -> None:
         try:
             trace_id, span_id = telemetry.capture_trace_ids()
@@ -144,8 +145,8 @@ class SqliteAuditStore:
                 trace_id=trace_id,
                 span_id=span_id,
                 agent_id=agent_id,
-                machine=None,
-                cluster=None,
+                machine="",
+                cluster="",
                 process=telemetry.process_name(),
                 category="audit",
                 event_name=event_type,

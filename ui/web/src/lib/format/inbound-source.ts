@@ -16,7 +16,6 @@ interface AgentSenderDisplay {
   readonly alias?: string | null;
 }
 
-/** Keep the sender identity in the source and carry optional display metadata as query parameters. */
 export function agentSource(source: string | null, label?: string, alias?: string): string | null {
   if (!source?.startsWith(AGENT_PREFIX) || (!label && !alias)) return source;
   const params = new URLSearchParams();

@@ -1,5 +1,3 @@
-# meiva:link gateway/docs/entry-points.md
-
 import asyncio
 import os
 from collections.abc import Callable

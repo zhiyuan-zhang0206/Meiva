@@ -1,5 +1,3 @@
-# meiva:link gateway/docs/entry-points.md
-
 import re
 from dataclasses import dataclass
 from datetime import datetime

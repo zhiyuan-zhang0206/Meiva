@@ -364,7 +364,6 @@ class TurnScheduler:
     async def drain_transfer_source(
         self, agent_id: int, *, retire_runtime: Callable[[int], Awaitable[None]]
     ) -> bool:
-        # meiva:link gateway/agents/docs/agent-transfer.md
         async def finish(target: int) -> bool:
             await retire_runtime(target)
             return True
@@ -374,7 +373,6 @@ class TurnScheduler:
     async def drain_agent[T](
         self, agent_id: int, *, finish: Callable[[int], Awaitable[T]]
     ) -> T | None:
-        # meiva:link gateway/agents/docs/agents-router/router-spawn.md
         if agent_id in self._draining or agent_id in self._restart_required_agents:
             return None
         self._draining.add(agent_id)

@@ -116,7 +116,6 @@ class HostSyncClient:
             _log.debug("Host sync peer %s unreachable", peer_host)
 
     async def sync_peer_once(self, target: PeerSyncTarget) -> int:
-        """Pull incremental outbox events from one peer and update ``peer_sync_cursors``."""
         total_applied = 0
         since_seq = await asyncio.to_thread(self._read_cursor_seq, target.host)
         try:
