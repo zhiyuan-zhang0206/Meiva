@@ -4,6 +4,8 @@ import re
 
 from base.lm.harness.antigravity.acp import split_legacy_marker
 
+ROW_KEY = "meiva_input_key"
+
 # meiva:note
 # AGY does not escape request tags inside user text. Only remove the outside
 # frame; interior tags (including queued request separators) must remain intact

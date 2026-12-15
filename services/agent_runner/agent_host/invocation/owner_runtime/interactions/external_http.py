@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractContextManager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -32,7 +32,9 @@ from ..host_db import (
     ExternalAgentStore,
     ExternalInboxItem,
     ExternalReplyItem,
+    ExternalWorkStepItem,
 )
+from ..host_db.external_work_steps import utc_iso_or_none
 from ..peer.operator_wire import ScopedOperatorCall
 from .operator_contracts import (
     OperatorAnswerQuestions,
@@ -149,6 +151,202 @@ def external_roster_rows(
     return rows
 
 
+@dataclass(frozen=True, slots=True)
+class _UnlinkedWorkTurn:
+    turn_key: str
+    steps: tuple[ExternalWorkStepItem, ...]
+    anchor_time: str
+
+
+def _dedupe_work_steps(steps: Sequence[ExternalWorkStepItem]) -> list[ExternalWorkStepItem]:
+    by_id: dict[str, ExternalWorkStepItem] = {}
+    for step in steps:
+        by_id[step.item_id] = step
+    return list(by_id.values())
+
+
+def _parse_prefixed_int(turn_key: str, prefix: str) -> int | None:
+    if not turn_key.startswith(prefix):
+        return None
+    suffix = turn_key.removeprefix(prefix)
+    if suffix.isdigit():
+        val = int(suffix)
+        return val if val >= 1 else None
+    return None
+
+
+def _resolve_inbox_target(
+    steps: Sequence[ExternalWorkStepItem],
+    turn_key: str,
+    inbox_by_op: Mapping[str, int],
+    known_inbox_ids: set[int],
+) -> int | None:
+    for step in steps:
+        if step.inbox_id is not None and step.inbox_id in known_inbox_ids:
+            return step.inbox_id
+    prefixed = _parse_prefixed_int(turn_key, "inbox:")
+    if prefixed is not None and prefixed in known_inbox_ids:
+        return prefixed
+    return inbox_by_op.get(turn_key)
+
+
+def _resolve_reply_target(
+    steps: Sequence[ExternalWorkStepItem],
+    turn_key: str,
+    reply_by_key: Mapping[str, int],
+    known_reply_ids: set[int],
+) -> int | None:
+    for step in steps:
+        if step.display_id is not None and step.display_id in known_reply_ids:
+            return step.display_id
+    prefixed = _parse_prefixed_int(turn_key, "display:")
+    if prefixed is not None and prefixed in known_reply_ids:
+        return prefixed
+    return reply_by_key.get(turn_key)
+
+
+def _group_work_steps_for_timeline(
+    work_rows: Sequence[ExternalWorkStepItem],
+    inbox_items: Sequence[ExternalInboxItem],
+    reply_items: Sequence[ExternalReplyItem],
+) -> tuple[
+    dict[int, list[ExternalWorkStepItem]],
+    dict[int, list[ExternalWorkStepItem]],
+    list[_UnlinkedWorkTurn],
+]:
+    by_turn: dict[str, list[ExternalWorkStepItem]] = {}
+    for row in work_rows:
+        by_turn.setdefault(row.turn_key, []).append(row)
+    known_inbox = {item.id for item in inbox_items}
+    inbox_by_op = {item.operation_key: item.id for item in inbox_items}
+    known_reply = {rep.id for rep in reply_items}
+    reply_by_key = {rep.reply_key: rep.id for rep in reply_items}
+    by_inbox: dict[int, list[ExternalWorkStepItem]] = {}
+    by_reply: dict[int, list[ExternalWorkStepItem]] = {}
+    unlinked: list[_UnlinkedWorkTurn] = []
+    for turn_key, group in by_turn.items():
+        target_inbox = _resolve_inbox_target(group, turn_key, inbox_by_op, known_inbox)
+        if target_inbox is not None:
+            by_inbox.setdefault(target_inbox, []).extend(group)
+            continue
+        target_reply = _resolve_reply_target(group, turn_key, reply_by_key, known_reply)
+        if target_reply is not None:
+            by_reply.setdefault(target_reply, []).extend(group)
+            continue
+        deduped = tuple(_dedupe_work_steps(group))
+        anchor = (
+            utc_iso_or_none(deduped[0].started_at or deduped[0].created_at or deduped[0].updated_at)
+            or deduped[0].updated_at
+        )
+        unlinked.append(_UnlinkedWorkTurn(turn_key=turn_key, steps=deduped, anchor_time=anchor))
+    return (
+        {k: _dedupe_work_steps(v) for k, v in by_inbox.items()},
+        {k: _dedupe_work_steps(v) for k, v in by_reply.items()},
+        unlinked,
+    )
+
+
+def _work_span_fields(steps: Sequence[ExternalWorkStepItem], *, active: bool) -> dict[str, object]:
+    starts = [
+        iso
+        for s in steps
+        if (iso := utc_iso_or_none(s.started_at or s.created_at or s.updated_at)) is not None
+    ]
+    fields: dict[str, object] = {"work_items": [s.to_wire_work_item(active=active) for s in steps]}
+    if starts:
+        fields["started_at"] = min(starts)
+    if not active:
+        ends = [
+            iso
+            for s in steps
+            if (iso := utc_iso_or_none(s.ended_at or s.started_at or s.created_at or s.updated_at))
+            is not None
+        ]
+        if ends:
+            fields["ended_at"] = max(ends)
+    return fields
+
+
+def _build_inbox_timeline_entry(
+    record: ExternalInboxItem,
+    seq_id: int,
+    attached: Sequence[ExternalWorkStepItem],
+    reply_inbox_ids: set[int],
+) -> dict[str, object]:
+    is_operator = record.from_principal in {
+        "user",
+        "operator",
+    } or record.from_principal.startswith("operator:")
+    is_running = (
+        bool(attached)
+        and any(s.activity_pending is True for s in attached)
+        and record.id not in reply_inbox_ids
+    )
+    status = (
+        "running"
+        if is_running
+        else ("completed" if (record.acked_at is not None or attached) else "received")
+    )
+    entry: dict[str, object] = {
+        "inbox_id": seq_id,
+        "inbox_id_decimal": str(seq_id),
+        "generation": 0,
+        "status": status,
+        "input": record.content,
+        "input_created_at": record.created_at,
+        "input_source": "operator" if is_operator else "other",
+        "reply": None,
+        "entry_kind": "turn",
+    }
+    if not is_operator:
+        entry["input_origin"] = record.from_principal
+        if record.from_alias is not None and record.from_alias > 0:
+            entry["input_sender_alias"] = str(record.from_alias)
+    if attached:
+        entry.update(_work_span_fields(attached, active=is_running))
+    return entry
+
+
+def _build_reply_timeline_entry(
+    record: ExternalReplyItem,
+    seq_id: int,
+    attached: Sequence[ExternalWorkStepItem],
+) -> dict[str, object]:
+    reply_entry: dict[str, object] = {
+        "inbox_id": seq_id,
+        "inbox_id_decimal": str(seq_id),
+        "generation": 0,
+        "status": "completed",
+        "input": "",
+        "input_source": "other",
+        "reply": record.content,
+        "reply_created_at": record.created_at,
+        "entry_kind": "display_to_user",
+        "display_id": record.id,
+        "suggestions": list(record.suggestions),
+        "unread": record.read_at is None,
+    }
+    if attached:
+        reply_entry.update(_work_span_fields(attached, active=False))
+    return reply_entry
+
+
+def _build_unlinked_timeline_entry(record: _UnlinkedWorkTurn, seq_id: int) -> dict[str, object]:
+    is_running = any(s.activity_pending is True for s in record.steps)
+    entry: dict[str, object] = {
+        "inbox_id": seq_id,
+        "inbox_id_decimal": str(seq_id),
+        "generation": 0,
+        "status": "running" if is_running else "completed",
+        "input": "",
+        "input_source": "other",
+        "reply": None,
+        "entry_kind": "display_to_user",
+    }
+    entry.update(_work_span_fields(record.steps, active=is_running))
+    return entry
+
+
 def external_timeline_entries(
     conn: Connection, agent_uuid: str
 ) -> tuple[list[dict[str, object]], dict[int, int]]:
@@ -176,13 +374,21 @@ def external_timeline_entries(
             (agent_uuid,),
         ).fetchall()
     )
-    events: list[tuple[str, int, int, ExternalInboxItem | ExternalReplyItem]] = []
-    for raw in inbox_rows:
-        item = ExternalInboxItem.from_row(raw)
-        events.append((item.created_at, 0, item.id, item))
-    for raw in reply_rows:
-        rep = ExternalReplyItem.from_row(raw)
-        events.append((rep.created_at, 1, rep.id, rep))
+    inbox_items = [ExternalInboxItem.from_row(raw) for raw in inbox_rows]
+    reply_items = [ExternalReplyItem.from_row(raw) for raw in reply_rows]
+    work_rows = ExternalAgentStore().list_work_steps(conn, agent_uuid)
+    steps_by_inbox, steps_by_reply, unlinked_turns = _group_work_steps_for_timeline(
+        work_rows, inbox_items, reply_items
+    )
+    reply_inbox_ids = {rep.inbox_id for rep in reply_items if rep.inbox_id is not None}
+
+    events: list[
+        tuple[str, int, int, ExternalInboxItem | ExternalReplyItem | _UnlinkedWorkTurn]
+    ] = [
+        *((item.created_at, 0, item.id, item) for item in inbox_items),
+        *((rep.created_at, 1, rep.id, rep) for rep in reply_items),
+        *((turn.anchor_time, 2, turn.steps[0].id, turn) for turn in unlinked_turns),
+    ]
     events.sort(key=lambda entry: (entry[0], entry[1], entry[2]))
 
     entries: list[dict[str, object]] = []
@@ -190,43 +396,17 @@ def external_timeline_entries(
     for seq_id, (_, _, _, record) in enumerate(events, start=1):
         if isinstance(record, ExternalInboxItem):
             inbox_id_to_seq[record.id] = seq_id
-            is_operator = record.from_principal in {
-                "user",
-                "operator",
-            } or record.from_principal.startswith("operator:")
-            entry: dict[str, object] = {
-                "inbox_id": seq_id,
-                "inbox_id_decimal": str(seq_id),
-                "generation": 0,
-                "status": "completed" if record.acked_at is not None else "received",
-                "input": record.content,
-                "input_created_at": record.created_at,
-                "input_source": "operator" if is_operator else "other",
-                "reply": None,
-                "entry_kind": "turn",
-            }
-            if not is_operator:
-                entry["input_origin"] = record.from_principal
-                if record.from_alias is not None and record.from_alias > 0:
-                    entry["input_sender_alias"] = str(record.from_alias)
-            entries.append(entry)
-        else:
             entries.append(
-                {
-                    "inbox_id": seq_id,
-                    "inbox_id_decimal": str(seq_id),
-                    "generation": 0,
-                    "status": "completed",
-                    "input": "",
-                    "input_source": "other",
-                    "reply": record.content,
-                    "reply_created_at": record.created_at,
-                    "entry_kind": "display_to_user",
-                    "display_id": record.id,
-                    "suggestions": list(record.suggestions),
-                    "unread": record.read_at is None,
-                }
+                _build_inbox_timeline_entry(
+                    record, seq_id, steps_by_inbox.get(record.id, []), reply_inbox_ids
+                )
             )
+        elif isinstance(record, ExternalReplyItem):
+            entries.append(
+                _build_reply_timeline_entry(record, seq_id, steps_by_reply.get(record.id, []))
+            )
+        else:
+            entries.append(_build_unlinked_timeline_entry(record, seq_id))
     return entries, inbox_id_to_seq
 
 

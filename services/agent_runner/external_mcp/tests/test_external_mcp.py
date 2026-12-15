@@ -97,8 +97,10 @@ async def test_mcp_tools_list_and_spawn_unit() -> None:
             "subscribe_events",
             "unsubscribe_events",
             "list_subscriptions",
+            "report_work_steps",
         }
         assert expected_tools <= set(by_name)
+        assert len(by_name) == 25
         assert "human user" in str(by_name["display_to_user"]["description"]).lower()
         assert "agent-to-agent" in str(by_name["send_message"]["description"]).lower()
 
@@ -203,6 +205,48 @@ async def test_mcp_identity_and_inbox_tools_unit() -> None:
             client, 5, "ack_inbox", {"agent_alias": 9001, "inbox_ids": [1]}, hdrs
         )
         assert OBJ.validate_python(acked["structuredContent"])["acked"] == 1
+
+        reported = await call_tool(
+            client,
+            6,
+            "report_work_steps",
+            {
+                "agent_id": "self",
+                "inbox_id": 1,
+                "steps": [
+                    {
+                        "item_id": "s1",
+                        "kind": "agent_reasoning",
+                        "payload": "Checking logs",
+                        "started_at": "2026-12-15T12:00:00Z",
+                    },
+                    {
+                        "item_id": "s2",
+                        "kind": "agent_code",
+                        "summary": "read_file(a.py)",
+                        "activity_pending": True,
+                    },
+                ],
+            },
+            hdrs,
+        )
+        assert reported["isError"] is False
+        rep_data = OBJ.validate_python(reported["structuredContent"])
+        assert rep_data["upserted"] == 2
+        assert rep_data["turn_key"] == "inbox:1"
+
+        bad_step = await call_tool(
+            client,
+            7,
+            "report_work_steps",
+            {
+                "agent_alias": 9001,
+                "turn_key": "t1",
+                "steps": [{"item_id": "s1", "kind": "invalid_kind", "payload": "x"}],
+            },
+            hdrs,
+        )
+        assert bad_step["isError"] is True
 
 
 async def test_mcp_ask_and_question_lifecycle_tools_unit() -> None:

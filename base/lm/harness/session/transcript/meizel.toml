@@ -1,7 +1,7 @@
 exports = ["drafts.py", "entries.py", "projection.py", "record_file.py"]
 
 [uses]
-"__init__.py" = []
+"__init__.py" = ["position.py"]
 "drafts.py" = ["entries.py"]
 "entries.py" = []
 "position.py" = []

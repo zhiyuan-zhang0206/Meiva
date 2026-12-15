@@ -10,7 +10,7 @@ exports = ["activity.py", "external_http.py", "external_mcp_bridge.py", "externa
 
 "runtime_overrides.py" = ["operator_contracts.py"]
 "steps.py" = ["operator_contracts.py"]
-"tests" = ["steps.py", "usage_ledger.py"]
+"tests" = ["external_http.py", "steps.py", "usage_ledger.py"]
 "usage_ledger.py" = ["operator_contracts.py", "runtime_overrides.py"]
 
 [purity]

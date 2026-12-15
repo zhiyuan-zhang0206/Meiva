@@ -1,0 +1,279 @@
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx
+from pydantic import TypeAdapter
+
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
+from services.external_bridge.core import (
+    BridgeStateStore,
+    ExternalBridgeConfig,
+    ExternalBridgeService,
+    McpStreamableClient,
+    TranscriptProjector,
+)
+from services.external_bridge.providers.antigravity import (
+    AntigravityRuntimeAdapter,
+    FakeAgyConversationPort,
+)
+
+_TEST_TOKEN = "svc-" + hashlib.sha256(b"service-test-token").hexdigest()
+_OBJ = TypeAdapter(dict[str, object])
+
+
+class _QueueSseStream(httpx.AsyncByteStream):
+    def __init__(self, queue: asyncio.Queue[bytes | None]) -> None:
+        self._queue = queue
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        while True:
+            chunk = await self._queue.get()
+            if chunk is None:
+                return
+            yield chunk
+
+
+def _append_jsonl(path: Path, row: dict[str, object]) -> None:
+    line = json.dumps(row) + "\n"
+    with path.open("a", encoding="utf-8") as handle:
+        _ = handle.write(line)
+
+
+@dataclass(slots=True)
+class _FakeMcpBackend:
+    sse_queue: asyncio.Queue[bytes | None] = field(default_factory=asyncio.Queue)
+    inbox_items: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
+    acked_ids: list[int] = field(default_factory=list[int])
+    reported_batches: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
+    displayed_replies: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
+    transcript_emitted: asyncio.Event = field(default_factory=asyncio.Event)
+
+    def _tool_result(self, tool: str, args: dict[str, object]) -> dict[str, object]:
+        if tool == "get_status":
+            return {"alias": 12, "uuid": "agent-uuid-12"}
+        if tool == "subscribe_events":
+            return {"subscription_id": "sub-1"}
+        if tool == "get_inbox":
+            return {"messages": list(self.inbox_items)}
+        if tool == "ack_inbox":
+            raw_ids = args.get("inbox_ids")
+            if is_object_list(raw_ids):
+                self.acked_ids.extend(
+                    x for x in raw_ids if isinstance(x, int) and not isinstance(x, bool)
+                )
+            self.inbox_items.clear()
+            return {"acked": len(self.acked_ids)}
+        if tool == "report_work_steps":
+            self.reported_batches.append(args)
+            return {"ok": True}
+        if tool == "display_to_user":
+            self.displayed_replies.append(args)
+            self.transcript_emitted.set()
+            return {"ok": True}
+        raise AssertionError(f"unexpected MCP tool call {tool}")
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(
+                200,
+                stream=_QueueSseStream(self.sse_queue),
+                headers={"content-type": "text/event-stream"},
+            )
+        if request.method == "DELETE":
+            return httpx.Response(204)
+        body = _OBJ.validate_python(object_of(json.loads, request.content.decode("utf-8")))
+        method = str(body.get("method"))
+        rpc_id = body["id"]
+        if method == "initialize":
+            return httpx.Response(
+                200,
+                json={"jsonrpc": "2.0", "id": rpc_id, "result": {"protocolVersion": "2025-03-26"}},
+                headers={"Mcp-Session-Id": "sess-live"},
+            )
+        params = body.get("params")
+        assert is_object_dict(params)
+        raw_args = params.get("arguments")
+        args = dict(raw_args) if is_object_dict(raw_args) else {}
+        structured = self._tool_result(str(params["name"]), args)
+        return httpx.Response(
+            200,
+            json={
+                "jsonrpc": "2.0",
+                "id": rpc_id,
+                "result": {
+                    "content": [{"type": "text", "text": "{}"}],
+                    "structuredContent": structured,
+                    "isError": False,
+                },
+            },
+        )
+
+
+def test_transcript_projector_tails_incrementally_across_restarts(tmp_path: Path) -> None:
+    transcript_path = tmp_path / "transcript.jsonl"
+    store = BridgeStateStore(tmp_path / "bridge_state.json")
+    adapter = AntigravityRuntimeAdapter(port=FakeAgyConversationPort(), make_uuid=lambda: "m1")
+
+    _append_jsonl(
+        transcript_path,
+        {
+            "type": "USER_INPUT",
+            "status": "DONE",
+            "created_at": "2026-12-15T10:00:00Z",
+            "content": "Please run pytest",
+        },
+    )
+    partial_prefix = '{"type": "PLANNER_RESPONSE"'
+    with transcript_path.open("a", encoding="utf-8") as handle:
+        _ = handle.write(partial_prefix)
+
+    projector1 = TranscriptProjector(
+        adapter=adapter, transcript_path=transcript_path, session_id="conv-1"
+    )
+    res1 = projector1.poll(store.load(), pending_inbox_prompts={41: "Please run pytest"})
+    store.save(res1.next_state)
+    assert res1.next_state.active_inbox_id == 41
+    assert res1.next_state.active_turn_key == "inbox:41"
+    assert res1.batches == ()
+
+    full_line = json.dumps(
+        {
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "step_index": 1,
+            "created_at": "2026-12-15T10:00:01Z",
+            "thinking": "Running pytest",
+            "meiva_reasoning_ms": 400,
+            "tool_calls": [{"name": "run_command", "args": {"CommandLine": "pytest"}}],
+        }
+    )
+    assert full_line.startswith(partial_prefix)
+    rest_of_line = full_line[len(partial_prefix) :] + "\n"
+    with transcript_path.open("a", encoding="utf-8") as handle:
+        _ = handle.write(rest_of_line)
+    _append_jsonl(
+        transcript_path,
+        {
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "step_index": 2,
+            "created_at": "2026-12-15T10:00:03Z",
+            "content": "All tests passed.",
+        },
+    )
+
+    projector2 = TranscriptProjector(
+        adapter=adapter, transcript_path=transcript_path, session_id="conv-1"
+    )
+    res2 = projector2.poll(store.load())
+    store.save(res2.next_state)
+    assert len(res2.batches) == 1
+    assert res2.batches[0].turn_key == "inbox:41"
+    assert [s.kind for s in res2.batches[0].steps] == ["agent_reasoning", "agent_code"]
+    assert len(res2.replies) == 1
+    assert res2.replies[0].content == "All tests passed."
+    assert res2.replies[0].inbox_id == 41
+
+    res3 = projector2.poll(store.load())
+    assert res3.batches == ()
+    assert res3.replies == ()
+
+
+async def test_external_bridge_service_wake_ack_work_steps_and_display(tmp_path: Path) -> None:
+    transcript_path = tmp_path / "transcript.jsonl"
+    state_store = BridgeStateStore(tmp_path / "bridge_state.json")
+    backend = _FakeMcpBackend()
+    port = FakeAgyConversationPort()
+    uuid_seq = iter([f"id-{n}" for n in range(1, 50)])
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(backend.handle)) as http:
+        mcp = McpStreamableClient(
+            mcp_url="https://meiva.example/mcp",
+            token_provider=lambda: _TEST_TOKEN,
+            http_client=http,
+        )
+        adapter = AntigravityRuntimeAdapter(port=port, make_uuid=lambda: next(uuid_seq))
+        service = ExternalBridgeService(
+            config=ExternalBridgeConfig(
+                mcp_url="https://meiva.example/mcp",
+                agent_alias=12,
+                client_name="agy-bridge",
+                label=None,
+                session_id="conv-live",
+                transcript_path=transcript_path,
+                poll_interval_s=0.02,
+                ack_timing="after",
+            ),
+            mcp=mcp,
+            adapter=adapter,
+            state_store=state_store,
+            clock=lambda: datetime(2026, 12, 15, 10, 0, tzinfo=UTC),
+            make_uuid=lambda: next(uuid_seq),
+        )
+
+        stop_event = asyncio.Event()
+        async with asyncio.TaskGroup() as group:
+            _ = group.create_task(service.run(stop_event=stop_event))
+            try:
+                backend.inbox_items.append(
+                    {"id": 101, "from_principal": "user", "content": "Check status and report"}
+                )
+                sse_payload = json.dumps(
+                    {
+                        "event_type": "inbox_message",
+                        "payload": {
+                            "inbox_id": 101,
+                            "from_principal": "user",
+                            "content": "Check status and report",
+                        },
+                    }
+                )
+                await backend.sse_queue.put(
+                    f"id: 1\nevent: inbox_message\ndata: {sse_payload}\n\n".encode()
+                )
+                while not port.sent_messages or 101 not in backend.acked_ids:
+                    await asyncio.sleep(0.01)
+
+                _append_jsonl(
+                    transcript_path,
+                    {
+                        "type": "USER_INPUT",
+                        "status": "DONE",
+                        "created_at": "2026-12-15T10:00:01Z",
+                        "content": "Check status and report",
+                    },
+                )
+                _append_jsonl(
+                    transcript_path,
+                    {
+                        "type": "PLANNER_RESPONSE",
+                        "status": "DONE",
+                        "step_index": 1,
+                        "created_at": "2026-12-15T10:00:02Z",
+                        "thinking": "Inspecting status",
+                        "meiva_reasoning_ms": 300,
+                        "content": "Everything looks green.",
+                    },
+                )
+                _ = await asyncio.wait_for(backend.transcript_emitted.wait(), timeout=2.0)
+            finally:
+                stop_event.set()
+                await backend.sse_queue.put(None)
+
+    assert len(port.sent_messages) == 1
+    assert port.sent_messages[0].session_id == "conv-live"
+    assert port.sent_messages[0].text == "Check status and report"
+    assert backend.acked_ids == [101]
+    assert len(backend.reported_batches) == 1
+    assert backend.reported_batches[0]["turn_key"] == "inbox:101"
+    assert len(backend.displayed_replies) == 1
+    assert backend.displayed_replies[0]["content"] == "Everything looks green."
+    assert backend.displayed_replies[0]["inbox_id"] == 101

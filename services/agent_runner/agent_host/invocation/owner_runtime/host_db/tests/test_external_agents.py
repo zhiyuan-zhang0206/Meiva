@@ -260,16 +260,18 @@ def test_v2_to_v3_migration_adds_reply_columns_and_question_tables(tmp_path: Pat
     agent_uuid = str(UUID("0190a000-0000-7000-8000-000000009010"))
     _create_legacy_v2_db(db_path, agent_uuid)
 
-    assert HOST_SCHEMA_VERSION == 4
+    assert HOST_SCHEMA_VERSION == 5
     assert ensure_host_db(state_dir, applied_at="2026-12-15T12:00:00Z") == db_path
     assert ensure_host_db(state_dir, applied_at="2026-12-15T12:05:00Z") == db_path
 
     store = ExternalAgentStore()
     with host_db_connection(db_path) as conn:
-        assert _migration_versions(conn) == [2, 4]
-        assert {"external_agent_questions", "external_question_operations"}.issubset(
-            _table_names(conn)
-        )
+        assert _migration_versions(conn) == [2, 5]
+        assert {
+            "external_agent_questions",
+            "external_question_operations",
+            "external_agent_work_steps",
+        }.issubset(_table_names(conn))
         displays = store.list_displays(conn, agent_uuid)
         assert len(displays) == 1
         assert displays[0].content == "Legacy reply"

@@ -20,6 +20,22 @@ _ASK_OPTION_KEYS: Final[frozenset[str]] = frozenset({"id", "label", "description
 _ASK_TYPES: Final[frozenset[str]] = frozenset({"text", "single_select", "multi_select"})
 _SCHEDULE_TRIGGERS: Final[frozenset[str]] = frozenset({"at", "cron", "every"})
 _SCHEDULE_ACTIONS: Final[frozenset[str]] = frozenset({"enable", "disable", "cancel", "run_now"})
+_WORK_STEP_KINDS: Final[frozenset[str]] = frozenset(
+    {"agent_reasoning", "agent_code", "code_output"}
+)
+_WORK_STEP_ALLOWED_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "item_id",
+        "kind",
+        "payload",
+        "summary",
+        "source",
+        "created_at",
+        "started_at",
+        "ended_at",
+        "activity_pending",
+    }
+)
 
 
 class ClusterMcpBackend(Protocol):
@@ -56,6 +72,16 @@ class ClusterMcpBackend(Protocol):
     async def close_question(self, agent_alias: int, question_id: int) -> dict[str, object]: ...
 
     async def list_open_questions(self, agent_alias: int) -> list[dict[str, object]]: ...
+
+    async def report_work_steps(
+        self,
+        agent: int | str | None,
+        steps: Sequence[Mapping[str, object]],
+        *,
+        turn_key: str | None = None,
+        inbox_id: int | None = None,
+        display_id: int | None = None,
+    ) -> dict[str, object]: ...
 
     async def list_agents(
         self,
@@ -286,6 +312,38 @@ def _validate_ask_questions(raw_questions: object) -> list[dict[str, object]]:
     return [_validate_single_ask_question(raw, index) for index, raw in enumerate(raw_questions)]
 
 
+def _validate_work_step(raw: object, index: int) -> dict[str, object]:
+    if not is_object_dict(raw):
+        raise TypeError(f"steps[{index}] must be an object")
+    unknown = set(raw) - _WORK_STEP_ALLOWED_KEYS
+    if unknown:
+        raise ValueError(f"steps[{index}] has unknown keys: {sorted(unknown)}")
+    item_id = _str_arg(raw, "item_id").strip()
+    kind = _str_arg(raw, "kind").strip()
+    if kind not in _WORK_STEP_KINDS:
+        raise ValueError(f"steps[{index}].kind must be one of {sorted(_WORK_STEP_KINDS)}")
+    payload = _opt_str_arg(raw, "payload")
+    if payload is None:
+        payload = _opt_str_arg(raw, "summary")
+    if payload is None:
+        raise ValueError(f"steps[{index}] requires 'payload' (or 'summary') string")
+    step: dict[str, object] = {"item_id": item_id, "kind": kind, "payload": payload}
+    for key in ("source", "created_at", "started_at", "ended_at"):
+        val = _opt_str_arg(raw, key)
+        if val is not None:
+            step[key] = val
+    pending = _opt_bool_arg(raw, "activity_pending")
+    if pending is not None:
+        step["activity_pending"] = pending
+    return step
+
+
+def _validate_work_steps(raw_steps: object) -> list[dict[str, object]]:
+    if not is_object_list(raw_steps) or not raw_steps:
+        raise ValueError("steps must be a non-empty array of work step objects")
+    return [_validate_work_step(raw, index) for index, raw in enumerate(raw_steps)]
+
+
 def _validate_relative_memory_path(raw_path: str) -> str:
     cleaned = raw_path.strip()
     if not cleaned or cleaned.startswith(("/", "~")) or "\\" in cleaned:
@@ -439,6 +497,29 @@ class McpService:
                 "agent_alias": alias,
                 "questions": await self.backend.list_open_questions(alias),
             }
+        if name == "report_work_steps":
+            agent_alias = _opt_int_arg(args, "agent_alias")
+            agent_id = _opt_target_arg(args, "agent_id")
+            target: int | str | None = agent_alias if agent_alias is not None else agent_id
+            turn_key = _opt_str_arg(args, "turn_key")
+            if turn_key is not None:
+                turn_key = turn_key.strip()
+                if not turn_key:
+                    raise ValueError("turn_key must not be blank")
+            inbox_id = _opt_int_arg(args, "inbox_id")
+            if inbox_id is not None and inbox_id < 1:
+                raise ValueError("inbox_id must be >= 1")
+            display_id = _opt_int_arg(args, "display_id")
+            if display_id is not None and display_id < 1:
+                raise ValueError("display_id must be >= 1")
+            steps = _validate_work_steps(args.get("steps"))
+            return await self.backend.report_work_steps(
+                target,
+                steps,
+                turn_key=turn_key,
+                inbox_id=inbox_id,
+                display_id=display_id,
+            )
         return None
 
     async def _list_agents(self, args: Mapping[str, object]) -> dict[str, object]:

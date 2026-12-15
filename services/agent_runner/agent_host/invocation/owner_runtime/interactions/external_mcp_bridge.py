@@ -35,6 +35,7 @@ from ..host_db import (
     ExternalAgentRecord,
     ExternalAgentStore,
     ExternalScheduleStore,
+    WorkStepInput,
     ensure_host_db,
     host_db_connection,
 )
@@ -70,6 +71,29 @@ from .external_mcp_ops import (
 
 def _spawn_op_key(allocate_uuid: Callable[[], UUID], prefix: str) -> str:
     return f"{prefix}:{allocate_uuid()}"
+
+
+def _parse_work_step_inputs(steps: Sequence[Mapping[str, object]]) -> list[WorkStepInput]:
+    out: list[WorkStepInput] = []
+    for raw in steps:
+        pending = raw.get("activity_pending")
+        out.append(
+            WorkStepInput(
+                item_id=str(raw["item_id"]),
+                kind=str(raw["kind"]),
+                payload=str(raw["payload"]),
+                source=str(raw["source"]) if isinstance(raw.get("source"), str) else None,
+                created_at=(
+                    str(raw["created_at"]) if isinstance(raw.get("created_at"), str) else None
+                ),
+                started_at=(
+                    str(raw["started_at"]) if isinstance(raw.get("started_at"), str) else None
+                ),
+                ended_at=str(raw["ended_at"]) if isinstance(raw.get("ended_at"), str) else None,
+                activity_pending=pending if isinstance(pending, bool) else None,
+            )
+        )
+    return out
 
 
 @dataclass(slots=True)
@@ -454,6 +478,68 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
                 ]
 
         return await asyncio.to_thread(run)
+
+    def _resolve_self_or_target(self, agent: int | str | None) -> ExternalAgentRecord:
+        if agent is None or agent == "self":
+            with self._open(read_only=True) as conn:
+                agents = self.store.list_agents(conn)
+            if len(agents) == 1:
+                return agents[0]
+            raise LookupError(
+                "External agent identity is ambiguous or missing; pass agent_alias or agent_id"
+            )
+        ext = self.resolve_external(agent)
+        if ext is None:
+            raise LookupError(f"Unknown external agent: {agent}")
+        return ext
+
+    async def report_work_steps(
+        self,
+        agent: int | str | None,
+        steps: Sequence[Mapping[str, object]],
+        *,
+        turn_key: str | None = None,
+        inbox_id: int | None = None,
+        display_id: int | None = None,
+    ) -> dict[str, object]:
+        resolved_turn_key = (
+            turn_key.strip()
+            if turn_key and turn_key.strip()
+            else (
+                f"inbox:{inbox_id}"
+                if inbox_id is not None
+                else (f"display:{display_id}" if display_id is not None else None)
+            )
+        )
+        if resolved_turn_key is None:
+            raise ValueError("report_work_steps requires turn_key, inbox_id, or display_id")
+        parsed_steps = _parse_work_step_inputs(steps)
+
+        def run() -> tuple[ExternalAgentRecord, int]:
+            ext = self._resolve_self_or_target(agent)
+            with self._open() as conn:
+                stored = self.store.upsert_work_steps(
+                    conn,
+                    agent_uuid=ext.uuid,
+                    turn_key=resolved_turn_key,
+                    steps=parsed_steps,
+                    inbox_id=inbox_id,
+                    display_id=display_id,
+                    now=self.now_iso(),
+                )
+            return ext, len(stored)
+
+        ext, upserted = await asyncio.to_thread(run)
+        with suppress(ValueError):
+            self.external_watch.publish(UUID(ext.uuid))
+        return {
+            "agent_alias": ext.alias,
+            "agent_uuid": ext.uuid,
+            "turn_key": resolved_turn_key,
+            "upserted": upserted,
+            "inbox_id": inbox_id,
+            "display_id": display_id,
+        }
 
     async def list_agents(
         self,

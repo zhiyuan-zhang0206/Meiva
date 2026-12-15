@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
@@ -68,3 +69,13 @@ def _row(line: bytes | bytearray, start: int, end: int) -> RawRow:
     if not is_object_dict(raw):
         return RawRow(start, end, None, BAD_OBJECT)
     return RawRow(start, end, raw)
+
+
+def stamp_of(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)

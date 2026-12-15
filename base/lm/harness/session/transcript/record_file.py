@@ -4,7 +4,6 @@ import threading
 from collections.abc import Buffer, Callable, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from functools import partial
 from hashlib import sha256
 from io import BufferedReader, FileIO, RawIOBase
@@ -16,8 +15,13 @@ import zstandard
 
 from base.lm.harness.session.transcript.entries import Anomaly
 from base.lm.harness.session.transcript.position import Position as Position
+from base.lm.harness.session.transcript.position import RawRow as RawRow
 from base.lm.harness.session.transcript.position import iter_rows_after
 from base.lm.harness.session.transcript.position import rows_after as rows_after
+
+# meiva:note
+# The time a row says it was written, as an aware datetime, or None when it says none that can be read.
+from base.lm.harness.session.transcript.position import stamp_of as stamp_of
 from base.lm.harness.session.transcript.projection import REPORTED_LIMIT, RecentSet
 from base.lm.harness.session.transcript.scrub import scrub as scrub
 from base.log import logger
@@ -362,18 +366,6 @@ class UnreadRows:
             kind=anomaly.anomaly.value,
             detail=anomaly.detail,
         )
-
-
-# meiva:note
-# The time a row says it was written, as an aware datetime, or None when it says none that can be read.
-def stamp_of(value: object) -> datetime | None:
-    if not isinstance(value, str):
-        return None
-    try:
-        parsed = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
 # meiva:note

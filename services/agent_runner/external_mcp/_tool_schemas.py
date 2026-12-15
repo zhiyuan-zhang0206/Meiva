@@ -383,4 +383,45 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
             "properties": {"agent_alias": {"type": "integer"}},
         },
     },
+    {
+        "name": "report_work_steps",
+        "description": (
+            "Report intermediate L2 work steps (thinking, tool calls, tool outputs) for an "
+            "external agent turn so Meiva UI renders them inside collapsible Working blocks."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "agent_alias": {"type": "integer"},
+                "agent_id": {"type": ["integer", "string"]},
+                "turn_key": {"type": "string"},
+                "inbox_id": {"type": "integer", "minimum": 1},
+                "display_id": {"type": "integer", "minimum": 1},
+                "steps": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "item_id": {"type": "string", "minLength": 1},
+                            "kind": {
+                                "type": "string",
+                                "enum": ["agent_reasoning", "agent_code", "code_output"],
+                            },
+                            "payload": {"type": "string"},
+                            "summary": {"type": "string"},
+                            "source": {"type": "string"},
+                            "created_at": {"type": "string"},
+                            "started_at": {"type": "string"},
+                            "ended_at": {"type": "string"},
+                            "activity_pending": {"type": "boolean"},
+                        },
+                        "required": ["item_id", "kind"],
+                        "additionalProperties": False,
+                    },
+                },
+            },
+            "required": ["steps"],
+        },
+    },
 )

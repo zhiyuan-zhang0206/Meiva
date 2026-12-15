@@ -5,7 +5,9 @@ from .external_agents import (
     ExternalPendingQuestion,
     ExternalReplyItem,
     ExternalSubscription,
+    ExternalWorkStepItem,
     OAuthClientRecord,
+    WorkStepInput,
 )
 from .external_schedules import ExternalScheduleRecord, ExternalScheduleStore
 from .migrate import ensure_host_db, host_db_connection
@@ -56,6 +58,7 @@ __all__ = [
     "ExternalScheduleRecord",
     "ExternalScheduleStore",
     "ExternalSubscription",
+    "ExternalWorkStepItem",
     "HostSyncClient",
     "OAuthClientRecord",
     "OutboxEvent",
@@ -63,6 +66,7 @@ __all__ = [
     "PeerSyncTarget",
     "RosterRevisionHub",
     "SyncKind",
+    "WorkStepInput",
     "append_sync_event",
     "apply_peer_sync_batch",
     "compact_outbox",
