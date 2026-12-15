@@ -523,7 +523,6 @@ async def test_bridge_schedules_and_dispatch_loop(tmp_path: Path) -> None:
                 "interval_seconds": 60,
                 "message": "Tick",
                 "target_agent": alias,
-                "owner_agent": 405,
             },
         )
         sid = sched["id"]

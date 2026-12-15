@@ -485,7 +485,6 @@ class MemoryBackend:
         description: str | None = None,
         enabled: bool = True,
         machine: str | None = None,
-        owner_agent: int | str | None = None,
     ) -> dict[str, object]:
         sid = self.next_schedule_id
         self.next_schedule_id += 1
@@ -504,7 +503,6 @@ class MemoryBackend:
             "description": description,
             "enabled": enabled,
             "machine": machine,
-            "owner_agent": owner_agent,
         }
         self.schedules[sid] = rec
         return rec

@@ -403,7 +403,7 @@ async def list_machines_snapshot(
 async def cluster_get_status(
     *,
     cluster_uuid: UUID,
-    owner_node: str | None,
+    host_node: str | None,
     local_node: str,
     alias: int | None,
     read_running: Callable[[UUID], tuple[int, int] | None],
@@ -411,7 +411,7 @@ async def cluster_get_status(
     local_anchor: UUID | None,
     open_db: Callable[[], AbstractContextManager[Connection]],
 ) -> dict[str, object]:
-    if owner_node == local_node or owner_node is None:
+    if host_node == local_node or host_node is None:
         running = await asyncio.to_thread(read_running, cluster_uuid)
         return {
             "kind": "cluster",
@@ -429,7 +429,7 @@ async def cluster_get_status(
                 "kind": "cluster",
                 "alias": alias,
                 "uuid": str(cluster_uuid),
-                "host": owner_node,
+                "host": host_node,
                 "status": res.status,
             }
     with open_db() as conn:
@@ -439,23 +439,23 @@ async def cluster_get_status(
                     "kind": "cluster",
                     "alias": alias or summary.agent_id,
                     "uuid": str(cluster_uuid),
-                    "host": owner_node,
+                    "host": host_node,
                     "status": "idling" if summary.status == "idle" else summary.status,
                 }
-    raise RuntimeError(f"Cannot query remote status on {owner_node}: peer agent calls unavailable")
+    raise RuntimeError(f"Cannot query remote status on {host_node}: peer agent calls unavailable")
 
 
 async def cluster_get_last_message(
     *,
     cluster_uuid: UUID,
-    owner_node: str | None,
+    host_node: str | None,
     local_node: str,
     alias: int | None,
     turns: OwnerTurnExecutor,
     agent_calls: AgentPeerCalls | None,
     local_anchor: UUID | None,
 ) -> dict[str, object]:
-    if owner_node == local_node or owner_node is None:
+    if host_node == local_node or host_node is None:
         text = await turns.read_latest_reply(cluster_uuid, authorize=lambda _trust, _state: None)
         return {
             "kind": "cluster",
@@ -476,11 +476,11 @@ async def cluster_get_last_message(
                 "kind": "cluster",
                 "alias": alias,
                 "uuid": str(cluster_uuid),
-                "host": owner_node,
+                "host": host_node,
                 "text": res.text,
             }
     raise RuntimeError(
-        f"Cannot read remote last message on {owner_node}: peer agent calls unavailable"
+        f"Cannot read remote last message on {host_node}: peer agent calls unavailable"
     )
 
 
@@ -501,10 +501,10 @@ class HostDeliverFn(Protocol):
 def _resolve_send_route(
     writes: OwnerLocalWrites,
     cluster_uuid: UUID,
-    owner_node: str | None,
+    host_node: str | None,
     local_node: str,
 ) -> tuple[str | None, int | None]:
-    target_node = owner_node
+    target_node = host_node
     generation: int | None = None
     try:
         _, place, _ = writes.read_route_snapshot(cluster_uuid)
@@ -548,7 +548,7 @@ async def cluster_send_message(
     local_anchor: UUID | None,
     local_node: str,
     cluster_uuid: UUID,
-    owner_node: str | None = None,
+    host_node: str | None = None,
     alias: int | None,
     principal: str,
     op_key: str,
@@ -556,7 +556,7 @@ async def cluster_send_message(
     payload_json: str | None = None,
 ) -> dict[str, object]:
     target_node, generation = await asyncio.to_thread(
-        _resolve_send_route, writes, cluster_uuid, owner_node, local_node
+        _resolve_send_route, writes, cluster_uuid, host_node, local_node
     )
     if target_node == local_node and generation is not None:
         inbox_id = await asyncio.to_thread(
@@ -677,7 +677,7 @@ async def cluster_interrupt_agent(
     writes: OwnerLocalWrites,
     turns: OwnerTurnExecutor,
     cluster_uuid: UUID,
-    owner_node: str | None,
+    host_node: str | None,
     local_node: str,
     alias: int | None,
     read_running: Callable[[UUID], tuple[int, int] | None],
@@ -687,7 +687,7 @@ async def cluster_interrupt_agent(
     message: str | None,
     operation_key: str | None,
 ) -> dict[str, object]:
-    if owner_node == local_node or owner_node is None:
+    if host_node == local_node or host_node is None:
         running = await asyncio.to_thread(read_running, cluster_uuid)
         if message is not None and message.strip():
             op_key = operation_key or allocate_op_key()
@@ -744,12 +744,12 @@ async def cluster_interrupt_agent(
         return {
             "agent_uuid": str(cluster_uuid),
             "interrupted": bool(interrupted),
-            "host": owner_node,
+            "host": host_node,
             "message": message,
             "operation_key": operation_key,
         }
     raise RuntimeError(
-        f"Cannot interrupt remote agent on {owner_node}: peer agent calls unavailable"
+        f"Cannot interrupt remote agent on {host_node}: peer agent calls unavailable"
     )
 
 
@@ -770,7 +770,7 @@ async def run_schedule_loop_once(
             _ = await send_message(
                 rec.target_agent_uuid,
                 rec.message,
-                from_agent_uuid=rec.owner_agent_uuid,
+                from_agent_uuid=rec.creator_agent_uuid,
                 operation_key=f"ext-sched:{rec.id}:{fired_slot}",
             )
         except Exception as exc:
