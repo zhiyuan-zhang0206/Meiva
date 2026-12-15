@@ -139,6 +139,7 @@ class MemoryBackend:
             1: {"id": 1, "name": "nightly-audit", "trigger_kind": "cron", "enabled": True}
         }
         self.next_schedule_id = 2
+        self.work_steps: list[dict[str, object]] = []
 
     async def claim_identity(
         self, client_name: str, label: str | None, harness: str
@@ -229,6 +230,37 @@ class MemoryBackend:
             for q in self.questions.values()
             if q["agent_alias"] == agent_alias and q["status"] == "open"
         ]
+
+    async def report_work_steps(
+        self,
+        agent: int | str | None,
+        steps: Sequence[Mapping[str, object]],
+        *,
+        turn_key: str | None = None,
+        inbox_id: int | None = None,
+        display_id: int | None = None,
+    ) -> dict[str, object]:
+        alias = 9001 if agent in (None, "self", 9001, "u-9001") else agent
+        resolved_key = turn_key or (
+            f"inbox:{inbox_id}" if inbox_id is not None else f"display:{display_id}"
+        )
+        self.work_steps.append(
+            {
+                "agent": alias,
+                "turn_key": resolved_key,
+                "inbox_id": inbox_id,
+                "display_id": display_id,
+                "steps": [dict(s) for s in steps],
+            }
+        )
+        return {
+            "agent_alias": 9001,
+            "agent_uuid": "u-9001",
+            "turn_key": resolved_key,
+            "upserted": len(steps),
+            "inbox_id": inbox_id,
+            "display_id": display_id,
+        }
 
     async def list_agents(
         self,

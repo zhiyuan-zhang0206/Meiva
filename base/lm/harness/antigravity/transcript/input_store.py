@@ -13,6 +13,7 @@ from base.host.atomic_io import write_text_atomic
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.host.env.harness_binaries import resolve_user_home
+from base.lm.harness.antigravity.transcript.text import ROW_KEY as ROW_KEY
 from base.lm.harness.antigravity.transcript.text import legacy_marker_digest, request_body
 from base.lm.harness.events import InputLost, InputRejected
 from base.lm.harness.session.transcript.record_file import (
@@ -22,7 +23,6 @@ from base.lm.harness.session.transcript.record_file import (
 )
 from base.log import logger
 
-ROW_KEY = "meiva_input_key"
 LEDGER_NAME = "meiva-inputs.jsonl"
 RECORD_NAMES = ("transcript_full.jsonl", "transcript.jsonl")
 MAX_SCAN_BYTES = 4 * 1024 * 1024

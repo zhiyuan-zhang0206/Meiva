@@ -59,6 +59,16 @@ from .external_subscriptions import (
 from .external_subscriptions import (
     list_subscriptions as list_external_subscriptions,
 )
+from .external_work_steps import (
+    ExternalWorkStepItem,
+    WorkStepInput,
+)
+from .external_work_steps import (
+    list_work_steps as list_external_work_steps,
+)
+from .external_work_steps import (
+    upsert_work_steps as upsert_external_work_steps,
+)
 from .oauth_store import (
     OAuthClientRecord,
     consume_auth_code,
@@ -712,3 +722,29 @@ class ExternalAgentStore:
 
     def revoke_token(self, conn: sqlite3.Connection, *, token_hash: str) -> None:
         revoke_token(conn, token_hash=token_hash)
+
+    def upsert_work_steps(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        agent_uuid: str,
+        turn_key: str,
+        steps: Sequence[WorkStepInput],
+        inbox_id: int | None = None,
+        display_id: int | None = None,
+        now: str,
+    ) -> list[ExternalWorkStepItem]:
+        return upsert_external_work_steps(
+            conn,
+            agent_uuid=agent_uuid,
+            turn_key=turn_key,
+            steps=steps,
+            inbox_id=inbox_id,
+            display_id=display_id,
+            now=now,
+        )
+
+    def list_work_steps(
+        self, conn: sqlite3.Connection, agent_uuid: str, *, turn_key: str | None = None
+    ) -> list[ExternalWorkStepItem]:
+        return list_external_work_steps(conn, agent_uuid, turn_key=turn_key)

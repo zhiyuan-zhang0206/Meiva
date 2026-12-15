@@ -1,0 +1,6 @@
+exports = ["__init__.py", "bridge_state.py", "launchd.py", "projector.py"]
+
+[uses]
+"__init__.py" = ["bridge_state.py", "launchd.py", "mcp_client.py", "projector.py", "service.py"]
+"projector.py" = ["bridge_state.py"]
+"service.py" = ["bridge_state.py", "mcp_client.py", "projector.py"]

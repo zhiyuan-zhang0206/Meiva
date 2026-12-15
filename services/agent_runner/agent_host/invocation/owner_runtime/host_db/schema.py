@@ -5,7 +5,7 @@ from typing import Final, TypeGuard
 
 from base.host.boundary.untyped import object_sequence
 
-HOST_SCHEMA_VERSION: Final[int] = 4
+HOST_SCHEMA_VERSION: Final[int] = 5
 
 _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
     """
@@ -316,6 +316,26 @@ _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
     ) STRICT
     """,
     "CREATE INDEX IF NOT EXISTS idx_external_schedules_due ON external_schedules(enabled, status, next_launch_at)",
+    """
+    CREATE TABLE IF NOT EXISTS external_agent_work_steps (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        agent_uuid TEXT NOT NULL,
+        turn_key TEXT NOT NULL,
+        inbox_id INTEGER,
+        display_id INTEGER,
+        item_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('agent_reasoning', 'agent_code', 'code_output')),
+        payload TEXT NOT NULL,
+        source TEXT,
+        created_at TEXT,
+        started_at TEXT,
+        ended_at TEXT,
+        activity_pending INTEGER CHECK (activity_pending IN (0, 1)),
+        updated_at TEXT NOT NULL,
+        UNIQUE(agent_uuid, turn_key, item_id)
+    ) STRICT
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_external_work_steps_agent ON external_agent_work_steps(agent_uuid, id)",
 )
 
 

@@ -9,6 +9,8 @@ from typing import Final, Literal, TypeGuard
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of, object_sequence
 
+from .external_sync_apply import apply_external_sync_event
+
 SyncKind = Literal[
     "agent_summary",
     "usage_hourly",
@@ -21,6 +23,7 @@ SyncKind = Literal[
     "external_inbox",
     "external_reply",
     "external_subscription",
+    "external_work_step",
 ]
 
 MAX_OUTBOX_BATCH_LIMIT: Final[int] = 1000
@@ -581,120 +584,6 @@ def _apply_operator_setting(
     )
 
 
-def _apply_external_agent(
-    conn: sqlite3.Connection, *, peer_host: str, payload: Mapping[str, object], updated_at: str
-) -> None:
-    last_seen = _opt_str(payload, "last_seen_at") or updated_at
-    created_at = _opt_str(payload, "created_at") or updated_at
-    _ = conn.execute(
-        """
-        INSERT INTO external_agents (
-            alias, uuid, client_name, label, harness, connected_host, status, last_seen_at, created_at, metadata_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(uuid) DO UPDATE SET
-            label = excluded.label,
-            harness = excluded.harness,
-            connected_host = excluded.connected_host,
-            status = excluded.status,
-            last_seen_at = excluded.last_seen_at,
-            metadata_json = excluded.metadata_json
-        WHERE excluded.last_seen_at >= external_agents.last_seen_at
-        """,
-        (
-            _req_int(payload, "alias"),
-            _req_str(payload, "uuid"),
-            _req_str(payload, "client_name"),
-            _req_str(payload, "label"),
-            _req_str(payload, "harness"),
-            _opt_str(payload, "connected_host") or peer_host,
-            _opt_str(payload, "status") or "online",
-            last_seen,
-            created_at,
-            _json_str_field(payload, "metadata_json", "{}"),
-        ),
-    )
-
-
-def _apply_external_inbox(
-    conn: sqlite3.Connection, *, payload: Mapping[str, object], updated_at: str
-) -> None:
-    _ = conn.execute(
-        """
-        INSERT INTO external_agent_inbox (
-            agent_uuid, from_principal, from_alias, content, operation_key, created_at, acked_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(agent_uuid, operation_key) DO UPDATE SET
-            acked_at = COALESCE(excluded.acked_at, external_agent_inbox.acked_at)
-        """,
-        (
-            _req_str(payload, "agent_uuid"),
-            _req_str(payload, "from_principal"),
-            _opt_int(payload, "from_alias"),
-            _req_str(payload, "content"),
-            _req_str(payload, "operation_key"),
-            _opt_str(payload, "created_at") or updated_at,
-            _opt_str(payload, "acked_at"),
-        ),
-    )
-
-
-def _apply_external_reply(
-    conn: sqlite3.Connection, *, payload: Mapping[str, object], updated_at: str
-) -> None:
-    _ = conn.execute(
-        """
-        INSERT INTO external_agent_replies (
-            agent_uuid, inbox_id, content, reply_key, created_at, suggestions_json, read_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(reply_key) DO UPDATE SET
-            read_at = COALESCE(excluded.read_at, external_agent_replies.read_at)
-        """,
-        (
-            _req_str(payload, "agent_uuid"),
-            _opt_int(payload, "inbox_id"),
-            _req_str(payload, "content"),
-            _req_str(payload, "reply_key"),
-            _opt_str(payload, "created_at") or updated_at,
-            _json_str_field(payload, "suggestions_json", "[]"),
-            _opt_str(payload, "read_at"),
-        ),
-    )
-
-
-def _apply_external_subscription(
-    conn: sqlite3.Connection, *, payload: Mapping[str, object], updated_at: str
-) -> None:
-    if _int_default(payload, "deleted", 0):
-        _ = conn.execute(
-            "DELETE FROM external_event_subscriptions WHERE id = ?",
-            (_req_str(payload, "id"),),
-        )
-        return
-    _ = conn.execute(
-        """
-        INSERT INTO external_event_subscriptions (
-            id, agent_uuid, event_types_json, delivery_mode, webhook_url, hmac_secret, created_at, last_cursor
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
-            event_types_json = excluded.event_types_json,
-            delivery_mode = excluded.delivery_mode,
-            webhook_url = excluded.webhook_url,
-            hmac_secret = excluded.hmac_secret,
-            last_cursor = MAX(external_event_subscriptions.last_cursor, excluded.last_cursor)
-        """,
-        (
-            _req_str(payload, "id"),
-            _req_str(payload, "agent_uuid"),
-            _json_str_field(payload, "event_types_json", "[]"),
-            _req_str(payload, "delivery_mode"),
-            _opt_str(payload, "webhook_url"),
-            _opt_str(payload, "hmac_secret"),
-            _opt_str(payload, "created_at") or updated_at,
-            _int_default(payload, "last_cursor", 0),
-        ),
-    )
-
-
 def apply_peer_sync_batch(
     conn: sqlite3.Connection,
     *,
@@ -740,16 +629,14 @@ def apply_peer_sync_batch(
             )
         elif event.kind == "operator_setting":
             _apply_operator_setting(conn, payload=payload, updated_at=event.updated_at)
-        elif event.kind == "external_agent":
-            _apply_external_agent(
-                conn, peer_host=peer_host, payload=payload, updated_at=event.updated_at
-            )
-        elif event.kind == "external_inbox":
-            _apply_external_inbox(conn, payload=payload, updated_at=event.updated_at)
-        elif event.kind == "external_reply":
-            _apply_external_reply(conn, payload=payload, updated_at=event.updated_at)
-        elif event.kind == "external_subscription":
-            _apply_external_subscription(conn, payload=payload, updated_at=event.updated_at)
+        elif apply_external_sync_event(
+            conn,
+            kind=event.kind,
+            peer_host=peer_host,
+            payload=payload,
+            updated_at=event.updated_at,
+        ):
+            pass
         else:
             continue
         applied += 1
