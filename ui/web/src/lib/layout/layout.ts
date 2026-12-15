@@ -55,6 +55,15 @@ export const BAR_CLEAR_TOP_PADDING_CLASS = "pt-[52px]";
 export const BAR_CLEAR_TOP_OFFSET_CLASS = "top-[52px]";
 
 // meiva:note
+// Sticky top offset and ceiling mask for expanded secondary CardHeaders inside
+// a TurnBlock: pins immediately below the sticky TurnBlock header (`top-[52px]`
+// + measured `--turn-header-height`, defaulting to 0px outside a TurnBlock).
+export const CARD_STICKY_TOP_CLASS =
+  "top-[calc(52px+var(--turn-header-height,0px))]";
+export const CARD_STICKY_TOP_MASK_CLASS =
+  "before:pointer-events-none before:absolute before:inset-x-0 before:-top-1 before:h-1 before:bg-background";
+
+// meiva:note
 // Matches space-y-1 in work-block bodies for both inner and timeline row windows.
 export const TIMELINE_TURN_ROW_GAP_PX = 4;
 
