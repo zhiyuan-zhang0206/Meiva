@@ -951,10 +951,10 @@ describe("TimelineView header scrolling scope", () => {
   });
 });
 
-it("renders zero-step Owner prompts as a human bubble followed by Working", () => {
+it("renders zero-step Host prompts as a human bubble followed by Working", () => {
   const prompt = {
     ...makeItem({ kind: "inbound_chat", source: "user", item_id: "h10.0", payload: "hello" }),
-    ownerWorkTurn: { id: "owner-1", active: true, startedAt: null, endedAt: null },
+    hostWorkTurn: { id: "host-1", active: true, startedAt: null, endedAt: null },
   };
   render(<TimelineView items={[prompt]} turnActive />);
   const bubble = screen.getByTestId("user-message-bubble");
@@ -968,16 +968,16 @@ it("keeps the running Agent card in the merged work block and settles the comple
   const now = Date.now();
   const prior = {
     ...makeItem({ kind: "inbound_chat", source: "schedule", item_id: "h10.0", payload: "Schedule" }),
-    ownerWorkTurn: { id: "owner-1", active: false, startedAt: new Date(now - 180_000).toISOString(), endedAt: new Date(now - 120_000).toISOString() },
+    hostWorkTurn: { id: "host-1", active: false, startedAt: new Date(now - 180_000).toISOString(), endedAt: new Date(now - 120_000).toISOString() },
   };
   const sender = "agent:0190a000-0000-7000-8000-00000000f00f";
   const running = {
     ...makeItem({ kind: "inbound_chat", source: agentSource(sender, "Gateway Sessions", "9934"), item_id: "h11.0", payload: "Message" }),
-    ownerWorkTurn: { id: "owner-2", active: true, startedAt: new Date(now - 60_000).toISOString(), endedAt: null },
+    hostWorkTurn: { id: "host-2", active: true, startedAt: new Date(now - 60_000).toISOString(), endedAt: null },
   };
   const queued = {
     ...makeItem({ kind: "inbound_chat", source: sender, item_id: "h12.0", payload: "Queued" }),
-    ownerWorkTurn: { id: "owner-3", active: false, startedAt: null, endedAt: null },
+    hostWorkTurn: { id: "host-3", active: false, startedAt: null, endedAt: null },
   };
   const { rerender } = render(<TimelineView items={[prior, running, queued]} turnActive />);
   expect(screen.getAllByTestId("turn-toggle")).toHaveLength(1);
@@ -985,14 +985,14 @@ it("keeps the running Agent card in the merged work block and settles the comple
   revealCollapsedCards();
   const card = screen.getByText("Gateway Sessions");
   expect(card.closest("[data-virtual-group]")).toBe(screen.getByTestId("turn-toggle").closest("[data-virtual-group]"));
-  const settled = { ...running, ownerWorkTurn: { ...running.ownerWorkTurn, active: false, endedAt: new Date(now).toISOString() } };
+  const settled = { ...running, hostWorkTurn: { ...running.hostWorkTurn, active: false, endedAt: new Date(now).toISOString() } };
   rerender(<TimelineView items={[prior, settled, queued]} />);
   expect(screen.getAllByTestId("turn-toggle")).toHaveLength(1);
   expect(screen.getByTestId("turn-toggle").textContent).toContain("Worked for 3m");
 });
 
-describe("steered ownerWorkTurn split TurnBlocks", () => {
-  const ownerWorkTurn = {
+describe("steered hostWorkTurn split TurnBlocks", () => {
+  const hostWorkTurn = {
     id: "owner-live:agent:0:56",
     active: true,
     startedAt: "2026-12-15T16:00:00.000Z",
@@ -1006,11 +1006,11 @@ describe("steered ownerWorkTurn split TurnBlocks", () => {
   };
   const baseItems = [
     makeItem({ item_id: "0.0", kind: "inbound_chat", source: "user", payload: "initial prompt" }),
-    { ...makeItem({ item_id: "1.0", kind: "agent_reasoning", payload: "work run 1" }), ownerWorkTurn },
+    { ...makeItem({ item_id: "1.0", kind: "agent_reasoning", payload: "work run 1" }), hostWorkTurn },
     makeItem({ item_id: "2.0", kind: "agent_chat", payload: "public reply 1" }),
-    { ...makeItem({ item_id: "3.0", kind: "agent_reasoning", payload: "work run 2" }), ownerWorkTurn },
+    { ...makeItem({ item_id: "3.0", kind: "agent_reasoning", payload: "work run 2" }), hostWorkTurn },
     makeItem({ item_id: "4.0", kind: "agent_chat", payload: "public reply 2" }),
-    { ...makeItem({ item_id: "5.0", kind: "agent_reasoning", payload: "work run 3" }), ownerWorkTurn },
+    { ...makeItem({ item_id: "5.0", kind: "agent_reasoning", payload: "work run 3" }), hostWorkTurn },
     makeItem({ item_id: "6.0", kind: "agent_chat", payload: "public reply 3" }),
   ];
 

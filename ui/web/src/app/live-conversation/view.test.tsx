@@ -42,8 +42,8 @@ function ConversationStatus({ client, row = agent }: { client: LiveChatClient; r
   const turn = useLiveConversation(row, client, { storage: window.sessionStorage, subtle: crypto.subtle });
   return (
     <>
-      {turn.items.map(({ item_id, ownerSendNotSubmitted, payload }) => (
-        <div key={item_id} data-testid="conversation-item" data-not-submitted={ownerSendNotSubmitted}>{payload}</div>
+      {turn.items.map(({ item_id, hostSendNotSubmitted, payload }) => (
+        <div key={item_id} data-testid="conversation-item" data-not-submitted={hostSendNotSubmitted}>{payload}</div>
       ))}
       <PendingStrip items={turn.pendingMessages} />
       <div data-testid="turn-notice">{turn.status}</div>
@@ -84,7 +84,7 @@ it("shows the answer without a separate success status", async () => {
   expect(screen.getByTestId("turn-notice").childElementCount).toBe(0);
 });
 
-it("shows both Owner message times in the original hover and touch footers", async () => {
+it("shows both Host message times in the original hover and touch footers", async () => {
   const inputTime = "2026-12-14T03:10:01+00:00";
   const replyTime = "2026-12-14T03:11:02+00:00";
   function ConversationTimeline({ client }: { client: LiveChatClient }) {
@@ -109,7 +109,7 @@ it("shows both Owner message times in the original hover and touch footers", asy
   }
 });
 
-it("keeps counting Owner work across SSE updates and freezes the proven duration", async () => {
+it("keeps counting Host work across SSE updates and freezes the proven duration", async () => {
   vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
   const startedAt = "2026-12-14T03:10:00Z";
   const clockSkewMs = 20_000;
@@ -411,8 +411,8 @@ it("retains reply text across work updates and drops it on settle, reset or Agen
   expect(screen.getByText("Before switch")).toBeTruthy();
   rerender(<ConversationStatus client={client} row={nextAgent} />);
   expect(screen.queryByText("Before switch")).toBeNull();
-  act(() => emit({ ...draft, text: "Late from old owner" }));
-  expect(screen.queryByText("Late from old owner")).toBeNull();
+  act(() => emit({ ...draft, text: "Late from old host" }));
+  expect(screen.queryByText("Late from old host")).toBeNull();
   rerender(<ConversationStatus client={client} />);
   await screen.findByText(initial.input);
   expect(screen.queryByText("Before switch")).toBeNull();
@@ -421,7 +421,7 @@ it("retains reply text across work updates and drops it on settle, reset or Agen
 const queuedText = "A second operator message";
 const quote = {
   source_agent_id: agent.agent,
-  source_item_id: "owner-message",
+  source_item_id: "host-message",
   source_role: "assistant",
   author: "Agent",
   text: "Quoted earlier answer",
@@ -473,7 +473,7 @@ function renderPendingConversation({ upload = false } = {}) {
     },
   );
   const readAttachment = (id: string, signal: AbortSignal) => client.readAttachment(row, id, signal);
-  const ownerUploads = {
+  const hostUploads = {
     stage: (file: File) => Promise.resolve({ file_id: fileId, name: file.name, size: file.size, content_type: file.type }),
     discard: vi.fn(() => Promise.resolve()),
   };
@@ -484,7 +484,7 @@ function renderPendingConversation({ upload = false } = {}) {
         <TimelineView items={turn.items} turnActive={turn.hasActiveWork} activeTurnStartedAt={turn.activeTurnStartedAt} />
       </section>
       <div data-testid="composer-bottom-dock">
-        <PendingStrip items={turn.pendingMessages} owner={{ ...row, readAttachment }} />
+        <PendingStrip items={turn.pendingMessages} host={{ ...row, readAttachment }} />
         <Composer
           diagnostics={{ warn: vi.fn(), error: vi.fn() }}
           mode={turn.hasActiveWork ? "busy" : "idle"}
@@ -494,14 +494,14 @@ function renderPendingConversation({ upload = false } = {}) {
           onSend={turn.submit}
           onStop={() => turn.stop()}
           canSend={turn.canSend}
-          ownerUploads={upload ? ownerUploads : undefined}
+          hostUploads={upload ? hostUploads : undefined}
           stageQueue={upload ? stageQueue : undefined}
         />
       </div>
     </>;
   }
   return {
-    ...renderWithProviders(<Surface />, { wallNow: () => Date.now() }), attachmentReads, requests, submissions, ownerUploads, files,
+    ...renderWithProviders(<Surface />, { wallNow: () => Date.now() }), attachmentReads, requests, submissions, hostUploads, files,
     publish: (state: "received" | "running", operationKey?: string) => {
       const message = operationKey ? {
         ...queued, browser_send_id: operationKey.replace(/^node-send-v2:/, "web-send:"),
@@ -595,13 +595,13 @@ it.each([503, 422])("preserves the editable quoted draft, files and send key aft
   window.sessionStorage.clear();
 });
 
-it("discards staged files on leaving their Owner composer", async () => {
+it("discards staged files on leaving their Host composer", async () => {
   window.sessionStorage.clear();
-  const { ownerUploads, unmount } = renderPendingConversation({ upload: true });
+  const { hostUploads, unmount } = renderPendingConversation({ upload: true });
   await screen.findByText("draft.txt");
   await waitFor(() => expect(screen.getByRole("button", { name: /Remove draft.txt/i })).toBeTruthy());
   unmount();
-  expect(ownerUploads.discard).toHaveBeenCalledExactlyOnceWith(fileId);
+  expect(hostUploads.discard).toHaveBeenCalledExactlyOnceWith(fileId);
 });
 
 it("waits for the receipt when a timeline read sees the queued row first and preserves edits made during the POST", async () => {

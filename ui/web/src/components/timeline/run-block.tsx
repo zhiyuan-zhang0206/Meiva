@@ -44,11 +44,11 @@ interface TurnBlockProps {
   memberSources?: readonly string[];
   summary: TurnSummary;
   hasDetails?: boolean;
-  hasOwnerNote?: boolean;
+  hasHostNote?: boolean;
   expanded: boolean;
   onToggle: (id: string, currentlyExpanded: boolean, button: HTMLButtonElement) => void;
   turnActive?: boolean;
-  ownerTurn?: boolean;
+  hostTurn?: boolean;
   liveWindow?: boolean;
   children?: ReactNode;
   timelineSource?: "buffer" | "canonical";
@@ -74,10 +74,10 @@ function turnBlockPropsEqual(prev: TurnBlockProps, next: TurnBlockProps): boolea
     prev.toggleKey === next.toggleKey &&
     prev.expanded === next.expanded &&
     prev.hasDetails === next.hasDetails &&
-    prev.hasOwnerNote === next.hasOwnerNote &&
+    prev.hasHostNote === next.hasHostNote &&
     prev.onToggle === next.onToggle &&
     prev.turnActive === next.turnActive &&
-    prev.ownerTurn === next.ownerTurn &&
+    prev.hostTurn === next.hostTurn &&
     prev.activeTurnStartedAtMs === next.activeTurnStartedAtMs &&
     prev.liveWindow === next.liveWindow &&
     prev.children === next.children &&
@@ -98,8 +98,8 @@ export const TurnBlock = memo(function TurnBlock({
   memberSources,
   summary,
   hasDetails = true,
-  hasOwnerNote = false,
-  ownerTurn = false,
+  hasHostNote = false,
+  hostTurn = false,
   expanded,
   onToggle,
   turnActive,
@@ -123,8 +123,8 @@ export const TurnBlock = memo(function TurnBlock({
   const liveStartMs = turnActive ? (summary.startedAtMs ?? activeTurnStartedAtMs) : null;
   const liveNow = useNow(Boolean(turnActive) && liveStartMs !== null);
 
-  const hasOwnerTiming = ownerTurn && summary.startedAtMs !== null && summary.endedAtMs !== null;
-  const hasWork = hasOwnerTiming || hasOwnerNote || summary.thinking > 0 || summary.code > 0 || summary.output > 0;
+  const hasHostTiming = hostTurn && summary.startedAtMs !== null && summary.endedAtMs !== null;
+  const hasWork = hasHostTiming || hasHostNote || summary.thinking > 0 || summary.code > 0 || summary.output > 0;
   const elapsedKey = toggleKey ?? id;
   const [liveElapsed, setLiveElapsed] = useState<{ id: string; startMs: number | null; seconds: number } | null>(null);
   const sameElapsedAnchor =

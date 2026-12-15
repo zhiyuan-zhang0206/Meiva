@@ -1,4 +1,4 @@
-import type { AgentUuid, BackendTimelineItem, OwnerQuote, PendingChatMessage } from "@/lib/contracts/types";
+import type { AgentUuid, BackendTimelineItem, HostQuote, PendingChatMessage } from "@/lib/contracts/types";
 import { agentSource } from "@/lib/format/inbound-source";
 import type { LiveChatAgent, LiveTimelinePage, LiveTurn, LiveWorkItem, PriorChatMessage } from "@/lib/transport/frozen-chat/live-wire";
 
@@ -45,7 +45,7 @@ function pendingOperatorInput(entry: LiveTurn) {
   return entry.status === "received" && entry.input_source === "operator";
 }
 
-function ownerQuote(entry: LiveTurn, agent: AgentUuid): OwnerQuote | undefined {
+function hostQuote(entry: LiveTurn, agent: AgentUuid): HostQuote | undefined {
   if (!entry.quote) return undefined;
   return {
     source_agent_id: agent, source_item_id: entry.quote.source_item_id,
@@ -54,16 +54,16 @@ function ownerQuote(entry: LiveTurn, agent: AgentUuid): OwnerQuote | undefined {
   };
 }
 
-export function ownerFiles(entry: Pick<LiveTurn, "attachments" | "generation">, agent: AgentUuid) {
+export function hostFiles(entry: Pick<LiveTurn, "attachments" | "generation">, agent: AgentUuid) {
   return entry.attachments?.map(({ id, ...file }) => ({
-    ...file, url: `owner-attachment:${agent}:${entry.generation}:${id}`,
+    ...file, url: `host-attachment:${agent}:${entry.generation}:${id}`,
   }));
 }
 
 export function livePendingMessages(entries: readonly LiveTurn[], agent: AgentUuid): PendingChatMessage[] {
   return entries.filter(pendingOperatorInput).map((entry) => ({
     id: entry.inbox_id, source: "user", sender: "user", content: entry.input,
-    browser_send_id: entry.browser_send_id, images: null, quote: ownerQuote(entry, agent), files: ownerFiles(entry, agent),
+    browser_send_id: entry.browser_send_id, images: null, quote: hostQuote(entry, agent), files: hostFiles(entry, agent),
   }));
 }
 
@@ -71,7 +71,7 @@ function isPublicWork(item: LiveWorkItem) {
   return item.kind === "agent_chat" && item.user_facing === true;
 }
 
-type OwnerWorkTurnMeta = NonNullable<BackendTimelineItem["ownerWorkTurn"]>;
+type HostWorkTurnMeta = NonNullable<BackendTimelineItem["hostWorkTurn"]>;
 
 function parseIsoMs(iso: string | null | undefined): number | null {
   if (!iso) return null;
@@ -94,7 +94,7 @@ function liveOrigin(agent: AgentUuid, entry: LiveTurn): string {
 function makeInputItem(
   entry: LiveTurn,
   agent: AgentUuid,
-  ownerWorkTurn: OwnerWorkTurnMeta | undefined,
+  hostWorkTurn: HostWorkTurnMeta | undefined,
 ): BackendTimelineItem {
   const origin = liveOrigin(agent, entry);
   const inputTime = entry.input_created_at ?? null;
@@ -107,14 +107,14 @@ function makeInputItem(
     show_timestamp: inputTime !== null,
     source: entry.input_source === "operator" ? "user"
       : agentSource(entry.input_origin ?? null, entry.input_sender_label, entry.input_sender_alias),
-    ownerWorkTurn,
+    hostWorkTurn,
     inbound_id: entry.inbox_id,
     browser_send_id: entry.browser_send_id,
     runtimeQuoteEligible: entry.input_source === "operator",
     ...(entry.input_source === "operator" && entry.status === "failed" && entry.failure_reason === "not_submitted"
-      ? { ownerSendNotSubmitted: true } : {}),
-    quote: ownerQuote(entry, agent),
-    files: ownerFiles(entry, agent),
+      ? { hostSendNotSubmitted: true } : {}),
+    quote: hostQuote(entry, agent),
+    files: hostFiles(entry, agent),
   };
 }
 
@@ -122,7 +122,7 @@ function makeWorkItem(
   originEntry: LiveTurn,
   agent: AgentUuid,
   item: LiveWorkItem,
-  ownerWorkTurn: OwnerWorkTurnMeta | undefined,
+  hostWorkTurn: HostWorkTurnMeta | undefined,
 ): BackendTimelineItem {
   const origin = liveOrigin(agent, originEntry);
   return {
@@ -133,8 +133,8 @@ function makeWorkItem(
     source: item.source ?? null,
     created_at: item.created_at ?? null,
     inbound_id: null,
-    ownerWorkTurn: isPublicWork(item) ? undefined : ownerWorkTurn,
-    partial: ownerWorkTurn?.active === true && item.activity_pending === true,
+    hostWorkTurn: isPublicWork(item) ? undefined : hostWorkTurn,
+    partial: hostWorkTurn?.active === true && item.activity_pending === true,
   };
 }
 
@@ -186,13 +186,13 @@ function interleaveSecondary(
   workItems: readonly CohortWorkStep[],
   secondaryEntries: readonly LiveTurn[],
   agent: AgentUuid,
-  ownerWorkTurn: OwnerWorkTurnMeta | undefined,
+  hostWorkTurn: HostWorkTurnMeta | undefined,
   pinFirstSecondary = false,
 ): BackendTimelineItem[] {
   const result: BackendTimelineItem[] = [];
   let s = 0;
   if (pinFirstSecondary && secondaryEntries.length > 0) {
-    result.push(makeInputItem(secondaryEntries[0], agent, ownerWorkTurn));
+    result.push(makeInputItem(secondaryEntries[0], agent, hostWorkTurn));
     s = 1;
   }
   let w = 0;
@@ -200,25 +200,25 @@ function interleaveSecondary(
     const secTime = entryTimeMs(secondaryEntries[s]);
     const wTime = workTimeMs(workItems[w].item);
     if (secTime !== null && (wTime === null || secTime < wTime)) {
-      result.push(makeInputItem(secondaryEntries[s++], agent, ownerWorkTurn));
+      result.push(makeInputItem(secondaryEntries[s++], agent, hostWorkTurn));
     } else {
       const step = workItems[w++];
-      result.push(makeWorkItem(step.origin, agent, step.item, ownerWorkTurn));
+      result.push(makeWorkItem(step.origin, agent, step.item, hostWorkTurn));
     }
   }
   while (w < workItems.length) {
     const step = workItems[w++];
-    result.push(makeWorkItem(step.origin, agent, step.item, ownerWorkTurn));
+    result.push(makeWorkItem(step.origin, agent, step.item, hostWorkTurn));
   }
   while (s < secondaryEntries.length) {
-    result.push(makeInputItem(secondaryEntries[s++], agent, ownerWorkTurn));
+    result.push(makeInputItem(secondaryEntries[s++], agent, hostWorkTurn));
   }
   return result;
 }
 
 function renderSingleEntry(entry: LiveTurn, unavailable: string, agent: AgentUuid): BackendTimelineItem[] {
   const origin = liveOrigin(agent, entry);
-  const ownerWorkTurn: OwnerWorkTurnMeta = {
+  const hostWorkTurn: HostWorkTurnMeta = {
     id: origin,
     active: entry.status === "running" && entry.reply === null,
     startedAt: entry.started_at ?? null,
@@ -226,11 +226,11 @@ function renderSingleEntry(entry: LiveTurn, unavailable: string, agent: AgentUui
   };
   const displayOnly = entry.entry_kind === "display_to_user" ||
     (entry.input === "" && entry.reply !== null && entry.input_source !== "operator");
-  const input = displayOnly ? null : makeInputItem(entry, agent, ownerWorkTurn);
+  const input = displayOnly ? null : makeInputItem(entry, agent, hostWorkTurn);
   const settled = entry.status === "completed" && entry.reply !== null;
   const work = (entry.work_items ?? [])
     .filter((item) => !settled || !isPublicWork(item))
-    .map((item) => makeWorkItem(entry, agent, item, ownerWorkTurn));
+    .map((item) => makeWorkItem(entry, agent, item, hostWorkTurn));
   const tail = makeReplyItem(
     entry.reply !== null ? entry : undefined,
     entry.reply === null && entry.reply_unavailable ? entry : undefined,
@@ -269,13 +269,13 @@ function renderSteeredCohort(cohort: readonly LiveTurn[], unavailable: string, a
   const humanIndices = cohort.flatMap((entry, index) => entry.input_source === "operator" ? [index] : []);
 
   if (humanIndices.length === 0) {
-    const ownerWorkTurn: OwnerWorkTurnMeta = {
+    const hostWorkTurn: HostWorkTurnMeta = {
       id: liveOrigin(agent, cohort[0]),
       active: cohortRunning,
       startedAt: cohortStartedAt,
       endedAt: cohortEndedAt,
     };
-    const body = interleaveSecondary(allWork, cohort, agent, ownerWorkTurn, true);
+    const body = interleaveSecondary(allWork, cohort, agent, hostWorkTurn, true);
     return tail ? [...body, tail] : body;
   }
 
@@ -346,7 +346,7 @@ function renderSteeredCohort(cohort: readonly LiveTurn[], unavailable: string, a
         nextHuman?.started_at ??
         nextHuman?.input_created_at ??
         null;
-      const turnMeta: OwnerWorkTurnMeta | undefined = hasSecondary
+      const turnMeta: HostWorkTurnMeta | undefined = hasSecondary
         ? { id: liveOrigin(agent, anchor), active: false, startedAt: bucketStart, endedAt: bucketEnd }
         : undefined;
       if (bucket.humanEntry) items.push(makeInputItem(bucket.humanEntry, agent, turnMeta));
@@ -364,7 +364,7 @@ function renderSteeredCohort(cohort: readonly LiveTurn[], unavailable: string, a
       const lastStart = emittedPriorWork
         ? (bucket.humanEntry?.started_at ?? firstWork?.started_at ?? cohortStartedAt)
         : cohortStartedAt;
-      const turnMeta: OwnerWorkTurnMeta = {
+      const turnMeta: HostWorkTurnMeta = {
         id: liveOrigin(agent, anchor),
         active: cohortRunning,
         startedAt: lastStart,

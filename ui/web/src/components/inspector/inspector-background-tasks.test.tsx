@@ -183,7 +183,7 @@ it("renders empty output and maps HTTP error statuses cleanly", async () => {
 
   getAgentShell.mockRejectedValueOnce(new ApiError(503, "offline"));
   fireEvent.click(screen.getByRole("button", { name: "Refresh output" }));
-  expect(await screen.findByText("The task owner is offline")).toBeTruthy();
+  expect(await screen.findByText("The task host is offline")).toBeTruthy();
 
   getAgentShell.mockRejectedValueOnce(new ApiError(403, "forbidden"));
   fireEvent.click(screen.getByRole("button", { name: "Refresh output" }));
@@ -206,7 +206,7 @@ it("keeps last captured output visible when a background refresh fails", async (
   expect((await screen.findByTestId("inline-shell-output")).textContent).toBe("last good line");
 
   fireEvent.click(screen.getByRole("button", { name: "Refresh output" }));
-  expect(await screen.findByText("The task owner is offline")).toBeTruthy();
+  expect(await screen.findByText("The task host is offline")).toBeTruthy();
   expect(screen.getByTestId("inline-shell-output").textContent).toBe("last good line");
 });
 

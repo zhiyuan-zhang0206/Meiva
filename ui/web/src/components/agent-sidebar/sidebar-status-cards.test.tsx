@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { LiveOwnerUsage, LiveSubscriptionBalances, StatsDashboard } from "@/lib/contracts/types";
+import type { LiveHostUsage, LiveSubscriptionBalances, StatsDashboard } from "@/lib/contracts/types";
 import { transport } from "@/test-support/fake-api";
 import { handlers, makeAgent, resetSidebarTestState, SCENARIO_NOW, state, wrap } from "./sidebar-test-mock";
 import { ApiProvider, WallClockProvider } from "@/lib/transport/transport-context";
@@ -502,9 +502,9 @@ describe("StatusCards window selector", () => {
 });
 
 
-describe("current Owner Usage popover", () => {
-  it("reads the selected Owner window via the original control and labels unavailable metrics", async () => {
-    const usage = vi.fn((hours: LiveOwnerUsage["window_hours"]): Promise<LiveOwnerUsage> => {
+describe("current Host Usage popover", () => {
+  it("reads the selected Host window via the original control and labels unavailable metrics", async () => {
+    const usage = vi.fn((hours: LiveHostUsage["window_hours"]): Promise<LiveHostUsage> => {
       if ([1, 4].includes(usage.mock.calls.length)) return Promise.reject(new Error("usage snapshot unavailable"));
       return Promise.resolve({
         scope: "live_owner_usage", node: "mini", window_hours: hours,
@@ -566,7 +566,7 @@ describe("current Owner Usage popover", () => {
           ] },
       ],
     });
-    const usage = vi.fn<(hours: LiveOwnerUsage["window_hours"]) => Promise<LiveOwnerUsage>>()
+    const usage = vi.fn<(hours: LiveHostUsage["window_hours"]) => Promise<LiveHostUsage>>()
       .mockImplementation((hours) => Promise.resolve({
         scope: "live_owner_usage", node: "mini", window_hours: hours, as_of: stamp(0),
         recording_since: stamp(-120), activity: null, running: 0,
@@ -611,7 +611,7 @@ describe("current Owner Usage popover", () => {
         ],
       }],
     });
-    const usage = vi.fn<(hours: LiveOwnerUsage["window_hours"]) => Promise<LiveOwnerUsage>>()
+    const usage = vi.fn<(hours: LiveHostUsage["window_hours"]) => Promise<LiveHostUsage>>()
       .mockImplementation((hours) => Promise.resolve({
         scope: "live_owner_usage", node: "main-mini", window_hours: hours, as_of: stamp(0),
         recording_since: stamp(-120), activity: null, running: 0,
@@ -660,7 +660,7 @@ describe("current Owner Usage popover", () => {
         },
       ],
     });
-    const usage = vi.fn<(hours: LiveOwnerUsage["window_hours"]) => Promise<LiveOwnerUsage>>()
+    const usage = vi.fn<(hours: LiveHostUsage["window_hours"]) => Promise<LiveHostUsage>>()
       .mockImplementation((hours) => Promise.resolve({
         scope: "live_owner_usage", node: "main-mini", window_hours: hours, as_of: stamp(0),
         recording_since: stamp(-120), activity: null, running: 0,

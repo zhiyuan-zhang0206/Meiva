@@ -57,7 +57,7 @@ it("does not offer a quote from an unpublished reply or non-operator input", () 
   expect(items.every(({ runtimeQuoteEligible }) => runtimeQuoteEligible === false)).toBe(true);
 });
 
-it("keeps real Owner work between the prompt and reply with stable, non-quotable IDs", () => {
+it("keeps real Host work between the prompt and reply with stable, non-quotable IDs", () => {
   const workItems = [
     { item_id: "call", kind: "agent_code", payload: "Read" },
     { item_id: "result", kind: "code_output", payload: "Write", activity_pending: true },
@@ -69,12 +69,12 @@ it("keeps real Owner work between the prompt and reply with stable, non-quotable
   expect(running.map(({ payload }) => payload)).toEqual(["New question", "Read", "Write"]);
   expect(complete.map(({ payload }) => payload)).toEqual(["New question", "Read", "Write", "New answer"]);
   expect(complete.slice(0, 3).map(({ item_id }) => item_id)).toEqual(running.map(({ item_id }) => item_id));
-  expect(running[2]).toMatchObject({ partial: true, ownerWorkTurn: { active: true } });
-  expect(complete[2]).toMatchObject({ ownerWorkTurn: { active: false }, runtimeQuoteEligible: false });
+  expect(running[2]).toMatchObject({ partial: true, hostWorkTurn: { active: true } });
+  expect(complete[2]).toMatchObject({ hostWorkTurn: { active: false }, runtimeQuoteEligible: false });
   expect(complete[2]).not.toHaveProperty("reading_locator");
 });
 
-it("keeps input and publication times independent of missing messages and Owner work", () => {
+it("keeps input and publication times independent of missing messages and Host work", () => {
   const inputTime = "2026-12-14T03:10:01Z";
   const replyTime = "2026-12-14T03:11:02+00:00";
   const items = currentTimelineItems(undefined, [
@@ -121,14 +121,14 @@ it("shows completed progress in order and keeps private notes in the Workblock",
   const running = currentTimelineItems(undefined, [{
     ...fresh, status: "running", reply: null, work_items: workItems,
   }], "", agent);
-  expect(running.slice(1).map(({ payload, ownerWorkTurn }) => [payload, Boolean(ownerWorkTurn)])).toEqual([
+  expect(running.slice(1).map(({ payload, hostWorkTurn }) => [payload, Boolean(hostWorkTurn)])).toEqual([
     ["Started", false], ["Private note", true], ["Still working", false],
   ]);
   const settled = currentTimelineItems(undefined, [{ ...fresh, work_items: workItems }], "", agent);
   expect(settled.map(({ payload }) => payload)).toEqual(["New question", "Private note", "New answer"]);
 });
 
-it("folds consecutive Owner wakeups and hidden replies through the last queued input", () => {
+it("folds consecutive Host wakeups and hidden replies through the last queued input", () => {
   const sender = "agent:0190a000-0000-7000-8000-00000000f00f";
   const start = "2026-12-14T02:00:00Z";
   const later = "2026-12-14T02:02:00Z";
@@ -153,7 +153,7 @@ it("folds consecutive Owner wakeups and hidden replies through the last queued i
   const groups = groupTimelineSegments(items);
   expect(groups.map(({ kind }) => kind)).toEqual(["single", "single", "turn"]);
   expect(groups[2]).toMatchObject({
-    ownerActive: true,
+    hostActive: true,
     summary: { startedAtMs: Date.parse(start), endedAtMs: null, agentMessages: 5 },
   });
   const merged = groups[2];
@@ -163,7 +163,7 @@ it("folds consecutive Owner wakeups and hidden replies through the last queued i
 
   entries[3] = { ...running, status: "reconciliation_required", ended_at: stopped };
   expect(groupTimelineSegments(currentTimelineItems(undefined, entries, "", agent))[2]).toMatchObject({
-    ownerActive: false,
+    hostActive: false,
     summary: { startedAtMs: Date.parse(start), endedAtMs: Date.parse(stopped) },
   });
 });
@@ -216,8 +216,8 @@ it("preserves pre-steer and post-steer public replies in settled steered cohorts
     ["inbound_chat", "Steered follow-up"],
     ["agent_chat", "Post-steer reply"],
   ]);
-  expect(items[1]).toMatchObject({ user_facing: true, ownerWorkTurn: undefined });
-  expect(items[3]).toMatchObject({ user_facing: true, ownerWorkTurn: undefined });
+  expect(items[1]).toMatchObject({ user_facing: true, hostWorkTurn: undefined });
+  expect(items[3]).toMatchObject({ user_facing: true, hostWorkTurn: undefined });
   expect(groupTimelineSegments(items).map(({ kind }) => kind)).toEqual(["single", "single", "single", "single"]);
 
   const legacyRoot: LiveTurn = {
@@ -383,7 +383,7 @@ it("infers steered cohorts when a legacy backend omits foreground_inbox_id on ru
     ["agent_chat", "Reply after steer 53"],
   ]);
   const activeWorkIds = new Set(
-    items.filter((item) => item.ownerWorkTurn?.active === true).map((item) => item.ownerWorkTurn?.id),
+    items.filter((item) => item.hostWorkTurn?.active === true).map((item) => item.hostWorkTurn?.id),
   );
   expect(activeWorkIds.size).toBe(1);
   expect(currentLiveTurn(entries, { generation: 0 })?.inbox_id).toBe(51);

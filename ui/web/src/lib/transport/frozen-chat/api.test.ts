@@ -82,7 +82,7 @@ describe("Node Status adapter", () => {
     await expect(api.nodeStatus.usage(24)).rejects.toMatchObject({ status: 502 });
   });
 
-  it("reads live owner status with no frozen roster or manifest", async () => {
+  it("reads live host status with no frozen roster or manifest", async () => {
     const live = { ...observation, scope: "live_node_owners",
       nodes: [...observation.nodes, { node: "node-b", state: "unavailable",
         observed_at: observedAt, agent_count: null, up_since_at: null,

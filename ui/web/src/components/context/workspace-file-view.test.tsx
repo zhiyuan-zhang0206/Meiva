@@ -261,7 +261,7 @@ describe("WorkspaceFileView", () => {
     );
   });
 
-  it("resolves relative images and links inside a cross-agent subdirectory Markdown file against that owner and directory", async () => {
+  it("resolves relative images and links inside a cross-agent subdirectory Markdown file against that agent and directory", async () => {
     transport.getWorkspaceFile.mockResolvedValue({
       path: "deliver/REPORT.md",
       name: "REPORT.md",

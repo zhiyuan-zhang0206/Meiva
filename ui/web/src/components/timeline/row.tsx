@@ -198,7 +198,7 @@ export const TimelineRow = memo(function TimelineRow({
         className="timeline-item"
       >
         <div className={cn("justify-end", FLEX, MIN_W_0)}>
-          {item.ownerSendNotSubmitted && <MessageDeliveryFailure />}
+          {item.hostSendNotSubmitted && <MessageDeliveryFailure />}
           <div
             data-testid="user-message-hover-scope"
             className={cn(

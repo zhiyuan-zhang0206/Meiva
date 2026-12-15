@@ -4,14 +4,14 @@ import { type InfiniteData, useInfiniteQuery, useMutation, useQuery, useQueryCli
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { isOwnerQuote, type AnswerQuestions, type ChatQuote, type PendingChatMessage, type QuestionDisplay } from "@/lib/contracts/types";
+import { isHostQuote, type AnswerQuestions, type ChatQuote, type PendingChatMessage, type QuestionDisplay } from "@/lib/contracts/types";
 import { INBOX_REJECTED_BEFORE_ADMISSION, type LiveChatClient } from "@/lib/transport/frozen-chat/live";
 import type { LiveChatAgent, LiveTimelinePage, LiveTurn } from "@/lib/transport/frozen-chat/live-wire";
 import { ApiError, loadPendingSends, type PendingSendIO } from "@/lib/transport/api";
 import { useWallNow } from "@/lib/transport/transport-context";
 
 import { completeLiveSend, preserveLiveSend, RetryTextMismatch } from "./send";
-import { currentLiveTurn, currentTimelineItems, latestEntrySuggestions, livePendingMessages, ownerFiles } from "./timeline";
+import { currentLiveTurn, currentTimelineItems, hostFiles, latestEntrySuggestions, livePendingMessages } from "./timeline";
 import { draftTimelineItems, useLiveStream } from "./use-live-stream";
 
 function savedSend(journal: PendingSendIO | null, agent: string) {
@@ -247,8 +247,8 @@ export function useLiveConversation(
 
   async function submit(content: string, files: string[], composerKey: string, quote?: ChatQuote) {
     if (!row || !canSend || (files.length > 0 && row.capabilities.attachments !== true) ||
-        (quote !== undefined && (!isOwnerQuote(quote) || quote.source_agent_id !== row.agent))) return false;
-    const reference = quote && isOwnerQuote(quote) ? {
+        (quote !== undefined && (!isHostQuote(quote) || quote.source_agent_id !== row.agent))) return false;
+    const reference = quote && isHostQuote(quote) ? {
       source_item_id: quote.source_item_id, text: quote.text, role: quote.source_role,
     } : undefined;
     const setSendIssue = (issue: SendIssue) => setSendIssues((current) => new Map(current).set(row.agent, issue));
@@ -273,7 +273,7 @@ export function useLiveConversation(
         const message: PendingChatMessage = {
           id: receipt.inboxId, content, quote, images: null, source: "user", sender: "user",
           browser_send_id: browserSendId,
-          files: ownerFiles({ attachments: receipt.attachments, generation: row.generation }, row.agent),
+          files: hostFiles({ attachments: receipt.attachments, generation: row.generation }, row.agent),
         };
         setReceipts((current) => [...current, { scope, message }]);
       }

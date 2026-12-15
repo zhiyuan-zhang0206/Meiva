@@ -216,8 +216,8 @@ const NODE_STATE_LABELS = {
 
 const NODE_SERVICE_LABELS = {
   entry_gateway: "nodeEntryGateway",
-  local_agent_owner: "nodeAgentOwner",
-  agent_owner_peer: "nodeAgentOwnerPeer",
+  local_agent_owner: "nodeAgentHost",
+  agent_owner_peer: "nodeAgentHostPeer",
 } as const;
 
 function NodeStatusText({ observation }: { observation: NodeStatusObservation }) {

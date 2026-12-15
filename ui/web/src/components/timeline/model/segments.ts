@@ -29,7 +29,7 @@ export type RankedTimelineGroup =
       readonly kind: "turn";
       readonly members: readonly RankedTimelineItem[];
       readonly hasDetails: boolean;
-      readonly ownerActive: boolean | null;
+      readonly hostActive: boolean | null;
       readonly summary: TurnSummary;
       readonly prompt: RankedTimelineItem | null;
     };
@@ -106,30 +106,30 @@ export function groupTimelineSegments(
   const flush = (
     answer?: BackendTimelineItem, pending = false, closesAt: number | null = null,
   ): RankedTimelineItem | undefined => {
-    const owner = prompt;
+    const promptMember = prompt;
     prompt = null;
     const visibleRun = run.filter(({ item }) => !item.runtimeTurnBoundary);
     const hasDetails = visibleRun.some(({ item }) => !isWorkPlaceholder(item));
     const markersOnly = visibleRun.length === 0 && run.length > 0;
     const details = run.map((member) => member.item);
-    const ownerTurns = [owner?.item, ...details].flatMap((item) => item?.ownerWorkTurn ?? []);
-    const ownerActive = ownerTurns.length ? ownerTurns.some((turn) => turn.active) : null;
-    const activeOwner = answer === undefined && ownerActive === true;
-    const showPending = activeOwner || (pending && (visibleRun.length > 0 || owner !== null));
+    const hostTurns = [promptMember?.item, ...details].flatMap((item) => item?.hostWorkTurn ?? []);
+    const hostActive = hostTurns.length ? hostTurns.some((turn) => turn.active) : null;
+    const activeHost = answer === undefined && hostActive === true;
+    const showPending = activeHost || (pending && (visibleRun.length > 0 || promptMember !== null));
     if (markersOnly || (!hasDetails && !showPending)) {
       run = [];
-      return answer !== undefined ? (owner ?? undefined) : undefined;
+      return answer !== undefined ? (promptMember ?? undefined) : undefined;
     }
-    const measured = summarizeTurn(details, owner?.item);
-    const summary = ownerActive === null ? workSegmentTiming(measured, pickupAt, closesAt) : measured;
+    const measured = summarizeTurn(details, promptMember?.item);
+    const summary = hostActive === null ? workSegmentTiming(measured, pickupAt, closesAt) : measured;
     const members = hasDetails
       ? visibleRun.filter(({ item }) => !isWorkPlaceholder(item) || isLiveExecution(item) ||
-        (item.ownerWorkTurn?.active && item.activity_pending))
+        (item.hostWorkTurn?.active && item.activity_pending))
       : visibleRun;
     const group: RankedTimelineGroup = {
-      kind: "turn", members, hasDetails, ownerActive, summary, prompt: owner,
+      kind: "turn", members, hasDetails, hostActive, summary, prompt: promptMember,
     };
-    groups.splice(owner ? workIndex : runStartIndex, 0, group);
+    groups.splice(promptMember ? workIndex : runStartIndex, 0, group);
     run = [];
     return undefined;
   };
@@ -137,8 +137,8 @@ export function groupTimelineSegments(
   for (const member of ranked) {
     const { item } = member;
     if (!item.runtimeTurnBoundary && isSilentTimelineItem(item, isMetadataOnly)) continue;
-    const activeOwnerInput = item.kind === "inbound_chat" && inboundKind(item.source) === "human" &&
-      item.ownerWorkTurn?.active === true;
+    const activeHostInput = item.kind === "inbound_chat" && inboundKind(item.source) === "human" &&
+      item.hostWorkTurn?.active === true;
     if (item.runtimeTurnBoundary || classifyItem(item) === "secondary") {
       if (run.length === 0) runStartIndex = groups.length;
       run.push(member);
@@ -167,7 +167,7 @@ export function groupTimelineSegments(
     }
     afterReply = false;
     if (item.kind === "inbound_chat" && (
-      (item.source === "user" && Boolean(item.browser_send_id)) || activeOwnerInput
+      (item.source === "user" && Boolean(item.browser_send_id)) || activeHostInput
     )) {
       prompt = member;
       workIndex = groups.length;

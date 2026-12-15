@@ -21,7 +21,7 @@ export interface NodeSystemStatus {
   readonly full_cluster_status: "unavailable";
 }
 
-export interface LiveOwnerUsage {
+export interface LiveHostUsage {
   readonly scope: "live_owner_usage";
   readonly node: string;
   readonly as_of: string;

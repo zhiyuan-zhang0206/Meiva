@@ -6,7 +6,7 @@ import {
 } from "./markdown-image-url";
 
 describe("workspace Markdown image references", () => {
-  it("routes an explicit workspace to its owner, independent of the selected agent", () => {
+  it("routes an explicit workspace to its agent, independent of the selected agent", () => {
     expect(markdownImageUrl("/Users/person/.meiva/workspaces/7632/accent/image.png", 405, "http://gateway"))
       .toBe("http://gateway/api/agents/7632/files/raw?path=accent%2Fimage.png");
     expect(markdownImageUrl("file:///home/person/.meiva/workspaces/9/image.png", null, ""))
@@ -29,18 +29,18 @@ describe("workspace Markdown image references", () => {
       .toBe("/api/agents/9/files/raw?path=..%2F10%2Fprivate.png");
   });
 
-  it("extracts explicit workspace owner and subpath for the file viewer", () => {
+  it("extracts explicit workspace agent and subpath for the file viewer", () => {
     expect(
       resolveWorkspaceFile(
         "/Users/user/.meiva/workspaces/7765/deliver/user-positions-before-after.png",
         7516,
       ),
     ).toEqual({
-      ownerAgentId: 7765,
+      workspaceAgentId: 7765,
       requestPath: "deliver/user-positions-before-after.png",
     });
     expect(resolveWorkspaceFile("src/main.py", 7516)).toEqual({
-      ownerAgentId: 7516,
+      workspaceAgentId: 7516,
       requestPath: "src/main.py",
     });
   });

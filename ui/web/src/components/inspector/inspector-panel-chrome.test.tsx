@@ -349,7 +349,7 @@ describe("InspectorPanel agent switch", () => {
 it("keeps the original metric sections and omits identity, status and unsupported Activity controls for signed archives", async () => {
   const pin = "c".repeat(64);
   const first: FrozenChatAgent = {
-    agent: "0190a000-0000-7000-8000-000000000001", alias: "1", owner: "fixture-owner",
+    agent: "0190a000-0000-7000-8000-000000000001", alias: "1", host: "fixture-host",
     label: "Private label already in the title bar", parent_alias: null,
     harness: "codex", original_machine: "original fixture machine",
   };
@@ -357,10 +357,10 @@ it("keeps the original metric sections and omits identity, status and unsupporte
     ...first, agent: "0190a000-0000-7000-8000-000000000002", alias: "2", original_machine: null,
   };
   const read = vi.fn((id: number): Promise<FrozenInspectorFacts> => id === 1
-    ? Promise.resolve({ state: "ready", agent: first.agent, alias: first.alias, owner: first.owner,
+    ? Promise.resolve({ state: "ready", agent: first.agent, alias: first.alias, host: first.host,
         harness: first.harness, manifest_sha256: pin, spawned_at: "2026-12-13T08:00:00Z",
         llm_model: "fixture-first-model", reasoning_effort: "high" })
-    : Promise.reject(new Error("Fixture owner unavailable")));
+    : Promise.reject(new Error("Fixture host unavailable")));
   const reader = {
     read,
     identity: (id: number) => id === 1 ? first : second,
@@ -406,7 +406,7 @@ it("keeps the original metric sections and omits identity, status and unsupporte
     surface.rerender(page(2));
     expect(viewport.scrollTop).toBe(0);
     await waitFor(() => expect(read).toHaveBeenLastCalledWith(2, expect.any(AbortSignal)));
-    expect(await screen.findByText("fixture-owner")).toBeTruthy();
+    expect(await screen.findByText("fixture-host")).toBeTruthy();
     expect(screen.queryByText("Fixture First Model")).toBeNull();
     expect(screen.getByText("Windowed inspector data unavailable")).toBeTruthy();
     expect(screen.queryByText("No data")).toBeNull();
@@ -429,7 +429,7 @@ it("renders the five issued Activity windows through the original metrics withou
   const asOf = "2026-12-13T08:25:14.058208Z";
   const pin = "c".repeat(64);
   const row: FrozenChatAgent = {
-    agent: "0190a000-0000-7000-8000-000000000001", alias: "1", owner: "fixture-owner",
+    agent: "0190a000-0000-7000-8000-000000000001", alias: "1", host: "fixture-host",
     original_machine: null, label: null, parent_alias: null, harness: "codex",
   };
   const scope: FrozenInspectorFacts = {

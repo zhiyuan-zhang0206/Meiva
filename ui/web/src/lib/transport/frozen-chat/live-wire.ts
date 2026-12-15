@@ -1,6 +1,6 @@
 import { HARNESSES } from "@/lib/contracts/models";
 
-import { isAgentUuid, type BackendTimelineItem, type LiveChatCapabilities, type LiveConversationLink, type LiveSchedule, type LiveSubagent, type LiveWorkspaceDocument, type OwnerQuoteInput } from "@/lib/contracts/types";
+import { isAgentUuid, type BackendTimelineItem, type HostQuoteInput, type LiveChatCapabilities, type LiveConversationLink, type LiveSchedule, type LiveSubagent, type LiveWorkspaceDocument } from "@/lib/contracts/types";
 
 import { isChatView } from "./view-wire";
 import { isBrowserSendId, isChatAttachment, type ChatAttachment } from "./inbox-wire";
@@ -42,7 +42,7 @@ export interface LiveTurn {
   readonly input: string;
   readonly input_created_at?: string | null;
   readonly input_source?: "operator" | "other";
-  readonly quote?: OwnerQuoteInput;
+  readonly quote?: HostQuoteInput;
   readonly browser_send_id?: string;
   readonly reply: string | null;
   readonly reply_created_at?: string | null;
@@ -91,7 +91,7 @@ function integer(value: unknown, minimum: number): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= minimum;
 }
 
-function ownerQuote(value: unknown): value is OwnerQuoteInput {
+function hostQuote(value: unknown): value is HostQuoteInput {
   return record(value) && typeof value.source_item_id === "string" &&
     value.source_item_id.length > 0 && value.source_item_id.length <= 200 &&
     (value.role === "user" || value.role === "assistant") &&
@@ -252,7 +252,7 @@ function turn(value: unknown): value is LiveTurn {
     (value.foreground_inbox_id === undefined || integer(value.foreground_inbox_id, 1)) &&
     integer(value.generation, 0) && status(value.status) && typeof value.input === "string" &&
     (value.input_created_at == null || utcMessageInstant(value.input_created_at)) &&
-    (value.quote === undefined || ownerQuote(value.quote)) &&
+    (value.quote === undefined || hostQuote(value.quote)) &&
     (value.browser_send_id === undefined || isBrowserSendId(value.browser_send_id)) &&
     (value.failure_reason == null || typeof value.failure_reason === "string") &&
     (value.input_source === undefined || value.input_source === "operator" || value.input_source === "other") &&

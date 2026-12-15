@@ -275,7 +275,7 @@ describe("TurnBlock component", () => {
       const renderBlock = (offset: number, id: string) => (
         <ServerClockOffset.Provider value={offset}>
           <TurnBlock id={id} memberIds={[]} summary={sampleSummary} expanded={false}
-            turnActive ownerTurn onToggle={vi.fn()} />
+            turnActive hostTurn onToggle={vi.fn()} />
         </ServerClockOffset.Provider>
       );
       const { rerender } = render(renderBlock(0, "turn-1"));

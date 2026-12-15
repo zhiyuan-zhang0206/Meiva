@@ -7,7 +7,7 @@ import { TimelineBodyUnavailable } from "./body-unavailable";
 
 describe("TimelineBodyUnavailable", () => {
   it.each([
-    ["owner_unreachable", "Content temporarily unavailable"],
+    ["host_unreachable", "Content temporarily unavailable"],
     ["read_timeout", "Content temporarily unavailable · Request timed out"],
     ["read_failed", "Content temporarily unavailable · Read failed"],
     ["record_pending", "Content temporarily unavailable · Record pending"],

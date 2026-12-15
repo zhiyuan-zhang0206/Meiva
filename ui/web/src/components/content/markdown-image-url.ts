@@ -1,5 +1,5 @@
 // meiva:note
-// Local workspace references share one explicit-owner rule across inline images and
+// Local workspace references share one explicit-agent rule across inline images and
 // the file viewer: a `.meiva/workspaces/<id>/<subpath>` reference belongs to `<id>`,
 // while relative or cwd paths belong to the surrounding agent context. Relative hops
 // inside a viewed workspace Markdown file stay pinned to that file's directory and
@@ -55,14 +55,14 @@ export function resolveWorkspaceFile<T extends number | null>(
   rawPath: string,
   fallbackAgentId: T,
   { preserveExplicit = false } = {},
-): { ownerAgentId: number | T; requestPath: string } {
+): { workspaceAgentId: number | T; requestPath: string } {
   const { pathPart } = splitSuffix(rawPath.trim());
   const decoded = decodeOrRaw(stripFileScheme(pathPart));
-  const owned = EXPLICIT_WORKSPACE_RE.exec(decoded);
-  if (owned) {
-    return { ownerAgentId: Number(owned[2]), requestPath: preserveExplicit ? decoded : owned[3] };
+  const explicit = EXPLICIT_WORKSPACE_RE.exec(decoded);
+  if (explicit) {
+    return { workspaceAgentId: Number(explicit[2]), requestPath: preserveExplicit ? decoded : explicit[3] };
   }
-  return { ownerAgentId: fallbackAgentId, requestPath: decoded };
+  return { workspaceAgentId: fallbackAgentId, requestPath: decoded };
 }
 
 export function resolveWorkspaceReference(baseFilePath: string, reference: string): string {
@@ -78,10 +78,10 @@ export function resolveWorkspaceReference(baseFilePath: string, reference: strin
   const { pathPart: basePathPart } = splitSuffix(stripFileScheme(baseFilePath.trim()));
   const decodedBase = decodeOrRaw(basePathPart);
 
-  const ownedBase = EXPLICIT_WORKSPACE_RE.exec(decodedBase);
-  if (ownedBase) {
-    const workspacePrefix = ownedBase[1];
-    const baseSubpath = ownedBase[3];
+  const explicitBase = EXPLICIT_WORKSPACE_RE.exec(decodedBase);
+  if (explicitBase) {
+    const workspacePrefix = explicitBase[1];
+    const baseSubpath = explicitBase[3];
     const lastSlash = baseSubpath.lastIndexOf("/");
     const baseDir = lastSlash >= 0 ? baseSubpath.slice(0, lastSlash) : "";
     const joined = joinRelativeSubpath(baseDir, decodedRef);
@@ -112,7 +112,7 @@ export function markdownImageUrl(src: string, agentId: number | null, apiBase: s
   } catch {
     return src;
   }
-  const { ownerAgentId, requestPath } = resolveWorkspaceFile(src, agentId);
-  if (ownerAgentId === null || !requestPath) return src;
-  return `${apiBase}/api/agents/${ownerAgentId}/files/raw?path=${encodeURIComponent(requestPath)}`;
+  const { workspaceAgentId, requestPath } = resolveWorkspaceFile(src, agentId);
+  if (workspaceAgentId === null || !requestPath) return src;
+  return `${apiBase}/api/agents/${workspaceAgentId}/files/raw?path=${encodeURIComponent(requestPath)}`;
 }

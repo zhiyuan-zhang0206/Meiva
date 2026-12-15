@@ -84,9 +84,9 @@ function scheduleTriggerLabel(schedule: ScheduleRow): string {
   return schedule.trigger_kind;
 }
 
-export function SchedulesSection({ schedules, currentOwner = false }: {
+export function SchedulesSection({ schedules, currentHost = false }: {
   schedules: readonly ScheduleRow[] | undefined;
-  currentOwner?: boolean;
+  currentHost?: boolean;
 }) {
   const now = useNow(1_000, useWallNow());
   const t = useTranslations("inspector");
@@ -107,7 +107,7 @@ export function SchedulesSection({ schedules, currentOwner = false }: {
             key={s.source === "harness" ? `harness:${s.external_id ?? index}` : `platform:${s.id ?? index}`}
             schedule={s}
             now={now}
-            currentOwner={currentOwner}
+            currentHost={currentHost}
             formatAbsolute={formatAbsolute}
           />
         ))}
@@ -119,22 +119,22 @@ export function SchedulesSection({ schedules, currentOwner = false }: {
 function ScheduleItemRow({
   schedule,
   now,
-  currentOwner,
+  currentHost,
   formatAbsolute,
 }: {
   schedule: ScheduleRow;
   now: Date;
-  currentOwner: boolean;
+  currentHost: boolean;
   formatAbsolute: (instant: string) => string;
 }) {
   const t = useTranslations("inspector");
   const openSettingsModal = useStore((s) => s.openSettingsModal);
   const isHarness = schedule.source === "harness";
   const scheduleId =
-    !currentOwner && !isHarness && schedule.id != null && Number.isFinite(schedule.id) && schedule.id > 0
+    !currentHost && !isHarness && schedule.id != null && Number.isFinite(schedule.id) && schedule.id > 0
       ? schedule.id
       : null;
-  const isCluster = !currentOwner && !isHarness && schedule.owner_agent_id == null;
+  const isCluster = !currentHost && !isHarness && schedule.owner_agent_id == null;
   const running = schedule.status === "running";
   const titleRef = useSyncedShimmer(running);
   const harnessName = schedule.harness ? harnessLabel(schedule.harness) : t("sourceHarness");

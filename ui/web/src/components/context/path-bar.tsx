@@ -9,7 +9,7 @@ import { resolveWorkspaceFile } from "@/components/content/markdown-image-url";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { encodeFile } from "@/lib/context/reference-url";
-import type { OwnerWorkspace } from "@/lib/transport/frozen-chat/owner-files";
+import type { HostWorkspace } from "@/lib/transport/frozen-chat/host-files";
 import type { LiveWorkspaceFile } from "@/lib/transport/transport-context";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import { useWallDate } from "@/lib/format/now/use-wall-date";
@@ -71,21 +71,21 @@ function below(root: Root, absolute: string): string[] {
 // meiva:note
 // One folder's entries under a segment, like an address bar's drop-down: a folder opens in place
 // (with a way back up), a file opens as a tab.
-function FolderMenu({ agentId, start, onClose, owner }: {
+function FolderMenu({ agentId, start, onClose, host }: {
   agentId: number; start: Folder; onClose: () => void;
-  owner?: { workspace: OwnerWorkspace; scope: string; choose: (path: string) => void };
+  host?: { workspace: HostWorkspace; scope: string; choose: (path: string) => void };
 }) {
   const t = useTranslations("toUser");
   const client = useApi();
   const [trail, setTrail] = useState<Folder[]>([start]);
   const folder = trail[trail.length - 1];
   const listing = useQuery({
-    queryKey: ["workspace-dir", owner?.scope ?? folder.machineAgent, folder.path],
-    queryFn: ({ signal }) => owner ? owner.workspace.list(encodeFile(folder.path), signal) :
+    queryKey: ["workspace-dir", host?.scope ?? folder.machineAgent, folder.path],
+    queryFn: ({ signal }) => host ? host.workspace.list(encodeFile(folder.path), signal) :
       client.listWorkspaceDir(folder.machineAgent, folder.path, signal),
     staleTime: 10_000,
   });
-  const parent = owner ? listing.data?.parent : undefined;
+  const parent = host ? listing.data?.parent : undefined;
   return (
     <div data-testid="path-menu" role="menu" className="absolute left-0 top-full z-40 mt-1 w-72 rounded-lg border border-border bg-background py-1 font-sans shadow-lg">
       {trail.length > 1 || typeof parent === "string" ? (
@@ -109,7 +109,7 @@ function FolderMenu({ agentId, start, onClose, owner }: {
                 setTrail([...trail, { machineAgent: folder.machineAgent, path: entry.path }]);
                 return;
               }
-              if (owner) owner.choose(encodeFile(entry.path));
+              if (host) host.choose(encodeFile(entry.path));
               else useWorkspaceFileStore.getState().openFile({ agentId, machineAgentId: folder.machineAgent, path: entry.path });
               onClose();
             }}
@@ -166,10 +166,10 @@ function WorkspacePathBar({ agentId, documentModifiedAt, ongoing = false }: Path
   const now = useWallDate();
   const activeFile = useWorkspaceFileStore((s) => s.activeFile);
   const shown = activeFile?.agentId === agentId ? activeFile : null;
-  const { ownerAgentId, requestPath } = resolveWorkspaceFile(shown?.path ?? "to_user.md", shown?.machineAgentId ?? agentId, { preserveExplicit: true });
+  const { workspaceAgentId, requestPath } = resolveWorkspaceFile(shown?.path ?? "to_user.md", shown?.machineAgentId ?? agentId, { preserveExplicit: true });
   const file = useQuery({
-    queryKey: ["workspace-file", ownerAgentId, requestPath],
-    queryFn: ({ signal }) => client.getWorkspaceFile(ownerAgentId, requestPath, signal),
+    queryKey: ["workspace-file", workspaceAgentId, requestPath],
+    queryFn: ({ signal }) => client.getWorkspaceFile(workspaceAgentId, requestPath, signal),
   });
   const root: Root | null = file.data?.root ?? null;
   const absolute = file.data?.path ?? null;
@@ -236,13 +236,13 @@ function WorkspacePathBar({ agentId, documentModifiedAt, ongoing = false }: Path
     // What is not a folder (the listing's 404) opens as a file, whose view reports whether it
     // exists; any other refusal opens the folder's drop-down, which reports it.
     try {
-      const listing = await client.listWorkspaceDir(ownerAgentId, text);
-      setOpen({ start: { machineAgent: ownerAgentId, path: listing.path }, at: -1, left: MENU_EDGE_PX });
+      const listing = await client.listWorkspaceDir(workspaceAgentId, text);
+      setOpen({ start: { machineAgent: workspaceAgentId, path: listing.path }, at: -1, left: MENU_EDGE_PX });
     } catch (error) {
       if (error instanceof ApiError && error.status === 404) {
-        useWorkspaceFileStore.getState().openFile({ agentId, machineAgentId: ownerAgentId, path: text });
+        useWorkspaceFileStore.getState().openFile({ agentId, machineAgentId: workspaceAgentId, path: text });
       } else {
-        setOpen({ start: { machineAgent: ownerAgentId, path: text }, at: -1, left: MENU_EDGE_PX });
+        setOpen({ start: { machineAgent: workspaceAgentId, path: text }, at: -1, left: MENU_EDGE_PX });
       }
     }
   };
@@ -255,7 +255,7 @@ function WorkspacePathBar({ agentId, documentModifiedAt, ongoing = false }: Path
     if (path === null) return;
     const bar = barRef.current?.getBoundingClientRect();
     const left = bar ? Math.max(MENU_EDGE_PX, Math.min(anchor.getBoundingClientRect().left - bar.left, bar.width - MENU_WIDTH_PX - MENU_EDGE_PX)) : MENU_EDGE_PX;
-    setOpen(open?.at === at ? null : { start: { machineAgent: ownerAgentId, path }, at, left });
+    setOpen(open?.at === at ? null : { start: { machineAgent: workspaceAgentId, path }, at, left });
   };
 
   if (editing !== null) {
@@ -367,8 +367,8 @@ function WorkspacePathBar({ agentId, documentModifiedAt, ongoing = false }: Path
   );
 }
 
-export function OwnerWorkspacePathBar({ workspace, scope, file, ongoing, documentModifiedAt, choose }: {
-  workspace: OwnerWorkspace;
+export function HostWorkspacePathBar({ workspace, scope, file, ongoing, documentModifiedAt, choose }: {
+  workspace: HostWorkspace;
   scope: string;
   file?: LiveWorkspaceFile;
   ongoing: boolean;
@@ -484,7 +484,7 @@ export function OwnerWorkspacePathBar({ workspace, scope, file, ongoing, documen
         </>
       )}
       {folder !== null && <FolderMenu key={folder} start={{ machineAgent: 0, path: folder }} agentId={0}
-        owner={{ workspace, scope, choose }} onClose={() => setFolder(null)} />}
+        host={{ workspace, scope, choose }} onClose={() => setFolder(null)} />}
     </div>
   );
 }

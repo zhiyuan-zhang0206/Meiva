@@ -7,7 +7,7 @@ export interface FrozenChatAgent {
   readonly alias: string;
   readonly label: string | null;
   readonly parent_alias: string | null;
-  readonly owner: string;
+  readonly host: string;
   readonly original_machine: string | null;
   readonly harness: "meiva" | "claude_code" | "codex" | "antigravity";
 }
@@ -22,7 +22,7 @@ export interface FrozenInspectorFacts {
   readonly state: "ready";
   readonly alias: string;
   readonly agent: string;
-  readonly owner: string;
+  readonly host: string;
   readonly manifest_sha256: string;
   readonly harness: FrozenChatAgent["harness"];
   readonly spawned_at?: string | null;

@@ -26,8 +26,8 @@ import { cn, formatFileSize } from "@/lib/format/utils";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0 } from "@/lib/layout/layout";
 import { API_BASE } from "@/lib/transport/api-base";
 import { useApi, type LiveWorkspaceFile } from "@/lib/transport/transport-context";
-import { useOwnerFileSave, useOwnerFileUrl } from "@/lib/context/owner-file-url";
-import type { OwnerWorkspace } from "@/lib/transport/frozen-chat/live";
+import { useHostFileSave, useHostFileUrl } from "@/lib/context/host-file-url";
+import type { HostWorkspace } from "@/lib/transport/frozen-chat/live";
 
 const theme: PrismTheme = {
   plain: {
@@ -82,7 +82,7 @@ const EXTENSION_LANGUAGE_MAP: Record<string, string> = {
 type WorkspaceFileViewProps =
   | { agentId: number; target: WorkspaceFileTarget; operator?: undefined }
   | { agentId?: undefined; target: LiveWorkspaceFile;
-      operator: { workspace: OwnerWorkspace; scope: string; choose: (file: string, lineRange?: string, sourceItemId?: string, via?: readonly string[]) => void } };
+      operator: { workspace: HostWorkspace; scope: string; choose: (file: string, lineRange?: string, sourceItemId?: string, via?: readonly string[]) => void } };
 
 // meiva:note
 // An open file follows its changes on its own: the file
@@ -98,21 +98,21 @@ export function WorkspaceFileView({ agentId, target, operator }: WorkspaceFileVi
   const { openFile } = useWorkspaceFileStore();
 
   const hosted = operator === undefined && "agentId" in target;
-  const ownerAgentId = hosted ? resolveWorkspaceFile(target.path, target.machineAgentId ?? agentId,
-    { preserveExplicit: isOngoingPath(target, agentId) }).ownerAgentId : null;
+  const workspaceAgentId = hosted ? resolveWorkspaceFile(target.path, target.machineAgentId ?? agentId,
+    { preserveExplicit: isOngoingPath(target, agentId) }).workspaceAgentId : null;
   const requestPath = hosted ? resolveWorkspaceFile(target.path, target.machineAgentId ?? agentId,
     { preserveExplicit: isOngoingPath(target, agentId) }).requestPath : target.path;
 
   const sourceItemId = operator === undefined ? undefined : target.sourceItemId;
   const via = operator === undefined ? undefined : target.via;
   const nestedVia = sourceItemId ? [...(via ?? []), requestPath] : undefined;
-  const fileKey = ["workspace-file", operator?.scope ?? ownerAgentId, requestPath];
+  const fileKey = ["workspace-file", operator?.scope ?? workspaceAgentId, requestPath];
   const query = useQuery({
     queryKey: sourceItemId === undefined ? fileKey : [...fileKey, sourceItemId, via],
     queryFn: ({ signal }) => {
       if (operator) return operator.workspace.content(requestPath, signal, sourceItemId, via);
-      if (ownerAgentId === null) throw new Error("Missing workspace scope.");
-      return client.getWorkspaceFile(ownerAgentId, requestPath, signal);
+      if (workspaceAgentId === null) throw new Error("Missing workspace scope.");
+      return client.getWorkspaceFile(workspaceAgentId, requestPath, signal);
     },
     refetchInterval: (query) => (query.state.data?.binary === true ? false : FILE_REFRESH_MS),
     refetchOnMount: sourceItemId === undefined ? true : "always",
@@ -153,17 +153,17 @@ export function WorkspaceFileView({ agentId, target, operator }: WorkspaceFileVi
   const isPdf = ext === ".pdf";
   const binary = data?.binary === true || isImage || isVideo || isAudio || isPdf;
   const [download, setDownload] = useState(false);
-  const preview = useOwnerFileUrl(operator?.scope ?? "", JSON.stringify([requestPath, sourceItemId, via, data?.modified_at]),
+  const preview = useHostFileUrl(operator?.scope ?? "", JSON.stringify([requestPath, sourceItemId, via, data?.modified_at]),
     operator && data && (binary || download) ?
       (signal) => operator.workspace.file(requestPath, signal, sourceItemId, via) : undefined);
-  const save = useOwnerFileSave(preview.url);
+  const save = useHostFileSave(preview.url);
   function requestDownload() {
     save.wait();
     if (preview.error) void preview.retry();
     else setDownload(true);
   }
   const rawUrl = operator ? preview.url ?? undefined :
-    `${API_BASE}/api/agents/${ownerAgentId}/files/raw?path=${encodeURIComponent(data?.path ?? requestPath)}`;
+    `${API_BASE}/api/agents/${workspaceAgentId}/files/raw?path=${encodeURIComponent(data?.path ?? requestPath)}`;
 
   const language = EXTENSION_LANGUAGE_MAP[ext] || "text";
 
@@ -202,14 +202,14 @@ export function WorkspaceFileView({ agentId, target, operator }: WorkspaceFileVi
             <ChatMarkdown
               content={data.content}
               resolveImageUrl={operator ? undefined : (src) =>
-                markdownImageUrl(resolveWorkspaceReference(target.path, src), ownerAgentId, API_BASE)
+                markdownImageUrl(resolveWorkspaceReference(target.path, src), workspaceAgentId, API_BASE)
               }
               operatorImages={operator ? { scope: operator.scope, workspace: operator.workspace, base: data.path, sourceItemId, via: nestedVia, replyReference: true } : undefined}
               onOpenFile={(nextPath, nextLines) => {
                 const path = operator ? nextPath : resolveWorkspaceReference(target.path, nextPath);
                 if (operator) operator.choose(path, nextLines, sourceItemId, nestedVia);
-                else if (ownerAgentId !== null) openFile({
-                  agentId, machineAgentId: ownerAgentId, path, lineRange: nextLines,
+                else if (workspaceAgentId !== null) openFile({
+                  agentId, machineAgentId: workspaceAgentId, path, lineRange: nextLines,
                 });
               }}
             />
