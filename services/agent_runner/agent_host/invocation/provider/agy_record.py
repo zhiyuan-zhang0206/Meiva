@@ -34,7 +34,7 @@ from .work_record import project_work_record
 # meiva:link base/lm/harness/docs/owner-turn.md
 
 
-class AgyOwnerRecordError(RuntimeError): ...
+class AgyHostRecordError(RuntimeError): ...
 
 
 type AgyTerminalReason = Literal[
@@ -42,7 +42,7 @@ type AgyTerminalReason = Literal[
 ]
 
 
-class AgyOwnerRecord(BaseModel):
+class AgyHostRecord(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
     version: Literal[1, 2, 3] = 1
@@ -98,10 +98,10 @@ class AgyOwnerRecord(BaseModel):
         )
 
 
-def agy_owner_record_path(home: Path, session_id: str) -> Path:
+def agy_host_record_path(home: Path, session_id: str) -> Path:
     path = transcript_path(session_id, home=home)
     if path is None or path.resolve(strict=True) != path:
-        raise AgyOwnerRecordError("Antigravity record is missing from its canonical provider path")
+        raise AgyHostRecordError("Antigravity record is missing from its canonical provider path")
     return path
 
 
@@ -117,28 +117,28 @@ def read_agy_record_span(
     with os.fdopen(fd, "rb") as stream:
         opened = os.fstat(fd)
         if file_id is not None and file_id != (opened.st_dev, opened.st_ino):
-            raise AgyOwnerRecordError("Antigravity record changed after live attribution")
+            raise AgyHostRecordError("Antigravity record changed after live attribution")
         span_size = end - start
         if not S_ISREG(opened.st_mode) or not 0 < span_size <= MAX_BLOCK_BYTES:
-            raise AgyOwnerRecordError("Antigravity record span is unreadable or exceeds its budget")
+            raise AgyHostRecordError("Antigravity record span is unreadable or exceeds its budget")
         if start:
             _ = stream.seek(start - 1)
             if stream.read(1) != b"\n":
-                raise AgyOwnerRecordError("Antigravity record span starts inside a row")
+                raise AgyHostRecordError("Antigravity record span starts inside a row")
         data = stream.read(span_size)
         if len(data) != span_size:
-            raise AgyOwnerRecordError("Antigravity record ended before its projected row")
+            raise AgyHostRecordError("Antigravity record ended before its projected row")
         if include_last:
             data += stream.readline(MAX_BLOCK_BYTES - span_size + 1)
         if len(data) > MAX_BLOCK_BYTES or file_signature(opened) != file_signature(os.fstat(fd)):
-            raise AgyOwnerRecordError("Antigravity record changed while reading")
+            raise AgyHostRecordError("Antigravity record changed while reading")
         return data
 
 
 def _single_turn(data: bytes) -> tuple[RecordRow, RecordRow]:
     rows = jsonl_rows(data)
     if isinstance(rows, Indeterminate) or len(rows) != 2:
-        raise AgyOwnerRecordError("Antigravity requires one native input and one planner row")
+        raise AgyHostRecordError("Antigravity requires one native input and one planner row")
     return rows[0], rows[1]
 
 
@@ -149,19 +149,19 @@ def _body(prompt: RecordRow, reply: RecordRow) -> str:
         "USER_EXPLICIT",
         "DONE",
     ):
-        raise AgyOwnerRecordError("Antigravity input is not a completed user record")
+        raise AgyHostRecordError("Antigravity input is not a completed user record")
     if (last.get("type"), last.get("source"), last.get("status")) != (
         "PLANNER_RESPONSE",
         "MODEL",
         "DONE",
     ) or last.get("tool_calls"):
-        raise AgyOwnerRecordError("Antigravity planner row is not a completed plain reply")
+        raise AgyHostRecordError("Antigravity planner row is not a completed plain reply")
     position = first.get("step_index")
     text = last.get("content")
     if type(position) is not int or type(last.get("step_index")) is not int:
-        raise AgyOwnerRecordError("Antigravity record has no native step numbering")
+        raise AgyHostRecordError("Antigravity record has no native step numbering")
     if last["step_index"] != position + 1 or not isinstance(text, str) or not text.strip():
-        raise AgyOwnerRecordError("Antigravity planner row does not close the input")
+        raise AgyHostRecordError("Antigravity planner row does not close the input")
     return text.strip()
 
 
@@ -171,18 +171,18 @@ def _ledger(path: Path) -> Ledger:
         ledger_path.resolve(strict=True) != ledger_path
         or ledger_path.stat().st_size > MAX_BLOCK_BYTES
     ):
-        raise AgyOwnerRecordError("Antigravity input journal is not locally verifiable")
+        raise AgyHostRecordError("Antigravity input journal is not locally verifiable")
     return load_ledger(ledger_path, max_bytes=MAX_BLOCK_BYTES)
 
 
 def _sent(ledger: Ledger, input_key: str) -> SentInput:
     matches = [entry for entry in ledger.sent if entry.key == input_key]
     if len(matches) != 1 or input_key in ledger.dropped:
-        raise AgyOwnerRecordError("Antigravity has no unique current input journal entry")
+        raise AgyHostRecordError("Antigravity has no unique current input journal entry")
     return matches[0]
 
 
-def prove_agy_owner_turn(
+def prove_agy_host_turn(
     home: Path,
     session_id: str,
     input_key: str,
@@ -190,28 +190,28 @@ def prove_agy_owner_turn(
     stop_reason: AgyTerminalReason,
     *,
     input_keys: tuple[str, ...] = (),
-) -> AgyOwnerRecord:
-    path = agy_owner_record_path(home, session_id)
+) -> AgyHostRecord:
+    path = agy_host_record_path(home, session_id)
     ledger = _ledger(path)
     sent = _sent(ledger, input_key)
     start, input_digest = witness.input_row
     offsets = tuple(offset for offset, _digest in witness.planner_rows)
     if witness.input_key != input_key or start < sent.min_offset or not offsets:
-        raise AgyOwnerRecordError("Antigravity record does not match the attributed ACP turn")
+        raise AgyHostRecordError("Antigravity record does not match the attributed ACP turn")
     span = read_agy_record_span(
         path, start, offsets[-1], include_last=True, file_id=witness.file_id
     )
     keys = (input_key, *(key for key, _, _ in witness.steered_rows))
     if keys != (input_keys or (input_key,)):
-        raise AgyOwnerRecordError("Antigravity projection does not name the acknowledged inputs")
+        raise AgyHostRecordError("Antigravity projection does not name the acknowledged inputs")
     steered = tuple(offset for _, offset, _ in witness.steered_rows)
     rows, prompt, planners = _projection_rows(span, start, offsets, steered)
     _verify_steered_rows(rows, start, ledger, witness)
     if not answers(prompt.fields, sent) or input_row_digest(prompt.fields) != input_digest:
-        raise AgyOwnerRecordError("Antigravity record does not match the attributed ACP input")
+        raise AgyHostRecordError("Antigravity record does not match the attributed ACP input")
     if not _matches_planner_digests(planners, witness):
-        raise AgyOwnerRecordError("Antigravity record does not match the completed ACP projection")
-    return AgyOwnerRecord(
+        raise AgyHostRecordError("Antigravity record does not match the completed ACP projection")
+    return AgyHostRecord(
         version=3 if steered else 2,
         steered_offsets=steered,
         session_id=session_id,
@@ -244,7 +244,7 @@ def _verify_steered_rows(
             or not answers(row.fields, entry)
             or input_row_digest(row.fields) != digest
         ):
-            raise AgyOwnerRecordError("Antigravity steered input does not match its journal")
+            raise AgyHostRecordError("Antigravity steered input does not match its journal")
 
 
 def _projection_rows(
@@ -252,12 +252,12 @@ def _projection_rows(
 ) -> tuple[tuple[RecordRow, ...], RecordRow, tuple[RecordRow, ...]]:
     rows = jsonl_rows(data)
     if isinstance(rows, Indeterminate) or not rows:
-        raise AgyOwnerRecordError("Antigravity record projection is unreadable or unsealed")
+        raise AgyHostRecordError("Antigravity record projection is unreadable or unsealed")
     native = {start + row.offset: row for row in rows}
     if tuple(sorted(set(offsets))) != tuple(offsets) or any(
         offset not in native for offset in offsets
     ):
-        raise AgyOwnerRecordError("Antigravity projection does not name complete native rows")
+        raise AgyHostRecordError("Antigravity projection does not name complete native rows")
     selected = tuple(native[offset] for offset in offsets)
     prompt = rows[0]
     if (
@@ -265,7 +265,7 @@ def _projection_rows(
         or selected[-1] is not rows[-1]
         or not _foreground_rows(rows, selected, start, steered)
     ):
-        raise AgyOwnerRecordError("Antigravity projection does not seal one attributed input")
+        raise AgyHostRecordError("Antigravity projection does not seal one attributed input")
     return rows, prompt, selected
 
 
@@ -289,12 +289,12 @@ def agy_row_role(row: RecordRow) -> tuple[object, object, object]:
     return row.fields.get("type"), row.fields.get("source"), row.fields.get("status")
 
 
-def read_agy_owner_reply(home: Path, evidence: AgyOwnerRecord) -> str:
+def read_agy_host_reply(home: Path, evidence: AgyHostRecord) -> str:
     return "\n".join(read_agy_reply_blocks(home, evidence))
 
 
-def read_agy_sealed_planners(home: Path, evidence: AgyOwnerRecord) -> tuple[RecordRow, ...]:
-    path = agy_owner_record_path(home, evidence.session_id)
+def read_agy_sealed_planners(home: Path, evidence: AgyHostRecord) -> tuple[RecordRow, ...]:
+    path = agy_host_record_path(home, evidence.session_id)
     span = _sealed_span(path, evidence)
     if evidence.version in (2, 3):
         _, _, planners = _projection_rows(
@@ -303,12 +303,12 @@ def read_agy_sealed_planners(home: Path, evidence: AgyOwnerRecord) -> tuple[Reco
         return planners
     _, reply = _single_turn(span)
     if evidence.turn_id != f"agy:{evidence.start + reply.offset}":
-        raise AgyOwnerRecordError("Antigravity reply record names a different planner row")
+        raise AgyHostRecordError("Antigravity reply record names a different planner row")
     return (reply,)
 
 
-def read_agy_reply_blocks(home: Path, evidence: AgyOwnerRecord) -> tuple[str, ...]:
-    path = agy_owner_record_path(home, evidence.session_id)
+def read_agy_reply_blocks(home: Path, evidence: AgyHostRecord) -> tuple[str, ...]:
+    path = agy_host_record_path(home, evidence.session_id)
     span = _sealed_span(path, evidence)
     if evidence.version in (2, 3):
         _, _, planners = _projection_rows(
@@ -317,14 +317,14 @@ def read_agy_reply_blocks(home: Path, evidence: AgyOwnerRecord) -> tuple[str, ..
         return _planner_blocks(planners)
     prompt, reply = _single_turn(span)
     if evidence.turn_id != f"agy:{evidence.start + reply.offset}":
-        raise AgyOwnerRecordError("Antigravity reply record names a different planner row")
+        raise AgyHostRecordError("Antigravity reply record names a different planner row")
     return (_body(prompt, reply),)
 
 
-def read_agy_input_timestamp(home: Path, evidence: AgyOwnerRecord, input_key: str) -> str | None:
+def read_agy_input_timestamp(home: Path, evidence: AgyHostRecord, input_key: str) -> str | None:
     if evidence.version not in (2, 3):
         return None
-    path = agy_owner_record_path(home, evidence.session_id)
+    path = agy_host_record_path(home, evidence.session_id)
     rows, _, _ = _projection_rows(
         _sealed_span(path, evidence),
         evidence.start,
@@ -343,14 +343,14 @@ def read_agy_input_timestamp(home: Path, evidence: AgyOwnerRecord, input_key: st
 
 def read_agy_reply_with_work(
     home: Path,
-    evidence: AgyOwnerRecord,
+    evidence: AgyHostRecord,
     input_key: str,
     *,
     project_reply: Callable[[tuple[str, ...]], str | None],
 ) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
     if evidence.version not in (2, 3):
         return None
-    path = agy_owner_record_path(home, evidence.session_id)
+    path = agy_host_record_path(home, evidence.session_id)
     rows, prompt, planners = _projection_rows(
         _sealed_span(path, evidence),
         evidence.start,
@@ -438,10 +438,10 @@ def _terminal_work_row(
     return notices.get(step) in (None, "DONE" if status == "DONE" else "ERROR")
 
 
-def _sealed_span(path: Path, evidence: AgyOwnerRecord) -> bytes:
+def _sealed_span(path: Path, evidence: AgyHostRecord) -> bytes:
     span = read_agy_record_span(path, evidence.start, evidence.end)
     if sha256(span).hexdigest() != evidence.digest:
-        raise AgyOwnerRecordError("Antigravity reply record no longer matches its sealed span")
+        raise AgyHostRecordError("Antigravity reply record no longer matches its sealed span")
     return span
 
 
@@ -457,7 +457,7 @@ def _has_current_bound_input(path: Path, start: int, prompt: RecordRow, key: str
     try:
         ledger = _ledger(path)
         sent = _sent(ledger, key)
-    except (OSError, ValueError, AgyOwnerRecordError):
+    except (OSError, ValueError, AgyHostRecordError):
         return False
     refs = [bound for bound in ledger.bound_entries() if bound.key == key]
     return (

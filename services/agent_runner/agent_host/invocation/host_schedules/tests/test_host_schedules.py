@@ -53,6 +53,7 @@ from base.daemon.schedules.sqlite_store import (
 from base.db.sqlite.write import write_transaction
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
+from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_schedules.contracts import (
     HOST_SCHEDULES_DELETE_PATH,
     HOST_SCHEDULES_ITEM_PATH,
@@ -70,7 +71,6 @@ from services.agent_runner.agent_host.invocation.host_schedules.contracts import
 )
 from services.agent_runner.agent_host.invocation.host_schedules.peer import HostSchedulesPeer
 from services.agent_runner.agent_host.invocation.host_schedules.service import HostSchedulesService
-from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
 from services.wake.schedule_manager.host_local import HostScheduleRunner
 
 _NOW = datetime.now(UTC)
@@ -203,7 +203,7 @@ class _FakeExternalBackend:
         return self.entry
 
 
-def _make_writes(root: Path, node: str) -> OwnerLocalWrites:
+def _make_writes(root: Path, node: str) -> HostLocalWrites:
     root.mkdir(parents=True, exist_ok=True)
     agent_dir = root / "agents"
     agent_dir.mkdir(parents=True, exist_ok=True)
@@ -212,8 +212,8 @@ def _make_writes(root: Path, node: str) -> OwnerLocalWrites:
     membership = MembershipLog(
         CLUSTER, public_key(KEYS["operator"]), body_digest(genesis.signing_bytes())
     )
-    writes = OwnerLocalWrites(
-        node=OwnerLocalNode(
+    writes = HostLocalWrites(
+        node=HostLocalNode(
             agent_state_dir=agent_dir,
             node_database=node_db,
             membership=membership,
@@ -274,7 +274,7 @@ def _seed_sqlite_schedule(
     return definition.approval_digest
 
 
-def _setup_agent_db(writes: OwnerLocalWrites, node: str, *, schedule_id: int) -> str:
+def _setup_agent_db(writes: HostLocalWrites, node: str, *, schedule_id: int) -> str:
     agent_db = writes.node.agent_state_dir / str(AGENT) / "agent.db"
     agent_db.parent.mkdir(parents=True, exist_ok=True)
     link = signed_link(index=0, host=node, kind=LinkKind.BIRTH, previous=None, signer=node)

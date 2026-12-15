@@ -13,8 +13,8 @@ from base.lm.harness.session.evidence.record import jsonl_rows
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 
 from .agy_record import (
-    AgyOwnerRecordError,
-    agy_owner_record_path,
+    AgyHostRecordError,
+    agy_host_record_path,
     agy_row_role,
     read_agy_record_span,
 )
@@ -56,14 +56,14 @@ def prove_agy_background_reply(
         or reply is None
         or start < 0
     ):
-        raise AgyOwnerRecordError("Antigravity has no attributed background notice")
+        raise AgyHostRecordError("Antigravity has no attributed background notice")
     _verify_native_completion(session_id, started, completed)
     span = read_agy_record_span(
-        agy_owner_record_path(home, session_id), start, reply, include_last=True
+        agy_host_record_path(home, session_id), start, reply, include_last=True
     )
     notice, text = _background_body(span, reply - start)
     if (notice.cause, notice.sender, text) != (cause, started.detail, completed.text.strip()):
-        raise AgyOwnerRecordError("Antigravity background reply disagrees with live attribution")
+        raise AgyHostRecordError("Antigravity background reply disagrees with live attribution")
     return AgyBackgroundRecord(
         session_id=session_id,
         cause=cause,
@@ -85,29 +85,29 @@ def _verify_native_completion(
         or completed.usage_uncertain
         or completed.stop_reason != "end_turn"
     ):
-        raise AgyOwnerRecordError("Antigravity has no complete background reply")
+        raise AgyHostRecordError("Antigravity has no complete background reply")
 
 
 def read_agy_background_reply(home: Path, evidence: AgyBackgroundRecord) -> str:
-    path = agy_owner_record_path(home, evidence.session_id)
+    path = agy_host_record_path(home, evidence.session_id)
     span = read_agy_record_span(path, evidence.start, evidence.end)
     if sha256(span).hexdigest() != evidence.digest:
-        raise AgyOwnerRecordError("Antigravity background reply no longer matches its sealed span")
+        raise AgyHostRecordError("Antigravity background reply no longer matches its sealed span")
     notice, text = _background_body(span, evidence.reply - evidence.start)
     if notice.cause != evidence.cause:
-        raise AgyOwnerRecordError("Antigravity background reply names a different notice")
+        raise AgyHostRecordError("Antigravity background reply names a different notice")
     return text
 
 
 def _background_body(span: bytes, reply_offset: int) -> tuple[BackgroundNotice, str]:
     rows = jsonl_rows(span)
     if isinstance(rows, Indeterminate) or len(rows) < 2 or rows[-1].offset != reply_offset:
-        raise AgyOwnerRecordError("Antigravity background projection is incomplete")
+        raise AgyHostRecordError("Antigravity background projection is incomplete")
     notice = BackgroundNotice.from_record(dict(rows[0].fields), 0)
     reply = rows[-1]
     if notice is None or agy_row_role(reply) != ("PLANNER_RESPONSE", "MODEL", "DONE"):
-        raise AgyOwnerRecordError("Antigravity background notice or planner row is missing")
+        raise AgyHostRecordError("Antigravity background notice or planner row is missing")
     text = reply.fields.get("content")
     if reply.fields.get("tool_calls") or not isinstance(text, str) or not text.strip():
-        raise AgyOwnerRecordError("Antigravity background reply does not end in a completed reply")
+        raise AgyHostRecordError("Antigravity background reply does not end in a completed reply")
     return notice, text.strip()

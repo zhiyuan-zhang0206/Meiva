@@ -25,7 +25,7 @@ from gateway.http.tests.node_fixture import (
     operator_key,
     serve_fixture,
     start_gateway,
-    start_owner,
+    start_host,
 )
 from gateway.http.tests.node_operator_fixture import configure_operator_relay, operator_grant
 
@@ -127,7 +127,7 @@ async def _verify_default_off(source: Path, origin: Path, client: httpx.AsyncCli
     _ = config.pop("operator_peer_grants")
     inactive = source / "operator-disabled.json"
     _ = inactive.write_text(json.dumps(config))
-    async with serve_fixture(source, "disabled.log", partial(start_owner, source, inactive)):
+    async with serve_fixture(source, "disabled.log", partial(start_host, source, inactive)):
         _ = await get_when(client, "/api/node/agents", lambda r: r.status_code == 200)
         assert (await _send(client, "not-granted", "must be refused")).status_code == 404
         assert (await client.get(_LIVE_AGENTS)).json() == {"agents": []}
@@ -231,8 +231,8 @@ async def test_operator_relay_real_nodes_drop_ack_cold_retry_and_cancel(
     )
     proxy = _FaultProxy(owner_peer)
     relay = await asyncio.start_server(proxy.receive, "127.0.0.1", proxy_port)
-    receiver = partial(start_owner, target, owner)
-    ingress = partial(start_owner, source, origin)
+    receiver = partial(start_host, target, owner)
+    ingress = partial(start_host, source, origin)
     timeline = f"{_AGENT_ROUTE}/timeline"
     async with (
         relay,
@@ -295,7 +295,7 @@ async def test_operator_live_agents_requires_a_local_grant_and_reports_each_acti
     candidate["operator_peer_grants"] = [operator_grant("mini", ["timeline", "send"])]
     _ = config.write_text(json.dumps(candidate))
     async with (
-        serve_fixture(home, "owner.log", partial(start_owner, home, config)),
+        serve_fixture(home, "owner.log", partial(start_host, home, config)),
         serve_fixture(
             home, "gateway.log", partial(start_gateway, home, gateway_port, operator_port)
         ),
@@ -378,8 +378,8 @@ async def test_live_chat_stream_forwards_only_scoped_provider_drafts(
     ]
     _ = owner.write_text(json.dumps(target_config))
     async with (
-        serve_fixture(source, "source-runner.log", partial(start_owner, source, origin)),
-        serve_fixture(target, "target-runner.log", partial(start_owner, target, owner)),
+        serve_fixture(source, "source-runner.log", partial(start_host, source, origin)),
+        serve_fixture(target, "target-runner.log", partial(start_host, target, owner)),
         serve_fixture(
             source,
             "source-gateway.log",
@@ -543,8 +543,8 @@ async def test_workspace_documents_use_the_exact_signed_grant_on_both_nodes(
         owner_peer,
         actions=granted,
     )
-    ingress = partial(start_owner, source, origin)
-    receiver = partial(start_owner, target, owner)
+    ingress = partial(start_host, source, origin)
+    receiver = partial(start_host, target, owner)
     document = f"{_AGENT_ROUTE}/workspace/to-user?generation=0"
     async with (
         serve_fixture(
@@ -587,7 +587,7 @@ async def test_workspace_documents_allow_local_granted_reads_without_a_peer(
     _ = (home / "workspace" / "to_user.md").write_text("local working document")
     document = f"{_AGENT_ROUTE}/workspace/to-user?generation=0"
     async with (
-        serve_fixture(home, "owner.log", partial(start_owner, home, config)),
+        serve_fixture(home, "owner.log", partial(start_host, home, config)),
         serve_fixture(home, "gateway.log", partial(start_gateway, home, gateway_port, owner_port)),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
@@ -753,8 +753,8 @@ async def test_operator_prior_chat_attaches_only_at_start_of_the_scoped_timeline
         for index in range(4096)
     ]
     async with (
-        serve_fixture(source, "ingress.log", partial(start_owner, source, origin)),
-        serve_fixture(target, "receiver.log", partial(start_owner, target, owner)),
+        serve_fixture(source, "ingress.log", partial(start_host, source, origin)),
+        serve_fixture(target, "receiver.log", partial(start_host, target, owner)),
         serve_fixture(
             source, "gateway.log", partial(start_gateway, source, gateway_port, origin_port)
         ),

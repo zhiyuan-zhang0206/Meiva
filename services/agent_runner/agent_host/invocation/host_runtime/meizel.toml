@@ -1,0 +1,27 @@
+exports = ["__main__.py", "birth.py", "config.py", "host_db"]
+
+[uses]
+"__main__.py" = ["config.py", "native.py", "peer", "process.py", "provider_settings.py", "schedules.py"]
+"birth.py" = ["config.py", "provider_settings.py", "provision.py"]
+"host_db" = ["peer"]
+"native.py" = ["config.py", "interactions", "host_sdk.py"]
+"host_sdk.py" = ["birth.py", "interactions", "machine_schedules.py", "peer"]
+"peer" = ["config.py"]
+"process.py" = ["interactions", "birth.py", "config.py", "host_sdk.py", "peer", "provider_settings.py", "provision.py", "routes.py", "schedules.py"]
+"provider_settings.py" = ["config.py", "peer"]
+"provision.py" = ["config.py", "history.py", "resume.py"]
+"resume.py" = ["config.py", "history.py", "provider_settings.py"]
+"history.py" = ["config.py", "history_references.py"]
+"interactions" = ["birth.py", "config.py", "host_db", "peer"]
+"history_references.py" = ["config.py"]
+"routes.py" = ["config.py", "history.py", "interactions", "peer"]
+"schedules.py" = ["config.py", "machine_schedules.py", "host_sdk.py", "peer", "schedule_wakes.py"]
+"tests" = ["__init__.py", "__main__.py", "birth.py", "config.py", "host_db", "interactions", "host_sdk.py", "peer", "provider_settings.py", "provision.py", "routes.py"]
+
+[purity]
+"__init__.py" = "strict"
+
+[roots]
+"__main__.py" = { kinds = ["argv", "clock", "environ", "home", "pid", "platform", "random"], why = "standalone host-local host entry captures launch flags, provider delivery, installed service home, interpreter, host clock and runtime randomness" }
+"native.py" = { kinds = ["settings"], why = "standalone Native composition builds graph and model configuration from the explicit node home and process settings" }
+"birth.py" = { kinds = ["argv", "clock", "pid", "random"], why = "offline Agent birth command captures flags and its effective user for enrolled key custody, and mints the UUID with its UTC clock and cryptographic randomness" }

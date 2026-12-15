@@ -13,7 +13,7 @@ from gateway.http.tests.node_fixture import (
     operator_key,
     serve_fixture,
     start_gateway,
-    start_owner,
+    start_host,
 )
 from gateway.http.tests.node_operator_fixture import configure_operator_relay, operator_grant
 
@@ -140,7 +140,7 @@ async def test_chat_view_preferences_use_the_current_owner_and_survive_restart(
         operator_grant("mini", actions),
     ]
     _ = owner.write_bytes(_VALUES.dump_json(config))
-    receiver = partial(start_owner, target, owner)
+    receiver = partial(start_host, target, owner)
     async with (
         serve_fixture(
             source, "gateway.log", partial(start_gateway, source, source_gateway, source_port)
@@ -148,7 +148,7 @@ async def test_chat_view_preferences_use_the_current_owner_and_survive_restart(
         serve_fixture(
             target, "gateway.log", partial(start_gateway, target, target_gateway, target_port)
         ),
-        serve_fixture(source, "owner.log", partial(start_owner, source, origin)),
+        serve_fixture(source, "owner.log", partial(start_host, source, origin)),
         _chat_gateway_client(source_gateway) as remote,
         _chat_gateway_client(target_gateway) as local,
     ):
@@ -177,7 +177,7 @@ async def test_timeline_grant_cannot_change_chat_view(
     data["operator_peer_grants"] = [operator_grant("mini", ["timeline"])]
     _ = config.write_bytes(_VALUES.dump_json(data))
     async with (
-        serve_fixture(home, "owner.log", partial(start_owner, home, config)),
+        serve_fixture(home, "owner.log", partial(start_host, home, config)),
         serve_fixture(home, "gateway.log", partial(start_gateway, home, gateway_port, owner_port)),
         _chat_gateway_client(gateway_port) as client,
     ):

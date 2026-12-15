@@ -1,4 +1,4 @@
 [uses]
-"test_agy_owner_turn.py" = []
+"test_agy_host_turn.py" = []
 "test_codex_record.py" = []
-"test_owner_turn.py" = []
+"test_host_turn.py" = []

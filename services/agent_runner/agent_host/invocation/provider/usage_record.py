@@ -12,17 +12,17 @@ from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.session.evidence.record import RecordRow
 from base.lm.pricing import CacheTokens, PriceBook, quote
 from base.lm.pricing.cache_writes import cache_write_tokens, default_write_ttl
-from services.agent_runner.agent_host.invocation.owner_turn_types import OwnerTurnResult
+from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnResult
 
-from .agy_record import AgyOwnerRecord, read_agy_sealed_planners
-from .claude_record import ClaudeOwnerRecord, read_claude_sealed_rows
-from .codex_record import CodexOwnerRecord, read_codex_sealed_rows
+from .agy_record import AgyHostRecord, read_agy_sealed_planners
+from .claude_record import ClaudeHostRecord, read_claude_sealed_rows
+from .codex_record import CodexHostRecord, read_codex_sealed_rows
 
 type BillingMode = Literal["subscription", "api"]
 
 
 @dataclass(frozen=True, slots=True)
-class OwnerUsageRow:
+class HostUsageRow:
     call_id: str
     turn_inbox_id: int
     occurred_at: datetime
@@ -44,14 +44,14 @@ def extract_provider_turn_usage(
     *,
     home: Path,
     workspace: Path,
-    result: OwnerTurnResult,
+    result: HostTurnResult,
     inbox_id: int,
     fallback_model: str | None,
     fallback_time: datetime,
     prices: PriceBook,
-) -> tuple[OwnerUsageRow, ...]:
+) -> tuple[HostUsageRow, ...]:
     if result.harness == "claude_code":
-        evidence = ClaudeOwnerRecord.model_validate_json(result.evidence_ref)
+        evidence = ClaudeHostRecord.model_validate_json(result.evidence_ref)
         rows = read_claude_sealed_rows(home, workspace, evidence)
         return _extract_claude_rows(
             rows,
@@ -63,7 +63,7 @@ def extract_provider_turn_usage(
             prices=prices,
         )
     if result.harness == "codex":
-        evidence = CodexOwnerRecord.model_validate_json(result.evidence_ref)
+        evidence = CodexHostRecord.model_validate_json(result.evidence_ref)
         rows = read_codex_sealed_rows(home, evidence)
         return _extract_codex_rows(
             rows,
@@ -75,7 +75,7 @@ def extract_provider_turn_usage(
             prices=prices,
         )
     if result.harness == "antigravity":
-        evidence = AgyOwnerRecord.model_validate_json(result.evidence_ref)
+        evidence = AgyHostRecord.model_validate_json(result.evidence_ref)
         planners = read_agy_sealed_planners(home, evidence)
         return _extract_agy_planners(
             planners,
@@ -106,7 +106,7 @@ def price_usage_row(
     cache_write_30m: int,
     prices: PriceBook,
     has_tokens: bool = True,
-) -> OwnerUsageRow:
+) -> HostUsageRow:
     billing: BillingMode = (
         "subscription" if harness_billing_of_source(source).value == "subscription" else "api"
     )
@@ -135,7 +135,7 @@ def price_usage_row(
         if quoted is not None:
             cost_usd = float(quoted.exact_usd if quoted.exact_usd is not None else quoted.cost_usd)
             priced_flag = True
-    return OwnerUsageRow(
+    return HostUsageRow(
         call_id=call_id,
         turn_inbox_id=turn_inbox_id,
         occurred_at=at_utc,
@@ -184,9 +184,9 @@ def _extract_claude_rows(
     fallback_model: str | None,
     fallback_time: datetime,
     prices: PriceBook,
-) -> tuple[OwnerUsageRow, ...]:
+) -> tuple[HostUsageRow, ...]:
     by_message = _collect_claude_messages(rows, start=start)
-    entries: list[OwnerUsageRow] = []
+    entries: list[HostUsageRow] = []
     for msg_id, (fields, message) in by_message.items():
         usage = message.get("usage")
         has_usage = is_object_dict(usage)
@@ -250,7 +250,7 @@ def _extract_codex_rows(
     fallback_model: str | None,
     fallback_time: datetime,
     prices: PriceBook,
-) -> tuple[OwnerUsageRow, ...]:
+) -> tuple[HostUsageRow, ...]:
     model = fallback_model
     for row in rows:
         if (
@@ -291,9 +291,9 @@ def _codex_token_usage_records(
     model: str | None,
     fallback_time: datetime,
     prices: PriceBook,
-) -> tuple[OwnerUsageRow, ...]:
+) -> tuple[HostUsageRow, ...]:
     seen: set[str] = set()
-    entries: list[OwnerUsageRow] = []
+    entries: list[HostUsageRow] = []
     resolved = resolve_harness_catalog_model(model, prices) if model else ""
     ttl = default_write_ttl(prices.vendor(resolved))
     for index, row in enumerate(rows):
@@ -347,9 +347,9 @@ def _codex_token_count_events(
     model: str | None,
     fallback_time: datetime,
     prices: PriceBook,
-) -> tuple[OwnerUsageRow, ...]:
+) -> tuple[HostUsageRow, ...]:
     seen_totals: set[tuple[int, int]] = set()
-    entries: list[OwnerUsageRow] = []
+    entries: list[HostUsageRow] = []
     for index, row in enumerate(rows):
         if row.fields.get("type") != "event_msg":
             continue
@@ -409,8 +409,8 @@ def _extract_agy_planners(
     fallback_model: str | None,
     fallback_time: datetime,
     prices: PriceBook,
-) -> tuple[OwnerUsageRow, ...]:
-    entries: list[OwnerUsageRow] = []
+) -> tuple[HostUsageRow, ...]:
+    entries: list[HostUsageRow] = []
     for row in planners:
         fields = dict(row.fields)
         raw_model = _nonempty_str(fields.get("model")) or fallback_model

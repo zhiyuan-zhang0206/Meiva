@@ -18,7 +18,7 @@ _OBJ = TypeAdapter(dict[str, object])
 
 def _make_source(root: Path, name: str) -> Path:
     src = root / name
-    (src / "services" / "agent_runner" / "agent_host" / "invocation" / "owner_runtime").mkdir(
+    (src / "services" / "agent_runner" / "agent_host" / "invocation" / "host_runtime").mkdir(
         parents=True
     )
     py = src / ".venv" / "bin" / "python"
@@ -88,7 +88,7 @@ def test_node_entry_dynamic_symlink(tmp_path: Path) -> None:
     )
     assert py_bin.resolve() == (src / ".venv" / "bin" / "python").resolve()
     assert resolved_src == src.resolve()
-    assert cmd[1:4] == ["-m", "services.agent_runner.agent_host.invocation.owner_runtime", "--home"]
+    assert cmd[1:4] == ["-m", "services.agent_runner.agent_host.invocation.host_runtime", "--home"]
     assert cmd[-2:] == ["--browser-port", "8280"]
     env = build_entry_env({"PATH": "/usr/bin"}, source_root=resolved_src, home=home)
     assert env["PYTHONPATH"] == str(resolved_src)

@@ -33,13 +33,13 @@ from .reply_stream import ProviderReplyDrafts
 from .work_steps import ProviderWorkSteps
 
 type _Session = ClaudeSession | CodexSession | AgySession
-type OwnerHarnessStatus = Literal["completed", "unsealed_stop", "not_submitted", "unknown"]
+type HostHarnessStatus = Literal["completed", "unsealed_stop", "not_submitted", "unknown"]
 type ClaudeRateLimitObserver = Callable[[RateLimitObserved], Awaitable[None]]
 
 
 @dataclass(frozen=True, slots=True)
-class OwnerHarnessOutcome:
-    status: OwnerHarnessStatus
+class HostHarnessOutcome:
+    status: HostHarnessStatus
     session_id: str | None
     detail: str | None = None
     provider_turn_id: str | None = None
@@ -48,7 +48,7 @@ class OwnerHarnessOutcome:
     agy_projection: ProviderRecordProjection | None = None
     agy_stop_reason: AgyTerminalReason | None = None
     input_keys: tuple[str, ...] = ()
-    following: tuple[OwnerHarnessOutcome, ...] = ()
+    following: tuple[HostHarnessOutcome, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,11 +59,11 @@ class ProviderChatSteering:
     reject: Callable[[str], None]
 
 
-class OwnerHarnessStreamError(RuntimeError): ...
+class HostHarnessStreamError(RuntimeError): ...
 
 
 @dataclass(slots=True)
-class ObservedOwnerTurn:
+class ObservedHostTurn:
     turn_id: str | None = None
     in_context: bool = False
     drafts: ProviderReplyDrafts | None = None
@@ -99,7 +99,7 @@ class ObservedOwnerTurn:
             return
         if isinstance(event, InputInContext) and event.key in pending:
             if event.turn_id != self.turn_id:
-                raise OwnerHarnessStreamError("Steered input was attributed outside its foreground")
+                raise HostHarnessStreamError("Steered input was attributed outside its foreground")
             steering.acknowledge(event.key)
             self.inputs.append(event.key)
             del pending[event.key]
@@ -158,8 +158,8 @@ class ObservedOwnerTurn:
         *,
         events: AsyncIterator[BridgeEvent] | None = None,
         observe_claude_rate_limit: ClaudeRateLimitObserver | None = None,
-    ) -> OwnerHarnessOutcome:
-        completed: list[OwnerHarnessOutcome] = []
+    ) -> HostHarnessOutcome:
+        completed: list[HostHarnessOutcome] = []
         source = session.events() if events is None else events
         self.batch_steering = isinstance(session, AgySession)
         async with (
@@ -239,7 +239,7 @@ class ObservedOwnerTurn:
         ):
             raise RuntimeError("Provider reported an unexpected session or workspace")
         if isinstance(event, (SessionFailed, TurnFaulted)):
-            raise OwnerHarnessStreamError("Provider event stream reported a failure")
+            raise HostHarnessStreamError("Provider event stream reported a failure")
         if isinstance(event, TurnStarted) and key in event.keys:
             if self.turn_id != event.turn_id:
                 self.in_context = False
@@ -259,20 +259,20 @@ class ObservedOwnerTurn:
 
 
 def _outcome(
-    terminal: TurnCompleted, expected: str, observed: ObservedOwnerTurn, *, agy: bool
-) -> OwnerHarnessOutcome:
+    terminal: TurnCompleted, expected: str, observed: ObservedHostTurn, *, agy: bool
+) -> HostHarnessOutcome:
     if agy:
         reason = _agy_stop_reason(terminal)
         if reason is None:
-            return OwnerHarnessOutcome("unknown", expected, "Antigravity stop is unconfirmed")
+            return HostHarnessOutcome("unknown", expected, "Antigravity stop is unconfirmed")
         if terminal.record_projection is None:
-            return OwnerHarnessOutcome("unsealed_stop", expected)
-        return OwnerHarnessOutcome(
+            return HostHarnessOutcome("unsealed_stop", expected)
+        return HostHarnessOutcome(
             "completed", expected, agy_projection=terminal.record_projection, agy_stop_reason=reason
         )
     if terminal.is_error or terminal.interrupted:
-        return OwnerHarnessOutcome("unknown", expected, "provider reported an unsuccessful turn")
-    return OwnerHarnessOutcome("completed", expected, provider_turn_id=observed.provider_turn_id)
+        return HostHarnessOutcome("unknown", expected, "provider reported an unsuccessful turn")
+    return HostHarnessOutcome("completed", expected, provider_turn_id=observed.provider_turn_id)
 
 
 def _agy_stop_reason(terminal: TurnCompleted) -> AgyTerminalReason | None:

@@ -7,14 +7,14 @@ import zstandard
 
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from services.agent_runner.agent_host.invocation.provider.codex_record import (
-    CodexOwnerRecord,
-    CodexOwnerRecordError,
+    CodexHostRecord,
+    CodexHostRecordError,
     capture_codex_record_floor,
-    prove_codex_owner_turn,
+    prove_codex_host_turn,
+    read_codex_host_reply,
     read_codex_input_timestamp,
-    read_codex_owner_reply,
     read_codex_reply_with_work,
-    recover_codex_owner_turn,
+    recover_codex_host_turn,
 )
 
 _SESSION = str(UUID(int=1))
@@ -109,18 +109,18 @@ def test_codex_reply_proof_pins_native_input_turn_and_prefix(tmp_path: Path) -> 
     record = "".join(json.dumps(row) + "\n" for row in _messages(image=True))
     _ = path.write_text(record, encoding="utf-8")
 
-    accepted = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY)
-    with pytest.raises(CodexOwnerRecordError, match="submitted input"):
-        _ = prove_codex_owner_turn(home, _SESSION, _TURN, "another operation")
+    accepted = prove_codex_host_turn(home, _SESSION, _TURN, _KEY)
+    with pytest.raises(CodexHostRecordError, match="submitted input"):
+        _ = prove_codex_host_turn(home, _SESSION, _TURN, "another operation")
 
     _ = path.write_text(record + '{"type":"future-provider-row"}\n', encoding="utf-8")
-    assert read_codex_owner_reply(home, accepted) == "answer"
+    assert read_codex_host_reply(home, accepted) == "answer"
     assert read_codex_input_timestamp(home, accepted, _KEY) == "2026-12-12T00:00:00Z"
     assert read_codex_input_timestamp(home, accepted, "another operation") is None
 
     _ = path.write_text(record.replace("answer", "edited"), encoding="utf-8")
-    with pytest.raises(CodexOwnerRecordError, match="sealed span"):
-        _ = read_codex_owner_reply(home, accepted)
+    with pytest.raises(CodexHostRecordError, match="sealed span"):
+        _ = read_codex_host_reply(home, accepted)
 
 
 def test_codex_work_projects_anchored_and_finished_native_items(tmp_path: Path) -> None:
@@ -152,7 +152,7 @@ def test_codex_work_projects_anchored_and_finished_native_items(tmp_path: Path) 
         for item in items
     ]
     _ = path.write_text("".join(json.dumps(row) + "\n" for row in (*head, *events, answer, stop)))
-    sealed = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY)
+    sealed = prove_codex_host_turn(home, _SESSION, _TURN, _KEY)
     outcome = read_codex_reply_with_work(home, sealed, _KEY, public_text=lambda body: body)
     assert outcome is not None
     text, steps = outcome
@@ -214,15 +214,15 @@ def test_codex_owner_proves_only_an_explicit_empty_completion(
             _ = out.write(json.dumps(row) + "\n")
 
     if fault is not None:
-        with pytest.raises(CodexOwnerRecordError):
-            _ = prove_codex_owner_turn(home, _SESSION, _TURN, input_key, floor=floor)
+        with pytest.raises(CodexHostRecordError):
+            _ = prove_codex_host_turn(home, _SESSION, _TURN, input_key, floor=floor)
         return
 
-    accepted = prove_codex_owner_turn(home, _SESSION, _TURN, input_key, floor=floor)
-    assert read_codex_owner_reply(home, accepted) == ""
+    accepted = prove_codex_host_turn(home, _SESSION, _TURN, input_key, floor=floor)
+    assert read_codex_host_reply(home, accepted) == ""
     with path.open("a", encoding="utf-8") as out:
         _ = out.write(json.dumps(_row("turn_context")) + "\n")
-    assert read_codex_owner_reply(home, accepted) == ""
+    assert read_codex_host_reply(home, accepted) == ""
 
 
 def _empty_completion_rows(fault: str | None) -> list[dict[str, object]]:
@@ -339,11 +339,11 @@ def test_codex_linux_resume_proves_only_exact_skills_context(
     appended = "".join(json.dumps(row) + "\n" for row in (start, context, *response))
     _ = path.write_text(initial + appended, encoding="utf-8")
     if invalid is not None:
-        with pytest.raises(CodexOwnerRecordError, match="submitted input"):
-            _ = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY, floor=floor)
+        with pytest.raises(CodexHostRecordError, match="submitted input"):
+            _ = prove_codex_host_turn(home, _SESSION, _TURN, _KEY, floor=floor)
     else:
-        accepted = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY, floor=floor)
-        assert read_codex_owner_reply(home, accepted) == "answer"
+        accepted = prove_codex_host_turn(home, _SESSION, _TURN, _KEY, floor=floor)
+        assert read_codex_host_reply(home, accepted) == "answer"
 
 
 @pytest.mark.parametrize("invalid", [None, "mixed_user_text", "foreign_turn", "wrong_namespace"])
@@ -405,11 +405,11 @@ def test_codex_fresh_macos_native_context_and_tool_turn(
     rows = (header, start, *records, user_input, tool, output, reply, stop)
     _ = path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
     if invalid is None:
-        accepted = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY)
-        assert read_codex_owner_reply(home, accepted) == "answer"
+        accepted = prove_codex_host_turn(home, _SESSION, _TURN, _KEY)
+        assert read_codex_host_reply(home, accepted) == "answer"
     else:
-        with pytest.raises(CodexOwnerRecordError, match="submitted input"):
-            _ = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY)
+        with pytest.raises(CodexHostRecordError, match="submitted input"):
+            _ = prove_codex_host_turn(home, _SESSION, _TURN, _KEY)
 
 
 @pytest.mark.parametrize("kind", ["tools.incremental_update", "tools.removed_definition"])
@@ -450,11 +450,11 @@ def test_codex_proves_native_tool_context_before_the_bound_input(
     rows = (header, start, *middle, reply, stop)
     _ = path.write_text("".join(json.dumps(row) + "\n" for row in rows))
     if fault is None:
-        proof = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY)
-        assert read_codex_owner_reply(home, proof) == "answer"
+        proof = prove_codex_host_turn(home, _SESSION, _TURN, _KEY)
+        assert read_codex_host_reply(home, proof) == "answer"
     else:
-        with pytest.raises(CodexOwnerRecordError, match="submitted input"):
-            _ = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY)
+        with pytest.raises(CodexHostRecordError, match="submitted input"):
+            _ = prove_codex_host_turn(home, _SESSION, _TURN, _KEY)
 
 
 @pytest.mark.parametrize("additional_requirements", [False, True])
@@ -505,11 +505,11 @@ def test_codex_seal_checks_the_native_chat_developer_context(
     )
     _ = path.write_text("".join(json.dumps(row) + "\n" for row in (header, start, context, *turn)))
     if additional_requirements or recommendations in ("wrong_source", "missing_mode"):
-        with pytest.raises(CodexOwnerRecordError, match="submitted input"):
-            _ = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY)
+        with pytest.raises(CodexHostRecordError, match="submitted input"):
+            _ = prove_codex_host_turn(home, _SESSION, _TURN, _KEY)
     else:
-        proof = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY)
-        assert read_codex_owner_reply(home, proof) == "answer"
+        proof = prove_codex_host_turn(home, _SESSION, _TURN, _KEY)
+        assert read_codex_host_reply(home, proof) == "answer"
 
 
 def test_codex_long_archive_reads_new_span_and_legacy_reference(tmp_path: Path) -> None:
@@ -518,8 +518,8 @@ def test_codex_long_archive_reads_new_span_and_legacy_reference(tmp_path: Path) 
     path.parent.mkdir(parents=True)
     original = "".join(json.dumps(row) + "\n" for row in _messages())
     _ = path.write_text(original, encoding="utf-8")
-    before = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY)
-    old = CodexOwnerRecord.model_validate_json(
+    before = prove_codex_host_turn(home, _SESSION, _TURN, _KEY)
+    old = CodexHostRecord.model_validate_json(
         before.model_dump_json(exclude={"start", "header_digest"})
     )
     another_turn, another_key = str(UUID(int=3)), "later-owner-codex-input"
@@ -540,16 +540,16 @@ def test_codex_long_archive_reads_new_span_and_legacy_reference(tmp_path: Path) 
     )
     with path.open("a", encoding="utf-8") as output:
         _ = output.write(resumed)
-    continued = prove_codex_owner_turn(home, _SESSION, another_turn, another_key, floor=floor)
+    continued = prove_codex_host_turn(home, _SESSION, another_turn, another_key, floor=floor)
     assert continued.start == floor.offset
-    assert read_codex_owner_reply(home, continued) == "resumed"
+    assert read_codex_host_reply(home, continued) == "resumed"
 
     archive = path.with_suffix(".jsonl.zst")
     with path.open("rb") as raw, archive.open("wb") as compressed:
         _ = zstandard.ZstdCompressor().copy_stream(raw, compressed)
     path.unlink()
-    assert read_codex_owner_reply(home, old) == "answer"
-    assert read_codex_owner_reply(home, continued) == "resumed"
+    assert read_codex_host_reply(home, old) == "answer"
+    assert read_codex_host_reply(home, continued) == "resumed"
 
 
 def test_codex_refuses_the_app_servers_unexpected_resume_path(tmp_path: Path) -> None:
@@ -557,7 +557,7 @@ def test_codex_refuses_the_app_servers_unexpected_resume_path(tmp_path: Path) ->
     rollout = home / "sessions" / "2026" / "12" / "12" / f"rollout-fixture-{_SESSION}.jsonl"
     rollout.parent.mkdir(parents=True)
     _ = rollout.write_text(json.dumps(_messages()[0]) + "\n", encoding="utf-8")
-    with pytest.raises(CodexOwnerRecordError, match="a different rollout"):
+    with pytest.raises(CodexHostRecordError, match="a different rollout"):
         _ = capture_codex_record_floor(
             home, _SESSION, opened_rollout_path=str(home / "other.jsonl")
         )
@@ -580,12 +580,10 @@ def test_compaction_snapshot_does_not_change_codex_owner_attribution(
         "".join(json.dumps(row) + "\n" for row in (*rows[:position], snapshot, *rows[position:]))
     )
 
-    direct = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY)
-    recovered = recover_codex_owner_turn(home, _SESSION, _TURN, _KEY)
+    direct = prove_codex_host_turn(home, _SESSION, _TURN, _KEY)
+    recovered = recover_codex_host_turn(home, _SESSION, _TURN, _KEY)
     assert direct.end == recovered.end
-    assert (
-        read_codex_owner_reply(home, direct) == read_codex_owner_reply(home, recovered) == "answer"
-    )
+    assert read_codex_host_reply(home, direct) == read_codex_host_reply(home, recovered) == "answer"
 
 
 @pytest.mark.parametrize("fault", ["missing_stop", "missing_input", "foreign_stamp"])
@@ -606,10 +604,10 @@ def test_compaction_does_not_override_owner_proof_failures(tmp_path: Path, fault
         rows.append(stop)
     _ = path.write_text("".join(json.dumps(row) + "\n" for row in rows))
 
-    with pytest.raises(CodexOwnerRecordError):
-        _ = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY)
-    with pytest.raises(CodexOwnerRecordError):
-        _ = recover_codex_owner_turn(home, _SESSION, _TURN, _KEY)
+    with pytest.raises(CodexHostRecordError):
+        _ = prove_codex_host_turn(home, _SESSION, _TURN, _KEY)
+    with pytest.raises(CodexHostRecordError):
+        _ = recover_codex_host_turn(home, _SESSION, _TURN, _KEY)
 
 
 def _rollout_0177_representations() -> tuple[dict[str, object], ...]:
@@ -674,12 +672,12 @@ def test_codex_0177_owner_verifies_and_recovers_a_compacted_rollout(tmp_path: Pa
     with path.open("a", encoding="utf-8") as rollout:
         _ = rollout.writelines(json.dumps(row) + "\n" for row in rows[1:])
 
-    direct = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY, floor=floor)
-    recovered = recover_codex_owner_turn(home, _SESSION, _TURN, _KEY)
+    direct = prove_codex_host_turn(home, _SESSION, _TURN, _KEY, floor=floor)
+    recovered = recover_codex_host_turn(home, _SESSION, _TURN, _KEY)
     assert direct.start < recovered.start
     assert direct.end == recovered.end == path.stat().st_size
     for proof in (direct, recovered):
-        assert read_codex_owner_reply(home, proof) == "answer"
+        assert read_codex_host_reply(home, proof) == "answer"
         assert read_codex_input_timestamp(home, proof, _KEY) == "2026-12-12T00:00:00Z"
 
 
@@ -706,10 +704,10 @@ def test_codex_0177_owner_rejects_conflicting_submissions(tmp_path: Path, fault:
     )
     _ = path.write_text("".join(json.dumps(row) + "\n" for row in (*rows[:-2], extra, *rows[-2:])))
 
-    with pytest.raises(CodexOwnerRecordError, match="submitted input"):
-        _ = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY)
-    with pytest.raises(CodexOwnerRecordError, match="submitted input"):
-        _ = recover_codex_owner_turn(home, _SESSION, _TURN, _KEY)
+    with pytest.raises(CodexHostRecordError, match="submitted input"):
+        _ = prove_codex_host_turn(home, _SESSION, _TURN, _KEY)
+    with pytest.raises(CodexHostRecordError, match="submitted input"):
+        _ = recover_codex_host_turn(home, _SESSION, _TURN, _KEY)
 
 
 def test_codex_seal_requires_each_steered_receipt_in_native_order(tmp_path: Path) -> None:
@@ -736,9 +734,9 @@ def test_codex_seal_requires_each_steered_receipt_in_native_order(tmp_path: Path
         "".join(json.dumps(row) + "\n" for row in (*opening, *extras, answer, stop))
     )
     keys = (_KEY, "second", "third")
-    proof = prove_codex_owner_turn(tmp_path, _SESSION, _TURN, _KEY, input_keys=keys)
-    assert proof.input_keys == keys and read_codex_owner_reply(tmp_path, proof) == "answer"
+    proof = prove_codex_host_turn(tmp_path, _SESSION, _TURN, _KEY, input_keys=keys)
+    assert proof.input_keys == keys and read_codex_host_reply(tmp_path, proof) == "answer"
     assert read_codex_input_timestamp(tmp_path, proof, "second") is not None
     for wrong in ((_KEY, "third", "second"), (_KEY, "second")):
-        with pytest.raises(CodexOwnerRecordError):
-            _ = prove_codex_owner_turn(tmp_path, _SESSION, _TURN, _KEY, input_keys=wrong)
+        with pytest.raises(CodexHostRecordError):
+            _ = prove_codex_host_turn(tmp_path, _SESSION, _TURN, _KEY, input_keys=wrong)

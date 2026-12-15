@@ -74,7 +74,7 @@ that resource boundary.
 
 ## Owner-local external turns
 
-The [owner-local turn executor](../../agent_runner/agent_host/invocation/owner_turn.py)
+The [host-local turn executor](../../agent_runner/agent_host/invocation/host_turn.py)
 uses the existing inbox and the receipt's operation identity. It checks the node's
 committed membership and the Agent's committed owner in the platform SQLite
 transaction before it admits one chat or agent message at a time. The claim commits

@@ -102,7 +102,7 @@ an identical checkpoint reuses the completed transaction; a conflicting ID or
 channel version fails. Delta reads use the same typed codecs and parent walk as
 the importer.
 
-`OwnerNativeTurn.admit` binds this saver to an existing `OwnerTurnExecutor`
+`HostNativeTurn.admit` binds this saver to an existing `HostTurnExecutor`
 claim and exposes it through the Native graph's inbox port. Admission checks
 the local signed placement and generation, then records one Native runtime
 incarnation and write lease for the original inbox receipt. Each checkpoint
