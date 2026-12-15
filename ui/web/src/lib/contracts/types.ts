@@ -73,6 +73,21 @@ export {
   type UserSettingRow,
 } from "./types-settings";
 
+export type StepStatus = "pending" | "in_progress" | "done" | "blocked" | "skipped";
+
+export interface StepItem {
+  readonly title: string;
+  readonly status: StepStatus;
+  readonly blocked_reason: string | null;
+  readonly status_changed_at: string;
+}
+
+export interface AgentStepsSnapshot {
+  readonly steps: readonly StepItem[];
+  readonly updated_at: string | null;
+  readonly max_visible_items: number;
+}
+
 // --- HTTP schemas (gateway/schemas.py) — re-export from generated ---
 
 type Schemas = components["schemas"];

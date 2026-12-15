@@ -6,6 +6,7 @@ import { expect, it, vi } from "vitest";
 import { Composer } from "@/components/conversation/composer";
 import { QuestionPanel } from "@/components/conversation/pending-questions";
 import { PendingStrip } from "@/components/conversation/pending-strip";
+import { AgentStepsCard } from "@/components/conversation/steps/agent-steps";
 import { TimelineView } from "@/components/timeline";
 import { formatAbsolute } from "@/lib/format/time";
 import { createLiveChatClient, INBOX_REJECTED_BEFORE_ADMISSION, type LiveChatClient, type LiveChatFrame } from "@/lib/transport/frozen-chat/live";
@@ -66,6 +67,7 @@ function renderTurn(
     (path) => {
       if (path.includes("/cancel?") && cancel) return cancel();
       if (path.includes("/questions?")) return Promise.resolve({ open: [] });
+      if (path.includes("/steps?")) return Promise.resolve({ steps: [], updated_at: null, max_visible_items: 6 });
       return timeline ? timeline(path) : Promise.resolve({ entries: [entry], next_before_id: null });
     },
     (_path, signal) => new Promise<void>((resolve) => {
@@ -116,9 +118,13 @@ it("keeps counting Owner work across SSE updates and freezes the proven duration
   const scope = { roster: null, liveAgents: new Map([[agent.agent, agent]]) };
   const client = createLiveChatClient(
     () => scope,
-    (path) => Promise.resolve(path.includes("/questions?") ? { open: [] } : {
-      entries: [entry], next_before_id: null, server_now: new Date(Date.now() - clockSkewMs).toISOString(),
-    }),
+    (path) => Promise.resolve(path.includes("/questions?")
+      ? { open: [] }
+      : path.includes("/steps?")
+        ? { steps: [], updated_at: null, max_visible_items: 6 }
+        : {
+          entries: [entry], next_before_id: null, server_now: new Date(Date.now() - clockSkewMs).toISOString(),
+        }),
     (_path, signal, emit) => new Promise<void>((resolve) => {
       publish = emit;
       signal.addEventListener("abort", () => resolve(), { once: true });
@@ -222,7 +228,11 @@ it("shows the selected Agent's cached timeline immediately while the network is 
   const scope = { roster: null, liveAgents: new Map([[agent.agent, agent], [nextAgent.agent, nextAgent]]) };
   const client = createLiveChatClient(
     () => scope,
-    (path) => path.includes("/questions?") ? Promise.resolve({ open: [] }) : new Promise(() => undefined),
+    (path) => path.includes("/questions?")
+      ? Promise.resolve({ open: [] })
+      : path.includes("/steps?")
+        ? Promise.resolve({ steps: [], updated_at: null, max_visible_items: 6 })
+        : new Promise(() => undefined),
     (_path, signal) => new Promise<void>((resolve) => {
       signal.addEventListener("abort", () => resolve(), { once: true });
     }),
@@ -296,6 +306,9 @@ it("uses a separate opaque cursor after the oldest live page and keeps earlier p
         questionReads += 1;
         return Promise.resolve({ open: [] });
       }
+      if (url.pathname.endsWith("/steps")) {
+        return Promise.resolve({ steps: [], updated_at: null, max_visible_items: 6 });
+      }
       const query = url.searchParams;
       queries.push(query);
       const prior = query.get("before_prior_id");
@@ -351,7 +364,9 @@ it("retains reply text across work updates and drops it on settle, reset or Agen
     () => scope,
     (path) => Promise.resolve(path.includes("/questions?")
       ? { open: [] }
-      : { entries: path.includes(agent.agent) ? [entry] : [], next_before_id: null }),
+      : path.includes("/steps?")
+        ? { steps: [], updated_at: null, max_visible_items: 6 }
+        : { entries: path.includes(agent.agent) ? [entry] : [], next_before_id: null }),
     (path, signal, emit) => new Promise<void>((resolve) => {
       const key = path.includes(agent.agent) ? agent.agent : nextAgent.agent;
       listeners.set(key, emit);
@@ -444,6 +459,7 @@ function renderPendingConversation({ upload = false } = {}) {
         return await submission.promise;
       }
       if (path.includes("/questions?")) return { open: [] };
+      if (path.includes("/steps?")) return { steps: [], updated_at: null, max_visible_items: 6 };
       if (path.includes("/attachments/")) {
         attachmentReads.push(path);
         return { size: 1, content_type: "image/png", content_base64: "AA==", next_offset: null };
@@ -638,6 +654,7 @@ it("fetches fresh /timeline pages on consecutive timeline_head wakeups even with
     () => scope,
     (path) => {
       if (path.includes("/questions?")) return Promise.resolve({ open: [] });
+      if (path.includes("/steps?")) return Promise.resolve({ steps: [], updated_at: null, max_visible_items: 6 });
       timelineFetches += 1;
       return Promise.resolve({ entries: [entry], next_before_id: null });
     },
@@ -754,7 +771,9 @@ it("renders at most one active Working block across steered operator and agent m
     () => scope,
     (path) => Promise.resolve(path.includes("/questions?")
       ? { open: [] }
-      : { entries: entries.toReversed(), next_before_id: null, server_now: "2026-12-15T00:00:10Z" }),
+      : path.includes("/steps?")
+        ? { steps: [], updated_at: null, max_visible_items: 6 }
+        : { entries: entries.toReversed(), next_before_id: null, server_now: "2026-12-15T00:00:10Z" }),
     (_path, signal, emit) => new Promise<void>((resolve) => {
       publish = emit;
       signal.addEventListener("abort", () => resolve(), { once: true });
@@ -851,7 +870,9 @@ it("keeps ticking the Working for Xs timer every second when a first tool call f
       () => scope,
       (path) => Promise.resolve(path.includes("/questions?")
         ? { open: [] }
-        : { entries: entries.toReversed(), next_before_id: null, server_now: "2026-12-15T00:00:01Z" }),
+        : path.includes("/steps?")
+          ? { steps: [], updated_at: null, max_visible_items: 6 }
+          : { entries: entries.toReversed(), next_before_id: null, server_now: "2026-12-15T00:00:01Z" }),
       (_path, signal) => new Promise<void>((resolve) => {
         signal.addEventListener("abort", () => resolve(), { once: true });
       }),
@@ -942,6 +963,7 @@ it("renders external display_to_user entries, quick-reply suggestions, and persi
         return Promise.resolve({ agent: externalAgent.agent, generation: 0, operation_key: (body as { operation_key: string }).operation_key, inbox_id: 2 });
       }
       if (path.includes("/questions?")) return Promise.resolve({ open: openQuestions });
+      if (path.includes("/steps?")) return Promise.resolve({ steps: [], updated_at: null, max_visible_items: 6 });
       if (path.includes("/displays/read")) {
         readCalls.push(body);
         return Promise.resolve({ ok: true });
@@ -992,4 +1014,88 @@ it("renders external display_to_user entries, quick-reply suggestions, and persi
 
   await waitFor(() => expect(answeredRequests).toHaveLength(1));
   await waitFor(() => expect(readCalls).toEqual([{ up_to_id: 9 }]));
+});
+
+it("loads live steps, refreshes them on SSE wakeups, and hides cleanly on 404/405 legacy hosts", async () => {
+  let stepsSnapshot: {
+    steps: { title: string; status: string; blocked_reason: string | null; status_changed_at: string }[];
+    updated_at: string | null;
+    max_visible_items: number;
+  } | { status: 404 | 405 } = {
+    steps: [
+      { title: "Inspect host", status: "done", blocked_reason: null, status_changed_at: "2026-12-15T09:00:00Z" },
+      { title: "Run tests", status: "in_progress", blocked_reason: null, status_changed_at: "2026-12-15T09:01:00Z" },
+    ],
+    updated_at: "2026-12-15T09:01:00Z",
+    max_visible_items: 6,
+  };
+  let emit: ((frame: LiveChatFrame) => void) | undefined;
+  let timelineReads = 0;
+  const scope = { roster: null, liveAgents: new Map([[agent.agent, agent]]) };
+  const client = createLiveChatClient(
+    () => scope,
+    (path) => {
+      if (path.includes("/questions?")) return Promise.resolve({ open: [] });
+      if (path.includes("/steps?")) {
+        if ("status" in stepsSnapshot) {
+          return Promise.reject(new ApiError(stepsSnapshot.status, "Legacy host"));
+        }
+        return Promise.resolve(stepsSnapshot);
+      }
+      timelineReads += 1;
+      return Promise.resolve({ entries: [initial], next_before_id: null });
+    },
+    (_path, signal, push) => new Promise<void>((resolve) => {
+      emit = push;
+      signal.addEventListener("abort", () => resolve(), { once: true });
+    }),
+  );
+
+  function StepsSurface() {
+    const turn = useLiveConversation(agent, client, { storage: window.sessionStorage, subtle: crypto.subtle });
+    return (
+      <>
+        <div data-testid="steps-notice">{turn.status}</div>
+        <AgentStepsCard snapshot={turn.steps} />
+      </>
+    );
+  }
+
+  renderWithProviders(<StepsSurface />, { wallNow: Date.now });
+  expect(await screen.findByText("Run tests")).toBeTruthy();
+  expect(screen.getByTestId("steps-notice").childElementCount).toBe(0);
+  const initialTimelineReads = timelineReads;
+
+  stepsSnapshot = {
+    steps: [
+      { title: "Inspect host", status: "done", blocked_reason: null, status_changed_at: "2026-12-15T09:00:00Z" },
+      { title: "Run tests", status: "blocked", blocked_reason: "Waiting for CI", status_changed_at: "2026-12-15T09:02:00Z" },
+    ],
+    updated_at: "2026-12-15T09:02:00Z",
+    max_visible_items: 6,
+  };
+  act(() => emit?.({ kind: "steps_updated" }));
+  expect(await screen.findByText(/Waiting for CI/)).toBeTruthy();
+  expect(timelineReads).toBe(initialTimelineReads);
+
+  stepsSnapshot = {
+    steps: [
+      { title: "Inspect host", status: "done", blocked_reason: null, status_changed_at: "2026-12-15T09:00:00Z" },
+      { title: "Run tests", status: "done", blocked_reason: null, status_changed_at: "2026-12-15T09:03:00Z" },
+    ],
+    updated_at: "2026-12-15T09:03:00Z",
+    max_visible_items: 6,
+  };
+  act(() => emit?.({ kind: "timeline_head" }));
+  await waitFor(() => expect(screen.queryByText(/Waiting for CI/)).toBeNull());
+  expect(screen.getByText("Run tests")).toBeTruthy();
+
+  stepsSnapshot = { status: 404 };
+  act(() => emit?.({ kind: "steps_updated" }));
+  await waitFor(() => expect(screen.queryByTestId("agent-steps")).toBeNull());
+  expect(screen.getByTestId("steps-notice").childElementCount).toBe(0);
+
+  stepsSnapshot = { status: 405 };
+  act(() => emit?.({ kind: "steps_updated" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
 });

@@ -1,0 +1,11 @@
+exports = ["model.py", "owner_store.py", "render.py"]
+
+[uses]
+"owner_store.py" = ["model.py"]
+"render.py" = ["model.py"]
+"tests" = ["model.py", "owner_store.py", "render.py"]
+
+[purity]
+"__init__.py" = "strict"
+"model.py" = "strict"
+"render.py" = "strict"

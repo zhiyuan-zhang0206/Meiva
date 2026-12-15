@@ -44,6 +44,7 @@ from .interactions.runtime_overrides import (
     open_runtime_harnesses,
     runtime_route,
 )
+from .interactions.steps import OwnerSteps
 from .interactions.timeline_turn import timeline_sender_lookup
 from .interactions.usage_ledger import OwnerUsageLedgerService, build_usage_ledger
 from .owner_sdk import OwnerSDKServer, owner_sdk_socket_path, serve_owner_sdk
@@ -308,8 +309,18 @@ async def serve_owner(
         )
         watch = _start_live_chat(process, active)
         shells = OwnerShells(writes, home, process.clock.now, token_factory=process.read_nonce)
+        steps = OwnerSteps(writes, process.clock.now)
         sdk = await _start_sdk(
-            serving, process, writes, peer, home, provisioned.aliases, delivery, watch, shells
+            serving,
+            process,
+            writes,
+            peer,
+            home,
+            provisioned.aliases,
+            delivery,
+            watch,
+            shells,
+            steps,
         )
         harness = await open_runtime_harnesses(
             runtime,
@@ -541,6 +552,7 @@ async def _run_live_services(
             workspaces={entry.agent: entry.workspace for entry in config.agents},
             linked_files=process.linked_files,
             questions=OwnerQuestions(writes, process.clock.now),
+            steps=OwnerSteps(writes, process.clock.now),
             models=harness.models,
             prove_reconciliation=harness.prove_reconciliation,
             usage_activity=lambda agent, hours, authorize: usage_ledger.query_activity(
@@ -686,6 +698,7 @@ async def _start_sdk(
     delivery: AgentMessageDelivery | None,
     watch: LiveChatWatch | None,
     shells: OwnerShells,
+    steps: OwnerSteps,
 ) -> OwnerSDKServer | None:
     targets = process.config.approved_schedule_targets()
     if not (process.config.enable_sdk or targets):
@@ -721,6 +734,7 @@ async def _start_sdk(
         if watch is None
         else lambda agent, generation: watch.publish(agent, generation, TimelineHead()),
         shells=shells,
+        steps=steps,
     )
     return await serving.enter_async_context(serve_owner_sdk(authority, euid=process.euid))
 

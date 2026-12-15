@@ -749,3 +749,45 @@ it("shows external agent badge, host, status, unread count, and display_to_user 
   expect(screen.getByTestId("header-unread-count").textContent).toBe("2 unread");
   expect(screen.getByTestId("composer").getAttribute("data-suggestion")).toBe("Approve|Request changes");
 });
+
+it("renders AgentStepsCard above the composer in HomePageView when continuation.steps has items", () => {
+  const api = liveRosterApi(() => Promise.resolve(Response.json({ agents: [] })));
+  const props = homePageProps();
+  const continuation: LiveContinuationView = {
+    address: 405,
+    agent: "0190a000-0000-7000-8000-000000000305",
+    generation: 2,
+    label: "an agent",
+    available: true,
+    loading: false,
+    items: [],
+    status: null,
+    hasActiveWork: true,
+    canSend: true,
+    canStop: true,
+    hasMoreOlder: false,
+    loadingOlder: false,
+    readerLoadingOlder: false,
+    loadOlder: vi.fn(),
+    submit: vi.fn().mockResolvedValue(true),
+    stop: vi.fn(),
+    readDocument: vi.fn(),
+    steps: {
+      steps: [
+        { title: "Build UI", status: "done", blocked_reason: null, status_changed_at: "2026-12-15T09:00:00Z" },
+        { title: "Verify tests", status: "in_progress", blocked_reason: null, status_changed_at: "2026-12-15T09:01:00Z" },
+      ],
+      updated_at: "2026-12-15T09:01:00Z",
+      max_visible_items: 6,
+    },
+  };
+  wrap(
+    <ApiProvider api={api} frozenChat>
+      <HomePageView {...props} selectedAddress={405} continuation={continuation} />
+    </ApiProvider>,
+  );
+  const stepsCard = screen.getByTestId("agent-steps");
+  const composer = screen.getByTestId("composer");
+  expect(screen.getByText("Verify tests")).toBeTruthy();
+  expect(Boolean(stepsCard.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+});

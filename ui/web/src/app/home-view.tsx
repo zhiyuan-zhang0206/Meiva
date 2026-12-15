@@ -14,6 +14,7 @@ import { CodeHighlighterPreloader } from "@/components/content/code-highlighter-
 import type { Composer as ComposerComponent, StageQueueBatch } from "@/components/conversation/composer";
 import { PendingQuestions, QuestionPanel } from "@/components/conversation/pending-questions";
 import { PendingStrip } from "@/components/conversation/pending-strip";
+import { AgentStepsCard } from "@/components/conversation/steps/agent-steps";
 import type { UploadButton as UploadButtonComponent } from "@/components/conversation/upload-button";
 import { CurrentSharedContextPanel, type SharedContextPanel as ContextPanelComponent } from "@/components/context/shared-context-panel";
 import { ContextPanelToggle } from "@/components/shell/context-panel-toggle";
@@ -788,6 +789,13 @@ function HomeContent({
               )}
               <div className="relative">
                 {resumed?.status}
+                {resumed && (
+                  <AgentStepsCard
+                    key={`steps:${resumed.agent}:${resumed.generation}`}
+                    snapshot={resumed.steps}
+                    maxWidthCss={composerMaxWidth}
+                  />
+                )}
                 {resumed?.answerQuestions && resumed.replaceQuestions && resumed.refreshQuestions && (
                   <QuestionPanel
                     key={`${resumed.agent}:${resumed.generation}`}

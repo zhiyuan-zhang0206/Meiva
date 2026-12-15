@@ -1,8 +1,9 @@
-import type { AgentInspectStatistics, AgentUuid, AnswerQuestions, LiveChatViewChange, LiveWorkspaceDocumentKind, OwnerQuoteInput } from "@/lib/contracts/types";
+import type { AgentInspectStatistics, AgentStepsSnapshot, AgentUuid, AnswerQuestions, LiveChatViewChange, LiveWorkspaceDocumentKind, OwnerQuoteInput } from "@/lib/contracts/types";
 
 import { ApiError } from "../gateway/plans";
 import { record } from "./wire-values";
 import { readLiveQuestions } from "./live-question-wire";
+import { parseAgentStepsSnapshot } from "./live-steps-wire";
 import type { LiveChatFrame } from "./live-stream";
 import { ownerFileBlob, readWorkspaceFile, readWorkspaceList, stageOwnerAttachment, type OwnerAttachmentUpload, type OwnerWorkspace } from "./owner-files";
 import {
@@ -186,6 +187,22 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       const payload = await request(resource(row, "questions", query), signal);
       requireScope(session, row);
       return readLiveQuestions(payload);
+    },
+    async steps(row: LiveChatAgent, signal?: AbortSignal): Promise<AgentStepsSnapshot | undefined> {
+      const session = authorize();
+      requireScope(session, row);
+      const query = new URLSearchParams({ generation: String(row.generation) });
+      try {
+        const payload = await request(resource(row, "steps", query), signal);
+        requireScope(session, row);
+        return parseAgentStepsSnapshot(payload);
+      } catch (error: unknown) {
+        if (error instanceof ApiError && (error.status === 404 || error.status === 405)) {
+          requireScope(session, row);
+          return undefined;
+        }
+        throw error;
+      }
     },
     async answerQuestions(row: LiveChatAgent, answers: AnswerQuestions, key: string) {
       const session = authorize();
