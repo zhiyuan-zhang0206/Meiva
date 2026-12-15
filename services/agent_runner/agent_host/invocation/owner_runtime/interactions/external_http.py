@@ -10,7 +10,7 @@ from sqlite3 import Connection
 from typing import Protocol
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import TypeAdapter
 
 from base.agents.inbox.owner_write import OperationKey
 from base.api_contracts.live_chat import (
@@ -18,8 +18,8 @@ from base.api_contracts.live_chat import (
     LiveChatEvent,
     LiveWatchPage,
     TimelineHead,
+    is_chat_view_action,
 )
-from base.api_contracts.runtime_event import MAX_SEQ
 from base.api_contracts.user_delivery import AgentStepsSnapshot
 from base.cluster.authority.peer_contract.trust import canonical_json
 from base.daemon.health import RouteHandler
@@ -36,6 +36,7 @@ from ..host_db import (
     WorkStepInput,
 )
 from ..host_db.external_work_steps import utc_iso_or_none
+from ..peer.chat_view import ChatViewSubmission
 from ..peer.operator_wire import ScopedOperatorCall
 from .operator_contracts import (
     OperatorAnswerQuestions,
@@ -77,13 +78,6 @@ def parse_work_step_inputs(steps: Sequence[Mapping[str, object]]) -> list[WorkSt
             )
         )
     return out
-
-
-class _MarkDisplaysReadPayload(BaseModel):
-    model_config = ConfigDict(extra="ignore", strict=True)
-
-    agent: UUID
-    up_to_id: int | None = Field(default=None, ge=1, le=MAX_SEQ)
 
 
 @dataclass(slots=True)
@@ -151,7 +145,7 @@ def external_roster_rows(
     for ext in store.list_agents(conn):
         trimmed_label = ext.label.strip()[:256]
         status = ext.status if ext.status in {"online", "running", "idling"} else "online"
-        unread_count = store.unread_display_count(conn, ext.uuid)
+        chat_view = store.read_chat_view(conn, ext.uuid)
         rows.append(
             {
                 "agent": ext.uuid,
@@ -163,12 +157,15 @@ def external_roster_rows(
                 "status": status,
                 "client_name": ext.client_name,
                 "last_seen_at": ext.last_seen_at,
-                "unread_count": unread_count,
+                "chat_view": chat_view.model_dump(mode="json"),
                 "label": trimmed_label if trimmed_label else None,
                 "capabilities": {
                     "submit": True,
                     "stop": False,
-                    "mark_displays_read": True,
+                    "set_chat_visibility": True,
+                    "advance_chat_seen": True,
+                    "mark_chat_unread": True,
+                    "clear_chat_unread": True,
                 },
             }
         )
@@ -345,10 +342,10 @@ def _build_reply_timeline_entry(
         "input_source": "other",
         "reply": record.content,
         "reply_created_at": record.created_at,
+        "publication_id_decimal": str(record.id),
         "entry_kind": "display_to_user",
         "display_id": record.id,
         "suggestions": list(record.suggestions),
-        "unread": record.read_at is None,
     }
     if attached:
         reply_entry.update(_work_span_fields(attached, active=False))
@@ -567,83 +564,85 @@ async def _handle_question_action(
 
         return operator_json(200, {"open": await asyncio.to_thread(read_qs)})
 
-    if action == "answer_questions":
-        ans_req = OperatorAnswerQuestions.model_validate_json(raw)
-        if ans_req.agent != agent_uuid:
-            raise ValueError("operator questions target a different Agent")
-        now_iso = bridge.now_iso()
-
-        def apply_answers() -> tuple[int, int, bool, str] | list[dict[str, object]]:
-            with bridge.open_db() as conn:
-                res = bridge.store.answer_questions(
-                    conn,
-                    agent_uuid=ext.uuid,
-                    body=ans_req.answers,
-                    operation_key=ans_req.operation_key,
-                    from_principal="user",
-                    now=now_iso,
-                )
-                if isinstance(res, list):
-                    return [q.model_dump(mode="json") for q in res]
-                db_id, inserted = res
-                entries_asc, id_map = external_timeline_entries(conn, ext.uuid)
-                content = ""
-                seq_id = id_map.get(db_id, db_id)
-                for row in entries_asc:
-                    if row.get("inbox_id") == seq_id and isinstance(row.get("input"), str):
-                        content = str(row["input"])
-                        break
-                return db_id, seq_id, inserted, content
-
-        outcome = await asyncio.to_thread(apply_answers)
-        if isinstance(outcome, list):
-            return operator_json(409, {"code": "questions_changed", "open": outcome})
-        db_id, seq_id, inserted, content = outcome
-        if inserted:
-            _publish_inbox_event(
-                bridge,
-                ext,
-                db_inbox_id=db_id,
-                from_principal="user",
-                content=content,
-                operation_key=ans_req.operation_key,
-                created_at=now_iso,
-            )
-            bridge.external_watch.publish(agent_uuid)
-        return operator_json(
-            200,
-            {
-                "agent": ext.uuid,
-                "generation": 0,
-                "operation_key": ans_req.operation_key,
-                "inbox_id": seq_id,
-            },
-        )
-
-    req = _MarkDisplaysReadPayload.model_validate_json(raw)
-    if req.agent != agent_uuid:
-        raise ValueError("operator display read targets a different Agent")
+    ans_req = OperatorAnswerQuestions.model_validate_json(raw)
+    if ans_req.agent != agent_uuid:
+        raise ValueError("operator questions target a different Agent")
     now_iso = bridge.now_iso()
 
-    def mark_read() -> tuple[int, int]:
+    def apply_answers() -> tuple[int, int, bool, str] | list[dict[str, object]]:
         with bridge.open_db() as conn:
-            marked = bridge.store.mark_displays_read(
-                conn, ext.uuid, up_to_id=req.up_to_id, now=now_iso
+            res = bridge.store.answer_questions(
+                conn,
+                agent_uuid=ext.uuid,
+                body=ans_req.answers,
+                operation_key=ans_req.operation_key,
+                from_principal="user",
+                now=now_iso,
             )
-            unread = bridge.store.unread_display_count(conn, ext.uuid)
-        return marked, unread
+            if isinstance(res, list):
+                return [q.model_dump(mode="json") for q in res]
+            db_id, inserted = res
+            entries_asc, id_map = external_timeline_entries(conn, ext.uuid)
+            content = ""
+            seq_id = id_map.get(db_id, db_id)
+            for row in entries_asc:
+                if row.get("inbox_id") == seq_id and isinstance(row.get("input"), str):
+                    content = str(row["input"])
+                    break
+            return db_id, seq_id, inserted, content
 
-    marked, unread = await asyncio.to_thread(mark_read)
-    if marked > 0:
+    outcome = await asyncio.to_thread(apply_answers)
+    if isinstance(outcome, list):
+        return operator_json(409, {"code": "questions_changed", "open": outcome})
+    db_id, seq_id, inserted, content = outcome
+    if inserted:
+        _publish_inbox_event(
+            bridge,
+            ext,
+            db_inbox_id=db_id,
+            from_principal="user",
+            content=content,
+            operation_key=ans_req.operation_key,
+            created_at=now_iso,
+        )
         bridge.external_watch.publish(agent_uuid)
     return operator_json(
         200,
         {
-            "ok": True,
             "agent": ext.uuid,
             "generation": 0,
-            "marked": marked,
-            "unread_count": unread,
+            "operation_key": ans_req.operation_key,
+            "inbox_id": seq_id,
+        },
+    )
+
+
+async def _handle_chat_view(
+    bridge: ExternalHttpBridge,
+    ext: ExternalAgentRecord,
+    agent_uuid: UUID,
+    action: str,
+    raw: bytes,
+) -> JSONAnswer:
+    submission = ChatViewSubmission.model_validate_json(raw)
+    if submission.agent != agent_uuid or submission.command.action != action:
+        raise ValueError("operator view change differs from its scoped action")
+    now_iso = bridge.now_iso()
+
+    def apply_view() -> dict[str, object]:
+        with bridge.open_db() as conn:
+            view = bridge.store.write_chat_view(conn, ext.uuid, submission.command, now=now_iso)
+        return view.model_dump(mode="json")
+
+    view_payload = await asyncio.to_thread(apply_view)
+    bridge.external_watch.publish(agent_uuid)
+    return operator_json(
+        200,
+        {
+            "agent": ext.uuid,
+            "generation": 0,
+            "operation_key": submission.command.operation_key,
+            "chat_view": view_payload,
         },
     )
 
@@ -711,7 +710,10 @@ async def handle_external_http_action(
             },
         )
 
-    if action in {"questions", "answer_questions", "displays_read"}:
+    if is_chat_view_action(action):
+        return await _handle_chat_view(bridge, ext, agent_uuid, action, raw)
+
+    if action in {"questions", "answer_questions"}:
         return await _handle_question_action(bridge, ext, agent_uuid, action, raw)
 
     if action == "steps":

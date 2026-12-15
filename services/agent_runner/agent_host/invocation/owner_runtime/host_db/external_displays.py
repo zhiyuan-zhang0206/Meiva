@@ -6,7 +6,17 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TypeGuard
 
+from base.agents.inbox.owner_write import OperationKey, OperationKeyConflictError
+from base.api_contracts.live_chat import (
+    AdvanceChatSeen,
+    ChatViewState,
+    ChatViewWrite,
+    ClearChatUnread,
+    MarkChatUnread,
+    SetChatVisibility,
+)
 from base.api_contracts.user_delivery import PublishMessage
+from base.cluster.authority.peer_contract.trust import canonical_json
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of, object_sequence
 
@@ -152,73 +162,178 @@ def list_displays(
     return [ExternalReplyItem.from_row(row) for row in rows]
 
 
-def mark_displays_read(
-    conn: sqlite3.Connection,
-    agent_uuid: str,
-    *,
-    up_to_id: int | None = None,
-    now: str,
-) -> int:
-    rows = object_sequence(
-        conn.execute(
-            """
-            SELECT id, agent_uuid, inbox_id, content, reply_key, created_at, suggestions_json, read_at
-            FROM external_agent_replies
-            WHERE agent_uuid = ? AND read_at IS NULL AND (? IS NULL OR id <= ?)
-            ORDER BY id ASC
-            """,
-            (agent_uuid, up_to_id, up_to_id),
-        ).fetchall()
-    )
-    if not rows:
-        return 0
-    cursor = conn.execute(
-        """
-        UPDATE external_agent_replies
-        SET read_at = ?
-        WHERE agent_uuid = ? AND read_at IS NULL AND (? IS NULL OR id <= ?)
-        """,
-        (now, agent_uuid, up_to_id, up_to_id),
-    )
-    for raw_row in rows:
-        item = ExternalReplyItem.from_row(raw_row)
-        _ = append_sync_event(
-            conn,
-            kind="external_reply",
-            entity_key=item.reply_key,
-            payload={
-                "agent_uuid": item.agent_uuid,
-                "inbox_id": item.inbox_id,
-                "content": item.content,
-                "reply_key": item.reply_key,
-                "created_at": item.created_at,
-                "suggestions_json": json.dumps(list(item.suggestions), separators=(",", ":")),
-                "read_at": now,
-            },
-            updated_at=now,
-            compact_entity=False,
-        )
-    return max(0, cursor.rowcount)
-
-
-def unread_display_count(conn: sqlite3.Connection, agent_uuid: str) -> int:
+def _latest_reply_id(conn: sqlite3.Connection, agent_uuid: str) -> int:
     raw = object_of(
         conn.execute(
-            """
-            SELECT COUNT(*)
-            FROM external_agent_replies
-            WHERE agent_uuid = ? AND read_at IS NULL
-            """,
+            "SELECT COALESCE(MAX(id), 0) FROM external_agent_replies WHERE agent_uuid = ?",
             (agent_uuid,),
         ).fetchone
     )
     match raw:
-        case (int() as count,) if not isinstance(count, bool):
-            return count
+        case (int() as latest,) if not isinstance(latest, bool):
+            return latest
         case None:
             return 0
         case _:
-            raise TypeError("expected integer COUNT(*) result")
+            raise TypeError("expected integer MAX(id) result")
+
+
+def _read_chat_view_row(
+    conn: sqlite3.Connection, agent_uuid: str
+) -> tuple[int, int, int | None, int]:
+    raw = object_of(
+        conn.execute(
+            """
+            SELECT hidden, seen_id, manual_unread_revision, next_revision
+            FROM external_chat_view
+            WHERE agent_uuid = ?
+            """,
+            (agent_uuid,),
+        ).fetchone
+    )
+    if raw is None:
+        return 0, 0, None, 1
+    if not _is_row_tuple(raw) or len(raw) != 4:
+        raise TypeError("expected external_chat_view row tuple")
+    return (
+        _require_int(raw[0]),
+        _require_int(raw[1]),
+        _optional_int(raw[2]),
+        _require_int(raw[3]),
+    )
+
+
+def read_external_chat_view(conn: sqlite3.Connection, agent_uuid: str) -> ChatViewState:
+    hidden, seen_id, manual_rev, _ = _read_chat_view_row(conn, agent_uuid)
+    latest_reply = _latest_reply_id(conn, agent_uuid)
+    return ChatViewState(
+        hidden=bool(hidden),
+        unread=manual_rev is not None or latest_reply > seen_id,
+        seen_id=str(seen_id),
+        manual_unread_revision=None if manual_rev is None else str(manual_rev),
+    )
+
+
+def _mutate_external_chat_view(
+    conn: sqlite3.Connection, agent_uuid: str, command: ChatViewWrite, *, now: str
+) -> None:
+    match command:
+        case SetChatVisibility(hidden=hidden):
+            _ = conn.execute(
+                """
+                INSERT INTO external_chat_view (
+                    agent_uuid, hidden, seen_id, manual_unread_revision, next_revision, updated_at
+                ) VALUES (?, ?, 0, NULL, 1, ?)
+                ON CONFLICT(agent_uuid) DO UPDATE SET
+                    hidden = excluded.hidden,
+                    updated_at = excluded.updated_at
+                """,
+                (agent_uuid, int(hidden), now),
+            )
+        case AdvanceChatSeen(up_to_id=position):
+            pos = int(position)
+            latest_reply = _latest_reply_id(conn, agent_uuid)
+            if not 0 < pos <= latest_reply:
+                raise ValueError("seen position must be within the agent's newest delivery")
+            _ = conn.execute(
+                """
+                INSERT INTO external_chat_view (
+                    agent_uuid, hidden, seen_id, manual_unread_revision, next_revision, updated_at
+                ) VALUES (?, 0, ?, NULL, 1, ?)
+                ON CONFLICT(agent_uuid) DO UPDATE SET
+                    seen_id = MAX(external_chat_view.seen_id, excluded.seen_id),
+                    updated_at = excluded.updated_at
+                """,
+                (agent_uuid, pos, now),
+            )
+        case MarkChatUnread():
+            _ = conn.execute(
+                """
+                INSERT INTO external_chat_view (
+                    agent_uuid, hidden, seen_id, manual_unread_revision, next_revision, updated_at
+                ) VALUES (?, 0, 0, 1, 2, ?)
+                ON CONFLICT(agent_uuid) DO UPDATE SET
+                    manual_unread_revision = external_chat_view.next_revision,
+                    next_revision = external_chat_view.next_revision + 1,
+                    updated_at = excluded.updated_at
+                """,
+                (agent_uuid, now),
+            )
+        case ClearChatUnread(observed_revision=revision):
+            _ = conn.execute(
+                """
+                UPDATE external_chat_view
+                SET manual_unread_revision = NULL,
+                    updated_at = ?
+                WHERE agent_uuid = ? AND manual_unread_revision = ?
+                """,
+                (now, agent_uuid, int(revision)),
+            )
+
+
+def write_external_chat_view(
+    conn: sqlite3.Connection, agent_uuid: str, command: ChatViewWrite, *, now: str
+) -> ChatViewState:
+    key = OperationKey(command.operation_key).value
+    command_json = canonical_json(
+        command.model_dump(mode="json", exclude={"operation_key"})
+    ).decode("utf-8")
+    existing = object_of(
+        conn.execute(
+            """
+            SELECT command_json
+            FROM external_chat_view_ops
+            WHERE agent_uuid = ? AND operation_key = ?
+            """,
+            (agent_uuid, key),
+        ).fetchone
+    )
+    if existing is not None:
+        if not _is_row_tuple(existing) or len(existing) != 1:
+            raise TypeError("expected external_chat_view_ops row tuple")
+        if _require_str(existing[0]) != command_json:
+            raise OperationKeyConflictError("Operation key identifies a different view change")
+        return read_external_chat_view(conn, agent_uuid)
+
+    _ = conn.execute("SAVEPOINT external_chat_view_write")
+    try:
+        _mutate_external_chat_view(conn, agent_uuid, command, now=now)
+        view = read_external_chat_view(conn, agent_uuid)
+        _ = conn.execute(
+            """
+            INSERT INTO external_chat_view_ops (
+                agent_uuid, operation_key, command_json, response_json, created_at
+            ) VALUES (?, ?, ?, ?, ?)
+            """,
+            (agent_uuid, key, command_json, view.model_dump_json(), now),
+        )
+        hidden, seen_id, manual_rev, next_rev = _read_chat_view_row(conn, agent_uuid)
+        _ = append_sync_event(
+            conn,
+            kind="external_chat_view",
+            entity_key=agent_uuid,
+            payload={
+                "agent_uuid": agent_uuid,
+                "hidden": hidden,
+                "seen_id": seen_id,
+                "manual_unread_revision": manual_rev,
+                "next_revision": next_rev,
+                "updated_at": now,
+            },
+            updated_at=now,
+            compact_entity=True,
+        )
+        _ = conn.execute("RELEASE external_chat_view_write")
+    except BaseException:
+        if conn.in_transaction:
+            try:
+                _ = conn.execute("ROLLBACK TO external_chat_view_write")
+                _ = conn.execute("RELEASE external_chat_view_write")
+            except sqlite3.Error:
+                conn.close()
+                raise
+        raise
+    return view
 
 
 def read_latest_reply(conn: sqlite3.Connection, agent_uuid: str) -> ExternalReplyItem | None:

@@ -143,17 +143,12 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
   const label = link ? liveConversationLabel(link) : node.label ? `#${node.alias} · ${node.label}` : `#${node.alias}`;
   const { hoverOpen, onMouseEnter, onMouseLeave, dismissHover } = useAgentRowHover(node.key, !link);
   const view = link?.chat_view;
-  const unreadCount = link?.unread_count ?? 0;
   const working = link?.status === "running";
   const titleRef = useSyncedShimmer(working);
   const mayHide = view && link.capabilities?.set_chat_visibility;
   const mayMark = view && link.capabilities?.mark_chat_unread;
-  const hasUnread = (view?.unread ?? false) || unreadCount > 0;
-  const unreadLabel = view?.manual_unread_revision
-    ? t("statusManualUnread")
-    : unreadCount > 0
-      ? t("unreadCount", { count: unreadCount })
-      : t("statusUnread");
+  const hasUnread = view?.unread ?? false;
+  const unreadLabel = view?.manual_unread_revision ? t("statusManualUnread") : t("statusUnread");
   async function change(change: LiveChatViewChange) {
     if (!link || !updateView) return;
     setUpdating(true);
