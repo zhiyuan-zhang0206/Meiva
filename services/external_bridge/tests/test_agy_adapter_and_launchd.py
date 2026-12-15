@@ -139,15 +139,20 @@ def test_registry_adapter_lookup_and_paths(tmp_path: Path) -> None:
         "conv-abc",
         home_dir=tmp_path,
     )
-    assert resolved == (
-        tmp_path
-        / ".gemini"
-        / "antigravity"
-        / "brain"
-        / "conv-abc"
-        / ".system_generated"
-        / "logs"
-        / "transcript.jsonl"
+    expected_logs_dir = (
+        tmp_path / ".gemini" / "antigravity" / "brain" / "conv-abc" / ".system_generated" / "logs"
+    )
+    assert resolved == expected_logs_dir / "transcript_full.jsonl"
+
+    expected_logs_dir.mkdir(parents=True)
+    _ = (expected_logs_dir / "transcript.jsonl").write_text("", encoding="utf-8")
+    assert default_transcript_path("antigravity", "conv-abc", home_dir=tmp_path) == (
+        expected_logs_dir / "transcript_full.jsonl"
+    )
+
+    custom_app = tmp_path / "custom-agy"
+    assert default_transcript_path("antigravity", "conv-abc", app_data_dir=custom_app) == (
+        custom_app / "brain" / "conv-abc" / ".system_generated" / "logs" / "transcript_full.jsonl"
     )
 
 
