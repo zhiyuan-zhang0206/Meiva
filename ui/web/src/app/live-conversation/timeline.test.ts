@@ -6,7 +6,7 @@ import { groupTimelineSegments } from "@/components/timeline/model/segments";
 
 import type { LiveTimelinePage, LiveTurn } from "@/lib/transport/frozen-chat/live-wire";
 
-import { currentTimelineItems, livePendingMessages } from "./timeline";
+import { currentTimelineItems, latestEntrySuggestions, livePendingMessages } from "./timeline";
 
 const agent = "0190a000-0000-7000-8000-000000000001";
 const prior = [
@@ -286,4 +286,29 @@ it("keeps earlier-timestamped reasoning before a steering boundary after a later
     ["inbound_chat", "Steer mid-turn"],
     ["agent_chat", "Post-steer reply"],
   ]);
+});
+
+it("renders proactive external display_to_user entries without an empty user bubble and exposes latest suggestions", () => {
+  const display: LiveTurn = {
+    inbox_id: 30,
+    generation: 0,
+    status: "completed",
+    input: "",
+    input_source: "other",
+    reply: "Deployment check passed.",
+    reply_created_at: "2026-12-15T08:05:00Z",
+    entry_kind: "display_to_user",
+    display_id: 7,
+    suggestions: ["Ship to prod", "Wait"],
+  };
+  const items = currentTimelineItems(undefined, [display], "Unavailable", agent);
+  expect(items).toHaveLength(1);
+  expect(items[0]).toMatchObject({
+    kind: "agent_chat",
+    payload: "Deployment check passed.",
+    user_facing: true,
+    created_at: "2026-12-15T08:05:00Z",
+  });
+  expect(latestEntrySuggestions([display])).toEqual(["Ship to prod", "Wait"]);
+  expect(latestEntrySuggestions([display, { ...fresh, inbox_id: 31, status: "running", reply: null }])).toBeUndefined();
 });

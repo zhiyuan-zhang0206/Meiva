@@ -1,9 +1,24 @@
 from __future__ import annotations
 
+import sqlite3
+from contextlib import closing
+from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
 from uuid import UUID
 
+import pytest
+
+from base.agents.inbox.owner_write import OperationKeyConflictError
+from base.api_contracts.ask import AnswerQuestions, AskBatch, AskQuestion, QuestionResult
+from base.api_contracts.question import (
+    ChoiceQuestion,
+    QuestionAnswer,
+    QuestionOption,
+    QuestionType,
+    TextQuestion,
+)
+from base.host.boundary.untyped import object_sequence
 from services.agent_runner.agent_host.invocation.owner_runtime.host_db.external_agents import (
     ExternalAgentStore,
 )
@@ -14,6 +29,9 @@ from services.agent_runner.agent_host.invocation.owner_runtime.host_db.migrate i
 from services.agent_runner.agent_host.invocation.owner_runtime.host_db.outbox import (
     apply_peer_sync_batch,
     read_outbox_since,
+)
+from services.agent_runner.agent_host.invocation.owner_runtime.host_db.schema import (
+    HOST_SCHEMA_VERSION,
 )
 
 
@@ -183,3 +201,441 @@ def test_oauth_client_code_and_token_lifecycle(tmp_path: Path) -> None:
             )
             is None
         )
+
+
+def _create_legacy_v2_db(db_path: Path, agent_uuid: str) -> None:
+    with closing(sqlite3.connect(db_path)) as legacy:
+        _ = legacy.execute(
+            "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL) STRICT"
+        )
+        _ = legacy.execute(
+            """
+            CREATE TABLE external_agent_replies (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                agent_uuid TEXT NOT NULL,
+                inbox_id INTEGER,
+                content TEXT NOT NULL,
+                reply_key TEXT NOT NULL UNIQUE,
+                created_at TEXT NOT NULL
+            ) STRICT
+            """
+        )
+        _ = legacy.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (2, '2026-12-01T00:00:00Z')"
+        )
+        _ = legacy.execute(
+            """
+            INSERT INTO external_agent_replies (agent_uuid, inbox_id, content, reply_key, created_at)
+            VALUES (?, NULL, 'Legacy reply', 'legacy-key-1', '2026-12-01T00:01:00Z')
+            """,
+            (agent_uuid,),
+        )
+        legacy.commit()
+
+
+def _migration_versions(conn: sqlite3.Connection) -> list[int]:
+    return [
+        row[0]
+        for row in object_sequence(
+            conn.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall()
+        )
+        if isinstance(row, tuple) and row and isinstance(row[0], int)
+    ]
+
+
+def _table_names(conn: sqlite3.Connection) -> set[str]:
+    return {
+        row[0]
+        for row in object_sequence(
+            conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+        )
+        if isinstance(row, tuple) and row and isinstance(row[0], str)
+    }
+
+
+def test_v2_to_v3_migration_adds_reply_columns_and_question_tables(tmp_path: Path) -> None:
+    state_dir = tmp_path / "v2_state"
+    state_dir.mkdir()
+    db_path = state_dir / "host.db"
+    agent_uuid = str(UUID("0190a000-0000-7000-8000-000000009010"))
+    _create_legacy_v2_db(db_path, agent_uuid)
+
+    assert HOST_SCHEMA_VERSION == 4
+    assert ensure_host_db(state_dir, applied_at="2026-12-15T12:00:00Z") == db_path
+    assert ensure_host_db(state_dir, applied_at="2026-12-15T12:05:00Z") == db_path
+
+    store = ExternalAgentStore()
+    with host_db_connection(db_path) as conn:
+        assert _migration_versions(conn) == [2, 4]
+        assert {"external_agent_questions", "external_question_operations"}.issubset(
+            _table_names(conn)
+        )
+        displays = store.list_displays(conn, agent_uuid)
+        assert len(displays) == 1
+        assert displays[0].content == "Legacy reply"
+        assert displays[0].suggestions == ()
+        assert displays[0].read_at is None
+
+
+def test_update_label_validation_and_peer_sync(tmp_path: Path) -> None:
+    db_a = ensure_host_db(tmp_path / "mini" / "state")
+    db_b = ensure_host_db(tmp_path / "air" / "state")
+    store = ExternalAgentStore()
+    agent_uuid = str(UUID("0190a000-0000-7000-8000-000000009020"))
+
+    with host_db_connection(db_a) as conn:
+        created = store.claim_identity(
+            conn,
+            client_name="codex-ext",
+            label="Codex Initial",
+            harness="codex",
+            connected_host="mini",
+            now="2026-12-15T12:00:00Z",
+            allocate_uuid=lambda: agent_uuid,
+        )
+        renamed = store.update_label(
+            conn,
+            agent_uuid=created.uuid,
+            label="  Codex Renamed  ",
+            now="2026-12-15T12:01:00Z",
+        )
+        assert renamed.label == "Codex Renamed"
+        assert renamed.last_seen_at == "2026-12-15T12:01:00Z"
+
+        with pytest.raises(ValueError, match="blank"):
+            _ = store.update_label(
+                conn, agent_uuid=created.uuid, label="   ", now="2026-12-15T12:01:00Z"
+            )
+        with pytest.raises(KeyError):
+            _ = store.update_label(
+                conn, agent_uuid="missing-uuid", label="Valid", now="2026-12-15T12:01:00Z"
+            )
+        events, _ = read_outbox_since(conn, since_seq=0)
+
+    with host_db_connection(db_b) as conn_b:
+        _ = apply_peer_sync_batch(
+            conn_b,
+            peer_host="mini",
+            events=events,
+            latest_seq=0,
+            observed_at="2026-12-15T12:06:00Z",
+        )
+        synced_agent = store.get_by_uuid(conn_b, agent_uuid)
+        assert synced_agent is not None
+        assert synced_agent.label == "Codex Renamed"
+
+
+def _assert_synced_displays(
+    conn_b: sqlite3.Connection, store: ExternalAgentStore, agent_uuid: str
+) -> None:
+    assert store.unread_display_count(conn_b, agent_uuid) == 0
+    synced_displays = store.list_displays(conn_b, agent_uuid)
+    assert len(synced_displays) == 2
+    assert synced_displays[0].content == "Follow-up note"
+    assert synced_displays[0].read_at == "2026-12-15T12:05:00Z"
+    assert synced_displays[1].suggestions == ("Approve", "Request changes")
+    assert synced_displays[1].read_at == "2026-12-15T12:04:00Z"
+
+
+def test_display_to_user_read_state_and_peer_sync(tmp_path: Path) -> None:
+    db_a = ensure_host_db(tmp_path / "mini" / "state")
+    db_b = ensure_host_db(tmp_path / "air" / "state")
+    store = ExternalAgentStore()
+    agent_uuid = str(UUID("0190a000-0000-7000-8000-000000009021"))
+
+    with host_db_connection(db_a) as conn:
+        first = store.display_to_user(
+            conn,
+            agent_uuid=agent_uuid,
+            content="Ready for review",
+            suggestions=("Approve", "Request changes"),
+            reply_key="disp-1",
+            now="2026-12-15T12:02:00Z",
+        )
+        dup = store.display_to_user(
+            conn,
+            agent_uuid=agent_uuid,
+            content="Ready for review",
+            suggestions=("Approve", "Request changes"),
+            reply_key="disp-1",
+            now="2026-12-15T12:02:00Z",
+        )
+        assert dup == first
+        assert first.suggestions == ("Approve", "Request changes")
+        assert first.read_at is None
+
+        second = store.display_to_user(
+            conn,
+            agent_uuid=agent_uuid,
+            content="Follow-up note",
+            reply_key="disp-2",
+            now="2026-12-15T12:03:00Z",
+        )
+        assert store.unread_display_count(conn, agent_uuid) == 2
+        assert [item.id for item in store.list_displays(conn, agent_uuid, limit=10)] == [
+            second.id,
+            first.id,
+        ]
+        with pytest.raises(ValueError):
+            _ = store.display_to_user(
+                conn,
+                agent_uuid=agent_uuid,
+                content=None,
+                suggestions=("Invalid",),
+                reply_key="disp-bad",
+                now="2026-12-15T12:03:30Z",
+            )
+        assert (
+            store.mark_displays_read(
+                conn, agent_uuid, up_to_id=first.id, now="2026-12-15T12:04:00Z"
+            )
+            == 1
+        )
+        assert store.unread_display_count(conn, agent_uuid) == 1
+        assert store.mark_displays_read(conn, agent_uuid, now="2026-12-15T12:05:00Z") == 1
+        events, _ = read_outbox_since(conn, since_seq=0)
+
+    with host_db_connection(db_b) as conn_b:
+        _ = apply_peer_sync_batch(
+            conn_b,
+            peer_host="mini",
+            events=events,
+            latest_seq=0,
+            observed_at="2026-12-15T12:06:00Z",
+        )
+        _assert_synced_displays(conn_b, store, agent_uuid)
+
+
+def _sample_ask_batch() -> AskBatch:
+    return AskBatch(
+        questions=[
+            AskQuestion(
+                title="Target environment",
+                content="Where should this deploy?",
+                question=ChoiceQuestion(
+                    type=QuestionType.SINGLE_SELECT,
+                    options=[
+                        QuestionOption(id="staging", label="Staging"),
+                        QuestionOption(id="prod", label="Production"),
+                    ],
+                ),
+            ),
+            AskQuestion(
+                title="Feature flags",
+                question=ChoiceQuestion(
+                    type=QuestionType.MULTI_SELECT,
+                    options=[
+                        QuestionOption(id="fast", label="Fast path"),
+                        QuestionOption(id="audit", label="Audit log"),
+                    ],
+                ),
+            ),
+            AskQuestion(
+                title="Release note",
+                question=TextQuestion(type=QuestionType.TEXT, note_suggestion="Optional summary"),
+            ),
+            AskQuestion(title="Extra check", question=TextQuestion(type=QuestionType.TEXT)),
+        ]
+    )
+
+
+def _assert_answer_inbox(
+    conn: sqlite3.Connection,
+    store: ExternalAgentStore,
+    agent_uuid: str,
+    inbox_id: int,
+    q_single: int,
+    q_multi: int,
+    q_text: int,
+) -> None:
+    inbox_items = store.read_inbox(conn, agent_uuid, unread_only=True)
+    assert len(inbox_items) == 1
+    assert inbox_items[0].id == inbox_id
+    assert inbox_items[0].from_principal == "user"
+    assert f'Re: question #{q_single} "Target environment"' in inbox_items[0].content
+    assert f'Re: question #{q_multi} "Feature flags"' in inbox_items[0].content
+    assert (
+        f'Re: question #{q_text} "Release note"\n\nSkipped by the user.' in inbox_items[0].content
+    )
+
+
+def test_external_questions_ask_close_answer_and_idempotency(tmp_path: Path) -> None:
+    db_path = ensure_host_db(tmp_path / "state")
+    store = ExternalAgentStore()
+    agent_uuid = str(UUID("0190a000-0000-7000-8000-000000009030"))
+    asked_at = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
+    batch = _sample_ask_batch()
+
+    with host_db_connection(db_path) as conn:
+        res1 = store.ask_questions(
+            conn, agent_uuid=agent_uuid, body=batch, operation_key="ask-1", now=asked_at
+        )
+        res2 = store.ask_questions(
+            conn, agent_uuid=agent_uuid, body=batch, operation_key="ask-1", now=asked_at
+        )
+        assert res2.ids == res1.ids
+        assert len(res1.ids) == 4
+
+        q_single, q_multi, q_text, q_withdraw = res1.ids
+        store.close_question(
+            conn, agent_uuid=agent_uuid, question_id=q_withdraw, now="2026-12-15T12:01:00Z"
+        )
+        store.close_question(
+            conn, agent_uuid=agent_uuid, question_id=q_withdraw, now="2026-12-15T12:01:30Z"
+        )
+        assert [q.id for q in store.list_open_questions(conn, agent_uuid)] == [
+            q_single,
+            q_multi,
+            q_text,
+        ]
+
+        stale = store.answer_questions(
+            conn,
+            agent_uuid=agent_uuid,
+            body=AnswerQuestions(
+                expected_ids=[q_single, q_multi],
+                results=[
+                    QuestionResult(id=q_single, skip=True),
+                    QuestionResult(id=q_multi, skip=True),
+                ],
+            ),
+            operation_key="ans-stale",
+            now="2026-12-15T12:02:00Z",
+        )
+        assert isinstance(stale, list)
+        assert [q.id for q in stale] == [q_single, q_multi, q_text]
+
+        answer_body = AnswerQuestions(
+            expected_ids=[q_single, q_multi, q_text],
+            results=[
+                QuestionResult(
+                    id=q_single,
+                    answer=QuestionAnswer(option_ids=["staging"], comment="Start safely"),
+                ),
+                QuestionResult(id=q_multi, reply="1,2\nEnable both"),
+                QuestionResult(id=q_text),
+            ],
+        )
+        ans_res = store.answer_questions(
+            conn,
+            agent_uuid=agent_uuid,
+            body=answer_body,
+            operation_key="ans-1",
+            now="2026-12-15T12:03:00Z",
+        )
+        assert isinstance(ans_res, tuple)
+        inbox_id, inserted = ans_res
+        assert inserted is True
+        assert store.list_open_questions(conn, agent_uuid) == []
+
+        replay_res = store.answer_questions(
+            conn,
+            agent_uuid=agent_uuid,
+            body=answer_body,
+            operation_key="ans-1",
+            now="2026-12-15T12:03:05Z",
+        )
+        assert replay_res == (inbox_id, False)
+        _assert_answer_inbox(conn, store, agent_uuid, inbox_id, q_single, q_multi, q_text)
+
+
+def test_external_questions_conflicts_and_open_cap(tmp_path: Path) -> None:
+    db_path = ensure_host_db(tmp_path / "state")
+    store = ExternalAgentStore()
+    agent_uuid = str(UUID("0190a000-0000-7000-8000-000000009031"))
+    asked_at = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
+
+    with host_db_connection(db_path) as conn:
+        with pytest.raises(ValueError, match="Other is not an option"):
+            _ = store.ask_questions(
+                conn,
+                agent_uuid=agent_uuid,
+                body=AskBatch(
+                    questions=[
+                        AskQuestion(
+                            title="Legacy",
+                            question=ChoiceQuestion(
+                                type=QuestionType.SINGLE_SELECT,
+                                options=[QuestionOption(id="a", label="A")],
+                                allow_other=True,
+                            ),
+                        )
+                    ]
+                ),
+                operation_key="ask-bad-other",
+                now=asked_at,
+            )
+
+        res1 = store.ask_questions(
+            conn,
+            agent_uuid=agent_uuid,
+            body=AskBatch(
+                questions=[
+                    AskQuestion(title="First", question=TextQuestion(type=QuestionType.TEXT))
+                ]
+            ),
+            operation_key="ask-conflict",
+            now=asked_at,
+        )
+        qid = res1.ids[0]
+        with pytest.raises(OperationKeyConflictError):
+            _ = store.ask_questions(
+                conn,
+                agent_uuid=agent_uuid,
+                body=AskBatch(
+                    questions=[
+                        AskQuestion(title="Other", question=TextQuestion(type=QuestionType.TEXT))
+                    ]
+                ),
+                operation_key="ask-conflict",
+                now=asked_at,
+            )
+        with pytest.raises(KeyError):
+            store.close_question(
+                conn, agent_uuid=agent_uuid, question_id=999999, now="2026-12-15T12:01:30Z"
+            )
+        ans = store.answer_questions(
+            conn,
+            agent_uuid=agent_uuid,
+            body=AnswerQuestions(expected_ids=[qid], results=[QuestionResult(id=qid, skip=True)]),
+            operation_key="ans-conflict",
+            now="2026-12-15T12:02:00Z",
+        )
+        assert isinstance(ans, tuple)
+        with pytest.raises(OperationKeyConflictError):
+            _ = store.answer_questions(
+                conn,
+                agent_uuid=agent_uuid,
+                body=AnswerQuestions(
+                    expected_ids=[qid], results=[QuestionResult(id=qid, reply="later")]
+                ),
+                operation_key="ans-conflict",
+                now="2026-12-15T12:02:10Z",
+            )
+        with pytest.raises(ValueError, match="already resolved"):
+            store.close_question(
+                conn, agent_uuid=agent_uuid, question_id=qid, now="2026-12-15T12:02:20Z"
+            )
+
+        thirty_two = AskBatch(
+            questions=[
+                AskQuestion(title=f"Q{idx}", question=TextQuestion(type=QuestionType.TEXT))
+                for idx in range(32)
+            ]
+        )
+        capped = store.ask_questions(
+            conn, agent_uuid=agent_uuid, body=thirty_two, operation_key="ask-32", now=asked_at
+        )
+        assert len(capped.ids) == 32
+        with pytest.raises(ValueError, match="Too many open questions"):
+            _ = store.ask_questions(
+                conn,
+                agent_uuid=agent_uuid,
+                body=AskBatch(
+                    questions=[
+                        AskQuestion(title="Q33", question=TextQuestion(type=QuestionType.TEXT))
+                    ]
+                ),
+                operation_key="ask-33",
+                now=asked_at,
+            )

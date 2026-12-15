@@ -4,6 +4,7 @@ import type { ComponentType } from "react";
 import { expect, it, vi } from "vitest";
 
 import { Composer } from "@/components/conversation/composer";
+import { QuestionPanel } from "@/components/conversation/pending-questions";
 import { PendingStrip } from "@/components/conversation/pending-strip";
 import { TimelineView } from "@/components/timeline";
 import { formatAbsolute } from "@/lib/format/time";
@@ -474,7 +475,7 @@ function renderPendingConversation({ upload = false } = {}) {
           quoteSelection={{ quote, revision: 1 }}
           quoteAddress={row.agent}
           onSend={turn.submit}
-          onStop={turn.stop}
+          onStop={() => turn.stop()}
           canSend={turn.canSend}
           ownerUploads={upload ? ownerUploads : undefined}
           stageQueue={upload ? stageQueue : undefined}
@@ -884,4 +885,111 @@ it("keeps ticking the Working for Xs timer every second when a first tool call f
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("renders external display_to_user entries, quick-reply suggestions, and persistent ask questions", async () => {
+  const externalAgent: LiveChatAgent = {
+    agent: "0190a000-0000-7000-8000-000000009001",
+    alias: "9001",
+    label: "Claude Duet",
+    kind: "external",
+    generation: 0,
+    node: "mac-mini",
+    harness: "claude_duet",
+    status: "online",
+    unread_count: 1,
+    capabilities: { submit: true, stop: false, mark_displays_read: true },
+  };
+  const displayTurn: LiveTurn = {
+    inbox_id: 1,
+    inbox_id_decimal: "1",
+    generation: 0,
+    input: "",
+    input_source: "other",
+    status: "completed",
+    reply: "Ready for rollout approval.",
+    reply_created_at: "2026-12-15T08:00:00Z",
+    entry_kind: "display_to_user",
+    display_id: 9,
+    suggestions: ["Approve rollout", "Abort"],
+    unread: true,
+  };
+  let openQuestions = [
+    {
+      id: 42,
+      title: "Select target environment",
+      content: "Choose where to deploy.",
+      created_at: "2026-12-15T08:00:05Z",
+      question: {
+        type: "single_select" as const,
+        allow_other: false as const,
+        options: [
+          { id: "staging", label: "Staging" },
+          { id: "prod", label: "Production" },
+        ],
+      },
+    },
+  ];
+  const answeredRequests: unknown[] = [];
+  const readCalls: unknown[] = [];
+  const scope = { roster: null, liveAgents: new Map([[externalAgent.agent, externalAgent]]) };
+  const client = createLiveChatClient(
+    () => scope,
+    (path, _signal, body) => {
+      if (path.includes("/questions/answers")) {
+        answeredRequests.push(body);
+        openQuestions = [];
+        return Promise.resolve({ agent: externalAgent.agent, generation: 0, operation_key: (body as { operation_key: string }).operation_key, inbox_id: 2 });
+      }
+      if (path.includes("/questions?")) return Promise.resolve({ open: openQuestions });
+      if (path.includes("/displays/read")) {
+        readCalls.push(body);
+        return Promise.resolve({ ok: true });
+      }
+      return Promise.resolve({ entries: [displayTurn], next_before_id: null });
+    },
+    (_path, signal) => new Promise<void>((resolve) => {
+      signal.addEventListener("abort", () => resolve(), { once: true });
+    }),
+  );
+
+  function ExternalSurface() {
+    const turn = useLiveConversation(externalAgent, client, { storage: window.sessionStorage, subtle: crypto.subtle });
+    return (
+      <>
+        <TimelineView items={turn.items} />
+        <QuestionPanel
+          agentId={`${externalAgent.agent}:${externalAgent.generation}`}
+          questions={turn.pendingQuestions}
+          failed={turn.questionsFailed}
+          answer={(body, key) => turn.answerQuestions(body, key)}
+          onSettled={() => turn.refreshQuestions()}
+          onChanged={(open) => turn.replaceQuestions(open)}
+          answerable={turn.canSend}
+        />
+        <Composer
+          diagnostics={{ warn: vi.fn(), error: vi.fn() }}
+          mode={turn.canSend ? "idle" : "disabled"}
+          canSend={turn.canSend}
+          supportsRichDelivery={false}
+          suggestions={turn.suggestions}
+          onSend={(content, files, key, quote) => turn.submit(content, files, key, quote)}
+          onStop={() => turn.stop()}
+        />
+      </>
+    );
+  }
+
+  renderWithProviders(<ExternalSurface />, { wallNow: Date.now });
+  expect(await screen.findByText("Ready for rollout approval.")).toBeTruthy();
+  expect(screen.queryByTestId("user-message-bubble")).toBeNull();
+  const textarea = screen.getByRole("textbox", { name: "Message your agent" });
+  expect(textarea.getAttribute("placeholder")).toBe("[1/2] Approve rollout");
+
+  expect(await screen.findByRole("heading", { name: "Select target environment" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("radio", { name: /Staging/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+
+  await waitFor(() => expect(answeredRequests).toHaveLength(1));
+  await waitFor(() => expect(readCalls).toEqual([{ up_to_id: 9 }]));
 });

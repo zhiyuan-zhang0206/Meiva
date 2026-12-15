@@ -224,7 +224,9 @@ function renderSingleEntry(entry: LiveTurn, unavailable: string, agent: AgentUui
     startedAt: entry.started_at ?? null,
     endedAt: entry.ended_at ?? null,
   };
-  const input = makeInputItem(entry, agent, ownerWorkTurn);
+  const displayOnly = entry.entry_kind === "display_to_user" ||
+    (entry.input === "" && entry.reply !== null && entry.input_source !== "operator");
+  const input = displayOnly ? null : makeInputItem(entry, agent, ownerWorkTurn);
   const settled = entry.status === "completed" && entry.reply !== null;
   const work = (entry.work_items ?? [])
     .filter((item) => !settled || !isPublicWork(item))
@@ -235,7 +237,11 @@ function renderSingleEntry(entry: LiveTurn, unavailable: string, agent: AgentUui
     unavailable,
     agent,
   );
-  return tail ? [input, ...work, tail] : [input, ...work];
+  return [
+    ...(input ? [input] : []),
+    ...work,
+    ...(tail ? [tail] : []),
+  ];
 }
 
 function renderSteeredCohort(cohort: readonly LiveTurn[], unavailable: string, agent: AgentUuid): BackendTimelineItem[] {
@@ -388,6 +394,12 @@ function liveTimelineItems(entries: readonly LiveTurn[], unavailable: string, ag
       : renderSteeredCohort(cohort, unavailable, agent)));
   }
   return items;
+}
+
+export function latestEntrySuggestions(entries: readonly LiveTurn[]): readonly string[] | undefined {
+  const latest = entries.findLast((entry) => entry.status !== "received");
+  if (latest?.reply == null || !latest.suggestions?.length) return undefined;
+  return latest.suggestions;
 }
 
 export function currentLiveTurn(entries: readonly LiveTurn[], row: LiveChatAgent): LiveTurn | null {

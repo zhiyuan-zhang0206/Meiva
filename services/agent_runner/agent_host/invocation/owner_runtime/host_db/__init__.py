@@ -2,10 +2,12 @@ from .external_agents import (
     ExternalAgentRecord,
     ExternalAgentStore,
     ExternalInboxItem,
+    ExternalPendingQuestion,
     ExternalReplyItem,
     ExternalSubscription,
     OAuthClientRecord,
 )
+from .external_schedules import ExternalScheduleRecord, ExternalScheduleStore
 from .migrate import ensure_host_db, host_db_connection
 from .outbox import (
     DEFAULT_OUTBOX_BATCH_LIMIT,
@@ -49,7 +51,10 @@ __all__ = [
     "ExternalAgentRecord",
     "ExternalAgentStore",
     "ExternalInboxItem",
+    "ExternalPendingQuestion",
     "ExternalReplyItem",
+    "ExternalScheduleRecord",
+    "ExternalScheduleStore",
     "ExternalSubscription",
     "HostSyncClient",
     "OAuthClientRecord",

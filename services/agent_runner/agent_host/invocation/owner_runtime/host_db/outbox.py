@@ -643,9 +643,11 @@ def _apply_external_reply(
 ) -> None:
     _ = conn.execute(
         """
-        INSERT OR IGNORE INTO external_agent_replies (
-            agent_uuid, inbox_id, content, reply_key, created_at
-        ) VALUES (?, ?, ?, ?, ?)
+        INSERT INTO external_agent_replies (
+            agent_uuid, inbox_id, content, reply_key, created_at, suggestions_json, read_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(reply_key) DO UPDATE SET
+            read_at = COALESCE(excluded.read_at, external_agent_replies.read_at)
         """,
         (
             _req_str(payload, "agent_uuid"),
@@ -653,6 +655,8 @@ def _apply_external_reply(
             _req_str(payload, "content"),
             _req_str(payload, "reply_key"),
             _opt_str(payload, "created_at") or updated_at,
+            _json_str_field(payload, "suggestions_json", "[]"),
+            _opt_str(payload, "read_at"),
         ),
     )
 

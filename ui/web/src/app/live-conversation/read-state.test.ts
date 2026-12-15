@@ -60,3 +60,32 @@ it("preserves a marker set in the open conversation before its tail is visible",
   await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
   expect(write).toHaveBeenLastCalledWith(row.agent, { action: "advance_chat_seen", up_to_id: "11" });
 });
+
+it("marks external display_to_user updates read once when viewing the conversation tail", async () => {
+  const externalRow: LiveChatAgent = {
+    agent: "0190a000-0000-7000-8000-000000009001",
+    node: "mac-mini",
+    generation: 0,
+    harness: "external_mcp",
+    kind: "external",
+    status: "online",
+    alias: "9001",
+    unread_count: 2,
+    capabilities: { submit: true, stop: false, mark_displays_read: true },
+  };
+  const write = vi.fn().mockResolvedValue(undefined);
+  const markDisplaysRead = vi.fn().mockResolvedValue(undefined);
+  const { result, rerender } = renderHook(
+    ({ agent, displayId }: { agent: LiveChatAgent; displayId: number | null }) =>
+      useLiveReadState(agent, null, write, displayId, markDisplaysRead),
+    { initialProps: { agent: externalRow, displayId: 15 } },
+  );
+  expect(markDisplaysRead).not.toHaveBeenCalled();
+
+  act(() => result.current(true));
+  await waitFor(() => expect(markDisplaysRead).toHaveBeenCalledExactlyOnceWith(externalRow.agent, 15));
+  expect(write).not.toHaveBeenCalled();
+
+  rerender({ agent: { ...externalRow }, displayId: 15 });
+  expect(markDisplaysRead).toHaveBeenCalledTimes(1);
+});

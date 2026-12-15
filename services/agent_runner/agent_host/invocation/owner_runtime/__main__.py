@@ -30,7 +30,7 @@ from services.agent_runner.browser_http.server import BrowserListenerConfig, bui
 
 from ...lifecycle.instance import HeldInstanceLock, take_instance_lock
 from ..provider.owner_turn import OWNER_HARNESS_ENV_KEYS
-from .config import NodeConfig, read_config, read_local_token, require_directory
+from .config import NodeConfig, read_config, read_local_token, require_directory, validate_http_url
 from .peer.peer_worker import digest_local_token
 from .process import OwnerProcess, serve_owner
 from .provider_settings import linked_file_policy
@@ -52,6 +52,25 @@ class _OwnerArguments(argparse.Namespace):
     browser_tls_cert_file: Path | None
     browser_tls_key_file: Path | None
     live_chat_labels_file: Path | None
+    external_mcp_issuer_url: str | None
+
+
+def apply_external_runtime_overrides(
+    config: NodeConfig,
+    *,
+    issuer_url: str | None,
+    environ: Mapping[str, str],
+) -> NodeConfig:
+    updates: dict[str, object] = {}
+    raw_issuer = (
+        issuer_url if issuer_url is not None else environ.get("MEIVA_EXTERNAL_MCP_ISSUER_URL")
+    )
+    if raw_issuer is not None and (issuer_url is not None or raw_issuer.strip()):
+        updates["external_mcp_issuer_url"] = validate_http_url(raw_issuer)
+    raw_mem = environ.get("MEIVA_MEMORY_SEARCH_URI")
+    if raw_mem is not None and raw_mem.strip():
+        updates["memory_search_uri"] = validate_http_url(raw_mem)
+    return config.model_copy(update=updates) if updates else config
 
 
 async def _run(instance: HeldInstanceLock, process: OwnerProcess) -> None:
@@ -229,12 +248,17 @@ def main() -> None:
     _ = parser.add_argument("--browser-tls-cert-file", type=Path, default=None)
     _ = parser.add_argument("--browser-tls-key-file", type=Path, default=None)
     _ = parser.add_argument("--live-chat-labels-file", type=Path, default=None)
+    _ = parser.add_argument("--external-mcp-issuer-url", default=None)
     args = _OwnerArguments()
     _ = parser.parse_args(namespace=args)
     logging.basicConfig(level=logging.INFO)
     home = require_directory(args.home)
     clock = Clock(ClockConfig("UTC", None, message_timestamp_weekday=False), timers=SYSTEM_TIMERS)
-    config = read_config(args.config, home=home)
+    config = apply_external_runtime_overrides(
+        read_config(args.config, home=home),
+        issuer_url=args.external_mcp_issuer_url,
+        environ=os.environ,
+    )
     managed = args.managed_provider_credentials or args.check_managed_provider_credentials
     user_home = Path.home().resolve()
     source, projection = (

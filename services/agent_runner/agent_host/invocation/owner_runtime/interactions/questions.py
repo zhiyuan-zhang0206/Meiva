@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -27,6 +28,8 @@ from services.agent_runner.agent_host.invocation.owner_local import (
     OwnerLocalWrites,
     OwnerScopeCheck,
 )
+
+from .operator_contracts import OperatorAgentTarget, OperatorAnswerQuestions, operator_json
 
 _MAX_OPEN = 32
 _SCHEMA = """
@@ -267,3 +270,57 @@ class OwnerQuestions:
                 _record(conn, generation, "answer", key, digest, _INBOX_ID.dump_json(inbox_id))
         self.writes.waker.wake(agent)
         return ResolvedQuestions(inbox_id, inserted=previous is None)
+
+
+async def apply_operator_questions(
+    questions: OwnerQuestions | None,
+    local_principal: OriginPrincipal,
+    require_agent: Callable[[UUID], UUID],
+    on_changed: Callable[[UUID, int], None],
+    *,
+    action: str,
+    agent: UUID,
+    generation: int,
+    body: bytes,
+    authorize: OwnerScopeCheck,
+) -> tuple[int, bytes, str]:
+    query = (
+        OperatorAgentTarget.model_validate_json(body)
+        if action == "questions"
+        else OperatorAnswerQuestions.model_validate_json(body)
+    )
+    if query.agent != agent:
+        raise ValueError("operator questions target a different Agent")
+    if questions is None:
+        return operator_json(404, {"error": "questions are unavailable"})
+    _ = require_agent(agent)
+    if isinstance(query, OperatorAnswerQuestions):
+        answer = await asyncio.to_thread(
+            questions.answer,
+            agent,
+            query.answers,
+            OperationKey(query.operation_key),
+            local_principal,
+            authorize,
+        )
+        if isinstance(answer, ResolvedQuestions):
+            if answer.inserted:
+                on_changed(agent, generation)
+            return operator_json(
+                200,
+                {
+                    "agent": str(agent),
+                    "generation": generation,
+                    "operation_key": query.operation_key,
+                    "inbox_id": answer.inbox_id,
+                },
+            )
+        return operator_json(
+            409,
+            {
+                "code": "questions_changed",
+                "open": [item.model_dump(mode="json") for item in answer],
+            },
+        )
+    open_questions = await asyncio.to_thread(questions.read, agent, authorize)
+    return operator_json(200, {"open": [item.model_dump(mode="json") for item in open_questions]})

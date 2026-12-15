@@ -2,6 +2,8 @@ import type { components } from "./types-generated";
 
 export type AgentUuid = `${string}-${string}-${string}-${string}-${string}`;
 export type ConversationAddress = number | AgentUuid;
+export type AgentKind = "cluster" | "external";
+export type LiveAgentStatus = "online" | "running" | "idling";
 
 export interface LiveChatViewState {
   readonly hidden: boolean;
@@ -21,17 +23,28 @@ export interface LiveChatCapabilities {
   readonly advance_chat_seen?: boolean;
   readonly mark_chat_unread?: boolean;
   readonly clear_chat_unread?: boolean;
+  readonly mark_displays_read?: boolean;
 }
 
 export interface LiveConversationLink extends Partial<LiveInspectorMetadata> {
   readonly agent: AgentUuid;
   readonly alias?: string | null;
   readonly label?: string | null;
-  readonly status?: "running" | "idling";
+  readonly kind?: AgentKind;
+  readonly status?: LiveAgentStatus;
+  readonly client_name?: string | null;
+  readonly last_seen_at?: string | null;
+  readonly unread_count?: number;
   readonly parent_alias?: string;
   readonly chat_view?: LiveChatViewState | null;
   readonly capabilities?: LiveChatCapabilities;
   readonly ancestors?: readonly { readonly alias: string; readonly label?: string }[];
+}
+
+export function isExternalAgent(agent: Pick<LiveConversationLink, "kind" | "harness">): boolean {
+  if (agent.kind === "external") return true;
+  if (agent.kind === "cluster") return false;
+  return agent.harness === "external_mcp" || agent.harness === "claude_duet";
 }
 
 export type LiveWorkspaceDocumentKind = "to-user" | "ongoing";

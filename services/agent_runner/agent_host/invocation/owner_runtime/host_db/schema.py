@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import sqlite3
-from typing import Final
+from typing import Final, TypeGuard
 
-HOST_SCHEMA_VERSION: Final[int] = 2
+from base.host.boundary.untyped import object_sequence
+
+HOST_SCHEMA_VERSION: Final[int] = 4
 
 _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
     """
@@ -215,10 +217,36 @@ _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
         inbox_id INTEGER,
         content TEXT NOT NULL,
         reply_key TEXT NOT NULL UNIQUE,
-        created_at TEXT NOT NULL
+        created_at TEXT NOT NULL,
+        suggestions_json TEXT NOT NULL DEFAULT '[]',
+        read_at TEXT
     ) STRICT
     """,
     "CREATE INDEX IF NOT EXISTS idx_external_replies_agent ON external_agent_replies(agent_uuid, id)",
+    """
+    CREATE TABLE IF NOT EXISTS external_agent_questions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        agent_uuid TEXT NOT NULL,
+        title TEXT NOT NULL,
+        content TEXT,
+        question_json TEXT NOT NULL,
+        resolution TEXT CHECK (resolution IN ('answered', 'skipped', 'withdrawn')),
+        answer_json TEXT,
+        created_at TEXT NOT NULL,
+        resolved_at TEXT
+    ) STRICT
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_external_questions_agent ON external_agent_questions(agent_uuid, id)",
+    """
+    CREATE TABLE IF NOT EXISTS external_question_operations (
+        agent_uuid TEXT NOT NULL,
+        action TEXT NOT NULL,
+        operation_key TEXT NOT NULL,
+        digest TEXT NOT NULL,
+        result_json TEXT NOT NULL,
+        PRIMARY KEY (agent_uuid, action, operation_key)
+    ) STRICT
+    """,
     """
     CREATE TABLE IF NOT EXISTS external_event_subscriptions (
         id TEXT PRIMARY KEY,
@@ -262,7 +290,46 @@ _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
         created_at TEXT NOT NULL
     ) STRICT
     """,
+    """
+    CREATE TABLE IF NOT EXISTS external_schedules (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        description TEXT,
+        trigger_kind TEXT NOT NULL CHECK (trigger_kind IN ('at', 'cron', 'every')),
+        target_agent_uuid TEXT NOT NULL,
+        target_alias INTEGER,
+        owner_agent_uuid TEXT,
+        owner_alias INTEGER,
+        message TEXT NOT NULL,
+        run_at TEXT,
+        cron_expr TEXT,
+        interval_seconds INTEGER,
+        timezone TEXT NOT NULL,
+        timeout_seconds INTEGER NOT NULL,
+        next_launch_at TEXT,
+        enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+        status TEXT NOT NULL,
+        last_error TEXT,
+        machine TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    ) STRICT
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_external_schedules_due ON external_schedules(enabled, status, next_launch_at)",
 )
+
+
+def _is_row_tuple(value: object) -> TypeGuard[tuple[object, ...]]:
+    return isinstance(value, tuple)
+
+
+def _table_columns(conn: sqlite3.Connection, table_name: str) -> set[str]:
+    rows = object_sequence(conn.execute(f"PRAGMA table_info({table_name})").fetchall())
+    columns: set[str] = set()
+    for row in rows:
+        if _is_row_tuple(row) and len(row) >= 2 and isinstance(row[1], str):
+            columns.add(row[1])
+    return columns
 
 
 def ensure_host_schema(
@@ -270,6 +337,14 @@ def ensure_host_schema(
 ) -> int:
     for statement in _SCHEMA_STATEMENTS:
         _ = conn.execute(statement)
+    reply_cols = _table_columns(conn, "external_agent_replies")
+    if "suggestions_json" not in reply_cols:
+        _ = conn.execute(
+            "ALTER TABLE external_agent_replies "
+            "ADD COLUMN suggestions_json TEXT NOT NULL DEFAULT '[]'"
+        )
+    if "read_at" not in reply_cols:
+        _ = conn.execute("ALTER TABLE external_agent_replies ADD COLUMN read_at TEXT")
     _ = conn.execute(
         "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)",
         (HOST_SCHEMA_VERSION, applied_at),

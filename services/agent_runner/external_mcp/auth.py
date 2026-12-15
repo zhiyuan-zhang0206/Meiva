@@ -115,6 +115,7 @@ def _render_consent_html(
     state: str,
     code_challenge: str,
     code_challenge_method: str,
+    resource: str = "",
     error_message: str | None = None,
 ) -> str:
     err_html = (
@@ -154,6 +155,7 @@ button{{flex:1;padding:10px 14px;border-radius:8px;font-size:14px;font-weight:60
 <input type="hidden" name="state" value="{html.escape(state)}" />
 <input type="hidden" name="code_challenge" value="{html.escape(code_challenge)}" />
 <input type="hidden" name="code_challenge_method" value="{html.escape(code_challenge_method)}" />
+<input type="hidden" name="resource" value="{html.escape(resource)}" />
 <label for="token">Meiva Operator / Gateway Token</label>
 <input id="token" name="gateway_token" type="password" autocomplete="current-password" required />
 <div class="actions">
@@ -250,6 +252,7 @@ class McpAuthService:
         form = await request.form()
         grant_type = str(form.get("grant_type", ""))
         client_id = str(form.get("client_id", ""))
+        _ = str(form.get("resource", ""))
         if grant_type == "authorization_code":
             code = str(form.get("code", ""))
             redirect_uri = str(form.get("redirect_uri", ""))
@@ -287,20 +290,28 @@ class McpAuthService:
 
         return JSONResponse({"error": "unsupported_grant_type"}, status_code=400)
 
+    def _protected_resource_payload(self, request: Request) -> dict[str, object]:
+        issuer = self._resolve_issuer(request)
+        return {
+            "resource": f"{issuer}/mcp",
+            "authorization_servers": [issuer],
+            "bearer_methods_supported": ["header"],
+            "scopes_supported": [_DEFAULT_SCOPE],
+        }
+
     def build_router(self) -> APIRouter:
         router = APIRouter()
 
         @router.get("/.well-known/oauth-protected-resource")
         async def protected_resource_metadata(request: Request) -> JSONResponse:
-            issuer = self._resolve_issuer(request)
-            return JSONResponse(
-                {
-                    "resource": f"{issuer}/mcp",
-                    "authorization_servers": [issuer],
-                    "bearer_methods_supported": ["header"],
-                    "scopes_supported": [_DEFAULT_SCOPE],
-                }
-            )
+            return JSONResponse(self._protected_resource_payload(request))
+
+        @router.get("/.well-known/oauth-protected-resource/{resource_path:path}")
+        async def protected_resource_metadata_scoped(
+            request: Request, resource_path: str
+        ) -> JSONResponse:
+            del resource_path
+            return JSONResponse(self._protected_resource_payload(request))
 
         @router.get("/.well-known/oauth-authorization-server")
         async def auth_server_metadata(request: Request) -> JSONResponse:
@@ -345,6 +356,7 @@ class McpAuthService:
             code_challenge_method: str = Query("S256"),
             scope: str = Query(_DEFAULT_SCOPE),
             state: str = Query(""),
+            resource: str = Query(""),
         ) -> Response:
             client = self.store.get_client(client_id)
             if client is None or redirect_uri not in client.redirect_uris:
@@ -359,6 +371,7 @@ class McpAuthService:
                 state=state,
                 code_challenge=code_challenge,
                 code_challenge_method=code_challenge_method,
+                resource=resource,
             )
             return HTMLResponse(
                 page,
@@ -376,6 +389,7 @@ class McpAuthService:
             state: str = Form(""),
             code_challenge: str = Form(...),
             code_challenge_method: str = Form("S256"),
+            resource: str = Form(""),
             gateway_token: str = Form(""),
             decision: str = Form("approve"),
         ) -> Response:
@@ -398,6 +412,7 @@ class McpAuthService:
                     state=state,
                     code_challenge=code_challenge,
                     code_challenge_method=code_challenge_method,
+                    resource=resource,
                     error_message="Invalid gateway token",
                 )
                 return HTMLResponse(page, status_code=401)

@@ -34,7 +34,7 @@ sub-skills carry executable procedures and their bundled resources.
   it writes there only with the user's approval; design detail in
   `memory/references/design.md`.
 - `schedules`: persistent work; [meiva-guide.schedules skill — NL → Gateway-Managed Scheduled Task](schedules/README.md).
-- `external-agents`: external harness agents, availability diagnosis, and published client skill directories;
+- `external-agents`: external harness agents, remote external MCP channel-alignment rules, availability diagnosis, and published client skill directories;
   [meiva-guide.external-agents skill — External harness agents and client skills](external-agents/README.md).
 - `workspace-cleanup`, `onboarding`: workspace disposal and first use/migration.
 

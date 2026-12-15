@@ -14,6 +14,7 @@ Index of Meiva's package and domain documentation. Each package documents its de
 | [Built-ins](../meiva_builtins/docs/meiva_builtins.md) | Built-ins — bundled plugins, skills and MCP integrations |
 | [Base Library](../base/docs/base.md) | Base library — lm provider abstraction, agents-contract wire protocol, migrations, logging, configuration |
 | [Background services](../services/docs/services.md) | Background services — long-running subsystems such as browser MCP wrapper |
+| [External MCP Gateway](../services/agent_runner/external_mcp/README.md) | Remote Streamable HTTP MCP gateway, OAuth 2.0 + PKCE, channel-alignment rules, and external agent tools |
 | [.github](../.github/README.md) | GitHub Actions surface — backend/frontend/e2e and shell CI, cluster/app releases, issue + PR templates |
 | [Plugin System](plugins/plugins.md) | Plugin system — extension mechanism that can carry skills / MCP servers |
 | [Skill System](skills/skills.md) | Skills — pure markdown instruction bundles, lazily loaded by agents on demand |

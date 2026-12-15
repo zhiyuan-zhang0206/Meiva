@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_address
 from pathlib import Path
 from typing import Annotated, Literal, Self
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from pydantic import (
@@ -41,6 +42,16 @@ _PROTECTED_STATE = frozenset({"run", "state"})
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{32,256}")
 _SDK_PATH = r"^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$"
 _SCHEDULE_SECRET_ENV = TypeAdapter(dict[str, str])
+
+
+def validate_http_url(value: str | None) -> str | None:
+    if value is None:
+        return None
+    trimmed = value.strip().rstrip("/")
+    parsed = urlsplit(trimmed)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError("URL must be a valid http:// or https:// URL")
+    return trimmed
 
 
 class StrictJSON(BaseModel):
@@ -374,6 +385,13 @@ class NodeConfig(StrictJSON):
     enable_sdk: bool = False
     harness_skip_permissions: bool = False
     poll_s: PositiveSeconds = 1.0
+    external_mcp_issuer_url: str | None = None
+    memory_search_uri: str | None = None
+
+    @field_validator("external_mcp_issuer_url", "memory_search_uri")
+    @classmethod
+    def _validate_http_url(cls, value: str | None) -> str | None:
+        return validate_http_url(value)
 
     def effective_node_key_file(self) -> Path | None:
         return self.node_key_file or (None if self.peer is None else self.peer.node_key_file)
