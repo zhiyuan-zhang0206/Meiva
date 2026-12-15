@@ -147,6 +147,9 @@ export function ScrollAreaMock({
       >
         {children}
       </div>
+      {!isActivity && !isTurnScroll ? (
+        <div data-slot="scroll-area-scrollbar"><div data-slot="scroll-area-thumb" data-testid="scrollbar-thumb" /></div>
+      ) : null}
     </div>
   );
 }

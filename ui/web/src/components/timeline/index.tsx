@@ -196,7 +196,7 @@ export const TimelineView = memo(function TimelineView({
   useLayoutEffect(() => { pinnedHeadRef.current = pinnedHeadIds; });
   const pinnedHead = useCallback((id: string) => pinnedHeadRef.current.has(id), []);
   const footerRef = useRef<HTMLDivElement>(null);
-  const { controls, atEnd } = useViewportAnchor({
+  const { controls, atEnd, dragging } = useViewportAnchor({
     wrapperRef, viewportRef, contentRef, overlaySlackRef, thresholds,
     onChange: onAnchorChange, onUnresolved, pinnedHead, onFree, onRideEnd, viewportObserverFactory,
   });
@@ -291,7 +291,7 @@ export const TimelineView = memo(function TimelineView({
     onOpeningShown?.();
   });
 
-  const isFollowing = useCallback(() => controls.current()?.kind === "tail", [controls]);
+  const isFollowing = useCallback(() => !dragging && controls.current()?.kind === "tail", [controls, dragging]);
   const { groups, groupEntries, virtualEnabled, virtualRange, rowRange } = useTimelineGroupWindow({
     canonicalItems,
     compactBuffer,
@@ -303,7 +303,7 @@ export const TimelineView = memo(function TimelineView({
     viewportRef,
     contentRef,
     isFollowing,
-    pin: placement.pin,
+    pin: dragging ? null : placement.pin,
     isMetadataOnly,
   });
 

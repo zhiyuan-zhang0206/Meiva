@@ -160,6 +160,39 @@ describe("the viewport anchor writer", () => {
     expect(view.rowTop("10")).toBe(210);
   });
 
+  it("derives the reader's new anchor row when apply() runs on drift before the scroll event arrives", () => {
+    const view = harness(ids(1, 20));
+    view.place(rowAt("3", 100));
+    const placed = view.top();
+    view.changes.length = 0;
+
+    view.drift(placed + 600);
+    view.rows(ids(1, 21));
+    view.echo();
+
+    expect(view.top()).toBe(placed + 600);
+    const current = view.current();
+    expect(current?.kind).toBe("row");
+    if (current?.kind === "row") expect(current.row.itemId).not.toBe("3");
+    const lastChange = view.changes.at(-1);
+    expect(lastChange?.cause).toBe("reader");
+    expect(lastChange?.anchor.kind).toBe("row");
+  });
+
+  it("does not yank a gentle upward scroll from the tail back down when apply() runs before onScroll", () => {
+    const view = harness(ids(1, 20));
+    view.place(TAIL);
+    const end = view.naturalEnd();
+
+    act(() => { view.viewport().dispatchEvent(new WheelEvent("wheel", { deltaY: -2, bubbles: true })); });
+    view.drift(end - 40);
+    view.rows(ids(1, 21));
+    view.echo();
+
+    expect(view.top()).toBe(end - 40);
+    expect(view.current()?.kind).toBe("row");
+  });
+
   it.each(["row", "tail"])("lets a held scrollbar own the viewport until it lands on the %s", (landing) => {
     const view = harness(ids(1, 20));
     view.place(TAIL);

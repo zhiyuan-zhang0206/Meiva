@@ -491,6 +491,86 @@ describe("deep history DOM window", () => {
     expect(viewport.querySelector('[data-timeline-spacer="turn-before"]')).not.toBeNull();
     expect(viewport.querySelector('[data-timeline-spacer="turn-after"]')).not.toBeNull();
   });
+
+  it("does not jump the window or scrollTop backward when smooth scrolling overlaps live commits in a virtualized expanded turn", () => {
+    const layout = timelineLayout({ viewportHeight: 600, rowHeight: 300 });
+    const work = Array.from({ length: 260 }, (_, index) => makeItem({
+      item_id: `1.${index}`,
+      kind: "agent_reasoning",
+      payload: `Thought ${index + 1}`,
+    }));
+    const { rerender } = render(<TimelineView items={work} threadKey="smooth-drift-jump" turnActive />);
+    layout.resize();
+    fireEvent.click(screen.getByTestId("turn-toggle"));
+    layout.resize();
+
+    stepTo(layout, 500);
+    for (let step = 1; step <= 8; step += 1) {
+      const next = layout.top() + 300;
+      layout.drift(next);
+      rerender(
+        <TimelineView
+          items={[...work, makeItem({ item_id: `1.${260 + step}`, kind: "agent_reasoning", payload: `Live ${step}` })]}
+          threadKey="smooth-drift-jump"
+          turnActive
+        />,
+      );
+      layout.echo();
+      expect(layout.top()).toBeGreaterThanOrEqual(next);
+      const visible = [...layout.viewport().querySelectorAll<HTMLElement>(".timeline-item")].some((node) => {
+        const rect = node.getBoundingClientRect();
+        return rect.bottom > 44 && rect.top < 600;
+      });
+      expect(visible).toBe(true);
+    }
+  });
+
+  it("mounts rows at the dragged position and does not snap back during scrollbar drag from tail or history", () => {
+    const layout = timelineLayout({ viewportHeight: 600, rowHeight: 300 });
+    const items = chats(1, 200);
+    render(<TimelineView items={items} threadKey="scrollbar-drag-window" />);
+    layout.resize();
+    const thumb = screen.getByTestId("scrollbar-thumb");
+    const hasVisibleRow = () => [...layout.viewport().querySelectorAll<HTMLElement>(".timeline-item")].some((node) => {
+      const rect = node.getBoundingClientRect();
+      return rect.bottom > 44 && rect.top < 600;
+    });
+
+    act(() => { thumb.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true })); });
+    layout.scrollTo(layout.top() - 5000);
+    expect(hasVisibleRow()).toBe(true);
+    const draggedTop = layout.top();
+    act(() => { window.dispatchEvent(new PointerEvent("pointerup", { button: 0 })); });
+    expect(layout.top()).toBe(draggedTop);
+
+    act(() => { thumb.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true })); });
+    layout.scrollTo(5_000);
+    expect(hasVisibleRow()).toBe(true);
+    act(() => { window.dispatchEvent(new PointerEvent("pointerup", { button: 0 })); });
+    expect(layout.top()).toBe(5_000);
+    expect(hasVisibleRow()).toBe(true);
+  });
+
+  it("does not jump scrollTop backward when scrolling down near the tail of tall virtualized rows during live updates", () => {
+    const layout = timelineLayout({ viewportHeight: 600, rowHeight: 300 });
+    const items = chats(1, 200);
+    const { rerender } = render(<TimelineView items={items} threadKey="tall-tail-drift" />);
+    layout.resize();
+
+    stepTo(layout, 12_000);
+    for (let step = 1; step <= 8; step += 1) {
+      const next = layout.top() + 300;
+      layout.drift(next);
+      rerender(<TimelineView items={[...items, chat(200 + step)]} threadKey="tall-tail-drift" />);
+      layout.echo();
+      expect(layout.top()).toBeGreaterThanOrEqual(next);
+      const visible = [...layout.viewport().querySelectorAll<HTMLElement>(".timeline-item")].some((node) => {
+        const rect = node.getBoundingClientRect();
+        return rect.bottom > 44 && rect.top < 600;
+      });
+      expect(visible).toBe(true);
+    }
+  });
 });
 
 
