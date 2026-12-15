@@ -746,6 +746,7 @@ class OwnerSDKServer:
 def owner_sdk_socket_path(home: Path, lifetime: AsyncExitStack) -> Path:
     path = run_dir(home) / "owner-sdk.sock"
     if len(os.fsencode(path)) < 104:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         return path
     directory = lifetime.enter_context(TemporaryDirectory(prefix="meiva-owner-sdk.", dir="/tmp"))
     return Path(directory).resolve() / path.name
