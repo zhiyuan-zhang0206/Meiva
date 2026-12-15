@@ -10,9 +10,9 @@ from sqlite3 import Error as SQLiteError
 
 from base.agents.inbox.host_write import NotCurrentHostError
 from base.api_contracts.status import (
-    LiveOwnerPeerObservation,
-    LiveOwnerState,
-    LiveOwnerStatus,
+    LiveHostPeerObservation,
+    LiveHostState,
+    LiveHostStatus,
     LiveSubscriptionBalances,
     SubscriptionBalance,
 )
@@ -59,8 +59,8 @@ class HostStatusPeer:
             for alias in route_path_aliases(path)
         )
 
-    async def observe(self, node: str) -> LiveOwnerPeerObservation:
-        state: LiveOwnerState = "unverified"
+    async def observe(self, node: str) -> LiveHostPeerObservation:
+        state: LiveHostState = "unverified"
         if node in self.endpoints:
             try:
                 async with asyncio.timeout(_QUERY_TIMEOUT_S):
@@ -70,7 +70,7 @@ class HostStatusPeer:
                 state = "responding"
             except (OSError, ValueError):
                 state = "unavailable"
-        return LiveOwnerPeerObservation(node=node, state=state)
+        return LiveHostPeerObservation(node=node, state=state)
 
     async def balances(self, node: str) -> tuple[SubscriptionBalance, ...] | None:
         if node not in self.endpoints:
@@ -142,14 +142,14 @@ class HostStatusService:
                 raise PeerContractError("host membership changed during observation")
         except (ValueError, NotCurrentHostError, SQLiteError):
             return 503, b'{"error":"host status is unavailable"}', "application/json"
-        result = LiveOwnerStatus(node=self.node, observed_at=self.clock(), peers=peers)
+        result = LiveHostStatus(node=self.node, observed_at=self.clock(), peers=peers)
         return 200, result.model_dump_json().encode(), "application/json"
 
-    async def _collect(self, trust: ClusterTrust) -> tuple[LiveOwnerPeerObservation, ...]:
+    async def _collect(self, trust: ClusterTrust) -> tuple[LiveHostPeerObservation, ...]:
         names = self._peer_names(trust)
         peer = self.peer
         if peer is None:
-            return tuple(LiveOwnerPeerObservation(node=node, state="unverified") for node in names)
+            return tuple(LiveHostPeerObservation(node=node, state="unverified") for node in names)
         return tuple(await asyncio.gather(*(peer.observe(node) for node in names)))
 
     def _peer_names(self, trust: ClusterTrust) -> list[str]:

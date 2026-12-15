@@ -218,7 +218,7 @@ it("lists active sub-agents without status dots and summarizes why each is activ
   getAgentInspectLive.mockResolvedValue(liveFixture({
     schedules: [{
       id: 1, source: "platform", name: "Daily report", enabled: true, status: "scheduled", trigger_kind: "every",
-      interval_seconds: 3600, owner_agent_id: 1, machine: "test-host", placement_status: "ok",
+      interval_seconds: 3600, host_agent_id: 1, machine: "test-host", placement_status: "ok",
     }],
     background_work: {
       tasks: [shell], shells_available: true,
@@ -282,7 +282,7 @@ it("renders read-only harness background work alongside platform items across al
         status: "scheduled",
         trigger_kind: "cron",
         cron_expr: "0 * * * *",
-        owner_agent_id: 1,
+        host_agent_id: 1,
         machine: "test-host",
         placement_status: "ok",
         next_launch_at: new Date(Date.now() + 600_000).toISOString(),
@@ -296,7 +296,7 @@ it("renders read-only harness background work alongside platform items across al
         enabled: true,
         status: "scheduled",
         trigger_kind: "at",
-        owner_agent_id: 1,
+        host_agent_id: 1,
         machine: "test-host",
         placement_status: "ok",
         next_launch_at: new Date(Date.now() + 300_000).toISOString(),

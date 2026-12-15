@@ -122,7 +122,7 @@ async def _publish(client: httpx.AsyncClient, prompt: str) -> _Turn:
 async def _assert_prior_source(
     client: httpx.AsyncClient, report: Path, download: Path, data: bytes
 ) -> None:
-    source = f"owner-prior:{AGENT}:{_PRIOR}"
+    source = f"host-prior:{AGENT}:{_PRIOR}"
     params = {"generation": 0, "path": report.as_uri() + "#heading", "source_item_id": source}
     page = await client.get(f"{_FILES}/content", params=params)
     assert page.is_success, page.text
@@ -146,12 +146,12 @@ async def _assert_prior_source(
 async def _assert_refused_sources(client: httpx.AsyncClient, report: Path, unlinked: Path) -> None:
     href = report.as_uri() + "#heading"
     params = {"generation": 0, "path": href}
-    prior = f"owner-prior:{AGENT}:{_PRIOR}"
+    prior = f"host-prior:{AGENT}:{_PRIOR}"
     assert (await client.get(f"{_FILES}/content", params=params)).status_code == 403
     for source in (
-        f"owner-prior:{AGENT}:{_USER_PRIOR}",
-        f"owner-prior:{OTHER_AGENT}:{_PRIOR}",
-        f"owner-prior:{AGENT}:{'0' * 64}",
+        f"host-prior:{AGENT}:{_USER_PRIOR}",
+        f"host-prior:{OTHER_AGENT}:{_PRIOR}",
+        f"host-prior:{AGENT}:{'0' * 64}",
     ):
         reply = await client.get(f"{_FILES}/content", params={**params, "source_item_id": source})
         assert reply.status_code == 404, reply.text
@@ -193,7 +193,7 @@ async def _assert_current_source(client: httpx.AsyncClient, report: Path) -> Non
             params={
                 "generation": 0,
                 "path": report.as_uri() + "#heading",
-                "source_item_id": f"owner-live:{AGENT}:0:{inbox_id}:{role}",
+                "source_item_id": f"host-live:{AGENT}:0:{inbox_id}:{role}",
             },
         )
         assert reply.status_code == status, reply.text
@@ -241,7 +241,7 @@ async def test_message_file_sources_require_both_grants_and_preserve_ordinary_re
             params={
                 "generation": 0,
                 "path": report.as_uri() + "#heading",
-                "source_item_id": f"owner-prior:{AGENT}:{_PRIOR}",
+                "source_item_id": f"host-prior:{AGENT}:{_PRIOR}",
             },
         )
         assert linked.status_code == 404
@@ -287,7 +287,7 @@ async def test_owner_documents_authorize_nested_links_and_images(
             + f"\n\n[Secret]({secrets.as_uri()})\n\n[Safe alias](./{safe_alias.name})"
             + f"\n\n[Forbidden alias](./{forbidden_alias.name})"
         )
-        source = f"owner-doc:{AGENT}:0:to-user"
+        source = f"host-doc:{AGENT}:0:to-user"
         opened = await client.get(
             f"{_FILES}/content",
             params={"generation": 0, "path": report.as_uri(), "source_item_id": source},
@@ -337,7 +337,7 @@ async def test_owner_documents_authorize_nested_links_and_images(
         ]:
             params = {"generation": generation, "path": path}
             if status == 200:
-                params["source_item_id"] = f"owner-doc:{AGENT}:0:ongoing"
+                params["source_item_id"] = f"host-doc:{AGENT}:0:ongoing"
             result = await client.get(f"{_FILES}/content", params=params)
             assert result.status_code == status, result.text
             if code is not None:

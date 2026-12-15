@@ -34,9 +34,9 @@ from ..config import AgentConfig, DirectoryFacts, ManagedBirthFacts
 from .chat_view import read_chat_view
 from .operator_wire import (
     ActiveSchedule,
+    LiveHostModel,
     LiveOperations,
     LiveOperatorAgent,
-    LiveOwnerModel,
     WorkerObservation,
 )
 
@@ -102,7 +102,7 @@ class OperatorActivity:
     agents: Mapping[UUID, Harness]
     aliases: LegacyAgentAliases | None
     schedule_work: LiveScheduleWork
-    models: Mapping[UUID, LiveOwnerModel]
+    models: Mapping[UUID, LiveHostModel]
     workers: Mapping[UUID, WorkerIdentity]
     shell_counts: Callable[[UUID], int] | None = None
     _worker_cache: dict[UUID, tuple[_WorkerStamp, _CachedWorker]] = field(
@@ -427,7 +427,7 @@ class OperatorActivity:
                 else None
             ),
             alias=None if alias is None else str(alias),
-            owner_model=self.models.get(agent),
+            host_model=self.models.get(agent),
             active_schedules=(
                 _read_agent_schedules(conn, node, alias, generation)
                 if include_schedules and alias is not None

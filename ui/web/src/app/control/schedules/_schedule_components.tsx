@@ -53,11 +53,11 @@ function scheduleScopeLabel(
   schedule: ScheduleSummary,
   t: ReturnType<typeof useTranslations<"schedules">>,
 ): string {
-  if (schedule.owner_agent_id != null) {
-    return t("scopeAgentId", { id: schedule.owner_agent_id });
+  if (schedule.host_agent_id != null) {
+    return t("scopeAgentId", { id: schedule.host_agent_id });
   }
-  if (schedule.owner_plugin != null) {
-    return t("scopePlugin", { plugin: schedule.owner_plugin });
+  if (schedule.host_plugin != null) {
+    return t("scopePlugin", { plugin: schedule.host_plugin });
   }
   if (schedule.managed) {
     return t("scopeBuiltin");

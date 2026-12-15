@@ -7,7 +7,7 @@ import httpx
 from pydantic import JsonValue, TypeAdapter
 
 from base.api_contracts.status import (
-    LiveOwnerUsage,
+    LiveHostUsage,
     LiveSubscriptionBalances,
     SubscriptionBalance,
     SubscriptionWindow,
@@ -63,7 +63,7 @@ def _states(response: httpx.Response) -> dict[str, object]:
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
     result = _PARAMETERS.validate_json(response.content)
-    assert result["scope"] == "live_node_owners"
+    assert result["scope"] == "live_node_hosts"
     rows = _STATUS_ROWS.validate_python(result["nodes"])
     assert all(row["agent_count"] is None and row["up_since_at"] is None for row in rows)
     return {str(row["node"]): row["state"] for row in rows}
@@ -227,7 +227,7 @@ async def test_cluster_usage_and_replicated_balances_sync_via_host_db(
         probe = await get_when(
             client, "/api/node/status/usage?hours=1", lambda r: r.status_code == 200
         )
-        now = LiveOwnerUsage.model_validate_json(probe.content).as_of
+        now = LiveHostUsage.model_validate_json(probe.content).as_of
         hour_str = hour_utc_str(now)
         now_str = format_utc_us(now)
 
@@ -275,10 +275,10 @@ async def test_cluster_usage_and_replicated_balances_sync_via_host_db(
                 "/api/node/status/usage?hours=1",
                 lambda r: (
                     r.status_code == 200
-                    and LiveOwnerUsage.model_validate_json(r.content).tokens is not None
+                    and LiveHostUsage.model_validate_json(r.content).tokens is not None
                 ),
             )
-            usage = LiveOwnerUsage.model_validate_json(usage_reply.content)
+            usage = LiveHostUsage.model_validate_json(usage_reply.content)
             assert usage.tokens is not None
             assert (usage.tokens.input, usage.tokens.output, usage.tokens.cache_hit_pct) == (
                 1000,

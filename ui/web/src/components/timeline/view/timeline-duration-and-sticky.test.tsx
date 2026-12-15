@@ -993,7 +993,7 @@ it("keeps the running Agent card in the merged work block and settles the comple
 
 describe("steered hostWorkTurn split TurnBlocks", () => {
   const hostWorkTurn = {
-    id: "owner-live:agent:0:56",
+    id: "host-live:agent:0:56",
     active: true,
     startedAt: "2026-12-15T16:00:00.000Z",
     endedAt: null,

@@ -141,7 +141,7 @@ async def _exercise_message(
     path = f"{_AGENT}/inbox?generation=0"
     if quote is not None:
         wrong_agent = quote.model_copy(
-            update={"source_item_id": f"owner-prior:{OTHER_AGENT}:{_PRIOR}"}
+            update={"source_item_id": f"host-prior:{OTHER_AGENT}:{_PRIOR}"}
         )
         refused = await client.post(
             path, json={**receipt, "quote": wrong_agent.model_dump(mode="json")}
@@ -301,7 +301,7 @@ async def test_files_and_chat_attachments_follow_the_signed_owner_over_real_http
                 ],
             )
             quote = HostChatQuote(
-                source_item_id=f"owner-prior:{AGENT}:{_PRIOR}",
+                source_item_id=f"host-prior:{AGENT}:{_PRIOR}",
                 role="assistant",
                 text="Earlier report.",
             )

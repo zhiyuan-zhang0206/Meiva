@@ -22,8 +22,8 @@ const SCHEDULE: ScheduleSummary = {
   created_at: "2026-06-01T00:00:00Z",
   updated_at: "2026-06-29T09:00:00Z",
   machine: "gateway",
-  owner_plugin: null,
-  owner_agent_id: null,
+  host_plugin: null,
+  host_agent_id: null,
   managed: false,
   placement_status: "ok",
   placement_reason: null,
@@ -112,7 +112,7 @@ describe("SchedulesPanel", () => {
       ...SCHEDULE,
       id: 3,
       name: "agent-job",
-      owner_agent_id: 42,
+      host_agent_id: 42,
     };
     const completed: ScheduleSummary = {
       ...SCHEDULE,
@@ -212,7 +212,7 @@ describe("SchedulesPanel", () => {
       ...SCHEDULE,
       id: 2,
       name: "ops:sync",
-      owner_plugin: "ops",
+      host_plugin: "ops",
       managed: true,
     };
     transport.listSchedules.mockResolvedValue([builtin, plugin, SCHEDULE]);

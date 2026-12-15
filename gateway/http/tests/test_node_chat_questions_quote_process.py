@@ -203,13 +203,13 @@ async def test_signed_quote_uses_prior_and_current_visible_sources(
             ],
         )
         quote = {
-            "source_item_id": f"owner-prior:{AGENT}:{_HISTORY}",
+            "source_item_id": f"host-prior:{AGENT}:{_HISTORY}",
             "role": "assistant",
             "text": "earlier answer",
         }
         assert (await _send(client, "prior", "Please explain", quote=quote)).is_success
         assert (await _send(client, "prior", "Please explain", quote=quote)).is_success
-        invalid = {**quote, "source_item_id": f"owner-prior:{OTHER_AGENT}:{_HISTORY}"}
+        invalid = {**quote, "source_item_id": f"host-prior:{OTHER_AGENT}:{_HISTORY}"}
         refused = await _send(client, "wrong source", "Please explain", quote=invalid)
         assert refused.status_code == 409 and refused.json()["code"] == "quote_unavailable"
         timeline = f"{_TARGET}/timeline?generation=0&order=desc"
@@ -222,7 +222,7 @@ async def test_signed_quote_uses_prior_and_current_visible_sources(
         assert entry["input"] == "Please explain" and entry["quote"] == quote
         assert "quoted material" in str(entry["reply"])
         reference = {
-            "source_item_id": f"owner-live:{AGENT}:0:{entry['inbox_id']}:1",
+            "source_item_id": f"host-live:{AGENT}:0:{entry['inbox_id']}:1",
             "role": "assistant",
             "text": "Please explain",
         }
@@ -239,6 +239,11 @@ _TIMELINE = f"{_TARGET}/timeline?order=desc&generation=0"
 
 async def _completed_quote_pair(client: httpx.AsyncClient) -> tuple[JsonValue, JsonValue]:
     public = _OBJECT.validate_json((await _send(client, "public", "render public fixture")).content)
+    _ = await get_when(
+        client,
+        _TIMELINE,
+        lambda response: _timeline_completed(response, input_contains="render public fixture"),
+    )
     hidden = _OBJECT.validate_json(
         (await _send(client, "private", "render private fixture")).content
     )
@@ -411,15 +416,15 @@ async def _assert_quote_with_unavailable_body(
         [current] = _ROWS.validate_python(_OBJECT.validate_json(roster.content)["agents"])
         assert current["harness"] == "codex"
     reference = {
-        "source_item_id": f"owner-live:{AGENT}:0:{published}:1",
+        "source_item_id": f"host-live:{AGENT}:0:{published}:1",
         "role": "assistant",
         "text": "public fixture",
     }
     for key, source in (
-        ("hidden", f"owner-live:{AGENT}:0:{hidden}:1"),
-        ("other-agent", f"owner-live:{OTHER_AGENT}:0:{published}:1"),
-        ("other-generation", f"owner-live:{AGENT}:1:{published}:1"),
-        ("missing", f"owner-live:{AGENT}:0:9223372036854775807:1"),
+        ("hidden", f"host-live:{AGENT}:0:{hidden}:1"),
+        ("other-agent", f"host-live:{OTHER_AGENT}:0:{published}:1"),
+        ("other-generation", f"host-live:{AGENT}:1:{published}:1"),
+        ("missing", f"host-live:{AGENT}:0:9223372036854775807:1"),
     ):
         await _assert_unavailable_quote(client, key, {**reference, "source_item_id": source})
     await _assert_unavailable_quote(client, "wrong-role", {**reference, "role": "user"})
