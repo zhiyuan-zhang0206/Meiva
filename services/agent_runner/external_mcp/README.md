@@ -2,7 +2,7 @@
 
 The `services.agent_runner.external_mcp` package exposes Meiva's remote **Streamable HTTP MCP** server (`/mcp`) and **OAuth 2.0 + PKCE** authorization endpoints for external AI agents (such as Claude Duet, Claude Code, Codex, and Antigravity) connecting from outside a Meiva host.
 
-An external MCP client that calls `claim_identity` receives a stable cluster identity (numeric `alias >= 9000` and UUID) backed by `host_db` (`external_agents`, `external_agent_inbox`, `external_agent_replies`, `external_event_subscriptions`).
+An external MCP client that calls `claim_identity` receives a stable cluster identity (smallest unused positive `alias >= 1` and `uuid`) backed by `host_db` (`external_agents`, `external_agent_inbox`, `external_agent_replies`, `external_event_subscriptions`, `mcp_principal_identities`). Self-scoped tools bind to the caller's identity implicitly via `Mcp-Session-Id`, OAuth principal (`oauth:<client_id>`), or `X-Meiva-Client-Name`.
 
 ## Channel-Alignment Rule
 
@@ -30,36 +30,36 @@ Note: `post_reply` has been superseded by `display_to_user` and is not exposed i
 ### Identity & Inbox
 
 - `claim_identity(client_name, label, harness?)`
-  - Claims or refreshes a stable external agent identity (`alias >= 9000` + `uuid`) on the connected host.
+  - Claims or refreshes a stable external agent identity (smallest unused positive `alias >= 1` + `uuid`) on the connected host, and binds it to the active MCP session (and OAuth principal when authenticated via OAuth).
   - `harness` defaults to `"external_mcp"` (set e.g. `"claude_duet"`, `"claude_code"`, `"codex"`, or `"antigravity"` when applicable).
-- `set_label(agent_alias, label)`
-  - Sets or clears (`""`) the human-readable label displayed in Meiva's sidebar and agent directory.
-- `get_inbox(agent_alias, unread_only=True, after_id=0, limit=50)`
-  - Reads inbound messages delivered to the external agent from human users (`operator` / `user`), cluster agents, or answered `ask` question blocks (`Re: question #<id>`).
-- `ack_inbox(agent_alias, inbox_ids)`
-  - Acknowledges processed inbox message IDs so `unread_only=True` does not return them again.
+- `set_label(label)`
+  - Sets or clears (`""`) the calling agent's human-readable label displayed in Meiva's sidebar and agent directory.
+- `get_inbox(unread_only=True, after_id=0, limit=50)`
+  - Reads inbound messages delivered to the calling external agent from human users (`operator` / `user`), cluster agents, or answered `ask` question blocks (`Re: question #<id>`).
+- `ack_inbox(inbox_ids)`
+  - Acknowledges processed inbox message IDs for the calling agent so `unread_only=True` does not return them again.
 
 ### Human-Facing Output & Structured Questions
 
-- `display_to_user(agent_alias, content, suggestions?, inbox_id?, operation_key?)`
-  - Persists a user-visible message and publishes an `agent_reply` event.
+- `display_to_user(content, suggestions?, inbox_id?, operation_key?)`
+  - Persists a user-visible message from the calling agent and publishes an `agent_reply` event.
   - `suggestions`: optional list of short quick-reply candidate strings offered in the Meiva UI composer.
   - `inbox_id`: optional inbox message ID being answered.
   - `operation_key`: optional idempotency key to prevent duplicate deliveries on retries.
-- `ask(agent_alias, questions, operation_key?)`
-  - Posts one or more structured questions to the Meiva UI question panel.
+- `ask(questions, operation_key?)`
+  - Posts one or more structured questions from the calling agent to the Meiva UI question panel.
   - Each question object supports:
     - `title` (required string)
     - `content` (optional markdown body/context)
     - `type`: `"text"` (default), `"single_select"`, or `"multi_select"`
     - `options`: required non-empty list of `{ id, label, description? }` for `single_select` / `multi_select`
     - `note_suggestion`: optional placeholder/suggested note text
-- `list_open_questions(agent_alias)`
-  - Lists currently unresolved questions for `agent_alias`.
-- `close_question(agent_alias, question_id)`
+- `list_open_questions()`
+  - Lists currently unresolved questions for the calling agent.
+- `close_question(question_id)`
   - Withdraws an open question that is no longer needed.
-- `report_work_steps(steps, agent_alias?, agent_id?, turn_key?, inbox_id?, display_id?)`
-  - Reports intermediate L2 work steps (`agent_reasoning`, `agent_code`, `code_output`) for an external agent turn so Meiva UI renders them inside collapsible Working blocks.
+- `report_work_steps(steps, turn_key?, inbox_id?, display_id?)`
+  - Reports intermediate L2 work steps (`agent_reasoning`, `agent_code`, `code_output`) for the calling external agent turn so Meiva UI renders them inside collapsible Working blocks.
   - Each step requires `item_id`, `kind`, and `payload` (or `summary`), with optional `source`, `created_at`, `started_at`, `ended_at`, and `activity_pending`.
   - Steps are idempotently upserted by `(agent_uuid, turn_key, item_id)` (`turn_key` defaults to `inbox:<inbox_id>` or `display:<display_id>` when omitted).
 
@@ -75,15 +75,15 @@ Note: `post_reply` has been superseded by `display_to_user` and is not exposed i
     - `status`: `"online"`, `"running"`, or `"idling"`
     - `before_alias`, `limit`: descending alias pagination
 - `get_status(agent)`
-  - Reads live status of a cluster or external agent by numeric alias or UUID.
+  - Reads live status of a cluster or external agent by numeric alias or UUID (fails with candidate UUIDs if a numeric alias is ambiguous).
 - `get_last_message(agent)`
-  - Reads the latest user-facing reply/message from a cluster or external agent.
-- `send_message(to, content, from_alias?, operation_key?)`
-  - Sends an agent-to-agent message to a cluster agent or external peer by alias or UUID. Never use this for human replies.
+  - Reads the latest user-facing reply/message from a cluster or external agent by numeric alias or UUID (fails with candidate UUIDs if a numeric alias is ambiguous).
+- `send_message(to, content, operation_key?)`
+  - Sends an agent-to-agent message to a cluster agent or external peer by numeric alias or UUID (sender identity is derived server-side; fails with candidate UUIDs if a numeric alias is ambiguous). Never use this for human replies.
 - `spawn_agent(model, harness?, prompt?, label?, reasoning_effort?, machine?, fork_from?, display_to_user?, operation_key?)`
   - Spawns a new worker agent across configured harnesses (`meiva`, `claude_code`, `codex`, `antigravity`), or forks from an existing agent via `fork_from`.
 - `interrupt_agent(agent, message?, operation_key?)`
-  - Cancels the currently running turn of a cluster agent, optionally supplying a steering/interrupt `message` and `operation_key`.
+  - Cancels the currently running turn of a cluster agent by numeric alias or UUID, optionally supplying a steering/interrupt `message` and `operation_key`.
 
 ### Infrastructure, Schedules & Shared Memory
 
@@ -105,18 +105,18 @@ Note: `post_reply` has been superseded by `display_to_user` and is not exposed i
 External clients can receive real-time events (`inbox_message`, `agent_reply`, `agent_status`) without tight polling:
 
 - **MCP Tools**:
-  - `subscribe_events(agent_alias, event_types?, delivery_mode?, webhook_url?, hmac_secret?)`
+  - `subscribe_events(event_types?, delivery_mode?, webhook_url?, hmac_secret?)`
     - `delivery_mode`: `"sse"` (default), `"webhook"`, or `"poll"`.
     - Webhook URLs must use `https://` (loopback only if explicitly enabled in dev/test) and pass SSRF IP-resolution checks blocking private/link-local/reserved addresses.
     - When `hmac_secret` is set, webhook POSTs include `X-Meiva-Event-Id`, `X-Meiva-Event-Type`, `X-Meiva-Timestamp`, and `X-Meiva-Signature: sha256=<hex>` computed over `f"{timestamp}.{body}"`.
-  - `list_subscriptions(agent_alias?)`
+  - `list_subscriptions()`
   - `unsubscribe_events(subscription_id)`
-- **JSON-RPC Event Methods**: `events/list`, `events/subscribe`, `events/unsubscribe`, `events/poll` (`agent_alias`, `after_id`, `limit`).
+- **JSON-RPC Event Methods**: `events/list`, `events/subscribe`, `events/unsubscribe`, `events/poll` (`after_id`, `limit`).
 - **Streamable HTTP Endpoints (`/mcp`)**:
   - `POST /mcp`: JSON-RPC 2.0 (`initialize`, `ping`, `tools/list`, `tools/call`, `events/*`), returning `Mcp-Session-Id`.
-  - `GET /mcp`: SSE event stream (`?agent_uuid=...`, optional `Last-Event-ID` resume, `?once=1` snapshot drain).
-  - `DELETE /mcp`: closes an MCP session (`204 No Content`).
-  - `OPTIONS /mcp`: CORS preflight exposing `Mcp-Session-Id` (`Allow: POST, GET, DELETE, OPTIONS`).
+  - `GET /mcp`: SSE event stream (optional `?agent_uuid=...`, defaulting to the bound caller identity; optional `Last-Event-ID` resume, `?once=1` snapshot drain).
+  - `DELETE /mcp`: closes an MCP session and drops its in-memory identity binding (`204 No Content`).
+  - `OPTIONS /mcp`: CORS preflight allowing `X-Meiva-Client-Name` and exposing `Mcp-Session-Id` (`Allow: POST, GET, DELETE, OPTIONS`).
 
 ## Claude Duet & Remote MCP OAuth Setup
 

@@ -33,6 +33,7 @@ class _FakeSseStream(httpx.AsyncByteStream):
 async def test_mcp_client_rpc_roundtrip_and_tool_error() -> None:
     calls: list[tuple[str, dict[str, object]]] = []
     session_hdr_seen: list[str | None] = []
+    client_hdr_seen: list[str | None] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.headers.get("authorization") == f"Bearer {_TEST_BEARER}"
@@ -40,6 +41,7 @@ async def test_mcp_client_rpc_roundtrip_and_tool_error() -> None:
         method = str(body.get("method"))
         rpc_id = body["id"]
         session_hdr_seen.append(_opt_hdr(request, "mcp-session-id"))
+        client_hdr_seen.append(_opt_hdr(request, "x-meiva-client-name"))
         if method == "initialize":
             calls.append((method, {}))
             return httpx.Response(
@@ -52,7 +54,9 @@ async def test_mcp_client_rpc_roundtrip_and_tool_error() -> None:
         assert is_object_dict(params)
         tool_name = str(params["name"])
         args = params.get("arguments")
-        calls.append((tool_name, dict(args) if is_object_dict(args) else {}))
+        arg_dict = dict(args) if is_object_dict(args) else {}
+        assert "agent_alias" not in arg_dict
+        calls.append((tool_name, arg_dict))
         if tool_name == "get_inbox":
             return httpx.Response(
                 200,
@@ -108,22 +112,23 @@ async def test_mcp_client_rpc_roundtrip_and_tool_error() -> None:
             token_provider=lambda: _TEST_BEARER,
             http_client=http,
             next_rpc_id=next_rpc_id,
+            client_name="agy-bridge",
         )
         init_res = await client.initialize()
         assert init_res["protocolVersion"] == "2025-03-26"
-        inbox = await client.get_inbox(12, limit=5)
+        inbox = await client.get_inbox(limit=5)
         assert inbox == [{"id": 7, "content": "ping"}]
         report = await client.report_work_steps(
-            12,
             [{"item_id": "s1", "kind": "agent_reasoning", "payload": "thinking"}],
             turn_key="conv:abc:turn:1",
         )
         assert report == {"ok": True, "upserted": 1}
         with pytest.raises(McpRpcError, match="unknown agent"):
-            _ = await client.ack_inbox(12, [7])
+            _ = await client.ack_inbox([7])
 
     assert session_hdr_seen[0] is None
     assert session_hdr_seen[1:] == ["mcp-sess-1", "mcp-sess-1", "mcp-sess-1"]
+    assert client_hdr_seen == ["agy-bridge", "agy-bridge", "agy-bridge", "agy-bridge"]
     assert [name for name, _args in calls] == [
         "initialize",
         "get_inbox",
@@ -132,8 +137,69 @@ async def test_mcp_client_rpc_roundtrip_and_tool_error() -> None:
     ]
 
 
+async def test_mcp_client_claim_identity_sets_client_header_and_omits_agent_alias() -> None:
+    calls: list[tuple[str, dict[str, object], str | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = _OBJ.validate_python(object_of(json.loads, request.content.decode("utf-8")))
+        rpc_id = body["id"]
+        params = body.get("params")
+        assert is_object_dict(params)
+        tool_name = str(params["name"])
+        raw_args = params.get("arguments")
+        args = dict(raw_args) if is_object_dict(raw_args) else {}
+        calls.append((tool_name, args, _opt_hdr(request, "x-meiva-client-name")))
+        if tool_name == "claim_identity":
+            structured: dict[str, object] = {"alias": 9001, "uuid": "ext-uuid-1"}
+        else:
+            structured = {"ok": True}
+        return httpx.Response(
+            200,
+            json={
+                "jsonrpc": "2.0",
+                "id": rpc_id,
+                "result": {
+                    "content": [{"type": "text", "text": "{}"}],
+                    "structuredContent": structured,
+                    "isError": False,
+                },
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = McpStreamableClient(
+            mcp_url="https://meiva.example/mcp",
+            token_provider=lambda: _TEST_BEARER,
+            http_client=http,
+        )
+        _ = await client.claim_identity("bridge-alpha", label="Worker Alpha")
+        _ = await client.set_label("Worker Updated")
+        _ = await client.display_to_user("Done", inbox_id=5)
+        _ = await client.ask([{"title": "Proceed?"}], title="Confirm", description="Check")
+        _ = await client.subscribe_events(event_types=("inbox_message",), delivery_mode="sse")
+
+    assert client.client_name == "bridge-alpha"
+    assert [name for name, _args, _hdr in calls] == [
+        "claim_identity",
+        "set_label",
+        "display_to_user",
+        "ask",
+        "subscribe_events",
+    ]
+    for name, args, hdr in calls:
+        assert hdr == "bridge-alpha"
+        assert "agent_alias" not in args
+        if name == "claim_identity":
+            assert args == {
+                "client_name": "bridge-alpha",
+                "label": "Worker Alpha",
+                "harness": "external_mcp",
+            }
+
+
 async def test_mcp_client_sse_tracks_last_event_id_on_reconnect() -> None:
     seen_last_ids: list[str | None] = []
+    seen_client_names: list[str | None] = []
     attempt = 0
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -141,6 +207,7 @@ async def test_mcp_client_sse_tracks_last_event_id_on_reconnect() -> None:
         attempt += 1
         assert request.method == "GET"
         seen_last_ids.append(_opt_hdr(request, "last-event-id"))
+        seen_client_names.append(_opt_hdr(request, "x-meiva-client-name"))
         if attempt == 1:
             stream = _FakeSseStream(
                 [
@@ -161,6 +228,7 @@ async def test_mcp_client_sse_tracks_last_event_id_on_reconnect() -> None:
             mcp_url="https://meiva.example/mcp",
             token_provider=lambda: _TEST_BEARER,
             http_client=http,
+            client_name="agy-sse",
         )
         client.session_id = "mcp-sess-2"
         first_batch = [ev async for ev in client.iter_sse_events("ext-uuid-1", last_event_id=0)]
@@ -177,3 +245,4 @@ async def test_mcp_client_sse_tracks_last_event_id_on_reconnect() -> None:
         assert second_batch[0].id == 11
 
     assert seen_last_ids == [None, "10"]
+    assert seen_client_names == ["agy-sse", "agy-sse"]

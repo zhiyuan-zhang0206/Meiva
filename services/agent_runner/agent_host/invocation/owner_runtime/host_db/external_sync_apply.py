@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from collections.abc import Mapping
+
+from base.host.boundary.untyped import object_of
 
 
 def _req_str(mapping: Mapping[str, object], key: str) -> str:
@@ -58,6 +61,29 @@ def _json_str_field(mapping: Mapping[str, object], key: str, default: str = "{}"
 def _apply_external_agent(
     conn: sqlite3.Connection, *, peer_host: str, payload: Mapping[str, object], updated_at: str
 ) -> None:
+    agent_uuid = _req_str(payload, "uuid")
+    client_name = _req_str(payload, "client_name")
+    conflict = object_of(
+        conn.execute(
+            "SELECT uuid FROM external_agents WHERE client_name = ? AND uuid != ?",
+            (client_name, agent_uuid),
+        ).fetchone
+    )
+    if conflict is not None:
+        existing_uuid: str | None = None
+        match conflict:
+            case (str() as owner_uuid,):
+                existing_uuid = owner_uuid
+            case _:
+                pass
+        logging.getLogger(__name__).warning(
+            "Skipping synced external_agent %s from %s: client_name %r already owned by %s",
+            agent_uuid,
+            peer_host,
+            client_name,
+            existing_uuid,
+        )
+        return
     last_seen = _opt_str(payload, "last_seen_at") or updated_at
     created_at = _opt_str(payload, "created_at") or updated_at
     _ = conn.execute(
@@ -66,6 +92,7 @@ def _apply_external_agent(
             alias, uuid, client_name, label, harness, connected_host, status, last_seen_at, created_at, metadata_json
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(uuid) DO UPDATE SET
+            alias = excluded.alias,
             label = excluded.label,
             harness = excluded.harness,
             connected_host = excluded.connected_host,
@@ -76,8 +103,8 @@ def _apply_external_agent(
         """,
         (
             _req_int(payload, "alias"),
-            _req_str(payload, "uuid"),
-            _req_str(payload, "client_name"),
+            agent_uuid,
+            client_name,
             _req_str(payload, "label"),
             _req_str(payload, "harness"),
             _opt_str(payload, "connected_host") or peer_host,

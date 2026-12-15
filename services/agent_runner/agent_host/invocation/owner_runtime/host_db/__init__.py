@@ -1,4 +1,5 @@
 from .external_agents import (
+    AmbiguousAgentAliasError,
     ExternalAgentRecord,
     ExternalAgentStore,
     ExternalInboxItem,
@@ -8,6 +9,8 @@ from .external_agents import (
     ExternalWorkStepItem,
     OAuthClientRecord,
     WorkStepInput,
+    bind_principal_identity,
+    get_principal_identity,
 )
 from .external_schedules import ExternalScheduleRecord, ExternalScheduleStore
 from .migrate import ensure_host_db, host_db_connection
@@ -51,6 +54,7 @@ __all__ = [
     "HOST_SYNC_PATH",
     "MAX_OUTBOX_BATCH_LIMIT",
     "AgentSummaryInput",
+    "AmbiguousAgentAliasError",
     "ClusterAgentSummary",
     "ExternalAgentRecord",
     "ExternalAgentStore",
@@ -71,10 +75,12 @@ __all__ = [
     "WorkStepInput",
     "append_sync_event",
     "apply_peer_sync_batch",
+    "bind_principal_identity",
     "compact_outbox",
     "ensure_external_agent_outbox_seeded",
     "ensure_host_db",
     "ensure_host_schema",
+    "get_principal_identity",
     "host_db_connection",
     "host_sync_peer_route",
     "mark_peer_unreachable",

@@ -766,14 +766,11 @@ async def run_schedule_loop_once(
 
     due = await asyncio.to_thread(_claim)
     for rec, fired_slot in due:
-        target: int | str = (
-            rec.target_alias if rec.target_alias is not None else rec.target_agent_uuid
-        )
         try:
             _ = await send_message(
-                target,
+                rec.target_agent_uuid,
                 rec.message,
-                from_alias=rec.owner_alias,
+                from_agent_uuid=rec.owner_agent_uuid,
                 operation_key=f"ext-sched:{rec.id}:{fired_slot}",
             )
         except Exception as exc:
