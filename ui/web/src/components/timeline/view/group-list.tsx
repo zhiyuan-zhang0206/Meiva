@@ -387,8 +387,7 @@ export function TimelineGroupList({
             const first = group.members.at(0);
             const anchor = first ?? group.prompt;
             if (!anchor) return null;
-            const ownerId = group.prompt?.item.ownerWorkTurn?.id ?? anchor.item.ownerWorkTurn?.id;
-            const turnId = ownerId ?? first?.item.item_id ?? `_work.${anchor.item.item_id}`;
+            const turnId = first ? first.item.item_id : `_work.${anchor.item.item_id}`;
             const rows = rowRange(virtualRange.start + offset);
             return (
               <TurnBlock

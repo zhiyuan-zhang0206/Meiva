@@ -125,12 +125,22 @@ export const TurnBlock = memo(function TurnBlock({
 
   const hasOwnerTiming = ownerTurn && summary.startedAtMs !== null && summary.endedAtMs !== null;
   const hasWork = hasOwnerTiming || hasOwnerNote || summary.thinking > 0 || summary.code > 0 || summary.output > 0;
-  const [liveElapsed, setLiveElapsed] = useState<{ id: string; seconds: number } | null>(null);
-  const previousSeconds = turnActive && liveElapsed?.id === id ? liveElapsed.seconds : null;
+  const elapsedKey = toggleKey ?? id;
+  const [liveElapsed, setLiveElapsed] = useState<{ id: string; startMs: number | null; seconds: number } | null>(null);
+  const sameElapsedAnchor =
+    turnActive &&
+    liveElapsed?.id === elapsedKey &&
+    (liveStartMs === null || liveElapsed.startMs === null || liveElapsed.startMs === liveStartMs);
+  const previousSeconds = sameElapsedAnchor ? liveElapsed.seconds : null;
   const seconds = liveStartMs === null ? previousSeconds
     : Math.max(previousSeconds ?? 0, Math.floor((liveNow - liveStartMs) / 1000));
-  if (seconds !== previousSeconds || (seconds === null && liveElapsed !== null)) {
-    setLiveElapsed(seconds === null ? null : { id, seconds });
+  const nextStartMs = liveStartMs ?? (sameElapsedAnchor ? liveElapsed.startMs : null);
+  if (
+    seconds !== previousSeconds ||
+    (seconds === null && liveElapsed !== null) ||
+    (seconds !== null && (liveElapsed?.id !== elapsedKey || liveElapsed.startMs !== nextStartMs))
+  ) {
+    setLiveElapsed(seconds === null ? null : { id: elapsedKey, startMs: nextStartMs, seconds });
   }
   const liveDuration = seconds === null ? null
     : formatWholeSecondsDuration(seconds * 1000);
