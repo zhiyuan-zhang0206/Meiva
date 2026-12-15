@@ -421,6 +421,7 @@ def test_birth_does_not_reuse_key_for_different_config_or_stale_membership(tmp_p
     preferred_root = tmp_path / "host-preferred"
     preferred_root.mkdir()
     preferred_req, _ = birth_fixture(preferred_root)
+    (preferred_req.home / "state").mkdir(parents=True, exist_ok=True)
     with write_transaction(
         preferred_req.home / "state" / "node.db", darwin=False, timeout_s=2
     ) as conn:

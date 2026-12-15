@@ -163,7 +163,7 @@ async def test_owner_conflicts_with_runtime_change_during_an_actual_turn(
     workspace = shlex.quote(str(entry.workspace))
     _ = executable.write_text(
         "#!/bin/sh\ncase \"$1\" in -v|--version) echo '2.1.322 (Claude Code)'; exit 0;; esac\n"
-        f"cd {workspace} || exit 1\nprintf '%s\\n' \"$@\" > provider-args\n"
+        f"cd {workspace} || exit 1\nprintf '%s\\n' \"$@\" > provider-args.tmp && mv provider-args.tmp provider-args\n"
         "while [ ! -e release-provider ]; do sleep 0.05; done\n"
     )
     executable.chmod(0o700)
