@@ -2,9 +2,13 @@ from __future__ import annotations
 
 from .bridge_state import BridgeState, BridgeStateStore
 from .launchd import (
+    CommandRunner,
     LaunchdOptions,
     build_launchd_plist,
     install_launchd_plist,
+    launchctl_activation_command,
+    launchd_service_target,
+    load_launchd_plist,
     plist_label,
     render_launchd_plist,
 )
@@ -21,6 +25,7 @@ from .service import ExternalBridgeConfig, ExternalBridgeService
 __all__ = [
     "BridgeState",
     "BridgeStateStore",
+    "CommandRunner",
     "ExternalBridgeConfig",
     "ExternalBridgeService",
     "LaunchdOptions",
@@ -33,6 +38,9 @@ __all__ = [
     "TranscriptProjector",
     "build_launchd_plist",
     "install_launchd_plist",
+    "launchctl_activation_command",
+    "launchd_service_target",
+    "load_launchd_plist",
     "plist_label",
     "read_eof_cursor",
     "render_launchd_plist",

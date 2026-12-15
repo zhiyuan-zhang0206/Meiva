@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final
@@ -10,6 +10,7 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 
 _MAX_RECENT_IDS: Final[int] = 200
+_MAX_PENDING_PROMPTS: Final[int] = 50
 
 
 def _bounded_append(items: tuple[str, ...], value: str) -> tuple[str, ...]:
@@ -75,6 +76,25 @@ def _str_tuple(raw: Mapping[str, object], key: str) -> tuple[str, ...]:
     return tuple(out[-_MAX_RECENT_IDS:])
 
 
+def _pending_prompts_tuple(raw: Mapping[str, object], key: str) -> tuple[tuple[int, str], ...]:
+    value = raw.get(key, [])
+    if not is_object_list(value):
+        raise TypeError(f"BridgeState field {key!r} must be a list")
+    out: list[tuple[int, str]] = []
+    for item in value:
+        if not is_object_list(item) or len(item) != 2:
+            raise TypeError(f"BridgeState field {key!r} entries must be [int, str] pairs")
+        raw_id, raw_prompt = item[0], item[1]
+        if (
+            isinstance(raw_id, bool)
+            or not isinstance(raw_id, int)
+            or not isinstance(raw_prompt, str)
+        ):
+            raise TypeError(f"BridgeState field {key!r} entries must be [int, str] pairs")
+        out.append((raw_id, raw_prompt))
+    return tuple(out[-_MAX_PENDING_PROMPTS:])
+
+
 @dataclass(frozen=True, slots=True)
 class BridgeState:
     provider: str = "antigravity"
@@ -91,6 +111,8 @@ class BridgeState:
     turn_counter: int = 0
     displayed_operation_keys: tuple[str, ...] = ()
     turn_used_display_tool: bool = False
+    active_turn_started: bool = False
+    pending_inbox_prompts: tuple[tuple[int, str], ...] = ()
 
     def with_processed_inbox(self, inbox_id: int) -> BridgeState:
         return replace(
@@ -104,6 +126,20 @@ class BridgeState:
             self,
             displayed_operation_keys=_bounded_append(self.displayed_operation_keys, operation_key),
         )
+
+    def with_pending_prompt(self, inbox_id: int, prompt: str) -> BridgeState:
+        filtered = [entry for entry in self.pending_inbox_prompts if entry[0] != inbox_id]
+        filtered.append((inbox_id, prompt))
+        return replace(self, pending_inbox_prompts=tuple(filtered[-_MAX_PENDING_PROMPTS:]))
+
+    def without_pending_prompts(self, inbox_ids: Sequence[int]) -> BridgeState:
+        if not inbox_ids or not self.pending_inbox_prompts:
+            return self
+        drop = set(inbox_ids)
+        kept = tuple(entry for entry in self.pending_inbox_prompts if entry[0] not in drop)
+        if kept == self.pending_inbox_prompts:
+            return self
+        return replace(self, pending_inbox_prompts=kept)
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -121,6 +157,10 @@ class BridgeState:
             "turn_counter": self.turn_counter,
             "displayed_operation_keys": list(self.displayed_operation_keys),
             "turn_used_display_tool": self.turn_used_display_tool,
+            "active_turn_started": self.active_turn_started,
+            "pending_inbox_prompts": [
+                [inbox_id, prompt] for inbox_id, prompt in self.pending_inbox_prompts
+            ],
         }
 
     @classmethod
@@ -128,6 +168,9 @@ class BridgeState:
         used_display = raw.get("turn_used_display_tool", False)
         if not isinstance(used_display, bool):
             raise TypeError("BridgeState field 'turn_used_display_tool' must be a bool")
+        turn_started = raw.get("active_turn_started", False)
+        if not isinstance(turn_started, bool):
+            raise TypeError("BridgeState field 'active_turn_started' must be a bool")
         provider_raw = raw.get("provider", "antigravity")
         if not isinstance(provider_raw, str) or not provider_raw:
             raise TypeError("BridgeState field 'provider' must be a non-empty string")
@@ -146,6 +189,8 @@ class BridgeState:
             turn_counter=_req_int(raw, "turn_counter", 0),
             displayed_operation_keys=_str_tuple(raw, "displayed_operation_keys"),
             turn_used_display_tool=used_display,
+            active_turn_started=turn_started,
+            pending_inbox_prompts=_pending_prompts_tuple(raw, "pending_inbox_prompts"),
         )
 
 

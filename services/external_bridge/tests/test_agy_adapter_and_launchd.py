@@ -6,6 +6,7 @@ import json
 import os
 import plistlib
 import threading
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -336,3 +337,189 @@ async def test_build_provider_adapter_discovers_daemon_hub_under_home_dir(tmp_pa
         httpd.server_close()
 
     assert seen_methods == ["GetWorkspaceInfos", "GetCascadeTrajectory"]
+
+
+def test_launchd_cli_preserves_client_name_label_from_end_and_env(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    token_file = tmp_path / "token"
+    _ = token_file.write_text(_MCP_TOKEN, encoding="utf-8")
+    launch_dir = tmp_path / "LaunchAgents"
+    repo_root = Path(__file__).resolve().parents[3]
+    ctx = BridgeCliContext(
+        environ={},
+        home_dir=tmp_path,
+        python_executable="/usr/bin/python3",
+        clock=lambda: datetime(2026, 12, 15, 10, 0, tzinfo=UTC),
+        make_uuid=lambda: "u-1",
+        working_directory=repo_root,
+        uid=501,
+    )
+    code = run_cli(
+        [
+            "--provider",
+            "antigravity",
+            "--mcp-url",
+            "https://meiva.example/mcp",
+            "--token-file",
+            str(token_file),
+            "--agent-alias",
+            "18",
+            "--client-name",
+            "agy-18",
+            "--label",
+            "AGY #18",
+            "--session-id",
+            "conv-18",
+            "--state-dir",
+            str(tmp_path / "state"),
+            "--from-end",
+            "--install-launchd",
+            "--launch-agents-dir",
+            str(launch_dir),
+        ],
+        ctx=ctx,
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    expected_label = plist_label("antigravity", 18)
+    plist_file = launch_dir / f"{expected_label}.plist"
+    assert f"launchctl bootout gui/501/{expected_label}" in out
+    assert f"launchctl bootstrap gui/501 {plist_file}" in out
+    assert f"launchctl kickstart -k gui/501/{expected_label}" in out
+
+    loaded = _OBJ.validate_python(object_of(plistlib.loads, plist_file.read_bytes()))
+    program_args = TypeAdapter(list[str]).validate_python(loaded["ProgramArguments"])
+    assert program_args[program_args.index("--agent-alias") + 1] == "18"
+    assert program_args[program_args.index("--client-name") + 1] == "agy-18"
+    assert program_args[program_args.index("--label") + 1] == "AGY #18"
+    assert "--from-end" in program_args
+    assert loaded["WorkingDirectory"] == str(repo_root)
+    env_vars = loaded["EnvironmentVariables"]
+    assert env_vars == {"PYTHONUNBUFFERED": "1", "PYTHONPATH": str(repo_root)}
+
+
+def test_launchd_cli_custom_working_dir_keeps_repo_pythonpath(tmp_path: Path) -> None:
+    token_file = tmp_path / "token"
+    _ = token_file.write_text(_MCP_TOKEN, encoding="utf-8")
+    custom_dir = tmp_path / "custom-cwd"
+    custom_dir.mkdir()
+    launch_dir = tmp_path / "LaunchAgents"
+    repo_root = Path(__file__).resolve().parents[3]
+    ctx = BridgeCliContext(
+        environ={"PYTHONPATH": "/opt/extra-lib"},
+        home_dir=tmp_path,
+        python_executable="/usr/bin/python3",
+        clock=lambda: datetime(2026, 12, 15, 10, 0, tzinfo=UTC),
+        make_uuid=lambda: "u-1",
+    )
+    code = run_cli(
+        [
+            "--mcp-url",
+            "https://meiva.example/mcp",
+            "--token-file",
+            str(token_file),
+            "--client-name",
+            "agy-custom",
+            "--session-id",
+            "conv-custom",
+            "--state-dir",
+            str(tmp_path / "state"),
+            "--working-directory",
+            str(custom_dir),
+            "--install-launchd",
+            "--launch-agents-dir",
+            str(launch_dir),
+        ],
+        ctx=ctx,
+    )
+    assert code == 0
+    plist_file = launch_dir / f"{plist_label('antigravity', 'agy-custom')}.plist"
+    loaded = _OBJ.validate_python(object_of(plistlib.loads, plist_file.read_bytes()))
+    assert loaded["WorkingDirectory"] == str(custom_dir)
+    assert loaded["EnvironmentVariables"] == {
+        "PYTHONUNBUFFERED": "1",
+        "PYTHONPATH": f"{repo_root}{os.pathsep}/opt/extra-lib",
+    }
+
+
+def test_launchd_cli_load_flag_bootouts_bootstraps_and_kickstarts(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    token_file = tmp_path / "token"
+    _ = token_file.write_text(_MCP_TOKEN, encoding="utf-8")
+    launch_dir = tmp_path / "LaunchAgents"
+    seen_commands: list[list[str]] = []
+
+    def fake_run(argv: Sequence[str]) -> tuple[int, str, str]:
+        cmd = list(argv)
+        seen_commands.append(cmd)
+        if cmd[1] == "bootout":
+            return 3, "", "No such process"
+        return 0, "", ""
+
+    ctx = BridgeCliContext(
+        environ={},
+        home_dir=tmp_path,
+        python_executable="/usr/bin/python3",
+        clock=lambda: datetime(2026, 12, 15, 10, 0, tzinfo=UTC),
+        make_uuid=lambda: "u-1",
+        uid=501,
+        run_command=fake_run,
+    )
+    base_args = [
+        "--mcp-url",
+        "https://meiva.example/mcp",
+        "--token-file",
+        str(token_file),
+        "--agent-alias",
+        "18",
+        "--client-name",
+        "agy-18",
+        "--session-id",
+        "conv-18",
+        "--state-dir",
+        str(tmp_path / "state"),
+        "--launch-agents-dir",
+        str(launch_dir),
+    ]
+    code = run_cli([*base_args, "--install-launchd", "--load"], ctx=ctx)
+    assert code == 0
+    label = plist_label("antigravity", 18)
+    plist_file = launch_dir / f"{label}.plist"
+    assert seen_commands == [
+        ["launchctl", "bootout", f"gui/501/{label}"],
+        ["launchctl", "bootstrap", "gui/501", str(plist_file)],
+        ["launchctl", "kickstart", "-k", f"gui/501/{label}"],
+    ]
+    assert f"Installed and loaded LaunchAgent {label} (gui/501/{label})" in capsys.readouterr().out
+
+    with pytest.raises(ValueError, match="--load requires --install-launchd"):
+        _ = run_cli([*base_args, "--load"], ctx=ctx)
+
+    def fail_bootstrap(argv: Sequence[str]) -> tuple[int, str, str]:
+        if argv[1] == "bootstrap":
+            return 5, "", "Bootstrap failed: 5: Input/output error"
+        return 0, "", ""
+
+    ctx_fail = BridgeCliContext(
+        environ={},
+        home_dir=tmp_path,
+        python_executable="/usr/bin/python3",
+        clock=lambda: datetime(2026, 12, 15, 10, 0, tzinfo=UTC),
+        make_uuid=lambda: "u-1",
+        uid=501,
+        run_command=fail_bootstrap,
+    )
+    with pytest.raises(RuntimeError, match="launchctl bootstrap gui/501"):
+        _ = run_cli([*base_args, "--install-launchd", "--load"], ctx=ctx_fail)
+
+    ctx_no_runner = BridgeCliContext(
+        environ={},
+        home_dir=tmp_path,
+        python_executable="/usr/bin/python3",
+        clock=lambda: datetime(2026, 12, 15, 10, 0, tzinfo=UTC),
+        make_uuid=lambda: "u-1",
+    )
+    with pytest.raises(RuntimeError, match="--load requires uid and run_command"):
+        _ = run_cli([*base_args, "--install-launchd", "--load"], ctx=ctx_no_runner)

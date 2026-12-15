@@ -2,8 +2,12 @@ from __future__ import annotations
 
 import plistlib
 import re
+import shlex
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+
+CommandRunner = Callable[[Sequence[str]], tuple[int, str, str]]
 
 
 def sanitize_token_for_label(value: str | int) -> str:
@@ -27,14 +31,16 @@ class LaunchdOptions:
     agent_id: int | str
     session_id: str
     state_dir: Path
+    client_name: str | None = None
+    label: str | None = None
     transcript_path: Path | None = None
     endpoint: str | None = None
     working_directory: Path | None = None
+    pythonpath: str | None = None
     start_from_end: bool = False
 
 
-def build_launchd_plist(options: LaunchdOptions) -> dict[str, object]:
-    label = plist_label(options.provider, options.agent_id)
+def _build_program_args(options: LaunchdOptions) -> list[str]:
     args = [
         options.python_executable,
         "-m",
@@ -50,29 +56,87 @@ def build_launchd_plist(options: LaunchdOptions) -> dict[str, object]:
         "--state-dir",
         str(options.state_dir),
     ]
-    if isinstance(options.agent_id, int) or str(options.agent_id).isdigit():
+    is_alias = isinstance(options.agent_id, int) or str(options.agent_id).isdigit()
+    if is_alias:
         args.extend(["--agent-alias", str(options.agent_id)])
-    else:
-        args.extend(["--client-name", str(options.agent_id)])
+    explicit_client = options.client_name.strip() if options.client_name else ""
+    client_name_arg = explicit_client or ("" if is_alias else str(options.agent_id))
+    if client_name_arg:
+        args.extend(["--client-name", client_name_arg])
+    if options.label is not None and options.label.strip():
+        args.extend(["--label", options.label.strip()])
     if options.transcript_path is not None:
         args.extend(["--transcript-path", str(options.transcript_path)])
     if options.endpoint is not None:
         args.extend(["--ls-address", options.endpoint])
     if options.start_from_end:
         args.append("--from-end")
+    return args
 
+
+def _build_env_vars(options: LaunchdOptions) -> dict[str, str]:
+    env_vars: dict[str, str] = {"PYTHONUNBUFFERED": "1"}
+    pythonpath = options.pythonpath.strip() if options.pythonpath else ""
+    if not pythonpath and options.working_directory is not None:
+        pythonpath = str(options.working_directory)
+    if pythonpath:
+        env_vars["PYTHONPATH"] = pythonpath
+    return env_vars
+
+
+def build_launchd_plist(options: LaunchdOptions) -> dict[str, object]:
+    label = plist_label(options.provider, options.agent_id)
     log_dir = options.state_dir / "logs"
     payload: dict[str, object] = {
         "Label": label,
-        "ProgramArguments": args,
+        "ProgramArguments": _build_program_args(options),
         "RunAtLoad": True,
         "KeepAlive": True,
         "StandardOutPath": str(log_dir / f"{label}.stdout.log"),
         "StandardErrorPath": str(log_dir / f"{label}.stderr.log"),
+        "EnvironmentVariables": _build_env_vars(options),
     }
     if options.working_directory is not None:
         payload["WorkingDirectory"] = str(options.working_directory)
     return payload
+
+
+def launchd_service_target(label: str, *, uid: int) -> str:
+    return f"gui/{uid}/{label}"
+
+
+def launchctl_activation_command(plist_path: Path, label: str, *, uid: int | None = None) -> str:
+    domain = f"gui/{uid}" if uid is not None else "gui/$(id -u)"
+    target = f"{domain}/{label}"
+    quoted_path = shlex.quote(str(plist_path))
+    return (
+        f"launchctl bootout {target} 2>/dev/null; "
+        f"launchctl bootstrap {domain} {quoted_path} && "
+        f"launchctl kickstart -k {target}"
+    )
+
+
+def load_launchd_plist(
+    plist_path: Path,
+    *,
+    label: str,
+    uid: int,
+    run_command: CommandRunner,
+) -> str:
+    domain = f"gui/{uid}"
+    target = launchd_service_target(label, uid=uid)
+    _ = run_command(["launchctl", "bootout", target])
+    code, stdout, stderr = run_command(["launchctl", "bootstrap", domain, str(plist_path)])
+    if code != 0:
+        detail = (stderr or stdout).strip()
+        raise RuntimeError(
+            f"launchctl bootstrap {domain} {plist_path} failed (exit={code}): {detail}"
+        )
+    kick_code, kick_stdout, kick_stderr = run_command(["launchctl", "kickstart", "-k", target])
+    if kick_code != 0:
+        detail = (kick_stderr or kick_stdout).strip()
+        raise RuntimeError(f"launchctl kickstart -k {target} failed (exit={kick_code}): {detail}")
+    return target
 
 
 def render_launchd_plist(options: LaunchdOptions) -> bytes:

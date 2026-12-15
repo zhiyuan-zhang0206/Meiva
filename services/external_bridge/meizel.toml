@@ -7,4 +7,4 @@ exports = ["__init__.py", "cli.py", "core", "providers"]
 "tests" = ["__init__.py", "cli.py", "core", "providers"]
 
 [roots]
-"__main__.py" = { kinds = ["argv", "clock", "environ", "home", "pid", "random"], why = "standalone bridge CLI process entrypoint supplying process argv, environ, home directory, Python executable identity (sys.executable), wall clock, and UUID generator to cli.run_cli" }
+"__main__.py" = { kinds = ["argv", "clock", "cwd", "environ", "home", "pid", "random"], why = "standalone bridge CLI process entrypoint supplying process argv, environ, home directory, working directory, uid, subprocess runner, Python executable identity (sys.executable), wall clock, and UUID generator to cli.run_cli" }
