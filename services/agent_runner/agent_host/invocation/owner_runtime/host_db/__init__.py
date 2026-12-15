@@ -17,6 +17,7 @@ from .migrate import ensure_host_db, host_db_connection
 from .outbox import (
     DEFAULT_OUTBOX_BATCH_LIMIT,
     MAX_OUTBOX_BATCH_LIMIT,
+    AppliedExternalInbox,
     OutboxEvent,
     PeerSyncCursor,
     SyncKind,
@@ -55,6 +56,7 @@ __all__ = [
     "MAX_OUTBOX_BATCH_LIMIT",
     "AgentSummaryInput",
     "AmbiguousAgentAliasError",
+    "AppliedExternalInbox",
     "ClusterAgentSummary",
     "ExternalAgentRecord",
     "ExternalAgentStore",

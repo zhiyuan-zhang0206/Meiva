@@ -21,13 +21,14 @@ from base.daemon.schedules.owner_read import ScheduleReadRow, read_local_schedul
 from base.daemon.schedules.owner_read_store import ScheduleReadUnavailableError
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
-from services.agent_runner.external_mcp import EventHub, OAuthClientInfo
+from services.agent_runner.external_mcp import EventHub, SubscriptionTarget
 
 from ..birth import ManagedBirthService
 from ..config import AgentConfig, ManagedBirthFacts
 from ..host_db import (
     AgentSummaryInput,
     AmbiguousAgentAliasError,
+    AppliedExternalInbox,
     ClusterAgentSummary,
     ExternalAgentRecord,
     ExternalAgentStore,
@@ -44,123 +45,10 @@ from ..host_db import (
 from ..peer.endpoint import resolve_peer_endpoint
 from ..peer.listener import PeerRoute
 from ..peer.peer_worker import PeerWorker
-from .external_http import format_subscription_wire, format_utc
+from .external_http import ExternalWatch, format_utc
 from .external_mcp_ops import run_schedule_loop_once
 
 _log = logging.getLogger(__name__)
-
-
-class HostOAuthMixin:
-    __slots__ = ()
-    store: ExternalAgentStore
-
-    def open_db(self, *, read_only: bool = False) -> AbstractContextManager[Connection]: ...
-
-    def register_client(
-        self, client_id: str, client_name: str, redirect_uris: tuple[str, ...], now: str
-    ) -> OAuthClientInfo:
-        with self.open_db() as conn:
-            rec = self.store.register_oauth_client(
-                conn,
-                client_id=client_id,
-                client_name=client_name,
-                redirect_uris=redirect_uris,
-                now=now,
-            )
-            return OAuthClientInfo(rec.client_id, rec.client_name, rec.redirect_uris)
-
-    def get_client(self, client_id: str) -> OAuthClientInfo | None:
-        with self.open_db(read_only=True) as conn:
-            rec = self.store.get_oauth_client(conn, client_id)
-            return (
-                None
-                if rec is None
-                else OAuthClientInfo(rec.client_id, rec.client_name, rec.redirect_uris)
-            )
-
-    def issue_auth_code(
-        self,
-        *,
-        code_hash: str,
-        client_id: str,
-        redirect_uri: str,
-        code_challenge: str,
-        code_challenge_method: str,
-        scope: str,
-        expires_at: float,
-    ) -> None:
-        with self.open_db() as conn:
-            self.store.issue_auth_code(
-                conn,
-                code_hash=code_hash,
-                client_id=client_id,
-                redirect_uri=redirect_uri,
-                code_challenge=code_challenge,
-                code_challenge_method=code_challenge_method,
-                scope=scope,
-                expires_at=expires_at,
-            )
-
-    def consume_auth_code(
-        self, *, code_hash: str, client_id: str, redirect_uri: str, now_ts: float
-    ) -> tuple[str, str, str] | None:
-        with self.open_db() as conn:
-            return self.store.consume_auth_code(
-                conn,
-                code_hash=code_hash,
-                client_id=client_id,
-                redirect_uri=redirect_uri,
-                now_ts=now_ts,
-            )
-
-    def store_token(
-        self,
-        *,
-        token_hash: str,
-        token_kind: str,
-        client_id: str,
-        scope: str,
-        expires_at: float,
-        now: str,
-    ) -> None:
-        with self.open_db() as conn:
-            self.store.store_token(
-                conn,
-                token_hash=token_hash,
-                token_kind=token_kind,
-                client_id=client_id,
-                scope=scope,
-                expires_at=expires_at,
-                now=now,
-            )
-
-    def verify_token(
-        self, *, token_hash: str, token_kind: str, now_ts: float
-    ) -> tuple[str, str] | None:
-        with self.open_db(read_only=True) as conn:
-            return self.store.verify_token(
-                conn, token_hash=token_hash, token_kind=token_kind, now_ts=now_ts
-            )
-
-    def revoke_token(self, *, token_hash: str) -> None:
-        with self.open_db() as conn:
-            self.store.revoke_token(conn, token_hash=token_hash)
-
-    def _resolve_principal_sync(self, principal: str) -> str | None:
-        with self.open_db(read_only=True) as conn:
-            uid = self.store.get_principal_identity(conn, principal)
-            return None if uid is None or self.store.get_by_uuid(conn, uid) is None else uid
-
-    def _resolve_client_name_sync(self, client_name: str) -> str | None:
-        with self.open_db(read_only=True) as conn:
-            rec = self.store.get_by_client_name(conn, client_name)
-            return None if rec is None else rec.uuid
-
-    async def resolve_principal_identity(self, principal: str) -> str | None:
-        return await asyncio.to_thread(self._resolve_principal_sync, principal)
-
-    async def resolve_client_name_identity(self, client_name: str) -> str | None:
-        return await asyncio.to_thread(self._resolve_client_name_sync, client_name)
 
 
 def external_sender_context(
@@ -632,44 +520,33 @@ class HostScheduleSubscriptionMixin:
         delivery_mode: str,
         webhook_url: str | None,
         hmac_secret: str | None,
+        *,
+        subscription_id: str | None = None,
+        expires_at: str | None = None,
+        prev_secret_until: str | None = None,
     ) -> dict[str, object]:
         def run() -> dict[str, object]:
             with self.open_db() as conn:
                 ext = self._get_ext(conn, agent_uuid)
                 sub = self.store.create_subscription(
                     conn,
-                    subscription_id=str(self.allocate_uuid()),
+                    subscription_id=subscription_id or str(self.allocate_uuid()),
                     agent_uuid=ext.uuid,
                     event_types=event_types,
                     delivery_mode=delivery_mode,
                     webhook_url=webhook_url,
                     hmac_secret=hmac_secret,
                     now=self.now_iso(),
+                    expires_at=expires_at,
+                    prev_secret_until=prev_secret_until,
                 )
-            return format_subscription_wire(
-                sub.id,
-                sub.agent_uuid,
-                sub.event_types,
-                sub.delivery_mode,
-                sub.webhook_url,
-                sub.created_at,
-                agent_alias=ext.alias,
-            )
-
-        return await asyncio.to_thread(run)
-
-    async def list_subscriptions(self, agent_uuid: str | None) -> list[dict[str, object]]:
-        def run() -> list[dict[str, object]]:
-            with self.open_db(read_only=True) as conn:
-                if agent_uuid is not None:
-                    _ = self._get_ext(conn, agent_uuid)
-                subs = self.store.list_subscriptions(conn, agent_uuid=agent_uuid)
-            return [
-                format_subscription_wire(
-                    s.id, s.agent_uuid, s.event_types, s.delivery_mode, s.webhook_url, s.created_at
-                )
-                for s in subs
-            ]
+            return {
+                "id": sub.id,
+                "agent_uuid": sub.agent_uuid,
+                "agent_alias": ext.alias,
+                "expires_at": sub.expires_at,
+                "created_at": sub.created_at,
+            }
 
         return await asyncio.to_thread(run)
 
@@ -679,21 +556,6 @@ class HostScheduleSubscriptionMixin:
                 return self.store.delete_subscription(conn, subscription_id, now=self.now_iso())
 
         return await asyncio.to_thread(run)
-
-    async def poll_events(
-        self, agent_uuid: str | None, *, after_id: int, limit: int
-    ) -> list[dict[str, object]]:
-        if agent_uuid is not None:
-
-            def _check() -> None:
-                with self.open_db(read_only=True) as conn:
-                    _ = self._get_ext(conn, agent_uuid)
-
-            await asyncio.to_thread(_check)
-        return [
-            event.to_wire()
-            for event in self.hub.poll_since(agent_uuid, after_id=after_id, limit=limit)
-        ]
 
 
 def configured_agent_maps(
@@ -722,6 +584,9 @@ class HostSyncMixin:
     local_node: str
     clock: Callable[[], datetime]
     store: ExternalAgentStore
+    hub: EventHub
+    loop: asyncio.AbstractEventLoop | None
+    external_watch: ExternalWatch
     provider_roster: Mapping[UUID, Harness]
     managed_births: Mapping[UUID, ManagedBirthFacts]
     configured_agents: Sequence[AgentConfig]
@@ -730,6 +595,40 @@ class HostSyncMixin:
     def now_iso(self) -> str: ...
     def _cluster_alias_for(self, agent: UUID) -> int | None: ...
     def _read_cluster_running_inbox(self, agent: UUID) -> tuple[int, int] | None: ...
+
+    def list_targets_for(self, agent_uuid: str) -> tuple[SubscriptionTarget, ...]:
+        with self.open_db(read_only=True) as conn:
+            subs = (
+                *self.store.list_subscriptions(conn, agent_uuid=agent_uuid),
+                *self.store.list_subscriptions(conn, agent_uuid="*"),
+            )
+        return tuple(
+            SubscriptionTarget(
+                id=s.id,
+                agent_uuid=s.agent_uuid,
+                event_types=s.event_types,
+                delivery_mode=s.delivery_mode,
+                webhook_url=s.webhook_url,
+                hmac_secret=s.hmac_secret,
+                expires_at=s.expires_at,
+                prev_hmac_secret=s.prev_hmac_secret,
+                prev_secret_until=s.prev_secret_until,
+            )
+            for s in subs
+        )
+
+    def _publish_event(self, event_type: str, agent_uuid: str, payload: dict[str, object]) -> None:
+        targets = self.list_targets_for(agent_uuid)
+        loop = self.loop
+        if loop is None:
+            with suppress(RuntimeError):
+                loop = asyncio.get_running_loop()
+        if loop is not None and loop.is_running():
+            _ = loop.call_soon_threadsafe(
+                self.hub.queue_webhook_publish, event_type, agent_uuid, payload, targets
+            )
+        else:
+            _ = self.hub.record_event(event_type, agent_uuid, payload)
 
     def lookup_external_sender(self, agent: UUID) -> tuple[str | None, int | None]:
         with self.open_db(read_only=True) as conn:
@@ -774,6 +673,38 @@ class HostSyncMixin:
                 _ = sync_local_agent_summaries(conn, items)
             _ = ensure_external_agent_outbox_seeded(conn, connected_host=self.local_node, now=now)
 
+    async def on_synced_external_inbox(self, items: Sequence[AppliedExternalInbox]) -> None:
+        if not items:
+            return
+        agent_uuids = tuple(dict.fromkeys(item.agent_uuid for item in items))
+
+        def _load_agents() -> dict[str, ExternalAgentRecord]:
+            found: dict[str, ExternalAgentRecord] = {}
+            with self.open_db(read_only=True) as conn:
+                for uid in agent_uuids:
+                    if (rec := self.store.get_by_uuid(conn, uid)) is not None:
+                        found[uid] = rec
+            return found
+
+        ext_by_uuid = await asyncio.to_thread(_load_agents)
+        for item in items:
+            ext = ext_by_uuid.get(item.agent_uuid)
+            payload: dict[str, object] = {
+                "inbox_id": item.inbox_id,
+                "agent_alias": None if ext is None else ext.alias,
+                "from_principal": item.from_principal,
+                "from_alias": item.from_alias,
+                "content": item.content,
+                "operation_key": item.operation_key,
+                "created_at": item.created_at,
+            }
+            if ext is None or ext.connected_host == self.local_node:
+                self._publish_event("inbox_message", item.agent_uuid, payload)
+            else:
+                _ = self.hub.record_event("inbox_message", item.agent_uuid, payload)
+            with suppress(ValueError):
+                self.external_watch.publish(UUID(item.agent_uuid))
+
     async def run_host_sync(self, peer: PeerWorker, stop: asyncio.Event) -> None:
         if peer.http_client is None or not peer.endpoints:
             return
@@ -792,5 +723,6 @@ class HostSyncMixin:
             clock=self.clock,
             bearer_token=peer.bearer_token,
             resolve_endpoint=partial(resolve_peer_endpoint, peer.config),
+            on_external_inbox=self.on_synced_external_inbox,
         )
         await client.run(stop)

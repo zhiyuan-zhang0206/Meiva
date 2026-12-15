@@ -75,6 +75,8 @@ def create_external_mcp_router(
     resolve_agent_uuid: object = None,
 ) -> APIRouter:
     del resolve_agent_uuid
+    if service.hub is None:
+        service.hub = hub
     router = APIRouter()
     router.include_router(auth.build_router())
 

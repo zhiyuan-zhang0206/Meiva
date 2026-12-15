@@ -25,7 +25,6 @@ from services.agent_runner.external_mcp import (
     EventHub,
     McpAuthService,
     McpService,
-    SubscriptionTarget,
     create_external_mcp_router,
 )
 
@@ -41,7 +40,6 @@ from ..host_db import (
 from ..peer.agent_calls import AgentPeerCalls
 from ..peer.owner_status import LiveOwnerStatusPeer
 from .external_host_state import (
-    HostOAuthMixin,
     HostScheduleSubscriptionMixin,
     HostSyncMixin,
     cluster_owner_node,
@@ -71,6 +69,7 @@ from .external_mcp_ops import (
 from .external_mcp_ops import (
     memory_search as ops_memory_search,
 )
+from .external_oauth import HostOAuthMixin
 
 
 def _spawn_op_key(allocate_uuid: Callable[[], UUID], prefix: str) -> str:
@@ -161,33 +160,6 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
     def _cluster_owner_node(self, cluster_uuid: UUID) -> str | None:
         return cluster_owner_node(self.writes, lambda: self.open_db(read_only=True), cluster_uuid)
 
-    def list_targets_for(self, agent_uuid: str) -> tuple[SubscriptionTarget, ...]:
-        with self.open_db(read_only=True) as conn:
-            subs = (
-                *self.store.list_subscriptions(conn, agent_uuid=agent_uuid),
-                *self.store.list_subscriptions(conn, agent_uuid="*"),
-            )
-        return tuple(
-            SubscriptionTarget(
-                id=s.id,
-                agent_uuid=s.agent_uuid,
-                event_types=s.event_types,
-                delivery_mode=s.delivery_mode,
-                webhook_url=s.webhook_url,
-                hmac_secret=s.hmac_secret,
-            )
-            for s in subs
-        )
-
-    def _publish_event(self, event_type: str, agent_uuid: str, payload: dict[str, object]) -> None:
-        targets = self.list_targets_for(agent_uuid)
-        if self.loop is not None and self.loop.is_running():
-            _ = self.loop.call_soon_threadsafe(
-                self.hub.queue_webhook_publish, event_type, agent_uuid, payload, targets
-            )
-        else:
-            _ = self.hub.record_event(event_type, agent_uuid, payload)
-
     def _deliver_external_record(
         self,
         ext: ExternalAgentRecord,
@@ -218,6 +190,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
                     "from_alias": from_alias,
                     "content": content,
                     "operation_key": operation_key,
+                    "created_at": item.created_at,
                 },
             )
             self._notify_watch(ext.uuid)
@@ -757,7 +730,7 @@ def build_external_mcp_router(
     memory_search_uri: str | None = None,
 ) -> tuple[HostExternalMcpBridge, APIRouter]:
     host_db_path = ensure_host_db(state_dir, darwin=darwin, applied_at=format_utc(clock()))
-    hub = EventHub(clock=clock)
+    hub = EventHub(clock=clock, mint_secret=mint_secret)
     bridge = HostExternalMcpBridge(
         host_db_path=host_db_path,
         local_node=local_node,
@@ -791,5 +764,6 @@ def build_external_mcp_router(
         ),
         bridge,
     )
-    mcp_service = McpService(bridge)
+    hub.on_gone = bridge.delete_subscription
+    mcp_service = McpService(bridge, hub=hub)
     return bridge, create_external_mcp_router(auth, mcp_service, hub)

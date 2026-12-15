@@ -106,7 +106,6 @@ class ExternalBridgeService:
         _ = await self.mcp.initialize()
         alias, agent_uuid = await self._resolve_identity(state)
         _ = await self.adapter.bind(self.config.session_id)
-        _ = await self.mcp.subscribe_events(event_types=("inbox_message",), delivery_mode="sse")
         self._state = replace(
             state,
             provider=self.adapter.provider,

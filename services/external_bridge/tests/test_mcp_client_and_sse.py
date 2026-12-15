@@ -176,7 +176,6 @@ async def test_mcp_client_claim_identity_sets_client_header_and_omits_agent_alia
         _ = await client.set_label("Worker Updated")
         _ = await client.display_to_user("Done", inbox_id=5)
         _ = await client.ask([{"title": "Proceed?"}], title="Confirm", description="Check")
-        _ = await client.subscribe_events(event_types=("inbox_message",), delivery_mode="sse")
 
     assert client.client_name == "bridge-alpha"
     assert [name for name, _args, _hdr in calls] == [
@@ -184,7 +183,6 @@ async def test_mcp_client_claim_identity_sets_client_header_and_omits_agent_alia
         "set_label",
         "display_to_user",
         "ask",
-        "subscribe_events",
     ]
     for name, args, hdr in calls:
         assert hdr == "bridge-alpha"

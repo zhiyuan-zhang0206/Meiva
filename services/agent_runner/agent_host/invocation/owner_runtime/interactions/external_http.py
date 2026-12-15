@@ -79,29 +79,6 @@ def parse_work_step_inputs(steps: Sequence[Mapping[str, object]]) -> list[WorkSt
     return out
 
 
-def format_subscription_wire(
-    sub_id: str,
-    agent_uuid: str,
-    event_types: tuple[str, ...],
-    delivery_mode: str,
-    webhook_url: str | None,
-    created_at: str,
-    *,
-    agent_alias: int | None = None,
-) -> dict[str, object]:
-    payload: dict[str, object] = {
-        "id": sub_id,
-        "agent_uuid": agent_uuid,
-        "event_types": list(event_types),
-        "delivery_mode": delivery_mode,
-        "webhook_url": webhook_url,
-        "created_at": created_at,
-    }
-    if agent_alias is not None:
-        payload["agent_alias"] = agent_alias
-    return payload
-
-
 class _MarkDisplaysReadPayload(BaseModel):
     model_config = ConfigDict(extra="ignore", strict=True)
 
@@ -477,6 +454,7 @@ def _publish_inbox_event(
     from_principal: str,
     content: str,
     operation_key: str,
+    created_at: str,
 ) -> None:
     payload: dict[str, object] = {
         "inbox_id": db_inbox_id,
@@ -485,6 +463,7 @@ def _publish_inbox_event(
         "from_alias": None,
         "content": content,
         "operation_key": operation_key,
+        "created_at": created_at,
     }
     targets = bridge.list_targets_for(ext.uuid)
     with suppress(RuntimeError):
@@ -628,6 +607,7 @@ async def _handle_question_action(
                 from_principal="user",
                 content=content,
                 operation_key=ans_req.operation_key,
+                created_at=now_iso,
             )
             bridge.external_watch.publish(agent_uuid)
         return operator_json(
@@ -717,6 +697,7 @@ async def handle_external_http_action(
                 from_principal="user",
                 content=msg.content,
                 operation_key=op_key,
+                created_at=now_iso,
             )
             bridge.external_watch.publish(agent_uuid)
         return operator_json(

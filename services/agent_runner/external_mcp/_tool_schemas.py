@@ -2,10 +2,42 @@ from __future__ import annotations
 
 from typing import Final
 
-SUPPORTED_EVENT_TYPES: Final[tuple[str, ...]] = (
-    "inbox_message",
-    "agent_reply",
-    "agent_status",
+MCP_EVENTS: Final[tuple[dict[str, object], ...]] = (
+    {
+        "name": "inbox.message_received",
+        "description": (
+            "A new message was delivered to the external agent's Meiva cluster inbox "
+            "(from the user or another agent)."
+        ),
+        "delivery": ["webhook"],
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "agent_uuid": {
+                    "type": "string",
+                    "description": (
+                        "Optional external agent UUID to monitor; defaults to the "
+                        "connected account's bound external agent."
+                    ),
+                }
+            },
+            "additionalProperties": False,
+        },
+        "payloadSchema": {
+            "type": "object",
+            "properties": {
+                "inbox_id": {"type": "integer"},
+                "agent_uuid": {"type": "string"},
+                "agent_alias": {"type": ["integer", "null"]},
+                "from_principal": {"type": "string"},
+                "from_alias": {"type": ["integer", "null"]},
+                "content": {"type": "string"},
+                "created_at": {"type": "string"},
+            },
+            "required": ["inbox_id", "agent_uuid", "from_principal", "content", "created_at"],
+            "additionalProperties": False,
+        },
+    },
 )
 
 TOOLS: Final[tuple[dict[str, object], ...]] = (
@@ -339,46 +371,6 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
             "type": "object",
             "properties": {"path": {"type": "string", "minLength": 1}},
             "required": ["path"],
-        },
-    },
-    {
-        "name": "subscribe_events",
-        "description": (
-            "Subscribe the calling external agent to events (inbox_message, agent_reply, agent_status) "
-            "over sse, webhook, or poll delivery."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "event_types": {
-                    "type": "array",
-                    "items": {"type": "string", "enum": list(SUPPORTED_EVENT_TYPES)},
-                },
-                "delivery_mode": {
-                    "type": "string",
-                    "enum": ["sse", "webhook", "poll"],
-                    "default": "sse",
-                },
-                "webhook_url": {"type": "string"},
-                "hmac_secret": {"type": "string"},
-            },
-        },
-    },
-    {
-        "name": "unsubscribe_events",
-        "description": "Cancel an active event subscription by subscription ID.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"subscription_id": {"type": "string"}},
-            "required": ["subscription_id"],
-        },
-    },
-    {
-        "name": "list_subscriptions",
-        "description": "List active event subscriptions for the calling external agent.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {},
         },
     },
     {

@@ -1,0 +1,396 @@
+from __future__ import annotations
+
+import base64
+import json
+from datetime import timedelta
+
+import httpx
+from pydantic import TypeAdapter
+
+from base.host.boundary.json_values import is_object_dict
+from services.agent_runner.external_mcp import sign_webhook_payload
+
+from ._fakes import OBJ, ROWS, TEST_TOKEN, call_tool, init_session, make_unit_app
+
+_STRS = TypeAdapter(list[str])
+
+
+def _whsec(byte_len: int = 32, fill: int = 0x41) -> str:
+    return "whsec_" + base64.b64encode(bytes([fill]) * byte_len).decode("ascii")
+
+
+async def _rpc(
+    client: httpx.AsyncClient,
+    rpc_id: int,
+    method: str,
+    params: dict[str, object],
+    headers: dict[str, str],
+) -> dict[str, object]:
+    resp = await client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": rpc_id, "method": method, "params": params},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    return OBJ.validate_python(resp.json())
+
+
+async def test_mcp_events_discovery_and_list_unit() -> None:
+    app, _now, _backend = make_unit_app()
+    hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
+    async with httpx.AsyncClient(
+        base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
+    ) as client:
+        init_resp = await _rpc(client, 1, "initialize", {"protocolVersion": "2026-07-28"}, hdrs)
+        init_result = OBJ.validate_python(init_resp["result"])
+        assert init_result["protocolVersion"] == "2026-07-28"
+        caps = OBJ.validate_python(init_result["capabilities"])
+        assert caps["events"] == {}
+        assert "experimental" not in caps
+
+        discover_resp = await _rpc(client, 2, "server/discover", {}, hdrs)
+        assert discover_resp["result"] == {
+            "resultType": "complete",
+            "supportedVersions": ["2026-07-28"],
+            "capabilities": {"tools": {}, "events": {}},
+        }
+
+        listed_resp = await _rpc(client, 3, "events/list", {}, hdrs)
+        events = ROWS.validate_python(OBJ.validate_python(listed_resp["result"])["events"])
+        assert len(events) == 1
+        ev = events[0]
+        assert ev["name"] == "inbox.message_received"
+        assert ev["delivery"] == ["webhook"]
+        input_schema = OBJ.validate_python(ev["inputSchema"])
+        assert input_schema["additionalProperties"] is False
+        assert "agent_uuid" in OBJ.validate_python(input_schema["properties"])
+        payload_schema = OBJ.validate_python(ev["payloadSchema"])
+        assert payload_schema["additionalProperties"] is False
+        assert set(_STRS.validate_python(payload_schema["required"])) == {
+            "inbox_id",
+            "agent_uuid",
+            "from_principal",
+            "content",
+            "created_at",
+        }
+
+
+async def test_mcp_events_rejects_invalid_secret_ttl_and_agent_unit() -> None:
+    app, _now_box, _backend = make_unit_app()
+    hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
+    async with httpx.AsyncClient(
+        base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
+    ) as client:
+        session_hdrs = await init_session(client, hdrs)
+        _ = await call_tool(
+            client, 10, "claim_identity", {"client_name": "a1", "label": "Agent 1"}, session_hdrs
+        )
+        for bad_secret in ("not-whsec", "whsec_***", _whsec(23), _whsec(65)):
+            bad_resp = await _rpc(
+                client,
+                11,
+                "events/subscribe",
+                {
+                    "name": "inbox.message_received",
+                    "delivery": {
+                        "mode": "webhook",
+                        "url": "https://hooks.example.com/cb",
+                        "secret": bad_secret,
+                    },
+                },
+                session_hdrs,
+            )
+            assert OBJ.validate_python(bad_resp["error"])["code"] == -32602
+        for bad_ttl in (0, -5, True, "60000"):
+            bad_ttl_resp = await _rpc(
+                client,
+                12,
+                "events/subscribe",
+                {
+                    "name": "inbox.message_received",
+                    "delivery": {
+                        "mode": "webhook",
+                        "url": "https://hooks.example.com/cb",
+                        "secret": _whsec(24),
+                    },
+                    "ttlMs": bad_ttl,
+                },
+                session_hdrs,
+            )
+            assert OBJ.validate_python(bad_ttl_resp["error"])["code"] == -32602
+        wrong_agent = await _rpc(
+            client,
+            13,
+            "events/subscribe",
+            {
+                "name": "inbox.message_received",
+                "arguments": {"agent_uuid": "other-uuid"},
+                "delivery": {
+                    "mode": "webhook",
+                    "url": "https://hooks.example.com/cb",
+                    "secret": _whsec(24),
+                },
+            },
+            session_hdrs,
+        )
+        assert OBJ.validate_python(wrong_agent["error"])["code"] == -32602
+
+
+async def test_mcp_events_ttl_cache_and_unsubscribe_unit() -> None:
+    verify_calls: list[dict[str, str]] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        body = OBJ.validate_python(json.loads(req.content.decode("utf-8")))
+        verify_calls.append(dict(req.headers))
+        return httpx.Response(200, json={"challenge": body["challenge"]})
+
+    app, now_box, backend = make_unit_app(webhook_transport=httpx.MockTransport(handler))
+    hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
+    async with httpx.AsyncClient(
+        base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
+    ) as client:
+        session_hdrs = await init_session(client, hdrs)
+        claimed = await call_tool(
+            client, 10, "claim_identity", {"client_name": "a1", "label": "Agent 1"}, session_hdrs
+        )
+        u1 = str(OBJ.validate_python(claimed["structuredContent"])["uuid"])
+
+        min_ttl_resp = await _rpc(
+            client,
+            14,
+            "events/subscribe",
+            {
+                "name": "inbox.message_received",
+                "delivery": {
+                    "mode": "webhook",
+                    "url": "https://hooks.example.com/cb",
+                    "secret": _whsec(24),
+                },
+                "ttlMs": 10_000,
+            },
+            session_hdrs,
+        )
+        min_res = OBJ.validate_python(min_ttl_resp["result"])
+        assert min_res["refreshBefore"] == "2026-12-15T12:01:00Z"
+        assert len(verify_calls) == 1
+        assert verify_calls[0]["webhook-id"].startswith("msg_verification_")
+
+        null_ttl_resp = await _rpc(
+            client,
+            15,
+            "events/subscribe",
+            {
+                "name": "inbox.message_received",
+                "arguments": {"agent_uuid": u1},
+                "delivery": {
+                    "mode": "webhook",
+                    "url": "https://hooks.example.com/cb",
+                    "secret": _whsec(64),
+                },
+                "ttlMs": None,
+            },
+            session_hdrs,
+        )
+        null_res = OBJ.validate_python(null_ttl_resp["result"])
+        assert null_res["id"] == min_res["id"]
+        assert null_res["refreshBefore"] is None
+        assert len(verify_calls) == 1
+
+        now_box[0] = now_box[0] + timedelta(seconds=301)
+        _ = await _rpc(
+            client,
+            16,
+            "events/subscribe",
+            {
+                "name": "inbox.message_received",
+                "delivery": {
+                    "mode": "webhook",
+                    "url": "https://hooks.example.com/cb",
+                    "secret": _whsec(64),
+                },
+                "ttlMs": 300_000,
+            },
+            session_hdrs,
+        )
+        assert len(verify_calls) == 2
+
+        unsub = await _rpc(
+            client,
+            17,
+            "events/unsubscribe",
+            {
+                "name": "inbox.message_received",
+                "delivery": {"mode": "webhook", "url": "https://hooks.example.com/cb"},
+            },
+            session_hdrs,
+        )
+        assert unsub["result"] == {}
+        assert backend.subs == []
+        unsub_again = await _rpc(
+            client,
+            18,
+            "events/unsubscribe",
+            {
+                "name": "inbox.message_received",
+                "delivery": {"mode": "webhook", "url": "https://hooks.example.com/cb"},
+            },
+            session_hdrs,
+        )
+        assert unsub_again["result"] == {}
+
+
+async def test_mcp_events_verification_failure_codes_unit() -> None:
+    mode = "mismatch"
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        del req
+        if mode == "mismatch":
+            return httpx.Response(200, json={"challenge": "wrong"})
+        if mode == "http_error":
+            return httpx.Response(503)
+        raise httpx.ReadTimeout("timed out")
+
+    app, _now, _backend = make_unit_app(webhook_transport=httpx.MockTransport(handler))
+    hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
+    async with httpx.AsyncClient(
+        base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
+    ) as client:
+        session_hdrs = await init_session(client, hdrs)
+        _ = await call_tool(
+            client, 1, "claim_identity", {"client_name": "ver-fail", "label": "Fail"}, session_hdrs
+        )
+        for next_mode, expected_reason in (
+            ("mismatch", "challenge_failed"),
+            ("http_error", "http_error"),
+            ("timeout", "timeout"),
+        ):
+            mode = next_mode
+            resp = await _rpc(
+                client,
+                2,
+                "events/subscribe",
+                {
+                    "name": "inbox.message_received",
+                    "delivery": {
+                        "mode": "webhook",
+                        "url": f"https://hooks.example.com/{next_mode}",
+                        "secret": _whsec(32),
+                    },
+                },
+                session_hdrs,
+            )
+            err = OBJ.validate_python(resp["error"])
+            assert err["code"] == -32015
+            assert OBJ.validate_python(err["data"]) == {"reason": expected_reason}
+
+
+async def test_mcp_events_rotation_truncation_expiry_and_retry_unit() -> None:
+    delivered: list[tuple[dict[str, str], bytes]] = []
+    next_statuses: list[int] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        body = OBJ.validate_python(json.loads(req.content.decode("utf-8")))
+        if is_object_dict(body) and body.get("type") == "verification":
+            return httpx.Response(200, json={"challenge": body["challenge"]})
+        delivered.append((dict(req.headers), req.content))
+        code = next_statuses.pop(0) if next_statuses else 200
+        return httpx.Response(code)
+
+    app, now_box, backend = make_unit_app(webhook_transport=httpx.MockTransport(handler))
+    hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
+    old_secret = _whsec(32, 0x41)
+    new_secret = _whsec(32, 0x42)
+
+    async with httpx.AsyncClient(
+        base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
+    ) as client:
+        session_hdrs = await init_session(client, hdrs)
+        claimed = await call_tool(
+            client, 1, "claim_identity", {"client_name": "rot", "label": "Rot"}, session_hdrs
+        )
+        agent_uuid = str(OBJ.validate_python(claimed["structuredContent"])["uuid"])
+
+        _ = await _rpc(
+            client,
+            2,
+            "events/subscribe",
+            {
+                "name": "inbox.message_received",
+                "delivery": {
+                    "mode": "webhook",
+                    "url": "https://hooks.example.com/rot",
+                    "secret": old_secret,
+                },
+                "ttlMs": 600_000,
+            },
+            session_hdrs,
+        )
+        _ = await _rpc(
+            client,
+            3,
+            "events/subscribe",
+            {
+                "name": "inbox.message_received",
+                "delivery": {
+                    "mode": "webhook",
+                    "url": "https://hooks.example.com/rot",
+                    "secret": new_secret,
+                },
+                "ttlMs": 600_000,
+            },
+            session_hdrs,
+        )
+
+        oversized = "x" * (300 * 1024)
+        _ = await backend.deliver_inbox(agent_uuid, oversized, inbox_id=7)
+        assert len(delivered) == 1
+        h1, b1 = delivered.pop()
+        assert len(b1) <= 256 * 1024
+        parsed_b1 = OBJ.validate_python(json.loads(b1.decode("utf-8")))
+        assert parsed_b1["name"] == "inbox.message_received"
+        assert parsed_b1["cursor"] is None
+        assert str(parsed_b1["eventId"]).startswith("evt_")
+        assert h1["webhook-signature"] == sign_webhook_payload(
+            new_secret, h1["webhook-id"], h1["webhook-timestamp"], b1, prev_secret=old_secret
+        )
+
+        now_box[0] = now_box[0] + timedelta(minutes=5, seconds=1)
+        next_statuses.extend([503, 200])
+        _ = await backend.deliver_inbox(agent_uuid, "retry me", inbox_id=8)
+        assert len(delivered) == 2
+        assert delivered[0][0]["webhook-id"] == delivered[1][0]["webhook-id"]
+        h2, b2 = delivered[1]
+        assert h2["webhook-signature"] == sign_webhook_payload(
+            new_secret, h2["webhook-id"], h2["webhook-timestamp"], b2
+        )
+        delivered.clear()
+
+        next_statuses.append(413)
+        _ = await backend.deliver_inbox(agent_uuid, "too big", inbox_id=9)
+        assert len(delivered) == 1
+        delivered.clear()
+
+        next_statuses.append(410)
+        _ = await backend.deliver_inbox(agent_uuid, "gone", inbox_id=10)
+        assert len(delivered) == 1
+        assert backend.subs == []
+        delivered.clear()
+
+        _ = await _rpc(
+            client,
+            4,
+            "events/subscribe",
+            {
+                "name": "inbox.message_received",
+                "delivery": {
+                    "mode": "webhook",
+                    "url": "https://hooks.example.com/exp",
+                    "secret": new_secret,
+                },
+                "ttlMs": 60_000,
+            },
+            session_hdrs,
+        )
+        now_box[0] = now_box[0] + timedelta(seconds=61)
+        _ = await backend.deliver_inbox(agent_uuid, "after expiry", inbox_id=11)
+        assert delivered == []

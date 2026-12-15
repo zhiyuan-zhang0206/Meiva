@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from services.agent_runner.agent_host.invocation.owner_runtime.host_db.migrate i
     host_db_connection,
 )
 from services.agent_runner.agent_host.invocation.owner_runtime.host_db.outbox import (
+    AppliedExternalInbox,
     append_sync_event,
     apply_peer_sync_batch,
     read_outbox_since,
@@ -497,3 +499,74 @@ def test_two_hosts_claim_alias_one_and_sync_bidirectional_coexistence(
         owner = store.get_by_client_name(conn_a, "claude-host-a")
         assert owner is not None and owner.uuid == "uuid-host-a-1"
         assert "already owned by" in caplog.text
+
+
+async def test_host_sync_client_emits_on_external_inbox_only_for_new_unread_rows(
+    tmp_path: Path,
+) -> None:
+    db_a = ensure_host_db(tmp_path / "host_a" / "state")
+    db_b = ensure_host_db(tmp_path / "host_b" / "state")
+    route_a = host_sync_peer_route(db_a, local_host="host-a")
+    store = ExternalAgentStore()
+    now = datetime(2026, 12, 15, 2, 0, tzinfo=UTC)
+
+    with host_db_connection(db_a) as conn_a:
+        agent = store.claim_identity(
+            conn_a,
+            client_name="ext-agent-b",
+            label="Ext B",
+            harness="external_mcp",
+            connected_host="host-b",
+            now="2026-12-15T02:00:00Z",
+            allocate_uuid=lambda: "uuid-ext-b",
+        )
+        item, _ = store.enqueue_inbox(
+            conn_a,
+            agent_uuid=agent.uuid,
+            from_principal="agent:uuid-10",
+            from_alias=10,
+            content="Wake up on host-b",
+            operation_key="op-cross-1",
+            now="2026-12-15T02:00:01Z",
+        )
+    with host_db_connection(db_b) as conn_b:
+        _ = store.claim_identity(
+            conn_b,
+            client_name="ext-agent-b",
+            label="Ext B",
+            harness="external_mcp",
+            connected_host="host-b",
+            now="2026-12-15T02:00:00Z",
+            allocate_uuid=lambda: "uuid-ext-b",
+        )
+
+    async def sync_handler(request: httpx.Request) -> httpx.Response:
+        status, body, ctype = await route_a.handler(request.content)
+        return httpx.Response(
+            status, stream=httpx.ByteStream(body), headers={"Content-Type": ctype}
+        )
+
+    received: list[AppliedExternalInbox] = []
+
+    def on_inbox(items: Sequence[AppliedExternalInbox]) -> None:
+        received.extend(items)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(sync_handler)) as http_client:
+        client_b = HostSyncClient(
+            db_path=db_b,
+            local_host="host-b",
+            peers=(PeerSyncTarget("host-a", httpx.URL("http://host-a.ts.net:18282")),),
+            client=http_client,
+            clock=lambda: now,
+            on_external_inbox=on_inbox,
+        )
+        assert await client_b.sync_all_once() == {"host-a": 2}
+        assert len(received) == 1
+        assert received[0].agent_uuid == "uuid-ext-b"
+        assert received[0].content == "Wake up on host-b"
+        assert received[0].operation_key == "op-cross-1"
+
+        with host_db_connection(db_a) as conn_a:
+            assert store.ack_inbox(conn_a, agent.uuid, [item.id], now="2026-12-15T02:01:00Z") == 1
+        assert await client_b.sync_all_once() == {"host-a": 1}
+        assert len(received) == 1

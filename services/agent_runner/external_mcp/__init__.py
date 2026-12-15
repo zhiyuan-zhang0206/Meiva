@@ -2,6 +2,7 @@ from .auth import AuthConfig, McpAuthService, OAuthClientInfo, OAuthStoreProtoco
 from .protocol import ClusterMcpBackend, McpService
 from .router import create_external_mcp_router
 from .webhooks import (
+    CallbackEndpointError,
     EventHub,
     SubscriptionTarget,
     WebhookEvent,
@@ -11,6 +12,7 @@ from .webhooks import (
 
 __all__ = [
     "AuthConfig",
+    "CallbackEndpointError",
     "ClusterMcpBackend",
     "EventHub",
     "McpAuthService",

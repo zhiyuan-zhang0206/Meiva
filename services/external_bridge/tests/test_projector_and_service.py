@@ -65,8 +65,6 @@ class _FakeMcpBackend:
         if tool == "get_status":
             return {"alias": 12, "uuid": "agent-uuid-12"}
         assert "agent_alias" not in args
-        if tool == "subscribe_events":
-            return {"subscription_id": "sub-1"}
         if tool == "get_inbox":
             return {"messages": list(self.inbox_items)}
         if tool == "ack_inbox":
@@ -195,6 +193,21 @@ def test_transcript_projector_tails_incrementally_across_restarts(tmp_path: Path
     assert res3.replies == ()
 
 
+def _assert_service_outputs(port: FakeAgyConversationPort, backend: _FakeMcpBackend) -> None:
+    assert len(port.sent_messages) == 1
+    assert port.sent_messages[0].session_id == "conv-live"
+    assert port.sent_messages[0].text == "Check status and report"
+    assert backend.acked_ids == [101]
+    assert len(backend.reported_batches) == 1
+    assert backend.reported_batches[0]["turn_key"] == "inbox:101"
+    assert len(backend.displayed_replies) == 1
+    assert backend.displayed_replies[0]["content"] == "Everything looks green."
+    assert backend.displayed_replies[0]["inbox_id"] == 101
+    assert backend.seen_client_names
+    assert all(name == "agy-bridge" for name in backend.seen_client_names)
+    assert all(tool != "subscribe_events" for tool, _ in backend.seen_tool_calls)
+
+
 async def test_external_bridge_service_wake_ack_work_steps_and_display(tmp_path: Path) -> None:
     transcript_path = tmp_path / "transcript.jsonl"
     state_store = BridgeStateStore(tmp_path / "bridge_state.json")
@@ -276,15 +289,4 @@ async def test_external_bridge_service_wake_ack_work_steps_and_display(tmp_path:
                 stop_event.set()
                 await backend.sse_queue.put(None)
 
-    assert len(port.sent_messages) == 1
-    assert port.sent_messages[0].session_id == "conv-live"
-    assert port.sent_messages[0].text == "Check status and report"
-    assert backend.acked_ids == [101]
-    assert len(backend.reported_batches) == 1
-    assert backend.reported_batches[0]["turn_key"] == "inbox:101"
-    assert len(backend.displayed_replies) == 1
-    assert backend.displayed_replies[0]["content"] == "Everything looks green."
-    assert backend.displayed_replies[0]["inbox_id"] == 101
-    assert backend.seen_client_names
-    assert all(name == "agy-bridge" for name in backend.seen_client_names)
-    assert any(tool == "subscribe_events" for tool, _ in backend.seen_tool_calls)
+    _assert_service_outputs(port, backend)

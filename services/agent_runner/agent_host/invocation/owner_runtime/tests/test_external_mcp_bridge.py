@@ -89,7 +89,6 @@ from services.agent_runner.external_mcp import (
     McpAuthService,
     McpService,
     create_external_mcp_router,
-    sign_webhook_payload,
 )
 
 _OBJ = TypeAdapter(dict[str, object])
@@ -230,6 +229,9 @@ def _setup_bridge_app(
             else httpx.AsyncClient(transport=webhook_transport, timeout=5.0)
         ),
         allow_loopback_webhooks=True,
+        resolve_host=lambda _h: ("93.184.216.34",),
+        retry_base_s=0.01,
+        mint_secret=lambda: next(secrets_iter),
     )
     bridge = HostExternalMcpBridge(
         host_db_path=ensure_host_db(home / "state"),
@@ -246,6 +248,7 @@ def _setup_bridge_app(
         memory_root=memory_root,
         memory_http_client=memory_http_client,
     )
+    hub.on_gone = bridge.delete_subscription
     auth = McpAuthService(
         AuthConfig(
             gateway_token_digest=_TOKEN_DIGEST,
@@ -259,7 +262,10 @@ def _setup_bridge_app(
         create_external_mcp_router(
             auth,
             McpService(
-                bridge, allow_loopback_webhooks=True, resolve_host=lambda _h: ("93.184.216.34",)
+                bridge,
+                hub=hub,
+                allow_loopback_webhooks=True,
+                resolve_host=lambda _h: ("93.184.216.34",),
             ),
             hub,
         )
@@ -488,40 +494,6 @@ async def test_bridge_bidirectional_messaging_and_cluster_status(tmp_path: Path)
         assert any(row.get("alias") == alias for row in listed)
 
 
-async def test_bridge_webhook_dispatch_through_mcp_router(tmp_path: Path) -> None:
-    captured: list[tuple[dict[str, str], bytes]] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        captured.append((dict(request.headers), request.content))
-        return httpx.Response(202, json={"ok": True})
-
-    app, _bridge, _reg = _setup_bridge_app(tmp_path, webhook_transport=httpx.MockTransport(handler))
-    secret = "fixture-" + hashlib.sha256(b"hook-secret").hexdigest()
-    async with httpx.AsyncClient(
-        base_url="https://mini.ts.net",
-        transport=httpx.ASGITransport(app=app),
-        headers={"Authorization": f"Bearer {_TOKEN}"},
-    ) as client:
-        await _init_session(client)
-        _ = await _claim_alias(client)
-        _ = await _mcp_rpc(
-            client,
-            "events/subscribe",
-            {
-                "event_types": ["agent_reply"],
-                "delivery_mode": "webhook",
-                "webhook_url": "https://hooks.example.com/meiva",
-                "hmac_secret": secret,
-            },
-        )
-        _ = await _tool_call(client, "display_to_user", {"content": "Webhook ok"})
-        assert len(captured) == 1
-        hdrs, body = captured[0]
-        assert hdrs["x-meiva-signature"] == sign_webhook_payload(
-            secret, hdrs["x-meiva-timestamp"], body
-        )
-
-
 async def test_bridge_schedules_and_dispatch_loop(tmp_path: Path) -> None:
     now_box = [datetime(2026, 12, 15, 12, 0, tzinfo=UTC)]
     app, bridge, _reg = _setup_bridge_app(tmp_path)
@@ -604,16 +576,17 @@ async def test_bridge_memory_and_subscriptions(tmp_path: Path) -> None:
         read_res = await _tool_call(client, "memory_read", {"path": "notes/alpha.md"})
         assert "Cluster parity" in str(read_res["content"])
         _ = await _tool_call(client, "memory_read", {"path": "../secret.txt"}, expect_error=True)
-        sub_res = await _tool_call(
+        for removed in ("subscribe_events", "unsubscribe_events", "list_subscriptions"):
+            _ = await _tool_call(client, removed, {}, expect_error=True)
+        unsub = await _mcp_rpc(
             client,
-            "subscribe_events",
-            {"event_types": ["inbox_message"], "delivery_mode": "poll"},
+            "events/unsubscribe",
+            {
+                "name": "inbox.message_received",
+                "delivery": {"mode": "webhook", "url": "https://hooks.example.com/none"},
+            },
         )
-        sub_id = _OBJ.validate_python(sub_res["subscription"])["id"]
-        subs = await _call_rows(client, "list_subscriptions", {}, "subscriptions")
-        assert len(subs) == 1
-        unsub = await _tool_call(client, "unsubscribe_events", {"subscription_id": sub_id})
-        assert unsub["deleted"] is True
+        assert unsub == {}
 
 
 async def test_bridge_cross_host_routing(tmp_path: Path) -> None:

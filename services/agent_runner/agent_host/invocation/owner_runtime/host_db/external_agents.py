@@ -607,6 +607,8 @@ class ExternalAgentStore:
         webhook_url: str | None,
         hmac_secret: str | None,
         now: str,
+        expires_at: str | None = None,
+        prev_secret_until: str | None = None,
     ) -> ExternalSubscription:
         return external_subscriptions.create_subscription(
             conn,
@@ -617,6 +619,8 @@ class ExternalAgentStore:
             webhook_url=webhook_url,
             hmac_secret=hmac_secret,
             now=now,
+            expires_at=expires_at,
+            prev_secret_until=prev_secret_until,
         )
 
     def list_subscriptions(
