@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import ipaddress
 import json
 from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
@@ -680,12 +681,16 @@ async def _assert_refresh_token_rotation(
 
 
 def test_webhook_ssrf_validation() -> None:
+    cgnat_ip = str(ipaddress.ip_network("100.64.0.0/10")[1])
     for url in (
         "http://example.com/h",
         "https://127.0.0.1/h",
         "https://10.0.0.1/h",
+        f"https://{cgnat_ip}/h",
         "https://169.254.169.254/h",
+        "https://198.18.0.48/h",
         "https://[::1]/h",
+        "https://[fc00::1]/h",
         "https://hooks.example.com/h#frag",
         "https://user:pass@hooks.example.com/h",
     ):
@@ -695,7 +700,33 @@ def test_webhook_ssrf_validation() -> None:
         _ = validate_webhook_url(
             "https://internal.local/h", resolve_host=lambda _h: ("192.168.1.5",)
         )
+    with pytest.raises(ValueError, match="forbidden"):
+        _ = validate_webhook_url("https://chatgpt.com/cb", resolve_host=lambda _h: ("198.18.0.48",))
     assert (
         validate_webhook_url("https://hooks.example.com/h", resolve_host=resolve_public)
         == "https://hooks.example.com/h"
     )
+    assert (
+        validate_webhook_url(
+            "https://chatgpt.com/cb",
+            allow_fake_ip=True,
+            resolve_host=lambda _h: ("198.18.0.48",),
+        )
+        == "https://chatgpt.com/cb"
+    )
+    for blocked_literal in ("https://198.18.0.48/cb", "https://[::ffff:198.18.0.48]/cb"):
+        with pytest.raises(ValueError, match="forbidden"):
+            _ = validate_webhook_url(blocked_literal, allow_fake_ip=True)
+    for blocked_resolved in (
+        "10.0.0.1",
+        "127.0.0.1",
+        "169.254.169.254",
+        cgnat_ip,
+        "fc00::1",
+    ):
+        with pytest.raises(ValueError, match="forbidden"):
+            _ = validate_webhook_url(
+                "https://bad.example.com/cb",
+                allow_fake_ip=True,
+                resolve_host=lambda _h, ip=blocked_resolved: (ip,),
+            )

@@ -529,6 +529,7 @@ async def _run_live_services(
             birth_service=birth_service,
             loop=asyncio.get_running_loop(),
             issuer_url=config.external_mcp_issuer_url,
+            allow_fake_ip_webhooks=config.external_mcp_allow_fake_ip_webhooks,
             delivery=delivery,
             host_deliver=_peer_host_deliver(peer),
             agent_calls=None if peer is None else peer.agent_calls,

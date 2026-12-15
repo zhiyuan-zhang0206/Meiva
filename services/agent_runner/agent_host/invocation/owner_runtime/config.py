@@ -386,6 +386,7 @@ class NodeConfig(StrictJSON):
     harness_skip_permissions: bool = False
     poll_s: PositiveSeconds = 1.0
     external_mcp_issuer_url: str | None = None
+    external_mcp_allow_fake_ip_webhooks: bool = False
     memory_search_uri: str | None = None
 
     @field_validator("external_mcp_issuer_url", "memory_search_uri")

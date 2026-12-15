@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -17,10 +18,16 @@ from ._validation import (
     validate_relative_memory_path,
     validate_work_steps,
 )
-from .webhooks import CallbackEndpointError, EventHub, validate_webhook_url
+from .webhooks import CallbackEndpointError, EventHub, safe_url_host, validate_webhook_url
 
+_log = logging.getLogger(__name__)
 _PROTOCOL_VERSION: Final[str] = "2025-03-26"
-_SUPPORTED_PROTOCOL_VERSIONS: Final[tuple[str, ...]] = ("2026-07-28", "2025-06-18", "2025-03-26")
+_SUPPORTED_PROTOCOL_VERSIONS: Final[tuple[str, ...]] = (
+    "2026-07-28",
+    "2025-11-25",
+    "2025-06-18",
+    "2025-03-26",
+)
 _SCHEDULE_TRIGGERS: Final[frozenset[str]] = frozenset({"at", "cron", "every"})
 _SCHEDULE_ACTIONS: Final[frozenset[str]] = frozenset({"enable", "disable", "cancel", "run_now"})
 _SELF_SCOPED_TOOLS: Final[frozenset[str]] = frozenset(
@@ -190,6 +197,7 @@ class McpService:
     backend: ClusterMcpBackend
     hub: EventHub | None = None
     allow_loopback_webhooks: bool = False
+    allow_fake_ip_webhooks: bool = False
     resolve_host: Callable[[str], Sequence[str]] | None = None
     _session_identities: dict[str, str] = field(default_factory=dict[str, str], init=False)
 
@@ -578,6 +586,7 @@ class McpService:
         validated_url = validate_webhook_url(
             raw_url,
             allow_loopback=self.allow_loopback_webhooks,
+            allow_fake_ip=self.allow_fake_ip_webhooks,
             resolve_host=self.resolve_host,
         )
         if self.hub is None:
@@ -606,6 +615,12 @@ class McpService:
             expires_at=expires_at,
             prev_secret_until=prev_secret_until,
         )
+        _log.warning(
+            "MCP events/subscribe ok sub_id=%s agent_uuid=%s host=%s",
+            sub_id,
+            target_uuid,
+            safe_url_host(validated_url),
+        )
         return {
             "id": sub_id,
             "refreshBefore": expires_at,
@@ -624,26 +639,52 @@ class McpService:
         validated_url = validate_webhook_url(
             raw_url,
             allow_loopback=self.allow_loopback_webhooks,
+            allow_fake_ip=self.allow_fake_ip_webhooks,
             resolve_host=self.resolve_host,
         )
         sub_id = McpEventParams.subscription_id(
             ctx.principal or "", validated_url, name, {"agent_uuid": target_uuid}
         )
         _ = await self.backend.delete_subscription(sub_id)
+        _log.warning(
+            "MCP events/unsubscribe ok sub_id=%s agent_uuid=%s host=%s",
+            sub_id,
+            target_uuid,
+            safe_url_host(validated_url),
+        )
         return {}
 
     async def _handle_events(
         self, rpc_id: object, method: str, params: Mapping[str, object], ctx: _CallerContext
     ) -> dict[str, object]:
         if method == "events/list":
+            _log.warning("MCP events/list")
             return _rpc_ok(rpc_id, {"events": list(MCP_EVENTS)})
+        raw_delivery = params.get("delivery")
+        host = (
+            safe_url_host(raw_delivery.get("url")) if is_object_dict(raw_delivery) else "<unknown>"
+        )
+        _log.warning("MCP %s start host=%s", method, host)
         try:
             if method == "events/subscribe":
                 return _rpc_ok(rpc_id, await self._subscribe_event(ctx, params))
             return _rpc_ok(rpc_id, await self._unsubscribe_event(ctx, params))
         except CallbackEndpointError as exc:
+            _log.warning(
+                "MCP %s callback failed host=%s reason=%s",
+                method,
+                host,
+                exc.reason,
+            )
             return _rpc_error(
                 rpc_id, -32015, f"CallbackEndpointError: {exc}", data={"reason": exc.reason}
             )
         except (TypeError, ValueError, KeyError, LookupError) as exc:
+            _log.warning(
+                "MCP %s rejected host=%s error_type=%s message=%s",
+                method,
+                host,
+                type(exc).__name__,
+                exc,
+            )
             return _rpc_error(rpc_id, -32602, str(exc))
