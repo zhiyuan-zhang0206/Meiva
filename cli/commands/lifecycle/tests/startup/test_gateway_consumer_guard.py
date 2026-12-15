@@ -14,11 +14,8 @@ os.environ["MEIVA_CONFIG_FETCH"] = "skip"
 _GATEWAY_SOURCE_ROOTS = (
     "gateway/",
     "services/wake/heartbeat/",
-    "services/derived/labeler/",
-    "services/upkeep/events_maintenance/",
     "services/derived/memory_indexer/",
     "services/derived/memory_search/",
-    "services/wake/delivery_watchdog/",
     "services/frontend/",
     "services/backup/artifact/",
 )
@@ -105,7 +102,7 @@ def _settings_field_alias(domain: str, field: str) -> str | None:
 
 
 def _scan_floor() -> int:
-    return 50
+    return 41
 
 
 def test_gateway_services_dont_read_agent_runner_cluster_keys() -> None:
@@ -293,10 +290,7 @@ _KIND_ROOTS: dict[str, tuple[str, ...]] = {
         "gateway/",
         "services/entrypoints/gate/",
         "services/wake/heartbeat/",
-        "services/derived/labeler/",
-        "services/upkeep/events_maintenance/",
         "services/derived/memory_indexer/",
-        "services/wake/delivery_watchdog/",
         "services/backup/artifact/",
     ),
     "agent": (
@@ -448,7 +442,7 @@ def test_agent_host_launches_under_the_agent_profile(unit_home: Path) -> None:
 
 
 _RETIRED_GATEWAY_PROFILE_DOMAINS: dict[str, frozenset[str]] = {
-    "gateway": frozenset({"agent", "alerts", "display", "transfer"}),
+    "gateway": frozenset({"agent", "alerts", "daemon", "display", "services", "transfer"}),
     "runner": frozenset({"transfer"}),
 }
 

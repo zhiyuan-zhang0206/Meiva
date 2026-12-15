@@ -71,10 +71,6 @@ def test_wake_and_watchdog_use_the_shared_recovery_predicates() -> None:
         "services/agent_runner/agent_host/scheduling/pending_wakes.py": [
             "PENDING_WAKE_RETRIES_HALT"
         ],
-        "services/wake/delivery_watchdog/daemon.py": [
-            "RECOVERY_BREAKER_CLEAR",
-            "FRESH_RECOVERY_CHAT",
-        ],
     }
     for rel, names in expectations.items():
         text = (_REPO / rel).read_text(encoding="utf-8")

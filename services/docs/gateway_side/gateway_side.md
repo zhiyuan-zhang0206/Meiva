@@ -3,19 +3,15 @@
 ## What is it
 Groupings of background services running on machines whose capabilities set includes `gateway` (single machine with `gateway,agent-runner` or pure gateway). The gateway capability owns data-plane-adjacent daemons: the HTTP gateway itself, frontend, cluster liveness and notice delivery, memory/vector stack, all selected into the host root manifest.
 
-`services/docs/gateway_side/` is a **capability grouping, not a directory of code** — there is no `services/gateway_side/` package. Each daemon's code lives in a domain group under `services/<group>/<name>/` (groups: `wake`, `upkeep`, `derived`, `entrypoints`, `backup`, ...); which side it runs on is a `ServiceSpec.capabilities` attribute, which cuts across the filesystem and cannot be expressed by co-location. This node and its children are the index layer for that attribute, the same way the domain roots under `docs/` are the index layer for the whole graph. Do not "fix" it by moving the capability split into the code tree — that deletes the only place the capability split is represented in the hierarchy.
+`services/docs/gateway_side/` is a **capability grouping, not a directory of code** — there is no `services/gateway_side/` package. Each daemon's code lives in a domain group under `services/<group>/<name>/` (groups: `wake`, `derived`, `entrypoints`, `backup`, ...); which side it runs on is a `ServiceSpec.capabilities` attribute, which cuts across the filesystem and cannot be expressed by co-location. This node and its children are the index layer for that attribute, the same way the domain roots under `docs/` are the index layer for the whole graph. Do not "fix" it by moving the capability split into the code tree — that deletes the only place the capability split is represented in the hierarchy.
 
 ## Service List
 Source of truth = services in `build_services()` of `services/supervision/roster/composition.py` whose `ServiceSpec.capabilities` include `gateway` (the `GATEWAY` / `BOTH` groups), including plugin-declared entries folded in via `services.supervision.roster.plugin_services.plugin_services()` — this table is the **merged roster**'s gateway-side view.
 
 | Service | Responsibility | File |
 |---------|----------------|------|
-| delivery-watchdog | Stall alerting + stranded-owner wake fallback + stale-inbound dead-letter sweeps | [Delivery watchdog](delivery_watchdog/delivery_watchdog.md) |
-| ttl-reaper | Wall-clock deadline enforcement: expired pages / persistent shells / browser sessions / impersonation leases, lifecycle-pointer scans, fire-log prune | [TTL Reaper — wall-clock deadline enforcement](ttl_reaper.md) |
 | schedule-manager | Keeps one resident session alive per enabled schedule (reconcile + crash backoff/breaker, API sync requests) | [Schedule Manager — resident schedule sessions](schedule_manager.md) |
-| events-maintenance | unified `events` stream maintenance (unknown-writer audit + ledger repricing + checkpoint maintenance) | [Events Maintenance — ledger repricing, checkpoint maintenance + alert maintenance](events_maintenance/events_maintenance.md) |
 | memory-indexer | memory pool vector index | [Memory Indexer](memory_indexer/memory_indexer.md) |
-| labeler | agent auto-naming | [Labeler — Agent Auto-Naming](labeler.md) |
 
 ## Also Owned by Gateway Capability, Documented Elsewhere
 The following services also run on the gateway capability (core `GATEWAY` entries or plugin-folded-in entries), but their concept docs live in their own subtrees and are not repeated here:
