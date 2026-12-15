@@ -8,9 +8,9 @@ import { useCallback, useRef, useState, type ReactNode } from "react";
 import { SidebarIconButton } from "@/components/agent-sidebar/icon-button";
 import { attachNativeTitlebar } from "@/components/app/bridge";
 import { type CurrentInspectorProps, CurrentInspector, InspectorPanel } from "@/components/inspector/inspector-panel";
-import { FileTree, OwnerFileTree } from "./file-tree";
+import { FileTree, HostFileTree } from "./file-tree";
 import { ClosableFileTab, ContextTab, ContextTabs, fileName, PanelBar, PanelBarChrome } from "./panel-bar";
-import { FixedDocumentPath, OwnerWorkspacePathBar, PathBar } from "./path-bar";
+import { FixedDocumentPath, HostWorkspacePathBar, PathBar } from "./path-bar";
 import { ToUserDocumentView } from "./to-user-document";
 import { WorkspaceFileView } from "./workspace-file-view";
 import { workspaceTabKey } from "@/lib/context/live-workspace-tab";
@@ -186,14 +186,14 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
         )}
       />
       {!inspecting && !maximized && !showFiles && (workspace && openWorkspace ? (
-        <OwnerWorkspacePathBar key={JSON.stringify([operatorScope, currentFile?.path, kind])}
+        <HostWorkspacePathBar key={JSON.stringify([operatorScope, currentFile?.path, kind])}
           workspace={workspace} scope={operatorScope} file={currentFile} ongoing={ongoing}
           documentModifiedAt={document?.modified_at} choose={choose} />
       ) : <FixedDocumentPath ongoing={ongoing} documentModifiedAt={document?.modified_at} />)}
       <div className={cn(MIN_H_0, MIN_W_0, FLEX_1, FLEX)}>
         {workspace && openWorkspace && (
           <div hidden={!showTree} className={cn(showTree && FLEX, MIN_H_0)}>
-            <OwnerFileTree workspace={workspace} scope={operatorScope} visible={showTree} selected={currentFile?.path} choose={choose} />
+            <HostFileTree workspace={workspace} scope={operatorScope} visible={showTree} selected={currentFile?.path} choose={choose} />
           </div>
         )}
         {inspecting ? <CurrentInspector metadata={metadata} focusSection={focusSection} onSectionFocused={onSectionFocused} /> : (

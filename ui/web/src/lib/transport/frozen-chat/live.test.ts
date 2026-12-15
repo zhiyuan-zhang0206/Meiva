@@ -97,7 +97,7 @@ describe("live Chat transport", () => {
     }
   });
 
-  it("prefers explicit Owner model settings over imported display metadata", () => {
+  it("prefers explicit Host model settings over imported display metadata", () => {
     const row = { ...live, llm_model: "archived-model", reasoning_effort: "high" };
     expect(readLiveRoster({ agents: [row] })).toEqual([row]);
     for (const effort of [null, "medium"]) {
@@ -131,7 +131,7 @@ describe("live Chat transport", () => {
     expect(() => parse({ ...worker, active_workers_count: -1 })).toThrow("Invalid live Chat roster");
   });
 
-  it("accepts the Owner's active platform and harness schedules on their Agent row", () => {
+  it("accepts the Host's active platform and harness schedules on their Agent row", () => {
     const platform = {
       id: 7, external_id: null, source: "platform", name: "Check status",
       status: "scheduled", trigger_kind: "every", interval_seconds: 600,
@@ -155,7 +155,7 @@ describe("live Chat transport", () => {
     }
   });
 
-  it("validates rich Owner work and accepts more than 64 items", () => {
+  it("validates rich Host work and accepts more than 64 items", () => {
     const item = { item_id: "call", kind: "agent_code", source: "Read", payload: "/path" };
     const page = { entries: [turn], next_before_id: null };
     const work_items = Array.from({ length: 70 }, (_, index) => ({ ...item, item_id: `call-${index}` }));
@@ -174,7 +174,7 @@ describe("live Chat transport", () => {
     }
   });
 
-  it("validates optional Owner message timestamps as UTC instants", () => {
+  it("validates optional Host message timestamps as UTC instants", () => {
     for (const fields of [
       {}, { input_created_at: null, reply_created_at: null },
       { input_created_at: "2026-12-14T03:10:01.123456+00:00", reply_created_at: "2026-12-14T03:11:02Z" },
@@ -354,7 +354,7 @@ describe("live Chat transport", () => {
     const oldRead = client.workspaceDocument(first, "to-user", signalled);
     row = { ...live, generation: 4, node: "node-new" };
     await client.roster(signalled);
-    finishRead?.(Response.json({ content: "previous owner", modified_at: "2026-09-15T00:00:00Z" }));
+    finishRead?.(Response.json({ content: "previous host", modified_at: "2026-09-15T00:00:00Z" }));
     await expect(oldRead).rejects.toMatchObject({ status: 409 });
     await expect(client.workspaceDocument(first, "ongoing", signalled)).rejects.toMatchObject({ status: 409 });
     expect(fetch.mock.calls.map(([path]) => path).filter((path) => path.includes("/workspace/"))).toEqual([

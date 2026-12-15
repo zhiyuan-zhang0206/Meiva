@@ -32,9 +32,9 @@ read does not own or reset them.
 
 ### Node Chat history
 
-Node Chat reads the current Owner's inbox and imported prior messages. Their
+Node Chat reads the current Host's inbox and imported prior messages. Their
 separate cursors let the browser page into imported history while keeping
-the live inbox position. Current Owner grants determine the available Chat
+the live inbox position. Current Host grants determine the available Chat
 actions.
 
 A new ordinary Node send uses a fresh `node-send-v2` operation key. The

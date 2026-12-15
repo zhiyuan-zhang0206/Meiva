@@ -31,16 +31,16 @@ A Node installation can serve the original Chat homepage with `MEIVA_NODE_CHAT=1
 and the same-origin `MEIVA_NODE_GATEWAY_URL` rewrite. The existing sign-in form
 accepts the local Node access token in the password field. The username can
 remain blank. The token stays in memory.
-The original sidebar and composer open current-owner conversations using
+The original sidebar and composer open current-host conversations using
 their approved live operator grants. Links can select a current UUID or a
 verified legacy number in `/?agent_id=`. Each live request carries the grant's
-generation and sends through its authorized owner. Empty rosters and empty live
+generation and sends through its authorized host. Empty rosters and empty live
 timelines work without an archive.
 
-An Owner can include earlier completed messages at the end of its normal
+A Host can include earlier completed messages at the end of its normal
 timeline. The Chat page shows the newest slice of those messages before the
 first live turn when the oldest live page loads. The existing earlier-message
-control continues through the prior pages with the Owner's separate opaque
+control continues through the prior pages with the Host's separate opaque
 cursor. Live refreshes keep the already read pages for the same cursor window.
 Earlier message identifiers belong to display and never become inbox cursors
 or operations.
@@ -49,7 +49,7 @@ The title and sidebar show current labels and approved parent links when
 configured. The title bar opens Shared context. Its own controls switch
 between Shared context, Ongoing, and Inspector even with an empty conversation.
 The two document tabs read `to_user.md` and `ongoing.md` from the active,
-authorized Owner for the selected Agent. The visible document refreshes when
+authorized Host for the selected Agent. The visible document refreshes when
 the panel or tab opens, when the window regains focus, and when live Chat
 reports changes. A short refresh interval while the document is visible also
 picks up edits made outside a Chat turn. Inspector shows current configuration and machine information and reports when

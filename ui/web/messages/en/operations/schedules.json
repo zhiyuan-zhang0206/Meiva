@@ -26,5 +26,5 @@
   "scopeCluster": "Cluster",
   "scopeBuiltin": "Built-in",
   "scopePlugin": "Plugin · {plugin}",
-  "scopeAgentOwner": "Agent #{id}"
+  "scopeAgentId": "Agent #{id}"
 }

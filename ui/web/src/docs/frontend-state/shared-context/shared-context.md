@@ -58,7 +58,7 @@ the runner's OS identity. External URLs are never fetched by this resolver.
 `POST /to-user/resource` on the existing authenticated ops listener transports
 bounded binary bytes, using the ops worker pool, admission and shutdown accounting.
 The gateway authenticates the user and isolates evaluation readers before resolving
-the owner machine. Both ends enforce the configured per-resource bound
+the host machine. Both ends enforce the configured per-resource bound
 (`settings.to_user.max_resource_bytes`, 64 MiB by default). The current transport
 buffers a bounded resource; it does not support ranges or large media streaming.
 Markdown stays capped by the configured `settings.to_user` limits — 1 MiB per

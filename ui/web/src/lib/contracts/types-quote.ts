@@ -5,24 +5,24 @@ import type { components } from "./types-generated";
 // A reader-selected snapshot with durable provenance and a display locator.
 export type Quote = components["schemas"]["Quote"];
 
-export interface OwnerQuoteInput {
+export interface HostQuoteInput {
   readonly source_item_id: string;
   readonly text: string;
   readonly role: "user" | "assistant";
 }
 
-export type OwnerQuote = Omit<Quote, "source_agent_id"> & {
+export type HostQuote = Omit<Quote, "source_agent_id"> & {
   source_agent_id: AgentUuid;
-  source_role: OwnerQuoteInput["role"];
+  source_role: HostQuoteInput["role"];
 };
-export type ChatQuote = Quote | OwnerQuote;
+export type ChatQuote = Quote | HostQuote;
 
-export function isOwnerQuote(value: ChatQuote): value is OwnerQuote {
+export function isHostQuote(value: ChatQuote): value is HostQuote {
   return typeof value.source_agent_id === "string";
 }
 
 export function isQuote(value: unknown): value is Quote {
-  return isChatQuote(value) && !isOwnerQuote(value);
+  return isChatQuote(value) && !isHostQuote(value);
 }
 
 export function isChatQuote(value: unknown): value is ChatQuote {

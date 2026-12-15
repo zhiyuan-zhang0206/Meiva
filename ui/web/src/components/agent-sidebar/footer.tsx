@@ -31,7 +31,7 @@ import {
   usePluginStatCards,
   type PluginStatCard as PluginStatCardModel,
 } from "@/lib/plugins/plugin-stats";
-import type { LiveOwnerUsage, StatsDashboard } from "@/lib/contracts/types";
+import type { LiveHostUsage, StatsDashboard } from "@/lib/contracts/types";
 import {
   FLEX,
   FLEX_COL,
@@ -66,7 +66,7 @@ export function StatusCards({
   onWindowChange,
   onRetry,
 }: {
-  stats: StatsDashboard | LiveOwnerUsage | undefined;
+  stats: StatsDashboard | LiveHostUsage | undefined;
   error: unknown;
   fetching: boolean;
   windowHours: StatsWindowHours;
@@ -317,7 +317,7 @@ export function StatusCards({
           </div>
         )}
         {liveUsage && !windowMismatch && (
-          <div className="grid grid-cols-2 gap-1 px-3 pb-2.5" data-testid="status-owner-activity">
+          <div className="grid grid-cols-2 gap-1 px-3 pb-2.5" data-testid="status-host-activity">
             {[
               { label: t("statusObservedAgents"), value: liveUsage.activity?.agents },
               { label: t("statusStartedTurns"), value: liveUsage.activity?.started },

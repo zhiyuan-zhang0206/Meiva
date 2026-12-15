@@ -22,8 +22,8 @@ import { MermaidCode, ScrollCodeBlock } from "../mermaid-code";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { PythonCode } from "@/components/content/python-code";
 import { MarkdownZoomableImage } from "../zoomable-image";
-import { useOwnerFileUrl } from "@/lib/context/owner-file-url";
-import type { OwnerWorkspace } from "@/lib/transport/frozen-chat/live";
+import { useHostFileUrl } from "@/lib/context/host-file-url";
+import type { HostWorkspace } from "@/lib/transport/frozen-chat/live";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import { MIN_W_0 } from "@/lib/layout/layout";
 import {
@@ -166,7 +166,7 @@ export function isMarkdownMetadataOnly(content: string): boolean {
 
 export interface OperatorImages {
   scope: string;
-  workspace?: OwnerWorkspace;
+  workspace?: HostWorkspace;
   base: string;
   replyReference?: boolean;
   sourceItemId?: string;
@@ -174,14 +174,14 @@ export interface OperatorImages {
 }
 
 function OperatorImage({ src, alt, operator }: { src: string; alt?: string; operator: OperatorImages }) {
-  const path = ownerResourcePath(operator, src);
+  const path = hostResourcePath(operator, src);
   const workspace = operator.workspace;
-  const preview = useOwnerFileUrl(operator.scope, JSON.stringify([path, operator.sourceItemId, operator.via]), path !== null && workspace
+  const preview = useHostFileUrl(operator.scope, JSON.stringify([path, operator.sourceItemId, operator.via]), path !== null && workspace
     ? (signal) => workspace.file(path, signal, operator.sourceItemId, operator.via) : undefined);
   return preview.url ? <MarkdownZoomableImage src={preview.url} alt={alt} /> : <span>{alt}</span>;
 }
 
-function ownerResourcePath(operator: OperatorImages, reference: string): string | null {
+function hostResourcePath(operator: OperatorImages, reference: string): string | null {
   const fileUri = /^file:\/\/(?:localhost)?(?=\/)/i;
   if (reference.startsWith("#") ||
       (/^(?:[a-z][a-z+.-]*:|\/\/)/i.test(reference) && !fileUri.test(reference))) return null;
@@ -221,7 +221,7 @@ const DEFAULT_COMPONENTS: Components = {
           onClick={(e) => {
             if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
             e.preventDefault();
-            const path = operator && href ? ownerResourcePath(operator, href) : fileMatch.path;
+            const path = operator && href ? hostResourcePath(operator, href) : fileMatch.path;
             if (path) onOpenFile(path, fileMatch.lineRange);
           }}
           className={cn("cursor-pointer", props.className)}

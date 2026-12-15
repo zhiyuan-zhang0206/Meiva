@@ -18,7 +18,7 @@ import type {
 } from "@/lib/contracts/types";
 import { isRasterImageType } from "@/lib/format/utils";
 import type { Api } from "@/lib/transport/api";
-import type { OwnerAttachmentUpload } from "@/lib/transport/frozen-chat/live";
+import type { HostAttachmentUpload } from "@/lib/transport/frozen-chat/live";
 
 export interface StageQueueBatch {
   readonly seq: number;
@@ -57,7 +57,7 @@ export function useComposerUploads({
   sendingRef,
   stageQueue,
   onUploadFiles,
-  ownerUploads,
+  hostUploads,
   onDeliveringBatchChange,
   onUploadError,
 }: {
@@ -69,7 +69,7 @@ export function useComposerUploads({
   sendingRef: RefObject<boolean>;
   stageQueue?: StageQueueBatch | null;
   onUploadFiles?: (files: File[]) => void;
-  ownerUploads?: OwnerAttachmentUpload;
+  hostUploads?: HostAttachmentUpload;
   onDeliveringBatchChange?: (batch: DeliveredUploadStatus | null) => void;
   onUploadError?: (msg: string) => void;
 }) {
@@ -85,7 +85,7 @@ export function useComposerUploads({
   );
   const [activeBatchStatus, setActiveBatchStatus] = useState<DeliveredUploadStatus | null>(null);
   const prevAgentIdRef = useRef(agentId);
-  const prevOwnerUploadsRef = useRef(ownerUploads);
+  const prevHostUploadsRef = useRef(hostUploads);
   const imagePreviewsRef = useRef(new Map<string, string>());
   const stageControllersRef = useRef(new Map<string, AbortController>());
   const restoredFileIdsRef = useRef(new Set<string>());
@@ -110,19 +110,19 @@ export function useComposerUploads({
     };
   }, [objectUrls]);
 
-  const discardReadyUploads = useCallback((owner?: OwnerAttachmentUpload) => {
+  const discardReadyUploads = useCallback((uploads?: HostAttachmentUpload) => {
     if (sendingRef.current) return;
     for (const att of attachmentsRef.current) {
       if (att.status !== "ready" || !att.fileId || restoredFileIdsRef.current.has(att.fileId)) continue;
-      const discarded = owner
-        ? owner.discard(att.fileId)
+      const discarded = uploads
+        ? uploads.discard(att.fileId)
         : client.deleteStagedUploadFile(att.agentId ?? 1, att.fileId);
       void discarded.catch(() => undefined);
     }
   }, [client, sendingRef]);
 
   useEffect(() => () => {
-    if (prevOwnerUploadsRef.current) discardReadyUploads(prevOwnerUploadsRef.current);
+    if (prevHostUploadsRef.current) discardReadyUploads(prevHostUploadsRef.current);
   }, [discardReadyUploads]);
 
   const runStageUpload = useCallback(
@@ -133,11 +133,11 @@ export function useComposerUploads({
       const progress = (pct: number) => setAttachments((prev) =>
         prev.map((att) => att.key === key && att.agentId === targetAgentId ? { ...att, progress: pct } : att),
       );
-      const staged = ownerUploads
-        ? ownerUploads.stage(file, progress, controller.signal)
+      const staged = hostUploads
+        ? hostUploads.stage(file, progress, controller.signal)
         : client.stageUploadFile(stageAgentId, file, operationKey, progress, controller.signal);
-      const discard = (id: string) => ownerUploads
-        ? ownerUploads.discard(id)
+      const discard = (id: string) => hostUploads
+        ? hostUploads.discard(id)
         : client.deleteStagedUploadFile(stageAgentId, id);
       staged
         .then((staged) => {
@@ -178,7 +178,7 @@ export function useComposerUploads({
           );
         });
     },
-    [client, ownerUploads],
+    [client, hostUploads],
   );
 
   const stageFiles = useCallback(
@@ -226,7 +226,7 @@ export function useComposerUploads({
     if (prevId !== agentId) {
       for (const controller of stageControllersRef.current.values()) controller.abort();
       stageControllersRef.current.clear();
-      discardReadyUploads(prevOwnerUploadsRef.current);
+      discardReadyUploads(prevHostUploadsRef.current);
       restoredFileIdsRef.current.clear();
       setAttachments([]);
       const nextBatch = agentId == null ? null : readActiveUploadBatch(session, agentId);
@@ -234,8 +234,8 @@ export function useComposerUploads({
       setActiveBatchStatus(null);
       prevAgentIdRef.current = agentId;
     }
-    prevOwnerUploadsRef.current = ownerUploads;
-  }, [agentId, discardReadyUploads, ownerUploads, session]);
+    prevHostUploadsRef.current = hostUploads;
+  }, [agentId, discardReadyUploads, hostUploads, session]);
 
   useEffect(() => {
     onDeliveringBatchChange?.(
@@ -301,13 +301,13 @@ export function useComposerUploads({
         target.fileId &&
         !restoredFileIdsRef.current.has(target.fileId)
       ) {
-        const discarded = ownerUploads
-          ? ownerUploads.discard(target.fileId)
+        const discarded = hostUploads
+          ? hostUploads.discard(target.fileId)
           : client.deleteStagedUploadFile(target.agentId ?? 1, target.fileId);
         void discarded.catch(() => undefined);
       }
     },
-    [client, composerLocked, ownerUploads],
+    [client, composerLocked, hostUploads],
   );
 
   const retryAttachment = useCallback(

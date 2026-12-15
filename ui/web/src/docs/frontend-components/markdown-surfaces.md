@@ -10,13 +10,13 @@ Text written as Markdown by a model or an author renders through the one `ChatMa
 - Timeline quote cards and quote previews in the composer and pending strip.
 
 Ordinary Markdown images and the workspace file viewer (`WorkspaceFileView`)
-share the same explicit workspace-owner resolution over the authenticated
+share the same explicit workspace-agent resolution over the authenticated
 workspace file endpoints. Absolute `.meiva/workspaces/<id>/<subpath>` references
-name `<id>` as the file's owner, which can differ from the agent whose
+name `<id>` as the file's agent, which can differ from the agent whose
 conversation displays the image or file preview; relative and cwd references use
 the selected conversation's agent. Inside a Markdown file opened in
 `WorkspaceFileView`, relative links and images resolve against that viewed
-file's directory and workspace owner without folding `..` across the workspace
+file's directory and workspace agent without folding `..` across the workspace
 boundary, while `activeFile.agentId` stays bound to the active conversation so
 panel visibility and returning to `to_user.md` remain scoped to that thread.
 The gateway retains placement and workspace/cwd access checks; neither image
@@ -25,11 +25,11 @@ gateway machine. Remote and upload images keep their URLs. The To user panel's
 explicit document resolver remains authoritative for its registered resources.
 Only explicit Markdown links (`[label](target)`, including `file://` and workspace-relative targets) and standard protocol URLs (`http://`, `https://`) are clickable; plain text and inline code spans remain inert and are never heuristically turned into file links.
 
-In current Owner Chat, clicking a file link in a visible Agent reply opens the
+In current Host Chat, clicking a file link in a visible Agent reply opens the
 existing Workspace pane. Live and imported replies carry their exact
-`source_item_id` and original href to the conversation Agent's Owner, including
+`source_item_id` and original href to the conversation Agent's Host, including
 relative paths, local file URIs, and line or heading fragments. Paths resembling
-another Agent's workspace still go to the conversation Owner. The file viewer
+another Agent's workspace still go to the conversation Host. The file viewer
 uses its existing line highlighting or Markdown heading, and checks the file
 scope again when reopening a linked file.
 

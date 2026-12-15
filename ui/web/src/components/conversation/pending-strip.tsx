@@ -9,7 +9,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { assetUrl } from "@/lib/transport/api";
 import { FLEX, FLEX_COL, MIN_W_0 } from "@/lib/layout/layout";
 import type { ChatQuote, DeliveredUploadStatus, PendingChatMessage } from "@/lib/contracts/types";
-import { useOwnerFileUrl } from "@/lib/context/owner-file-url";
+import { useHostFileUrl } from "@/lib/context/host-file-url";
 import { cn, formatFileSize, isRasterImageType } from "@/lib/format/utils";
 
 interface AttachmentReader {
@@ -18,9 +18,9 @@ interface AttachmentReader {
   readAttachment?: (id: string, signal: AbortSignal) => Promise<Blob>;
 }
 
-function PendingOwnerImage({ owner, id, alt }: { owner: AttachmentReader; id: string; alt: string }) {
-  const read = owner.readAttachment;
-  const { url } = useOwnerFileUrl(`${owner.agent}:${owner.generation}`, id,
+function PendingHostImage({ host, id, alt }: { host: AttachmentReader; id: string; alt: string }) {
+  const read = host.readAttachment;
+  const { url } = useHostFileUrl(`${host.agent}:${host.generation}`, id,
     read ? (signal) => read(id, signal) : undefined);
   if (url === null) return null;
   return <picture><img src={url} alt={alt} className="h-10 w-10 rounded border border-border object-cover" /></picture>;
@@ -72,17 +72,17 @@ export function PendingStrip({
   items,
   deliveringBatch = null,
   maxWidthCss,
-  owner,
+  host,
 }: {
   items: readonly PendingChatMessage[];
-  owner?: AttachmentReader;
+  host?: AttachmentReader;
   deliveringBatch?: DeliveredUploadStatus | null;
   maxWidthCss?: string;
 }) {
   const t = useTranslations("pendingStrip");
   const queued = userPending(items);
   const showDelivering = deliveringBatch?.state === "pending";
-  const ownerPrefix = owner && `owner-attachment:${owner.agent}:${owner.generation}:`;
+  const hostPrefix = host && `host-attachment:${host.agent}:${host.generation}:`;
   const totalCount = queued.length + (showDelivering ? 1 : 0);
   if (totalCount === 0) return null;
   // meiva:note
@@ -127,12 +127,12 @@ export function PendingStrip({
           ) : null}
           {queued.map((it, index) => {
             const prevHasFiles = index > 0 && Boolean(queued[index - 1]?.files?.length);
-            const ownerImages = ownerPrefix ? (it.files ?? []).filter((file) =>
-              file.url.startsWith(ownerPrefix) && isRasterImageType(file.content_type) &&
+            const hostImages = hostPrefix ? (it.files ?? []).filter((file) =>
+              file.url.startsWith(hostPrefix) && isRasterImageType(file.content_type) &&
               file.size <= 8 * 1024 * 1024,
             ) : [];
             const hideText =
-              ((Boolean(it.images?.length) || ownerImages.length > 0) && it.content === "[image]") ||
+              ((Boolean(it.images?.length) || hostImages.length > 0) && it.content === "[image]") ||
               ((Boolean(it.files?.length) || prevHasFiles) && it.content === "[files]") ||
               (it.source === "system:upload" && Boolean(it.files?.length));
             return (
@@ -158,10 +158,10 @@ export function PendingStrip({
                     ))}
                   </span>
                 ) : null}
-                {owner && ownerPrefix && ownerImages.length > 0 ? (
+                {host && hostPrefix && hostImages.length > 0 ? (
                   <span className={cn("shrink-0 gap-1", FLEX)}>
-                    {ownerImages.map((file) => (
-                      <PendingOwnerImage key={file.url} owner={owner} id={file.url.slice(ownerPrefix.length)} alt={t("imageAlt")} />
+                    {hostImages.map((file) => (
+                      <PendingHostImage key={file.url} host={host} id={file.url.slice(hostPrefix.length)} alt={t("imageAlt")} />
                     ))}
                   </span>
                 ) : null}

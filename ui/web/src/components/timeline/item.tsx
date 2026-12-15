@@ -30,7 +30,7 @@ import { PythonCode } from "@/components/content/python-code";
 import { Spinner } from "@/components/ui/spinner";
 import { assetUrl } from "@/lib/transport/api";
 import { useLiveChatView } from "@/lib/transport/transport-context";
-import { useOwnerFileSave, useOwnerFileUrl } from "@/lib/context/owner-file-url";
+import { useHostFileSave, useHostFileUrl } from "@/lib/context/host-file-url";
 import type { BackendTimelineItem, TimelineUploadFile } from "@/lib/contracts/types";
 import { SSE_EVENT_WINDOW_MS } from "@/lib/contracts/constants-generated";
 import {
@@ -363,16 +363,16 @@ function AttachContent({
 
 const MAX_INLINE_IMAGE_BYTES = 8 * 1024 * 1024;
 
-function OwnerUploadedFileCard({ file }: { file: TimelineUploadFile }) {
+function HostUploadedFileCard({ file }: { file: TimelineUploadFile }) {
   const current = useLiveChatView()?.continuation;
   const key = `${current?.agent}:${current?.generation}`;
-  const prefix = `owner-attachment:${key}:`;
+  const prefix = `host-attachment:${key}:`;
   const id = file.url.startsWith(prefix) ? file.url.slice(prefix.length) : "";
   const fetch = current?.readAttachment;
   const [requested, setRequested] = useState(false);
   const inline = isRasterImageType(file.content_type) && file.size <= MAX_INLINE_IMAGE_BYTES;
-  const preview = useOwnerFileUrl(key, id, fetch && id && (inline || requested) ? (signal) => fetch(id, signal) : undefined);
-  const save = useOwnerFileSave(preview.url);
+  const preview = useHostFileUrl(key, id, fetch && id && (inline || requested) ? (signal) => fetch(id, signal) : undefined);
+  const save = useHostFileSave(preview.url);
   function download() {
     save.wait();
     if (preview.error) void preview.retry();
@@ -518,8 +518,8 @@ function EnvelopeContent({
       {files?.length ? (
         <div className={cn("items-start flex-wrap gap-2", showBody && "mt-2", FLEX)}>
           {files.map((file, idx) => (
-            file.url.startsWith("owner-attachment:")
-              ? <OwnerUploadedFileCard key={`${idx}:${file.url}`} file={file} />
+            file.url.startsWith("host-attachment:")
+              ? <HostUploadedFileCard key={`${idx}:${file.url}`} file={file} />
               : <UploadedFileCard key={`${idx}:${file.url}`} file={file} />
           ))}
         </div>

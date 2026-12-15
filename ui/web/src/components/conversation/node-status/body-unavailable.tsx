@@ -5,7 +5,7 @@ import { useTranslations } from "next-intl";
 import type { TimelineBodyUnavailableReason } from "@/lib/timeline/node-timeline-status";
 
 const KNOWN_REASONS = {
-  owner_unreachable: true,
+  host_unreachable: true,
   read_timeout: true,
   read_failed: true,
   record_pending: true,
@@ -19,7 +19,7 @@ export function TimelineBodyUnavailable({ reason }: { reason: TimelineBodyUnavai
   return (
     <p data-quote-exclude className="text-sm leading-5 text-muted-foreground">
       {t("title")}
-      {reason === "owner_unreachable" ? null : ` · ${t(known ? reason : "unknown")}`}
+      {reason === "host_unreachable" ? null : ` · ${t(known ? reason : "unknown")}`}
     </p>
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { isOwnerQuote, type ChatQuote, type Quote } from "@/lib/contracts/types";
+import { isHostQuote, type ChatQuote, type Quote } from "@/lib/contracts/types";
 
 import { useSeenPosition } from "@/lib/context/use-seen-position";
 import { useUserMessages, withUserMessages } from "@/lib/context/use-user-messages";
@@ -774,7 +774,7 @@ function HomeContent({
             >
               <PendingStrip
                 items={visiblePendingMessages}
-                owner={resumed}
+                host={resumed}
                 deliveringBatch={deliveringBatch}
                 maxWidthCss={composerMaxWidth}
               />
@@ -814,7 +814,7 @@ function HomeContent({
                   quoteAddress={resumed?.agent}
                   quoteSelection={quoteSelection}
                   supportsRichDelivery={resumed === undefined}
-                  ownerUploads={resumed?.attachmentUploads}
+                  hostUploads={resumed?.attachmentUploads}
                   canSend={resumed?.canSend}
                   maxWidthCss={composerMaxWidth}
                   mode={composerMode}
@@ -825,7 +825,7 @@ function HomeContent({
                     setSendScrollSignal((count) => count + 1);
                     return resumed
                       ? resumed.submit(content, files, key, quote)
-                      : handleSend(content, files, key, quote && !isOwnerQuote(quote) ? quote : undefined);
+                      : handleSend(content, files, key, quote && !isHostQuote(quote) ? quote : undefined);
                   }}
                   onStop={resumed?.stop ?? handleStop}
                   stageQueue={stageQueue}

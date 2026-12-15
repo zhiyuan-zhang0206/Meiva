@@ -11,7 +11,7 @@
 import type { ChatQuote } from "./types-quote";
 import type { components } from "./types-generated";
 
-export type { LiveOwnerUsage, LiveSubscriptionBalances, NodeObservationState, NodeServiceKind, NodeStatusObservation, NodeSystemStatus, SubscriptionBalance, SubscriptionWindow } from "./types-node-status";
+export type { LiveHostUsage, LiveSubscriptionBalances, NodeObservationState, NodeServiceKind, NodeStatusObservation, NodeSystemStatus, SubscriptionBalance, SubscriptionWindow } from "./types-node-status";
 
 export {
   type AgentSnapshot,
@@ -390,6 +390,6 @@ export type {
 export type ClusterPluginsView = Schemas["ClusterPluginsView"];
 export type ClusterPluginSaved = Schemas["ClusterPluginSaved"];
 
-export { type ChatQuote, type OwnerQuote, type OwnerQuoteInput, type Quote, isChatQuote, isOwnerQuote, isQuote, quoteRequest } from "./types-quote";
+export { type ChatQuote, type HostQuote, type HostQuoteInput, type Quote, isChatQuote, isHostQuote, isQuote, quoteRequest } from "./types-quote";
 
 export { isAgentUuid, isExternalAgent, legacyConversationId, liveConversationAddress, liveConversationLabel, type AgentKind, type AgentUuid, type ConversationAddress, type LiveAgentStatus, type LiveChatCapabilities, type LiveChatViewChange, type LiveChatViewState, type LiveConversationLink, type LiveInspectorMetadata, type LiveSchedule, type LiveSubagent, type LiveWorkspaceDocument, type LiveWorkspaceDocumentKind } from "./chat-address";

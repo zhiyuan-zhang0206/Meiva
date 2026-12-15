@@ -45,8 +45,8 @@ export interface BackendTimelineItem {
   readonly runtimeDisplayOpenedAt?: number;
   readonly runtimeTurnBoundary?: "turn_opened" | "turn_ended";
   readonly runtimeQuoteEligible?: boolean;
-  readonly ownerSendNotSubmitted?: true;
-  readonly ownerWorkTurn?: {
+  readonly hostSendNotSubmitted?: true;
+  readonly hostWorkTurn?: {
     readonly id: string;
     readonly startedAt: string | null;
     readonly endedAt: string | null;

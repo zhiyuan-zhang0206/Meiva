@@ -61,8 +61,8 @@ function computeTurnKeySnapshot(
   const virtualKeys = new Array<string>(groups.length);
   const turnOverrideKeys = new Array<string>(groups.length);
   const reservedWorkKeys = new Set(groups.flatMap((group) => {
-    const owner = group.kind === "turn" ? group.prompt : group.slot;
-    return owner ? [memberTurnIdentity(owner, bufferEpoch)] : [];
+    const anchor = group.kind === "turn" ? group.prompt : group.slot;
+    return anchor ? [memberTurnIdentity(anchor, bufferEpoch)] : [];
   }));
   const reservedVirtual = new Set(Array.from(reservedWorkKeys, (key) => `${threadKey ?? ""}:work:${key}`));
   const reservedOverride = new Set(Array.from(reservedWorkKeys, (key) => `work:${key}`));
@@ -210,8 +210,8 @@ export function useTimelineGroupWindow({
   }
 
   const activeGroup = groups.length - 1;
-  const hasActiveOwnerWork = groups.some((group) => group.kind === "turn" &&
-    group.ownerActive === true);
+  const hasActiveHostWork = groups.some((group) => group.kind === "turn" &&
+    group.hostActive === true);
   const groupEntries = useMemo<GroupEntry[]>(() => groups.map((group, index) => {
     const groupKey = activeTurnKeys.turnOverrideKeys[index];
     const virtualKey = activeTurnKeys.virtualKeys[index];
@@ -220,12 +220,12 @@ export function useTimelineGroupWindow({
     // including when the turn settles.
     // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
     const isLiveTurn = group.kind === "turn" &&
-      (group.ownerActive ?? (turnActive && !hasActiveOwnerWork && index === activeGroup));
+      (group.hostActive ?? (turnActive && !hasActiveHostWork && index === activeGroup));
     const runExpanded = group.kind === "turn" && group.hasDetails && (turnOverrides.has(groupKey)
       ? (turnOverrides.get(groupKey) ?? false)
       : isLiveTurn && expandWorkingBlock);
     return { group, groupKey, virtualKey, isLiveTurn, runExpanded };
-  }), [groups, activeTurnKeys, turnOverrides, turnActive, expandWorkingBlock, activeGroup, hasActiveOwnerWork]);
+  }), [groups, activeTurnKeys, turnOverrides, turnActive, expandWorkingBlock, activeGroup, hasActiveHostWork]);
 
   const renderedRows = groupEntries.reduce(
     (total, { group, runExpanded }) =>
@@ -311,7 +311,7 @@ export function TimelineGroupList({
       ? messageCardConfig(item, senderRoster)
       : cardConfigFor(item);
     const streaming =
-      streamingCode && index === items.length - 1 && item.kind === "agent_code" && !item.ownerWorkTurn;
+      streamingCode && index === items.length - 1 && item.kind === "agent_code" && !item.hostWorkTurn;
 
     if (config === null) {
       return (
@@ -365,8 +365,8 @@ export function TimelineGroupList({
     return null;
   }, [items]);
   const lastKnownMs = trailingMessagesSinceMs(groups) ?? lastItemTimeMs;
-  const ownerInput = lastGroup?.kind === "single" && lastGroup.member.item.ownerWorkTurn;
-  const emptyBlockStartMs = ownerInput ? activeTurnStartedAtMs :
+  const hostInput = lastGroup?.kind === "single" && lastGroup.member.item.hostWorkTurn;
+  const emptyBlockStartMs = hostInput ? activeTurnStartedAtMs :
     activeTurnStartedAtMs === null
       ? lastKnownMs
       : Math.max(activeTurnStartedAtMs, lastKnownMs ?? activeTurnStartedAtMs);
@@ -397,13 +397,13 @@ export function TimelineGroupList({
                 memberRanks={group.members.map((m) => `${m.rank}:${m.item.item_id}`)}
                 memberSources={group.members.map((m) => `${m.source}:${m.rank}:${m.item.item_id}`)}
                 summary={group.summary}
-                hasOwnerNote={group.members.some(({ item }) => item.ownerWorkTurn && item.kind === "agent_chat")}
+                hasHostNote={group.members.some(({ item }) => item.hostWorkTurn && item.kind === "agent_chat")}
                 hasDetails={group.hasDetails}
                 expanded={runExpanded}
                 onToggle={toggleTurn}
                 turnActive={isLiveTurn}
-                ownerTurn={group.ownerActive !== null}
-                activeTurnStartedAtMs={isLiveTurn && group.ownerActive === null ? emptyBlockStartMs : null}
+                hostTurn={group.hostActive !== null}
+                activeTurnStartedAtMs={isLiveTurn && group.hostActive === null ? emptyBlockStartMs : null}
                 liveWindow={isLiveTurn}
                 timelineSource={anchor.source}
                 displayRank={anchor.rank}
