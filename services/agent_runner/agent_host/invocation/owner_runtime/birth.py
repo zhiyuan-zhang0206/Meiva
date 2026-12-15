@@ -19,15 +19,15 @@ from uuid import UUID
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pydantic import Field
 
-from base.agents.inbox.owner_write import (
+from base.agents.inbox.host_write import (
     InboundRequest,
     OperationKey,
     OperationKeyConflictError,
     OriginPrincipal,
     PrincipalNotAuthorizedError,
 )
+from base.agents.incarnation.host_sdk import SpawnAgent
 from base.agents.incarnation.identity import build_agent_uuid, parse_agent_uuid
-from base.agents.incarnation.owner_sdk import SpawnAgent
 from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.cluster.authority.peer_contract.agent_numbers import AgentNumberStore

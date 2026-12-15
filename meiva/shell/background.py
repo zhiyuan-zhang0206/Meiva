@@ -8,7 +8,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 
-from base.agents.incarnation.owner_sdk import OwnerSDKClient, ShellNotifyPolicy
+from base.agents.incarnation.host_sdk import HostSDKClient, ShellNotifyPolicy
 from base.log import logger
 from base.sessions.backend import PtySessionBackend
 from base.sessions.env_forwarding import cwd_is_inside_checkout
@@ -143,8 +143,8 @@ def _owner_background_line(
     if completion_token:
         notify_code = (
             "import sys; from pathlib import Path; from uuid import UUID; "
-            "from base.agents.incarnation.owner_sdk import OwnerSDKClient; "
-            "OwnerSDKClient(Path(sys.argv[1])).complete_background_shell("
+            "from base.agents.incarnation.host_sdk import HostSDKClient; "
+            "HostSDKClient(Path(sys.argv[1])).complete_background_shell("
             "int(sys.argv[2]), int(sys.argv[3]), agent=UUID(sys.argv[4]), "
             "completion_token=sys.argv[5])"
         )
@@ -165,7 +165,7 @@ def _ensure_pty_started(
 
 
 def start_owner(
-    owner: OwnerSDKClient,
+    owner: HostSDKClient,
     *,
     cmd: str,
     name: str,

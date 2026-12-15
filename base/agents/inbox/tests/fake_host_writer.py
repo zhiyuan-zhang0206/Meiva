@@ -3,22 +3,22 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 
-from base.agents.inbox.owner_write import (
+from base.agents.inbox.host_write import (
     DeliveryReceipt,
     DeliveryResult,
+    HostFacts,
     InboundRequest,
     Insert,
-    OwnerFacts,
     decide_inbound,
     require_inbound_authority,
 )
 from base.cluster.authority.peer_contract.authority import AuthorityStatus
 
-__all__ = ["FakeOwnerInboxWriter", "RecordingWake"]
+__all__ = ["FakeHostInboxWriter", "RecordingWake"]
 
 
 @dataclass(slots=True)
-class FakeOwnerInboxWriter:
+class FakeHostInboxWriter:
     agent: uuid.UUID = field(default_factory=lambda: uuid.UUID(int=0))
     generation: int = 0
     status: AuthorityStatus = AuthorityStatus.ACTIVE
@@ -29,9 +29,9 @@ class FakeOwnerInboxWriter:
 
     def accept(self, request: InboundRequest) -> DeliveryResult:
         slot = (request.principal.value, request.operation_key.value)
-        facts = OwnerFacts(self.agent, self.generation, self.status, self.authorized)
+        facts = HostFacts(self.agent, self.generation, self.status, self.authorized)
         generation = require_inbound_authority(request, facts=facts)
-        decision = decide_inbound(self.receipts.get(slot), request, owner_generation=generation)
+        decision = decide_inbound(self.receipts.get(slot), request, host_generation=generation)
         if not isinstance(decision, Insert):
             self.log.append("replay")
             return DeliveryResult(decision.receipt, inserted=False)

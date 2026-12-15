@@ -4,9 +4,9 @@ from pathlib import Path
 from threading import Lock
 from uuid import UUID
 
-from base.agents.inbox.owner_write import InboundRequest, OperationKey, OriginPrincipal
+from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.agents.incarnation.prior_messages import install_prior_chat_schema
-from base.agents.messages.quote import OwnerChatQuote
+from base.agents.messages.quote import HostChatQuote
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.tests.signing import (
     AGENT,
@@ -130,26 +130,26 @@ async def test_quote_admission_accepts_host_and_owner_prefixes(tmp_path: Path) -
     writes, _workspace, inbox_id = await _seed_prior_and_live(tmp_path)
 
     for prefix in ("owner-prior", "host-prior"):
-        quote = OwnerChatQuote(
+        quote = HostChatQuote(
             source_item_id=f"{prefix}:{AGENT}:{_PRIOR_DIGEST}",
             role="assistant",
             text="prior reply",
         )
         assert await valid_owner_quote(writes, _OPERATOR, AGENT, 0, quote, _authorize) is True
     for prefix in ("owner-live", "host-live"):
-        user_quote = OwnerChatQuote(
+        user_quote = HostChatQuote(
             source_item_id=f"{prefix}:{AGENT}:0:{inbox_id}:0",
             role="user",
             text="user prompt",
         )
-        asst_quote = OwnerChatQuote(
+        asst_quote = HostChatQuote(
             source_item_id=f"{prefix}:{AGENT}:0:{inbox_id}:1",
             role="assistant",
             text="assistant live",
         )
         assert await valid_owner_quote(writes, _OPERATOR, AGENT, 0, user_quote, _authorize) is True
         assert await valid_owner_quote(writes, _OPERATOR, AGENT, 0, asst_quote, _authorize) is True
-    wrong_agent = OwnerChatQuote(
+    wrong_agent = HostChatQuote(
         source_item_id=f"host-live:{OTHER_AGENT}:0:{inbox_id}:1",
         role="assistant",
         text="assistant live",

@@ -8,7 +8,7 @@ from uuid import UUID
 
 from pydantic import JsonValue, TypeAdapter
 
-from base.agents.inbox.owner_write import NotCurrentOwnerError
+from base.agents.inbox.host_write import NotCurrentHostError
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.placement import PlacementPrefix
 from base.cluster.authority.peer_contract.trust import (
@@ -17,7 +17,7 @@ from base.cluster.authority.peer_contract.trust import (
     canonical_json,
 )
 from base.host.net.peer_exchange import PeerHTTPStatusError
-from base.telemetry.owner_telemetry import record_peer_rpc, record_roster_fanout
+from base.telemetry.host_telemetry import record_peer_rpc, record_roster_fanout
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_turn_types import OwnerScopeCheck
@@ -123,7 +123,7 @@ class OperatorRelay:
             _ = trust.require_active(grant.ingress)
             _ = trust.require_active(grant.audience)
             if not state.writable or state.placement != target:
-                raise NotCurrentOwnerError("operator placement changed during authorization")
+                raise NotCurrentHostError("operator placement changed during authorization")
             require_operator_scope(grant, state.placement, action)
 
         return authorize
@@ -196,7 +196,7 @@ class OperatorRelay:
                 self.writes.read_route_snapshot, grant.agent
             )
         if target != current_target:
-            raise NotCurrentOwnerError("operator relay placement changed while awaiting the reply")
+            raise NotCurrentHostError("operator relay placement changed while awaiting the reply")
         try:
             return OperatorReply.model_validate_json(reply)
         except ValueError as error:
@@ -239,7 +239,7 @@ class OperatorRelay:
             return await self._forward_configured(
                 action, agent, raw, configured, expected_generation
             )
-        except NotCurrentOwnerError:
+        except NotCurrentHostError:
             if action == "workspace_files":
                 return 409, b'{"code":"file_generation_changed"}', _JSON_CONTENT
             return _UNAVAILABLE
@@ -317,7 +317,7 @@ class OperatorRelay:
                 remote_children=self.remote_children,
                 peer_nodes=self.peer_nodes,
             )
-        except (NotCurrentOwnerError, OSError, SQLiteError, ValueError):
+        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             record_roster_fanout(
                 self.writes.node.local_node,
                 duration_ms=max(0.0, (self.now() - started).total_seconds() * 1000.0),
@@ -379,7 +379,7 @@ class OperatorRelay:
             if error.status >= 500:
                 raise
             return None
-        except (NotCurrentOwnerError, SQLiteError, ValueError):
+        except (NotCurrentHostError, SQLiteError, ValueError):
             return None
 
     async def receive(self, raw: bytes) -> JSONAnswer:
@@ -405,18 +405,18 @@ class OperatorRelay:
                 grant, call.action, call.values
             ):
                 return _PEER_REFUSED
-        except (NotCurrentOwnerError, OSError, SQLiteError, ValueError):
+        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return _PEER_REFUSED
 
         def authorize(current: ClusterTrust, state: AuthorityState) -> None:
             _ = current.require_active(grant.ingress)
             _ = current.require_active(grant.audience)
             if not state.writable:
-                raise NotCurrentOwnerError("operator relay requires the active owner")
+                raise NotCurrentHostError("operator relay requires the active owner")
             try:
                 require_operator_scope(grant, state.placement, call.action)
             except ValueError as error:
-                raise NotCurrentOwnerError("operator relay authority changed") from error
+                raise NotCurrentHostError("operator relay authority changed") from error
 
         status, body, _ = await self._execute_call(grant, call, authorize)
         try:
@@ -457,7 +457,7 @@ class OperatorRelay:
                 include_schedules=call.values.get("active_schedules") is True,
                 include_workers=call.values.get("subagents") is True,
             )
-        except (NotCurrentOwnerError, OSError, SQLiteError, ValueError):
+        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return _UNAVAILABLE
         if row is None:
             return 404, b'{"error":"operator activity requires a runnable Agent"}', _JSON_CONTENT

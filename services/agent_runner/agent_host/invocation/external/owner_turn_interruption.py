@@ -8,8 +8,8 @@ from uuid import UUID, uuid5
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from base.agents.inbox.owner_write import OperationKey, OriginPrincipal, inbox_operation_id
-from base.agents.runtime_events.owner_provider_writer import (
+from base.agents.inbox.host_write import OperationKey, OriginPrincipal, inbox_operation_id
+from base.agents.runtime_events.host_provider_writer import (
     holds_provider_writer,
     release_provider_writer,
 )

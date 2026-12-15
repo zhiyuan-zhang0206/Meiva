@@ -13,7 +13,7 @@ from base.agents.to_user.steps.render import USER_MESSAGE_STEPS_REMINDER
 from base.api_contracts.agent_contract import Harness
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.host.env.agent_env import NETWORK_PROXY_KEYS, OWNER_SDK_SOCKET_ENV
+from base.host.env.agent_env import HOST_SDK_SOCKET_ENV, NETWORK_PROXY_KEYS
 from base.host.env.harness_binaries import meiva_python_env, resolve_harness_binary
 from base.lm.harness import (
     BridgeEvent,
@@ -122,7 +122,7 @@ class OwnerToolLaunch:
     def environment(self) -> dict[str, str]:
         return {
             **meiva_python_env(str(self.python)),
-            OWNER_SDK_SOCKET_ENV: str(self.socket_path),
+            HOST_SDK_SOCKET_ENV: str(self.socket_path),
         }
 
 

@@ -6,8 +6,8 @@ from pathlib import Path
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.agents.inbox.owner_write import AgentFrozenError, NotCurrentOwnerError
-from base.agents.runtime_events.owner_provider_writer import (
+from base.agents.inbox.host_write import AgentFrozenError, NotCurrentHostError
+from base.agents.runtime_events.host_provider_writer import (
     acquire_provider_writer,
     holds_provider_writer,
     release_provider_writer,
@@ -49,7 +49,7 @@ class OwnerAgyBackground:
     def reserve(self, agent: UUID, generation: int, writer: UUID) -> None:
         with self.writes.local_turn_transaction(agent, write=True) as (conn, authority):
             if authority.placement.generation != generation:
-                raise NotCurrentOwnerError("Provider writer has a stale generation")
+                raise NotCurrentHostError("Provider writer has a stale generation")
             if not authority.writable:
                 raise AgentFrozenError("Agent is frozen for transfer")
             acquire_provider_writer(conn, writer=writer, generation=generation)
@@ -92,7 +92,7 @@ class OwnerAgyBackground:
             if authority.placement.generation != generation or not holds_provider_writer(
                 conn, writer=writer, generation=generation
             ):
-                raise NotCurrentOwnerError("Background reply has no current provider writer")
+                raise NotCurrentHostError("Background reply has no current provider writer")
             _ = conn.execute(_CREATE)
             original = _read_evidence(conn, source)
             if original is not None:

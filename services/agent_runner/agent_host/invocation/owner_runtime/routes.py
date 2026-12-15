@@ -10,27 +10,27 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from base.agents.inbox.owner_write import (
+from base.agents.inbox.host_write import (
     AgentFrozenError,
     DeliveryResult,
     InboundRequest,
     LegacyOperatorRetryError,
-    NotCurrentOwnerError,
+    NotCurrentHostError,
     OperationKey,
     OperationKeyConflictError,
     OriginPrincipal,
     PrincipalNotAuthorizedError,
-    StaleOwnerRouteError,
-    UnprovenFutureRouteError,
+    StaleHostRouteError,
+    UnprovenFutureHostError,
 )
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.agents.incarnation.prior_messages import (
     PriorChatCursorStaleError,
     PriorChatPageUnavailableError,
 )
-from base.agents.messages.quote import owner_chat_payload
-from base.agents.to_user.owner_links import LinkedFilePolicy
-from base.agents.upload_delivery.owner_attachments import AttachmentConflictError
+from base.agents.messages.quote import host_chat_payload
+from base.agents.to_user.host_links import LinkedFilePolicy
+from base.agents.upload_delivery.host_attachments import AttachmentConflictError
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import TimelineHead, is_chat_view_action
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
@@ -111,9 +111,9 @@ _ERROR_RESPONSES: tuple[tuple[type[Exception], int, dict[str, object]], ...] = (
     (ValidationError, 400, {"error": "invalid request payload"}),
     (PrincipalNotAuthorizedError, 404, {"error": "agent is not registered on this owner"}),
     (AgentFrozenError, 503, {"error": "local owner is unavailable"}),
-    (NotCurrentOwnerError, 503, {"error": "local owner is unavailable"}),
-    (StaleOwnerRouteError, 503, {"error": "local owner is unavailable"}),
-    (UnprovenFutureRouteError, 503, {"error": "local owner is unavailable"}),
+    (NotCurrentHostError, 503, {"error": "local owner is unavailable"}),
+    (StaleHostRouteError, 503, {"error": "local owner is unavailable"}),
+    (UnprovenFutureHostError, 503, {"error": "local owner is unavailable"}),
     (
         PriorChatCursorStaleError,
         409,
@@ -437,7 +437,7 @@ class LocalRoutes:
                 operation_key,
                 "chat",
                 message.content,
-                owner_chat_payload(message.quote),
+                host_chat_payload(message.quote),
             )
             receipt = await asyncio.to_thread(
                 self.writes.peer_inbound_receipt,
@@ -471,7 +471,7 @@ class LocalRoutes:
                 operation_key,
                 "chat",
                 message.content,
-                owner_chat_payload(message.quote),
+                host_chat_payload(message.quote),
             )
             result = (
                 self.writes.accept(request)
@@ -479,7 +479,7 @@ class LocalRoutes:
                 else self.writes.peer_inbound_receipt(request, commit=True, authorize=authorize)
             )
             if result is None:
-                raise NotCurrentOwnerError("operator send returned no committed receipt")
+                raise NotCurrentHostError("operator send returned no committed receipt")
             return result
 
         result = await asyncio.to_thread(commit)

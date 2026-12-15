@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from base.agents.to_user.steps.host_store import read_agent_steps, write_agent_steps
 from base.agents.to_user.steps.model import (
     EMPTY_STEPS,
     AgentStep,
@@ -15,7 +16,6 @@ from base.agents.to_user.steps.model import (
     merge_step_timestamps,
     should_trigger_focus_steer,
 )
-from base.agents.to_user.steps.owner_store import read_agent_steps, write_agent_steps
 from base.agents.to_user.steps.render import steps_context_text
 from base.api_contracts.user_delivery import SetStepsRequest, StepItemIn
 from base.db.sqlite.write import read_transaction, write_transaction
@@ -192,7 +192,7 @@ def test_steps_context_text_formats_blocked_reason_and_empty() -> None:
     assert "[!] (blocked) Step B — waiting: Awaiting an earlier PR merge" in rendered
 
 
-def test_owner_store_roundtrip_timestamps_and_clear(tmp_path: Path) -> None:
+def test_host_store_roundtrip_timestamps_and_clear(tmp_path: Path) -> None:
     db_path = tmp_path / "agent.db"
     with write_transaction(db_path, darwin=False, timeout_s=3) as conn:
         assert read_agent_steps(conn) == EMPTY_STEPS
@@ -237,7 +237,7 @@ def test_owner_store_roundtrip_timestamps_and_clear(tmp_path: Path) -> None:
         assert read_agent_steps(conn) == AgentSteps(steps=(), updated_at=T2)
 
 
-def test_owner_store_validates_timestamp_and_limit() -> None:
+def test_host_store_validates_timestamp_and_limit() -> None:
     conn = sqlite3.connect(":memory:")
     try:
         assert read_agent_steps(conn) == EMPTY_STEPS

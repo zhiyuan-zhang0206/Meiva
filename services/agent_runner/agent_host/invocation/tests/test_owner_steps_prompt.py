@@ -7,9 +7,9 @@ from pathlib import Path
 from threading import Lock
 from uuid import UUID
 
-from base.agents.inbox.owner_write import InboundRequest, OperationKey, OriginPrincipal
-from base.agents.inbox.sqlite_store import OwnerInboundFact
-from base.agents.to_user.steps.owner_store import write_agent_steps
+from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
+from base.agents.inbox.sqlite_store import HostInboundFact
+from base.agents.to_user.steps.host_store import write_agent_steps
 from base.agents.to_user.steps.render import STEPS_COMPACT_REMINDER, USER_MESSAGE_STEPS_REMINDER
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.user_delivery import StepItemIn
@@ -157,7 +157,7 @@ async def test_owner_harness_prepare_input_injects_steps_reminders_and_context(
         )
     )
     user_req = OwnerTurnInput(
-        OwnerInboundFact(user_delivery.receipt, "chat", "Please ship this", None),
+        HostInboundFact(user_delivery.receipt, "chat", "Please ship this", None),
         0,
         None,
     )
@@ -182,7 +182,7 @@ async def test_owner_harness_prepare_input_injects_steps_reminders_and_context(
         )
     )
     peer_req = OwnerTurnInput(
-        OwnerInboundFact(peer_delivery.receipt, "chat", "Peer ping", None),
+        HostInboundFact(peer_delivery.receipt, "chat", "Peer ping", None),
         0,
         None,
     )

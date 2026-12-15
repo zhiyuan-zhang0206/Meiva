@@ -13,7 +13,7 @@ from uuid import UUID
 import httpx
 from fastapi import APIRouter
 
-from base.agents.incarnation.owner_sdk import AgentDirectoryRow
+from base.agents.incarnation.host_sdk import AgentDirectoryRow
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.ask import parse_ask_items
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases

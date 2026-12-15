@@ -29,7 +29,7 @@ from base.host.env.agent_env import (
     CHROME_MCP_SOCKET_ENV,
     COMPUTER_MCP_SOCKET_ENV,
     MEIVA_HOME_ENV,
-    OWNER_SDK_SOCKET_ENV,
+    host_sdk_socket_from,
 )
 from base.log import guard_default_logging
 from base.packages.plugins.loading import StateGate
@@ -95,7 +95,7 @@ def node_home_from_environ(environ: Mapping[str, str]) -> Path | None:
     raw_home = environ.get(MEIVA_HOME_ENV)
     if raw_home:
         return Path(raw_home).expanduser()
-    raw_owner = environ.get(OWNER_SDK_SOCKET_ENV)
+    raw_owner = host_sdk_socket_from(environ)
     if not raw_owner:
         return None
     owner_sock = Path(raw_owner).expanduser()

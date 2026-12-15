@@ -5,7 +5,7 @@ from pathlib import Path
 from threading import Lock
 from uuid import UUID
 
-from base.agents.inbox.owner_write import OriginPrincipal, OwnerWake
+from base.agents.inbox.host_write import HostWake, OriginPrincipal
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.daemon.health import RouteHandler
 from base.db.sqlite.write import backup_to, read_transaction, write_transaction
@@ -80,7 +80,7 @@ class OwnerLocalBoot:
     membership: MembershipLog
     timeout_s: float
     admit_inbound: Callable[[OriginPrincipal, UUID], bool]
-    waker: OwnerWake
+    waker: HostWake
     bind_routes: Callable[[OwnerLocalWrites], Mapping[tuple[str, str], RouteHandler]]
     admit_attention: Callable[[OriginPrincipal, UUID], bool] | None = None
 

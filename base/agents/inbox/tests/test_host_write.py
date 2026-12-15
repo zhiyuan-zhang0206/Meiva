@@ -5,28 +5,28 @@ from dataclasses import replace
 
 import pytest
 
-from base.agents.inbox.owner_write import (
+from base.agents.inbox.host_write import (
     AgentFrozenError,
     InboundRequest,
-    NotCurrentOwnerError,
+    NotCurrentHostError,
     OperationKey,
     OperationKeyConflictError,
     OriginPrincipal,
     PrincipalNotAuthorizedError,
-    StaleOwnerRouteError,
-    UnprovenFutureRouteError,
+    StaleHostRouteError,
+    UnprovenFutureHostError,
     WrongTargetError,
     accept_and_wake,
 )
-from base.agents.inbox.tests.fake_owner_writer import FakeOwnerInboxWriter, RecordingWake
+from base.agents.inbox.tests.fake_host_writer import FakeHostInboxWriter, RecordingWake
 from base.agents.incarnation.identity import InvalidAgentIdentityError
 from base.cluster.authority.peer_contract.authority import AuthorityStatus
 
 AGENT = "0190a000-0000-7000-8000-00000000f003"
 
 
-def _writer(generation: int = 0) -> FakeOwnerInboxWriter:
-    return FakeOwnerInboxWriter(agent=uuid.UUID(AGENT), generation=generation)
+def _writer(generation: int = 0) -> FakeHostInboxWriter:
+    return FakeHostInboxWriter(agent=uuid.UUID(AGENT), generation=generation)
 
 
 def _request(
@@ -94,9 +94,9 @@ def test_lost_response_is_recoverable_after_writer_restart() -> None:
 
 def test_stale_and_unproven_future_routes_are_rejected_without_a_write() -> None:
     writer = _writer(generation=2)
-    with pytest.raises(StaleOwnerRouteError):
+    with pytest.raises(StaleHostRouteError):
         _ = writer.accept(_request(generation=1))
-    with pytest.raises(UnprovenFutureRouteError):
+    with pytest.raises(UnprovenFutureHostError):
         _ = writer.accept(_request(generation=3))
     assert not writer.inbox and writer.generation == 2
 
@@ -108,11 +108,11 @@ def test_current_generation_is_accepted() -> None:
 
 def test_only_a_verified_placement_fact_raises_the_generation() -> None:
     writer = _writer(generation=2)
-    with pytest.raises(UnprovenFutureRouteError):
+    with pytest.raises(UnprovenFutureHostError):
         _ = writer.accept(_request(generation=3))
     writer.generation = 3
     assert writer.accept(_request(generation=3)).inserted
-    with pytest.raises(StaleOwnerRouteError):
+    with pytest.raises(StaleHostRouteError):
         _ = writer.accept(_request(key="op-2", generation=2))
 
 
@@ -136,9 +136,9 @@ def test_relinquished_source_redirects_even_for_a_stored_receipt() -> None:
     writer = _writer()
     _ = writer.accept(_request())
     writer.status = AuthorityStatus.RELINQUISHED
-    with pytest.raises(NotCurrentOwnerError):
+    with pytest.raises(NotCurrentHostError):
         _ = writer.accept(_request())
-    with pytest.raises(NotCurrentOwnerError):
+    with pytest.raises(NotCurrentHostError):
         _ = writer.accept(_request(key="op-new"))
 
 
@@ -150,7 +150,7 @@ def test_new_owner_replays_an_inherited_receipt_from_an_older_route() -> None:
     target.inbox = list(source.inbox)
     again = target.accept(_request(generation=1))
     assert again.receipt == first.receipt and not again.inserted
-    with pytest.raises(StaleOwnerRouteError):
+    with pytest.raises(StaleHostRouteError):
         _ = target.accept(_request(key="op-new", generation=1))
 
 

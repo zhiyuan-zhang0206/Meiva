@@ -14,7 +14,7 @@ from uuid import UUID
 
 from pydantic import ValidationError
 
-from base.agents.inbox.owner_write import NotCurrentOwnerError
+from base.agents.inbox.host_write import NotCurrentHostError
 from base.api_contracts.web.schedules import ScheduleLogsView, ScheduleRunView
 from base.cluster.authority.peer_contract.trust import ClusterTrust
 from base.daemon.health import RouteHandler
@@ -197,7 +197,7 @@ class HostSchedulesService:
             return json_reply(400, {"error": "host schedules list takes no parameters"})
         try:
             trust = await asyncio.to_thread(self.read_trust)
-        except (ValueError, NotCurrentOwnerError, SQLiteError):
+        except (ValueError, NotCurrentHostError, SQLiteError):
             return json_reply(503, {"error": "host schedules are unavailable"})
         names = self._peer_names(trust)
         local_task = self._read_local_entries()
@@ -250,7 +250,7 @@ class HostSchedulesService:
             return await self._execute_local_target(request)
         try:
             trust = await asyncio.to_thread(self.read_trust)
-        except (ValueError, NotCurrentOwnerError, SQLiteError):
+        except (ValueError, NotCurrentHostError, SQLiteError):
             return json_reply(503, {"error": "host schedules are unavailable"})
         if target.host not in self._peer_names(trust):
             return json_reply(404, {"error": f"unknown schedule host {target.host!r}"})
@@ -286,7 +286,7 @@ class HostSchedulesService:
         for agent_uuid in sorted(self.agents(), key=str):
             alias = self.agent_alias(agent_uuid)
             with (
-                suppress(NotCurrentOwnerError, SQLiteError, OSError),
+                suppress(NotCurrentHostError, SQLiteError, OSError),
                 self.writes.schedule_transaction(agent_uuid, write=False) as (conn, custody),
             ):
                 out.extend(
@@ -334,7 +334,7 @@ class HostSchedulesService:
             ValueError,
         ) as exc:
             return json_reply(409, {"error": str(exc)})
-        except (NotCurrentOwnerError, SQLiteError, OSError):
+        except (NotCurrentHostError, SQLiteError, OSError):
             return json_reply(503, {"error": "local schedule state is unavailable"})
 
     async def _run_target_action(
@@ -414,7 +414,7 @@ class HostSchedulesService:
         now = self.clock()
         with bound.transaction(write=True) as (conn, custody):
             if not custody.is_host:
-                raise NotCurrentOwnerError("schedule host is not current")
+                raise NotCurrentHostError("schedule host is not current")
             if custody.frozen:
                 raise ScheduleConflictError("schedule host is frozen")
             definition = read_host_schedule(conn, target.id)

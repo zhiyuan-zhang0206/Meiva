@@ -12,8 +12,8 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from base.agents.history.runtime_locators import RecordHarness
-from base.agents.inbox.owner_write import DeliveryReceipt
-from base.agents.inbox.sqlite_store import OwnerInboundFact
+from base.agents.inbox.host_write import DeliveryReceipt
+from base.agents.inbox.sqlite_store import HostInboundFact
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.trust import ClusterTrust
@@ -88,7 +88,7 @@ class ExternalHarnessHandoff(BaseModel):
 
 @dataclass(frozen=True, slots=True)
 class OwnerTurnInput:
-    inbound: OwnerInboundFact
+    inbound: HostInboundFact
     generation: int
     previous: OwnerTurnResult | None
     steering: OwnerChatSteering | None = None

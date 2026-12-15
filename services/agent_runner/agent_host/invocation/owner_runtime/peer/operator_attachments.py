@@ -8,15 +8,15 @@ from uuid import UUID
 
 from pydantic import UUID7, BaseModel, ConfigDict, JsonValue, TypeAdapter
 
-from base.agents.inbox.owner_write import (
+from base.agents.inbox.host_write import (
     DeliveryResult,
     InboundRequest,
-    NotCurrentOwnerError,
+    NotCurrentHostError,
     OperationKey,
     OriginPrincipal,
 )
-from base.agents.messages.quote import OwnerChatQuote, owner_chat_payload
-from base.agents.upload_delivery.owner_attachments import (
+from base.agents.messages.quote import HostChatQuote, host_chat_payload
+from base.agents.upload_delivery.host_attachments import (
     AttachmentIds,
     AttachmentPart,
     AttachmentRequest,
@@ -40,7 +40,7 @@ class _Send(BaseModel):
     content: str
     operation_key: str
     attachment_ids: AttachmentIds
-    quote: OwnerChatQuote | None = None
+    quote: HostChatQuote | None = None
 
 
 class _Staged(BaseModel):
@@ -71,7 +71,7 @@ class OperatorAttachments:
     authorize: OwnerScopeCheck
 
     async def apply(
-        self, raw: bytes, *, check_quote: Callable[[OwnerChatQuote], Awaitable[bool]]
+        self, raw: bytes, *, check_quote: Callable[[HostChatQuote], Awaitable[bool]]
     ) -> AttachedReceipt | AttachmentWindow | _Staged | _Discarded:
         mode = _VALUES.validate_json(raw).get("mode")
         if mode == "send":
@@ -99,7 +99,7 @@ class OperatorAttachments:
             return read_attachment(conn, self.generation, query)
 
     async def _send(
-        self, message: _Send, check_quote: Callable[[OwnerChatQuote], Awaitable[bool]]
+        self, message: _Send, check_quote: Callable[[HostChatQuote], Awaitable[bool]]
     ) -> AttachedReceipt:
         if message.agent != self.agent or not message.attachment_ids:
             raise ValueError("operator attachment send requires the granted Agent and files")
@@ -138,7 +138,7 @@ class OperatorAttachments:
             before_commit=assign,
         )
         if result is None:
-            raise NotCurrentOwnerError("operator send returned no committed receipt")
+            raise NotCurrentHostError("operator send returned no committed receipt")
         return AttachedReceipt(result, payload)
 
     def _payload(self, message: _Send) -> str:
@@ -146,9 +146,7 @@ class OperatorAttachments:
             self.agent, write=False, authorize=self.authorize
         ) as (conn, _):
             files = chat_attachment_info(conn, self.generation, message.attachment_ids)
-        payload = owner_chat_payload(
-            message.quote, [file.model_dump(mode="json") for file in files]
-        )
+        payload = host_chat_payload(message.quote, [file.model_dump(mode="json") for file in files])
         if payload is None:
             raise ValueError("An attachment send requires a payload")
         return payload

@@ -3,12 +3,12 @@ import sys
 from pathlib import Path
 from uuid import UUID
 
-from base.agents.incarnation.owner_sdk import OwnerSDKClient, OwnerSDKError, SpawnAgent
-from base.host.env.agent_env import OWNER_SDK_SOCKET_ENV
+from base.agents.incarnation.host_sdk import HostSDKClient, HostSDKError, SpawnAgent
+from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
 
 
 def main() -> None:
-    client = OwnerSDKClient(Path(sys.argv[1]))
+    client = HostSDKClient(Path(sys.argv[1]))
     target = UUID(sys.argv[2])
     for line in sys.stdin:
         try:
@@ -20,7 +20,7 @@ def main() -> None:
                     client.spawn(SpawnAgent(model="gpt-6.3-astra", reasoning_effort="xhigh"))
                 )
             elif action == "set_steps":
-                os.environ[OWNER_SDK_SOCKET_ENV] = str(client.path)
+                os.environ[HOST_SDK_SOCKET_ENV] = str(client.path)
                 from pydantic import TypeAdapter
 
                 from meiva import ui
@@ -36,7 +36,7 @@ def main() -> None:
                 "spawn-without-model",
                 "spawn-cross-fork",
             }:
-                os.environ[OWNER_SDK_SOCKET_ENV] = str(client.path)
+                os.environ[HOST_SDK_SOCKET_ENV] = str(client.path)
                 from meiva import agents
 
                 match action:
@@ -65,7 +65,7 @@ def main() -> None:
             else:
                 client.send(target, "stale owner write", operation_key="stale-owner")
                 reply = "accepted"
-        except (OwnerSDKError, ValueError) as exc:
+        except (HostSDKError, ValueError) as exc:
             reply = str(exc)
         _ = sys.stdout.write(reply + "\n")
         _ = sys.stdout.flush()

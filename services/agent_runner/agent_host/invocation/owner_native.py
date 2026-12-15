@@ -26,12 +26,12 @@ from base.agents.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
 from base.agents.history.checkpoint_serializer import CheckpointSerializer
 from base.agents.history.delta_read_compat import as_messages
 from base.agents.history.timeline import build_timeline_items
-from base.agents.inbox.owner_write import AgentFrozenError, NotCurrentOwnerError
+from base.agents.inbox.host_write import AgentFrozenError, NotCurrentHostError
 from base.agents.inbox.sqlite_store import read_inbound_fact
 from base.agents.messages.inbound import ClaimedInbound
-from base.agents.messages.quote import owner_chat_quote, quoted_context
+from base.agents.messages.quote import host_chat_quote, quoted_context
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.agents.upload_delivery.owner_attachments import inbound_attachments, with_attachment_note
+from base.agents.upload_delivery.host_attachments import inbound_attachments, with_attachment_note
 from base.host.boundary.untyped import object_mapping
 from base.native_process.runtime_incarnation import (
     NATIVE_CHECKPOINT_METADATA,
@@ -92,7 +92,7 @@ class OwnerNativeTurn:
         binding = cls(executor, request, incarnation, attempt, turn=1, serde=serde)
         with executor.writes.local_turn_transaction(binding._agent, write=True) as (conn, state):
             if state.placement.generation != request.generation:
-                raise NotCurrentOwnerError("Native admission belongs to a superseded generation")
+                raise NotCurrentHostError("Native admission belongs to a superseded generation")
             if not state.writable:
                 raise AgentFrozenError("Native admission is frozen for transfer")
             _ = require_running_claim(conn, request)
@@ -163,7 +163,7 @@ class OwnerNativeTurn:
         self._claimed = True
         try:
             return [await asyncio.to_thread(self._inbound)]
-        except NotCurrentOwnerError as exc:
+        except NotCurrentHostError as exc:
             raise RuntimeOwnershipLostError(str(exc)) from exc
 
     def _inbound(self) -> ClaimedInbound:
@@ -183,7 +183,7 @@ class OwnerNativeTurn:
             self.incarnation.agent_id,
             quoted_context(
                 with_attachment_note(fact.content, fact.payload_json),
-                owner_chat_quote(fact.payload_json),
+                host_chat_quote(fact.payload_json),
             ),
             fact.kind,
             source,
@@ -227,7 +227,7 @@ class OwnerNativeTurn:
             or record.generation != self.request.generation
             or not record.matches(self.request.inbound.receipt)
         ):
-            raise NotCurrentOwnerError("Native stop does not match the original owner claim")
+            raise NotCurrentHostError("Native stop does not match the original owner claim")
         return record
 
     def _poll_interrupt(self) -> StopRequest | None:
@@ -286,7 +286,7 @@ class OwnerNativeTurn:
     def _transaction(self, *, write: bool) -> Generator[Connection]:
         with self.executor.writes.local_turn_transaction(self._agent, write=write) as (conn, state):
             if state.placement.generation != self.request.generation:
-                raise NotCurrentOwnerError("Native checkpoint belongs to a superseded generation")
+                raise NotCurrentHostError("Native checkpoint belongs to a superseded generation")
             yield conn
 
     def _settle(self, conn: Connection, checkpoint_id: str, seal: CheckpointSeal) -> None:

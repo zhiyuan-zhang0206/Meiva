@@ -1,8 +1,8 @@
-exports = ["models.py", "owner_attachments.py", "paths.py", "source.py", "staging.py", "storage.py"]
+exports = ["host_attachments.py", "models.py", "paths.py", "source.py", "staging.py", "storage.py"]
 
 [uses]
 "models.py" = ["naming.py", "paths.py"]
-"owner_attachments.py" = ["naming.py", "paths.py"]
+"host_attachments.py" = ["naming.py", "paths.py"]
 "source.py" = ["models.py", "naming.py", "paths.py", "staging.py", "storage.py"]
 "staging.py" = ["models.py", "naming.py", "paths.py", "storage.py"]
 "storage.py" = ["models.py", "paths.py"]

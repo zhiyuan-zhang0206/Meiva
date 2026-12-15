@@ -1,14 +1,14 @@
 from dataclasses import dataclass
 from uuid import UUID
 
-from base.agents.inbox.owner_write import (
+from base.agents.inbox.host_write import (
     AgentFrozenError,
     InboundRequest,
-    NotCurrentOwnerError,
+    NotCurrentHostError,
     OperationKey,
     PrincipalNotAuthorizedError,
-    StaleOwnerRouteError,
-    UnprovenFutureRouteError,
+    StaleHostRouteError,
+    UnprovenFutureHostError,
     machine_schedule_principal,
 )
 from base.cluster.authority.peer_contract.trust import body_digest, canonical_json
@@ -20,10 +20,10 @@ from services.wake.schedule_manager.host_local import HostScheduleConfigurationE
 
 _REFUSED = (
     AgentFrozenError,
-    NotCurrentOwnerError,
+    NotCurrentHostError,
     PrincipalNotAuthorizedError,
-    StaleOwnerRouteError,
-    UnprovenFutureRouteError,
+    StaleHostRouteError,
+    UnprovenFutureHostError,
     ValueError,
 )
 
@@ -67,7 +67,7 @@ class ScheduleWakeDelivery:
         try:
             _, route, _ = self.writes.read_route_snapshot(wake.agent)
             if route.host_node != owner:
-                raise NotCurrentOwnerError("machine wake target must be on the same node")
+                raise NotCurrentHostError("machine wake target must be on the same node")
             _ = self.writes.accept(
                 InboundRequest(
                     wake.agent,

@@ -5,7 +5,7 @@ from datetime import datetime
 from sqlite3 import Connection
 from typing import Literal
 
-from base.agents.inbox.owner_write import NotCurrentOwnerError
+from base.agents.inbox.host_write import NotCurrentHostError
 from base.host.boundary.untyped import object_of
 from base.native_process.runtime_incarnation import (
     ClaimAttempt,
@@ -83,7 +83,7 @@ class NativeStopJournal:
             self._identity(),
         )
         if row.rowcount != 1:
-            raise NotCurrentOwnerError("owner inbox already has a Native admission")
+            raise NotCurrentHostError("owner inbox already has a Native admission")
 
     def require(self, conn: Connection) -> None:
         identity = object_of(
@@ -94,7 +94,7 @@ class NativeStopJournal:
             ).fetchone
         )
         if identity != self._identity():
-            raise NotCurrentOwnerError("Native admission differs from the original owner claim")
+            raise NotCurrentHostError("Native admission differs from the original owner claim")
 
     def claim(
         self, conn: Connection, kind: OwnerNativeStopKind, *, deadline: datetime

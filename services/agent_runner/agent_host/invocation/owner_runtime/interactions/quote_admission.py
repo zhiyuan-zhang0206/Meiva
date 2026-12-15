@@ -2,10 +2,10 @@ import asyncio
 from typing import Literal
 from uuid import UUID
 
-from base.agents.inbox.owner_write import OriginPrincipal
+from base.agents.inbox.host_write import OriginPrincipal
 from base.agents.inbox.sqlite_store import read_inbound_fact
 from base.agents.incarnation.prior_messages import read_prior_chat_role
-from base.agents.messages.quote import OwnerChatQuote
+from base.agents.messages.quote import HostChatQuote
 from base.api_contracts.runtime_event import MAX_SEQ
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_turn_store import has_published_reply
@@ -20,7 +20,7 @@ async def valid_owner_quote(
     operator: OriginPrincipal,
     agent: UUID,
     generation: int,
-    quote: OwnerChatQuote,
+    quote: HostChatQuote,
     authorize: OwnerScopeCheck,
 ) -> bool:
     locator = quote.source_item_id.split(":")

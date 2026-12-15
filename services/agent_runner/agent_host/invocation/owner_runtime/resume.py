@@ -4,7 +4,7 @@ from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
 from base.agents.inbox.sqlite_store import read_inbound_fact
-from base.agents.runtime_events.owner_provider_writer import provider_writer_pending
+from base.agents.runtime_events.host_provider_writer import provider_writer_pending
 from base.api_contracts.agent_contract import Harness
 from services.agent_runner.agent_host.invocation.external.owner_harness import (
     read_external_reply_blocks,

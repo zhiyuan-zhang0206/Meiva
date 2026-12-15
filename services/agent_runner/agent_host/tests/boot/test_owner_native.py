@@ -33,9 +33,9 @@ from agent.runtime.native_contract import StallTiming
 from agent.state import AgentState
 from agent.turn.hosted import HOSTED_GRAPH_HOOKS
 from base.agents.context import MeivaContext
-from base.agents.inbox.owner_write import (
+from base.agents.inbox.host_write import (
     InboundRequest,
-    NotCurrentOwnerError,
+    NotCurrentHostError,
     OperationKey,
     OriginPrincipal,
 )
@@ -379,7 +379,7 @@ async def test_native_cancel_settlement_is_owned_by_the_checkpoint(
 
     async def execute(request: OwnerTurnInput) -> OwnerTurnResult:
         binding = OwnerNativeTurn.admit(runner, request, incarnation=_incarnation(first))
-        with pytest.raises(NotCurrentOwnerError, match="already has a Native admission"):
+        with pytest.raises(NotCurrentHostError, match="already has a Native admission"):
             _ = OwnerNativeTurn.admit(runner, request, incarnation=_incarnation(first))
         await _run_graph(
             binding,

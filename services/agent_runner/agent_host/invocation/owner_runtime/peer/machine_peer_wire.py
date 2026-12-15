@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 
 from pydantic import UUID7, BaseModel, ConfigDict, Field, model_validator
 
-from base.agents.inbox.owner_write import (
+from base.agents.inbox.host_write import (
     InboundRequest,
     OperationKey,
     machine_schedule_principal,

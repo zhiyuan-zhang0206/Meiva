@@ -6,9 +6,9 @@ from uuid import UUID
 
 from base.host.boundary.json_values import is_object_dict
 from base.host.env.agent_env import (
+    HOST_SDK_SOCKET_ENV,
     MEIVA_PYTHON_ENV,
     MEIVA_PYTHON_EXECUTABLE_ENV,
-    OWNER_SDK_SOCKET_ENV,
 )
 
 _PROFILE = "meiva-managed-workspace"
@@ -198,7 +198,7 @@ class CodexWorkspacePolicy:
         exported = _reported_mapping(shell.get("set") or {})
         codeact = {
             key: exported[key]
-            for key in (MEIVA_PYTHON_ENV, MEIVA_PYTHON_EXECUTABLE_ENV, OWNER_SDK_SOCKET_ENV)
+            for key in (MEIVA_PYTHON_ENV, MEIVA_PYTHON_EXECUTABLE_ENV, HOST_SDK_SOCKET_ENV)
             if key in exported
         }
         if shell.get("inherit") != "none" or codeact != self._shell_environment:

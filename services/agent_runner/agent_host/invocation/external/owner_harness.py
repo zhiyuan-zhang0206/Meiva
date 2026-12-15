@@ -11,13 +11,13 @@ from sqlite3 import Error as SQLiteError
 from uuid import UUID, uuid5
 
 from base.agents.history.timeline_item import TimelineItem
-from base.agents.inbox.owner_write import AgentFrozenError, NotCurrentOwnerError
-from base.agents.messages.quote import owner_chat_quote, quoted_context
+from base.agents.inbox.host_write import AgentFrozenError, NotCurrentHostError
+from base.agents.messages.quote import host_chat_quote, quoted_context
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RULE
+from base.agents.to_user.steps.host_store import read_agent_steps
 from base.agents.to_user.steps.model import EMPTY_STEPS, AgentSteps
-from base.agents.to_user.steps.owner_store import read_agent_steps
 from base.agents.to_user.steps.render import STEPS_COMPACT_REMINDER, steps_context_text
-from base.agents.upload_delivery.owner_attachments import (
+from base.agents.upload_delivery.host_attachments import (
     WORKSPACE_REPLY_INSTRUCTION,
     AttachmentInfo,
     inbound_attachments,
@@ -231,7 +231,7 @@ class OwnerHarnessAdapter:
         try:
             with self._writes.local_turn_transaction(agent, write=False) as (conn, _):
                 return read_agent_steps(conn)
-        except (NotCurrentOwnerError, OSError, SQLiteError, ValueError):
+        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return EMPTY_STEPS
 
     async def _prepare_input(
@@ -256,7 +256,7 @@ class OwnerHarnessAdapter:
         return _owner_input(
             config,
             inbound.receipt.inbox_operation_id,
-            quoted_context(content, owner_chat_quote(inbound.payload_json)),
+            quoted_context(content, host_chat_quote(inbound.payload_json)),
             has_attachments=bool(files),
             images=images,
             handoff_context=handoff,
@@ -295,7 +295,7 @@ class OwnerHarnessAdapter:
             ordinal = None if work is None else work.ordinal_of(step.item_id)
             try:
                 changed = await asyncio.to_thread(self._write_work, request, step, ordinal)
-            except (AgentFrozenError, NotCurrentOwnerError, OSError, SQLiteError, ValueError):
+            except (AgentFrozenError, NotCurrentHostError, OSError, SQLiteError, ValueError):
                 unavailable = True
                 logger.warning("Owner could not record a Chat work step")
                 return
@@ -311,7 +311,7 @@ class OwnerHarnessAdapter:
         receipt = request.inbound.receipt
         with self._writes.local_turn_transaction(receipt.agent, write=True) as (conn, state):
             if not state.writable or state.placement.generation != request.generation:
-                raise NotCurrentOwnerError("Chat work step requires the current owner claim")
+                raise NotCurrentHostError("Chat work step requires the current owner claim")
             _ = require_running_claim(conn, request)
             return write_work_step(
                 conn, request.generation, receipt.inbox_id, step, ordinal=ordinal

@@ -65,7 +65,7 @@ for key in (
 ):
     assert not os.environ.get(key), key
 import meiva
-from base.agents.incarnation.owner_sdk import OwnerSDKError
+from base.agents.incarnation.host_sdk import HostSDKError
 from base.host.env.boot_policy import PLACEHOLDER_DB_URL
 assert os.environ.get("MEIVA_DB_URL") in (None, PLACEHOLDER_DB_URL)
 assert meiva.files.read("sdk-fixture.txt") == "registered workspace"
@@ -75,18 +75,18 @@ meiva.agents.send_message(int(alias), "hello through SDK", operation_key="fixtur
 meiva.agents.send_message(target, "hello through SDK", operation_key="fixture-sdk-send")
 try:
     meiva.agents.send_message(999, "unknown", operation_key="fixture-absent-number")
-except OwnerSDKError as error:
+except HostSDKError as error:
     assert "unknown_alias" in str(error)
 else:
     raise AssertionError("unknown number was accepted")
 try:
     meiva.agents.send_message(target, "changed", operation_key="fixture-sdk-send")
-except OwnerSDKError as error:
+except HostSDKError as error:
     assert "operation_conflict" in str(error)
 else:
     raise AssertionError("changed operation key was accepted")
 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-    client.connect(os.environ["MEIVA_OWNER_SDK_SOCKET"])
+    client.connect(os.environ["MEIVA_HOST_SDK_SOCKET"])
     body = {
         "action": "send", "source": target, "target": target,
         "operation_key": "forged-source", "content": "wrong source",
@@ -111,7 +111,7 @@ def _sdk_ask() -> str:
 import os
 import meiva
 from pathlib import Path
-from base.agents.incarnation.owner_sdk import OwnerSDKClient
+from base.agents.incarnation.host_sdk import HostSDKClient
 from base.api_contracts.ask import parse_ask_items
 
 questions = [
@@ -120,7 +120,7 @@ questions = [
      "options": [{"id": "one", "label": "One"}, {"id": "two", "label": "Two"}]},
 ]
 ids = meiva.ui.ask(questions)
-client = OwnerSDKClient(Path(os.environ["MEIVA_OWNER_SDK_SOCKET"]))
+client = HostSDKClient(Path(os.environ["MEIVA_HOST_SDK_SOCKET"]))
 closed = client.ask(parse_ask_items([{"title": "Withdraw this"}]), operation_key="test-withdraw")
 assert closed == client.ask(parse_ask_items([{"title": "Withdraw this"}]), operation_key="test-withdraw")
 meiva.ui.close_question(closed[0])
@@ -293,7 +293,7 @@ def _permission_reply() -> str:
             "send_advertised": "meiva.agents.send_message(" in instruction,
             "sdk_env": [
                 os.environ.get(key)
-                for key in ("MEIVA_PYTHON", "MEIVA_PYTHON_EXECUTABLE", "MEIVA_OWNER_SDK_SOCKET")
+                for key in ("MEIVA_PYTHON", "MEIVA_PYTHON_EXECUTABLE", "MEIVA_HOST_SDK_SOCKET")
             ],
             "allowed": sorted(allowed),
             "managed": managed,

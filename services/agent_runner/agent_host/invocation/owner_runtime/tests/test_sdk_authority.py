@@ -13,12 +13,12 @@ from uuid import UUID
 
 import pytest
 
-from base.agents.inbox.owner_write import InboundRequest, OperationKey, OriginPrincipal
-from base.agents.incarnation.owner_sdk import (
+from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
+from base.agents.incarnation.host_sdk import (
     AgentDirectoryRead,
     AgentDirectoryRow,
-    OwnerSDKRead,
-    OwnerSDKRefusal,
+    HostSDKRead,
+    HostSDKRefusal,
     ReadAgentDirectory,
 )
 from base.api_contracts.agent_contract import Harness
@@ -398,7 +398,7 @@ class _AgentDirectory:
         assert owner is not None and slot.schedule_id
         return frozenset()
 
-    async def read(self, request: OwnerSDKRead) -> AgentDirectoryRead | OwnerSDKRefusal:
+    async def read(self, request: HostSDKRead) -> AgentDirectoryRead | HostSDKRefusal:
         assert isinstance(request, ReadAgentDirectory)
         return await self.read_collaborators(request)
 

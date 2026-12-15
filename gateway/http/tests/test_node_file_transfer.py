@@ -9,9 +9,9 @@ import httpx
 import pytest
 from pydantic import BaseModel
 
-from base.agents.messages.quote import OwnerChatQuote
+from base.agents.messages.quote import HostChatQuote
+from base.agents.to_user.host_workspace import WorkspaceFileChunk
 from base.agents.to_user.models import WorkspaceDirListing, WorkspaceFileResponse
-from base.agents.to_user.owner_workspace import WorkspaceFileChunk
 from base.cluster.authority.peer_contract.tests.signing import AGENT, OTHER_AGENT
 from gateway.http.tests.node_fixture import (
     GATEWAY_TOKEN,
@@ -52,7 +52,7 @@ class _AttachmentRef(BaseModel):
 class _Turn(BaseModel):
     status: str
     attachments: list[_AttachmentRef] = []
-    quote: OwnerChatQuote | None = None
+    quote: HostChatQuote | None = None
     reply: str | None = None
 
 
@@ -124,7 +124,7 @@ async def _exercise_workspace(client: httpx.AsyncClient, directory: Path) -> Non
 
 
 async def _exercise_message(
-    client: httpx.AsyncClient, workspace: Path, *, quote: OwnerChatQuote | None
+    client: httpx.AsyncClient, workspace: Path, *, quote: HostChatQuote | None
 ) -> None:
     await _upload(client)
     assert not (workspace / "uploads").exists()
@@ -187,7 +187,7 @@ class _Rejection(BaseModel):
     code: str
 
 
-async def _check_agent_reply(client: httpx.AsyncClient, quote: OwnerChatQuote | None) -> None:
+async def _check_agent_reply(client: httpx.AsyncClient, quote: HostChatQuote | None) -> None:
     timeline = f"{_AGENT}/timeline?generation=0&order=desc"
     done = await get_when(
         client,
@@ -214,7 +214,7 @@ async def _check_agent_reply(client: httpx.AsyncClient, quote: OwnerChatQuote | 
 
 
 async def _exercise_image_and_resume(
-    client: httpx.AsyncClient, target: Path, *, quote: OwnerChatQuote | None
+    client: httpx.AsyncClient, target: Path, *, quote: HostChatQuote | None
 ) -> None:
     file_id = UUID("0190a000-0000-4000-9000-00000000f008")
     fake_id = UUID("0190a000-0000-4000-9000-00000000f009")
@@ -300,7 +300,7 @@ async def test_files_and_chat_attachments_follow_the_signed_owner_over_real_http
                     }
                 ],
             )
-            quote = OwnerChatQuote(
+            quote = HostChatQuote(
                 source_item_id=f"owner-prior:{AGENT}:{_PRIOR}",
                 role="assistant",
                 text="Earlier report.",

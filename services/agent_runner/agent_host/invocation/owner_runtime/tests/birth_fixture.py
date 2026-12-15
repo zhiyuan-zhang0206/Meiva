@@ -12,7 +12,7 @@ from uuid import UUID
 
 import httpx
 
-from base.agents.inbox.owner_write import OperationKey, OriginPrincipal
+from base.agents.inbox.host_write import OperationKey, OriginPrincipal
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.membership_store import MembershipLog

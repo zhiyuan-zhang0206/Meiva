@@ -8,10 +8,10 @@ from uuid import UUID
 
 import pytest
 
-from base.telemetry.owner_telemetry import (
+from base.telemetry.host_telemetry import (
     DEFAULT_OTEL_ENDPOINT,
-    OwnerOtlpExporter,
-    record_owner_turn,
+    HostOtlpExporter,
+    record_host_turn,
     record_peer_rpc,
     record_roster_fanout,
     record_turn_telemetry,
@@ -74,7 +74,7 @@ def test_record_turn_telemetry_emits_traces_metrics_and_logs() -> None:
     def fake_sender(url: str, body: bytes, _timeout: float) -> None:
         sent.append((url, json.loads(body.decode("utf-8"))))
 
-    exporter = OwnerOtlpExporter("http://127.0.0.1:4318", sender=fake_sender)
+    exporter = HostOtlpExporter("http://127.0.0.1:4318", sender=fake_sender)
     agent = UUID("11111111-2222-3333-4444-555555555555")
     try:
         record_turn_telemetry(
@@ -113,18 +113,18 @@ def test_record_turn_telemetry_emits_traces_metrics_and_logs() -> None:
     assert attrs["turn_duration_ms"] == {"doubleValue": 250.0}
 
 
-def test_record_owner_turn_adapter_extracts_harness_duration_and_steered_count() -> None:
+def test_record_host_turn_adapter_extracts_harness_duration_and_steered_count() -> None:
     sent: list[tuple[str, dict[str, object]]] = []
 
     def fake_sender(url: str, body: bytes, _timeout: float) -> None:
         sent.append((url, json.loads(body.decode("utf-8"))))
 
-    exporter = OwnerOtlpExporter("http://127.0.0.1:4318", sender=fake_sender)
+    exporter = HostOtlpExporter("http://127.0.0.1:4318", sender=fake_sender)
     agent = UUID("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
     started = datetime(2026, 12, 14, 10, 0, 0, tzinfo=UTC)
     finished = started + timedelta(milliseconds=420)
     try:
-        record_owner_turn(
+        record_host_turn(
             "macbook",
             agent,
             _FakeInput(previous=None, steering=_FakeSteering(results={"op1": object()})),
@@ -151,7 +151,7 @@ def test_record_roster_fanout_and_peer_rpc_emit_expected_signals() -> None:
     def fake_sender(url: str, body: bytes, _timeout: float) -> None:
         sent.append((url, json.loads(body.decode("utf-8"))))
 
-    exporter = OwnerOtlpExporter("http://127.0.0.1:4318", sender=fake_sender)
+    exporter = HostOtlpExporter("http://127.0.0.1:4318", sender=fake_sender)
     try:
         record_roster_fanout(
             "main-mini",
@@ -195,7 +195,7 @@ def test_exporter_outage_is_non_blocking_and_activates_backoff() -> None:
         calls += 1
         raise ConnectionRefusedError("collector down")
 
-    exporter = OwnerOtlpExporter(
+    exporter = HostOtlpExporter(
         "http://127.0.0.1:4318",
         sender=failing_sender,
         backoff_s=15.0,
@@ -219,7 +219,7 @@ def test_exporter_outage_is_non_blocking_and_activates_backoff() -> None:
 
 @pytest.mark.parametrize("endpoint", [None, ""])
 def test_disabled_exporter_is_a_silent_noop(endpoint: str | None) -> None:
-    exporter = OwnerOtlpExporter(endpoint)
+    exporter = HostOtlpExporter(endpoint)
     assert not exporter.enabled
     assert not exporter.enqueue("traces", {"resourceSpans": []})
     assert exporter.flush()

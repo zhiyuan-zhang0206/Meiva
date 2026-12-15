@@ -1,7 +1,7 @@
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.agents.inbox.owner_write import OperationKey, OperationKeyConflictError, OriginPrincipal
+from base.agents.inbox.host_write import OperationKey, OperationKeyConflictError, OriginPrincipal
 from base.agents.to_user.delivery.read_state import (
     AdvanceSeen,
     ClearManualUnread,

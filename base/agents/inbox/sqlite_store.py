@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.agents.inbox.owner_write import (
+from base.agents.inbox.host_write import (
     DeliveryReceipt,
     DeliveryResult,
     InboundRequest,
@@ -185,7 +185,7 @@ def _is_node_operator_chat_key(key: str) -> bool:
 
 
 @dataclass(frozen=True, slots=True)
-class OwnerInboundFact:
+class HostInboundFact:
     receipt: DeliveryReceipt
     kind: str
     content: str
@@ -201,7 +201,7 @@ def read_inbound_facts(
     before_id: int | None = None,
     descending: bool = False,
     generation: int | None = None,
-) -> list[OwnerInboundFact]:
+) -> list[HostInboundFact]:
     if (
         type(after_id) is not int
         or not 0 <= after_id <= MAX_SEQ
@@ -225,7 +225,7 @@ def read_inbound_facts(
     )
 
 
-def read_inbound_fact(conn: Connection, agent: UUID, inbox_id: int) -> OwnerInboundFact | None:
+def read_inbound_fact(conn: Connection, agent: UUID, inbox_id: int) -> HostInboundFact | None:
     if type(inbox_id) is not int or not 0 < inbox_id <= MAX_SEQ:
         raise ValueError("invalid numeric inbox cursor")
     rows = _read_inbound_facts(conn, agent, after_id=inbox_id - 1, through_id=inbox_id, limit=1)
@@ -278,7 +278,7 @@ def _read_inbound_facts(
     limit: int,
     descending: bool = False,
     generation: int | None = None,
-) -> list[OwnerInboundFact]:
+) -> list[HostInboundFact]:
     if not conn.in_transaction:
         raise RuntimeError("inbox facts must share the owner snapshot transaction")
     if generation is not None and (type(generation) is not int or not 0 <= generation <= MAX_SEQ):
@@ -294,7 +294,7 @@ def _read_inbound_facts(
     return [_inbound_fact(agent, row) for row in object_sequence(rows.fetchall())]
 
 
-def _inbound_fact(agent: UUID, row: object) -> OwnerInboundFact:
+def _inbound_fact(agent: UUID, row: object) -> HostInboundFact:
     match row:
         case (
             int() as inbox_id,
@@ -326,6 +326,6 @@ def _inbound_fact(agent: UUID, row: object) -> OwnerInboundFact:
             )
             if request_digest(request) != digest:
                 raise ValueError("stored inbox request digest does not match its receipt")
-            return OwnerInboundFact(receipt, kind, content, payload)
+            return HostInboundFact(receipt, kind, content, payload)
         case _:
             raise ValueError("incomplete or malformed committed inbox and receipt pair")

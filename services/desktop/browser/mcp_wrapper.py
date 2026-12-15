@@ -37,7 +37,7 @@ from base.host.env.agent_env import (
     AGENT_ID_ENV,
     CHROME_MCP_SOCKET_ENV,
     MEIVA_HOME_ENV,
-    OWNER_SDK_SOCKET_ENV,
+    host_sdk_socket_from,
 )
 from base.host.net.resilience import retry_asleep
 from base.host.system.hostport import Host
@@ -174,11 +174,12 @@ def direct_socket_path(
     if explicit := env.get(CHROME_MCP_SOCKET_ENV):
         return Path(explicit).expanduser()
     home: Path | None = Path(args.home).expanduser() if args.home is not None else None
-    if home is None and env.get(OWNER_SDK_SOCKET_ENV) and not env.get("MEIVA_DB_URL"):
+    raw_host_sock = host_sdk_socket_from(env)
+    if home is None and raw_host_sock and not env.get("MEIVA_DB_URL"):
         if raw_home := env.get(MEIVA_HOME_ENV):
             home = Path(raw_home).expanduser()
         else:
-            owner_sock = Path(env[OWNER_SDK_SOCKET_ENV]).expanduser()
+            owner_sock = Path(raw_host_sock).expanduser()
             home = (
                 owner_sock.parent.parent if owner_sock.parent.name == "run" else owner_sock.parent
             )

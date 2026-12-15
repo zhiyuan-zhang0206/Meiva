@@ -10,12 +10,12 @@ from uuid import UUID
 import httpx
 import pytest
 
-from base.agents.inbox.owner_write import (
+from base.agents.inbox.host_write import (
     AgentFrozenError,
     OperationKey,
     OperationKeyConflictError,
 )
-from base.agents.inbox.sqlite_store import OwnerInboundFact, read_inbound_facts
+from base.agents.inbox.sqlite_store import HostInboundFact, read_inbound_facts
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import LinkKind, PlacementLink
 from base.cluster.authority.peer_contract.tests.signing import (
@@ -107,7 +107,7 @@ def _restart(delivery: AgentMessageDelivery) -> AgentMessageDelivery:
     )
 
 
-def _facts(delivery: AgentMessageDelivery, agent: UUID = AGENT) -> list[OwnerInboundFact]:
+def _facts(delivery: AgentMessageDelivery, agent: UUID = AGENT) -> list[HostInboundFact]:
     with read_transaction(_database(delivery, agent), timeout_s=2) as conn:
         return read_inbound_facts(conn, agent, after_id=0, limit=10)
 

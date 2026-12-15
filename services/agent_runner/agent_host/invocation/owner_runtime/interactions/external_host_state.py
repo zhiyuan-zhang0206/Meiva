@@ -13,7 +13,7 @@ from uuid import UUID
 
 import httpx
 
-from base.agents.inbox.owner_write import NotCurrentOwnerError
+from base.agents.inbox.host_write import NotCurrentHostError
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.daemon.schedules.host_definition import HostScheduleDefinition, read_host_schedules
@@ -216,7 +216,7 @@ def resolve_agent_target(
     try:
         _ = writes.read_route_evidence(parsed)
         return parsed
-    except NotCurrentOwnerError:
+    except NotCurrentHostError:
         return None
 
 
@@ -250,7 +250,7 @@ def cluster_host_node(
     try:
         _, place, _ = writes.read_route_snapshot(cluster_uuid)
         return place.host_node
-    except NotCurrentOwnerError:
+    except NotCurrentHostError:
         with open_db() as conn:
             for summary in read_cluster_agent_summaries(conn):
                 if summary.agent_uuid == str(cluster_uuid):
@@ -373,7 +373,7 @@ def read_local_agent_schedules(
     for agent_uuid in sorted(provider_roster, key=str):
         alias = cluster_alias_for(agent_uuid)
         with (
-            suppress(NotCurrentOwnerError, OperationalError, OSError),
+            suppress(NotCurrentHostError, OperationalError, OSError),
             writes.local_turn_transaction(agent_uuid, write=False) as (conn, state),
         ):
             out.extend(

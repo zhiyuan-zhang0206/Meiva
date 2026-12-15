@@ -17,7 +17,7 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.agents.inbox.sqlite_store import read_inbound_facts
-from base.agents.incarnation.owner_sdk import OwnerSDKClient, OwnerSDKError
+from base.agents.incarnation.host_sdk import HostSDKClient, HostSDKError
 from base.cluster.authority.peer_contract.legacy_aliases import legacy_alias_payload
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import OPERATOR, LinkKind
@@ -645,11 +645,11 @@ def _sdk_script(content: str, *, retry_barrier: Path | None = None) -> str:
         "try:\n    meiva.agents.send_message(42, 'unapproved fixture')\n"
         "except RuntimeError:\n    pass\nelse:\n    raise AssertionError('unapproved alias was accepted')\n"
         "import json, os, socket\nfrom pathlib import Path\nfrom time import sleep\n"
-        "from base.agents.incarnation.owner_sdk import OwnerSDKClient\n"
-        "endpoint = os.environ['MEIVA_OWNER_SCHEDULE_SDK_SOCKET']\n"
+        "from base.agents.incarnation.host_sdk import HostSDKClient\n"
+        "endpoint = os.environ['MEIVA_HOST_SCHEDULE_SDK_SOCKET']\n"
         f"barrier = Path({str(retry_barrier)!r})\n"
         "barrier.with_suffix('.socket').write_text(endpoint)\n"
-        "sdk = OwnerSDKClient(Path(endpoint))\nordinal = sdk.reserve_schedule_call(41)\n"
+        "sdk = HostSDKClient(Path(endpoint))\nordinal = sdk.reserve_schedule_call(41)\n"
         "request = {'action': 'schedule_send', 'target': 41, 'ordinal': ordinal, 'content': 'lost reply fixture'}\n"
         "with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:\n"
         "    client.connect(endpoint)\n    client.sendall(json.dumps(request).encode() + b'\\n')\n"
@@ -736,8 +736,8 @@ def test_raw_sdk_round_uses_registered_machine_and_agent_without_gateway(tmp_pat
             sleep(0.05)
         else:
             raise AssertionError("the intentionally unacknowledged call did not commit")
-        outsider = OwnerSDKClient(Path(retry.with_suffix(".socket").read_text()))
-        with pytest.raises(OwnerSDKError, match="unauthorized"):
+        outsider = HostSDKClient(Path(retry.with_suffix(".socket").read_text()))
+        with pytest.raises(HostSDKError, match="unauthorized"):
             outsider.send_from_schedule(41, "unregistered caller", ordinal=90)
         retry.touch()
         for _ in range(180):

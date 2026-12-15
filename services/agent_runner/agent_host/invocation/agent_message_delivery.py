@@ -8,16 +8,16 @@ from pathlib import Path
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.agents.inbox.owner_write import (
+from base.agents.inbox.host_write import (
     AgentFrozenError,
     DeliveryReceipt,
-    NotCurrentOwnerError,
+    NotCurrentHostError,
     OperationKey,
     OperationKeyConflictError,
     OriginPrincipal,
     PrincipalNotAuthorizedError,
-    StaleOwnerRouteError,
-    UnprovenFutureRouteError,
+    StaleHostRouteError,
+    UnprovenFutureHostError,
     request_digest,
 )
 from base.agents.incarnation.identity import parse_agent_uuid
@@ -63,9 +63,9 @@ PeerMessageExchange = Callable[[AgentMessagePacket], Awaitable[AgentMessagePacke
 
 _RETRYABLE = (
     AgentFrozenError,
-    NotCurrentOwnerError,
-    StaleOwnerRouteError,
-    UnprovenFutureRouteError,
+    NotCurrentHostError,
+    StaleHostRouteError,
+    UnprovenFutureHostError,
     PrincipalNotAuthorizedError,
     OperationKeyConflictError,
     PeerContractError,
@@ -125,7 +125,7 @@ class AgentMessageDelivery:
             raise ValueError("agent message dispatch limit must be between 1 and 256")
         try:
             messages = await asyncio.to_thread(self._pending, parse_agent_uuid(source), limit)
-        except (AgentFrozenError, NotCurrentOwnerError):
+        except (AgentFrozenError, NotCurrentHostError):
             return AgentMessageBatch(0, 0)
         settled = 0
         for message in messages:
@@ -199,7 +199,7 @@ class AgentMessageDelivery:
             route = self._target_state(message, origin).placement
             target_node = route.host_node
             if target_node is None:
-                raise NotCurrentOwnerError("agent message has no verified target route")
+                raise NotCurrentHostError("agent message has no verified target route")
             _ = trust.require_active(target_node)
             body = message.as_peer_inbound(route.generation).body()
         return signed_message_packet(
@@ -358,11 +358,11 @@ class AgentMessageDelivery:
 
     def _require_received_route(self, route: PlacementPrefix, routed: int) -> None:
         if route.host_node != self.writes.node.local_node:
-            raise NotCurrentOwnerError("agent message recipient is not owned by the addressed node")
+            raise NotCurrentHostError("agent message recipient is not owned by the addressed node")
         if route.generation < routed:
-            raise UnprovenFutureRouteError(routed, route.generation)
+            raise UnprovenFutureHostError(routed, route.generation)
         if route.generation > routed:
-            raise StaleOwnerRouteError(routed, route.generation)
+            raise StaleHostRouteError(routed, route.generation)
 
     def _target_state(self, message: AgentMessage, source: AuthorityState) -> AuthorityState:
         if message.target == message.source:
@@ -372,7 +372,7 @@ class AgentMessageDelivery:
     def _read_authority(self, agent: UUID) -> AuthorityState:
         database = self._database(agent)
         if not database.is_file():
-            raise NotCurrentOwnerError(f"no committed placement for agent {agent}")
+            raise NotCurrentHostError(f"no committed placement for agent {agent}")
         with read_transaction(database, timeout_s=self.writes.node.timeout_s) as conn:
             return self._authority(agent).read(conn)
 
@@ -384,7 +384,7 @@ class AgentMessageDelivery:
             trust = self._trust()
             database = self._database(source)
             if not database.is_file():
-                raise NotCurrentOwnerError(f"no committed placement for agent {source}")
+                raise NotCurrentHostError(f"no committed placement for agent {source}")
             store = self._authority(source)
             transaction = (
                 self._write(database)
@@ -399,7 +399,7 @@ class AgentMessageDelivery:
                 ):
                     raise AgentFrozenError(f"agent {source} is frozen for transfer")
                 if not state.writable:
-                    raise NotCurrentOwnerError(f"agent {source} has no active local owner")
+                    raise NotCurrentHostError(f"agent {source} has no active local owner")
                 if write:
                     install_outbox(conn)
                 yield conn, trust, store
@@ -423,6 +423,6 @@ class AgentMessageDelivery:
         with read_transaction(node.node_database, timeout_s=node.timeout_s) as conn:
             trust = node.membership.read(conn)
         if trust is None:
-            raise NotCurrentOwnerError("signed node membership has not been installed")
+            raise NotCurrentHostError("signed node membership has not been installed")
         _ = trust.require_active(node.local_node)
         return trust

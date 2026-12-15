@@ -4,8 +4,8 @@ from uuid import UUID
 
 from pydantic import Field
 
-from base.agents.inbox.owner_write import DeliveryReceipt
-from base.agents.messages.quote import OwnerChatQuote
+from base.agents.inbox.host_write import DeliveryReceipt
+from base.agents.messages.quote import HostChatQuote
 from base.agents.to_user.models import WorkspaceDocumentKind
 from base.api_contracts.ask import AnswerQuestions
 from base.api_contracts.live_chat import LiveWatch
@@ -20,7 +20,7 @@ class OperatorSubmit(StrictJSON):
     agent: UUID
     operation_key: str
     content: str
-    quote: OwnerChatQuote | None = None
+    quote: HostChatQuote | None = None
 
 
 class OperatorAgentTarget(StrictJSON):

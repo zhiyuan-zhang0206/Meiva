@@ -9,7 +9,7 @@ from uuid import UUID
 
 from pydantic import UUID7, BaseModel, ConfigDict
 
-from base.agents.inbox.owner_write import NotCurrentOwnerError
+from base.agents.inbox.host_write import NotCurrentHostError
 from base.api_contracts.live_chat import LiveSubagent
 from base.cluster.authority.peer_contract.placement import PlacementPrefix
 from base.cluster.authority.peer_contract.trust import ClusterTrust, canonical_json
@@ -118,7 +118,7 @@ def _read_routes(
     for agent in dict.fromkeys(grant.agent for grant in grants):
         try:
             routes[agent], _ = writes.read_route_evidence(agent)
-        except (NotCurrentOwnerError, OSError, SQLiteError, ValueError) as error:
+        except (NotCurrentHostError, OSError, SQLiteError, ValueError) as error:
             _log.debug("Roster route unavailable for agent %s: %s", agent, type(error).__name__)
     return trust, routes
 

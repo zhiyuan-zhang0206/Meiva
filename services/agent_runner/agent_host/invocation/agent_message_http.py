@@ -6,13 +6,13 @@ from dataclasses import dataclass
 import httpx
 from pydantic import BaseModel, ConfigDict
 
-from base.agents.inbox.owner_write import (
+from base.agents.inbox.host_write import (
     AgentFrozenError,
-    NotCurrentOwnerError,
+    NotCurrentHostError,
     OperationKeyConflictError,
     PrincipalNotAuthorizedError,
-    StaleOwnerRouteError,
-    UnprovenFutureRouteError,
+    StaleHostRouteError,
+    UnprovenFutureHostError,
 )
 from base.cluster.authority.peer_contract.agent_numbers import AgentNumberConflictError
 from base.cluster.authority.peer_contract.trust import PeerContractError
@@ -165,9 +165,9 @@ def agent_message_peer_route(
             return 422, b'{"error":"agent message peer proof refused"}', _JSON
         except (
             AgentFrozenError,
-            NotCurrentOwnerError,
-            StaleOwnerRouteError,
-            UnprovenFutureRouteError,
+            NotCurrentHostError,
+            StaleHostRouteError,
+            UnprovenFutureHostError,
             ConnectionError,
         ):
             return 503, b'{"error":"agent message owner unavailable"}', _JSON

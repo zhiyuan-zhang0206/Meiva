@@ -4,7 +4,7 @@ from pathlib import Path
 from uuid import UUID
 
 from base.agents.history.timeline_item import TimelineItem
-from base.agents.inbox.owner_write import (
+from base.agents.inbox.host_write import (
     InboundRequest,
     OperationKey,
     OriginPrincipal,

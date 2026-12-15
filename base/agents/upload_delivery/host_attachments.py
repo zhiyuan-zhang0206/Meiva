@@ -11,7 +11,7 @@ from uuid import UUID
 
 from pydantic import UUID4, UUID7, BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 
-from base.agents.to_user.owner_workspace import passive_content_type
+from base.agents.to_user.host_workspace import passive_content_type
 from base.agents.to_user.resources import open_workspace_directory
 from base.agents.upload_delivery.naming import clean_filename
 from base.agents.upload_delivery.paths import (
