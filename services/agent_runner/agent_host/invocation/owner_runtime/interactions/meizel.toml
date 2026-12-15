@@ -11,7 +11,7 @@ exports = ["activity.py", "external_http.py", "external_mcp_bridge.py", "externa
 
 "runtime_overrides.py" = ["operator_contracts.py"]
 "steps.py" = ["operator_contracts.py"]
-"tests" = ["activity.py", "external_http.py", "external_mcp_bridge.py", "steps.py", "timeline_turn.py", "usage_ledger.py"]
+"tests" = ["activity.py", "external_http.py", "external_mcp_bridge.py", "linked_reply.py", "quote_admission.py", "steps.py", "timeline_turn.py", "usage_ledger.py"]
 "usage_ledger.py" = ["operator_contracts.py", "runtime_overrides.py"]
 
 [purity]

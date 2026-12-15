@@ -29,7 +29,9 @@ __all__ = [
     "CallOwner",
     "CancelSubmission",
     "InboxSubmission",
+    "NodeArguments",
     "QuestionSubmission",
+    "build_parser",
     "create_app",
     "main",
 ]
@@ -112,7 +114,7 @@ def create_app(
     )
 
 
-class _Arguments(argparse.Namespace):
+class NodeArguments(argparse.Namespace):
     home: Path
     owner_url: str
     token_file: Path
@@ -125,21 +127,32 @@ class _Arguments(argparse.Namespace):
     browser_origin: list[str]
 
 
-def main() -> None:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Serve a loopback Agent Host through Node gateway routes"
     )
     _ = parser.add_argument("--home", type=Path, required=True)
-    _ = parser.add_argument("--owner-url", required=True)
+    _ = parser.add_argument("--host-url", "--owner-url", dest="owner_url", required=True)
     _ = parser.add_argument("--token-file", type=Path, required=True)
-    _ = parser.add_argument("--owner-token-file", type=Path, required=True)
+    _ = parser.add_argument(
+        "--host-token-file",
+        "--owner-token-file",
+        dest="owner_token_file",
+        type=Path,
+        required=True,
+    )
     _ = parser.add_argument("--host", default="127.0.0.1")
     _ = parser.add_argument("--port", type=int, default=8080)
     _ = parser.add_argument("--tls-cert-file", type=Path)
     _ = parser.add_argument("--tls-key-file", type=Path)
     _ = parser.add_argument("--live-chat-labels-file", type=Path)
     _ = parser.add_argument("--browser-origin", action="append", default=[])
-    args = parser.parse_args(namespace=_Arguments())
+    return parser
+
+
+def main() -> None:
+    parser = build_parser()
+    args = parser.parse_args(namespace=NodeArguments())
 
     try:
         tls = args.tls_cert_file is not None and args.tls_key_file is not None
