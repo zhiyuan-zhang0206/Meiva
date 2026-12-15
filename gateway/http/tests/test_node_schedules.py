@@ -10,12 +10,12 @@ from pydantic import JsonValue, TypeAdapter
 
 from base.api_contracts.web.schedules import ScheduleLogsView
 from base.cluster.authority.peer_contract.tests.signing import AGENT, CLUSTER, KEYS
-from base.daemon.schedules.owner_definition import (
-    OwnerScheduleDefinition,
-    import_owner_schedule,
-    install_owner_schedule_schema,
+from base.daemon.schedules.host_definition import (
+    HostScheduleDefinition,
+    import_host_schedule,
+    install_host_schedule_schema,
 )
-from base.daemon.schedules.owner_read import ScheduleReadSeed, seed_owner_schedule_reads
+from base.daemon.schedules.host_read import ScheduleReadSeed, seed_host_schedule_reads
 from base.daemon.schedules.sqlite_store import MachineScheduleScope, install_occurrence_schema
 from base.db.sqlite.write import write_transaction
 from gateway.http.tests.node_fixture import (
@@ -45,7 +45,7 @@ def _seed_machine_schedule(
     script: str,
     now: datetime,
 ) -> str:
-    defn = OwnerScheduleDefinition(
+    defn = HostScheduleDefinition(
         schedule_id=schedule_id,
         trigger_kind="cron",
         script=script,
@@ -74,12 +74,10 @@ def _seed_machine_schedule(
     node_db.parent.mkdir(parents=True, exist_ok=True)
     with write_transaction(node_db, darwin=False, timeout_s=3.0) as conn:
         MachineScheduleScope(CLUSTER, node).bind(conn)
-        install_owner_schedule_schema(conn)
+        install_host_schedule_schema(conn)
         install_occurrence_schema(conn)
-        import_owner_schedule(conn, defn)
-        seed_owner_schedule_reads(
-            conn, machine=node, owner_agent_id=None, generation=0, rows=(seed,)
-        )
+        import_host_schedule(conn, defn)
+        seed_host_schedule_reads(conn, machine=node, host_agent_id=None, generation=0, rows=(seed,))
     return defn.approval_digest
 
 

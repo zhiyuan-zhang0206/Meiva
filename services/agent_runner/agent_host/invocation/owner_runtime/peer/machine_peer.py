@@ -9,8 +9,8 @@ from uuid import UUID
 from base.agents.inbox.owner_write import NotCurrentOwnerError, OperationKeyConflictError
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.trust import ClusterTrust, PeerContractError, body_digest
+from base.daemon.schedules.host_definition import ScheduleWake, read_host_schedule
 from base.daemon.schedules.occurrence import OccurrenceKey, OccurrenceRecord, OccurrenceState
-from base.daemon.schedules.owner_definition import ScheduleWake, read_owner_schedule
 from base.daemon.schedules.sqlite_store import MachineScheduleScope, read_occurrence
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.boundary.untyped import object_of, object_sequence
@@ -186,7 +186,7 @@ class MachineSchedulePeer:
                     "machine schedule send is outside its approved owner or slot"
                 )
             _ = trust.require_active(grant.audience)
-            definition = read_owner_schedule(conn, grant.schedule)
+            definition = read_host_schedule(conn, grant.schedule)
             if definition is None or definition.script_digest != grant.script_digest:
                 raise PeerContractError(
                     "machine schedule peer approval differs from the stored script"

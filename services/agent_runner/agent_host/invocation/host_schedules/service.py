@@ -18,21 +18,21 @@ from base.agents.inbox.owner_write import NotCurrentOwnerError
 from base.api_contracts.web.schedules import ScheduleLogsView, ScheduleRunView
 from base.cluster.authority.peer_contract.trust import ClusterTrust
 from base.daemon.health import RouteHandler
-from base.daemon.schedules.occurrence import CustodyGate
-from base.daemon.schedules.owner_definition import (
-    read_owner_schedule,
-    set_owner_schedule_enabled,
+from base.daemon.schedules.host_definition import (
+    read_host_schedule,
+    set_host_schedule_enabled,
 )
-from base.daemon.schedules.owner_read import set_schedule_read_enabled
-from base.daemon.schedules.owner_read_store import (
+from base.daemon.schedules.host_read import set_schedule_read_enabled
+from base.daemon.schedules.host_read_store import (
     ScheduleReadUnavailableError,
     read_recent_schedule_runs,
 )
+from base.daemon.schedules.occurrence import CustodyGate
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
-from services.wake.schedule_manager.owner_local import (
-    OwnerScheduleConfigurationError,
-    OwnerScheduleRunner,
+from services.wake.schedule_manager.host_local import (
+    HostScheduleConfigurationError,
+    HostScheduleRunner,
 )
 
 from .contracts import (
@@ -92,9 +92,9 @@ class HostSchedulesService:
     agents: Callable[[], Sequence[UUID]]
     agent_alias: Callable[[UUID], int | None]
     machine_host: ScheduleHostPort[str] | None = None
-    machine_runner: OwnerScheduleRunner[str] | None = None
+    machine_runner: HostScheduleRunner[str] | None = None
     machine_workspace: Path | None = None
-    agent_runner: OwnerScheduleRunner[UUID] | None = None
+    agent_runner: HostScheduleRunner[UUID] | None = None
     agent_workspaces: Mapping[UUID, Path] = field(default_factory=dict[UUID, Path])
     external: ExternalScheduleBackend | None = None
     peer: HostSchedulesPeer | None = None
@@ -272,7 +272,7 @@ class HostSchedulesService:
                         scope="machine",
                         scope_agent=None,
                         alias=None,
-                        generation=custody.owner_generation,
+                        generation=custody.host_generation,
                         paused=custody.frozen,
                     )
                 )
@@ -289,7 +289,7 @@ class HostSchedulesService:
                         scope="local_agent",
                         scope_agent=str(agent_uuid),
                         alias=alias,
-                        generation=custody.owner_generation,
+                        generation=custody.host_generation,
                         paused=custody.frozen,
                     )
                 )
@@ -322,7 +322,7 @@ class HostSchedulesService:
             return json_reply(404, {"error": str(exc)})
         except (
             ScheduleConflictError,
-            OwnerScheduleConfigurationError,
+            HostScheduleConfigurationError,
             ScheduleReadUnavailableError,
             ValueError,
         ) as exc:
@@ -394,7 +394,7 @@ class HostSchedulesService:
                 scope=bound.scope,
                 scope_agent=bound.scope_agent,
                 alias=bound.alias,
-                generation=custody.owner_generation,
+                generation=custody.host_generation,
                 paused=custody.frozen,
             )
             for entry in entries:
@@ -406,22 +406,22 @@ class HostSchedulesService:
         bound = self._scope_binding(target)
         now = self.clock()
         with bound.transaction(write=True) as (conn, custody):
-            if not custody.is_owner:
+            if not custody.is_host:
                 raise NotCurrentOwnerError("schedule host is not current")
             if custody.frozen:
                 raise ScheduleConflictError("schedule host is frozen")
-            definition = read_owner_schedule(conn, target.id)
+            definition = read_host_schedule(conn, target.id)
             if definition is None:
                 raise LookupError(f"Unknown schedule_id: {target.id}")
-            updated = set_owner_schedule_enabled(conn, definition, enabled=enabled, now=now)
-            set_schedule_read_enabled(conn, definition, updated, custody.owner_generation, now=now)
+            updated = set_host_schedule_enabled(conn, definition, enabled=enabled, now=now)
+            set_schedule_read_enabled(conn, definition, updated, custody.host_generation, now=now)
             for entry in read_entries_from_conn(
                 conn,
                 host=self.node,
                 scope=bound.scope,
                 scope_agent=bound.scope_agent,
                 alias=bound.alias,
-                generation=custody.owner_generation,
+                generation=custody.host_generation,
                 paused=custody.frozen,
             ):
                 if entry.id == target.id:
@@ -430,7 +430,7 @@ class HostSchedulesService:
 
     async def _run_now_scope[ScopeKey: str | UUID](
         self,
-        runner: OwnerScheduleRunner[ScopeKey] | None,
+        runner: HostScheduleRunner[ScopeKey] | None,
         scope_key: ScopeKey,
         workspace: Path | None,
         schedule_id: int,
@@ -481,7 +481,7 @@ class HostSchedulesService:
     ) -> tuple[ScheduleRunView, ...]:
         bound = self._scope_binding(target)
         with bound.transaction(write=False) as (conn, _custody):
-            if read_owner_schedule(conn, target.id) is None:
+            if read_host_schedule(conn, target.id) is None:
                 raise LookupError(f"Unknown schedule_id: {target.id}")
             runs = read_recent_schedule_runs(conn, target.id, limit=limit)
         return tuple(format_run_view(bound.scope_key, run, alias=bound.alias) for run in runs)
@@ -489,7 +489,7 @@ class HostSchedulesService:
     def _read_local_logs(self, target: HostScheduleTarget, lines: int) -> ScheduleLogsView:
         bound = self._scope_binding(target)
         with bound.transaction(write=False) as (conn, _custody):
-            if read_owner_schedule(conn, target.id) is None:
+            if read_host_schedule(conn, target.id) is None:
                 raise LookupError(f"Unknown schedule_id: {target.id}")
             recent = read_recent_schedule_runs(conn, target.id, limit=1)
         if not recent:

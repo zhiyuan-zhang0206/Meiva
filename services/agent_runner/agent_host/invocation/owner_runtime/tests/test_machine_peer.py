@@ -16,13 +16,13 @@ from base.cluster.authority.peer_contract.tests.signing import (
     verify_document,
 )
 from base.cluster.authority.peer_contract.trust import PeerContractError, body_digest
-from base.daemon.schedules.occurrence import OccurrenceKey, OccurrenceRecord, OccurrenceState
-from base.daemon.schedules.owner_definition import (
-    OwnerScheduleDefinition,
+from base.daemon.schedules.host_definition import (
+    HostScheduleDefinition,
     ScheduleWake,
-    import_owner_schedule,
-    install_owner_schedule_schema,
+    import_host_schedule,
+    install_host_schedule_schema,
 )
+from base.daemon.schedules.occurrence import OccurrenceKey, OccurrenceRecord, OccurrenceState
 from base.daemon.schedules.sqlite_store import (
     MachineScheduleScope,
     insert_occurrence,
@@ -83,7 +83,7 @@ def _peers(tmp_path: Path) -> tuple[MachineSchedulePeer, MachineSchedulePeer, Ma
     target = _owner(tmp_path / "target", "air")
     (target.node.agent_state_dir / str(AGENT)).mkdir()
     target.activate(AGENT, (signed_origin("air"),))
-    definition = OwnerScheduleDefinition(
+    definition = HostScheduleDefinition(
         schedule_id=17,
         trigger_kind="at",
         script="pass",
@@ -98,9 +98,9 @@ def _peers(tmp_path: Path) -> tuple[MachineSchedulePeer, MachineSchedulePeer, Ma
     )
     with write_transaction(source.node.node_database, darwin=False, timeout_s=2) as conn:
         MachineScheduleScope(CLUSTER, "mini").bind(conn)
-        install_owner_schedule_schema(conn)
+        install_host_schedule_schema(conn)
         install_occurrence_schema(conn)
-        import_owner_schedule(conn, definition)
+        import_host_schedule(conn, definition)
         insert_occurrence(conn, OccurrenceRecord(_SLOT, OccurrenceState.CLAIMED, 0))
     approval = MachineScheduleGrant(
         cluster=CLUSTER,

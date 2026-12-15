@@ -361,7 +361,7 @@ class OwnerLocalWrites:
     def _read_occurrence(self, agent: UUID, key: OccurrenceKey) -> OccurrenceRecord | None:
         with self._local_agent_transaction(agent) as (conn, state):
             custody = self._custody(state)
-            if not custody.is_owner:
+            if not custody.is_host:
                 raise NotCurrentOwnerError(f"agent {agent} has no active owner here; re-route")
             if custody.frozen:
                 raise AgentFrozenError(f"agent {agent} is frozen for transfer; retry later")
@@ -399,9 +399,9 @@ class OwnerLocalWrites:
     ) -> TransitionStoreResult:
         with self._local_agent_transaction(agent) as (conn, state):
             custody = self._custody(state)
-            if not custody.is_owner:
+            if not custody.is_host:
                 decision = TransitionDecision(
-                    admitted=False, reason=TransitionRejectionReason.NOT_OWNER, next_record=None
+                    admitted=False, reason=TransitionRejectionReason.NOT_HOST, next_record=None
                 )
                 return TransitionStoreResult(decision, None, transitioned=False)
             if custody.frozen and not settle_while_frozen:
@@ -414,7 +414,7 @@ class OwnerLocalWrites:
                 raise KeyError(key)
             if custody.frozen and current.state is OccurrenceState.CLAIMED:
                 custody = CustodyGate(
-                    is_owner=True, frozen=False, owner_generation=custody.owner_generation
+                    is_host=True, frozen=False, host_generation=custody.host_generation
                 )
             return transition_occurrence(
                 conn,

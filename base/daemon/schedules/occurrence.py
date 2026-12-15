@@ -40,7 +40,7 @@ class OccurrenceTransition(StrEnum):
 
 
 class ClaimRejectionReason(StrEnum):
-    NOT_OWNER = "not_owner"
+    NOT_HOST = "not_host"
     FROZEN = "frozen"
     ALREADY_CLAIMED = "already_claimed"
     EXECUTION_UNKNOWN = "execution_unknown"
@@ -48,7 +48,7 @@ class ClaimRejectionReason(StrEnum):
 
 
 class TransitionRejectionReason(StrEnum):
-    NOT_OWNER = "not_owner"
+    NOT_HOST = "not_host"
     FROZEN = "frozen"
     GENERATION_MISMATCH = "generation_mismatch"
     ALREADY_COMPLETED = "already_completed"
@@ -67,12 +67,12 @@ def _validate_schedule_id(schedule_id: str) -> str:
     return schedule_id
 
 
-def _validate_generation(owner_generation: int) -> int:
-    if type(owner_generation) is not int:
-        raise TypeError("owner_generation must be an int")
-    if owner_generation < 0:
-        raise ValueError("owner_generation must be non-negative")
-    return owner_generation
+def _validate_generation(host_generation: int) -> int:
+    if type(host_generation) is not int:
+        raise TypeError("host_generation must be an int")
+    if host_generation < 0:
+        raise ValueError("host_generation must be non-negative")
+    return host_generation
 
 
 @dataclass(frozen=True)
@@ -103,22 +103,22 @@ class OccurrenceKey:
 class OccurrenceRecord:
     key: OccurrenceKey
     state: OccurrenceState
-    owner_generation: int
+    host_generation: int
 
     def __post_init__(self) -> None:
         if not isinstance(self.state, OccurrenceState):
             object.__setattr__(self, "state", OccurrenceState(self.state))
-        object.__setattr__(self, "owner_generation", _validate_generation(self.owner_generation))
+        object.__setattr__(self, "host_generation", _validate_generation(self.host_generation))
 
 
 @dataclass(frozen=True)
 class CustodyGate:
-    is_owner: bool
+    is_host: bool
     frozen: bool
-    owner_generation: int
+    host_generation: int
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "owner_generation", _validate_generation(self.owner_generation))
+        object.__setattr__(self, "host_generation", _validate_generation(self.host_generation))
 
 
 @dataclass(frozen=True)
@@ -173,8 +173,8 @@ def evaluate_claim(
             return _rejected(ClaimRejectionReason.ALREADY_COMPLETED)
         raise ValueError(f"unsupported occurrence state: {existing.state!r}")
 
-    if not custody.is_owner:
-        return _rejected(ClaimRejectionReason.NOT_OWNER)
+    if not custody.is_host:
+        return _rejected(ClaimRejectionReason.NOT_HOST)
     if custody.frozen:
         return _rejected(ClaimRejectionReason.FROZEN)
 
@@ -184,7 +184,7 @@ def evaluate_claim(
         next_record=OccurrenceRecord(
             key=key,
             state=OccurrenceState.CLAIMED,
-            owner_generation=custody.owner_generation,
+            host_generation=custody.host_generation,
         ),
     )
 
@@ -197,7 +197,7 @@ def mark_execution_unknown(record: OccurrenceRecord) -> OccurrenceRecord:
     return OccurrenceRecord(
         key=record.key,
         state=OccurrenceState.EXECUTION_UNKNOWN,
-        owner_generation=record.owner_generation,
+        host_generation=record.host_generation,
     )
 
 
@@ -207,7 +207,7 @@ def mark_completed(record: OccurrenceRecord) -> OccurrenceRecord:
     return OccurrenceRecord(
         key=record.key,
         state=OccurrenceState.COMPLETED,
-        owner_generation=record.owner_generation,
+        host_generation=record.host_generation,
     )
 
 
@@ -229,12 +229,12 @@ def evaluate_transition(
     *,
     expected_generation: int,
 ) -> TransitionDecision:
-    if not custody.is_owner:
-        return _rejected_transition(TransitionRejectionReason.NOT_OWNER)
+    if not custody.is_host:
+        return _rejected_transition(TransitionRejectionReason.NOT_HOST)
     if custody.frozen:
         return _rejected_transition(TransitionRejectionReason.FROZEN)
-    if current.owner_generation != _validate_generation(expected_generation) or (
-        custody.owner_generation != current.owner_generation
+    if current.host_generation != _validate_generation(expected_generation) or (
+        custody.host_generation != current.host_generation
     ):
         return _rejected_transition(TransitionRejectionReason.GENERATION_MISMATCH)
     if current.state is OccurrenceState.COMPLETED:

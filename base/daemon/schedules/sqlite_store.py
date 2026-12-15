@@ -17,7 +17,7 @@ from base.daemon.schedules.occurrence import (
 )
 from base.host.boundary.untyped import object_of
 
-from .owner_read_store import record_schedule_admission
+from .host_read_store import record_schedule_admission
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS schedule_occurrences (
@@ -87,8 +87,8 @@ def read_occurrence(conn: Connection, key: OccurrenceKey) -> OccurrenceRecord | 
     match object_of(query.fetchone):
         case None:
             return None
-        case (str() as state, int() as owner_generation):
-            return OccurrenceRecord(key, OccurrenceState(state), owner_generation)
+        case (str() as state, int() as host_generation):
+            return OccurrenceRecord(key, OccurrenceState(state), host_generation)
         case _:
             raise ValueError("invalid schedule occurrence row")
 
@@ -99,7 +99,7 @@ def insert_occurrence(conn: Connection, record: OccurrenceRecord) -> None:
         INSERT INTO schedule_occurrences (schedule_id, nominal_fire_at, state, owner_generation)
         VALUES (?, ?, ?, ?)
         """,
-        (*record.key.as_tuple(), record.state.value, record.owner_generation),
+        (*record.key.as_tuple(), record.state.value, record.host_generation),
     )
 
 
@@ -113,7 +113,7 @@ def update_occurrence(conn: Connection, record: OccurrenceRecord) -> None:
         (
             record.state.value,
             *record.key.as_tuple(),
-            record.owner_generation,
+            record.host_generation,
             OccurrenceState.COMPLETED.value,
         ),
     )
@@ -128,14 +128,14 @@ def claim_occurrence(
     *,
     admitted_at: datetime | None = None,
 ) -> ClaimStoreResult:
-    if not custody.is_owner or custody.frozen:
+    if not custody.is_host or custody.frozen:
         return ClaimStoreResult(evaluate_claim(key, None, custody), None, inserted=False)
     current = read_occurrence(conn, key)
     decision = evaluate_claim(key, current, custody)
     if decision.next_record is None:
         return ClaimStoreResult(decision, current, inserted=False)
     insert_occurrence(conn, decision.next_record)
-    record_schedule_admission(conn, key, custody.owner_generation, admitted_at=admitted_at)
+    record_schedule_admission(conn, key, custody.host_generation, admitted_at=admitted_at)
     return ClaimStoreResult(decision, decision.next_record, inserted=True)
 
 

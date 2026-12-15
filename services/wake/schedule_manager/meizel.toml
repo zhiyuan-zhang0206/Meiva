@@ -1,11 +1,11 @@
-exports = ["engine.py", "operator_recover.py", "owner_local.py", "run_custody.py", "runner.py", "tests"]
+exports = ["engine.py", "host_local.py", "operator_recover.py", "run_custody.py", "runner.py", "tests"]
 
 [uses]
 "gated_launch.py" = ["occurrence_consumer.py", "run_custody.py"]
 "operator_recover.py" = ["run_custody.py"]
-"owner_local.py" = ["gated_launch.py", "occurrence_consumer.py", "run_custody.py"]
+"host_local.py" = ["gated_launch.py", "occurrence_consumer.py", "run_custody.py"]
 "runner.py" = ["engine.py", "run_custody.py"]
-"tests" = ["engine.py", "gated_launch.py", "occurrence_consumer.py", "operator_recover.py", "owner_local.py", "run_custody.py", "runner.py"]
+"tests" = ["engine.py", "gated_launch.py", "host_local.py", "occurrence_consumer.py", "operator_recover.py", "run_custody.py", "runner.py"]
 
 [external]
 "engine.py" = "runs schedule scripts (the one materialized from the database under $MEIVA_HOME/schedules, and the built-in templates in schedules/); run content, not a dependency"

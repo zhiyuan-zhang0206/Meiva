@@ -12,7 +12,7 @@ class ScheduleReadUnavailableError(RuntimeError): ...
 
 
 class ScheduleError(StrEnum):
-    IMPORTED = "Schedule error from the previous owner (details withheld)"
+    IMPORTED = "Schedule error from the previous host (details withheld)"
     FAILED = "Schedule script exited unsuccessfully"
     TIMEOUT = "Schedule execution timed out"
     UNKNOWN = "Schedule execution outcome is unknown"
@@ -90,7 +90,7 @@ _SEAL_NAMES = frozenset(name for _, name in _SEAL_SCHEMA)
 
 def install_read_store(conn: Connection) -> None:
     if not conn.in_transaction:
-        raise ValueError("schedule read store must be initialized in its owner transaction")
+        raise ValueError("schedule read store must be initialized in its host transaction")
     for statement in _TABLES:
         _ = conn.execute(statement)
     for table, event, name in _REVISION_TRIGGERS:

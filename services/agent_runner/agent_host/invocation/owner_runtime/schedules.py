@@ -28,9 +28,9 @@ from services.agent_runner.agent_host.invocation.host_schedules.contracts import
     build_external_entry,
 )
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
-from services.wake.schedule_manager.owner_local import (
-    OwnerScheduleConfigurationError,
-    OwnerScheduleRunner,
+from services.wake.schedule_manager.host_local import (
+    HostScheduleConfigurationError,
+    HostScheduleRunner,
 )
 
 from .config import (
@@ -65,9 +65,9 @@ class ScheduleLaunch:
 @dataclass(frozen=True, slots=True)
 class ScheduleRuntimeHandles:
     machine_host: MachineScheduleHost | None
-    machine_runner: OwnerScheduleRunner[str] | None
+    machine_runner: HostScheduleRunner[str] | None
     machine_workspace: Path | None
-    agent_runner: OwnerScheduleRunner[UUID] | None
+    agent_runner: HostScheduleRunner[UUID] | None
     agent_workspaces: Mapping[UUID, Path]
 
 
@@ -310,7 +310,7 @@ def build_schedule_runtimes(
         if entry.enable_schedules and entry.agent in workspaces
     }
     machine_host: MachineScheduleHost | None = None
-    machine_runner: OwnerScheduleRunner[str] | None = None
+    machine_runner: HostScheduleRunner[str] | None = None
     machine_workspace: Path | None = None
     if config.machine_schedules is not None:
         machine_host, machine_runner, machine_workspace = _machine_runner(
@@ -334,7 +334,7 @@ def build_schedule_runtimes(
     def permit(agent: UUID, schedule_id: int, digest: str) -> bool:
         return enabled[agent].get(str(schedule_id)) == digest
 
-    runner = OwnerScheduleRunner[UUID](
+    runner = HostScheduleRunner[UUID](
         host=writes,
         interpreter=launch.interpreter,
         launch_env=launch.environment,
@@ -407,7 +407,7 @@ def _machine_runner(
     sdk: OwnerSDKServer | None,
     machine_peer: MachineSchedulePeer | None,
     peer: PeerConfig | None,
-) -> tuple[MachineScheduleHost, OwnerScheduleRunner[str], Path]:
+) -> tuple[MachineScheduleHost, HostScheduleRunner[str], Path]:
     host = MachineScheduleHost(wake_delivery.writes.node)
     if (
         peer is not None
@@ -427,19 +427,19 @@ def _machine_runner(
     def resolve(_owner: str, schedule_id: int, _names: tuple[str, ...]) -> Mapping[str, str]:
         path = config.secret_env_files.get(str(schedule_id))
         if path is None:
-            raise OwnerScheduleConfigurationError("machine schedule has no approved secret file")
+            raise HostScheduleConfigurationError("machine schedule has no approved secret file")
         try:
             return read_schedule_secret_env(
                 path, home=launch.node_home, owner_uid=launch.effective_uid
             )
         except (OSError, ValueError):
-            raise OwnerScheduleConfigurationError(
+            raise HostScheduleConfigurationError(
                 "machine schedule secret file is invalid"
             ) from None
 
     return (
         host,
-        OwnerScheduleRunner(
+        HostScheduleRunner(
             host=host,
             interpreter=launch.interpreter,
             launch_env=launch.environment,
@@ -480,7 +480,7 @@ def _schedule_registration[Owner: UUID | str](
 
 
 async def _run_schedules[Owner: UUID | str](
-    runner: OwnerScheduleRunner[Owner],
+    runner: HostScheduleRunner[Owner],
     owner: Owner,
     workspace: Path,
     stop: asyncio.Event,
@@ -491,7 +491,7 @@ async def _run_schedules[Owner: UUID | str](
         try:
             _ = await asyncio.to_thread(runner.run_due, owner, workspace)
             last_error = None
-        except (AgentFrozenError, NotCurrentOwnerError, OwnerScheduleConfigurationError) as exc:
+        except (AgentFrozenError, NotCurrentOwnerError, HostScheduleConfigurationError) as exc:
             issue = str(exc)
             if issue != last_error:
                 _log.warning("Owner-local schedules paused for %s: %s", owner, issue)

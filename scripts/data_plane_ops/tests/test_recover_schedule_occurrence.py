@@ -6,12 +6,12 @@ from pathlib import Path
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from base.daemon.schedules.occurrence import OccurrenceKey, OccurrenceRecord, OccurrenceState
-from base.daemon.schedules.owner_definition import (
-    OwnerScheduleDefinition,
-    import_owner_schedule,
-    install_owner_schedule_schema,
+from base.daemon.schedules.host_definition import (
+    HostScheduleDefinition,
+    import_host_schedule,
+    install_host_schedule_schema,
 )
+from base.daemon.schedules.occurrence import OccurrenceKey, OccurrenceRecord, OccurrenceState
 from base.daemon.schedules.sqlite_store import (
     MachineScheduleScope,
     insert_occurrence,
@@ -26,7 +26,7 @@ _PAYLOAD = TypeAdapter(dict[str, JsonValue])
 
 def _seed_db(db_path: Path) -> None:
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    defn = OwnerScheduleDefinition(
+    defn = HostScheduleDefinition(
         schedule_id=2,
         trigger_kind="cron",
         script="print('ok')\n",
@@ -42,8 +42,8 @@ def _seed_db(db_path: Path) -> None:
     with write_transaction(db_path, darwin=False, timeout_s=2) as conn:
         MachineScheduleScope("cluster-1", "laptop-air").bind(conn)
         install_occurrence_schema(conn)
-        install_owner_schedule_schema(conn)
-        import_owner_schedule(conn, defn)
+        install_host_schedule_schema(conn)
+        import_host_schedule(conn, defn)
         insert_occurrence(
             conn,
             OccurrenceRecord(OccurrenceKey("2", _SLOT), OccurrenceState.EXECUTION_UNKNOWN, 0),

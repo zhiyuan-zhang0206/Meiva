@@ -9,29 +9,29 @@ from typing import Literal
 from uuid import UUID
 
 from base.agents.incarnation.identity import parse_agent_uuid
-from base.daemon.schedules.occurrence import (
-    CustodyGate,
-    OccurrenceKey,
-    OccurrenceRecord,
-    OccurrenceState,
-    OccurrenceTransition,
+from base.daemon.schedules.host_definition import (
+    HostScheduleDefinition,
+    advance_host_schedule,
+    read_host_schedules,
 )
-from base.daemon.schedules.owner_definition import (
-    OwnerScheduleDefinition,
-    advance_owner_schedule,
-    read_owner_schedules,
-)
-from base.daemon.schedules.owner_read import (
+from base.daemon.schedules.host_read import (
     advance_schedule_read,
     clear_schedule_configuration_error,
 )
-from base.daemon.schedules.owner_read_store import (
+from base.daemon.schedules.host_read_store import (
     ScheduleOutcome,
     ScheduleReadUnavailableError,
     read_runtime_evidence,
     read_scope,
     record_schedule_admission,
     record_schedule_outcome,
+)
+from base.daemon.schedules.occurrence import (
+    CustodyGate,
+    OccurrenceKey,
+    OccurrenceRecord,
+    OccurrenceState,
+    OccurrenceTransition,
 )
 from base.daemon.schedules.sqlite_store import transition_occurrence
 from base.db.sqlite.write import read_transaction, write_transaction
@@ -64,14 +64,14 @@ class ScheduleRecoveryError(RuntimeError):
 @dataclass(frozen=True, slots=True)
 class _DatabaseScope:
     kind: Literal["machine", "agent"]
-    owner: str | UUID
+    host: str | UUID
     generation: int
     custody: CustodyGate
 
 
 @dataclass(frozen=True, slots=True)
 class _PlannedRecovery:
-    definition: OwnerScheduleDefinition
+    definition: HostScheduleDefinition
     occurrence: OccurrenceRecord
     outcome: ScheduleOutcome
     reason: str
@@ -93,7 +93,7 @@ class RecoveredOccurrence:
 @dataclass(frozen=True, slots=True)
 class RecoveryReport:
     scope: Literal["machine", "agent"]
-    owner: str
+    host: str
     dry_run: bool
     recovered: tuple[RecoveredOccurrence, ...]
     skipped: tuple[int, ...]
@@ -101,7 +101,7 @@ class RecoveryReport:
     def to_payload(self) -> dict[str, object]:
         return {
             "scope": self.scope,
-            "owner": self.owner,
+            "host": self.host,
             "dry_run": self.dry_run,
             "recovered": [
                 {
@@ -163,9 +163,9 @@ def _read_scope(conn: Connection) -> _DatabaseScope:
                     raise ScheduleRecoveryError(f"machine schedule scope for {node_id!r} is paused")
                 return _DatabaseScope(
                     kind="machine",
-                    owner=node_id,
+                    host=node_id,
                     generation=0,
-                    custody=CustodyGate(is_owner=True, frozen=False, owner_generation=0),
+                    custody=CustodyGate(is_host=True, frozen=False, host_generation=0),
                 )
             case _:
                 raise ScheduleRecoveryError("machine_schedule_scope is absent or malformed")
@@ -188,9 +188,9 @@ def _read_scope(conn: Connection) -> _DatabaseScope:
                 raise ScheduleRecoveryError("owner_authority holds an invalid agent UUID") from exc
             return _DatabaseScope(
                 kind="agent",
-                owner=agent,
+                host=agent,
                 generation=generation,
-                custody=CustodyGate(is_owner=True, frozen=False, owner_generation=generation),
+                custody=CustodyGate(is_host=True, frozen=False, host_generation=generation),
             )
         case _:
             raise ScheduleRecoveryError("owner_authority is absent or malformed")
@@ -225,17 +225,17 @@ def _read_non_completed(conn: Connection) -> dict[int, list[OccurrenceRecord]]:
 
 
 def _select_definitions(
-    definitions: tuple[OwnerScheduleDefinition, ...],
+    definitions: tuple[HostScheduleDefinition, ...],
     non_completed: dict[int, list[OccurrenceRecord]],
     *,
     schedule_ids: Collection[int] | None,
     all_unknown: bool,
-) -> tuple[OwnerScheduleDefinition, ...]:
+) -> tuple[HostScheduleDefinition, ...]:
     by_id = {item.schedule_id: item for item in definitions}
     if schedule_ids is not None:
         if all_unknown or not schedule_ids:
             raise ScheduleRecoveryError("specify either --schedule-id or --all-unknown")
-        selected: list[OwnerScheduleDefinition] = []
+        selected: list[HostScheduleDefinition] = []
         seen: set[int] = set()
         for sid in schedule_ids:
             if sid in seen:
@@ -265,8 +265,8 @@ def _select_definitions(
 
 def _classify_occurrence(
     state_dir: Path,
-    owner: str | UUID,
-    definition: OwnerScheduleDefinition,
+    host_key: str | UUID,
+    definition: HostScheduleDefinition,
     record: OccurrenceRecord,
     *,
     expected_generation: int,
@@ -274,14 +274,14 @@ def _classify_occurrence(
     identity_control: ProcessIdentityControl,
     force_failed: bool,
 ) -> _PlannedRecovery:
-    if record.owner_generation != expected_generation:
+    if record.host_generation != expected_generation:
         raise ScheduleRecoveryError(
             f"schedule {definition.schedule_id} occurrence {record.key.nominal_fire_at_iso} "
-            f"belongs to generation {record.owner_generation}, active generation is {expected_generation}"
+            f"belongs to generation {record.host_generation}, active generation is {expected_generation}"
         )
     try:
         run_dir, run_id = schedule_run_location(
-            state_dir, owner, record.key, record.owner_generation
+            state_dir, host_key, record.key, record.host_generation
         )
     except ValueError as exc:
         raise ScheduleRecoveryError(str(exc)) from exc
@@ -377,9 +377,9 @@ def _plan_for_database(
     process_control: ProcessControl,
     identity_control: ProcessIdentityControl,
     force_failed: bool,
-) -> tuple[_DatabaseScope, tuple[OwnerScheduleDefinition, ...], list[_PlannedRecovery], list[int]]:
+) -> tuple[_DatabaseScope, tuple[HostScheduleDefinition, ...], list[_PlannedRecovery], list[int]]:
     scope = _read_scope(conn)
-    definitions = read_owner_schedules(conn)
+    definitions = read_host_schedules(conn)
     non_completed = _read_non_completed(conn)
     selected = _select_definitions(
         definitions, non_completed, schedule_ids=schedule_ids, all_unknown=all_unknown
@@ -395,7 +395,7 @@ def _plan_for_database(
             planned.append(
                 _classify_occurrence(
                     state_dir,
-                    scope.owner,
+                    scope.host,
                     defn,
                     rec,
                     expected_generation=scope.generation,
@@ -416,11 +416,11 @@ def _apply_plan(
 ) -> list[RecoveredOccurrence]:
     recovered: list[RecoveredOccurrence] = []
     has_read_store = read_scope(conn) is not None
-    current_defs: dict[int, OwnerScheduleDefinition] = {}
+    current_defs: dict[int, HostScheduleDefinition] = {}
     for item in planned:
         defn = current_defs.get(item.definition.schedule_id, item.definition)
         key = item.occurrence.key
-        gen = item.occurrence.owner_generation
+        gen = item.occurrence.host_generation
         if has_read_store:
             if read_runtime_evidence(conn, key, gen) is None:
                 record_schedule_admission(conn, key, gen, admitted_at=now)
@@ -439,7 +439,7 @@ def _apply_plan(
             )
         advanced_to: str | None = None
         if defn.next_launch_at == key.nominal_fire_at:
-            updated = advance_owner_schedule(conn, defn, finished_at=now)
+            updated = advance_host_schedule(conn, defn, finished_at=now)
             if has_read_store:
                 advance_schedule_read(conn, defn, updated, key, gen, clear_error=True)
             current_defs[defn.schedule_id] = updated
@@ -526,7 +526,7 @@ def recover_schedule_occurrences(
                 recovered, skipped = _preview_plan(conn, planned, no_occurrence, now=checked_now)
             return RecoveryReport(
                 scope=scope.kind,
-                owner=str(scope.owner),
+                host=str(scope.host),
                 dry_run=True,
                 recovered=tuple(recovered),
                 skipped=tuple(skipped),
@@ -565,7 +565,7 @@ def recover_schedule_occurrences(
                     skipped.append(sid)
         return RecoveryReport(
             scope=scope.kind,
-            owner=str(scope.owner),
+            host=str(scope.host),
             dry_run=False,
             recovered=tuple(recovered),
             skipped=tuple(skipped),

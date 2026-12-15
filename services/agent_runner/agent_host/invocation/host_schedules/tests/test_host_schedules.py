@@ -29,6 +29,12 @@ from base.cluster.authority.peer_contract.tests.signing import (
 )
 from base.cluster.authority.peer_contract.trust import body_digest
 from base.daemon.health import RouteHandler
+from base.daemon.schedules.host_definition import (
+    HostScheduleDefinition,
+    import_host_schedule,
+    install_host_schedule_schema,
+)
+from base.daemon.schedules.host_read import ScheduleReadSeed, seed_host_schedule_reads
 from base.daemon.schedules.occurrence import (
     ClaimStoreResult,
     CustodyGate,
@@ -38,12 +44,6 @@ from base.daemon.schedules.occurrence import (
     OccurrenceTransition,
     TransitionStoreResult,
 )
-from base.daemon.schedules.owner_definition import (
-    OwnerScheduleDefinition,
-    import_owner_schedule,
-    install_owner_schedule_schema,
-)
-from base.daemon.schedules.owner_read import ScheduleReadSeed, seed_owner_schedule_reads
 from base.daemon.schedules.sqlite_store import (
     claim_occurrence,
     install_occurrence_schema,
@@ -71,7 +71,7 @@ from services.agent_runner.agent_host.invocation.host_schedules.contracts import
 from services.agent_runner.agent_host.invocation.host_schedules.peer import HostSchedulesPeer
 from services.agent_runner.agent_host.invocation.host_schedules.service import HostSchedulesService
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
-from services.wake.schedule_manager.owner_local import OwnerScheduleRunner
+from services.wake.schedule_manager.host_local import HostScheduleRunner
 
 _NOW = datetime.now(UTC)
 _RUNS_LIST: TypeAdapter[list[ScheduleRunView]] = TypeAdapter(list[ScheduleRunView])
@@ -87,7 +87,7 @@ class _LocalMachinePort:
         self._db_path = db_path
         self._state_dir = state_dir
         self._node = node
-        self._custody = CustodyGate(is_owner=True, frozen=False, owner_generation=0)
+        self._custody = CustodyGate(is_host=True, frozen=False, host_generation=0)
 
     def schedule_state(self, owner: str, /) -> Path:
         del owner
@@ -240,9 +240,9 @@ def _seed_sqlite_schedule(
     generation: int,
 ) -> str:
     install_occurrence_schema(conn)
-    install_owner_schedule_schema(conn)
+    install_host_schedule_schema(conn)
     next_launch = _NOW + timedelta(hours=1)
-    definition = OwnerScheduleDefinition(
+    definition = HostScheduleDefinition(
         schedule_id=schedule_id,
         trigger_kind="every",
         script=script,
@@ -267,9 +267,9 @@ def _seed_sqlite_schedule(
         created_by_agent_id=1 if owner_agent_id is not None else None,
         next_launch_at=next_launch,
     )
-    import_owner_schedule(conn, definition)
-    seed_owner_schedule_reads(
-        conn, machine=machine, owner_agent_id=owner_agent_id, generation=generation, rows=(seed,)
+    import_host_schedule(conn, definition)
+    seed_host_schedule_reads(
+        conn, machine=machine, host_agent_id=owner_agent_id, generation=generation, rows=(seed,)
     )
     return definition.approval_digest
 
@@ -289,7 +289,7 @@ def _setup_agent_db(writes: OwnerLocalWrites, node: str, *, schedule_id: int) ->
             script=f"print('{node}-agent-ran-ok')",
             machine=node,
             owner_agent_id=1,
-            generation=custody.owner_generation,
+            generation=custody.host_generation,
         )
 
 
@@ -306,7 +306,7 @@ def _setup_machine_db(root: Path, *, schedule_id: int, node: str) -> tuple[_Loca
             script=f"print('{node}-machine-ran-ok')",
             machine=node,
             owner_agent_id=None,
-            generation=custody.owner_generation,
+            generation=custody.host_generation,
         )
     return port, digest
 
@@ -330,7 +330,7 @@ def _build_service(
     launch_env = {"MEIVA_HOME": str(meiva_home), "PYTHONUNBUFFERED": "1"}
 
     m_port, m_digest = _setup_machine_db(root, schedule_id=1, node=node)
-    m_runner = OwnerScheduleRunner[str](
+    m_runner = HostScheduleRunner[str](
         host=m_port,
         interpreter=Path(sys.executable),
         launch_env=launch_env,
@@ -339,12 +339,12 @@ def _build_service(
         permit_script=lambda _scope, _sid, got: got == m_digest,
         resolve_secrets=lambda _scope, _sid, _names: {},
     )
-    a_runner: OwnerScheduleRunner[UUID] | None = None
+    a_runner: HostScheduleRunner[UUID] | None = None
     a_workspaces: dict[UUID, Path] = {}
     agents_list: tuple[UUID, ...] = ()
     if with_agent:
         a_digest = _setup_agent_db(writes, node, schedule_id=1)
-        a_runner = OwnerScheduleRunner[UUID](
+        a_runner = HostScheduleRunner[UUID](
             host=writes,
             interpreter=Path(sys.executable),
             launch_env=launch_env,

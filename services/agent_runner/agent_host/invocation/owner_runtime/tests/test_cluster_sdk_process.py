@@ -31,12 +31,12 @@ from base.cluster.authority.peer_contract.trust import (
     body_digest,
     canonical_json,
 )
-from base.daemon.schedules.owner_definition import (
-    OwnerScheduleDefinition,
-    import_owner_schedule,
-    install_owner_schedule_schema,
+from base.daemon.schedules.host_definition import (
+    HostScheduleDefinition,
+    import_host_schedule,
+    install_host_schedule_schema,
 )
-from base.daemon.schedules.owner_read import ScheduleReadSeed, seed_owner_schedule_reads
+from base.daemon.schedules.host_read import ScheduleReadSeed, seed_host_schedule_reads
 from base.daemon.schedules.sqlite_store import MachineScheduleScope
 from base.db.sqlite.write import read_transaction, write_transaction
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
@@ -58,8 +58,8 @@ def _signed(record: MembershipDocument | PlacementLink) -> dict[str, str]:
 
 def _seed_machine(
     home: Path, node: str, *, paused: bool, caller_script: str
-) -> OwnerScheduleDefinition:
-    definition = OwnerScheduleDefinition(
+) -> HostScheduleDefinition:
+    definition = HostScheduleDefinition(
         schedule_id=_REMOTE if paused else _CALLER,
         trigger_kind="at",
         script="raise AssertionError('Paused remote schedule executed')"
@@ -78,12 +78,12 @@ def _seed_machine(
     state.mkdir()
     with write_transaction(state / "node.db", darwin=False, timeout_s=3) as conn:
         MachineScheduleScope(CLUSTER, node, paused).bind(conn)
-        install_owner_schedule_schema(conn)
-        import_owner_schedule(conn, definition)
-        seed_owner_schedule_reads(
+        install_host_schedule_schema(conn)
+        import_host_schedule(conn, definition)
+        seed_host_schedule_reads(
             conn,
             machine=node,
-            owner_agent_id=None,
+            host_agent_id=None,
             generation=0,
             rows=(
                 ScheduleReadSeed(
@@ -117,7 +117,7 @@ def _install_agent(
         authority = AgentAuthorityStore(CLUSTER, agent, node)
         authority.create_schema(conn)
         authority.observe(conn, trust=verify_document(membership), chain=(link,))
-        seed_owner_schedule_reads(conn, machine=node, owner_agent_id=alias, generation=0, rows=())
+        seed_host_schedule_reads(conn, machine=node, host_agent_id=alias, generation=0, rows=())
         if node == "air":
             return _install_archived_directory(conn, directory, alias, link)
     return {
@@ -267,7 +267,7 @@ def _write_profile(
     home: Path,
     work: Path,
     profile: dict[str, object],
-    definition: OwnerScheduleDefinition,
+    definition: HostScheduleDefinition,
     *,
     paused: bool,
 ) -> Path:

@@ -18,8 +18,8 @@ from base.cluster.authority.peer_contract.trust import (
     canonical_json,
     check_signature,
 )
+from base.daemon.schedules.host_definition import ScheduleWake
 from base.daemon.schedules.occurrence import OccurrenceKey
-from base.daemon.schedules.owner_definition import ScheduleWake
 from services.agent_runner.agent_host.invocation.agent_message_wire import (
     AckBody,
     AgentMessagePacket,

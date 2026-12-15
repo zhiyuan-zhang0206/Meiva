@@ -8,13 +8,12 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from base.host.boundary.untyped import object_of
 
-from .occurrence import OccurrenceKey, OccurrenceState
-from .owner_definition import (
-    OwnerScheduleDefinition,
-    install_owner_schedule_schema,
-    read_owner_schedules,
+from .host_definition import (
+    HostScheduleDefinition,
+    install_host_schedule_schema,
+    read_host_schedules,
 )
-from .owner_read_store import (
+from .host_read_store import (
     ScheduleError,
     ScheduleOutcome,
     ScheduleReadUnavailableError,
@@ -22,6 +21,7 @@ from .owner_read_store import (
     read_runtime_evidence,
     read_scope,
 )
+from .occurrence import OccurrenceKey, OccurrenceState
 from .sqlite_store import install_occurrence_schema, read_occurrence
 
 _Identifier = Annotated[int, Field(gt=0, le=2**63 - 1)]
@@ -45,7 +45,7 @@ class ScheduleReadSeed(BaseModel):
 
 class ScheduleReadRow(ScheduleReadSeed):
     machine: str
-    owner_agent_id: _Identifier | None
+    host_agent_id: _Identifier | None
     trigger_kind: Literal["at", "cron", "every"]
     run_at: AwareDatetime | None
     cron_expr: str | None
@@ -59,30 +59,30 @@ class _Stored(ScheduleReadSeed):
 
 
 @dataclass(frozen=True, slots=True)
-class OwnerScheduleRead:
+class HostScheduleRead:
     revision: int
     rows: tuple[ScheduleReadRow, ...]
     paused: bool
 
 
-def _digest(definition: OwnerScheduleDefinition) -> str:
+def _digest(definition: HostScheduleDefinition) -> str:
     return sha256(definition.model_dump_json(exclude_unset=True).encode()).hexdigest()
 
 
-def seed_owner_schedule_reads(
+def seed_host_schedule_reads(
     conn: Connection,
     *,
     machine: str,
-    owner_agent_id: int | None,
+    host_agent_id: int | None,
     generation: int,
     rows: tuple[ScheduleReadSeed, ...],
 ) -> None:
     if not conn.in_transaction or not machine or generation < 0:
-        raise ValueError("schedule read seeding requires a verified owner staging transaction")
-    if owner_agent_id is not None and owner_agent_id < 1:
+        raise ValueError("schedule read seeding requires a verified host staging transaction")
+    if host_agent_id is not None and host_agent_id < 1:
         raise ValueError("schedule read scope requires a positive Agent alias")
-    install_owner_schedule_schema(conn)
-    definitions = {item.schedule_id: item for item in read_owner_schedules(conn)}
+    install_host_schedule_schema(conn)
+    definitions = {item.schedule_id: item for item in read_host_schedules(conn)}
     seeds = {row.id: row for row in rows}
     if len(seeds) != len(rows) or seeds.keys() != definitions.keys():
         raise ScheduleReadUnavailableError("verified schedule metadata does not cover the scope")
@@ -90,7 +90,7 @@ def seed_owner_schedule_reads(
     install_occurrence_schema(conn)
     install_read_store(conn)
     prior = read_scope(conn)
-    identity = (machine, owner_agent_id, generation)
+    identity = (machine, host_agent_id, generation)
     if prior is not None:
         if prior[:3] != identity:
             raise ScheduleReadUnavailableError("schedule read scope cannot be replaced")
@@ -107,7 +107,7 @@ def seed_owner_schedule_reads(
     )
 
 
-def _seed_fact(definition: OwnerScheduleDefinition, seed: ScheduleReadSeed) -> _Stored:
+def _seed_fact(definition: HostScheduleDefinition, seed: ScheduleReadSeed) -> _Stored:
     if (
         seed.status == "running"
         or seed.updated_at < seed.created_at
@@ -141,7 +141,7 @@ def _read_entry(conn: Connection, schedule_id: int) -> _Stored | None:
 
 
 def _read_runtime(
-    conn: Connection, definition: OwnerScheduleDefinition, row: _Stored, generation: int
+    conn: Connection, definition: HostScheduleDefinition, row: _Stored, generation: int
 ) -> _Stored:
     if definition.next_launch_at is None:
         return row
@@ -149,8 +149,8 @@ def _read_runtime(
     claim = read_occurrence(conn, key)
     if claim is None:
         return row
-    evidence = read_runtime_evidence(conn, key, claim.owner_generation)
-    if evidence is None or claim.owner_generation != generation:
+    evidence = read_runtime_evidence(conn, key, claim.host_generation)
+    if evidence is None or claim.host_generation != generation:
         raise ScheduleReadUnavailableError("schedule occurrence has no current run evidence")
     if claim.state is OccurrenceState.CLAIMED:
         return row.model_copy(
@@ -174,32 +174,32 @@ def read_local_schedule_rows(
     conn: Connection,
     *,
     machine: str,
-    owner_agent_id: int | None,
+    host_agent_id: int | None,
     generation: int,
     paused: bool,
-) -> OwnerScheduleRead:
+) -> HostScheduleRead:
     if not conn.in_transaction:
-        raise ScheduleReadUnavailableError("schedule reads require an owner snapshot")
+        raise ScheduleReadUnavailableError("schedule reads require a host snapshot")
     scope = read_scope(conn)
-    if scope is None or scope[:3] != (machine, owner_agent_id, generation):
+    if scope is None or scope[:3] != (machine, host_agent_id, generation):
         raise ScheduleReadUnavailableError("schedule read scope has no current coverage proof")
     count = object_of(conn.execute("SELECT count(*) FROM owner_schedule_read_entries").fetchone)
     try:
-        definitions = read_owner_schedules(conn)
+        definitions = read_host_schedules(conn)
         if count != (len(definitions),):
             raise ScheduleReadUnavailableError("schedule metadata does not cover the current scope")
         rows = tuple(
-            _project(conn, definition, machine, owner_agent_id, generation)
+            _project(conn, definition, machine, host_agent_id, generation)
             for definition in definitions
         )
     except ValueError:
         raise ScheduleReadUnavailableError("invalid schedule read evidence") from None
-    return OwnerScheduleRead(scope[3], rows, paused)
+    return HostScheduleRead(scope[3], rows, paused)
 
 
 def _project(
     conn: Connection,
-    definition: OwnerScheduleDefinition,
+    definition: HostScheduleDefinition,
     machine: str,
     agent: int | None,
     generation: int,
@@ -212,7 +212,7 @@ def _project(
         {
             **runtime.model_dump(exclude={"source_digest"}),
             "machine": machine,
-            "owner_agent_id": agent,
+            "host_agent_id": agent,
             "trigger_kind": definition.trigger_kind,
             "run_at": definition.run_at,
             "cron_expr": definition.cron_expr,
@@ -225,8 +225,8 @@ def _project(
 
 def advance_schedule_read(
     conn: Connection,
-    previous: OwnerScheduleDefinition,
-    next_definition: OwnerScheduleDefinition,
+    previous: HostScheduleDefinition,
+    next_definition: HostScheduleDefinition,
     key: OccurrenceKey,
     generation: int,
     *,
@@ -269,7 +269,7 @@ def advance_schedule_read(
 
 def clear_schedule_configuration_error(
     conn: Connection,
-    definition: OwnerScheduleDefinition,
+    definition: HostScheduleDefinition,
     *,
     observed_at: datetime,
 ) -> bool:
@@ -299,8 +299,8 @@ def clear_schedule_configuration_error(
 
 def set_schedule_read_enabled(
     conn: Connection,
-    previous: OwnerScheduleDefinition,
-    next_definition: OwnerScheduleDefinition,
+    previous: HostScheduleDefinition,
+    next_definition: HostScheduleDefinition,
     generation: int,
     *,
     now: datetime,
@@ -334,7 +334,7 @@ def set_schedule_read_enabled(
 
 def record_schedule_configuration_error(
     conn: Connection,
-    definition: OwnerScheduleDefinition,
+    definition: HostScheduleDefinition,
     *,
     observed_at: datetime,
 ) -> None:

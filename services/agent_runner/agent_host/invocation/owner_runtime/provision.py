@@ -28,7 +28,7 @@ from base.cluster.authority.peer_contract.trust import (
     verify_membership,
 )
 from base.cluster.authority.peer_contract.wire import decode_membership_document
-from base.daemon.schedules.owner_definition import read_owner_schedules
+from base.daemon.schedules.host_definition import read_host_schedules
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.paths import memory_dir
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
@@ -180,7 +180,7 @@ def _pending_directory_work(conn: Connection) -> bool:
             "SELECT 1 FROM schedule_occurrences WHERE state <> 'completed' LIMIT 1",
         ),
     )
-    if provider_writer_pending(conn) or any(row.enabled for row in read_owner_schedules(conn)):
+    if provider_writer_pending(conn) or any(row.enabled for row in read_host_schedules(conn)):
         return True
     for table, statement in checks:
         schema = conn.execute(

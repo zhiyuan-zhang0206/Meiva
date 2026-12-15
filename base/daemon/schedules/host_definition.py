@@ -33,7 +33,7 @@ class ScheduleWake(BaseModel):
         return parse_agent_uuid(value)
 
 
-class OwnerScheduleDefinition(BaseModel):
+class HostScheduleDefinition(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
 
     schedule_id: _DefinitionID
@@ -57,7 +57,7 @@ class OwnerScheduleDefinition(BaseModel):
     @model_validator(mode="after")
     def _validate_definition(self) -> Self:
         if self.enabled != (self.next_launch_at is not None):
-            raise ValueError("enabled owner schedule must have a launch cursor")
+            raise ValueError("enabled host schedule must have a launch cursor")
         if self.trigger_kind == "at":
             validate_timezone(self.timezone)
             if (
@@ -109,11 +109,11 @@ class OwnerScheduleDefinition(BaseModel):
         )
 
 
-def install_owner_schedule_schema(conn: Connection) -> None:
+def install_host_schedule_schema(conn: Connection) -> None:
     _ = conn.execute(_SCHEMA)
 
 
-def read_owner_schedule(conn: Connection, schedule_id: int) -> OwnerScheduleDefinition | None:
+def read_host_schedule(conn: Connection, schedule_id: int) -> HostScheduleDefinition | None:
     if not _has_schema(conn):
         return None
     result = conn.execute(
@@ -124,7 +124,7 @@ def read_owner_schedule(conn: Connection, schedule_id: int) -> OwnerScheduleDefi
     return None if row is None else _decode(row)
 
 
-def read_owner_schedules(conn: Connection) -> tuple[OwnerScheduleDefinition, ...]:
+def read_host_schedules(conn: Connection) -> tuple[HostScheduleDefinition, ...]:
     if not _has_schema(conn):
         return ()
     rows = conn.execute(
@@ -133,10 +133,10 @@ def read_owner_schedules(conn: Connection) -> tuple[OwnerScheduleDefinition, ...
     return tuple(_decode(row) for row in object_sequence(rows.fetchall()))
 
 
-def import_owner_schedule(conn: Connection, definition: OwnerScheduleDefinition) -> None:
+def import_host_schedule(conn: Connection, definition: HostScheduleDefinition) -> None:
     if not conn.in_transaction:
-        raise RuntimeError("schedule import must share the owner staging transaction")
-    current = read_owner_schedule(conn, definition.schedule_id)
+        raise RuntimeError("schedule import must share the host staging transaction")
+    current = read_host_schedule(conn, definition.schedule_id)
     if current is not None:
         if current != definition:
             raise ValueError("schedule definition conflicts with a committed definition")
@@ -147,11 +147,11 @@ def import_owner_schedule(conn: Connection, definition: OwnerScheduleDefinition)
     )
 
 
-def advance_owner_schedule(
-    conn: Connection, definition: OwnerScheduleDefinition, *, finished_at: datetime
-) -> OwnerScheduleDefinition:
+def advance_host_schedule(
+    conn: Connection, definition: HostScheduleDefinition, *, finished_at: datetime
+) -> HostScheduleDefinition:
     if not conn.in_transaction:
-        raise RuntimeError("schedule advancement must share the owner transaction")
+        raise RuntimeError("schedule advancement must share the host transaction")
     if definition.next_launch_at is None or finished_at.utcoffset() is None:
         raise ValueError("schedule advancement requires a cursor and an aware finish time")
     next_launch = (
@@ -178,15 +178,15 @@ def advance_owner_schedule(
     return updated
 
 
-def set_owner_schedule_enabled(
+def set_host_schedule_enabled(
     conn: Connection,
-    definition: OwnerScheduleDefinition,
+    definition: HostScheduleDefinition,
     *,
     enabled: bool,
     now: datetime,
-) -> OwnerScheduleDefinition:
+) -> HostScheduleDefinition:
     if not conn.in_transaction:
-        raise RuntimeError("schedule update must share the owner transaction")
+        raise RuntimeError("schedule update must share the host transaction")
     if now.utcoffset() is None:
         raise ValueError("schedule update requires an aware timestamp")
     if definition.enabled == enabled:
@@ -222,12 +222,12 @@ def _has_schema(conn: Connection) -> bool:
     ) == (1,)
 
 
-def _decode(row: object) -> OwnerScheduleDefinition:
+def _decode(row: object) -> HostScheduleDefinition:
     match row:
         case (int() as schedule_id, str() as payload):
-            definition = OwnerScheduleDefinition.model_validate_json(payload)
+            definition = HostScheduleDefinition.model_validate_json(payload)
             if definition.schedule_id != schedule_id:
                 raise ValueError("schedule definition belongs to another schedule")
             return definition
         case _:
-            raise ValueError("malformed owner schedule definition")
+            raise ValueError("malformed host schedule definition")

@@ -493,11 +493,11 @@ class OwnerSDKServer:
         with transaction as (conn, authority):
             observed = read_occurrence(conn, launch.slot)
             if (
-                not authority.is_owner
+                not authority.is_host
                 or authority.frozen
                 or observed
                 != OccurrenceRecord(launch.slot, OccurrenceState.CLAIMED, launch.generation)
-                or authority.owner_generation != launch.generation
+                or authority.host_generation != launch.generation
             ):
                 raise UnverifiedCallerError("Schedule has lost its current claimed occurrence")
 

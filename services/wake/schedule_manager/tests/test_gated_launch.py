@@ -152,7 +152,7 @@ def _request_for(
     env = dict(os.environ)
     env["PYTHONPATH"] = str(_REPO_ROOT)
     return FixedScheduleLaunchRequest(
-        owner=agent_id,
+        host=agent_id,
         occurrence_key=key,
         schedule_id=schedule_id,
         run_id=run_id,
@@ -185,7 +185,7 @@ def test_only_bound_dispatch_entry_is_public() -> None:
 def test_dispatch_binds_same_agent_store_and_isolates_sibling_agent(
     tmp_path: Path,
 ) -> None:
-    custody = _MutableCustody(CustodyGate(is_owner=True, frozen=False, owner_generation=1))
+    custody = _MutableCustody(CustodyGate(is_host=True, frozen=False, host_generation=1))
     host = _MultiAgentHost(custody)
     key = OccurrenceKey("101", datetime(2026, 12, 12, 8, 0, tzinfo=UTC))
     req = _request_for(tmp_path, agent_id=_AGENT_A, key=key, schedule_id=101, run_id=1, mode="ok")
@@ -200,7 +200,7 @@ def test_dispatch_binds_same_agent_store_and_isolates_sibling_agent(
     assert res.settlement is not None
     assert res.settlement.known_completed is True
     assert host.occurrence_store(_AGENT_A).read_occurrence(key) == OccurrenceRecord(
-        key=key, state=OccurrenceState.COMPLETED, owner_generation=1
+        key=key, state=OccurrenceState.COMPLETED, host_generation=1
     )
     assert host.occurrence_store(_AGENT_B).read_occurrence(key) is None
     assert read_run_claim(req.work_dir, 101, 1).state is ClaimReadState.PRESENT
@@ -222,7 +222,7 @@ def test_dispatch_binds_same_agent_store_and_isolates_sibling_agent(
 def test_late_stale_run_outcome_on_same_path_does_not_mark_silent_exit_0_completed(
     tmp_path: Path,
 ) -> None:
-    custody = _MutableCustody(CustodyGate(is_owner=True, frozen=False, owner_generation=1))
+    custody = _MutableCustody(CustodyGate(is_host=True, frozen=False, host_generation=1))
     host = _MultiAgentHost(custody)
     key = OccurrenceKey("104", datetime(2026, 12, 12, 8, 30, tzinfo=UTC))
     req = _request_for(tmp_path, key=key, schedule_id=104, run_id=2, mode="silent_ok")
@@ -250,14 +250,14 @@ def test_late_stale_run_outcome_on_same_path_does_not_mark_silent_exit_0_complet
     assert res.settlement.returncode == 0
     assert res.settlement.known_completed is False
     assert host.occurrence_store(_AGENT_A).read_occurrence(key) == OccurrenceRecord(
-        key=key, state=OccurrenceState.EXECUTION_UNKNOWN, owner_generation=1
+        key=key, state=OccurrenceState.EXECUTION_UNKNOWN, host_generation=1
     )
 
 
 def test_timeout_kills_entire_process_group_so_grandchild_cannot_write_late_marker(
     tmp_path: Path,
 ) -> None:
-    custody = _MutableCustody(CustodyGate(is_owner=True, frozen=False, owner_generation=4))
+    custody = _MutableCustody(CustodyGate(is_host=True, frozen=False, host_generation=4))
     host = _MultiAgentHost(custody)
     key = OccurrenceKey("105", datetime(2026, 12, 12, 9, 30, tzinfo=UTC))
     req = _request_for(tmp_path, key=key, schedule_id=105, run_id=1, mode="grandchild_hang")
@@ -274,7 +274,7 @@ def test_timeout_kills_entire_process_group_so_grandchild_cannot_write_late_mark
     assert res.settlement.timed_out is True
     assert res.settlement.known_completed is False
     assert host.occurrence_store(_AGENT_A).read_occurrence(key) == OccurrenceRecord(
-        key=key, state=OccurrenceState.EXECUTION_UNKNOWN, owner_generation=4
+        key=key, state=OccurrenceState.EXECUTION_UNKNOWN, host_generation=4
     )
 
     time.sleep(0.35)
@@ -284,7 +284,7 @@ def test_timeout_kills_entire_process_group_so_grandchild_cannot_write_late_mark
 def test_pre_release_failure_kills_gated_child_clears_run_claim_and_never_redispatches(
     tmp_path: Path,
 ) -> None:
-    custody = _MutableCustody(CustodyGate(is_owner=True, frozen=False, owner_generation=2))
+    custody = _MutableCustody(CustodyGate(is_host=True, frozen=False, host_generation=2))
     host = _MultiAgentHost(custody)
     key = OccurrenceKey("102", datetime(2026, 12, 12, 9, 0, tzinfo=UTC))
     req = _request_for(tmp_path, key=key, schedule_id=102, run_id=1, mode="ok")
@@ -305,13 +305,13 @@ def test_pre_release_failure_kills_gated_child_clears_run_claim_and_never_redisp
     assert read_run_claim(req.work_dir, 102, 1).state is ClaimReadState.ABSENT
     store = host.occurrence_store(_AGENT_A)
     assert store.read_occurrence(key) == OccurrenceRecord(
-        key=key, state=OccurrenceState.CLAIMED, owner_generation=2
+        key=key, state=OccurrenceState.CLAIMED, host_generation=2
     )
 
     settled = settle_occurrence(store, key, expected_generation=2, known_completed=False)
     assert settled.transitioned is True
     assert store.read_occurrence(key) == OccurrenceRecord(
-        key=key, state=OccurrenceState.EXECUTION_UNKNOWN, owner_generation=2
+        key=key, state=OccurrenceState.EXECUTION_UNKNOWN, host_generation=2
     )
 
     retry = dispatch_gated_occurrence(
@@ -327,7 +327,7 @@ def test_pre_release_failure_kills_gated_child_clears_run_claim_and_never_redisp
 def test_post_release_crash_marks_execution_unknown_and_freeze_blocks_new_launch(
     tmp_path: Path,
 ) -> None:
-    custody = _MutableCustody(CustodyGate(is_owner=True, frozen=False, owner_generation=3))
+    custody = _MutableCustody(CustodyGate(is_host=True, frozen=False, host_generation=3))
     host = _MultiAgentHost(custody)
     k_crash = OccurrenceKey("103", datetime(2026, 12, 12, 10, 0, tzinfo=UTC))
     req_crash = _request_for(tmp_path, key=k_crash, schedule_id=103, run_id=1, mode="fail")
@@ -343,10 +343,10 @@ def test_post_release_crash_marks_execution_unknown_and_freeze_blocks_new_launch
     assert res.settlement.known_completed is False
     assert res.settlement.returncode == 1
     assert host.occurrence_store(_AGENT_A).read_occurrence(k_crash) == OccurrenceRecord(
-        key=k_crash, state=OccurrenceState.EXECUTION_UNKNOWN, owner_generation=3
+        key=k_crash, state=OccurrenceState.EXECUTION_UNKNOWN, host_generation=3
     )
 
-    custody.gate = CustodyGate(is_owner=True, frozen=True, owner_generation=3)
+    custody.gate = CustodyGate(is_host=True, frozen=True, host_generation=3)
     k_frozen = OccurrenceKey("103", datetime(2026, 12, 12, 11, 0, tzinfo=UTC))
     req_frozen = _request_for(tmp_path, key=k_frozen, schedule_id=103, run_id=2, mode="ok")
     blocked = dispatch_gated_occurrence(
@@ -363,14 +363,14 @@ def test_post_release_crash_marks_execution_unknown_and_freeze_blocks_new_launch
 def test_atomic_expected_generation_rejects_stale_handle_when_record_replaced_before_settle(
     tmp_path: Path,
 ) -> None:
-    custody = _MutableCustody(CustodyGate(is_owner=True, frozen=False, owner_generation=1))
+    custody = _MutableCustody(CustodyGate(is_host=True, frozen=False, host_generation=1))
     host = _MultiAgentHost(custody)
     key = OccurrenceKey("106", datetime(2026, 12, 12, 12, 0, tzinfo=UTC))
     req = _request_for(tmp_path, key=key, schedule_id=106, run_id=1, mode="ok")
-    new_gen_record = OccurrenceRecord(key=key, state=OccurrenceState.CLAIMED, owner_generation=2)
+    new_gen_record = OccurrenceRecord(key=key, state=OccurrenceState.CLAIMED, host_generation=2)
 
     def _replace_record_mid_flight(_handle: GatedChildHandle) -> None:
-        custody.gate = CustodyGate(is_owner=True, frozen=False, owner_generation=2)
+        custody.gate = CustodyGate(is_host=True, frozen=False, host_generation=2)
         host._stores[_AGENT_A][key.as_tuple()] = new_gen_record
 
     res = dispatch_gated_occurrence(
@@ -417,7 +417,7 @@ def test_runner_outcome_writer_includes_matching_run_id(tmp_path: Path) -> None:
 def test_supervised_failure_requires_agreement_between_outcome_and_exit(
     tmp_path: Path, mode: str, expected: OccurrenceState
 ) -> None:
-    custody = _MutableCustody(CustodyGate(is_owner=True, frozen=False, owner_generation=2))
+    custody = _MutableCustody(CustodyGate(is_host=True, frozen=False, host_generation=2))
     host = _MultiAgentHost(custody)
     key = OccurrenceKey("111", datetime(2026, 8, 10, tzinfo=UTC))
     request = _request_for(tmp_path, key=key, schedule_id=111, run_id=9, mode=mode)
