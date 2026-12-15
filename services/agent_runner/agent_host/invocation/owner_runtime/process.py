@@ -25,7 +25,7 @@ from services.agent_runner.browser_http.server import (
 
 from ..agent_message_delivery import AgentMessageDelivery
 from ..agent_message_http import unconfigured_exchange
-from ..owner_boot import OwnerLocalBoot
+from ..owner_boot import OwnerLocalBoot, with_host_local_aliases
 from ..owner_local import OwnerLocalWrites
 from ..owner_turn import OwnerTurnExecutor
 from ..owner_turn_types import OwnerTurnInput, OwnerTurnResult
@@ -592,15 +592,17 @@ async def _run_live_services(
             external_bridge=mcp_bridge,
         )
 
-        extra_routes = {
-            **local_operator_routes(local_routes, delivery, op_relay),
-            ("POST", OWNER_ACTIVITY_PATH): read_usage,
-            ("POST", RUNTIME_PATH): runtime_route(
-                harness, provider_roster, worker_identities, provisioned.aliases, birth_service
-            ),
-            **live_status.routes(),
-            **sched_http,
-        }
+        extra_routes = with_host_local_aliases(
+            {
+                **local_operator_routes(local_routes, delivery, op_relay),
+                ("POST", OWNER_ACTIVITY_PATH): read_usage,
+                ("POST", RUNTIME_PATH): runtime_route(
+                    harness, provider_roster, worker_identities, provisioned.aliases, birth_service
+                ),
+                **live_status.routes(),
+                **sched_http,
+            }
+        )
         server = await start_health_server(
             "agent_host",
             config.port,

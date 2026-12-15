@@ -14,6 +14,9 @@ from services.agent_runner.agent_host.invocation.owner_turn_store import has_pub
 from services.agent_runner.agent_host.invocation.owner_turn_types import OwnerScopeCheck
 
 _IMPORT_ID = re.compile(r"[0-9a-f]{64}")
+_DOC_PREFIXES = ("owner-doc", "host-doc")
+_PRIOR_PREFIXES = ("owner-prior", "host-prior")
+_LIVE_PREFIXES = ("owner-live", "host-live")
 type ReplyReader = Callable[[UUID, int], Awaitable[str | None]]
 
 
@@ -28,12 +31,16 @@ class LinkedReply:
     async def text(self, source: str, workspace: Path) -> str | None:
         parts = source.split(":")
         agent = str(self.agent)
-        if parts[:3] == ["owner-doc", agent, str(self.generation)] and len(parts) == 4:
+        if (
+            len(parts) == 4
+            and parts[0] in _DOC_PREFIXES
+            and parts[1:3] == [agent, str(self.generation)]
+        ):
             kind = parts[3]
             if kind in ("to-user", "ongoing"):
                 return await asyncio.to_thread(self._document, workspace, kind)
             return None
-        if parts[:2] == ["owner-prior", agent]:
+        if parts[0] in _PRIOR_PREFIXES and parts[1:2] == [agent]:
             return await self._prior_text(parts)
         return await self._live_text(parts)
 
@@ -45,7 +52,8 @@ class LinkedReply:
     async def _live_text(self, parts: list[str]) -> str | None:
         if (
             len(parts) != 5
-            or parts[:3] != ["owner-live", str(self.agent), str(self.generation)]
+            or parts[0] not in _LIVE_PREFIXES
+            or parts[1:3] != [str(self.agent), str(self.generation)]
             or parts[4] != "1"
             or not parts[3].isascii()
             or not parts[3].isdecimal()

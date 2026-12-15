@@ -11,6 +11,9 @@ from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWr
 from services.agent_runner.agent_host.invocation.owner_turn_store import has_published_reply
 from services.agent_runner.agent_host.invocation.owner_turn_types import OwnerScopeCheck
 
+_PRIOR_PREFIXES = ("owner-prior", "host-prior")
+_LIVE_PREFIXES = ("owner-live", "host-live")
+
 
 async def valid_owner_quote(
     writes: OwnerLocalWrites,
@@ -21,7 +24,7 @@ async def valid_owner_quote(
     authorize: OwnerScopeCheck,
 ) -> bool:
     locator = quote.source_item_id.split(":")
-    if len(locator) == 3 and locator[:2] == ["owner-prior", str(agent)]:
+    if len(locator) == 3 and locator[0] in _PRIOR_PREFIXES and locator[1] == str(agent):
 
         def prior_role() -> Literal["user", "assistant"] | None:
             with writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
@@ -33,7 +36,8 @@ async def valid_owner_quote(
         return await asyncio.to_thread(prior_role) == quote.role
     if (
         len(locator) != 5
-        or locator[:3] != ["owner-live", str(agent), str(generation)]
+        or locator[0] not in _LIVE_PREFIXES
+        or locator[1:3] != [str(agent), str(generation)]
         or not locator[3].isascii()
         or not locator[3].isdecimal()
     ):

@@ -513,3 +513,28 @@ async def test_host_schedules_peer_query_uses_bounded_timeout(tmp_path: Path) ->
         snap = HostSchedulesSnapshot.model_validate_json(body)
         assert snap.unavailable_nodes == ("air", "laptop-air")
         assert [(s.host, s.scope, s.id) for s in snap.schedules] == [("mini", "machine", 1)]
+
+
+async def test_host_schedules_exposes_host_local_route_aliases(tmp_path: Path) -> None:
+    service = _build_service(tmp_path / "mini", "mini", with_agent=False, with_external=False)
+    routes = service.routes()
+    for owner_path in (
+        HOST_SCHEDULES_LIST_PATH,
+        HOST_SCHEDULES_ITEM_PATH,
+        HOST_SCHEDULES_START_PATH,
+        HOST_SCHEDULES_STOP_PATH,
+        HOST_SCHEDULES_RUN_NOW_PATH,
+        HOST_SCHEDULES_DELETE_PATH,
+        HOST_SCHEDULES_RUNS_PATH,
+        HOST_SCHEDULES_LOGS_PATH,
+    ):
+        host_path = owner_path.replace("/owner-local/", "/host-local/", 1)
+        assert routes["POST", host_path] is routes["POST", owner_path]
+
+    owner_resp = await routes["POST", HOST_SCHEDULES_LIST_PATH](b"{}")
+    host_resp = await routes["POST", "/host-local/host-schedules"](b"{}")
+    assert host_resp[0] == 200
+    assert (
+        HostSchedulesSnapshot.model_validate_json(host_resp[1]).schedules
+        == HostSchedulesSnapshot.model_validate_json(owner_resp[1]).schedules
+    )

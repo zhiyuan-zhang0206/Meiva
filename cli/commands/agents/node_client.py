@@ -286,7 +286,7 @@ def _send(client: httpx.Client, config: _Config, opts: _SendOptions) -> None:
 
 
 def runtime_arguments(argv: list[str], env: Mapping[str, str], *, user_home: Path) -> list[str]:
-    if "--owner-config" in {arg.partition("=")[0] for arg in argv[2:]}:
+    if {"--host-config", "--owner-config"} & {arg.partition("=")[0] for arg in argv[2:]}:
         return argv
     home = env.get("MEIVA_NODE_HOME")
     path = Path(home).expanduser() if home else user_home / ".meiva-node"

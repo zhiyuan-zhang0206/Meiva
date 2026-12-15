@@ -27,6 +27,7 @@ from services.agent_runner.agent_host.invocation.host_schedules import (
 from services.agent_runner.agent_host.invocation.host_schedules.contracts import (
     build_external_entry,
 )
+from services.agent_runner.agent_host.invocation.owner_boot import route_path_aliases
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 from services.wake.schedule_manager.host_local import (
     HostScheduleConfigurationError,
@@ -226,7 +227,8 @@ def build_host_schedule_service(
 def host_schedule_peer_routes(service: HostSchedulesService) -> tuple[PeerRoute, ...]:
     if service.peer is None:
         return ()
-    return (PeerRoute(*service.peer.route_spec()),)
+    path, handler, limit = service.peer.route_spec()
+    return tuple(PeerRoute(alias, handler, limit) for alias in route_path_aliases(path))
 
 
 def start_host_schedules(
