@@ -145,7 +145,6 @@ export function LiveChat({ children, client, getJournal }: {
     harness: liveContinuing.harness,
     host: liveContinuing.node,
     status: liveContinuing.status ?? "online",
-    unreadCount: liveContinuing.unread_count ?? 0,
     clientName: liveContinuing.client_name,
   } : undefined), [liveContinuing]);
   const value = useMemo(() => ({

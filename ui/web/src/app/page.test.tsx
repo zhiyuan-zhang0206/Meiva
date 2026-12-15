@@ -690,7 +690,7 @@ describe("V2 active turn requires running agent status (spec section 4)", () => 
   });
 });
 
-it("shows external agent badge, host, status, unread count, and display_to_user suggestions in HomePageView", () => {
+it("shows external agent badge, host, status, and display_to_user suggestions in HomePageView", () => {
   const externalUuid = "0190a000-0000-7000-8000-000000009001";
   const api = liveRosterApi(() => Promise.resolve(Response.json({ agents: [] })));
   const props = homePageProps();
@@ -718,7 +718,6 @@ it("shows external agent badge, host, status, unread count, and display_to_user 
       harness: "claude_duet",
       host: "mac-mini",
       status: "online",
-      unreadCount: 2,
       clientName: "Claude Duet",
     },
   };
@@ -735,7 +734,6 @@ it("shows external agent badge, host, status, unread count, and display_to_user 
                 <span data-testid="header-external-badge">External · {external.harness}</span>
                 <span data-testid="header-external-host">{external.host}</span>
                 <span data-testid="header-external-status">{external.status}</span>
-                <span data-testid="header-unread-count">{external.unreadCount} unread</span>
               </>
             )}
           </header>
@@ -746,7 +744,6 @@ it("shows external agent badge, host, status, unread count, and display_to_user 
   expect(screen.getByTestId("header-external-badge").textContent).toBe("External · claude_duet");
   expect(screen.getByTestId("header-external-host").textContent).toBe("mac-mini");
   expect(screen.getByTestId("header-external-status").textContent).toBe("online");
-  expect(screen.getByTestId("header-unread-count").textContent).toBe("2 unread");
   expect(screen.getByTestId("composer").getAttribute("data-suggestion")).toBe("Approve|Request changes");
 });
 
