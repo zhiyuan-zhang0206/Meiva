@@ -261,20 +261,6 @@ class McpStreamableClient:
             args["display_id"] = display_id
         return await self.call_tool("report_work_steps", args)
 
-    async def subscribe_events(
-        self,
-        *,
-        event_types: Sequence[str] = ("inbox_message",),
-        delivery_mode: str = "sse",
-    ) -> dict[str, object]:
-        return await self.call_tool(
-            "subscribe_events",
-            {
-                "event_types": list(event_types),
-                "delivery_mode": delivery_mode,
-            },
-        )
-
     async def iter_sse_events(
         self,
         agent_uuid: str,

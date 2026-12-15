@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlparse
 
@@ -10,6 +11,7 @@ import httpx
 from fastapi import FastAPI
 from pydantic import TypeAdapter
 
+from base.host.boundary.json_values import is_object_list
 from services.agent_runner.external_mcp import (
     AuthConfig,
     EventHub,
@@ -209,6 +211,27 @@ class MemoryBackend:
         _ = self._require_agent(agent_uuid)
         return len(inbox_ids)
 
+    def _to_target(
+        self, s: Mapping[str, object], default_types: tuple[str, ...]
+    ) -> SubscriptionTarget:
+        raw_types = s.get("event_types")
+        event_types = (
+            tuple(t for t in raw_types if isinstance(t, str))
+            if is_object_list(raw_types)
+            else default_types
+        )
+        return SubscriptionTarget(
+            str(s["id"]),
+            str(s["agent_uuid"]),
+            event_types,
+            str(s["delivery_mode"]),
+            None if s["webhook_url"] is None else str(s["webhook_url"]),
+            None if s["hmac_secret"] is None else str(s["hmac_secret"]),
+            None if s.get("expires_at") is None else str(s["expires_at"]),
+            None if s.get("prev_hmac_secret") is None else str(s["prev_hmac_secret"]),
+            None if s.get("prev_secret_until") is None else str(s["prev_secret_until"]),
+        )
+
     async def display_to_user(
         self,
         agent_uuid: str,
@@ -229,18 +252,36 @@ class MemoryBackend:
             "operation_key": operation_key,
         }
         targets = [
-            SubscriptionTarget(
-                str(s["id"]),
-                str(s["agent_uuid"]),
-                ("agent_reply",),
-                str(s["delivery_mode"]),
-                None if s["webhook_url"] is None else str(s["webhook_url"]),
-                None if s["hmac_secret"] is None else str(s["hmac_secret"]),
-            )
-            for s in self.subs
-            if s["agent_uuid"] == agent_uuid
+            self._to_target(s, ("agent_reply",)) for s in self.subs if s["agent_uuid"] == agent_uuid
         ]
         _ = await self.hub.publish("agent_reply", agent_uuid, payload, targets)
+        return payload
+
+    async def deliver_inbox(
+        self,
+        agent_uuid: str,
+        content: str,
+        *,
+        from_principal: str = "user",
+        from_alias: int | None = None,
+        inbox_id: int = 1,
+        created_at: str = "2026-12-15T12:00:00Z",
+    ) -> dict[str, object]:
+        rec = self._require_agent(agent_uuid)
+        payload: dict[str, object] = {
+            "inbox_id": inbox_id,
+            "agent_alias": rec["alias"],
+            "from_principal": from_principal,
+            "from_alias": from_alias,
+            "content": content,
+            "created_at": created_at,
+        }
+        targets = [
+            self._to_target(s, ("inbox.message_received",))
+            for s in self.subs
+            if s["agent_uuid"] in {agent_uuid, "*"}
+        ]
+        _ = await self.hub.publish("inbox_message", agent_uuid, payload, targets)
         return payload
 
     async def ask(
@@ -491,40 +532,62 @@ class MemoryBackend:
         delivery_mode: str,
         webhook_url: str | None,
         hmac_secret: str | None,
+        *,
+        subscription_id: str | None = None,
+        expires_at: str | None = None,
+        prev_secret_until: str | None = None,
     ) -> dict[str, object]:
         rec = self._require_agent(agent_uuid)
+        sub_id = subscription_id or f"sub-{len(self.subs) + 1}"
+        existing = next((s for s in self.subs if s["id"] == sub_id), None)
+        prev_secret: str | None = None
+        effective_prev_until: str | None = None
+        now_iso = self.hub.clock().astimezone(UTC).isoformat().replace("+00:00", "Z")
+        if existing is not None:
+            old_secret = existing.get("hmac_secret")
+            old_prev = existing.get("prev_hmac_secret")
+            old_prev_until = existing.get("prev_secret_until")
+            if isinstance(old_secret, str) and old_secret != hmac_secret and prev_secret_until:
+                prev_secret = old_secret
+                effective_prev_until = prev_secret_until
+            elif (
+                old_secret == hmac_secret
+                and isinstance(old_prev, str)
+                and isinstance(old_prev_until, str)
+                and old_prev_until > now_iso
+            ):
+                prev_secret = old_prev
+                effective_prev_until = old_prev_until
+            self.subs = [s for s in self.subs if s["id"] != sub_id]
         sub: dict[str, object] = {
-            "id": f"sub-{len(self.subs) + 1}",
+            "id": sub_id,
             "agent_uuid": agent_uuid,
             "agent_alias": rec["alias"],
             "event_types": list(event_types),
             "delivery_mode": delivery_mode,
             "webhook_url": webhook_url,
             "hmac_secret": hmac_secret,
+            "expires_at": expires_at,
+            "prev_hmac_secret": prev_secret,
+            "prev_secret_until": effective_prev_until,
         }
         self.subs.append(sub)
         return sub
-
-    async def list_subscriptions(self, agent_uuid: str | None) -> list[dict[str, object]]:
-        if agent_uuid is None:
-            return list(self.subs)
-        return [s for s in self.subs if s["agent_uuid"] == agent_uuid]
 
     async def delete_subscription(self, subscription_id: str) -> bool:
         before = len(self.subs)
         self.subs = [s for s in self.subs if s["id"] != subscription_id]
         return len(self.subs) < before
 
-    async def poll_events(
-        self, agent_uuid: str | None, *, after_id: int, limit: int
-    ) -> list[dict[str, object]]:
-        return [
-            e.to_wire() for e in self.hub.poll_since(agent_uuid, after_id=after_id, limit=limit)
-        ]
+
+async def _instant_sleep(_seconds: float) -> None:
+    await asyncio.sleep(0)
 
 
 def make_unit_app(
-    *, webhook_transport: httpx.MockTransport | None = None
+    *,
+    webhook_transport: httpx.MockTransport | None = None,
+    sleep: Callable[[float], Awaitable[None]] = _instant_sleep,
 ) -> tuple[FastAPI, list[datetime], MemoryBackend]:
     now_box = [datetime(2026, 12, 15, 12, 0, tzinfo=UTC)]
     secrets_iter = iter(f"fixture-tok-{i:024d}" for i in range(1, 50))
@@ -533,8 +596,18 @@ def make_unit_app(
         if webhook_transport is None
         else httpx.AsyncClient(transport=webhook_transport, timeout=5.0)
     )
-    hub = EventHub(clock=lambda: now_box[0], http_client=http_client, allow_loopback_webhooks=True)
+    hub_tokens = iter(f"hub-tok-{i:012d}" for i in range(1, 200))
+    hub = EventHub(
+        clock=lambda: now_box[0],
+        http_client=http_client,
+        allow_loopback_webhooks=True,
+        resolve_host=resolve_public,
+        sleep=sleep,
+        retry_base_s=0.01,
+        mint_secret=lambda: next(hub_tokens),
+    )
     backend = MemoryBackend(hub)
+    hub.on_gone = backend.delete_subscription
     auth = McpAuthService(
         AuthConfig(TEST_TOKEN_DIGEST, lambda: now_box[0], lambda: next(secrets_iter)),
         MemoryOAuthStore(),
@@ -543,7 +616,7 @@ def make_unit_app(
     app.include_router(
         create_external_mcp_router(
             auth,
-            McpService(backend, allow_loopback_webhooks=True, resolve_host=resolve_public),
+            McpService(backend, hub=hub, allow_loopback_webhooks=True, resolve_host=resolve_public),
             hub,
         )
     )

@@ -4,8 +4,20 @@ import json
 import logging
 import sqlite3
 from collections.abc import Mapping
+from dataclasses import dataclass
 
 from base.host.boundary.untyped import object_of
+
+
+@dataclass(frozen=True, slots=True)
+class AppliedExternalInbox:
+    inbox_id: int
+    agent_uuid: str
+    from_principal: str
+    from_alias: int | None
+    content: str
+    operation_key: str
+    created_at: str
 
 
 def _req_str(mapping: Mapping[str, object], key: str) -> str:
@@ -118,8 +130,21 @@ def _apply_external_agent(
 
 def _apply_external_inbox(
     conn: sqlite3.Connection, *, payload: Mapping[str, object], updated_at: str
-) -> None:
-    _ = conn.execute(
+) -> AppliedExternalInbox | None:
+    agent_uuid = _req_str(payload, "agent_uuid")
+    from_principal = _req_str(payload, "from_principal")
+    from_alias = _opt_int(payload, "from_alias")
+    content = _req_str(payload, "content")
+    operation_key = _req_str(payload, "operation_key")
+    created_at = _opt_str(payload, "created_at") or updated_at
+    acked_at = _opt_str(payload, "acked_at")
+    existing = object_of(
+        conn.execute(
+            "SELECT id FROM external_agent_inbox WHERE agent_uuid = ? AND operation_key = ?",
+            (agent_uuid, operation_key),
+        ).fetchone
+    )
+    cursor = conn.execute(
         """
         INSERT INTO external_agent_inbox (
             agent_uuid, from_principal, from_alias, content, operation_key, created_at, acked_at
@@ -127,15 +152,29 @@ def _apply_external_inbox(
         ON CONFLICT(agent_uuid, operation_key) DO UPDATE SET
             acked_at = COALESCE(excluded.acked_at, external_agent_inbox.acked_at)
         """,
-        (
-            _req_str(payload, "agent_uuid"),
-            _req_str(payload, "from_principal"),
-            _opt_int(payload, "from_alias"),
-            _req_str(payload, "content"),
-            _req_str(payload, "operation_key"),
-            _opt_str(payload, "created_at") or updated_at,
-            _opt_str(payload, "acked_at"),
-        ),
+        (agent_uuid, from_principal, from_alias, content, operation_key, created_at, acked_at),
+    )
+    if existing is not None or acked_at is not None:
+        return None
+    raw_id = cursor.lastrowid
+    if raw_id is None:
+        row = object_of(
+            conn.execute(
+                "SELECT id FROM external_agent_inbox WHERE agent_uuid = ? AND operation_key = ?",
+                (agent_uuid, operation_key),
+            ).fetchone
+        )
+        if not isinstance(row, tuple) or not row or not isinstance(row[0], int):
+            raise RuntimeError("Failed to resolve inserted external_agent_inbox id")
+        raw_id = row[0]
+    return AppliedExternalInbox(
+        inbox_id=int(raw_id),
+        agent_uuid=agent_uuid,
+        from_principal=from_principal,
+        from_alias=from_alias,
+        content=content,
+        operation_key=operation_key,
+        created_at=created_at,
     )
 
 
@@ -174,14 +213,18 @@ def _apply_external_subscription(
     _ = conn.execute(
         """
         INSERT INTO external_event_subscriptions (
-            id, agent_uuid, event_types_json, delivery_mode, webhook_url, hmac_secret, created_at, last_cursor
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            id, agent_uuid, event_types_json, delivery_mode, webhook_url, hmac_secret,
+            created_at, last_cursor, expires_at, prev_hmac_secret, prev_secret_until
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
             event_types_json = excluded.event_types_json,
             delivery_mode = excluded.delivery_mode,
             webhook_url = excluded.webhook_url,
             hmac_secret = excluded.hmac_secret,
-            last_cursor = MAX(external_event_subscriptions.last_cursor, excluded.last_cursor)
+            last_cursor = MAX(external_event_subscriptions.last_cursor, excluded.last_cursor),
+            expires_at = excluded.expires_at,
+            prev_hmac_secret = excluded.prev_hmac_secret,
+            prev_secret_until = excluded.prev_secret_until
         """,
         (
             _req_str(payload, "id"),
@@ -192,6 +235,9 @@ def _apply_external_subscription(
             _opt_str(payload, "hmac_secret"),
             _opt_str(payload, "created_at") or updated_at,
             _int_default(payload, "last_cursor", 0),
+            _opt_str(payload, "expires_at"),
+            _opt_str(payload, "prev_hmac_secret"),
+            _opt_str(payload, "prev_secret_until"),
         ),
     )
 
@@ -243,12 +289,15 @@ def apply_external_sync_event(
     peer_host: str,
     payload: Mapping[str, object],
     updated_at: str,
+    applied_inbox: list[AppliedExternalInbox] | None = None,
 ) -> bool:
     if kind == "external_agent":
         _apply_external_agent(conn, peer_host=peer_host, payload=payload, updated_at=updated_at)
         return True
     if kind == "external_inbox":
-        _apply_external_inbox(conn, payload=payload, updated_at=updated_at)
+        inserted = _apply_external_inbox(conn, payload=payload, updated_at=updated_at)
+        if inserted is not None and applied_inbox is not None:
+            applied_inbox.append(inserted)
         return True
     if kind == "external_reply":
         _apply_external_reply(conn, payload=payload, updated_at=updated_at)

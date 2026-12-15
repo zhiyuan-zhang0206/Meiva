@@ -3,22 +3,24 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Final, Protocol
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 
-from ._tool_schemas import SUPPORTED_EVENT_TYPES, TOOLS
+from ._tool_schemas import MCP_EVENTS, TOOLS
 from ._validation import (
+    MCP_INBOX_EVENT_NAME,
     McpArgs,
+    McpEventParams,
     validate_ask_questions,
     validate_relative_memory_path,
     validate_work_steps,
 )
-from .webhooks import validate_webhook_url
+from .webhooks import CallbackEndpointError, EventHub, validate_webhook_url
 
 _PROTOCOL_VERSION: Final[str] = "2025-03-26"
-_SUPPORTED_PROTOCOL_VERSIONS: Final[tuple[str, ...]] = ("2025-06-18", "2025-03-26")
+_SUPPORTED_PROTOCOL_VERSIONS: Final[tuple[str, ...]] = ("2026-07-28", "2025-06-18", "2025-03-26")
 _SCHEDULE_TRIGGERS: Final[frozenset[str]] = frozenset({"at", "cron", "every"})
 _SCHEDULE_ACTIONS: Final[frozenset[str]] = frozenset({"enable", "disable", "cancel", "run_now"})
 _SELF_SCOPED_TOOLS: Final[frozenset[str]] = frozenset(
@@ -31,8 +33,6 @@ _SELF_SCOPED_TOOLS: Final[frozenset[str]] = frozenset(
         "close_question",
         "list_open_questions",
         "report_work_steps",
-        "subscribe_events",
-        "list_subscriptions",
     }
 )
 
@@ -156,19 +156,22 @@ class ClusterMcpBackend(Protocol):
         delivery_mode: str,
         webhook_url: str | None,
         hmac_secret: str | None,
+        *,
+        subscription_id: str | None = None,
+        expires_at: str | None = None,
+        prev_secret_until: str | None = None,
     ) -> dict[str, object]: ...
-
-    async def list_subscriptions(self, agent_uuid: str | None) -> list[dict[str, object]]: ...
 
     async def delete_subscription(self, subscription_id: str) -> bool: ...
 
-    async def poll_events(
-        self, agent_uuid: str | None, *, after_id: int, limit: int
-    ) -> list[dict[str, object]]: ...
 
-
-def _rpc_error(rpc_id: object, code: int, message: str) -> dict[str, object]:
-    return {"jsonrpc": "2.0", "id": rpc_id, "error": {"code": code, "message": message}}
+def _rpc_error(
+    rpc_id: object, code: int, message: str, *, data: Mapping[str, object] | None = None
+) -> dict[str, object]:
+    err: dict[str, object] = {"code": code, "message": message}
+    if data is not None:
+        err["data"] = dict(data)
+    return {"jsonrpc": "2.0", "id": rpc_id, "error": err}
 
 
 def _rpc_ok(rpc_id: object, result: object) -> dict[str, object]:
@@ -185,6 +188,7 @@ class _CallerContext:
 @dataclass(slots=True)
 class McpService:
     backend: ClusterMcpBackend
+    hub: EventHub | None = None
     allow_loopback_webhooks: bool = False
     resolve_host: Callable[[str], Sequence[str]] | None = None
     _session_identities: dict[str, str] = field(default_factory=dict[str, str], init=False)
@@ -259,14 +263,17 @@ class McpService:
                     "serverInfo": {"name": "meiva-agent-network", "version": "1.0.0"},
                     "capabilities": {
                         "tools": {"listChanged": False},
-                        "experimental": {
-                            "io.modelcontextprotocol/events": {
-                                "subscribe": True,
-                                "poll": True,
-                                "stream": True,
-                            }
-                        },
+                        "events": {},
                     },
+                },
+            )
+        if method == "server/discover":
+            return _rpc_ok(
+                rpc_id,
+                {
+                    "resultType": "complete",
+                    "supportedVersions": ["2026-07-28"],
+                    "capabilities": {"tools": {}, "events": {}},
                 },
             )
         if method == "ping":
@@ -275,7 +282,7 @@ class McpService:
             return _rpc_ok(rpc_id, {"tools": list(TOOLS)})
         if method == "tools/call":
             return await self._handle_tool_call(rpc_id, params, ctx)
-        if method in {"events/list", "events/subscribe", "events/unsubscribe", "events/poll"}:
+        if method in {"events/list", "events/subscribe", "events/unsubscribe"}:
             return await self._handle_events(rpc_id, method, params, ctx)
         return _rpc_error(rpc_id, -32601, f"Unknown MCP method: {method}")
 
@@ -358,14 +365,7 @@ class McpService:
                 "agent_uuid": caller_uuid,
                 "questions": await self.backend.list_open_questions(caller_uuid),
             }
-        if name == "report_work_steps":
-            return await self._report_work_steps(caller_uuid, args)
-        if name == "subscribe_events":
-            return await self._subscribe_events(caller_uuid, args)
-        return {
-            "event_types": list(SUPPORTED_EVENT_TYPES),
-            "subscriptions": await self.backend.list_subscriptions(caller_uuid),
-        }
+        return await self._report_work_steps(caller_uuid, args)
 
     async def _report_work_steps(
         self, caller_uuid: str, args: Mapping[str, object]
@@ -536,12 +536,6 @@ class McpService:
             if ctx.session_id and isinstance(raw_uuid := res.get("uuid"), str) and raw_uuid:
                 self._session_identities[ctx.session_id] = raw_uuid
             return res
-        if name == "unsubscribe_events":
-            sub_id = McpArgs.req_str(args, "subscription_id")
-            return {
-                "subscription_id": sub_id,
-                "deleted": await self.backend.delete_subscription(sub_id),
-            }
         if name in _SELF_SCOPED_TOOLS:
             caller_uuid = await self._require_caller_uuid(ctx)
             res = await self._dispatch_self_inbox(name, args, caller_uuid)
@@ -554,71 +548,102 @@ class McpService:
                 return res
         raise ValueError(f"Unknown tool: {name}")
 
-    async def _subscribe_events(
-        self, caller_uuid: str, params: Mapping[str, object]
-    ) -> dict[str, object]:
-        raw_types = params.get("event_types", list(SUPPORTED_EVENT_TYPES))
-        if not is_object_list(raw_types):
-            raise TypeError("event_types must be an array of strings")
-        parsed_types: list[str] = []
-        for item in raw_types:
-            if not isinstance(item, str):
-                raise TypeError("event_types entries must be strings")
-            if item not in SUPPORTED_EVENT_TYPES:
-                raise ValueError(f"Unsupported event type: {item!r}")
-            parsed_types.append(item)
-        if not parsed_types:
-            raise ValueError("event_types must be non-empty")
-        mode = McpArgs.opt_str(params, "delivery_mode") or "sse"
-        if mode not in {"sse", "webhook", "poll"}:
-            raise ValueError("delivery_mode must be sse, webhook, or poll")
-        raw_url = McpArgs.opt_str(params, "webhook_url")
-        validated_url: str | None = None
-        if mode == "webhook":
-            if raw_url is None:
-                raise ValueError("webhook delivery_mode requires webhook_url")
-            validated_url = validate_webhook_url(
-                raw_url,
-                allow_loopback=self.allow_loopback_webhooks,
-                resolve_host=self.resolve_host,
-            )
-        hmac_secret = McpArgs.opt_str(params, "hmac_secret")
-        sub = await self.backend.create_subscription(
-            caller_uuid, tuple(parsed_types), mode, validated_url, hmac_secret
+    async def _resolve_event_target_uuid(self, ctx: _CallerContext, raw_args: object) -> str:
+        requested_uuid = McpEventParams.parse_arguments(raw_args)
+        bound_uuid = await self.resolve_caller_uuid(
+            principal=ctx.principal,
+            session_id=ctx.session_id,
+            client_name_header=ctx.client_name_header,
         )
-        return {"subscription": sub}
+        if requested_uuid is not None:
+            if bound_uuid is not None and bound_uuid != requested_uuid:
+                raise ValueError("Caller is bound to a different external agent UUID")
+            return requested_uuid
+        if bound_uuid is not None:
+            return bound_uuid
+        raise ValueError(
+            "No agent identity bound to this MCP session; provide arguments.agent_uuid or call claim_identity first."
+        )
+
+    async def _subscribe_event(
+        self, ctx: _CallerContext, params: Mapping[str, object]
+    ) -> dict[str, object]:
+        name = McpArgs.req_str(params, "name")
+        if name != MCP_INBOX_EVENT_NAME:
+            raise ValueError(f"Unsupported event name: {name!r}")
+        target_uuid = await self._resolve_event_target_uuid(ctx, params.get("arguments"))
+        raw_url, secret = McpEventParams.parse_delivery(params.get("delivery"), require_secret=True)
+        if secret is None:
+            raise ValueError("delivery.secret is required")
+        validated_url = validate_webhook_url(
+            raw_url,
+            allow_loopback=self.allow_loopback_webhooks,
+            resolve_host=self.resolve_host,
+        )
+        if self.hub is None:
+            raise RuntimeError("EventHub is not configured on McpService")
+        now = self.hub.clock().astimezone(UTC)
+        expires_at = McpEventParams.parse_ttl(params, now)
+        prev_secret_until = (now + timedelta(minutes=5)).isoformat().replace("+00:00", "Z")
+        principal_key = ctx.principal or ""
+        sub_id = McpEventParams.subscription_id(
+            principal_key, validated_url, name, {"agent_uuid": target_uuid}
+        )
+        await self.hub.verify_webhook_endpoint(
+            principal=principal_key,
+            url=validated_url,
+            secret=secret,
+            subscription_id=sub_id,
+            resolve_host=self.resolve_host,
+        )
+        _ = await self.backend.create_subscription(
+            target_uuid,
+            (MCP_INBOX_EVENT_NAME,),
+            "webhook",
+            validated_url,
+            secret,
+            subscription_id=sub_id,
+            expires_at=expires_at,
+            prev_secret_until=prev_secret_until,
+        )
+        return {
+            "id": sub_id,
+            "refreshBefore": expires_at,
+            "cursor": None,
+            "truncated": False,
+        }
+
+    async def _unsubscribe_event(
+        self, ctx: _CallerContext, params: Mapping[str, object]
+    ) -> dict[str, object]:
+        name = McpArgs.req_str(params, "name")
+        if name != MCP_INBOX_EVENT_NAME:
+            raise ValueError(f"Unsupported event name: {name!r}")
+        target_uuid = await self._resolve_event_target_uuid(ctx, params.get("arguments"))
+        raw_url, _ = McpEventParams.parse_delivery(params.get("delivery"), require_secret=False)
+        validated_url = validate_webhook_url(
+            raw_url,
+            allow_loopback=self.allow_loopback_webhooks,
+            resolve_host=self.resolve_host,
+        )
+        sub_id = McpEventParams.subscription_id(
+            ctx.principal or "", validated_url, name, {"agent_uuid": target_uuid}
+        )
+        _ = await self.backend.delete_subscription(sub_id)
+        return {}
 
     async def _handle_events(
         self, rpc_id: object, method: str, params: Mapping[str, object], ctx: _CallerContext
     ) -> dict[str, object]:
+        if method == "events/list":
+            return _rpc_ok(rpc_id, {"events": list(MCP_EVENTS)})
         try:
-            if method == "events/unsubscribe":
-                sub_id = McpArgs.req_str(params, "subscription_id")
-                removed = await self.backend.delete_subscription(sub_id)
-                return _rpc_ok(rpc_id, {"deleted": removed})
             if method == "events/subscribe":
-                caller_uuid = await self._require_caller_uuid(ctx)
-                return _rpc_ok(rpc_id, await self._subscribe_events(caller_uuid, params))
-            caller_uuid = await self.resolve_caller_uuid(
-                principal=ctx.principal,
-                session_id=ctx.session_id,
-                client_name_header=ctx.client_name_header,
+                return _rpc_ok(rpc_id, await self._subscribe_event(ctx, params))
+            return _rpc_ok(rpc_id, await self._unsubscribe_event(ctx, params))
+        except CallbackEndpointError as exc:
+            return _rpc_error(
+                rpc_id, -32015, f"CallbackEndpointError: {exc}", data={"reason": exc.reason}
             )
-            if method == "events/list":
-                return _rpc_ok(
-                    rpc_id,
-                    {
-                        "event_types": list(SUPPORTED_EVENT_TYPES),
-                        "subscriptions": await self.backend.list_subscriptions(caller_uuid),
-                    },
-                )
-            after_id = McpArgs.opt_int(params, "after_id")
-            limit = McpArgs.opt_int(params, "limit")
-            events = await self.backend.poll_events(
-                caller_uuid,
-                after_id=0 if after_id is None else after_id,
-                limit=50 if limit is None else limit,
-            )
-            return _rpc_ok(rpc_id, {"events": events})
         except (TypeError, ValueError, KeyError, LookupError) as exc:
             return _rpc_error(rpc_id, -32602, str(exc))

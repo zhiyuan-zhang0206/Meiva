@@ -1,0 +1,419 @@
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import json
+from contextlib import suppress
+from datetime import UTC, datetime
+from pathlib import Path
+from threading import Lock
+from uuid import UUID
+
+import httpx
+from fastapi import FastAPI
+from pydantic import TypeAdapter
+
+from base.api_contracts.agent_contract import Harness
+from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
+from base.cluster.authority.peer_contract.membership_store import MembershipLog
+from base.cluster.authority.peer_contract.tests.signing import (
+    AGENT,
+    CLUSTER,
+    KEYS,
+    public_key,
+    signed_membership,
+    signed_origin,
+)
+from base.cluster.authority.peer_contract.trust import body_digest
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
+from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
+from services.agent_runner.agent_host.invocation.owner_runtime.host_db import (
+    HostSyncClient,
+    PeerSyncTarget,
+    ensure_host_db,
+)
+from services.agent_runner.agent_host.invocation.owner_runtime.interactions.external_http import (
+    ExternalWatch,
+)
+from services.agent_runner.agent_host.invocation.owner_runtime.interactions.external_mcp_bridge import (
+    HostExternalMcpBridge,
+)
+from services.agent_runner.agent_host.invocation.owner_turn import OwnerTurnExecutor
+from services.agent_runner.agent_host.invocation.owner_turn_types import (
+    OwnerTurnInput,
+    OwnerTurnResult,
+)
+from services.agent_runner.external_mcp import (
+    AuthConfig,
+    EventHub,
+    McpAuthService,
+    McpService,
+    create_external_mcp_router,
+    sign_webhook_payload,
+)
+
+_OBJ = TypeAdapter(dict[str, object])
+OBJ = _OBJ
+_TOKEN = "cross-host-wake-token-0123456789abcdef"  # noqa: S105
+_TOKEN_DIGEST = hashlib.sha256(_TOKEN.encode("ascii")).hexdigest()
+
+
+class _NoWake:
+    def wake(self, agent: UUID) -> None:
+        del agent
+
+
+def _make_bridge(
+    root: Path,
+    *,
+    node: str,
+    now: datetime,
+    webhook_transport: httpx.MockTransport | None = None,
+) -> tuple[HostExternalMcpBridge, FastAPI]:
+    agents_dir = root / "agents"
+    (agents_dir / str(AGENT)).mkdir(parents=True, exist_ok=True)
+    genesis_doc = signed_membership()
+    genesis = body_digest(genesis_doc.signing_bytes())
+    writes = OwnerLocalWrites(
+        OwnerLocalNode(
+            agents_dir,
+            root / "node.db",
+            MembershipLog(CLUSTER, public_key(KEYS["operator"]), genesis),
+            node,
+            False,
+            2,
+            Lock(),
+        ),
+        lambda _p, _a: True,
+        _NoWake(),
+    )
+    writes.append_membership(genesis_doc)
+    if node == "mini":
+        writes.activate(AGENT, (signed_origin("mini"),))
+
+    async def no_turn(_turn: OwnerTurnInput) -> OwnerTurnResult:
+        raise AssertionError("not expected")
+
+    uuids = iter(UUID(f"0190a000-0000-7000-8000-{i:012d}") for i in range(100, 120))
+    secrets = iter(f"fixture-sec-{i:028d}" for i in range(1, 20))
+    http_client = (
+        None
+        if webhook_transport is None
+        else httpx.AsyncClient(transport=webhook_transport, timeout=5.0)
+    )
+    hub = EventHub(
+        clock=lambda: now,
+        http_client=http_client,
+        allow_loopback_webhooks=True,
+        resolve_host=lambda _h: ("93.184.216.34",),
+        retry_base_s=0.01,
+        mint_secret=lambda: next(secrets),
+    )
+    bridge = HostExternalMcpBridge(
+        host_db_path=ensure_host_db(root / "state"),
+        local_node=node,
+        darwin=False,
+        clock=lambda: now,
+        allocate_uuid=lambda: next(uuids),
+        hub=hub,
+        writes=writes,
+        provider_roster={AGENT: Harness.CLAUDE_CODE} if node == "mini" else {},
+        aliases=LegacyAgentAliases("a" * 64, {405: AGENT}, {AGENT: 405})
+        if node == "mini"
+        else None,
+        turns=OwnerTurnExecutor(writes, no_turn, lambda: now),
+        external_watch=ExternalWatch("a" * 32),
+    )
+    hub.on_gone = bridge.delete_subscription
+    auth = McpAuthService(
+        AuthConfig(_TOKEN_DIGEST, lambda: now, lambda: next(secrets)),
+        bridge,
+    )
+    app = FastAPI()
+    app.include_router(
+        create_external_mcp_router(
+            auth,
+            McpService(
+                bridge,
+                hub=hub,
+                allow_loopback_webhooks=True,
+                resolve_host=lambda _h: ("93.184.216.34",),
+            ),
+            hub,
+        )
+    )
+    return bridge, app
+
+
+async def _register_and_subscribe(
+    air_app: FastAPI, *, secret: str, url: str
+) -> tuple[str, dict[str, object]]:
+    async with httpx.AsyncClient(
+        base_url="https://air.ts.net",
+        transport=httpx.ASGITransport(app=air_app),
+        headers={"Authorization": f"Bearer {_TOKEN}"},
+    ) as mcp_client:
+        init = await mcp_client.post(
+            "/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "initialize"}
+        )
+        sess_hdrs = {
+            "Authorization": f"Bearer {_TOKEN}",
+            "Mcp-Session-Id": init.headers["mcp-session-id"],
+        }
+        claimed = await mcp_client.post(
+            "/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "claim_identity",
+                    "arguments": {"client_name": "air-bridge", "label": "Air Bridge"},
+                },
+            },
+            headers=sess_hdrs,
+        )
+        ext_uuid = str(
+            _OBJ.validate_python(
+                _OBJ.validate_python(claimed.json()["result"])["structuredContent"]
+            )["uuid"]
+        )
+        sub_resp = await mcp_client.post(
+            "/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "events/subscribe",
+                "params": {
+                    "name": "inbox.message_received",
+                    "delivery": {"mode": "webhook", "url": url, "secret": secret},
+                },
+            },
+            headers=sess_hdrs,
+        )
+        sub_json = _OBJ.validate_python(sub_resp.json())
+        assert "result" in sub_json
+        return ext_uuid, _OBJ.validate_python(sub_json["result"])
+
+
+def _make_sync_clients(
+    mini_bridge: HostExternalMcpBridge,
+    air_bridge: HostExternalMcpBridge,
+    sync_http: httpx.AsyncClient,
+    now: datetime,
+) -> tuple[HostSyncClient, HostSyncClient]:
+    mini_sync = HostSyncClient(
+        db_path=mini_bridge.host_db_path,
+        local_host="mini",
+        peers=(PeerSyncTarget("air", httpx.URL("http://air.ts.net:18282")),),
+        client=sync_http,
+        clock=lambda: now,
+        on_external_inbox=mini_bridge.on_synced_external_inbox,
+    )
+    air_sync = HostSyncClient(
+        db_path=air_bridge.host_db_path,
+        local_host="air",
+        peers=(PeerSyncTarget("mini", httpx.URL("http://mini.ts.net:18282")),),
+        client=sync_http,
+        clock=lambda: now,
+        on_external_inbox=air_bridge.on_synced_external_inbox,
+    )
+    return mini_sync, air_sync
+
+
+async def _verify_sync_wake_and_no_duplicates(
+    mini_bridge: HostExternalMcpBridge,
+    air_bridge: HostExternalMcpBridge,
+    mini_sync: HostSyncClient,
+    air_sync: HostSyncClient,
+    *,
+    ext_uuid: str,
+    secret: str,
+    webhook_hits: list[tuple[dict[str, str], bytes]],
+    webhook_done: asyncio.Event,
+) -> None:
+    _ = await mini_sync.sync_all_once()
+    ext_on_mini = mini_bridge.resolve_external(ext_uuid)
+    assert ext_on_mini is not None
+    assert mini_bridge.send_from_internal(
+        from_agent=AGENT,
+        from_alias=405,
+        target_alias=ext_on_mini.alias,
+        content="Cross-host wake ping",
+        operation_key="cross-wake-1",
+    )
+    _key, sse_queue = air_bridge.hub.subscribe_stream(ext_uuid)
+    try:
+        watch_before = await air_bridge.external_watch.wait(UUID(ext_uuid), 0, None)
+        _ = await air_sync.sync_all_once()
+        sse_event = await asyncio.wait_for(sse_queue.get(), timeout=2.0)
+        assert sse_event.payload["content"] == "Cross-host wake ping"
+        assert sse_event.payload["agent_alias"] == ext_on_mini.alias
+
+        _ = await asyncio.wait_for(webhook_done.wait(), timeout=2.0)
+        wh_hdrs, wh_body = webhook_hits[0]
+        assert wh_hdrs["webhook-signature"] == sign_webhook_payload(
+            secret, wh_hdrs["webhook-id"], wh_hdrs["webhook-timestamp"], wh_body
+        )
+        assert _OBJ.validate_python(json.loads(wh_body.decode("utf-8")))["name"] == (
+            "inbox.message_received"
+        )
+        watch_after = await air_bridge.external_watch.wait(UUID(ext_uuid), 0, watch_before.cursor)
+        assert watch_after.events
+
+        _ = await air_bridge.ack_inbox(ext_uuid, [int(str(sse_event.payload["inbox_id"]))])
+        _ = await mini_sync.sync_all_once()
+        _ = await air_sync.sync_all_once()
+        await asyncio.sleep(0.05)
+        assert sse_queue.empty() and len(webhook_hits) == 1
+    finally:
+        air_bridge.hub.unsubscribe_stream(_key, sse_queue)
+
+
+async def test_cross_host_sync_wakes_event_hub_sse_and_webhook_without_duplicates(
+    tmp_path: Path,
+) -> None:
+    now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
+    webhook_hits: list[tuple[dict[str, str], bytes]] = []
+    webhook_done = asyncio.Event()
+
+    def webhook_handler(request: httpx.Request) -> httpx.Response:
+        parsed = object_of(json.loads, request.content.decode("utf-8"))
+        if is_object_dict(parsed) and parsed.get("type") == "verification":
+            return httpx.Response(200, json={"challenge": parsed["challenge"]})
+        webhook_hits.append((dict(request.headers), request.content))
+        webhook_done.set()
+        return httpx.Response(202)
+
+    mini_bridge, _mini_app = _make_bridge(tmp_path / "mini", node="mini", now=now)
+    air_bridge, air_app = _make_bridge(
+        tmp_path / "air",
+        node="air",
+        now=now,
+        webhook_transport=httpx.MockTransport(webhook_handler),
+    )
+    mini_route, air_route = mini_bridge.sync_route(), air_bridge.sync_route()
+    secret = "whsec_" + base64.b64encode(b"cross-host-secret-0123456789abcd").decode("ascii")
+    stop = asyncio.Event()
+    worker = asyncio.create_task(air_bridge.hub.run_webhook_worker(stop))
+    try:
+        ext_uuid, _ = await _register_and_subscribe(
+            air_app, secret=secret, url="https://hooks.example.com/cross"
+        )
+
+        async def peer_transport(request: httpx.Request) -> httpx.Response:
+            route = mini_route if request.url.host == "mini.ts.net" else air_route
+            status, body, ctype = await route.handler(request.content)
+            return httpx.Response(
+                status, stream=httpx.ByteStream(body), headers={"Content-Type": ctype}
+            )
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(peer_transport)) as sync_http:
+            mini_sync, air_sync = _make_sync_clients(mini_bridge, air_bridge, sync_http, now)
+            await _verify_sync_wake_and_no_duplicates(
+                mini_bridge,
+                air_bridge,
+                mini_sync,
+                air_sync,
+                ext_uuid=ext_uuid,
+                secret=secret,
+                webhook_hits=webhook_hits,
+                webhook_done=webhook_done,
+            )
+    finally:
+        stop.set()
+        with suppress(asyncio.CancelledError):
+            await worker
+
+
+async def test_bridge_webhook_dispatch_through_mcp_router(tmp_path: Path) -> None:
+    now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
+    captured: list[tuple[dict[str, str], bytes]] = []
+    delivered = asyncio.Event()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        parsed = object_of(json.loads, request.content.decode("utf-8"))
+        if is_object_dict(parsed) and parsed.get("type") == "verification":
+            return httpx.Response(200, json={"challenge": parsed["challenge"]})
+        captured.append((dict(request.headers), request.content))
+        delivered.set()
+        return httpx.Response(202, json={"ok": True})
+
+    bridge, app = _make_bridge(
+        tmp_path,
+        node="mini",
+        now=now,
+        webhook_transport=httpx.MockTransport(handler),
+    )
+    secret = "whsec_" + base64.b64encode(hashlib.sha256(b"hook-secret").digest()).decode("ascii")
+    stop = asyncio.Event()
+    worker = asyncio.create_task(bridge.hub.run_webhook_worker(stop))
+    try:
+        async with httpx.AsyncClient(
+            base_url="https://mini.ts.net",
+            transport=httpx.ASGITransport(app=app),
+            headers={"Authorization": f"Bearer {_TOKEN}"},
+        ) as client:
+            init = await client.post(
+                "/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "initialize"}
+            )
+            hdrs = {
+                "Authorization": f"Bearer {_TOKEN}",
+                "Mcp-Session-Id": init.headers["mcp-session-id"],
+            }
+            claimed = await client.post(
+                "/mcp",
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "claim_identity",
+                        "arguments": {"client_name": "duet", "label": "Duet"},
+                    },
+                },
+                headers=hdrs,
+            )
+            alias = OBJ.validate_python(
+                OBJ.validate_python(claimed.json()["result"])["structuredContent"]
+            )["alias"]
+            assert isinstance(alias, int)
+            sub_resp = await client.post(
+                "/mcp",
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "events/subscribe",
+                    "params": {
+                        "name": "inbox.message_received",
+                        "delivery": {
+                            "mode": "webhook",
+                            "url": "https://hooks.example.com/meiva",
+                            "secret": secret,
+                        },
+                    },
+                },
+                headers=hdrs,
+            )
+            sub_res = OBJ.validate_python(sub_resp.json()["result"])
+            assert str(sub_res["id"]).startswith("sub_")
+            assert bridge.send_from_internal(
+                from_agent=AGENT,
+                from_alias=405,
+                target_alias=alias,
+                content="Webhook ok",
+                operation_key="wh-inbox-1",
+            )
+            _ = await asyncio.wait_for(delivered.wait(), timeout=2.0)
+            assert len(captured) == 1
+            wh_hdrs, body = captured[0]
+            assert wh_hdrs["x-mcp-subscription-id"] == sub_res["id"]
+            assert wh_hdrs["webhook-signature"] == sign_webhook_payload(
+                secret, wh_hdrs["webhook-id"], wh_hdrs["webhook-timestamp"], body
+            )
+    finally:
+        stop.set()
+        with suppress(asyncio.CancelledError):
+            await worker

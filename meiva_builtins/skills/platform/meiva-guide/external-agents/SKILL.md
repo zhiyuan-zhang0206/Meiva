@@ -162,8 +162,8 @@ over Streamable HTTP `/mcp`) register via `claim_identity` (receiving a stable
 
 See [remote external MCP guide](references/external-mcp.md) for `list_agents`
 filters, `spawn_agent`, `interrupt_agent`, `list_machines`, schedules,
-read-only `memory_search` / `memory_read`, `subscribe_events`, and Claude Duet
-Remote MCP OAuth setup.
+read-only `memory_search` / `memory_read`, `GET /mcp` SSE / MCP Events (`events/*`),
+and Claude Duet Remote MCP OAuth setup.
 
 ## Availability Diagnosis and Published Client Skills
 

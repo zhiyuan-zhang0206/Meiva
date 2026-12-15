@@ -9,7 +9,7 @@ from typing import Final, Literal, TypeGuard
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of, object_sequence
 
-from .external_sync_apply import apply_external_sync_event
+from .external_sync_apply import AppliedExternalInbox, apply_external_sync_event
 
 SyncKind = Literal[
     "agent_summary",
@@ -591,6 +591,7 @@ def apply_peer_sync_batch(
     events: Sequence[OutboxEvent],
     latest_seq: int,
     observed_at: str,
+    applied_inbox: list[AppliedExternalInbox] | None = None,
 ) -> int:
     applied = 0
     max_seq = max(0, latest_seq)
@@ -635,6 +636,7 @@ def apply_peer_sync_batch(
             peer_host=peer_host,
             payload=payload,
             updated_at=event.updated_at,
+            applied_inbox=applied_inbox,
         ):
             pass
         else:
