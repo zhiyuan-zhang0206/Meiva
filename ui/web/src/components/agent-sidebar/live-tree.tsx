@@ -1,0 +1,203 @@
+"use client";
+
+import type { InspectorActivitySection } from "@/lib/state/store";
+
+import * as Popover from "@radix-ui/react-popover";
+import { Eye, EyeOff, Mail } from "lucide-react";
+import { useTranslations } from "next-intl";
+import { useMemo, useState } from "react";
+
+import { AGENT_ROW_SELECTION_CLASS, AgentRowPill, CurrentAgentHoverCard, useAgentRowHover } from "@/components/agents/agent-row";
+import { RowActivity } from "@/components/agents/row-activity";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { useSyncedShimmer } from "@/components/ui/use-synced-shimmer";
+import {
+  liveConversationAddress,
+  liveConversationLabel,
+  type AgentUuid,
+  type ConversationAddress,
+  type LiveChatViewChange,
+  type LiveConversationLink,
+} from "@/lib/contracts/types";
+import { cn } from "@/lib/format/utils";
+import { MIN_W_0 } from "@/lib/layout/layout";
+import { useStore } from "@/lib/state/store";
+import { useLiveChatView } from "@/lib/transport/transport-context";
+
+interface LiveNode {
+  readonly key: string;
+  readonly alias?: string | null;
+  readonly label?: string | null;
+  readonly link?: LiveConversationLink;
+  readonly children: LiveNode[];
+}
+
+export function compareLiveAliases(a: { alias?: string | null }, b: { alias?: string | null }): number {
+  if (a.alias == null) return b.alias == null ? 0 : 1;
+  if (b.alias == null) return -1;
+  return b.alias.length - a.alias.length || (a.alias === b.alias ? 0 : a.alias > b.alias ? -1 : 1);
+}
+
+function visibleTree(agents: readonly LiveConversationLink[]): LiveNode[] {
+  const nodes = new Map<string, LiveNode>();
+  const parents = new Map<string, string>();
+  for (const link of agents) {
+    const key = link.alias ?? link.agent;
+    nodes.set(key, { key, alias: link.alias, link, children: [] });
+    if (link.parent_alias != null) parents.set(key, link.parent_alias);
+  }
+  for (const link of agents) {
+    for (const [position, ancestor] of (link.ancestors ?? []).entries()) {
+      if (!nodes.has(ancestor.alias)) {
+        nodes.set(ancestor.alias, { key: ancestor.alias, ...ancestor, children: [] });
+      }
+      const parent = link.ancestors?.[position + 1];
+      if (parent && !nodes.get(ancestor.alias)?.link && !parents.has(ancestor.alias)) {
+        parents.set(ancestor.alias, parent.alias);
+      }
+    }
+  }
+  const roots: LiveNode[] = [];
+  for (const node of [...nodes.values()].sort(compareLiveAliases)) {
+    const parent = parents.get(node.key);
+    const visited = new Set([node.key]);
+    let cursor = parent;
+    while (cursor !== undefined && !visited.has(cursor) && visited.size <= 32) {
+      visited.add(cursor);
+      cursor = parents.get(cursor);
+    }
+    const parentNode = cursor === undefined && parent !== undefined ? nodes.get(parent) : undefined;
+    (parentNode?.children ?? roots).push(node);
+  }
+  return roots;
+}
+
+interface TreeActions {
+  active: ConversationAddress | null;
+  onSelect: (address: ConversationAddress) => void;
+  onInspectActivity?: (address: ConversationAddress, agent: AgentUuid, section: InspectorActivitySection) => void;
+}
+
+function withoutHidden(rows: readonly LiveNode[]): LiveNode[] {
+  return rows.flatMap((row) => {
+    const children = withoutHidden(row.children);
+    return row.link?.chat_view?.hidden ? children : [{ ...row, children }];
+  }).sort(compareLiveAliases);
+}
+
+export function LiveAgentTree({ agents, showHidden, ...actions }: TreeActions & {
+  agents: readonly LiveConversationLink[];
+  showHidden: boolean;
+}) {
+  const tree = useMemo(() => {
+    const rows = visibleTree(agents);
+    return showHidden ? rows : withoutHidden(rows);
+  }, [agents, showHidden]);
+  const render = (node: LiveNode, depth: number) => (
+    <LiveSidebarRow key={node.key} node={node} depth={depth} renderChild={render} {...actions} />
+  );
+  return tree.map((node) => render(node, 0));
+}
+
+function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectActivity }: TreeActions & {
+  node: LiveNode;
+  depth: number;
+  renderChild: (node: LiveNode, depth: number) => React.ReactNode;
+}) {
+  const t = useTranslations("agentRow");
+  const updateView = useLiveChatView()?.updateView;
+  const showToast = useStore((s) => s.showToast);
+  const [updating, setUpdating] = useState(false);
+  const link = node.link;
+  const address = link === undefined ? null : liveConversationAddress(link);
+  const selected = link !== undefined && (active === address || active === link.agent);
+  const label = link ? liveConversationLabel(link) : node.label ? `#${node.alias} · ${node.label}` : `#${node.alias}`;
+  const { hoverOpen, onMouseEnter, onMouseLeave, dismissHover } = useAgentRowHover(node.key, !link);
+  const view = link?.chat_view;
+  const working = link?.status === "running";
+  const titleRef = useSyncedShimmer(working);
+  const mayHide = view && link.capabilities?.set_chat_visibility;
+  const mayMark = view && link.capabilities?.mark_chat_unread;
+  const unreadLabel = view?.manual_unread_revision ? t("statusManualUnread") : t("statusUnread");
+  async function change(change: LiveChatViewChange) {
+    if (!link || !updateView) return;
+    setUpdating(true);
+    try {
+      await updateView(link.agent, change);
+    } catch (error: unknown) {
+      showToast(change.action === "set_chat_visibility"
+        ? t("visibilityFailed", { error: String(error) }) : t("markUnreadFailed"));
+    } finally {
+      setUpdating(false);
+    }
+  }
+  return (
+    <li data-live-agent-alias={node.alias ?? undefined}>
+      <Popover.Root open={hoverOpen}>
+        <ContextMenu>
+          <Popover.Anchor asChild>
+            <ContextMenuTrigger asChild disabled={!updateView || (!mayHide && !mayMark)}>
+              <div className="agent-row-item group relative">
+                <AgentRowPill depth={depth} active={selected}>
+                  {address === null ? <span className={AGENT_ROW_SELECTION_CLASS}>{label}</span> : (
+                    <button
+                      type="button"
+                      aria-current={selected ? "true" : undefined}
+                      onClick={() => {
+                        dismissHover();
+                        onSelect(address);
+                      }}
+                      onMouseEnter={onMouseEnter}
+                      onMouseLeave={onMouseLeave}
+                      className={cn(AGENT_ROW_SELECTION_CLASS, "relative before:absolute before:inset-x-0 before:-inset-y-1")}
+                    >
+                      <span
+                        ref={titleRef}
+                        className={cn("truncate", MIN_W_0, working && "agent-title-working", view?.hidden && "opacity-60")}
+                      >
+                        {label}
+                      </span>
+                      {working ? <span className="sr-only">{t("statusWorking")}</span> : null}
+                    </button>
+                  )}
+                  {link && address !== null && onInspectActivity && (
+                    <RowActivity agent={{
+                      active_schedules_count: link.active_schedules?.length,
+                      active_workers_count: link.active_workers_count,
+                    }} onInspect={(section) => {
+                      dismissHover();
+                      onInspectActivity(address, link.agent, section);
+                    }} />
+                  )}
+                  {view?.unread && (
+                    <span
+                      role="img"
+                      aria-label={unreadLabel}
+                      title={unreadLabel}
+                      data-testid="attention-bar"
+                      className="pointer-events-none absolute right-[10px] top-1/2 h-3.5 w-[2.5px] -translate-y-1/2 rounded-full bg-meiva-sunset-orange"
+                    />
+                  )}
+                </AgentRowPill>
+              </div>
+            </ContextMenuTrigger>
+          </Popover.Anchor>
+          <ContextMenuContent>
+            {mayMark && (
+              <ContextMenuItem onSelect={() => void change({ action: "mark_chat_unread" })} disabled={updating}>
+                <Mail /> {t("menuMarkUnread")}
+              </ContextMenuItem>
+            )}
+            {mayHide && (
+              <ContextMenuItem onSelect={() => void change({ action: "set_chat_visibility", hidden: !view.hidden })} disabled={updating}>
+                {view.hidden ? <Eye /> : <EyeOff />} {view.hidden ? t("unhide") : t("hide")}
+              </ContextMenuItem>
+            )}
+          </ContextMenuContent>
+        </ContextMenu>
+        {hoverOpen && link && <CurrentAgentHoverCard agent={link} displayLabel={label} />}
+      </Popover.Root>
+      {node.children.length > 0 && <ul>{node.children.map((child) => renderChild(child, depth + 1))}</ul>}
+    </li>
+  );
+}

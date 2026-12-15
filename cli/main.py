@@ -337,6 +337,26 @@ def parse_command_args(
     )
 
 
+def _node_command_args(
+    argv: list[str], retained_children: list[subprocess.Popen[bytes]] | None
+) -> argparse.Namespace | None:
+    if not argv or argv[0] != "agents":
+        return None
+    try:
+        connection = parsers.node_connection(argv, os.environ, user_home=Path.home())
+    except (OSError, ValueError) as exc:
+        print(f"meiva agents: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
+    if connection is None:
+        return None
+    from uuid import uuid4
+
+    node_argv, token = connection
+    args = parsers.parse_args(node_argv, retained_children=retained_children, node_token_file=token)
+    args.node_operation_id = uuid4() if getattr(args, "new_operation", False) else None
+    return args
+
+
 @dataclass(frozen=True)
 class _PasswordChoice:
     prompt: bool
@@ -468,6 +488,10 @@ def main(
     retained_children: list[subprocess.Popen[bytes]] | None = None,
 ) -> int:
     """Run one command with the operator event pipeline as its telemetry producer."""
+    node_args = _node_command_args(argv, retained_children)
+    if node_args is not None:
+        return _invoke(node_args)
+
     from base.deploy import start_trace
 
     start_trace.begin(
@@ -546,6 +570,9 @@ def dispatch_command(
     # session) streams its own progress in real time instead of block-buffering it to the end of
     # the log, out of order against its children's unbuffered output.
     ensure_line_buffered_stdio()
+    node_args = _node_command_args(argv, retained_children)
+    if node_args is not None:
+        return _invoke(node_args)
     normalize_process_profile()
     # meiva:note
     # The home this command acts on is read here, once, before anything else. `declared` is the

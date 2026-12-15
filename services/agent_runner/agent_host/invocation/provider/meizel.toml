@@ -1,7 +1,18 @@
-exports = ["claude_record.py", "codex_record.py", "owner_turn.py"]
+exports = ["agy_background_record.py", "agy_mcp_workspace.py", "agy_record.py", "claude_record.py", "codex_record.py", "desktop_mcps.py", "owner_turn.py", "reply_stream.py", "usage_record.py", "work_steps.py"]
 
 [uses]
-"claude_record.py" = []
-"codex_record.py" = []
-"owner_turn.py" = ["codex_record.py"]
-"tests" = ["claude_record.py", "codex_record.py", "owner_turn.py"]
+"agy_background_record.py" = ["agy_record.py"]
+"agy_mcp_workspace.py" = []
+"agy_record.py" = ["work_record.py"]
+"claude_record.py" = ["work_record.py"]
+"codex_record.py" = ["work_record.py"]
+"desktop_mcps.py" = []
+"foreground.py" = ["agy_record.py", "codex_record.py", "reply_stream.py", "work_steps.py"]
+"owner_turn.py" = ["desktop_mcps.py", "foreground.py", "agy_background_record.py", "agy_mcp_workspace.py", "agy_record.py", "codex_record.py", "reply_stream.py", "work_steps.py"]
+"usage_record.py" = ["agy_record.py", "claude_record.py", "codex_record.py"]
+"work_record.py" = ["work_steps.py"]
+"work_steps.py" = []
+"tests" = ["agy_background_record.py", "agy_record.py", "claude_record.py", "codex_record.py", "desktop_mcps.py", "foreground.py", "owner_turn.py", "reply_stream.py", "work_steps.py"]
+
+[roots]
+"agy_mcp_workspace.py" = { kinds = ["argv", "environ"], why = "stdio entry receives the fixed tool names and owner SDK address from the ACP session descriptor" }

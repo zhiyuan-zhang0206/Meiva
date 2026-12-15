@@ -90,13 +90,8 @@ Classification analysis errors fail the required backend check as well. Each cla
 invocation keeps its base and changed-path evidence in a private temporary directory,
 removed on success or failure; concurrent invocations cannot replace each other's inputs.
 
-The existing e2e-env-guard job is outside this selection path. It continues to
-run its complete tests/e2e/ package plus tests/harness/test_home_isolation.py in one
-serial process whenever either side changes; no selector output feeds it. The
-e2e shards, hosted e2e and e2e-env-guard jobs run for every diff that is not
-documentation-only (the `classify` job marks any non-documentation path outside
-ui/web/ as backend), so a tests/e2e/ change never depends on the backend subset
-to be exercised.
+The e2e job runs the Node HTTP gateway process tests and the browser layout
+tests. Its scope check runs independently of the backend subset selector.
 
 ## Path classes
 

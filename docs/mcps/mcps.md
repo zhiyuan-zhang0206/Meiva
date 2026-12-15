@@ -2,7 +2,7 @@
 
 This node covers Meiva's agents as MCP clients. The inbound direction (external
 clients driving the cluster) is the gateway `/mcp` endpoint:
-[Gateway /mcp endpoint — a thin forwarder onto the HTTP API](../../gateway/mcp_server/docs/mcp-endpoint/mcp-endpoint.md).
+Gateway /mcp endpoint — a thin forwarder onto the HTTP API.
 
 ## What It Is
 MCP (Model Context Protocol) integrations let agents call external tool servers. Agents invoke tools as `meiva.mcps.<server>.<tool>(...)` — calls serialize into **custom newline-delimited JSON** (`{id,method,params}` → `{id,ok,result|error}`, `meiva/mcps/_daemon.py`) over a Unix socket to the **shared per-machine MCP daemon** (ops roster session "mcp-daemon", watchdog-managed) managing connections to each server. **Standard JSON-RPC is only used for the daemon↔MCP server hop** — over stdio for local servers (`command`) or Streamable HTTP for remote ones (`url`).
@@ -30,7 +30,7 @@ The four `.mcp.json` layers, `~/.meiva/mcp_enabled.json` enable control, `requir
 Native vs installed (mirroring skills), the relative-path `.mcp.json` startup form, per-layer `server_cwd`, and why not `uv run`: [MCP Installation & Startup Form](installation-startup.md).
 
 ## Key Dependencies
-- [Gateway /mcp endpoint — a thin forwarder onto the HTTP API](../../gateway/mcp_server/docs/mcp-endpoint/mcp-endpoint.md) — the inbound direction: this cluster AS an MCP server (gateway `/mcp`)
+- Gateway /mcp endpoint — a thin forwarder onto the HTTP API — the inbound direction: this cluster AS an MCP server (gateway `/mcp`)
 - [MCP Daemon](../../agent/docs/mcp-daemon.md) — MCP daemon subprocess management
 - [Agent State](../../agent/docs/state.md) — agent identity for socket path
 

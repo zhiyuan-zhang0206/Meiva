@@ -1,0 +1,21 @@
+exports = ["api.ts", "live.ts", "live-wire.ts", "node-session-test-mock.ts", "owner-files.ts"]
+
+[uses]
+"api.test.ts" = ["api.ts", "node-session-test-mock.ts"]
+"api.ts" = ["live-stream.ts", "live.ts", "live-wire.ts", "status.ts"]
+
+"live.test.ts" = ["api.ts", "live-wire.ts", "node-session-test-mock.ts"]
+"live.ts" = ["live-question-wire.ts", "live-stream.ts", "live-wire.ts", "owner-files.ts", "view-wire.ts", "wire-values.ts"]
+"live-question-wire.ts" = ["wire-values.ts"]
+"live-stream.test.ts" = ["live-stream.ts"]
+"inbox-wire.ts" = ["wire-values.ts"]
+"live-wire.ts" = ["inbox-wire.ts", "view-wire.ts", "wire-values.ts"]
+"owner-files.ts" = ["inbox-wire.ts"]
+"view-wire.ts" = ["wire-values.ts"]
+
+[purity]
+"inbox-wire.ts" = "strict"
+"live-question-wire.ts" = "strict"
+"view-wire.ts" = "strict"
+"live-wire.ts" = "strict"
+"wire-values.ts" = "strict"

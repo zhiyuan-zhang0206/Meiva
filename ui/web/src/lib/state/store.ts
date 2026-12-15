@@ -1,6 +1,7 @@
 "use client";
 
 import { create } from "zustand";
+import type { ConversationAddress } from "../contracts/types";
 
 import {
   onlyOpen,
@@ -19,8 +20,8 @@ const toastState: { timer: ReturnType<typeof setTimeout> | null } = { timer: nul
 
 interface UISlice {
   /** Currently selected agent/thread ID */
-  activeId: number | null;
-  setActiveId: (id: number | null) => void;
+  activeId: ConversationAddress | null;
+  setActiveId: (id: ConversationAddress | null) => void;
 
   /** Monotonic token — value change steals focus to the composer textarea */
   composerFocusToken: number;
@@ -34,6 +35,9 @@ interface UISlice {
   // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
   readingAgentId: number | null;
   setReadingAgentId: (id: number | null) => void;
+
+  showHiddenLiveAgents: boolean;
+  setShowHiddenLiveAgents: (show: boolean) => void;
 
   /** Mobile sidebar drawer toggle */
   mobileSidebarOpen: boolean;
@@ -71,12 +75,12 @@ interface UISlice {
   // meiva:note
   // The question panel's disclosure state and answer drafts survive agent switches in this tab.
   // meiva:link ui/web/src/docs/frontend-state/shared-context/questions.md
-  questionPanelCollapsed: Readonly<Record<number, boolean | undefined>>;
-  toggleQuestionPanel: (agentId: number) => void;
+  questionPanelCollapsed: Readonly<Record<string | number, boolean | undefined>>;
+  toggleQuestionPanel: (agentId: string | number) => void;
   questionDrafts: QuestionDrafts;
-  setQuestionDraft: (agentId: number, questionId: number, draft: QuestionDraft) => void;
-  clearQuestionDrafts: (agentId: number, questionIds: readonly number[]) => void;
-  pruneQuestionDrafts: (agentId: number, openIds: readonly number[]) => void;
+  setQuestionDraft: (agentId: string | number, questionId: number, draft: QuestionDraft) => void;
+  clearQuestionDrafts: (agentId: string | number, questionIds: readonly number[]) => void;
+  pruneQuestionDrafts: (agentId: string | number, openIds: readonly number[]) => void;
 }
 
 // =============================================================
@@ -130,6 +134,8 @@ export const useStore = create<Store>()((set) => ({
 
   readingAgentId: null,
   setReadingAgentId: (id) => set({ readingAgentId: id }),
+  showHiddenLiveAgents: false,
+  setShowHiddenLiveAgents: (show) => set({ showHiddenLiveAgents: show }),
 
   mobileSidebarOpen: false,
   setMobileSidebarOpen: (open) => set({ mobileSidebarOpen: open }),

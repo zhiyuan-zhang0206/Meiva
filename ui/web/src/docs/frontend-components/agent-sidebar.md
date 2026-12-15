@@ -60,6 +60,16 @@ below:
   These are facts beside the usage numbers, not a quota meter and not a reminder;
   the hourly report carries the same numbers to the agents subscribed to it.
 
+In archived Chat, the same popover reads the authenticated signed usage snapshot from
+`/api/node/status/usage`. Its seven windows end at the displayed snapshot time, and
+changing the window applies only to the open application. The cards distinguish an
+observed zero from a missing metric. **Balances** reads configured subscription
+quotas through a separate authenticated Node route. It marks the last measured
+percentage stale at its freshness or reset deadline and shows missing readings
+as unavailable. Changing the Usage window leaves the subscription quotas intact.
+Attention remains unavailable in this view. Retry is available when the usage
+snapshot cannot be read.
+
 The popover clips (`overflow-hidden`) and its content sits in a `ScrollArea` whose
 viewport is capped at the popover's available height, so a short panel hugs its
 content and a tall one scrolls with the shared overlay scrollbar.
@@ -122,7 +132,11 @@ padding, keeping activity icons horizontally aligned whether or not the row has
 an attention bar.
 Only Sub-Agents (`Bot`) displays its numeric count as a lower-right corner badge, while Background Shells and Schedules render icon-only and keep their exact counts in hover/accessibility labels (`title`, `aria-label`, `sr-only`).
 They select the agent, open the Inspector and focus the matching subsection
-after the live snapshot arrives. Attention state is decided by `agentAttention`
+after the live snapshot arrives. Current Chat renders the clock only when the
+Agent's Owner reports active schedules in the live roster. Clicking the clock
+selects that Agent, closes the mobile drawer when present and focuses Schedules
+in the Inspector. Receiving a machine schedule's work does not add a clock.
+Attention state is decided by `agentAttention`
 (`lib/agents/agent-attention.ts`): on the sidebar row itself, both an unresolved
 structured question and `has_unread_user_messages` render a unified pending visual —
 a Sunset Orange (`--meiva-sunset-orange`, `#ED8755`) `2.5px × 14px` vertical bar

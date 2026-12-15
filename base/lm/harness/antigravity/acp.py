@@ -56,7 +56,13 @@ class ToolCall:
 
     @classmethod
     def from_update(
-        cls, update: dict[str, object], *, turn_id: str, tool_id: str, block: str | None = None
+        cls,
+        update: dict[str, object],
+        *,
+        turn_id: str,
+        tool_id: str,
+        block: str | None = None,
+        input_key: str | None = None,
     ) -> ToolCall:
         name = update.get("name") or update.get("title")
         raw = update.get("rawInput", update.get("args"))
@@ -67,6 +73,7 @@ class ToolCall:
                 name if isinstance(name, str) else "unknown",
                 raw if is_object_dict(raw) else {},
                 block=block,
+                record_input_key=input_key,
             )
         )
 
@@ -114,6 +121,15 @@ _HIDDEN_SYSTEM_BLOCK = re.compile(
 _ENVELOPE = re.compile(
     r"\A\[Message\] timestamp=(\S+) sender=(\S+) priority=(\S+) content=(.*)\Z", re.DOTALL
 )
+_SYSTEM_MESSAGE_PREFACE = (
+    "The following is a <SYSTEM_MESSAGE> not actually sent by the user. "
+    "It is provided by the system as important information to pay attention to."
+)
+_NATIVE_WRAPPED_MESSAGE = re.compile(
+    rf"(?:{re.escape(_SYSTEM_MESSAGE_PREFACE)}\s*)?"
+    r"<SYSTEM_MESSAGE>\s*(\[Message\].*?)\s*</SYSTEM_MESSAGE>",
+    re.DOTALL,
+)
 _TASK_SENDER = re.compile(r"/task-\d+\Z")
 _TASK_FINISHED = 'Task id "'
 _TASK_STILL_RUNNING = "Background command is still running after "
@@ -126,11 +142,15 @@ class SystemNotice:
     sender: str
 
 
-def classify_system_message(content: str) -> SystemNotice | None:
+def classify_system_message(content: str, *, exact_envelope: bool = False) -> SystemNotice | None:
     if "[Notice]" in content and _RESTART_MARKER in content:
         return None
-    wrapped = re.search(
-        r"<SYSTEM_MESSAGE>\s*(\[Message\].*?)\s*</SYSTEM_MESSAGE>", content, re.DOTALL
+    wrapped = (
+        _NATIVE_WRAPPED_MESSAGE.fullmatch(content.strip())
+        if exact_envelope
+        else re.search(
+            r"<SYSTEM_MESSAGE>\s*(\[Message\].*?)\s*</SYSTEM_MESSAGE>", content, re.DOTALL
+        )
     )
     envelope = wrapped.group(1) if wrapped is not None else content
     found = _ENVELOPE.match(envelope)

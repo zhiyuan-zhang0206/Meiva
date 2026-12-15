@@ -108,10 +108,10 @@ describe("InspectorPanel", () => {
     expect(screen.queryByText("agent-a-private-shell")).toBeNull();
     expect(screen.queryByText("agent-a-host")).toBeNull();
     expect(screen.queryByText("agent-a-secret-flag")).toBeNull();
-    expect(screen.getByLabelText("Liveness loading")).toBeTruthy();
+    expect(screen.getByLabelText("Configuration loading")).toBeTruthy();
 
     resolveAgentB?.(liveFixture({ agent_id: 2, machine: "agent-b-host", shells: [], config_overlay: {} }));
-    await waitFor(() => expect(screen.queryByLabelText("Liveness loading")).toBeNull());
+    await waitFor(() => expect(screen.queryByLabelText("Configuration loading")).toBeNull());
     expect(screen.getByText("agent-b-host")).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Background Shells" })).toBeNull();
     expect(screen.getByText("Configuration")).toBeTruthy();
@@ -138,8 +138,11 @@ describe("InspectorPanel", () => {
 
     const overlaySection = screen.getByText("Configuration").closest("section");
     expect(overlaySection).not.toBeNull();
+    expect(within(overlaySection!).getByText("Machine")).toBeTruthy();
+    expect(within(overlaySection!).getByText("test-host")).toBeTruthy();
     expect(within(overlaySection!).getByText("Harness")).toBeTruthy();
     expect(within(overlaySection!).getByText("Model")).toBeTruthy();
+    expect(within(overlaySection!).getByText("Effort")).toBeTruthy();
     expect(within(overlaySection!).getByText("Claude Opus 4.8")).toBeTruthy();
     expect(within(overlaySection!).queryByText("llm_model")).toBeNull();
     expect(within(overlaySection!).getByText("0.7")).toBeTruthy();
@@ -161,7 +164,8 @@ describe("InspectorPanel", () => {
     expect(screen.queryByText("8m")).toBeNull();
     expect(screen.queryByText("Idle")).toBeNull();
 
-    expect(screen.getByText("Liveness")).toBeTruthy();
+    expect(screen.queryByText("Liveness")).toBeNull();
+    expect(screen.queryByText("Created")).toBeNull();
     expect(screen.queryByText("State")).toBeNull();
     expect(screen.queryByText("Next heartbeat")).toBeNull();
     expect(screen.queryByText("Last pause")).toBeNull();
@@ -181,14 +185,14 @@ describe("InspectorPanel", () => {
 
     render(<InspectorPanel agentId={1} />, qc);
 
-    const liveness = screen.getByLabelText("Liveness loading");
-    expect(liveness.getAttribute("aria-busy")).toBe("true");
-    expect(screen.queryByText("Liveness")).toBeNull();
-    for (const label of ["Created", "Machine", "Status"]) {
-      expect(within(liveness).queryByText(label)).toBeNull();
+    const configuration = screen.getByLabelText("Configuration loading");
+    expect(configuration.getAttribute("aria-busy")).toBe("true");
+    expect(screen.queryByText("Configuration")).toBeNull();
+    for (const label of ["Machine", "Harness", "Model", "Effort"]) {
+      expect(within(configuration).queryByText(label)).toBeNull();
     }
-    expect(liveness.querySelectorAll(".animate-spin")).toHaveLength(1);
-    expect(liveness.querySelectorAll(".animate-pulse")).toHaveLength(0);
+    expect(configuration.querySelectorAll(".animate-spin")).toHaveLength(1);
+    expect(configuration.querySelectorAll(".animate-pulse")).toHaveLength(0);
 
     const activity = screen.getByLabelText("Activity loading");
     expect(activity.getAttribute("aria-busy")).toBe("true");
@@ -201,13 +205,13 @@ describe("InspectorPanel", () => {
 
     expect(screen.queryByText("Page")).toBeNull();
     expect(screen.queryByText("Background Shells")).toBeNull();
-    expect(screen.queryByText("Configuration")).toBeNull();
+    expect(screen.queryByText("Liveness")).toBeNull();
     expect(screen.queryByText("Context")).toBeNull();
     expect(screen.queryByText("Notice")).toBeNull();
     expect(screen.queryByText("Loading…")).toBeNull();
   });
 
-  it("keeps Liveness and Activity section DOM nodes mounted in place across initial resolve and window switches without metric skeleton cards", async () => {
+  it("keeps Configuration and Activity section DOM nodes mounted in place across initial resolve and window switches without metric skeleton cards", async () => {
     let releaseLive: (v: AgentInspectLive) => void = () => undefined;
     let releaseWindowed: (v: AgentInspectStatistics) => void = () => undefined;
     getAgentInspectLive.mockReturnValue(
@@ -226,8 +230,8 @@ describe("InspectorPanel", () => {
 
     render(<InspectorPanel agentId={1} />);
 
-    const livenessSection = screen.getByLabelText("Liveness loading");
-    expect(within(livenessSection).queryByText("Created")).toBeNull();
+    const configSection = screen.getByLabelText("Configuration loading");
+    expect(within(configSection).queryByText("Machine")).toBeNull();
     const activitySection = screen.getByLabelText("Activity loading");
     expect(within(activitySection).queryByText("Cost (API)")).toBeNull();
 
@@ -237,8 +241,8 @@ describe("InspectorPanel", () => {
     await waitFor(() => expect(screen.getByText("$0.4213")).toBeTruthy());
     await waitFor(() => expect(screen.getByText("test-host")).toBeTruthy());
 
-    expect(screen.getByText("Liveness").closest("section")).toBe(livenessSection);
-    expect(within(livenessSection).getByText("Created")).toBeTruthy();
+    expect(screen.getByText("Configuration").closest("section")).toBe(configSection);
+    expect(within(configSection).getByText("Machine")).toBeTruthy();
     expect(screen.getByText("Activity").closest("section")).toBe(activitySection);
     expect(within(activitySection).getByText("Cost (API)")).toBeTruthy();
 
@@ -259,13 +263,13 @@ describe("InspectorPanel", () => {
     render(<InspectorPanel agentId={1} />);
 
     await waitFor(() => expect(screen.getByText("dev-server")).toBeTruthy());
-    expect(screen.queryByLabelText("Liveness loading")).toBeNull();
+    expect(screen.queryByLabelText("Configuration loading")).toBeNull();
     expect(screen.getByLabelText("Activity loading")).toBeTruthy();
 
     releaseWindowed(fixture({ window_hours: 24 }));
     await waitFor(() => expect(screen.getByText("$0.4213")).toBeTruthy());
     expect(screen.queryByLabelText("Activity loading")).toBeNull();
-    expect(screen.queryByLabelText("Liveness loading")).toBeNull();
+    expect(screen.queryByLabelText("Configuration loading")).toBeNull();
   });
 
   it("a current-state failure leaves statistics available", async () => {
@@ -509,7 +513,8 @@ describe("InspectorPanel", () => {
     const clusterButton = within(section!).getByText("cluster-watchdog").closest("button")!;
     expect(clusterButton.querySelector(".agent-title-working")?.textContent).toBe("cluster-watchdog");
     expect(within(clusterButton).getByTestId("schedule-scope-cluster").textContent).toBe("Cluster");
-    const clusterTiming = within(clusterButton).getByText("every 5m · in 5m");
+    const clusterTiming = within(clusterButton).getByText("in 5m").parentElement!;
+    expect(clusterTiming.textContent).toBe("every 5m · in 5m");
     expect(clusterTiming.className).toContain("text-muted-foreground");
     expect(clusterButton.getAttribute("title")).toContain("cron */5 * * * *");
     expect(clusterButton.getAttribute("title")).toContain("gateway");
@@ -536,7 +541,7 @@ describe("InspectorPanel", () => {
     const dailyButton = within(section!).getByText("daily-digest").closest("button")!;
     expect(dailyButton.querySelector(".agent-title-working")).toBeNull();
     expect(within(dailyButton).queryByTestId("schedule-scope-cluster")).toBeNull();
-    expect(within(dailyButton).getByText("daily · in 4h")).toBeTruthy();
+    expect(within(dailyButton).getByText("in 4h").parentElement?.textContent).toBe("daily · in 4h");
     fireEvent.click(dailyButton);
     expect(useStore.getState().settingsModal).toEqual({
       open: true,
@@ -545,7 +550,7 @@ describe("InspectorPanel", () => {
     });
 
     const onceButton = within(section!).getByText("one-shot-check").closest("button")!;
-    expect(within(onceButton).getByText("once · in 30m")).toBeTruthy();
+    expect(within(onceButton).getByText("in 30m").parentElement?.textContent).toBe("once · in 30m");
 
     const pausedButton = within(section!).getByText("paused-job").closest("button")!;
     expect(pausedButton.querySelector(".agent-title-working")).toBeNull();

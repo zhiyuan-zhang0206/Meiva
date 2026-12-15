@@ -2,10 +2,13 @@ from datetime import UTC, datetime
 from hashlib import sha256
 from sqlite3 import Connection
 from typing import Annotated, Literal, Self
+from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from base.agents.incarnation.identity import parse_agent_uuid
 from base.clock.recurring import CronExprError, RecurringTrigger, validate_timezone
+from base.cluster.authority.peer_contract.trust import body_digest, canonical_json
 from base.host.boundary.untyped import object_of, object_sequence
 
 _SCHEMA = """
@@ -16,6 +19,18 @@ CREATE TABLE IF NOT EXISTS owner_schedule_definitions (
 """
 _DefinitionID = Annotated[int, Field(gt=0, le=2**63 - 1)]
 _EnvironmentName = Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
+
+
+class ScheduleWake(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+
+    agent: UUID
+    content: str
+
+    @field_validator("agent")
+    @classmethod
+    def _uuid_v7(cls, value: UUID) -> UUID:
+        return parse_agent_uuid(value)
 
 
 class OwnerScheduleDefinition(BaseModel):
@@ -32,6 +47,7 @@ class OwnerScheduleDefinition(BaseModel):
     interval_seconds: int | None
     timezone: str
     secret_env_vars: tuple[_EnvironmentName, ...]
+    wake: ScheduleWake | None = None
 
     @field_validator("next_launch_at", "run_at")
     @classmethod
@@ -50,8 +66,6 @@ class OwnerScheduleDefinition(BaseModel):
                 or self.interval_seconds is not None
             ):
                 raise ValueError("an at schedule requires run_at and has no recurrence")
-            if self.enabled and self.run_at != self.next_launch_at:
-                raise ValueError("the at schedule cursor must match its configured fire")
         else:
             if self.run_at is not None:
                 raise ValueError("a recurring schedule cannot have run_at")
@@ -66,6 +80,22 @@ class OwnerScheduleDefinition(BaseModel):
     @property
     def script_digest(self) -> str:
         return sha256(self.script.encode("utf-8")).hexdigest()
+
+    @property
+    def approval_digest(self) -> str:
+        wake = self.wake
+        if wake is None:
+            return self.script_digest
+        return body_digest(
+            canonical_json(
+                {
+                    "domain": "meiva.schedule-wake.v1",
+                    "script": self.script_digest,
+                    "target": str(wake.agent),
+                    "content": wake.content,
+                }
+            )
+        )
 
     def recurring(self) -> RecurringTrigger:
         if self.trigger_kind == "at":
@@ -113,13 +143,13 @@ def import_owner_schedule(conn: Connection, definition: OwnerScheduleDefinition)
         return
     _ = conn.execute(
         "INSERT INTO owner_schedule_definitions (schedule_id, definition_json) VALUES (?, ?)",
-        (definition.schedule_id, definition.model_dump_json()),
+        (definition.schedule_id, definition.model_dump_json(exclude_unset=True)),
     )
 
 
 def advance_owner_schedule(
     conn: Connection, definition: OwnerScheduleDefinition, *, finished_at: datetime
-) -> None:
+) -> OwnerScheduleDefinition:
     if not conn.in_transaction:
         raise RuntimeError("schedule advancement must share the owner transaction")
     if definition.next_launch_at is None or finished_at.utcoffset() is None:
@@ -137,10 +167,15 @@ def advance_owner_schedule(
     cursor = conn.execute(
         "UPDATE owner_schedule_definitions SET definition_json = ? "
         "WHERE schedule_id = ? AND definition_json = ?",
-        (updated.model_dump_json(), definition.schedule_id, definition.model_dump_json()),
+        (
+            updated.model_dump_json(exclude_unset=True),
+            definition.schedule_id,
+            definition.model_dump_json(exclude_unset=True),
+        ),
     )
     if cursor.rowcount != 1:
         raise RuntimeError("schedule definition changed before cursor advancement")
+    return updated
 
 
 def _has_schema(conn: Connection) -> bool:

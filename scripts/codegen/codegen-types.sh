@@ -1,12 +1,12 @@
 #!/bin/bash
 # Codegen `ui/web/src/lib/contracts/types-generated.ts` synced from Pydantic schemas —
-# single source of truth. Changing a Pydantic model (gateway/schemas/ etc.)
+# single source of truth. Changing a Pydantic contract model
 # requires running this command to regenerate; otherwise the frontend uses
 # the old schema.
 #
 # Steps:
 #   1. .venv/bin/python scripts/codegen/dump_openapi.py -> ui/web/openapi.json
-#      (FastAPI app.openapi() exports Pydantic models as an OpenAPI 3.1 spec)
+#      (the standalone exporter writes Pydantic components as OpenAPI 3.1)
 #   2. node scripts/codegen/typescript-types.mjs ui/web/openapi.json <output.ts>
 #      (OpenAPI spec -> TypeScript types, components["schemas"]["X"] shape)
 #

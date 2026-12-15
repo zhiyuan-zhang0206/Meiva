@@ -1,0 +1,84 @@
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+
+
+def resolve_entry_target(
+    home: Path,
+    *,
+    config: Path | None = None,
+    extra_args: Sequence[str] = (),
+) -> tuple[Path, list[str], Path]:
+    resolved_home = home.resolve()
+    current_dir = resolved_home / "current"
+    if not current_dir.exists():
+        raise FileNotFoundError(f"Current release link does not exist: {current_dir}")
+    release_root = current_dir.resolve()
+    source_link = release_root / "source"
+    source_root = source_link.resolve() if source_link.exists() else release_root
+    if not (
+        source_root / "services" / "agent_runner" / "agent_host" / "invocation" / "owner_runtime"
+    ).is_dir():
+        raise FileNotFoundError(f"Release source directory is invalid: {source_root}")
+    venv_python = release_root / ".venv" / "bin" / "python"
+    if not venv_python.exists():
+        venv_python = source_root / ".venv" / "bin" / "python"
+    if not venv_python.exists():
+        raise FileNotFoundError(f"Release virtualenv python not found under {release_root}")
+    config_path = (resolved_home / "node.json") if config is None else config.resolve()
+    cmd = [
+        str(venv_python),
+        "-m",
+        "services.agent_runner.agent_host.invocation.owner_runtime",
+        "--home",
+        str(resolved_home),
+        "--config",
+        str(config_path),
+        *extra_args,
+    ]
+    return venv_python, cmd, source_root
+
+
+def build_entry_env(
+    base_env: Mapping[str, str], *, source_root: Path, home: Path
+) -> dict[str, str]:
+    env = dict(base_env)
+    prior_pp = env.get("PYTHONPATH", "")
+    parts = [str(source_root)]
+    if prior_pp:
+        parts.append(prior_pp)
+    env["PYTHONPATH"] = os.pathsep.join(parts)
+    _ = env.setdefault("MEIVA_HOME", str(home.resolve()))
+    return env
+
+
+class _EntryArgs(argparse.Namespace):
+    home: Path
+    config: Path | None
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(
+        description="Dynamic launchd entrypoint resolving <home>/current symlink."
+    )
+    _ = parser.add_argument("--home", type=Path, default=Path.home() / ".meiva" / "host")
+    _ = parser.add_argument("--config", type=Path, default=None)
+    args = _EntryArgs()
+    _namespace, remaining = parser.parse_known_args(
+        list(sys.argv[1:] if argv is None else argv), namespace=args
+    )
+    if remaining and remaining[0] == "--":
+        remaining = remaining[1:]
+    python_bin, cmd, source_root = resolve_entry_target(
+        args.home, config=args.config, extra_args=remaining
+    )
+    env = build_entry_env(os.environ, source_root=source_root, home=args.home)
+    os.execve(str(python_bin), cmd, env)  # noqa: S606 - explicit validated release venv python
+
+
+if __name__ == "__main__":
+    main()

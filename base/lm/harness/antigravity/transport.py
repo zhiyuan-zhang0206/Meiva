@@ -36,6 +36,7 @@ from base.lm.harness.antigravity.trajectory import (
 )
 from base.lm.harness.antigravity.transcript.window import session_file
 from base.lm.harness.cancel import CancelReport, Sweep, observed_cancel
+from base.lm.harness.delivery import HarnessInput, InputBlock, TextBlock
 from base.lm.harness.events import SessionFailed, StreamEnd, StreamEndReason
 from base.lm.harness.process import (
     ChildProbe,
@@ -45,6 +46,8 @@ from base.lm.harness.process import (
 from base.lm.harness.session.acp.transport import (
     MAX_FRAME_BYTES,
     AcpTransport,
+    StdioMcpServer,
+    StdioMcpToolScope,
     StreamEndError,
 )
 from base.lm.harness.session.acp.transport import (
@@ -88,11 +91,14 @@ class AgyTransport:
         generation_id: str,
         clock: WaitClock,
         max_frame_bytes: int = MAX_FRAME_BYTES,
+        mcp_scopes: tuple[StdioMcpToolScope, ...] = (),
     ) -> None:
         if not generation_id:
             raise ValueError("an ACP transport requires a process generation ID")
         self._config = config
         self._clock = clock
+        self._mcp_scopes = mcp_scopes
+        self._accepts_prompt_images = True
         self._environ = dict(environ)
         self._process_marker = ("MEIVA_AGY_GEN_ID", generation_id)
         csrf_seed = self._environ.get("MEIVA_HARNESS_HANDLE") or str(config.cwd)
@@ -139,11 +145,17 @@ class AgyTransport:
         owner_uid: int,
         generation_id: str,
         clock: WaitClock,
+        mcp_scopes: tuple[StdioMcpToolScope, ...] = (),
     ) -> AgyTransport:
         resolved = resolve_harness_binary(config.executable[0], path_env=environ.get("PATH"))
         config = replace(config, executable=(resolved, *config.executable[1:]))
         return cls(
-            config, environ=environ, owner_uid=owner_uid, generation_id=generation_id, clock=clock
+            config,
+            environ=environ,
+            owner_uid=owner_uid,
+            generation_id=generation_id,
+            clock=clock,
+            mcp_scopes=mcp_scopes,
         )
 
     @property
@@ -197,15 +209,37 @@ class AgyTransport:
                 "antigravity stderr: {}", text, agent_id=self._agent_id, harness="antigravity"
             )
 
-    async def open_session(self, *, resume: str | None) -> str:
+    def prompt_input(self, item: HarnessInput) -> tuple[InputBlock, ...]:
+        if self._accepts_prompt_images:
+            return item.blocks
+        text = tuple(block for block in item.blocks if isinstance(block, TextBlock))
+        if not text:
+            raise ValueError("Antigravity does not accept an image-only prompt")
+        return text
+
+    async def open_session(
+        self, *, resume: str | None, mcp_servers: tuple[StdioMcpServer, ...] = ()
+    ) -> str:
         opening = self._clock.monotonic()
         try:
             initialized = await self.acp.initialize()
         except (TransportClosedError, OSError) as exc:
             raise await self._startup_error(exc) from exc
         require_steering_version(initialized)
+        caps = initialized.get("agentCapabilities")
+        prompt = caps.get("promptCapabilities") if is_object_dict(caps) else None
+        self._accepts_prompt_images = not (is_object_dict(prompt) and prompt.get("image") is False)
         initialized_at = self._clock.monotonic()
-        session_id = await self.acp.open_session(resume=resume)
+        scopes = self._mcp_scopes
+        metadata: dict[str, object] | None = None
+        if scopes:
+            if mcp_servers:
+                raise ValueError("An Antigravity MCP tool scope owns the session server list")
+            mcp_servers = tuple(dict.fromkeys(scope.server for scope in scopes))
+            metadata = {"antigravity": {"eagerMcpServers": [server.name for server in mcp_servers]}}
+        session_id = await self.acp.open_session(
+            resume=resume, mcp_servers=mcp_servers, metadata=metadata
+        )
         opened_at = self._clock.monotonic()
         _ = await self.acp.request(
             "session/set_model", {"sessionId": session_id, "modelId": self._config.model}
@@ -271,6 +305,19 @@ class AgyTransport:
 
     def reject_permission(self, request_id: int | str, params: dict[str, object]) -> None:
         self.acp.respond(request_id, _permission_outcome(params))
+
+    def grant_scoped_permission(self, request_id: int | str, params: dict[str, object]) -> bool:
+        session, pid = self.conversation_id, self.pid
+        if session is None or pid is None:
+            return False
+        for scope in self._mcp_scopes:
+            option = scope.option(params, session)
+            if option is not None and scope.authorize(pid, session):
+                self.acp.respond(
+                    request_id, {"outcome": {"outcome": "selected", "optionId": option}}
+                )
+                return True
+        return False
 
     async def flush_prompt(self) -> None:
         async with asyncio.timeout(self._config.prompt_write_seconds):

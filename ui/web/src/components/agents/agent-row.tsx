@@ -36,6 +36,7 @@ import {
   AGENT_HOVER_WARMUP_MS,
   AgentHoverCard,
   AgentHoverGroup,
+  CurrentAgentHoverCard,
   useAgentRowHover,
 } from "./agent-hover-card";
 import { RowActivity } from "./row-activity";
@@ -45,6 +46,8 @@ export {
   AGENT_HOVER_OPEN_DELAY_MS,
   AGENT_HOVER_WARMUP_MS,
   AgentHoverGroup,
+  CurrentAgentHoverCard,
+  useAgentRowHover,
 };
 
 // Radix Dialog is needed only after an advanced prompt-taking menu action;
@@ -92,12 +95,7 @@ const BAR_X_BASE = 19;
  *  vertical bar so the lineage column is contiguous from top to bottom.
  *  In dark mode /20 alpha is too faint on the sidebar bg to be visible;
  *  bump to /40 so it stands out from the row. */
-function TreeGuides({
-  depth,
-}: {
-  depth: number;
-  ancestorsIsLast: readonly boolean[];
-}) {
+function TreeGuides({ depth }: { depth: number }) {
   if (depth === 0) return null;
   const bars: React.ReactNode[] = [];
   for (let d = 0; d < depth; d++) {
@@ -116,13 +114,35 @@ function TreeGuides({
 }
 
 
+export const AGENT_ROW_SELECTION_CLASS = cn(
+  FLEX, MIN_W_0, FLEX_1,
+  "cursor-default select-none items-center gap-2 text-left min-h-5 pointer-coarse:min-h-6 [-webkit-touch-callout:none]",
+);
+
+export function AgentRowPill({ depth, active, children }: { depth: number; active: boolean; children: React.ReactNode }) {
+  const visibleDepth = Math.min(depth, MAX_VISIBLE_DEPTH);
+  return (
+    <>
+      <TreeGuides depth={visibleDepth} />
+      <div
+        className={cn(
+          FLEX, "agent-row-pill w-full items-center pr-3 font-mono text-xs leading-4",
+          active && "agent-row-pill-active bg-sidebar-accent text-sidebar-accent-foreground",
+        )}
+        style={{ paddingLeft: `min(${10 + visibleDepth * INDENT}px, 30%)` }}
+      >
+        {children}
+      </div>
+    </>
+  );
+}
+
 export function AgentRow({
   agent,
   label,
   active,
   pending,
   depth,
-  ancestorsIsLast,
   onSelect,
   onMarkUnread,
   onInspect,
@@ -152,8 +172,6 @@ export function AgentRow({
 
   // #ID and label coexist, complementing each other: `#180 · screen-permission` or `#180` (when there's no label)
   const displayLabel = label ? `#${agent.agent_id} · ${label}` : `#${agent.agent_id}`;
-  const visibleDepth = Math.min(depth, MAX_VISIBLE_DEPTH);
-  const indentPx = visibleDepth * INDENT;
   const titleRef = useSyncedShimmer(working && !editing);
 
   const submit = () => {
@@ -208,20 +226,7 @@ export function AgentRow({
       <Popover.Anchor asChild>
       <ContextMenuTrigger asChild>
         <li className="agent-row-item group relative">
-          {/* Adjacent rows' bars at the same x naturally stack into a
-              continuous vertical line — this is why the "path" looks
-              contiguous, and the hard reason buttons can't be
-              position:relative (positioned elements paint after bars,
-              covering them). */}
-          <TreeGuides depth={visibleDepth} ancestorsIsLast={ancestorsIsLast} />
-          <div
-            className={cn(
-              FLEX,
-              "agent-row-pill w-full items-center pr-3 font-mono text-xs leading-4",
-              active && "agent-row-pill-active bg-sidebar-accent text-sidebar-accent-foreground",
-            )}
-            style={{ paddingLeft: `min(${10 + indentPx}px, 30%)` }}
-          >
+          <AgentRowPill depth={depth} active={active}>
             <Selection
               type={editing ? undefined : "button"}
               onClick={editing ? undefined : () => {
@@ -231,7 +236,7 @@ export function AgentRow({
               onMouseEnter={onMouseEnter}
               onMouseLeave={onMouseLeave}
               onContextMenu={dismissHover}
-              className={cn(FLEX, MIN_W_0, FLEX_1, "cursor-default select-none items-center gap-2 text-left min-h-5 pointer-coarse:min-h-6 [-webkit-touch-callout:none]",
+              className={cn(AGENT_ROW_SELECTION_CLASS,
                 !editing && "relative before:absolute before:inset-x-0 before:-inset-y-1",
               )}
             >
@@ -323,7 +328,7 @@ export function AgentRow({
                 )}
               />
             ) : null}
-          </div>
+          </AgentRowPill>
         </li>
       </ContextMenuTrigger>
       </Popover.Anchor>

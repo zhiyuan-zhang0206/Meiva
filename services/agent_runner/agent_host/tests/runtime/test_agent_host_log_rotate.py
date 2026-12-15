@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from services.agent_runner.agent_host import stdout_log
+from services.agent_runner.agent_host.lifecycle import stdout_log
 
 _REPO_ROOT = Path(__file__).resolve().parents[5]
 

@@ -1,17 +1,19 @@
 """The standard-daemon entries render exactly as the hand-written ones did.
 
-Eleven roster entries moved from a full `ServiceSpec(...)` to `healthz_daemon(...)`.
-`meiva-root` refuses to reuse a running generation whose unit digest changed (the digest
-binds the exec argv, environment, inputs and stop window), and the launcher derives a
-profile marker, a database login class and an API token class from each spec, so "the
-same service" means the same render and the same derived classes — not merely similar
-fields. This file keeps the pre-migration definitions as written and requires the live
-roster to render identically to them, row by row, through the real renderer.
+The surviving `/healthz` roster entries moved from a full `ServiceSpec(...)` to
+`healthz_daemon(...)` (`agent-host` and `memory-indexer`; the legacy PG-backed daemons
+were retired from the PG-free roster). `meiva-root` refuses to reuse a running generation
+whose unit digest changed (the digest binds the exec argv, environment, inputs and stop
+window), and the launcher derives a profile marker, a database login class and an API
+token class from each spec, so "the same service" means the same render and the same
+derived classes — not merely similar fields. This file keeps the pre-migration
+definitions for the active migrated sessions and requires the live roster to render
+identically to them, row by row, through the real renderer.
 
-What is deliberately NOT compared: `healthcheck_module` (the eleven probe modules it
-named had no importer; root probes through `identity_probe`), the `pidfile` attribute
-three of them carried (read by nothing), and the new `health_name`. When these
-definitions stop being useful as a lock, delete the file; nothing else depends on it.
+What is deliberately NOT compared: `healthcheck_module` (the probe modules it named had
+no importer; root probes through `identity_probe`), the `pidfile` attribute some carried
+(read by nothing), and the new `health_name`. When these definitions stop being useful as
+a lock, delete the file; nothing else depends on it.
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ from base.cluster.machine import MachineRole
 from base.config import get_field
 from base.daemon.endpoints import ServiceEndpoints
 from base.daemon.health import DaemonProbe, probe_daemon
-from base.native_process.stop_timing import HOST_STOP_CEILING_S, OPS_STOP_CEILING_S
+from base.native_process.stop_timing import HOST_STOP_CEILING_S
 from base.packages.plugins.config_registration import disk_image_path
 from base.paths import meiva_home, run_dir
 from services.supervision.meiva_root_glue import manifests as gen
@@ -43,7 +45,6 @@ from services.supervision.roster.service_spec import (
 
 _GATEWAY: frozenset[MachineRole] = frozenset({"gateway"})
 _RUNNER: frozenset[MachineRole] = frozenset({"agent-runner"})
-_BOTH: frozenset[MachineRole] = frozenset({"gateway", "agent-runner"})
 _REPO = Path("/checkout/repo")
 
 
@@ -78,57 +79,20 @@ class _Legacy:
 
 
 # meiva:note
-# The agent-host and ops rows also declare the stop ceiling their SIGTERM exits added after
-# the migration (the host settles running turns to their restart and is TERMed alone, ops drains the requests it
-# admitted), and schedule-manager declares its move to both_services with runner DB access:
-# those deliberate changes are updated in place while every other launch fact stays locked.
+# The agent-host row declares the stop ceiling its SIGTERM exit added after the migration
+# (the host settles running turns to their restart and is TERMed alone) and requires_db=False
+# on the PG-free roster: those deliberate changes are updated in place while every other launch
+# fact stays locked.
 # meiva:link services/agent_runner/agent_host/lifecycle/docs/graceful-exit.md
 _LEGACY = (
-    _Legacy("ttl-reaper", "services.upkeep.ttl_reaper.daemon", _GATEWAY, True),
-    _Legacy(
-        "labeler",
-        "services.derived.labeler.daemon",
-        _GATEWAY,
-        True,
-        no_profile_marker=True,
-    ),
-    _Legacy("heartbeat", "services.wake.heartbeat.daemon", _GATEWAY, True),
-    _Legacy(
-        "delivery-watchdog",
-        "services.wake.delivery_watchdog.daemon",
-        _GATEWAY,
-        True,
-    ),
-    _Legacy(
-        "events-maintenance",
-        "services.upkeep.events_maintenance.daemon",
-        _GATEWAY,
-        True,
-    ),
-    _Legacy("pg-backup", "services.backup.scheduler.daemon", _GATEWAY, True),
-    _Legacy("ttl-reaper", "services.upkeep.ttl_reaper.daemon", _GATEWAY, True),
-    _Legacy(
-        "schedule-manager",
-        "services.wake.schedule_manager.daemon",
-        _BOTH,
-        True,
-        db_access="runner",
-    ),
     _Legacy(
         "agent-host",
         "services.agent_runner.agent_host.daemon",
         _RUNNER,
-        True,
+        False,
         profile="agent",
         stop_ceiling_s=HOST_STOP_CEILING_S,
         term_leader_only=True,
-    ),
-    _Legacy(
-        "ops",
-        "services.agent_runner.agent_ops.daemon",
-        _RUNNER,
-        True,
-        stop_ceiling_s=OPS_STOP_CEILING_S,
     ),
     _Legacy(
         "memory-indexer",

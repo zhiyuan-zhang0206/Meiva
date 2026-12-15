@@ -21,12 +21,6 @@ not claim model execution or work completion. A failed models query hides cached
 model choices and disables spawning, with an unavailable label in both expanded
 and collapsed controls. Ordinary Control configuration remains editable.
 
-The isolated browser test `tests/e2e/flow/test_provider_failure.py` starts the
-real gateway with a provider module that raises, reads retained checkpoint
-history, posts text and requests a stop through the real page. It verifies a
-pending inbound and accepted cancellation while the recorded work remains
-running; it does not run a model or assert a worker exited.
-
 External harnesses also hide the composer and inspector context meters and the
 sidebar Compact action. Those controls describe or rewrite the Meiva history
 mirror; they neither measure nor compact the external CLI session. Restart,

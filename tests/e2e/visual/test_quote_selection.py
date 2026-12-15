@@ -1,6 +1,3 @@
-# meiva:note
-# Exercise real selection and draft behavior against the stubbed Home API boundary.
-
 from pathlib import Path
 
 import pytest
@@ -87,8 +84,6 @@ def test_selected_quote_preserves_draft_and_native_selection(
         expect(page.get_by_role("button", name="Quote selection", exact=True)).to_have_count(0)
         body = page.locator(f'[data-item-id="{fixture_item_key("1.0")}"] [data-quote-body]')
         body.scroll_into_view_if_needed()
-        # meiva:note
-        # A real mouse double-click selects one native word without installing a DOM range.
         word = body.get_by_text("An exact selected phrase for discussion.", exact=True)
         word.dblclick(position={"x": 55, "y": 10})
         quote_button = page.get_by_role("button", name="Quote selection", exact=True)
@@ -119,8 +114,6 @@ def test_selected_quote_preserves_draft_and_native_selection(
         page.reload()
         expect(composer).to_have_value("Why did this happen?")
         expect(page.get_by_role("button", name="Remove quote")).to_be_visible()
-        # meiva:note
-        # Keyboard selection in the composer must never create a chat quote entry.
         composer.focus()
         composer.press("ControlOrMeta+A")
         expect(quote_button).to_have_count(0)

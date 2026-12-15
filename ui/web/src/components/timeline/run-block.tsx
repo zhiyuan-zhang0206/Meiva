@@ -16,7 +16,7 @@
 
 import { Layers } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { memo, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 
 import { formatWholeSecondsDuration, type SdkCall } from "@/lib/format/item-summary";
 import { cn } from "@/lib/format/utils";
@@ -44,9 +44,11 @@ interface TurnBlockProps {
   memberSources?: readonly string[];
   summary: TurnSummary;
   hasDetails?: boolean;
+  hasOwnerNote?: boolean;
   expanded: boolean;
   onToggle: (id: string, currentlyExpanded: boolean, button: HTMLButtonElement) => void;
   turnActive?: boolean;
+  ownerTurn?: boolean;
   liveWindow?: boolean;
   children?: ReactNode;
   timelineSource?: "buffer" | "canonical";
@@ -72,8 +74,10 @@ function turnBlockPropsEqual(prev: TurnBlockProps, next: TurnBlockProps): boolea
     prev.toggleKey === next.toggleKey &&
     prev.expanded === next.expanded &&
     prev.hasDetails === next.hasDetails &&
+    prev.hasOwnerNote === next.hasOwnerNote &&
     prev.onToggle === next.onToggle &&
     prev.turnActive === next.turnActive &&
+    prev.ownerTurn === next.ownerTurn &&
     prev.activeTurnStartedAtMs === next.activeTurnStartedAtMs &&
     prev.liveWindow === next.liveWindow &&
     prev.children === next.children &&
@@ -94,6 +98,8 @@ export const TurnBlock = memo(function TurnBlock({
   memberSources,
   summary,
   hasDetails = true,
+  hasOwnerNote = false,
+  ownerTurn = false,
   expanded,
   onToggle,
   turnActive,
@@ -115,11 +121,17 @@ export const TurnBlock = memo(function TurnBlock({
   const liveStartMs = turnActive ? (summary.startedAtMs ?? activeTurnStartedAtMs) : null;
   const liveNow = useNow(Boolean(turnActive) && liveStartMs !== null);
 
-  const hasWork = summary.thinking > 0 || summary.code > 0 || summary.output > 0;
-  const liveDuration =
-    liveStartMs !== null
-      ? formatWholeSecondsDuration(Math.max(liveNow - liveStartMs, 0))
-      : null;
+  const hasOwnerTiming = ownerTurn && summary.startedAtMs !== null && summary.endedAtMs !== null;
+  const hasWork = hasOwnerTiming || hasOwnerNote || summary.thinking > 0 || summary.code > 0 || summary.output > 0;
+  const [liveElapsed, setLiveElapsed] = useState<{ id: string; seconds: number } | null>(null);
+  const previousSeconds = turnActive && liveElapsed?.id === id ? liveElapsed.seconds : null;
+  const seconds = liveStartMs === null ? previousSeconds
+    : Math.max(previousSeconds ?? 0, Math.floor((liveNow - liveStartMs) / 1000));
+  if (seconds !== previousSeconds || (seconds === null && liveElapsed !== null)) {
+    setLiveElapsed(seconds === null ? null : { id, seconds });
+  }
+  const liveDuration = seconds === null ? null
+    : formatWholeSecondsDuration(seconds * 1000);
   const settledDurationMs =
     !turnActive &&
     hasWork &&

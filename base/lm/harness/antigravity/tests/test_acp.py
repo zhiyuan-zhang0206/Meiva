@@ -171,7 +171,9 @@ async def test_detached_timer_reply_stays_out_of_an_already_active_turn(tmp_path
         tool = await harness.wait_for(
             lambda e: isinstance(e, ToolUse) and e.tool_use_id == "tool-1"
         )
-        await harness.session.deliver([HarnessInput.of("steer", "steer")])
+        assert await harness.session.steer(
+            HarnessInput.of("steer", "steer"), tool.turn_id, harness.session.generation
+        )
         await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "steer")
         harness.release("release-tool")
         await harness.wait_for(lambda e: isinstance(e, ToolResult) and e.tool_use_id == "timer")
@@ -606,7 +608,7 @@ def test_foreground_total_must_cover_text_on_both_sides_of_the_hub_notice() -> N
     assert final.input_key == key and final.frame == _chunk("TRUE FINAL")
     assert detached.native_notice("conv") and detached.reply == "REAL BACKGROUND"
     assert turn.projection_ready(projection, rows)
-    result = turn.complete(rows, "end_turn", "conv", 0.0, 1)
+    result = turn.complete(TranscriptSnapshot(rows, ()), "end_turn", "conv", 0.0, 1)
     assert result.text == "FIRST\nTRUE FINAL" and result.usage == Usage(30, 6)
 
 
@@ -741,7 +743,7 @@ def test_terminal_cumulative_steer_usage_without_early_receipt(
         ("two", ""),
         (None, "BACKGROUND"),
     ]
-    done = turn.complete(rows, "end_turn", "conv", 0.0, 1)
+    done = turn.complete(TranscriptSnapshot(rows, ()), "end_turn", "conv", 0.0, 1)
     assert done.text == "BEGIN_ALPHA\nDONE_ALPHA and STEER_BRAVO"
     assert done.usage == Usage(25_742, 4_268, 0, 19_166)
     assert done.num_turns == 2 and not done.usage_uncertain

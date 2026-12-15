@@ -16,4 +16,4 @@ and is not a durable business-operation receipt or a lock. A PTY service restart
 loses shell sessions and sweeps exact identities through its durable ledger; it does
 not re-adopt their command state. Schedule convergence combines this evidence
 with a durable revision and PostgreSQL advisory ownership. See
-[Schedule mutation receipts and revision convergence](../../../../../gateway/schedules/docs/schedule-convergence.md).
+Schedule mutation receipts and revision convergence.

@@ -123,6 +123,7 @@ def test_rate_limit_maps_to_quota_signal() -> None:
             utilization=0.96,
             resets_at=1795000000,
             rate_limit_type="seven_day",
+            session_id="session-1",
         )
     ]
 

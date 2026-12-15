@@ -8,7 +8,6 @@ from typing import cast
 import pytest
 
 from base.cluster.machine import MachineRole
-from base.config import get_field, set_field
 from base.paths import meiva_home, otel_collector_config
 from services.supervision.meiva_root.manifest import ManifestError, load_manifests
 from services.supervision.meiva_root.supervisor import SupervisorConfig
@@ -58,7 +57,7 @@ def _spec(session: str, capabilities: frozenset[MachineRole], cmd: str) -> Servi
 def test_real_roster_gateway_subset() -> None:
     units = gen.build_units(capabilities=["gateway"], repo_root=_REPO, home=meiva_home())
     ids = [u["id"] for u in units]
-    assert "gateway" in ids
+    assert "gateway" not in ids
     assert "gate" in ids
     assert "frontend" in ids
     assert "agent-host" not in ids
@@ -79,7 +78,8 @@ def test_agent_runner_subset_and_otel() -> None:
         u["id"]
         for u in gen.build_units(capabilities=["agent-runner"], repo_root=_REPO, home=meiva_home())
     }
-    assert {"agent-host", "ops"} <= runner
+    assert {"agent-host", "browser", "browser-mcp", "computer-mcp", "mcp-daemon"} <= runner
+    assert "ops" not in runner
     assert "gateway" not in runner
     assert "otel-collector" in runner  # intersects on either side of the pair
     assert {
@@ -97,18 +97,15 @@ def test_key_units_exec_restart_attach() -> None:
             capabilities=["gateway", "agent-runner"], repo_root=_REPO, home=meiva_home()
         )
     }
-    assert units["gateway"]["exec"] == [
-        "/bin/sh",
-        "-c",
-        "cd /checkout/repo && exec .venv/bin/python -m gateway",
-    ]
     assert units["agent-host"]["exec"] == [
         "/bin/sh",
         "-c",
         "cd /checkout/repo && exec .venv/bin/python -m services.agent_runner.agent_host.daemon",
     ]
-    assert units["ops"]["restart"] == "always"
-    assert units["ops"]["attach"] == "root"
+    assert units["agent-host"]["restart"] == "always"
+    assert units["agent-host"]["attach"] == "root"
+    assert units["gate"]["restart"] == "always"
+    assert units["gate"]["attach"] == "root"
     assert units["tempo"]["stop_tier"] == units["loki"]["stop_tier"]
     assert units["tempo"]["stop_tier"] == units["prometheus"]["stop_tier"]
     assert units["otel-collector"]["stop_tier"] == 3
@@ -139,8 +136,12 @@ def test_specs_order_and_subset_are_preserved() -> None:
 
 
 def test_exec_prefix_only_for_simple_commands() -> None:
-    simple = gen.exec_argv(".venv/bin/python -m gateway", _REPO)
-    assert simple == ["/bin/sh", "-c", "cd /checkout/repo && exec .venv/bin/python -m gateway"]
+    simple = gen.exec_argv(".venv/bin/python -m services.entrypoints.gate.daemon", _REPO)
+    assert simple == [
+        "/bin/sh",
+        "-c",
+        "cd /checkout/repo && exec .venv/bin/python -m services.entrypoints.gate.daemon",
+    ]
     compound = gen.exec_argv("cd ui/web && pnpm run start", _REPO)
     assert compound[2] == "cd /checkout/repo && cd ui/web && pnpm run start"
     assignment = gen.exec_argv("FOO=1 .venv/bin/python -m x", _REPO)
@@ -232,32 +233,9 @@ def test_every_roster_unit_gets_a_window_strictly_above_its_declared_ceiling() -
         assert window is not None, f"{spec.session} declares a ceiling but got no window"
         assert window >= spec.stop_ceiling_s + gen.STOP_MARGIN_S
     # The two units whose own cleanup outlasts root's default window declare it.
-    for session in ("gateway", "browser-mcp"):
+    for session in ("browser-mcp",):
         window = cast("float", units[session]["stop_timeout_s"])
         assert window > default_window, f"{session}: window {window} <= default {default_window}"
-
-
-def test_gateway_window_follows_the_drain_budget_the_launch_hands_uvicorn() -> None:
-    """One setting drives both uvicorn's drain and root's wait: no value can undercut."""
-    from base.config.tests.configuration import snapshot_process_config
-    from gateway.cluster import server as _server
-
-    prior_drain = get_field("gateway_graceful_shutdown_timeout_seconds")
-    try:
-        for drain in (30.0, 5.0, 120.0):
-            set_field("gateway_graceful_shutdown_timeout_seconds", drain)
-            window = cast("float", _real_units()["gateway"]["stop_timeout_s"])
-            launched = _server.serve_kwargs(
-                host="127.0.0.1",
-                app="gateway.app:create_app_from_environment",
-                factory=True,
-                config=snapshot_process_config(),
-            )["timeout_graceful_shutdown"]
-            assert launched is not None
-            assert launched == drain
-            assert window > launched + gen.STOP_MARGIN_S  # room left for the lifespan cleanup
-    finally:
-        set_field("gateway_graceful_shutdown_timeout_seconds", prior_drain)
 
 
 def test_browser_mcp_window_covers_every_bounded_shutdown_step() -> None:

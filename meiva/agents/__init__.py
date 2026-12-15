@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 from typing import Literal
+from uuid import UUID
 
 import meiva.sdk_surface.agent_identity
+from base.agents.incarnation.identity import parse_agent_uuid
+from base.agents.incarnation.owner_sdk import ReadAgentDirectory, SpawnAgent
 from base.api_contracts import agent_contract as _agent_contract
 from base.api_contracts.agent_contract import AgentLaunchFailed as AgentLaunchFailed
 
@@ -41,7 +44,7 @@ from meiva.agents.gateway_rows import (
     optional_integer,
     row_from_dict,
 )
-from meiva.sdk_surface import process_context
+from meiva.sdk_surface import attachment_transport, process_context
 from meiva.sdk_surface.validation import coerce_str, coerce_typed
 
 __all_for_meiva__ = [
@@ -69,7 +72,9 @@ def list_agents(
     agents, and `None` includes both. Search by label substring or exact ID with
     `query` (at most 200 characters). The page holds at most
     `limit` agents (1 through 200). Continue explicitly with `next_cursor`
-    as `before_id`, retaining the same visibility filter and query.
+    as `before_id`, retaining the same visibility filter and query. A Node
+    Agent sees its configured collaboration roster and can inspect the page's
+    scope and the number of legacy identities outside that roster.
     """
     display_to_user = coerce_typed(display_to_user, "display_to_user", bool, allow_none=True)
     query = coerce_str(query, "query")
@@ -81,6 +86,24 @@ def list_agents(
         raise ValueError("limit must be between 1 and 200")
     if before_id is not None and not 1 <= before_id <= 9223372036854775807:
         raise ValueError("before_id must be a positive bigint agent ID")
+    owner = attachment_transport.node_schedule_client() or attachment_transport.node_owner_client()
+    if owner is not None:
+        directory = owner.read_agents(
+            ReadAgentDirectory(
+                display_to_user=display_to_user, query=query, before_id=before_id, limit=limit
+            )
+        )
+        return AgentDirectoryPage(
+            agents=[
+                row_from_dict(
+                    {**row.model_dump(mode="json"), "machine": row.original_machine or row.machine}
+                )
+                for row in directory.agents
+            ],
+            next_cursor=directory.next_cursor,
+            scope=directory.scope,
+            uncovered_legacy_count=directory.uncovered_legacy_count,
+        )
     page = gateway_client.list_agents(
         display_to_user=display_to_user, query=query, before_id=before_id, limit=limit
     )
@@ -100,11 +123,14 @@ def spawn(
     label: str | None = None,
     *,
     display_to_user: bool = False,
+    operation_key: str | None = None,
 ) -> int:
     """Start a new agent; does not block.
 
     The runtime identifies each creation or fork. A replay of the original
     execution recovers its accepted agent ID. Acceptance only records birth.
+    Pass the same `operation_key` to recover a Node creation after an uncertain
+    response. A Node uses the local parent's approved child profile.
 
     `prompt` is the first message — make it self-contained; omit it to leave the agent idling.
     `label` names the new agent's role, which peers and the fleet view show; omit it to let the
@@ -152,6 +178,7 @@ def spawn(
         config=config_overlay,
         label=label,
         display_to_user=display_to_user,
+        operation_key=operation_key,
     )
 
 
@@ -194,6 +221,7 @@ def spawn_impl(
     config: dict[str, object] | None,
     label: str | None,
     display_to_user: bool,
+    operation_key: str | None = None,
 ) -> int:
     prompt = coerce_str(prompt, "prompt", allow_none=True)
     fork_from = coerce_typed(fork_from, "fork_from", int, allow_none=True)
@@ -204,8 +232,29 @@ def spawn_impl(
     from base.agents.model.overlay_columns import require_spawn_model, split_overlay_columns
 
     harness, fields = split_overlay_columns(config)
+    owner = attachment_transport.node_owner_client()
+    operation_key = coerce_str(operation_key, "operation_key", allow_none=True)
+    if owner is not None:
+        if fork_from is not None or fields.keys() - {"llm_model", "reasoning_effort"}:
+            raise ValueError("Node creation requires a fresh Agent and its approved child profile")
+        model = require_spawn_model(fields)
+        effort = fields.get("reasoning_effort")
+        if effort is not None and not isinstance(effort, str):
+            raise ValueError("Node child reasoning effort must be a string")
+        return owner.spawn(
+            SpawnAgent(
+                operation_key=operation_key,
+                prompt=prompt,
+                label=label,
+                harness=harness,
+                model=model,
+                reasoning_effort=effort,
+                machine=machine,
+                display_to_user=display_to_user,
+            )
+        )
     if fork_from is None:
-        require_spawn_model(fields)
+        _ = require_spawn_model(fields)
     spawner = meiva.sdk_surface.agent_identity.require_actor()
     if fields:
         _validate_spawn_config_overlay(fields, harness)
@@ -218,11 +267,15 @@ def spawn_impl(
         config=config,
         label=label,
         display_to_user=display_to_user,
-        idempotency_key=process_context.current_context().sdk_operation_uid(),
+        idempotency_key=(
+            process_context.current_context().sdk_operation_uid()
+            if operation_key is None
+            else operation_key
+        ),
     )
 
 
-def interrupt(agent_id: int, message: str) -> bool:
+def interrupt(agent_id: int, message: str, *, operation_key: str | None = None) -> bool:
     """Interrupt the agent's running turn and tell it why; the agent stays alive.
 
     `message` is mandatory and non-blank. The agent is first told its turn was
@@ -231,12 +284,21 @@ def interrupt(agent_id: int, message: str) -> bool:
     interruption and is delivered either way, whether a turn was running or not.
     Returns True if a running turn was interrupted, or False if the agent was
     already idling and did not need interruption. Background work and shell
-    sessions continue independently."""
+    sessions continue independently. On a Node, retain the same operation key
+    to confirm a result after an uncertain response."""
     agent_id = coerce_typed(agent_id, "agent_id", int)
     schedule_capability.assert_schedule_capability("agents.interrupt", target_agent_id=agent_id)
     message = coerce_str(message, "message")
     if not message.strip():
         raise ValueError("message must not be blank")
+    operation_key = coerce_str(operation_key, "operation_key", allow_none=True)
+    owner = attachment_transport.node_owner_client()
+    if owner is not None:
+        if operation_key is None and process_context.in_exec_turn():
+            operation_key = process_context.current_context().sdk_operation_uid()
+        return owner.interrupt(agent_id, message, operation_key=operation_key)
+    if operation_key is not None:
+        raise ValueError("operation_key is supported for Node interruptions")
     status = gateway_client.interrupt(agent_id, message=message)
     match status:
         case "interrupted":
@@ -247,15 +309,32 @@ def interrupt(agent_id: int, message: str) -> bool:
             raise ValueError(f"Invalid interrupt status: {status!r}")
 
 
-def send_message(agent_id: int, content: str) -> None:
+def send_message(
+    agent_id: int | UUID | str, content: str, *, operation_key: str | None = None
+) -> None:
     """Send a message to a peer and wake it if idle.
 
-    Returns after the message is accepted, without waiting for a reply.
+    A Node turn uses a UUID or a verified legacy Agent number and an operation
+    key retained across retries.
+    The message is accepted by the owner's durable outbox before returning.
+    A registered Node schedule uses an approved legacy Agent number and returns
+    after its local inbox commits the message.
     """
-    agent_id = coerce_typed(agent_id, "agent_id", int)
     content = coerce_str(content, "content", allow_types=(list,))
+    if attachment_transport.send_schedule_message(agent_id, content, operation_key=operation_key):
+        return
+    owner = attachment_transport.node_owner_client()
+    if owner is not None:
+        if operation_key is None:
+            raise ValueError("Node messages require an operation_key")
+        target = agent_id if isinstance(agent_id, int) else parse_agent_uuid(agent_id)
+        owner.send(target, content, operation_key=operation_key)
+        return
+    if operation_key is not None:
+        raise ValueError("operation_key is supported for Node messages")
+    legacy_id = coerce_typed(agent_id, "agent_id", int)
     source = meiva.sdk_surface.agent_identity.require_actor()
-    gateway_client.send_message(agent_id, content=content, source=source)
+    gateway_client.send_message(legacy_id, content=content, source=source)
 
 
 def send_system_note(
@@ -300,8 +379,12 @@ def get_last_message(agent_id: int) -> str | None:
     not a message inbox. To check whether the agent sent you a message, look
     at the messages you received, not this text. While the agent is working it
     can be a half-finished preamble that ends mid-sentence (often with a
-    trailing colon), not a conclusion."""
+    trailing colon), not a conclusion. A Node reads the latest verified committed
+    reply, falling back to the latest imported assistant message."""
     agent_id = coerce_typed(agent_id, "agent_id", int)
+    owner = attachment_transport.node_owner_client()
+    if owner is not None:
+        return owner.agent_last_message(agent_id)
     caller = meiva.sdk_surface.agent_identity.require_actor()
     return gateway_client.get_last_message(agent_id, caller)
 
@@ -309,4 +392,7 @@ def get_last_message(agent_id: int) -> str | None:
 def get_status(agent_id: int) -> Literal["running", "idling"]:
     """Read the agent's current status by ID, independently of directory pages."""
     agent_id = coerce_typed(agent_id, "agent_id", int)
+    owner = attachment_transport.node_owner_client()
+    if owner is not None:
+        return owner.agent_status(agent_id)
     return agent_status(gateway_client.get_agent(agent_id)["status"])

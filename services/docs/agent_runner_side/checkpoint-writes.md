@@ -102,11 +102,13 @@ an identical checkpoint reuses the completed transaction; a conflicting ID or
 channel version fails. Delta reads use the same typed codecs and parent walk as
 the importer.
 
-`OwnerNativeTurn` binds this saver to an existing `OwnerTurnExecutor` claim
-and exposes that claim through the Native graph's inbox port. The Node snapshot
-transaction checks the local signed placement and generation. Each mutation
-also checks the exact accepted inbox fact and running receipt. The final
-checkpoint must seal that chat with a consume verdict. Settlement writes the
+`OwnerNativeTurn.admit` binds this saver to an existing `OwnerTurnExecutor`
+claim and exposes it through the Native graph's inbox port. Admission checks
+the local signed placement and generation, then records one Native runtime
+incarnation and write lease for the original inbox receipt. Each checkpoint
+write checks that admission and the exact accepted inbox fact and running
+receipt. The final checkpoint must seal that chat with a consume verdict.
+Settlement writes the
 completion and any reply publication reference on the same connection as the
 checkpoint and its staged writes. A cold reader resolves the referenced
 checkpoint using the Native history decoder. Opening a new turn after a restart
@@ -114,14 +116,76 @@ reads committed state, and an interrupted claim with uncertain effects remains
 pending reconciliation.
 
 This binding covers one plain text chat with naive reply delivery. The
-composition root supplies the verified admission and its original numeric
-LangGraph thread. A frozen owner can drain its existing claim under the same
-generation. Stops, deferrals, and SDK delivery require their own settlement
-support before broader admission.
+composition root supplies the original numeric LangGraph thread and explicitly
+selects cooperative cancellation for its Native turns. A frozen owner can
+drain its admitted session under the same generation.
 
-The Hosted factory currently constructs the PostgreSQL saver. Hosted Native
-stop fencing, polling and terminal stop settlement use the operations pool
-through `hosted_native_stops`. `TurnCheckpoints` uses PostgreSQL for recovery
-and flush, and the Hosted turn driver uses PostgreSQL for abort settlement
-and timeline boundaries. The standalone owner's composition currently
-selects the External runtime.
+The owner cancel route writes its existing request for the exact inbox cursor
+and placement generation. The existing Native watcher claims that request against
+the admitted lease. The SQLite checkpoint transaction records observed stops
+and atomically settles a final checkpoint with the owner result and any reply.
+When the graph finishes before a requested stop takes effect, final settlement
+records `target_gone`. The existing stall guard can record a hard-unwind receipt
+without a final checkpoint. Recovery keeps a previously running claim without
+final settlement pending reconciliation and blocks later turns on that agent.
+An admitted Native claim requires checkpoint reconciliation before later work
+can run. Deferrals and SDK delivery require their own settlement support.
+
+`TurnCheckpoints` supplies a saver and an optional read scope to the same
+Native session that drives the Hosted graph. The Hosted PostgreSQL factory
+opens its retained reconstruction scope and keeps its buffered flush. An
+explicit SQLite binding reads the durable checkpoint through its saver on
+the next session open. The integration fixture uses that Native session to
+invoke the claim node, seal the final checkpoint and read a second turn
+after reopening the database.
+
+Hosted Native stop fencing, polling and terminal stop settlement use the
+operations pool through `hosted_native_stops`. The Hosted turn driver also
+uses PostgreSQL for abort settlement and timeline boundaries. The standalone
+owner selects the Native graph for a configured and admitted
+[Native prefix profile](../../agent_runner/agent_host/lifecycle/docs/owner-local.md).
+
+LangGraph can submit the root START pending writes before its asynchronous
+input checkpoint writer reaches SQLite, including during synchronous graph
+durability. The admitted SQLite saver retains an early START batch scoped to
+its exact thread, namespace and input checkpoint. It writes that batch in the
+transaction that creates the matching input checkpoint. Other writes still
+require a persisted checkpoint. A missing or conflicting checkpoint cannot
+produce an orphan pending-write row.
+
+## Frozen PostgreSQL absence evidence
+
+The historical PostgreSQL saver joins a checkpoint's channel versions to the
+blob rows it actually has. A version with no row can therefore be absent in
+the original reconstructed state. The standard SQLite reader requires the
+blob except for its existing inline and delta cases.
+
+`read_frozen_native_checkpoint` reads a historical checkpoint with a pinned
+source receipt and the corresponding separate omission proof. The operator
+authenticates the expected receipt from the frozen migration manifest before
+passage to the reader. The reader checks the snapshot and thread, both
+digests, and each distinct omission in read-only SQLite transactions. It
+applies an omission to the same thread, namespace, channel and version.
+A proved omission that now has a stored value invalidates the proof. The
+ordinary reader and live writer still use the strict checkpoint path. The
+proof leaves the three frozen row sets and their import receipts intact.
+
+The read path can be used to compare a historical checkpoint to its
+PostgreSQL source. A missing parent, unrecognized codec, malformed stored
+blob or unproven missing version still fails. Live admission requires its
+own authority and pending-work reconciliation.
+
+For live continuation, retain the raw frozen checkpoint tables and their
+proof. The offline conversion can materialize each verified absent key as
+the existing typed `empty` value in a separate writable copy. Verify the
+strict reader's resulting checkpoint tuple against the original PostgreSQL
+reader before publishing the derived data. Pin the source table inventory,
+absence-key digest, and exact idle checkpoint ID and head digest in the
+reviewed migration receipt. The head digest covers all decoded checkpoint
+state, metadata and ancestry coordinates, including reconstructed messages.
+
+Choose the actual quiesced source head. A newer row, missing ancestry, an
+active turn, pending writes, or an executable graph frontier prevents the
+first online turn. Settle uncertain effects at source before marking a cut
+runnable. A historical checkpoint that reads successfully is insufficient
+evidence of a safe live continuation.

@@ -4,7 +4,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 
-from base.api_contracts.agent_contract import DrivenContext
+from base.api_contracts.agent_contract import DrivenEventPublisher
 from services.agent_runner.agent_host import TurnOutcome
 from services.agent_runner.agent_host.lifecycle.context_driver.failure_shapes import (
     cleanup_failure,
@@ -14,12 +14,13 @@ from services.agent_runner.agent_host.lifecycle.context_driver.failure_shapes im
 
 # meiva:note
 # The publisher and explicit context belong to this invocation, not a cached runtime.
-async def drive_context[C: DrivenContext](
+async def drive_context[C](
     agent_id: int,
     ctx: C,
     invoke: Callable[[int, C], Awaitable[TurnOutcome]],
+    *,
+    publisher: DrivenEventPublisher | None,
 ) -> TurnOutcome:
-    publisher = ctx.event_publisher
     if publisher is None:
         raise RuntimeError("hosted invocation requires its event publisher")
     invocation_error: BaseException | None = None

@@ -63,7 +63,6 @@ _ENTRIES = [
     ("scripts/host_ops/release/tag.py", None),
     ("scripts/host_ops/run_with_token.py", None),
     ("scripts/host_ops/tcc/request_grants_evidence.py", None),
-    ("scripts/host_ops/update_schedule_script.py", None),
     ("scripts/lint/async_no_sync_blocking.py", None),
     ("scripts/lint/code_structure.py", None),
     ("scripts/lint/diagnostics/hermetic_transactions.py", None),

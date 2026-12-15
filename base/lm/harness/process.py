@@ -11,7 +11,7 @@ import psutil
 
 from base.log import logger
 from base.log.redaction import REDACTED, redact_text
-from base.native_process.ownership import process_argv, process_environment
+from base.native_process.ownership import MacOSPipePeers, process_argv, process_environment
 
 SIGTERM = 15
 SIGKILL = 9
@@ -453,7 +453,13 @@ class CloseResidueError(RuntimeError):
 
 class ProcessFamily:
     def __init__(
-        self, root_pid: int, probe: ChildProbe, *, uid: int, marker: tuple[str, str]
+        self,
+        root_pid: int,
+        probe: ChildProbe,
+        *,
+        uid: int,
+        marker: tuple[str, str],
+        pipe_readers: Iterable[int] = (),
     ) -> None:
         self._root = root_pid
         self._probe = probe
@@ -461,6 +467,7 @@ class ProcessFamily:
         self._known = {root_pid: self._started}
         self._marker = marker
         self._uid = uid
+        self._pipe_peers = MacOSPipePeers(pipe_readers)
 
     def observe(self) -> None:
         if self._same_root():
@@ -478,13 +485,20 @@ class ProcessFamily:
                     continue
                 started = process.create_time()
                 same_session = original_session and _session_id(process.pid) == self._root
-                if same_session or (
-                    include_marked
-                    and process_environment(process).get(self._marker[0]) == self._marker[1]
-                ):
+                if same_session or (include_marked and self._owns_residue(process, started)):
                     self._known[process.pid] = started
             except (psutil.Error, OSError, NotImplementedError):
                 continue
+
+    def _owns_residue(self, process: psutil.Process, started: float) -> bool:
+        return (
+            self._started is not None
+            and started >= self._started
+            and self._pipe_peers.holds_writer(process.pid)
+        ) or process_environment(process).get(self._marker[0]) == self._marker[1]
+
+    def close(self) -> None:
+        self._pipe_peers.close()
 
     def _same_root(self) -> bool:
         return self._started is not None and self._probe.started_at(self._root) == self._started

@@ -3,8 +3,11 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from sqlite3 import Connection as SQLiteConnection
 
 from psycopg import AsyncConnection, Connection, sql
+from pydantic import AwareDatetime, BaseModel, ConfigDict
 
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.messages.harness_input_key import (
@@ -29,8 +32,12 @@ from base.agents.messages.kwargs import NoteTag
 from base.agents.messages.quote import payload_quote
 from base.db.rows import aquery_all
 from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 from base.lm.harness.session.transcript.entries import InputRow
 from base.log import logger
+
+from .record.harness import wire_id as provider_wire_id
+from .record.read import LoadSent
 
 # meiva:note
 # Which inbox rows were handed to a harness as one input, read back from the inbox, and what each of them shows on
@@ -157,11 +164,30 @@ def load_sent_rows(
     wire_id: Callable[[str], str],
     scope: RecordInputScope | None = None,
 ) -> Found:
+    return load_sent_rows_with(
+        agent_id,
+        until=until,
+        wanted=wanted,
+        wire_id=wire_id,
+        scope=scope,
+        fetch=lambda time, skip: _batch(conn, agent_id, time, skip),
+    )
+
+
+def load_sent_rows_with(
+    agent_id: int,
+    *,
+    until: datetime,
+    wanted: Mapping[str, InputRow],
+    wire_id: Callable[[str], str],
+    scope: RecordInputScope | None,
+    fetch: Callable[[datetime, int], list[tuple[SentRow, datetime | None]]],
+) -> Found:
     pending = dict(wanted)
     found: list[SentRow] = []
     scanned = 0
     while pending and scanned < MAX_ROWS:
-        batch = _batch(conn, agent_id, until + CLAIM_SLACK, scanned)
+        batch = fetch(until + CLAIM_SLACK, scanned)
         scanned += len(batch)
         found.extend(row for row, _claimed in batch)
         _settle(pending, batch, wire_id, scope)
@@ -495,3 +521,91 @@ def _image_urls(row: SentRow) -> list[str]:
             if isinstance(url, str):
                 urls.append(url)
     return urls
+
+
+class ArchivedInputError(ValueError): ...
+
+
+class _SourceInput(BaseModel):
+    model_config = ConfigDict(strict=True, extra="ignore")
+
+    id: int
+    agent_id: int
+    kind: str
+    source: str
+    content: str
+    payload: dict[str, object] | None
+    created_at: AwareDatetime
+    claimed_at: AwareDatetime
+
+
+def archived_sent_loader(
+    conn: SQLiteConnection, *, agent_id: int, epoch: int, harness: str
+) -> LoadSent:
+    available = object_of(
+        conn.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='legacy_offline_facts'"
+        ).fetchone
+    )
+    scope = RecordInputScope(epoch, harness, sealed_lookup=True)
+
+    def load(until: datetime, wanted: Mapping[str, InputRow]) -> Mapping[str, list[TimelineItem]]:
+        if available is None or harness not in ("claude_code", "codex") or not wanted:
+            return {}
+        rows = load_sent_rows_with(
+            agent_id,
+            until=until,
+            wanted=wanted,
+            wire_id=lambda key: provider_wire_id(harness, key),
+            scope=scope,
+            fetch=lambda time, skip: _fetch(conn, agent_id, time, skip),
+        )
+        return sent_inputs(rows.rows, scope=scope)
+
+    return load
+
+
+def _fetch(
+    conn: SQLiteConnection, agent_id: int, until: datetime, skip: int
+) -> list[tuple[SentRow, datetime | None]]:
+    rows = object_of(
+        conn.execute(
+            """
+                SELECT source_key,source_sha256,source_json FROM legacy_offline_facts
+                WHERE source_table='inbound_messages' AND json_extract(source_json, '$.agent_id')=?
+                AND json_extract(source_json, '$.kind') IN (?, ?, ?)
+                AND json_type(source_json, '$.claimed_at')='text'
+                AND julianday(json_extract(source_json, '$.created_at'))<=julianday(?)
+                ORDER BY julianday(json_extract(source_json, '$.created_at')) DESC,
+                         json_extract(source_json, '$.id') DESC
+                LIMIT ? OFFSET ?
+            """,
+            (agent_id, *DELIVERABLE_KINDS, until.isoformat(), BATCH_ROWS, skip),
+        ).fetchall
+    )
+    if not is_object_list(rows):
+        raise ArchivedInputError("Archived inbox result has an invalid shape")
+    return [_read(row, agent_id) for row in rows]
+
+
+def _read(row: object, agent_id: int) -> tuple[SentRow, datetime]:
+    match row:
+        case (str() as key, str() as digest, str() as source):
+            envelope = b'{"table":"inbound_messages","row":' + source.encode() + b"}"
+            if sha256(envelope).hexdigest() != digest:
+                raise ArchivedInputError("Archived inbox digest differs from the retained fact")
+            item = _SourceInput.model_validate_json(source)
+            if item.id <= 0 or item.agent_id != agent_id or key != f"[{item.id}]":
+                raise ArchivedInputError("Archived inbox input differs from the selected agent")
+            return SentRow(
+                item.id,
+                item.agent_id,
+                item.kind,
+                item.source,
+                item.content,
+                item.payload,
+                item.created_at,
+                item.claimed_at,
+            ), item.claimed_at
+        case _:
+            raise ArchivedInputError("Archived inbox fact has an invalid shape")

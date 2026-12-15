@@ -1,4 +1,4 @@
-exports = ["default_config.py", "runner.py"]
+exports = ["runner.py"]
 
 [purity]
 "__init__.py" = "strict"
@@ -14,12 +14,14 @@ exports = ["default_config.py", "runner.py"]
 [uses]
 "backoff.py" = ["types.py"]
 "formatters.py" = ["types.py"]
+"owner_snapshot.py" = ["parsers.py", "probes", "types.py"]
 "parsers.py" = ["types.py"]
 "probes" = ["default_config.py", "formatters.py", "parsers.py", "types.py"]
 "runner.py" = ["backoff.py", "default_config.py", "probes", "types.py"]
 "schedules.py" = ["default_config.py"]
-"tests" = ["backoff.py", "default_config.py", "formatters.py", "parsers.py", "plugin.py", "probes", "runner.py", "schedules.py", "types.py", "ui_stats.py"]
+"tests" = ["backoff.py", "default_config.py", "formatters.py", "owner_snapshot.py", "parsers.py", "plugin.py", "probes", "runner.py", "schedules.py", "types.py", "ui_stats.py"]
 "ui_stats.py" = ["default_config.py"]
 
 [roots]
+"owner_snapshot.py" = { kinds = ["argv", "clock", "environ", "pid"], why = "The managed publisher reads the installed runtime path and timestamps an official RPC observation or a supplied capture" }
 "runner.py" = { kinds = ["clock", "environ", "home", "platform"], why = "Schedule runner entrypoint for meiva_usage collectors: reads local clock, platform, home and process environment to execute usage probes" }

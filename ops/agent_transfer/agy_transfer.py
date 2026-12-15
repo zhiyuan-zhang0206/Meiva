@@ -6,8 +6,6 @@
 # frames and omitting non-portable `.db-shm` files). On target restore, rewrites persisted
 # `file://` workspace URIs in SQLite `trajectory_metadata_blob`, legacy `.pb` trajectories,
 # brain `.jsonl` logs, and any pre-existing target `conversation_summaries.db` row.
-#
-# meiva:link gateway/agents/docs/agent-transfer.md
 
 from __future__ import annotations
 

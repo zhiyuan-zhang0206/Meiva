@@ -3,7 +3,7 @@ exports = ["birth", "context", "epochs", "history", "inbox", "incarnation", "lab
 [uses]
 "birth" = ["epochs", "history", "inbox", "incarnation", "labels.py", "model"]
 "epochs" = ["history", "incarnation", "messages"]
-"context" = ["history", "messages", "observation", "sdk"]
+"context" = ["history", "messages", "observation", "questions", "sdk"]
 "history" = ["incarnation", "messages", "model", "sdk"]
 "inbox" = ["incarnation", "messages"]
 "lifecycle.py" = ["incarnation"]
@@ -14,7 +14,7 @@ exports = ["birth", "context", "epochs", "history", "inbox", "incarnation", "lab
 "incarnation" = ["messages"]
 "to_user" = ["incarnation", "messages"]
 "tests" = ["birth", "context", "history", "inbox", "lifecycle.py", "messages", "model", "observation", "to_user", "upload_delivery"]
-"upload_delivery" = ["inbox", "messages", "observation"]
+"upload_delivery" = ["inbox", "messages", "observation", "to_user"]
 
 [purity]
 "__init__.py" = "strict"

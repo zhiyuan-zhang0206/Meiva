@@ -12,11 +12,16 @@ import { useAuth } from "@/lib/auth/auth-context";
 import { FLEX, FLEX_1, MIN_H_0 } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 import { Spinner } from "@/components/ui/spinner";
+import { useBrowser } from "@/lib/browser/browser-provider";
+import { conversationLoginParameter } from "@/lib/browser/navigation/navigation";
+import { useFrozenChat } from "@/lib/transport/transport-context";
 import { useNavigation } from "@/lib/browser/navigation/navigation-provider";
 
 export function AuthGuard({ children }: { children: ReactNode }) {
   const { status } = useAuth();
   const navigation = useNavigation();
+  const browser = useBrowser();
+  const frozenChat = useFrozenChat();
 
   const isLoginPage = navigation.pathname() === "/login";
 
@@ -25,9 +30,12 @@ export function AuthGuard({ children }: { children: ReactNode }) {
   // back button.
   useEffect(() => {
     if (status === "unauthenticated" && !isLoginPage) {
-      navigation.replace("/login");
+      const search = browser.navigation.location()?.search ?? "";
+      const address = frozenChat && navigation.pathname() === "/"
+        ? conversationLoginParameter(search) : null;
+      navigation.replace(address === null ? "/login" : `/login?agent_id=${address}`);
     }
-  }, [status, isLoginPage, navigation]);
+  }, [status, isLoginPage, navigation, browser, frozenChat]);
 
   // Show nothing while checking auth (avoids flash of unprotected content)
   if (status === "loading") {
@@ -48,7 +56,7 @@ export function AuthGuard({ children }: { children: ReactNode }) {
     return (
       <>
         {children}
-        <TelemetryPageView />
+        {!frozenChat && <TelemetryPageView />}
       </>
     );
   }

@@ -11,12 +11,13 @@ import { Composer } from "@/components/conversation/composer";
 import { UploadButton } from "@/components/conversation/upload-button";
 import { HeaderBar } from "@/components/shell/header-bar";
 import { FocusReporter } from "@/lib/focus/focus-reporter";
+import { useFrozenChat, useLiveChatView } from "@/lib/transport/transport-context";
 import { AgentEventStreamProvider } from "@/lib/transport/useEventStream";
 import { TimelineView } from "@/components/timeline";
-import { useAgent, useAgents } from "@/lib/agents/use-agents";
+import { useAgent, useAgents, useArchivedConversationId } from "@/lib/agents/use-agents";
 import { useSidebarCollapsed } from "@/lib/agents/sidebar";
 import { useContextPanelOpen } from "@/lib/context/context-panel-open";
-import type { AgentRow } from "@/lib/contracts/types";
+import type { AgentRow, ConversationAddress } from "@/lib/contracts/types";
 import { useInspectorOpen } from "@/lib/inspector/inspector-panel-store";
 import { useTokenUsage } from "@/lib/inspector/use-token-usage";
 import { useBreakpoint } from "@/lib/layout/breakpoint";
@@ -46,21 +47,24 @@ export default function HomePage() {
 }
 
 export function HomePageRoot({ bfcacheId }: { bfcacheId: string }) {
+  const frozenChat = useFrozenChat();
   const selectedId = useStore((state) => state.activeId);
   const pool = useRuntimeTimelinePool();
-  const agentId = useConversationAgent(selectedId, pool);
+  const archiveId = useArchivedConversationId(selectedId);
+  const agentId = useConversationAgent(archiveId, pool);
   const agent = useAgent(agentId).data;
   const pinnedHiddenId = agent?.display_to_user === false ? agentId : null;
   return (
     <AgentEventStreamProvider timeline visible pinnedAgentId={pinnedHiddenId} presentedAgentId={agentId}>
       <ViewportAnomalyDiagnostic />
-      <FocusReporter presentedAgentId={agentId} />
+      {!frozenChat && <FocusReporter presentedAgentId={agentId} />}
       <PresentedAgentContext value={agentId}>
         <HomePageWiring
           bfcacheId={bfcacheId}
           agentId={agentId}
           agent={agent}
-          switchingConversation={agentId !== selectedId}
+          selectedAddress={selectedId}
+          switchingConversation={agentId !== archiveId}
         />
       </PresentedAgentContext>
     </AgentEventStreamProvider>
@@ -72,12 +76,14 @@ export function HomePageRoot({ bfcacheId }: { bfcacheId: string }) {
 // reads subscribe to the active agent's event stream, and a provider cannot supply a read its own
 // component makes.
 // meiva:link ui/web/src/docs/frontend-state/frontend-state.md
-function HomePageWiring({ bfcacheId, agentId, agent, switchingConversation }: {
+function HomePageWiring({ bfcacheId, agentId, agent, selectedAddress, switchingConversation }: {
   bfcacheId: string;
   agentId: number | null;
   agent: AgentRow | undefined;
+  selectedAddress: ConversationAddress | null;
   switchingConversation: boolean;
 }) {
+  const frozenChat = useFrozenChat();
   const showToast = useStore((state) => state.showToast);
   const focusComposer = useStore((state) => state.focusComposer);
   const composerFocusToken = useStore((state) => state.composerFocusToken);
@@ -85,7 +91,10 @@ function HomePageWiring({ bfcacheId, agentId, agent, switchingConversation }: {
   const showError = useCallback((msg: string) => showToast(msg), [showToast]);
   const breakpoint = useBreakpoint();
   const sidebar = useSidebarCollapsed();
-  const agents = useAgents(showError);
+  const live = useLiveChatView();
+  const agents = useAgents(showError, live?.agents);
+  const liveAgents = live?.agents.filter((row) => !agents.agents.some((archived) =>
+    archived.agent_uuid === row.agent && String(archived.agent_id) === row.alias));
   const inspector = useInspectorOpen();
   const settings = useUserSettings();
   const [contextPanelOpen, setContextPanelOpen] = useContextPanelOpen();
@@ -100,7 +109,7 @@ function HomePageWiring({ bfcacheId, agentId, agent, switchingConversation }: {
     roster: agents.agents,
     requireLiveSse: true,
   });
-  useTokenUsage(agentId, showError);
+  useTokenUsage(frozenChat ? null : agentId, showError);
   const store = useMemo(
     () => ({ focusComposer, composerFocusToken, setMobileSidebarOpen }),
     [focusComposer, composerFocusToken, setMobileSidebarOpen],
@@ -117,6 +126,10 @@ function HomePageWiring({ bfcacheId, agentId, agent, switchingConversation }: {
       sidebar={sidebar}
       agents={{ ...agents, activeId: agentId, activeAgent: agent }}
       switchingConversation={switchingConversation}
+      continuation={live?.continuation}
+      selectedAddress={selectedAddress}
+      liveAgents={liveAgents}
+      liveRoster={live ?? undefined}
       inspector={inspector}
       settings={settings}
       timeline={timeline}

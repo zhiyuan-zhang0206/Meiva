@@ -888,9 +888,6 @@ root = "cli/startup/tests"
 root = "cli/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "gateway/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "meiva/mcps/tests"
 
 [[tool.pyright.executionEnvironments]]
@@ -1011,6 +1008,12 @@ root = "scripts/structure/tests"
 root = "scripts/verify/tests"
 
 [[tool.pyright.executionEnvironments]]
+root = "services/agent_runner/agent_host/invocation/owner_runtime/host_db/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "services/agent_runner/agent_host/invocation/owner_runtime/interactions/tests"
+
+[[tool.pyright.executionEnvironments]]
 root = "services/agent_runner/agent_host/invocation/owner_runtime/tests"
 
 [[tool.pyright.executionEnvironments]]
@@ -1033,6 +1036,9 @@ root = "services/agent_runner/agent_ops/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "services/agent_runner/exec_host/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "services/agent_runner/external_mcp/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "services/agent_runner/pty_sessions/tests"

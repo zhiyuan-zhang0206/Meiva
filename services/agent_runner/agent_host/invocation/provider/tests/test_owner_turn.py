@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 
@@ -11,6 +12,7 @@ import pytest
 
 from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
+from base.lm.harness import RateLimitObserved
 from base.lm.harness.claude.transcript.output_evidence import (
     ClaudeRecordFloor,
     capture_claude_record_floor,
@@ -20,11 +22,14 @@ from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from services.agent_runner.agent_host.invocation.provider.claude_record import (
     prove_owner_turn,
+    read_claude_input_timestamp,
     read_owner_reply,
 )
 from services.agent_runner.agent_host.invocation.provider.owner_turn import (
     OwnerHarnessConfig,
     OwnerHarnessOutcome,
+    OwnerToolLaunch,
+    ProviderChatSteering,
     run_owner_turn,
 )
 
@@ -49,20 +54,31 @@ async def _run(
     key: str,
     content: str,
     resume: str | None = None,
-    *,
-    timeout_seconds: float = 10,
 ) -> OwnerHarnessOutcome:
     return await run_owner_turn(
         cfg,
         HarnessInput.of(key, content),
         resume=resume,
-        timeout_seconds=timeout_seconds,
         clock=system_clock(),
     )
 
 
 def _launches(config: OwnerHarnessConfig) -> list[str]:
     return (config.provider_home / "launches").read_text(encoding="utf-8").splitlines()
+
+
+async def test_owner_observes_only_the_opened_claude_session(config: OwnerHarnessConfig) -> None:
+    observed: list[RateLimitObserved] = []
+
+    async def collect(signal: RateLimitObserved) -> None:
+        observed.append(signal)
+
+    ready = replace(config, managed_claude_credentials=True, observe_claude_rate_limit=collect)
+    result = await _run(ready, "fixture-key", "fixture quotas")
+    assert result.status == "completed" and result.session_id is not None
+    [event] = observed
+    assert event.session_id == result.session_id
+    assert (event.rate_limit_type, event.utilization) == ("seven_day", 0.25)
 
 
 async def test_fresh_and_resume_use_the_same_record_in_separate_processes(
@@ -84,6 +100,9 @@ async def test_fresh_and_resume_use_the_same_record_in_separate_processes(
     assert resumed.session_id == first.session_id
     assert read_owner_reply(config.provider_home, config.workspace, one) == "reply 1: first"
     assert read_owner_reply(config.provider_home, config.workspace, two) == "reply 2: next"
+    native_time = read_claude_input_timestamp(config.provider_home, config.workspace, two, "key-2")
+    assert native_time is not None and native_time.endswith("+00:00")
+    assert read_claude_input_timestamp(config.provider_home, config.workspace, two, "key-1") is None
     assert _launches(config)[0].startswith(f"new {first.session_id} ")
     assert _launches(config)[1].startswith(f"resume {first.session_id} ")
     assert len({line.split()[-1] for line in _launches(config)}) == 2
@@ -95,15 +114,12 @@ async def test_fresh_and_resume_use_the_same_record_in_separate_processes(
         _ = read_owner_reply(config.provider_home, config.workspace, one)
 
 
-@pytest.mark.parametrize("prompt", ["disconnect", "wait"])
-async def test_uncertain_turn_is_not_launched_again(
-    config: OwnerHarnessConfig, prompt: str
-) -> None:
-    result = await _run(config, "possibly-sent", prompt, timeout_seconds=1.5)
+async def test_uncertain_turn_is_not_launched_again(config: OwnerHarnessConfig) -> None:
+    result = await _run(config, "possibly-sent", "disconnect")
     assert result.status == "unknown", result
     attempts = _launches(config)
     assert len(attempts) == 1
-    assert await _run(config, "possibly-sent", prompt) == OwnerHarnessOutcome(
+    assert await _run(config, "possibly-sent", "disconnect") == OwnerHarnessOutcome(
         "unknown", result.session_id, "fresh session already has a record"
     )
     assert _launches(config) == attempts
@@ -149,6 +165,69 @@ async def test_turn_only_passes_configured_authentication_keys(config: OwnerHarn
     assert read_owner_reply(config.provider_home, config.workspace, evidence) == (
         "explicit proxy and no ambient credentials"
     )
+
+
+@pytest.mark.parametrize("sdk_access", [False, True], ids=["sdk-disabled", "sdk-authorized"])
+@pytest.mark.parametrize("approved", [False, True], ids=["provider-approval", "node-authorized"])
+@pytest.mark.parametrize("managed", [False, True], ids=["ordinary", "managed"])
+async def test_claude_cli_uses_the_owner_permissions_on_start_and_resume(
+    config: OwnerHarnessConfig, approved: bool, managed: bool, sdk_access: bool
+) -> None:
+    ready = replace(
+        config,
+        harness_skip_permissions=approved,
+        managed_claude_credentials=managed,
+        tools=OwnerToolLaunch(
+            config.provider_home / "fixture.sock",
+            Path(sys.executable),
+            lambda _: nullcontext(),
+            may_ask=True,
+            may_identify=sdk_access,
+            may_send=sdk_access,
+            may_spawn=True,
+            peer_tools=("get_status",) if sdk_access else (),
+        ),
+    )
+    allowed: list[str] = []
+    if approved and managed:
+        allowed.extend(
+            (
+                "Bash",
+                "Edit",
+                "Glob",
+                "Grep",
+                "NotebookEdit",
+                "Read",
+                "WebFetch",
+                "WebSearch",
+                "Write",
+            )
+        )
+    session = None
+    for key in ("permission-start", "permission-resume"):
+        result = await _run(ready, key, "read fixture permission mode", session)
+        assert result.status == "completed" and result.session_id is not None
+        session = result.session_id
+        evidence = prove_owner_turn(
+            config.provider_home, config.workspace, session, key, floor=result.record_floor
+        )
+        reply: object = json.loads(
+            read_owner_reply(config.provider_home, config.workspace, evidence)
+        )
+        assert reply == {
+            "mode": "bypassPermissions" if approved and not managed else "default",
+            "allowed": sorted(allowed),
+            "owner_mcp": False,
+            "codeact": True,
+            "send_advertised": sdk_access,
+            "sdk_env": [
+                str(Path(__file__).resolve().parents[6] / "base/host/env/harness/meiva_python.sh"),
+                sys.executable,
+                str(config.provider_home / "fixture.sock"),
+            ],
+            "managed": managed,
+            "scrubbed": managed,
+        }
 
 
 async def test_resume_verifies_only_new_records_when_history_exceeds_budget(
@@ -205,3 +284,49 @@ def test_appended_row_over_budget_has_no_completion_proof(config: OwnerHarnessCo
         _ = prove_owner_turn(
             config.provider_home, config.workspace, session_id, "oversize", floor=floor
         )
+
+
+@pytest.mark.parametrize("absorb", [True, False])
+async def test_claude_owner_keeps_the_reader_for_the_steered_prompt(
+    config: OwnerHarnessConfig, absorb: bool
+) -> None:
+    pending = [HarnessInput.of("steered", "added request")]
+    acknowledgements: list[str] = []
+    rejected: list[str] = []
+
+    async def prepare() -> HarnessInput | None:
+        return pending.pop() if pending else None
+
+    prompt = "fixture absorb next message" if absorb else "fixture defer next message"
+    async with asyncio.timeout(5):
+        outcome = await run_owner_turn(
+            config,
+            HarnessInput.of("opening", prompt),
+            resume=None,
+            clock=system_clock(),
+            steering=ProviderChatSteering(
+                asyncio.Event(), prepare, acknowledgements.append, rejected.append
+            ),
+        )
+    assert acknowledgements == ["steered"] and rejected == []
+    assert outcome.status == "completed" and outcome.session_id is not None
+    assert outcome.input_keys == (("opening", "steered") if absorb else ("opening",))
+    first = prove_owner_turn(
+        config.provider_home,
+        config.workspace,
+        outcome.session_id,
+        "opening",
+        input_keys=outcome.input_keys,
+    )
+    assert prompt in read_owner_reply(config.provider_home, config.workspace, first)
+    if absorb:
+        assert outcome.following == ()
+        assert read_claude_input_timestamp(config.provider_home, config.workspace, first, "steered")
+    else:
+        [following] = outcome.following
+        assert following.input_keys == ("steered",)
+        second = prove_owner_turn(
+            config.provider_home, config.workspace, outcome.session_id, "steered"
+        )
+        assert "added request" in read_owner_reply(config.provider_home, config.workspace, second)
+    assert len(_launches(config)) == 1

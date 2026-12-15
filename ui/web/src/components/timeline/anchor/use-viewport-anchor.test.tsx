@@ -48,6 +48,7 @@ function harness(
     useLayoutEffect(() => { anchor.apply(); });
     return (
       <div ref={wrapperRef}>
+        <div data-slot="scroll-area-scrollbar"><div data-testid="scrollbar-thumb" /></div>
         <div ref={viewportRef} data-testid="scroll-viewport" data-slot="scroll-area-viewport">
           <div data-timeline-column>
             <div ref={contentRef} role="log" className="space-y-3">
@@ -64,6 +65,7 @@ function harness(
   const view = render(<Harness rows={initial} />);
   return {
     ...layout,
+    thumb: view.getByTestId("scrollbar-thumb"),
     changes,
     atEnd: () => atEnd,
     rows: (rows: string[]) => view.rerender(<Harness rows={rows} />),
@@ -156,6 +158,27 @@ describe("the viewport anchor writer", () => {
     view.drift(view.top() + 50);
     view.rows(ids(0, 21));
     expect(view.rowTop("10")).toBe(210);
+  });
+
+  it.each(["row", "tail"])("lets a held scrollbar own the viewport until it lands on the %s", (landing) => {
+    const view = harness(ids(1, 20));
+    view.place(TAIL);
+    act(() => { view.thumb.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true })); });
+    view.writes.length = 0;
+
+    view.scrollTo(500);
+    view.heights["1"] = 200;
+    view.resize();
+    expect(view.top()).toBe(500);
+    expect(view.writes).toEqual([]);
+    expect(view.current()).toEqual(TAIL);
+
+    view.scrollTo(landing === "tail" ? view.naturalEnd() : 600);
+    act(() => { window.dispatchEvent(new PointerEvent("pointerup", { button: 0 })); });
+    expect(view.current()).toEqual(landing === "tail" ? TAIL : rowAt("5", 0));
+    view.heights["1"] = 300;
+    view.resize();
+    expect(view.top()).toBe(landing === "tail" ? view.naturalEnd() : 700);
   });
 
   it("leaves the tail on an upward wheel notch before its scroll event arrives", () => {

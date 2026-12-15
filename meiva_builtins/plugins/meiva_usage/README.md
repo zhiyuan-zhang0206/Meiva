@@ -118,6 +118,90 @@ Before re-enabling an older CLI collector, remove its old credential selector fi
 from `configs/meiva_usage/config.json` and set an interval of at least 15 minutes.
 The `credentials_path` and `account_email` selectors are for the Codex collector.
 
+### Owner-local subscription balances
+
+The Owner can show Codex, Claude Code, and Antigravity subscription windows
+without the legacy statistics database. Assign each subscription to one Owner
+Node in its `node.json`. Use a stable, opaque account ID for each provider
+account across the cluster.
+
+```json
+{
+  "subscription_balances": [
+    {"provider": "codex", "account": "subscription-a"},
+    {"provider": "claude", "account": "subscription-b"},
+    {"provider": "antigravity", "account": "subscription-c"}
+  ]
+}
+```
+
+The local managed collector can publish a reading after obtaining the official
+provider result. Run the publisher as the user who owns the Node home. Pass the
+observation time from the collection and a freshness period suited to its
+cadence.
+
+```bash
+.venv/bin/python -m meiva_builtins.plugins.meiva_usage.owner_snapshot \
+  --owner-home /absolute/node-home --node example-node --provider codex \
+  --account subscription-a --observed-at 2026-12-13T08:25:14Z --valid-minutes 30 \
+  < /absolute/local-capture
+```
+
+Codex supplies the JSON result of `account/rateLimits/read`. Claude Code and
+Antigravity can supply the rendered text of the official `/usage` panel, as
+seen after terminal escape sequences have been applied. For the official
+`agy usage --json` output from Antigravity CLI v1.5.22 or later, add
+`--antigravity-json`. The original subscription profile must already be
+authorized for that local invocation. The JSON importer accepts the two
+subscription groups with percentages and known windows. Disabled windows and
+counts stay unavailable. It ignores provider identities, display text, and
+other response data. The publisher stores the numeric windows in the Owner's private
+`subscription-balances` directory. Use the existing, locally authorized
+collection path for each provider. Opening Balances only reads these receipts.
+It does not launch CLI processes, initiate login, or refresh provider
+credentials. An unconfigured source or missing receipt stays unavailable.
+
+An Owner using managed Claude subscription credentials can name one local active
+Claude Code Agent as the source for a configured Claude balance:
+
+```json
+{
+  "claude_balance_source": {
+    "account": "subscription-b",
+    "agent": "019b0f47-8303-7643-b4ec-a802df9f0edc"
+  }
+}
+```
+
+Use the Agent already authorized to use that exact subscription. The Owner
+records the five-hour and all-model weekly windows delivered with numeric
+utilization by the official SDK during ordinary turns on that Agent. Model-specific
+limits and paid overage are outside the balance. A merged receipt keeps the older
+window's observation time and expires within 30 minutes. An SDK event is needed
+before the first value appears. This source does not schedule a probe or change
+the Claude Code statusline.
+
+For a Codex account already bound to an approved, file-backed local CLI
+profile, the managed job can collect without an intermediate capture file.
+Pin the original executable and profile directory in the authorized job.
+Confirm the effective profile already uses the file credential backend before
+enabling the job. The separate app-server keeps that profile's credential
+configuration and normal authorization lifecycle. It uses stdio and sends only
+initialization and `account/rateLimits/read`. The collector does not enumerate
+profiles, open credential files, or request login. An unsuccessful run
+preserves the preceding observation and its freshness timestamp.
+
+```bash
+.venv/bin/python -m meiva_builtins.plugins.meiva_usage.owner_snapshot \
+  --owner-home /absolute/node-home --node example-node --provider codex \
+  --account subscription-a --valid-minutes 15 \
+  --managed-codex-home /absolute/approved-codex-profile \
+  --managed-codex-executable /absolute/approved-codex
+```
+
+See the [Codex App Server protocol](https://learn.chatgpt.com/docs/app-server)
+and its [configuration reference](https://learn.chatgpt.com/docs/config-file/config-reference).
+
 ### 6. Organization admin cost probes (`openai`, `anthropic`)
 
 For providers without a direct balance endpoint, `meiva_usage` polls their official Organization Admin Cost APIs:

@@ -1,0 +1,148 @@
+import json
+from pathlib import Path
+from uuid import UUID
+
+import pytest
+
+from base.lm.harness.claude.delivery import key_uuid
+from base.lm.harness.claude.transcript.window import project_record_path
+from services.agent_runner.agent_host.invocation.provider.claude_record import (
+    ClaudeOwnerRecordError,
+    prove_owner_turn,
+    read_claude_reply_with_work,
+)
+
+_SESSION = str(UUID(int=1))
+_KEY = "work-fixture-input"
+
+
+def _row(
+    identifier: str,
+    parent: str | None,
+    role: str,
+    blocks: str | list[dict[str, object]],
+    *,
+    stop: str | None = None,
+    sidechain: bool = False,
+    timestamp: str = "2026-12-14T03:00:00.000Z",
+) -> dict[str, object]:
+    message: dict[str, object] = {"role": role, "content": blocks}
+    if role == "assistant":
+        message.update(id=f"message-{identifier}", stop_reason=stop)
+    return {
+        "uuid": identifier,
+        "parentUuid": parent,
+        "sessionId": _SESSION,
+        "type": role,
+        "isSidechain": sidechain,
+        "timestamp": timestamp,
+        "message": message,
+    }
+
+
+def _called(identifier: str, name: str) -> dict[str, object]:
+    return {
+        "type": "tool_use",
+        "id": identifier,
+        "name": name,
+        "input": {"query": "private query", "path": "/private/tool/path"},
+    }
+
+
+def _result(identifier: str, *, error: bool = False) -> dict[str, object]:
+    return {
+        "type": "tool_result",
+        "tool_use_id": identifier,
+        "is_error": error,
+        "content": "private output",
+    }
+
+
+def test_sealed_claude_projects_root_tools_and_hidden_notes(tmp_path: Path) -> None:
+    absolute = tmp_path.resolve()
+    home, workspace = absolute / "provider", absolute / "workspace"
+    workspace.mkdir()
+    path = project_record_path(home, workspace, _SESSION)
+    path.parent.mkdir(parents=True)
+    input_id = key_uuid(_KEY)
+    latch = {"type": "isolation-latch", "sessionId": _SESSION, "side": "connectors"}
+    rows = (
+        _row("prior-call", None, "assistant", [_called("prior", "Bash")], stop="tool_use"),
+        _row(input_id, "prior-call", "user", "ordinary input"),
+        latch,
+        _row("thinking", input_id, "assistant", [{"type": "thinking", "thinking": "Plan"}]),
+        _row(
+            "root-calls",
+            "thinking",
+            "assistant",
+            [
+                _called("search", "WebSearch"),
+                _called("read", "Read"),
+                _called("custom", "/private/host-specific-name"),
+                _called("unsettled", "Write"),
+            ],
+            stop="tool_use",
+            timestamp="2026-12-14T04:00:02+01:00",
+        ),
+        _row(
+            "sidechain-call", "root-calls", "assistant", [_called("side", "Bash")], sidechain=True
+        ),
+        _row("sidechain-result", "sidechain-call", "user", [_result("side")], sidechain=True),
+        latch,
+        _row(
+            "root-results",
+            "root-calls",
+            "user",
+            [_result("read", error=True), _result("prior"), _result("search"), _result("custom")],
+            timestamp="2026-12-14T03:00:05Z",
+        ),
+        latch,
+        _row(
+            "seal",
+            "root-results",
+            "assistant",
+            [{"type": "text", "text": "MEIVA_HIDE_FROM_USER\nHidden note"}],
+            stop="end_turn",
+        ),
+        latch,
+    )
+    _ = path.write_bytes(b"".join(json.dumps(row).encode() + b"\n" for row in rows))
+    evidence = prove_owner_turn(home, workspace, _SESSION, _KEY)
+    outcome = read_claude_reply_with_work(
+        home, workspace, evidence, _KEY, public_text=lambda body: body
+    )
+    assert outcome is not None
+    text, steps = outcome
+    assert text == "MEIVA_HIDE_FROM_USER\nHidden note"
+    assert [step.source for step in steps if step.kind == "agent_code"] == [
+        "WebSearch",
+        "Read",
+        "/private/host-specific-name",
+        "Write",
+    ]
+    (thought,) = [step for step in steps if step.kind == "agent_reasoning"]
+    assert (thought.started_at, thought.ended_at) == (
+        "2026-12-14T03:00:00+00:00",
+        "2026-12-14T03:00:02+00:00",
+    )
+    assert {(step.started_at, step.ended_at) for step in steps if step.kind == "code_output"} == {
+        ("2026-12-14T03:00:02+00:00", "2026-12-14T03:00:05+00:00"),
+    }
+    assert all("private output" in step.payload for step in steps if step.kind == "code_output")
+    assert [(step.payload, step.user_facing) for step in steps if step.kind == "agent_chat"] == [
+        ("Hidden note", False)
+    ]
+    assert (
+        read_claude_reply_with_work(
+            home, workspace, evidence, "wrong-key", public_text=lambda body: body
+        )
+        is None
+    )
+    assert read_claude_reply_with_work(
+        home, workspace, evidence, _KEY, public_text=lambda _: None
+    ) == (None, steps)
+    _ = path.write_bytes(path.read_bytes().replace(b"private output", b"different data"))
+    with pytest.raises(ClaudeOwnerRecordError, match="sealed span"):
+        _ = read_claude_reply_with_work(
+            home, workspace, evidence, _KEY, public_text=lambda body: body
+        )

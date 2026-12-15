@@ -1,0 +1,103 @@
+import { nodeBrowserOrigin, nodeSessionFetch } from "./node-session-test-mock";
+import { describe, expect, it, vi } from "vitest";
+
+import type { HttpTransport } from "../transport";
+import { createFrozenChatApi } from "./api";
+
+const observedAt = "2026-12-13T08:00:00.000Z";
+const rosterPath = "/api/node/chat/live/agents";
+
+function setup(respond: HttpTransport["fetch"]) {
+  const fetch = vi.fn<HttpTransport["fetch"]>((path, options) =>
+    path === rosterPath ? Promise.resolve(Response.json({ agents: [] })) : respond(path, options));
+  const openUpload = vi.fn<HttpTransport["openUpload"]>();
+  const transport: HttpTransport = {
+    fetch: nodeSessionFetch(fetch), openUpload, now: () => 0,
+    keys: { randomUUID: () => "fixture", getRandomValues: (data) => data },
+  };
+  const expire = vi.fn();
+  return { api: createFrozenChatApi(transport, expire, nodeBrowserOrigin), fetch, expire, openUpload };
+}
+
+it("keeps unsupported actions off the network and closes the Node session on logout", async () => {
+  const { api, fetch, openUpload } = setup(() => { throw new Error("Unexpected Node route"); });
+  await expect(api.checkAuth()).resolves.toEqual({ authenticated: false });
+  await expect(api.login("operator", "fixture")).resolves.toEqual({ ok: true });
+  await expect(api.interrupt(42)).rejects.toMatchObject({ status: 405 });
+  await expect(api.getRuntimeTimeline(42)).rejects.toMatchObject({ status: 404 });
+  await expect(api.logout()).resolves.toEqual({ ok: true });
+  await expect(api.checkAuth()).resolves.toEqual({ authenticated: false });
+  expect(() => api.getAgent(42)).toThrow("Sign in");
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual([]);
+  expect(openUpload).not.toHaveBeenCalled();
+});
+
+describe("Node Status adapter", () => {
+  const observation = { scope: "live_node_owners", full_cluster_status: "unavailable", observed_at: observedAt,
+    nodes: [{ node: "node-a", state: "responding", observed_at: observedAt, agent_count: null, up_since_at: null,
+      services: [{ service: "entry_gateway", state: "responding", observed_at: observedAt }] }] };
+  const usage = { scope: "live_owner_usage", node: "node-a", as_of: observedAt,
+    recording_since: observedAt, window_hours: 0,
+    activity: { agents: 2, started: 3, completed: 1, failed: 0, reconciliation_required: 1 },
+    running: 1, tokens: null, cost_usd: null, subscription_cost_usd: null };
+  const balance = { provider: "codex", account: "one", node: "node-a",
+    observed_at: observedAt, expires_at: "2030-01-01T00:00:00Z",
+    windows: [{ group: "default", name: "primary", remaining_percent: 0, duration_minutes: 300,
+      resets_at: null }] };
+  const balances = { observed_at: observedAt, entries: [balance], unavailable_nodes: [] };
+
+  it("uses the explicit authenticated Node Status paths and leaves legacy methods closed", async () => {
+    const { api, fetch } = setup((path) => Promise.resolve(Response.json(
+      path.includes("/usage?") ? usage : path.endsWith("/balances") ? balances : observation,
+    )));
+    await expect(api.nodeStatus.read()).rejects.toMatchObject({ status: 401 });
+    await expect(api.nodeStatus.balances?.()).rejects.toMatchObject({ status: 401 });
+    await api.login("operator", "fixture");
+    await expect(api.nodeStatus.read()).resolves.toEqual(observation);
+    await expect(api.nodeStatus.usage(0)).resolves.toEqual(usage);
+    await expect(api.nodeStatus.balances?.()).resolves.toEqual(balances);
+    await expect(api.getSystemStatus()).rejects.toMatchObject({ status: 405 });
+    await expect(api.getStatsDashboard(0)).rejects.toMatchObject({ status: 405 });
+    expect(fetch.mock.calls.map(([url, init]) => [url, new Headers(init.headers).get("X-Meiva-Browser-Origin")])).toEqual([
+      ["/api/node/status/live", nodeBrowserOrigin()],
+      ["/api/node/status/usage?hours=0", nodeBrowserOrigin()],
+      ["/api/node/status/balances", nodeBrowserOrigin()],
+    ]);
+  });
+
+  it("refuses a subscription account repeated by two nodes", async () => {
+    const { api } = setup(() => Promise.resolve(Response.json(
+      { ...balances, entries: [balance, { ...balance, node: "node-b" }] },
+    )));
+    await api.login("operator", "fixture");
+    await expect(api.nodeStatus.balances?.()).rejects.toMatchObject({ status: 502 });
+  });
+
+  it("refuses unsupported observations and a usage response for a different window", async () => {
+    const { api } = setup((path) => Promise.resolve(Response.json(
+      path.includes("/usage?") ? usage : { ...observation, nodes: [...observation.nodes, ...observation.nodes] },
+    )));
+    await api.login("operator", "fixture");
+    await expect(api.nodeStatus.read()).rejects.toMatchObject({ status: 502 });
+    await expect(api.nodeStatus.usage(24)).rejects.toMatchObject({ status: 502 });
+  });
+
+  it("reads live owner status with no frozen roster or manifest", async () => {
+    const live = { ...observation, scope: "live_node_owners",
+      nodes: [...observation.nodes, { node: "node-b", state: "unavailable",
+        observed_at: observedAt, agent_count: null, up_since_at: null,
+        services: [{ service: "agent_owner_peer", state: "unavailable", observed_at: observedAt }] }] };
+    const { api, fetch } = setup(() => Promise.resolve(Response.json(live)));
+    await api.login("operator", "fixture");
+    await expect(api.nodeStatus.read()).resolves.toEqual(live);
+    expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/node/status/live"]);
+  });
+
+  it("invalidates the browser session on an expired operator bearer", async () => {
+    const { api, expire } = setup(() => Promise.resolve(new Response(null, { status: 401 })));
+    await api.login("operator", "fixture");
+    await expect(api.nodeStatus.read()).rejects.toMatchObject({ status: 401 });
+    expect(expire).toHaveBeenCalledOnce();
+    await expect(api.checkAuth()).resolves.toEqual({ authenticated: false });
+  });
+});

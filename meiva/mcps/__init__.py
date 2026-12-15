@@ -7,11 +7,23 @@ with the tool's named arguments."""
 
 from __future__ import annotations
 
+import os
 import sys
+import time
 import types
+from collections.abc import Mapping
+from contextlib import suppress
+from pathlib import Path
 
 from base.agents.lifecycle import (
     release_agent_chrome_pages as release_agent_chrome_pages,
+)
+from base.host.env.agent_env import (
+    AGENT_ID_ENV,
+    CHROME_MCP_SOCKET_ENV,
+    COMPUTER_MCP_SOCKET_ENV,
+    MEIVA_HOME_ENV,
+    OWNER_SDK_SOCKET_ENV,
 )
 from meiva.mcps import _tools
 from meiva.mcps._clients import McpClients
@@ -33,7 +45,7 @@ from meiva.mcps.config import (
 from meiva.mcps.config import (
     load_mcp_config,
 )
-from meiva.sdk_surface import process_context
+from meiva.sdk_surface import attachment_transport, process_context
 
 # The module whose `call_raw` every tool call funnels through, text form and `raw` form alike.
 # The SDK metering wrapper replaces that attribute (`meiva/sdk_surface/metering.py`), so it reaches
@@ -66,8 +78,110 @@ def load_config() -> dict[str, dict[str, object]]:
     return load_mcp_config(home=process_context.current_context().require_meiva_home())
 
 
+_DIRECT_DESCRIPTIONS: dict[str, str] = {
+    "chrome": "Shared Chrome browser MCP server (direct local socket).",
+    "computer_use": "Shared desktop computer-use MCP server (direct local socket).",
+}
+
+
+def _direct_node_home(environ: Mapping[str, str] | None = None) -> Path | None:
+    env = os.environ if environ is None else environ
+    raw_home = env.get(MEIVA_HOME_ENV)
+    if raw_home:
+        return Path(raw_home)
+    raw_owner = env.get(OWNER_SDK_SOCKET_ENV)
+    if not raw_owner:
+        return None
+    owner_sock = Path(raw_owner)
+    return owner_sock.parent.parent if owner_sock.parent.name == "run" else owner_sock.parent
+
+
+def _direct_desktop_socket(name: str, environ: Mapping[str, str] | None = None) -> Path | None:
+    from base.paths import chrome_mcp_socket_candidates, computer_mcp_socket
+
+    env = os.environ if environ is None else environ
+    if name == "chrome":
+        if explicit := env.get(CHROME_MCP_SOCKET_ENV):
+            return Path(explicit)
+        if env.get(OWNER_SDK_SOCKET_ENV) and (home := _direct_node_home(env)) is not None:
+            matches = chrome_mcp_socket_candidates(home)
+            if matches:
+                return matches[0]
+        return None
+    if name == "computer_use":
+        if explicit := env.get(COMPUTER_MCP_SOCKET_ENV):
+            return Path(explicit)
+        if env.get(OWNER_SDK_SOCKET_ENV) and (home := _direct_node_home(env)) is not None:
+            candidate = computer_mcp_socket(home)
+            if candidate.exists():
+                return candidate
+        return None
+    return None
+
+
+def _codeact_agent_id(environ: Mapping[str, str] | None = None) -> int | None:
+    env = os.environ if environ is None else environ
+    raw = env.get(AGENT_ID_ENV)
+    if raw:
+        with suppress(ValueError):
+            return int(raw)
+    owner = attachment_transport.node_owner_client()
+    if owner is not None:
+        with suppress(OSError, ValueError, RuntimeError):
+            alias = owner.identity().alias
+            if alias is not None:
+                return int(alias)
+    return None
+
+
+def _direct_desktop_source(
+    name: str, sock: Path, *, environ: Mapping[str, str] | None = None
+) -> _tools.ToolSource:
+    from meiva.mcps._browser import DirectBrowserClient
+    from meiva.mcps._computer import DirectComputerClient
+
+    env = os.environ if environ is None else environ
+    timeout_s = 60.0
+    if raw_timeout := env.get("MEIVA_MCP_CONNECT_TIMEOUT_SECONDS"):
+        with suppress(ValueError):
+            timeout_s = float(raw_timeout)
+    remote: _tools.McpRemoteProtocol = (
+        DirectBrowserClient(
+            sock, timeout_seconds=timeout_s, agent_id_resolver=lambda: _codeact_agent_id(env)
+        )
+        if name == "chrome"
+        else DirectComputerClient(
+            sock, timeout_seconds=timeout_s, agent_id_resolver=lambda: _codeact_agent_id(env)
+        )
+    )
+    home = _direct_node_home(env) or sock.parent
+    return _tools.ToolSource(
+        remote=remote,
+        timeout_seconds=timeout_s,
+        cache=_tools.DiskCache(home / "mcp_cache"),
+        identity=None,
+        now=time.time(),
+    )
+
+
+def direct_desktop_proxy(name: str, environ: Mapping[str, str]) -> _tools.ServerProxy | None:
+    sock = _direct_desktop_socket(name, environ)
+    if sock is None:
+        return None
+    return _tools.ServerProxy(
+        name, _direct_desktop_source(name, sock, environ=environ), _DIRECT_DESCRIPTIONS.get(name)
+    )
+
+
+def _direct_server_names() -> list[str]:
+    return [name for name in ("chrome", "computer_use") if _direct_desktop_socket(name) is not None]
+
+
 def _server_names() -> list[str]:
-    return sorted(load_config())
+    names = set(_direct_server_names())
+    if process_context.ambient_context() is not None:
+        names.update(load_config())
+    return sorted(names)
 
 
 # meiva:note
@@ -85,6 +199,17 @@ def __getattr__(name: str) -> _tools.ServerProxy:
     """`meiva.mcps.<server>` lazily returns server proxy (module-level PEP 562)."""
     if name.startswith("_"):
         raise AttributeError(name)
+    direct_sock = _direct_desktop_socket(name)
+    if direct_sock is not None and (
+        process_context.ambient_context() is None
+        or bool(os.environ.get(OWNER_SDK_SOCKET_ENV))
+        or bool(
+            os.environ.get(CHROME_MCP_SOCKET_ENV if name == "chrome" else COMPUTER_MCP_SOCKET_ENV)
+        )
+    ):
+        return _tools.ServerProxy(
+            name, _direct_desktop_source(name, direct_sock), _DIRECT_DESCRIPTIONS.get(name)
+        )
     config = load_config()
     if name not in config:
         raise AttributeError(
@@ -110,9 +235,10 @@ class _McpsModule(types.ModuleType):
 
     @property
     def __all_for_meiva__(self) -> list[str]:
-        """The configured server names, sorted. A process that holds no SDK context (a host
-        building an installation) has no home to read servers from and lists none."""
-        return _server_names() if process_context.ambient_context() is not None else []
+        """The configured server names, sorted. Includes direct CodeAct desktop sockets."""
+        if process_context.ambient_context() is not None or _direct_server_names():
+            return _server_names()
+        return []
 
 
 sys.modules[__name__].__class__ = _McpsModule

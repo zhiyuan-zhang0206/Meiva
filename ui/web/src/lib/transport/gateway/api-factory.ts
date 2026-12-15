@@ -4,6 +4,8 @@ import type {
   AttentionCounts,
   AgentInspectStatistics,
   AgentInspectLive,
+  FrozenChatAgent,
+  FrozenInspectorFacts,
   BackgroundTaskDetail,
   AgentRow,
   WireAgentRow,
@@ -23,6 +25,7 @@ import type {
   ReplySuggestionResponse,
 } from "../../contracts/types";
 import type { RuntimeTimelinePage } from "../../contracts/types";
+import type { LiveOwnerUsage, LiveSubscriptionBalances, NodeSystemStatus } from "../../contracts/types";
 import { isAgentStatus, projectAgentStatus } from "../../contracts/types";
 import { agentShellPath, backgroundTaskPath, commandsPath, inspectStatisticsPath, listAgentsPath } from "./routes/agent-routes";
 import { createControlApi } from "./api-control";
@@ -44,7 +47,20 @@ function pendingBridgeHeaders(inboundIds: readonly number[]) {
     : { "X-Meiva-Pending-Bridge": inboundIds.slice(-128).join(",") };
 }
 
-export type Api = ReturnType<typeof createApi>;
+export interface FrozenInspectorReader {
+  identity(agentId: number): FrozenChatAgent | undefined;
+  manifestSha256(): string | undefined;
+  read(agentId: number, signal?: AbortSignal): Promise<FrozenInspectorFacts>;
+}
+
+export type Api = ReturnType<typeof createApi> & {
+  readonly frozenInspector?: FrozenInspectorReader;
+  readonly nodeStatus?: {
+    read(signal?: AbortSignal): Promise<NodeSystemStatus>;
+    usage(hours: LiveOwnerUsage["window_hours"], signal?: AbortSignal): Promise<LiveOwnerUsage>;
+    balances?(signal?: AbortSignal): Promise<LiveSubscriptionBalances>;
+  };
+};
 
 // meiva:note
 // Every endpoint is written against the Http client it is given, so the same

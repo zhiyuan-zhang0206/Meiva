@@ -1,15 +1,24 @@
 import logging
-from collections.abc import Generator, Mapping, Sequence
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from sqlite3 import Connection
 from uuid import UUID
 
+from base.agents.runtime_events.owner_provider_writer import provider_writer_pending
 from base.cluster.authority.peer_contract.authority import AuthorityState, AuthorityStatus
 from base.cluster.authority.peer_contract.ed25519 import verify_ed25519
+from base.cluster.authority.peer_contract.legacy_aliases import (
+    LegacyAgentAliases,
+    verify_legacy_aliases,
+)
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.placement import PlacementLink, verify_placement_chain
+from base.cluster.authority.peer_contract.placement import (
+    LinkKind,
+    PlacementLink,
+    verify_placement_chain,
+)
 from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.trust import (
     ClusterTrust,
@@ -19,11 +28,13 @@ from base.cluster.authority.peer_contract.trust import (
     verify_membership,
 )
 from base.cluster.authority.peer_contract.wire import decode_membership_document
+from base.daemon.schedules.owner_definition import read_owner_schedules
 from base.db.sqlite.write import read_transaction, write_transaction
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 
-from .config import AgentConfig, NodeConfig
-from .resume import ResumeEvidenceError, verify_initial_session
+from .config import AgentConfig, LegacyAliasConfig, NodeConfig
+from .history import read_verified_directory_facts
+from .resume import ResumeEvidenceError, verify_startup_session
 
 _log = logging.getLogger(__name__)
 
@@ -40,10 +51,17 @@ class _ConfiguredPlacement:
 class ProvisionedNode:
     trust: ClusterTrust
     local_agents: frozenset[UUID]
-    initial_sessions: Mapping[UUID, str]
+    aliases: LegacyAgentAliases | None = None
 
 
-def provision(writes: OwnerLocalWrites, config: NodeConfig, *, home: Path) -> ProvisionedNode:
+def provision(
+    writes: OwnerLocalWrites,
+    config: NodeConfig,
+    *,
+    home: Path,
+    user_home: Path,
+    euid: int | None = None,
+) -> ProvisionedNode:
     documents = tuple(decode_membership_document(*item.evidence()) for item in config.membership)
     placements = [
         _ConfiguredPlacement(entry.agent, entry.chain(), local=True, activate=entry.activate)
@@ -58,25 +76,158 @@ def provision(writes: OwnerLocalWrites, config: NodeConfig, *, home: Path) -> Pr
             raise PeerContractError("placement head does not match its configured agent and role")
 
     trust = _install_membership(writes, documents)
+    aliases = _install_legacy_aliases(writes, trust, config.legacy_aliases)
     active: set[UUID] = set()
-    sessions: dict[UUID, str] = {}
     entries = {entry.agent: entry for entry in config.agents}
     for placement in placements:
-        directory = writes.node.agent_state_dir / str(placement.agent)
-        if directory.resolve() != directory:
-            raise ValueError("agent directory must belong to the locked daemon home")
-        directory.mkdir(mode=0o700, exist_ok=True)
+        directory = ensure_placement_directory(writes, placement.agent)
+        entry = entries.get(placement.agent)
+        if entry is not None and entry.directory_only:
+            _seal_directory_only(
+                writes, trust, entry, aliases=aliases, directory=directory, euid=euid
+            )
+            continue
         if not placement.activate:
             writes.observe(placement.agent, placement.chain)
             continue
-        admitted, initial_session = _open_local_placement(
-            writes, trust, placement, entries[placement.agent], config, home=home
-        )
-        if admitted:
+        blocked = entries[placement.agent].unavailable_policy()
+        if blocked is not None:
+            _log.warning("Agent %s stays inactive: %s", placement.agent, blocked)
+            writes.observe(placement.agent, placement.chain)
+            continue
+        if _open_local_placement(
+            writes,
+            trust,
+            placement,
+            entries[placement.agent],
+            config,
+            aliases=aliases,
+            home=home,
+            user_home=user_home,
+            euid=euid,
+        ):
             active.add(placement.agent)
-            if initial_session is not None:
-                sessions[placement.agent] = initial_session
-    return ProvisionedNode(trust, frozenset(active), sessions)
+    return ProvisionedNode(trust, frozenset(active), aliases)
+
+
+def ensure_placement_directory(writes: OwnerLocalWrites, agent: UUID) -> Path:
+    directory = writes.node.agent_state_dir / str(agent)
+    if directory.resolve() != directory:
+        raise ValueError("agent directory must belong to the locked daemon home")
+    directory.mkdir(mode=0o700, exist_ok=True)
+    return directory
+
+
+def _seal_directory_only(
+    writes: OwnerLocalWrites,
+    trust: ClusterTrust,
+    entry: AgentConfig,
+    *,
+    aliases: LegacyAgentAliases | None,
+    directory: Path,
+    euid: int | None,
+) -> None:
+    database = directory / "agent.db"
+    if database.resolve() != database or not database.is_file():
+        raise PeerContractError("directory-only Agent lacks its staged authority database")
+    alias = None if aliases is None else aliases.by_agent.get(entry.agent)
+    receipt, source = entry.migration_receipt_sha256, entry.directory_source_sha256
+    if alias is None or receipt is None or source is None or euid is None:
+        raise PeerContractError("directory-only Agent requires verified alias, receipt, and source")
+    node = writes.node
+    authority = AgentAuthorityStore(trust.cluster_id, entry.agent, node.local_node)
+    with (
+        node.commit_gate,
+        write_transaction(database, darwin=node.darwin, timeout_s=node.timeout_s) as conn,
+    ):
+        current, chain = authority.read_placement_evidence(conn)
+        if (
+            not chain
+            or current.placement.owner_node != node.local_node
+            or tuple(entry.chain()) != chain
+        ):
+            raise PeerContractError("directory-only Agent placement differs from staged custody")
+        _ = read_verified_directory_facts(
+            conn,
+            directory,
+            entry.agent,
+            chain,
+            receipt,
+            source,
+            alias=alias,
+            euid=euid,
+            directory_only=True,
+        )
+        if _pending_directory_work(conn):
+            raise PeerContractError("directory-only Agent has unresolved executable work")
+        authority.seal_directory_only(conn, trust=trust)
+
+
+def _pending_directory_work(conn: Connection) -> bool:
+    checks = (
+        ("owner_inbox", "SELECT 1 FROM owner_inbox LIMIT 1"),
+        (
+            "owner_turns",
+            "SELECT 1 FROM owner_turns WHERE status IN ('running', 'reconciliation_required') LIMIT 1",
+        ),
+        (
+            "agent_message_outbox",
+            "SELECT 1 FROM agent_message_outbox WHERE inbox_id IS NULL LIMIT 1",
+        ),
+        (
+            "schedule_occurrences",
+            "SELECT 1 FROM schedule_occurrences WHERE state <> 'completed' LIMIT 1",
+        ),
+    )
+    if provider_writer_pending(conn) or any(row.enabled for row in read_owner_schedules(conn)):
+        return True
+    for table, statement in checks:
+        schema = conn.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?", (table,)
+        )
+        if schema.fetchone() is not None and conn.execute(statement).fetchone() is not None:
+            return True
+    return False
+
+
+def _install_legacy_aliases(
+    writes: OwnerLocalWrites, trust: ClusterTrust, config: LegacyAliasConfig | None
+) -> LegacyAgentAliases | None:
+    aliases = (
+        None
+        if config is None
+        else verify_legacy_aliases(
+            trust, *config.document.evidence(), expected_cut=config.source_sha256
+        )
+    )
+    node = writes.node
+    with (
+        node.commit_gate,
+        write_transaction(
+            node.node_database, darwin=node.darwin, timeout_s=node.timeout_s
+        ) as connection,
+    ):
+        if aliases is None:
+            table = connection.execute(
+                "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'legacy_agent_alias_head'"
+            )
+            if table.fetchone() is not None:
+                raise PeerContractError("configured legacy Agent alias cut is missing")
+            return None
+        _ = connection.execute(
+            "CREATE TABLE IF NOT EXISTS legacy_agent_alias_head ("
+            "singleton INTEGER PRIMARY KEY CHECK(singleton = 1), digest TEXT NOT NULL) STRICT"
+        )
+        _ = connection.execute(
+            "INSERT INTO legacy_agent_alias_head (singleton, digest) VALUES (1, ?) "
+            "ON CONFLICT (singleton) DO NOTHING",
+            (aliases.digest,),
+        )
+        if connection.execute(
+            "SELECT digest FROM legacy_agent_alias_head WHERE singleton = 1"
+        ).fetchone() != (aliases.digest,):
+            raise PeerContractError("configured legacy Agent aliases differ from the committed cut")
+    return aliases
 
 
 def _open_local_placement(
@@ -86,27 +237,53 @@ def _open_local_placement(
     entry: AgentConfig,
     config: NodeConfig,
     *,
+    aliases: LegacyAgentAliases | None,
     home: Path,
-) -> tuple[bool, str | None]:
+    user_home: Path,
+    euid: int | None,
+) -> bool:
     with _agent_snapshot(writes, placement.agent) as conn:
         current = _stored_authority(writes, placement.agent, conn)
         if not _allows_start(trust, placement, current):
-            return False, None
+            return False
         try:
-            session = verify_initial_session(conn, entry, config, home=home)
+            _verify_local_alias(entry, placement.chain[0], aliases)
+            verify_startup_session(
+                conn,
+                entry,
+                config,
+                home=home,
+                user_home=user_home,
+                agent_directory=writes.node.agent_state_dir / str(placement.agent),
+                euid=euid,
+            )
         except ResumeEvidenceError as exc:
             _log.error(
-                "Agent %s stays inactive because its provider resume was refused: %s",
+                "Agent %s stays inactive because its runtime resume was refused: %s",
                 entry.agent,
                 exc,
             )
-            return False, None
-        if session is not None and (current is None or current.placement.generation < 0):
+            return False
+        native_import = entry.native is not None and entry.migration_receipt_sha256 is not None
+        if native_import and (current is None or current.placement.generation < 0):
             _log.error("Agent %s cannot resume an import without committed placement", entry.agent)
-            return False, None
+            return False
     if placement.chain[-1].generation == 0:
         writes.activate(placement.agent, placement.chain)
-    return True, session
+    return True
+
+
+def _verify_local_alias(
+    entry: AgentConfig, origin: PlacementLink, aliases: LegacyAgentAliases | None
+) -> None:
+    handoff = entry.external_handoff
+    alias = None if aliases is None else aliases.by_agent.get(entry.agent)
+    if handoff is not None and handoff.alias is not None and alias != handoff.alias:
+        raise ResumeEvidenceError("External handoff lacks its verified original alias")
+    if entry.native is None or entry.migration_receipt_sha256 is not None:
+        return
+    if origin.kind is LinkKind.ORIGIN and alias != entry.native.thread_id:
+        raise ResumeEvidenceError("Native Agent lacks its verified original alias")
 
 
 def _allows_start(
@@ -114,6 +291,8 @@ def _allows_start(
 ) -> bool:
     head = placement.chain[-1]
     if current is not None:
+        if current.status is AuthorityStatus.DIRECTORY_ONLY:
+            return False
         offered = verify_placement_chain(trust, held=current.placement, chain=placement.chain)
         if offered.generation < current.placement.generation:
             return False

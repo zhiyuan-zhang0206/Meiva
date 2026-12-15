@@ -28,24 +28,6 @@ def _service(session: str) -> ServiceSpec:
     )
 
 
-@pytest.mark.parametrize("same_home", [True, False])
-def test_gateway_roster_probe_checks_the_answering_units_home(
-    unit_home: Path, same_home: bool
-) -> None:
-    original_url = get_field("gateway_health_url")
-    home = unit_home if same_home else unit_home / "another-unit"
-    try:
-        with serve_json({"status": "ok", "home": str(home)}) as service:
-            set_field("gateway_health_url", service.url)
-            declared = _service("gateway")
-            assert declared.identity_probe is not None
-            verdict = declared.identity_probe()
-        assert verdict.alive is same_home
-        assert verdict.terminal is not same_home
-    finally:
-        set_field("gateway_health_url", original_url)
-
-
 async def test_plugin_roster_probe_accepts_its_real_health_daemon(unit_home: Path) -> None:
     original_port = get_field("memory_indexer_health_port")
     pidfile = unit_home / "run" / "memory_indexer.pid"

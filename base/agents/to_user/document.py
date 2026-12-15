@@ -8,8 +8,11 @@ from base.agents.to_user.models import (
     ONGOING_FILENAME,
     OngoingDocument,
     ToUserDocument,
+    WorkspaceDocumentKind,
 )
 from base.agents.to_user.resources import (
+    open_workspace_directory,
+    read_regular_at,
     read_regular_file,
     resolve_file,
     resource_descriptions,
@@ -69,3 +72,19 @@ def ensure_document(workspace: Path) -> None:
     path = workspace / DOCUMENT_FILENAME
     if not path.exists():
         path.touch()
+
+
+def read_workspace_document(
+    workspace: Path, kind: WorkspaceDocumentKind, *, max_bytes: int
+) -> tuple[str | None, datetime | None]:
+    match kind:
+        case "to-user":
+            name = DOCUMENT_FILENAME
+        case "ongoing":
+            name = ONGOING_FILENAME
+    with open_workspace_directory(workspace) as directory:
+        try:
+            content, info = read_regular_at(directory, name, max_bytes, single_link=True)
+        except FileNotFoundError:
+            return None, None
+    return content.decode("utf-8"), datetime.fromtimestamp(info.st_mtime, UTC)

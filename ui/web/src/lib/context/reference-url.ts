@@ -1,3 +1,6 @@
+import { parseConversationAddress, readConversationAddress } from "../browser/navigation/navigation";
+import { legacyConversationId } from "../contracts/types";
+
 export const FILE_PARAM = "file";
 
 // meiva:note
@@ -15,7 +18,7 @@ export const PUSHED_ENTRY = "meivaToUserEntry";
 export const VIEW_PARAM = "view";
 export const VIEW_AGENT_PARAM = "view_agent";
 export const VIEW_LINES_PARAM = "lines";
-export const VIEW_PARAMS: readonly string[] = [VIEW_PARAM, VIEW_AGENT_PARAM, VIEW_LINES_PARAM];
+export const VIEW_PARAMS: readonly string[] = [VIEW_PARAM, VIEW_AGENT_PARAM, VIEW_LINES_PARAM, "view_scope", "view_source", "view_via"];
 
 export interface ViewTarget {
   // meiva:note
@@ -53,13 +56,19 @@ export function fileQuery(files: readonly string[]): string {
 // The file the address names: `view`, or for a link from before the panel had tabs the last file of
 // its to-user `file` chain (each was a workspace file the document linked to).
 export function readView(url: URL): ViewTarget | null {
+  if (url.searchParams.has("view_scope")) return null;
   const chain = url.searchParams.getAll(FILE_PARAM);
   const path = url.searchParams.get(VIEW_PARAM) ?? chain.at(-1);
-  const agentId = Number(url.searchParams.get("agent_id") ?? url.searchParams.get(VIEW_AGENT_PARAM));
-  if (!path || !Number.isInteger(agentId) || agentId <= 0) return null;
+  const machines = url.searchParams.getAll(VIEW_AGENT_PARAM);
+  const machine = machines.length === 1
+    ? legacyConversationId(parseConversationAddress(machines[0] ?? null))
+    : null;
+  const agentId = url.searchParams.has("agent_id")
+    ? legacyConversationId(readConversationAddress(url.search))
+    : machine;
+  if (!path || agentId === null) return null;
   const lineRange = url.searchParams.get(VIEW_LINES_PARAM);
-  const machine = Number(url.searchParams.get(VIEW_AGENT_PARAM));
-  const elsewhere = Number.isInteger(machine) && machine > 0 && machine !== agentId;
+  const elsewhere = machine !== null && machine !== agentId;
   return { agentId, path, ...(lineRange ? { lineRange } : {}), ...(elsewhere ? { machineAgentId: machine } : {}) };
 }
 
@@ -67,7 +76,7 @@ export function readView(url: URL): ViewTarget | null {
 // The view is replaced in place and written last; an old to-user `file` chain is dropped with it.
 export function withView(href: string, target: ViewTarget | null): string {
   const url = new URL(href);
-  if (target !== null && url.searchParams.get("agent_id") !== String(target.agentId)) {
+  if (target !== null && readConversationAddress(url.search) !== target.agentId) {
     url.searchParams.set("agent_id", String(target.agentId));
   }
   const kept = url.search

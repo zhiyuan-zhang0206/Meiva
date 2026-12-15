@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import pairwise
 from pathlib import Path
 
-from base.host.boundary.json_values import is_object_dict
-from base.lm.harness.codex.transcript.rollout import parse_rollout_line
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.lm.harness.codex.transcript.rollout import parse_rollout_line, user_response_mirrors
 from base.lm.harness.session.evidence.entries import output_key
 from base.lm.harness.session.evidence.model import (
     Indeterminate,
@@ -16,9 +17,56 @@ from base.lm.harness.session.evidence.model import (
     in_segment,
 )
 from base.lm.harness.session.evidence.record import RecordRow, read_record
-from base.lm.harness.session.transcript.entries import MAIN_RECORD, Anomaly, Notice
+from base.lm.harness.session.transcript.entries import (
+    MAIN_RECORD,
+    Anomaly,
+    Notice,
+)
 
 # meiva:link base/lm/harness/docs/input-output-evidence.md
+
+
+_HARNESS_PROVENANCE = {"provenance": {"type": "harness", "hook": False}}
+_COLLABORATION_PROVENANCE = {"provenance": {"type": "tool", "namespace": "collaboration"}}
+_CONTEXT_FIELDS: dict[str, tuple[str, Mapping[str, object]]] = {
+    "model.base_instructions": ("developer", _HARNESS_PROVENANCE),
+    "generic.developer_instructions": (
+        "developer",
+        {"provenance": {"type": "developer_instructions", "from_additional_requirements": False}},
+    ),
+    "host_skills.instructions": ("developer", {"provenance": {"type": "skills"}}),
+    "tools.incremental_update": ("developer", _HARNESS_PROVENANCE),
+    "tools.removed_definition": ("developer", _HARNESS_PROVENANCE),
+    "permissions.instructions": ("developer", _HARNESS_PROVENANCE),
+    "collaboration_mode.instructions": ("developer", _HARNESS_PROVENANCE),
+    "plugins.recommendations": ("developer", _HARNESS_PROVENANCE),
+    "multi_agent.role_instructions": ("developer", _COLLABORATION_PROVENANCE),
+    "multi_agent.mode_instructions": ("developer", _COLLABORATION_PROVENANCE),
+    "agents_md.instructions": ("user", {"provenance": {"type": "agents_md"}}),
+    "environments.environment_context": ("user", _HARNESS_PROVENANCE),
+}
+_CONTEXT_KINDS = tuple(_CONTEXT_FIELDS)
+# meiva:link base/lm/harness/docs/owner-turn.md
+_CONTEXT_SHAPES = (
+    ("model.base_instructions",),
+    ("host_skills.instructions",),
+    ("tools.incremental_update",),
+    ("tools.removed_definition",),
+    ("host_skills.instructions", "permissions.instructions"),
+    ("generic.developer_instructions", "host_skills.instructions", "permissions.instructions"),
+    (
+        "generic.developer_instructions",
+        "host_skills.instructions",
+        "permissions.instructions",
+        "collaboration_mode.instructions",
+        "plugins.recommendations",
+    ),
+    ("host_skills.instructions", "permissions.instructions", "collaboration_mode.instructions"),
+    ("multi_agent.role_instructions",),
+    ("multi_agent.mode_instructions",),
+    ("environments.environment_context",),
+    ("agents_md.instructions", "environments.environment_context"),
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,21 +96,57 @@ def inspect_codex(
 
 
 def inspect_codex_rows(
-    rows: Sequence[RecordRow], attempt: InputAttempt, *, receipt: CodexInputReceipt | None = None
+    rows: Sequence[RecordRow],
+    attempt: InputAttempt,
+    *,
+    receipt: CodexInputReceipt | None = None,
+    allow_empty_completion: bool = False,
+    steered: tuple[str, ...] = (),
 ) -> ReconciledInput:
     if not any(row.fields.get("type") == "session_meta" for row in rows) or not all(
         rollout_row_matches_thread(row.fields, attempt.binding.session) for row in rows
     ):
         return ReconciledInput(attempt, "unknown", Indeterminate("source_changed"))
-    anchor = _input(rows, attempt.input_key)
-    if anchor is None or (receipt is not None and anchor != receipt):
+    matched = _input(rows, attempt.input_key)
+    if matched is None or (receipt is not None and matched[0] != receipt):
         return ReconciledInput(attempt, "unknown", Indeterminate("ambiguous"))
+    anchor, submitted = matched
+    joined = _steered_inputs(rows, steered, anchor.turn_id, submitted.offset)
+    if joined is None:
+        return ReconciledInput(attempt, "unknown", Indeterminate("ambiguous"))
+    rows = tuple(row for row in rows if _contributes_evidence(row))
     attribution = VerifiedInputBinding("provider_key", attempt.input_key, anchor.item_id)
-    segment = _segment(rows, anchor)
+    empty_mirror = (
+        _explicit_empty_mirror(rows, anchor, attempt.binding.session)
+        if allow_empty_completion
+        else None
+    )
+    segment = _segment(
+        rows,
+        anchor,
+        _item(_payload(submitted)),
+        empty_mirror,
+        allow_empty_completion=allow_empty_completion,
+        steered=joined,
+    )
     if isinstance(segment, Indeterminate):
         return ReconciledInput(attempt, "in_context", segment, attribution)
     proof = SegmentProof(attempt.binding, anchor.turn_id, anchor.item_id, attribution)
     return in_segment(attempt, proof, segment.output, segment.seal)
+
+
+def _steered_inputs(
+    rows: Sequence[RecordRow], keys: tuple[str, ...], turn: str, after: int
+) -> tuple[Mapping[str, object], ...] | None:
+    items: list[Mapping[str, object]] = []
+    for key in keys:
+        match = _input(rows, key)
+        if match is None or match[0].turn_id != turn or match[1].offset <= after:
+            return None
+        row = match[1]
+        items.append(_item(_payload(row)))
+        after = row.offset
+    return tuple(items)
 
 
 def rollout_row_matches_thread(row: Mapping[str, object], thread: str) -> bool:
@@ -70,6 +154,14 @@ def rollout_row_matches_thread(row: Mapping[str, object], thread: str) -> bool:
     return payload.get("thread_id", thread) == thread and (
         row.get("type") != "session_meta" or payload.get("id") == thread
     )
+
+
+def codex_input_timestamp(rows: Sequence[RecordRow], input_key: str, turn_id: str) -> str | None:
+    matched = _input(rows, input_key)
+    if matched is None or matched[0].turn_id != turn_id:
+        return None
+    raw = matched[1].fields.get("timestamp")
+    return raw if isinstance(raw, str) else None
 
 
 def _payload(row: RecordRow) -> Mapping[str, object]:
@@ -86,8 +178,29 @@ def _item(event: Mapping[str, object]) -> Mapping[str, object]:
     return item if is_object_dict(item) else {}
 
 
-def _input(rows: Sequence[RecordRow], key: str) -> CodexInputReceipt | None:
-    found: list[CodexInputReceipt] = []
+def rollout_event_is_causal(event: Mapping[str, object]) -> bool:
+    return event.get("type") in ("task_started", "task_complete", "turn_aborted", "item_completed")
+
+
+def _contributes_evidence(row: RecordRow) -> bool:
+    match row.fields.get("type"):
+        case "event_msg":
+            return rollout_event_is_causal(_payload(row))
+        case "response_item":
+            return _payload(row).get("type") in (
+                "message",
+                "agent_message",
+                "function_call",
+                "function_call_output",
+                "custom_tool_call",
+                "custom_tool_call_output",
+            )
+        case kind:
+            return kind == "compacted" or not isinstance(kind, str) or not kind
+
+
+def _input(rows: Sequence[RecordRow], key: str) -> tuple[CodexInputReceipt, RecordRow] | None:
+    found: tuple[CodexInputReceipt, RecordRow] | None = None
     for row in rows:
         event = _payload(row)
         if row.fields.get("type") != "event_msg" or event.get("type") != "item_completed":
@@ -98,8 +211,12 @@ def _input(rows: Sequence[RecordRow], key: str) -> CodexInputReceipt | None:
         turn, item_id = event.get("turn_id"), item.get("id")
         if not isinstance(turn, str) or not turn or not isinstance(item_id, str) or not item_id:
             return None
-        found.append(CodexInputReceipt(turn, item_id))
-    return found[0] if len(found) == 1 else None
+        receipt = CodexInputReceipt(turn, item_id)
+        if found is None:
+            found = receipt, row
+        elif receipt != found[0] or item != _item(_payload(found[1])):
+            return None
+    return found
 
 
 def _is_parent_start(event: Mapping[str, object], turn: str) -> bool:
@@ -116,30 +233,142 @@ def _is_parent_start(event: Mapping[str, object], turn: str) -> bool:
     )
 
 
+def _empty_task_complete(row: RecordRow, turn: str) -> bool:
+    event = _payload(row)
+    started, completed, duration = (
+        event.get("started_at"),
+        event.get("completed_at"),
+        event.get("duration_ms"),
+    )
+    return (
+        row.fields.get("type") == "event_msg"
+        and set(event) - {"thread_id"}
+        == {
+            "type",
+            "turn_id",
+            "root_turn_id",
+            "started_at",
+            "completed_at",
+            "duration_ms",
+            "last_agent_message",
+        }
+        and event.get("type") == "task_complete"
+        and event.get("turn_id") == event.get("root_turn_id") == turn
+        and event.get("last_agent_message") is None
+        and type(started) is int
+        and type(completed) is int
+        and 0 < started <= completed
+        and type(duration) is int
+        and duration >= 0
+    )
+
+
+def _empty_final_mirror(row: RecordRow, item_id: str, turn: str) -> bool:
+    payload = _payload(row)
+    metadata = payload.get("internal_chat_message_metadata_passthrough")
+    if not is_object_dict(metadata):
+        return False
+    created = metadata.get("create_time")
+    if (
+        not isinstance(created, (int, float))
+        or isinstance(created, bool)
+        or not 0 < created < float("inf")
+    ):
+        return False
+    return row.fields.get("type") == "response_item" and {
+        key: value for key, value in payload.items() if key != "thread_id"
+    } == {
+        "type": "message",
+        "role": "assistant",
+        "id": item_id,
+        "phase": "final_answer",
+        "status": "completed",
+        "content": [{"type": "output_text", "text": "", "annotations": [], "logprobs": []}],
+        "internal_chat_message_metadata_passthrough": {
+            "turn_id": turn,
+            "create_time": created,
+            "content_item_kinds": ["unknown"],
+        },
+    }
+
+
+def _explicit_empty_mirror(
+    rows: Sequence[RecordRow], anchor: CodexInputReceipt, thread: str
+) -> int | None:
+    if not _empty_task_complete(rows[-1], anchor.turn_id):
+        return None
+    match: int | None = None
+    for row, mirror in pairwise(rows):
+        event = _payload(row)
+        item = _item(event)
+        if (
+            row.fields.get("type"),
+            event.get("type"),
+            event.get("turn_id"),
+            item.get("type"),
+            item.get("phase"),
+        ) != ("event_msg", "item_completed", anchor.turn_id, "AgentMessage", "final_answer"):
+            continue
+        item_id = item.get("id")
+        if (
+            match is not None
+            or event.get("thread_id") != thread
+            or type(event.get("completed_at_ms")) is not int
+            or not isinstance(item_id, str)
+            or not item_id.strip()
+            or item_id == anchor.item_id
+            or item
+            != {
+                "type": "AgentMessage",
+                "id": item_id,
+                "phase": "final_answer",
+                "content": [{"type": "Text", "text": ""}],
+            }
+            or not _empty_final_mirror(mirror, item_id, anchor.turn_id)
+        ):
+            return None
+        match = mirror.offset
+    return match
+
+
 @dataclass(slots=True)
 class _Turn:
+    submitted: Mapping[str, object]
+    steered: tuple[Mapping[str, object], ...] = ()
+    admitted: int = 0
     started: bool = False
     input_seen: bool = False
     output: str | None = None
     seal: str | None = None
     unattributed_output: bool = False
-    raw_user_seen: bool = False
     foreign_roots: dict[str, str] = field(default_factory=dict)
     successor_cut: str | None = None
     raw_calls: set[tuple[str, str]] = field(default_factory=set)
     raw_results: set[tuple[str, str]] = field(default_factory=set)
+    empty_final_mirror: int | None = None
 
 
-def _segment(rows: Sequence[RecordRow], anchor: CodexInputReceipt) -> _Segment | Indeterminate:
-    turn = _Turn()
+def _segment(
+    rows: Sequence[RecordRow],
+    anchor: CodexInputReceipt,
+    submitted: Mapping[str, object],
+    empty_mirror: int | None,
+    *,
+    allow_empty_completion: bool,
+    steered: tuple[Mapping[str, object], ...],
+) -> _Segment | Indeterminate:
+    turn = _Turn(submitted, steered=steered, empty_final_mirror=empty_mirror)
     for row in rows:
         if not _observe(turn, row, anchor):
             return Indeterminate("ambiguous")
-    if not turn.seal:
+    if not turn.seal or turn.admitted != len(steered):
         return Indeterminate("unsealed")
     if turn.raw_results - turn.raw_calls or (not turn.output and turn.unattributed_output):
         return Indeterminate("ambiguous")
-    if not turn.output and turn.successor_cut is None:
+    closed_empty = (
+        empty_mirror is not None if allow_empty_completion else turn.successor_cut is not None
+    )
+    if not turn.output and not closed_empty:
         return Indeterminate("unsealed")
     return _Segment(turn.output, turn.successor_cut or turn.seal)
 
@@ -154,12 +383,23 @@ def _observe(turn: _Turn, row: RecordRow, anchor: CodexInputReceipt) -> bool:
         if isinstance(native_turn, str) and native_turn:
             return _foreign_event(turn, row, native_turn, anchor.turn_id)
     if turn.started and kind == "response_item":
+        if row.offset == turn.empty_final_mirror:
+            return turn.input_seen
         return _observe_response(turn, row, payload, anchor.turn_id)
     if not turn.started or turn.successor_cut is not None:
         return True
-    if kind == "event_msg":
-        return payload.get("type") in ("token_count", "thread_settings_applied")
-    return kind in ("turn_context", "world_state", "token_usage_record")
+    return kind == "compacted" and _matches_compaction(payload, anchor.turn_id)
+
+
+def _matches_compaction(payload: Mapping[str, object], turn_id: str) -> bool:
+    # meiva:link docs/history/2026-12-14/codex-owner-turn-reconciliation.md
+    history = payload.get("replacement_history")
+    return (
+        isinstance(payload.get("message"), str)
+        and (history is None or is_object_list(history))
+        and payload.get("turn_id", turn_id) == turn_id
+        and payload.get("root_turn_id", turn_id) == turn_id
+    )
 
 
 def _foreign_event(turn: _Turn, row: RecordRow, native_turn: str, target: str) -> bool:
@@ -202,8 +442,9 @@ def _observe_response(
     turn: _Turn, row: RecordRow, payload: Mapping[str, object], native_turn: str
 ) -> bool:
     kind, role = payload.get("type"), payload.get("role")
-    if kind == "message" and _provider_context(payload, native_turn):
-        return not turn.input_seen
+    context = _provider_context(payload, native_turn) if turn.successor_cut is None else None
+    if context is not None:
+        return context and not turn.input_seen
     if kind in (
         "function_call",
         "custom_tool_call",
@@ -214,31 +455,37 @@ def _observe_response(
     if turn.successor_cut is not None:
         return True
     if kind == "message" and role == "user":
-        if turn.input_seen or turn.raw_user_seen:
-            return False
-        turn.raw_user_seen = True
         entries = parse_rollout_line({**row.fields, "ordinal": row.offset}, record=MAIN_RECORD)
-        return not any(isinstance(entry, (Anomaly, Notice)) for entry in entries)
+        return not any(isinstance(entry, (Anomaly, Notice)) for entry in entries) and (
+            any(
+                user_response_mirrors(payload, item, native_turn)
+                for item in (turn.submitted, *turn.steered)
+            )
+        )
     if kind == "agent_message" or (kind == "message" and role == "assistant"):
         turn.unattributed_output = True
         return True
-    return kind in ("reasoning", "configuration_update", "additional_tools")
+    return False
 
 
-def _provider_context(payload: Mapping[str, object], turn: str) -> bool:
+def _provider_context(payload: Mapping[str, object], turn: str) -> bool | None:
     metadata = payload.get("internal_chat_message_metadata_passthrough")
-    if not is_object_dict(metadata) or metadata.get("turn_id") != turn:
+    if payload.get("type") != "message" or not is_object_dict(metadata):
+        return None
+    kinds = metadata.get("content_item_kinds")
+    if not is_object_list(kinds) or not any(kind in _CONTEXT_KINDS for kind in kinds):
+        return None
+    if metadata.get("turn_id") != turn:
         return False
-    kinds, role = metadata.get("content_item_kinds"), payload.get("role")
+    role = payload.get("role")
     provenance = metadata.get("content_item_metadata")
-    harness = {"provenance": {"type": "harness", "hook": False}}
-    if role == "user":
-        return kinds == ["environments.environment_context"] and provenance == [harness]
-    return (
-        role == "developer"
-        and kinds == ["host_skills.instructions", "permissions.instructions"]
-        and provenance == [{"provenance": {"type": "skills"}}, harness]
-    )
+    for shape in _CONTEXT_SHAPES:
+        if kinds == list(shape):
+            fields = [_CONTEXT_FIELDS[kind] for kind in shape]
+            return all(expected == role for expected, _ in fields) and provenance == [
+                witness for _, witness in fields
+            ]
+    return False
 
 
 def _observe_raw_tool(turn: _Turn, kind: str, payload: Mapping[str, object]) -> bool:
@@ -267,12 +514,10 @@ def _turn_event(
         return False
     if kind in ("task_complete", "turn_aborted"):
         return _seal_turn(turn, row, event)
-    if kind != "item_completed":
-        return False
     item = _item(event)
-    if turn.seal and item.get("type") != "CommandExecution":
+    if turn.seal and item.get("type") not in ("CommandExecution", "UserMessage"):
         return False
-    return _turn_item(turn, row, item, anchor)
+    return _turn_item(turn, row, item)
 
 
 def _seal_turn(turn: _Turn, row: RecordRow, event: Mapping[str, object]) -> bool:
@@ -287,16 +532,20 @@ def _seal_turn(turn: _Turn, row: RecordRow, event: Mapping[str, object]) -> bool
     return True
 
 
-def _turn_item(
-    turn: _Turn, row: RecordRow, item: Mapping[str, object], anchor: CodexInputReceipt
-) -> bool:
+def _turn_item(turn: _Turn, row: RecordRow, item: Mapping[str, object]) -> bool:
     entries = parse_rollout_line({**row.fields, "ordinal": row.offset}, record=MAIN_RECORD)
     if any(isinstance(entry, Anomaly) for entry in entries):
         return False
     if item.get("type") == "UserMessage":
-        if turn.input_seen or item.get("id") != anchor.item_id:
+        if item == turn.submitted:
+            turn.input_seen = True
+            return True
+        if not turn.input_seen or turn.seal or item not in turn.steered:
             return False
-        turn.input_seen = True
+        if turn.admitted == len(turn.steered) or item != turn.steered[turn.admitted]:
+            return False
+        turn.admitted += 1
+        turn.output = None
         return True
     if key := output_key(entries):
         if not turn.input_seen:

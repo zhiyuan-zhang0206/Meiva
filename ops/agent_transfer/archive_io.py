@@ -1,7 +1,6 @@
 # meiva:note
 # Deterministic workspace archive packing, safe symlink-aware extraction without `extractall`,
 # and post-extraction disk verification.
-# meiva:link gateway/agents/docs/agent-transfer.md
 
 from __future__ import annotations
 

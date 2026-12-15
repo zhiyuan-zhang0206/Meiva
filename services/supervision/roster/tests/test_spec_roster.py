@@ -30,21 +30,12 @@ _GATEWAY_SESSIONS = {
     "prometheus",
     "tempo",
     "grafana",
-    "gateway",
-    "labeler",
-    "heartbeat",
-    "delivery-watchdog",
-    "events-maintenance",
     "memory-search",
     "memory-indexer",
     "frontend",
     "otel-collector",
     "pty-sessions",
-    "pg-backup",
-    "redis-bridge",
     "embeddinggemma",
-    "ttl-reaper",
-    "schedule-manager",
     "cloudflared",
     "tailscale",
 }
@@ -53,16 +44,13 @@ _AGENT_RUNNER_SESSIONS = {
     "prometheus",
     "tempo",
     "grafana",
-    "ops",
     "agent-host",
-    "exec-host",
     "browser",
     "browser-mcp",
     "mcp-daemon",
     "computer-mcp",
     "otel-collector",
     "pty-sessions",
-    "schedule-manager",
     "embeddinggemma",
     "cloudflared",
     "tailscale",
@@ -148,7 +136,7 @@ def test_agent_runner_roster_ordering(*, machine_identity: MachineIdentityReader
             home=meiva_home(),
         )
     ]
-    assert order.index("agent-host") < order.index("ops")
+    assert order.index("agent-host") < order.index("browser")
 
 
 def test_application_roster_has_one_supervision_authority() -> None:
@@ -157,7 +145,21 @@ def test_application_roster_has_one_supervision_authority() -> None:
     }
     assert "gateway-watchdog" not in services
     assert "agent-runner-watchdog" not in services
-    assert services["delivery-watchdog"].identity_probe is not None
+    for retired in (
+        "labeler",
+        "heartbeat",
+        "delivery-watchdog",
+        "events-maintenance",
+        "ttl-reaper",
+        "pg-backup",
+        "redis-bridge",
+        "ops",
+        "schedule-manager",
+        "exec-host",
+    ):
+        assert retired not in services
+    assert services["agent-host"].requires_db is False
+    assert services["computer-mcp"].requires_db is False
     assert all("services.watchdog.daemon" not in service.cmd for service in services.values())
 
 
@@ -329,16 +331,13 @@ def test_profile_marker_derives_from_capabilities(
     assert service_spec.profile_marker(s) == expected
 
 
-def test_labeler_is_the_only_service_that_opts_out_of_the_profile_marker() -> None:
+def test_no_core_service_opts_out_of_the_profile_marker() -> None:
     by_session = {s.session: s for s in composition.build_services(home=meiva_home())}
     opted_out = {sess for sess, s in by_session.items() if s.no_profile_marker}
-    assert opted_out == {"labeler"}, (
-        f"expected only the labeler to opt out of the profile marker, got {opted_out}"
+    assert opted_out == set(), (
+        f"expected no service to opt out of the profile marker, got {opted_out}"
     )
-    assert service_spec.profile_marker(by_session["labeler"]) is None
     for sess, s in by_session.items():
-        if sess == "labeler":
-            continue
         assert service_spec.profile_marker(s) is not None or (
             "agent-runner" in s.capabilities and "gateway" in s.capabilities
         ), (
@@ -349,11 +348,11 @@ def test_labeler_is_the_only_service_that_opts_out_of_the_profile_marker() -> No
 
 def test_gateway_daemons_keep_the_gateway_marker() -> None:
     by_session = {s.session: s for s in composition.build_services(home=meiva_home())}
-    for sess in ("heartbeat", "events-maintenance", "memory-indexer", "gateway"):
+    for sess in ("gate", "memory-search", "memory-indexer", "frontend"):
         assert service_spec.profile_marker(by_session[sess]) == "gateway", sess
 
 
 def test_runner_daemons_keep_the_runner_marker() -> None:
     by_session = {s.session: s for s in composition.build_services(home=meiva_home())}
-    for sess in ("ops",):
+    for sess in ("browser", "browser-mcp", "computer-mcp", "mcp-daemon"):
         assert service_spec.profile_marker(by_session[sess]) == "runner", sess

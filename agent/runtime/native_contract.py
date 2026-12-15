@@ -15,7 +15,7 @@ from base.native_process.turn_identity import NativeTurn
 @dataclass(frozen=True, slots=True)
 class StallTiming:
     scan_interval_s: float
-    no_progress_timeout_s: float
+    no_progress_timeout_s: float | None
     unwind_timeout_s: float
 
 

@@ -269,7 +269,6 @@ def _ledger_marker(path: Path) -> _LedgerMarker:
     return (st.st_ino, st.st_mtime_ns, st.st_size)
 
 
-# meiva:link gateway/inspect/docs/inspect.md
 class ShellActivitySync:
     def __init__(
         self,
@@ -359,7 +358,6 @@ HARNESS_BACKGROUND_REFRESH_INTERVAL_S = AGENT_HOST_BEAT_INTERVAL_S
 HARNESS_BACKGROUND_RETRY_BACKOFF_S = 5.0
 
 
-# meiva:link gateway/inspect/docs/inspect.md
 class HarnessBackgroundSync:
     def __init__(
         self,

@@ -1,17 +1,22 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from sqlite3 import Connection
 from uuid import UUID
 
 from base.agents.inbox.owner_write import (
     DeliveryReceipt,
+    DeliveryResult,
     InboundRequest,
+    LegacyOperatorRetryError,
     OperationKey,
+    OperationKeyConflictError,
     OriginPrincipal,
     inbox_operation_id,
     request_digest,
 )
+from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of, object_sequence
 
@@ -23,6 +28,12 @@ CREATE TABLE IF NOT EXISTS owner_inbox (
     kind TEXT NOT NULL,
     content TEXT NOT NULL,
     payload_json TEXT
+) STRICT
+"""
+_RECEIVED_SCHEMA = """
+CREATE TABLE IF NOT EXISTS owner_inbox_received (
+    inbox_id INTEGER PRIMARY KEY REFERENCES owner_inbox (id) ON DELETE CASCADE,
+    received_at TEXT NOT NULL
 ) STRICT
 """
 _RECEIPT_SCHEMA = """
@@ -76,9 +87,24 @@ def read_receipt(
             raise ValueError("inbox operation has conflicting committed rows")
 
 
+def read_inbound_replay(conn: Connection, request: InboundRequest) -> DeliveryResult | None:
+    receipt = read_receipt(conn, request.agent, request.principal, request.operation_key)
+    if receipt is None:
+        return None
+    if receipt.digest != request_digest(request):
+        raise OperationKeyConflictError("peer request receipt has different content")
+    return DeliveryResult(receipt, inserted=False)
+
+
 def insert_inbound(
     conn: Connection, request: InboundRequest, *, generation: int, digest: str
 ) -> DeliveryReceipt:
+    if (
+        request.kind == "chat"
+        and request.principal.value.startswith("operator:")
+        and not _is_node_operator_chat_key(request.operation_key.value)
+    ):
+        raise LegacyOperatorRetryError("new operator chat requires a current Node operation key")
     operation_id = inbox_operation_id(request.agent, request.principal, request.operation_key)
     query = conn.execute(
         """
@@ -117,7 +143,45 @@ def insert_inbound(
             operation_id,
         ),
     )
+    _ = conn.execute(_RECEIVED_SCHEMA)
+    _ = conn.execute(
+        "INSERT INTO owner_inbox_received (inbox_id, received_at) "
+        "VALUES (?, strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now'))",
+        (inbox_id,),
+    )
     return receipt
+
+
+def read_inbound_received_times(conn: Connection, inbox_ids: tuple[int, ...]) -> dict[int, str]:
+    if (
+        not inbox_ids
+        or conn.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'owner_inbox_received'"
+        ).fetchone()
+        is None
+    ):
+        return {}
+    rows = conn.execute(
+        "SELECT inbox_id, received_at FROM owner_inbox_received "
+        "WHERE inbox_id IN (SELECT value FROM json_each(?))",
+        (json.dumps(inbox_ids),),
+    )
+    times: dict[int, str] = {}
+    for row in object_sequence(rows.fetchall()):
+        match row:
+            case (int() as inbox_id, str() as received_at):
+                times[inbox_id] = received_at
+            case _:
+                raise ValueError("Malformed inbox receipt timestamp")
+    return times
+
+
+def _is_node_operator_chat_key(key: str) -> bool:
+    try:
+        identifier = UUID(key.removeprefix(NODE_SEND_OPERATION_PREFIX))
+    except ValueError:
+        return False
+    return identifier.version == 4 and key == f"{NODE_SEND_OPERATION_PREFIX}{identifier}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,16 +193,36 @@ class OwnerInboundFact:
 
 
 def read_inbound_facts(
-    conn: Connection, agent: UUID, *, after_id: int, limit: int
+    conn: Connection,
+    agent: UUID,
+    *,
+    after_id: int,
+    limit: int,
+    before_id: int | None = None,
+    descending: bool = False,
+    generation: int | None = None,
 ) -> list[OwnerInboundFact]:
     if (
         type(after_id) is not int
         or not 0 <= after_id <= MAX_SEQ
         or type(limit) is not int
         or not 0 < limit <= MAX_SEQ
+        or (descending and after_id != 0)
+        or (
+            before_id is not None
+            and (not descending or type(before_id) is not int or not 0 < before_id <= MAX_SEQ)
+        )
     ):
         raise ValueError("invalid inbox facts page")
-    return _read_inbound_facts(conn, agent, after_id=after_id, through_id=MAX_SEQ, limit=limit)
+    return _read_inbound_facts(
+        conn,
+        agent,
+        after_id=after_id,
+        through_id=MAX_SEQ if before_id is None else before_id - 1,
+        limit=limit,
+        descending=descending,
+        generation=generation,
+    )
 
 
 def read_inbound_fact(conn: Connection, agent: UUID, inbox_id: int) -> OwnerInboundFact | None:
@@ -148,36 +232,65 @@ def read_inbound_fact(conn: Connection, agent: UUID, inbox_id: int) -> OwnerInbo
     return rows[0] if rows else None
 
 
+_INBOX_FACT_QUERY = """
+WITH input_ids(id) AS (
+    SELECT id FROM owner_inbox
+    WHERE id > ? AND id <= ? {inbox_generation} ORDER BY id {order} LIMIT ?
+), receipt_ids(id) AS (
+    SELECT inbox_id FROM owner_inbox_receipts
+    WHERE inbox_id > ? AND inbox_id <= ? {receipt_generation} ORDER BY inbox_id {order} LIMIT ?
+), inbox_ids(id) AS (
+    SELECT id FROM input_ids
+    UNION
+    SELECT id FROM receipt_ids
+    ORDER BY id {order} LIMIT ?
+)
+SELECT inbox_ids.id, receipts.principal, receipts.operation_key,
+       receipts.generation, receipts.digest, receipts.inbox_operation_id,
+       inbox.principal, inbox.inbox_operation_id,
+       inbox.kind, inbox.content, inbox.payload_json
+FROM inbox_ids
+LEFT JOIN owner_inbox AS inbox ON inbox.id = inbox_ids.id
+LEFT JOIN owner_inbox_receipts AS receipts ON receipts.inbox_id = inbox_ids.id
+ORDER BY inbox_ids.id {order}
+"""
+_INBOX_FACT_ASC, _INBOX_FACT_DESC = (
+    _INBOX_FACT_QUERY.format(order=order, inbox_generation="", receipt_generation="")
+    for order in ("ASC", "DESC")
+)
+_INBOX_GENERATION_ASC, _INBOX_GENERATION_DESC = (
+    _INBOX_FACT_QUERY.format(
+        order=order,
+        inbox_generation="AND EXISTS (SELECT 1 FROM owner_inbox_receipts "
+        "WHERE inbox_id = owner_inbox.id AND generation = ?)",
+        receipt_generation="AND generation = ?",
+    )
+    for order in ("ASC", "DESC")
+)
+
+
 def _read_inbound_facts(
-    conn: Connection, agent: UUID, *, after_id: int, through_id: int, limit: int
+    conn: Connection,
+    agent: UUID,
+    *,
+    after_id: int,
+    through_id: int,
+    limit: int,
+    descending: bool = False,
+    generation: int | None = None,
 ) -> list[OwnerInboundFact]:
     if not conn.in_transaction:
         raise RuntimeError("inbox facts must share the owner snapshot transaction")
-    rows = conn.execute(
-        """
-        WITH input_ids(id) AS (
-            SELECT id FROM owner_inbox
-            WHERE id > ? AND id <= ? ORDER BY id LIMIT ?
-        ), receipt_ids(id) AS (
-            SELECT inbox_id FROM owner_inbox_receipts
-            WHERE inbox_id > ? AND inbox_id <= ? ORDER BY inbox_id LIMIT ?
-        ), inbox_ids(id) AS (
-            SELECT id FROM input_ids
-            UNION
-            SELECT id FROM receipt_ids
-            ORDER BY id LIMIT ?
-        )
-        SELECT inbox_ids.id, receipts.principal, receipts.operation_key,
-               receipts.generation, receipts.digest, receipts.inbox_operation_id,
-               inbox.principal, inbox.inbox_operation_id,
-               inbox.kind, inbox.content, inbox.payload_json
-        FROM inbox_ids
-        LEFT JOIN owner_inbox AS inbox ON inbox.id = inbox_ids.id
-        LEFT JOIN owner_inbox_receipts AS receipts ON receipts.inbox_id = inbox_ids.id
-        ORDER BY inbox_ids.id
-        """,
-        (after_id, through_id, limit, after_id, through_id, limit, limit),
-    )
+    if generation is not None and (type(generation) is not int or not 0 <= generation <= MAX_SEQ):
+        raise ValueError("invalid inbox generation")
+    cursor = (after_id, through_id)
+    if generation is None:
+        query = _INBOX_FACT_DESC if descending else _INBOX_FACT_ASC
+        parameters = (*cursor, limit, *cursor, limit, limit)
+    else:
+        query = _INBOX_GENERATION_DESC if descending else _INBOX_GENERATION_ASC
+        parameters = (*cursor, generation, limit, *cursor, generation, limit, limit)
+    rows = conn.execute(query, parameters)
     return [_inbound_fact(agent, row) for row in object_sequence(rows.fetchall())]
 
 

@@ -1,0 +1,14 @@
+exports = ["agent_call_wire.py", "agent_calls.py", "chat_view.py", "endpoint.py", "listener.py", "live_chat.py", "machine_peer.py", "machine_peer_wire.py", "operator_activity.py", "operator_attachments.py", "operator_relay.py", "operator_roster.py", "operator_wire.py", "owner_status.py", "peer_worker.py", "queue_workers.py", "subscription_balances.py"]
+
+[uses]
+"agent_calls.py" = ["agent_call_wire.py", "agent_interrupt.py"]
+"agent_interrupt.py" = ["agent_call_wire.py"]
+"machine_peer.py" = ["machine_peer_wire.py"]
+"operator_activity.py" = ["chat_view.py", "operator_wire.py"]
+"operator_relay.py" = ["operator_activity.py", "operator_roster.py", "operator_wire.py"]
+"operator_roster.py" = ["listener.py", "operator_activity.py", "operator_wire.py"]
+"owner_status.py" = ["listener.py", "subscription_balances.py"]
+"peer_worker.py" = ["agent_calls.py", "endpoint.py", "listener.py", "machine_peer.py", "machine_peer_wire.py", "operator_relay.py", "operator_roster.py", "operator_wire.py", "owner_status.py"]
+
+[purity]
+"__init__.py" = "strict"

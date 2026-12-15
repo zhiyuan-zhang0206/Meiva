@@ -3,7 +3,7 @@ import Link from "next/link";
 
 import { RowActivity } from "@/components/agents/row-activity";
 import { useSyncedShimmer } from "@/components/ui/use-synced-shimmer";
-import { type MeivaWorker } from "@/lib/contracts/types";
+import { liveConversationLabel, type LiveSubagent, type MeivaWorker } from "@/lib/contracts/types";
 import { formatRelative } from "@/lib/format/time";
 import { cn } from "@/lib/format/utils";
 import { harnessLabel } from "@/lib/harness/harness";
@@ -11,7 +11,7 @@ import { FLEX, FLEX_1, MIN_W_0 } from "@/lib/layout/layout";
 import { useStore } from "@/lib/state/store";
 
 export function MeivaWorkerRow({ worker, now, onNavigate }: {
-  worker: MeivaWorker;
+  worker: MeivaWorker | LiveSubagent;
   now: Date;
   onNavigate?: () => void;
 }) {
@@ -19,18 +19,17 @@ export function MeivaWorkerRow({ worker, now, onNavigate }: {
   const tInspector = useTranslations("inspector");
   const working = worker.status === "running";
   const titleRef = useSyncedShimmer(working);
-  const isHarness = worker.source === "harness" || worker.id == null;
+  const live = "agent" in worker;
+  const isHarness = !live && (worker.source === "harness" || worker.id == null);
   const harnessName = harnessLabel(worker.harness);
   const harnessScope = tInspector("harnessSessionScope", { harness: harnessName });
-  const label = isHarness
+  const label = live ? liveConversationLabel(worker) : isHarness
     ? (worker.label ?? tInspector("unnamed"))
     : (worker.label ? `#${worker.id} · ${worker.label}` : `#${worker.id}`);
-  const subtitle = isHarness ? harnessScope : harnessName;
-  const timestamp = worker.last_active_at ?? worker.started_at ?? null;
-  const hasActivity =
-    worker.active_schedules_count > 0 ||
-    worker.active_shells_count > 0 ||
-    worker.active_workers_count > 0;
+  const subtitle = live
+    ? [harnessName, worker.model, worker.node].filter(Boolean).join(" · ")
+    : isHarness ? harnessScope : harnessName;
+  const timestamp = worker.last_active_at ?? (live ? null : worker.started_at) ?? null;
   const rowClass = cn(
     FLEX,
     MIN_W_0,
@@ -45,12 +44,12 @@ export function MeivaWorkerRow({ worker, now, onNavigate }: {
         >
           {label}
         </span>
-        {working ? <span className="sr-only">{t("statusWorking")}</span> : null}
+        {working ? <span className="sr-only">{t("statusWorking")}</span> : live ? <span className="sr-only">{t("statusIdling")}</span> : null}
         <span className="block truncate text-[10.5px] text-muted-foreground">
           {subtitle}
         </span>
       </span>
-      {hasActivity ? (
+      {(worker.active_schedules_count > 0 || worker.active_shells_count > 0 || worker.active_workers_count > 0) ? (
         <span className={cn(FLEX, "shrink-0 items-center")}>
           <RowActivity agent={worker} />
         </span>
@@ -67,25 +66,25 @@ export function MeivaWorkerRow({ worker, now, onNavigate }: {
     </>
   );
 
-  if (isHarness || worker.id == null) {
+  const address = live || isHarness ? undefined : worker.id;
+  if (address == null) {
     return (
       <li>
-        <div className={rowClass} title={`${label} · ${harnessScope}`}>
+        <div className={rowClass} title={isHarness ? `${label} · ${harnessScope}` : label}>
           {content}
         </div>
       </li>
     );
   }
 
-  const workerId = worker.id;
   return (
     <li>
       <Link
-        href={`/?agent_id=${workerId}`}
+        href={`/?agent_id=${address}`}
         prefetch={false}
         onNavigate={(event) => {
           event.preventDefault();
-          useStore.getState().setActiveId(workerId);
+          useStore.getState().setActiveId(address);
           onNavigate?.();
         }}
         className={cn(rowClass, "hover:bg-sidebar-accent focus-visible:outline-ring")}

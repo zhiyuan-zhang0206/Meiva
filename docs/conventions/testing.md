@@ -193,8 +193,8 @@ without xdist: these scenarios share ports and cannot run in parallel locally.
 
 ```bash
 .venv/bin/playwright install chromium
-.venv/bin/pytest tests/e2e/flow/test_message_flow.py -v
-HEADED=1 .venv/bin/pytest tests/e2e/flow/test_message_flow.py -v
+.venv/bin/pytest tests/e2e/visual/test_accessibility.py -v
+HEADED=1 .venv/bin/pytest tests/e2e/visual/test_accessibility.py -v
 ```
 
 See [the e2e harness](../../tests/e2e/README.md) for configuration. Match verification

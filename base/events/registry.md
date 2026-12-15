@@ -285,11 +285,6 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 | `compact_boundary_stamp` | compact boundary stamp failed (segment anchor not recorded) | noise | — | — | events |
 | `open_questions_unavailable` | an agent's open questions could not be read; the list was left out of its context | noise | — | — | events |
 | `llm_retry` | LLM retry sequence completion | observation | outcome, duration_seconds | — | events |
-| `reply_suggestion_gate` | reply suggestion gate probability | noise | — | — | events |
-| `reply_suggestion_gate_failed` | reply suggestion gate call failed | anomaly | — | — | events |
-| `reply_suggestion_model_key_missing` | reply suggestion model has no provider key, suggestions degrade to none | anomaly | — | — | events |
-| `reply_suggestion_draft_failed` | reply suggestion draft call failed | anomaly | — | — | events |
-| `reply_suggestion_draft_rejected` | reply suggestion draft empty or too long | noise | — | — | events |
 | `harness_cli_update_round` | one external harness CLI update round — status, updated/failed counts, and outcome details | observation | status, updated_count, failed_count, reason, outcomes | — | events |
 | `claude_auth_keepalive_round` | one Claude Code login keepalive round — status, the reason it did not succeed, and the keepalive command's exit code | observation | status, reason, exit_code, expires_soon, login_expires_at, slot_timestamp_seconds, login_expiry_timestamp_seconds | — | events |
 | `agent_watch_round` | one agent-watch round — duties judged, silent, woken, and unreadable | observation | watched, silent, sent, blind | — | events |

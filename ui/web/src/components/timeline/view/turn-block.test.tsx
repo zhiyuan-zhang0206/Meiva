@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { render } from "@/lib/transport/tests/wall-clock-render";
 
 import { PendingLiveActivityWindow, TurnBlock } from "../run-block";
+import { ServerClockOffset } from "../model/reasoning-clock";
 import { summarizeTurn, type TurnSummary } from "../model/runs";
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 
@@ -262,6 +263,29 @@ describe("TurnBlock component", () => {
         <TurnBlock id="turn-1" memberIds={["1.0"]} summary={live} expanded={false} turnActive={false} onToggle={vi.fn()} />,
       );
       expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("holds whole seconds across a backward clock correction during the same turn", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(SAMPLE_START + 5_000);
+      const renderBlock = (offset: number, id: string) => (
+        <ServerClockOffset.Provider value={offset}>
+          <TurnBlock id={id} memberIds={[]} summary={sampleSummary} expanded={false}
+            turnActive ownerTurn onToggle={vi.fn()} />
+        </ServerClockOffset.Provider>
+      );
+      const { rerender } = render(renderBlock(0, "turn-1"));
+      expect(screen.getByTestId("turn-toggle").textContent).toBe("Working for 5s");
+      rerender(renderBlock(-1_500, "turn-1"));
+      expect(screen.getByTestId("turn-toggle").textContent).toBe("Working for 5s");
+      act(() => { vi.advanceTimersByTime(2_500); });
+      expect(screen.getByTestId("turn-toggle").textContent).toBe("Working for 6s");
+      rerender(renderBlock(-5_500, "turn-2"));
+      expect(screen.getByTestId("turn-toggle").textContent).toBe("Working for 2s");
     } finally {
       vi.useRealTimers();
     }

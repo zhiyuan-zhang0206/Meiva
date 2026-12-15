@@ -15,6 +15,7 @@ from pathlib import Path
 
 from agent.execution.parent_facts import ParentFacts as ParentFacts
 from agent.execution.protocol import ResultPayload
+from base.host.env.agent_env import OWNER_SDK_SOCKET_ENV
 from base.sessions.exec_host.child_environment import ChildExecution, build_child_environment
 
 from ._result import (
@@ -61,6 +62,10 @@ def plan_child_launch(
         config_overlay_json=json.dumps(config_overlay, sort_keys=True) if config_overlay else None,
         birth_config_json=json.dumps(birth_config, sort_keys=True) if birth_config else None,
     )
+    if parent.owner_sdk is not None:
+        env[OWNER_SDK_SOCKET_ENV] = str(parent.owner_sdk.socket)
+    else:
+        _ = env.pop(OWNER_SDK_SOCKET_ENV, None)
     argv = (parent.executable, "-I", "-B", "-X", "utf8", "-m", "agent.execution.child")
     return ChildLaunch(argv=argv, env=env, cwd=parent.cwd)
 

@@ -1,5 +1,0 @@
-[uses]
-"test_auth_enforcement.py" = ["test_auth.py"]
-"test_process_boot.py" = ["child_gateway_scenarios.py"]
-"test_server.py" = ["child_gateway_scenarios.py"]
-"test_server_shutdown.py" = ["child_gateway_scenarios.py"]

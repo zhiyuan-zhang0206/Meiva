@@ -285,7 +285,7 @@ def test_target_probe_reads_real_applied_schema_and_persists_only_receipt_metada
     assert receipt.applied == receipt.schema
     assert receipt.components["schema"] == "ready"
     assert receipt.components["code-floor"] == "ready"
-    assert receipt.components["schedule-manager"] == "selected"
+    assert receipt.components["gate"] == "selected"
     path = home / "updates" / "fleet-domain-receipt.json"
     assert path.stat().st_mode & 0o777 == 0o600
     assert receipt.components["checkpoint"] == "ready"
@@ -326,7 +326,7 @@ def test_target_probe_rejects_a_gap_in_real_checkpoint_migrations(
         deleted = conn.execute("DELETE FROM checkpoint_migrations WHERE v = 0").rowcount
     assert deleted == 1
     try:
-        result = _target_probe(home, phase, target, "--only-service", "schedule-manager")
+        result = _target_probe(home, phase, target, "--only-service", "gate")
     finally:
         with connect_url(db_url) as conn:
             _ = conn.execute("INSERT INTO checkpoint_migrations (v) VALUES (0)")
@@ -345,21 +345,20 @@ def test_target_readiness_requires_the_full_sha_from_the_live_service(
     target = git(repo_root(), "rev-parse", "HEAD")
     stale = target[:7] + ("a" if target[7] != "a" else "b") + target[8:]
     sha = {"target": target, "stale": stale, "missing": None}[version]
-    pidfile = home / "run" / "schedule_manager.pid"
+    pidfile = home / "run" / "agent_host.pid"
     pidfile.parent.mkdir()
     _ = pidfile.write_text("1234")
-    with serve_json(
-        {"name": "schedule_manager", "home": str(home), "pid": 1234, "sha": sha}
-    ) as server:
+    with serve_json({"name": "agent_host", "home": str(home), "pid": 1234, "sha": sha}) as server:
         with (home / ".env").open("a") as env_file:
             _ = env_file.write(
-                f"MEIVA_SCHEDULE_MANAGER_HEALTH_PORT={server.url.rsplit(':', 1)[1]}\n"
+                "MEIVA_MACHINE_SERVE_AGENT_RUNNER=true\n"
+                f"MEIVA_AGENT_HOST_HEALTH_PORT={server.url.rsplit(':', 1)[1]}\n"
             )
-        result = _target_probe(home, "ready", target, "--only-service", "schedule-manager")
+        result = _target_probe(home, "ready", target, "--only-service", "agent-host")
 
     assert result.returncode == 0, result.stdout + result.stderr
     receipt = receipt_from_output(result.stdout, target=target)
-    state = receipt.components["schedule-manager"]
+    state = receipt.components["agent-host"]
     if version == "target":
         assert state == "ready"
     else:
@@ -420,7 +419,7 @@ def _stage_runner_launch(
     assert bearer not in stage_path.read_text()
     expected = _expected_launch(stage_path)
     assert expected["target"] == target and expected["selection"] == list(selection)
-    assert set(expected["units"]) == {"schedule-manager"}
+    assert set(expected["units"]) == {"agent-host"}
     assert expected["units"] != worktree_launch["units"]
     return expected
 
@@ -444,7 +443,7 @@ def test_expired_mirror_preserves_the_authenticated_supervision_proof(
     db_url: str, redis_url: str, tmp_path: Path
 ) -> None:
     target = git(repo_root(), "rev-parse", "HEAD")
-    selection = ("--only-service", "schedule-manager")
+    selection = ("--only-service", "agent-host")
     bearer = "fixture-bearer-meiva-fleet-supervision"
     values = _runner_bootstrap_values(db_url, redis_url)
     instant = tmp_path.stat().st_mtime
@@ -453,7 +452,7 @@ def test_expired_mirror_preserves_the_authenticated_supervision_proof(
         values, bearer=bearer, machine_host="lin.fixture", now=instant - 90_000
     )
     assert fresh["generation"] == expired["generation"]
-    with TemporaryDirectory(prefix="fleet-ipc-") as scratch, serve_json(fresh) as gateway:
+    with TemporaryDirectory(prefix="fl-ipc-", dir="/tmp") as scratch, serve_json(fresh) as gateway:
         home = Path(scratch).resolve() / ".meiva"
         _runner_probe_home(home, db_url, gateway.url, bearer)
         expected = _stage_runner_launch(home, target, selection, bearer)
@@ -601,7 +600,10 @@ def _rotating_runner(
         return JSONResponse(served[0])
 
     app = Starlette(routes=[Route("/api/bootstrap", bootstrap_route)])
-    with TemporaryDirectory(prefix="fleet-mirror-") as scratch, serve_asgi(app) as gateway_url:
+    with (
+        TemporaryDirectory(prefix="fl-mir-", dir="/tmp") as scratch,
+        serve_asgi(app) as gateway_url,
+    ):
         home = Path(scratch).resolve() / ".meiva"
         _runner_probe_home(home, db_url, gateway_url, bearer)
         launch_repo = home / "source"
@@ -648,19 +650,17 @@ def _refresh_probe(
 def test_refresh_mirror_adopts_new_gateway_generation_within_freshness_window(
     db_url: str, redis_url: str, tmp_path: Path
 ) -> None:
-    selection = ("--only-service", "schedule-manager")
+    selection = ("--only-service", "agent-host")
     bearer = "fixture-bearer-meiva-fleet-mirror-rotate"
     with _rotating_runner(db_url, redis_url, bearer=bearer, tmp_path=tmp_path) as ctx:
         home, target = ctx.home, ctx.target
         (home / "run").mkdir(parents=True)
-        _ = (home / "run" / "schedule_manager.pid").write_text("1234")
+        _ = (home / "run" / "agent_host.pid").write_text("1234")
         with serve_json(
-            {"name": "schedule_manager", "home": str(home), "pid": 1234, "sha": target}
+            {"name": "agent_host", "home": str(home), "pid": 1234, "sha": target}
         ) as health:
             with (home / ".env").open("a") as env_file:
-                _ = env_file.write(
-                    f"MEIVA_SCHEDULE_MANAGER_HEALTH_PORT={health.url.rsplit(':', 1)[1]}\n"
-                )
+                _ = env_file.write(f"MEIVA_AGENT_HOST_HEALTH_PORT={health.url.rsplit(':', 1)[1]}\n")
             prepared = _target_probe(
                 home, "prepare", target, "--launch-repo", str(ctx.launch_repo), *selection
             )
@@ -709,7 +709,7 @@ def test_refresh_mirror_adopts_new_gateway_generation_within_freshness_window(
             assert (
                 receipt.config == ctx.new_env["generation"]
                 and receipt.components["config"] == "ready"
-                and receipt.components["schedule-manager"] == "ready"
+                and receipt.components["agent-host"] == "ready"
             )
 
             receipt_path = home / "updates" / "fleet-domain-receipt.json"
@@ -745,7 +745,7 @@ def test_refresh_mirror_preserves_preflight_state_on_selection_mismatch(
         before_expectation = _expected_launch(expectation_path)
 
         ctx.served[0] = ctx.new_env
-        different = ("--only-service", "schedule-manager")
+        different = ("--only-service", "agent-host")
         refreshed = _refresh_probe(ctx.home, ctx.target, ctx.launch_repo, *different)
         assert refreshed.returncode == 0 and "refreshed config" not in refreshed.stdout
         assert (
@@ -769,7 +769,7 @@ def test_refresh_mirror_preserves_preflight_state_on_selection_mismatch(
 def test_refresh_mirror_rejects_drifted_launch_digest_and_corrupt_expectation(
     db_url: str, redis_url: str, tmp_path: Path
 ) -> None:
-    selection = ("--only-service", "schedule-manager")
+    selection = ("--only-service", "agent-host")
     bearer = "fixture-bearer-meiva-fleet-digest-drift"
     with _rotating_runner(db_url, redis_url, bearer=bearer, tmp_path=tmp_path) as ctx:
         prepared = _target_probe(

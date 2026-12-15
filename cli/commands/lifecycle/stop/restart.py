@@ -202,7 +202,7 @@ def _prepare_restart(run: _Invocation) -> _Admission | int:
                 file=sys.stderr,
             )
             return 1
-        gateway = next((spec for spec in roster if spec.session == "gateway"), None)
+        gateway = next((spec for spec in roster if profile_marker(spec) == "gateway"), None)
         if gateway is not None:
             _check_gateway_config(prepared, gateway)
         pinned = (

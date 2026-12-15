@@ -4,13 +4,12 @@ import asyncio
 import contextlib
 from collections.abc import Callable, Generator
 from dataclasses import replace
-from datetime import UTC, datetime
 
 import psycopg
 import pytest
 from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import TupleRow
-from psycopg_pool import AsyncConnectionPool, ConnectionPool
+from psycopg_pool import AsyncConnectionPool
 
 from base.cluster.dataplane.pg_throwaway_base import ThrowawayConfig
 from base.cluster.machine import MachineIdentityReader
@@ -188,43 +187,6 @@ def test_write_transaction_overrides_a_read_only_default_on_pool_borrow(
                 (agent_id, 7),
             ).fetchone()
         assert row is None
-
-
-def test_session_touch_overrides_a_read_only_default(
-    *,
-    postgres_access: None,
-    machine_identity: MachineIdentityReader,
-    throwaway_config: ThrowawayConfig,
-) -> None:
-    from gateway.http.auth.session_store import touch_session
-
-    with (
-        postgres(config=throwaway_config, machine_name=machine_identity.name) as pg_url,
-        _read_only_default_pooler(pg_url) as pooled,
-    ):
-        with _direct_writer(pg_url) as setup:
-            setup.execute(
-                "INSERT INTO web_sessions (id, expires_at) VALUES (%s, now() + interval '1 hour')",
-                ("pgbouncer-session-touch",),
-            )
-        db_pool: ConnectionPool = ConnectionPool(
-            pooled,
-            min_size=1,
-            max_size=2,
-            open=True,
-            kwargs={"prepare_threshold": None},
-        )
-        try:
-            touch_session(db_pool, "pgbouncer-session-touch")
-        finally:
-            db_pool.close()
-
-        with psycopg.connect(pg_url) as verify:
-            row = verify.execute(
-                "SELECT last_seen_at FROM web_sessions WHERE id = %s",
-                ("pgbouncer-session-touch",),
-            ).fetchone()
-        assert row is not None and row[0] is not None
 
 
 def test_async_write_transaction_overrides_a_read_only_default(
@@ -454,7 +416,7 @@ def test_pooled_borrow_scrubs_a_poisoned_backend(
             pool.close()
 
 
-def test_message_insert_and_schedule_stop_survive_a_poisoned_backend(
+def test_message_insert_survives_a_poisoned_backend(
     publish_wake: Callable[[int, str], bool],
     *,
     database_gate: ProcessDbGate,
@@ -463,7 +425,6 @@ def test_message_insert_and_schedule_stop_survive_a_poisoned_backend(
 ) -> None:
     import base.db as base_db
     from base.agents.inbox.chat_delivery import insert_chat_inbound_once
-    from gateway.schedules.router import update_blocking
 
     with (
         postgres(config=throwaway_config, machine_name=machine_identity.name) as pg_url,
@@ -475,15 +436,6 @@ def test_message_insert_and_schedule_stop_survive_a_poisoned_backend(
             ).fetchone()
             assert row is not None
             agent_id: int = row[0]
-            row = admin.execute(
-                "INSERT INTO schedules "
-                "(name, script, command, enabled, machine, trigger_kind, interval_seconds) "
-                "VALUES ('poison-probe-schedule', 'print(1)', 'python schedule.py', "
-                "true, 'gateway', 'every', 60) "
-                "RETURNING id"
-            ).fetchone()
-            assert row is not None
-            schedule_id: int = row[0]
         pool = base_db.pool(
             min_size=1,
             max_size=1,
@@ -505,10 +457,6 @@ def test_message_insert_and_schedule_stop_survive_a_poisoned_backend(
                     publish_wake=publish_wake,
                 )
                 assert receipt.inserted
-            row, _enabled_changed = update_blocking(
-                pool, schedule_id, {"enabled": False}, None, datetime.now(UTC)
-            )
-            assert row[4] is False
         finally:
             pool.close()
 

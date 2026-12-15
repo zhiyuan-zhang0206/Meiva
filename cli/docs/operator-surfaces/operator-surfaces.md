@@ -25,7 +25,7 @@
   owned shells and cancels owner-bound schedules according to their policy. A later message
   wakes the same agent. Retain the transfer key before sending. After a lost response, repeat the same transfer with
   the original `--operation-key KEY` to recover its result
-  ([agent transfer](../../../gateway/agents/docs/agent-transfer.md)).
+  (agent transfer).
 - `meiva questions list/answer/skip`: the gateway settles all of an agent's open questions in one
   submission, so `answer --agent N` takes one `--answer ID=TEXT` (a numbered reply) or `--skip ID`
   for every open question of that agent and posts them with the open set it just read; a partial
@@ -44,6 +44,51 @@
   to the gateway. The human table preserves relative `path` values alongside
   tags and descriptions; JSON emits the gateway response's `results` list
   without converting paths or normalizing null and empty metadata.
+
+## Node gateway operator commands
+
+Set `--node-config` for a single invocation or `MEIVA_NODE_CLIENT_CONFIG` for
+your shell. Each connection file addresses one owner endpoint. Choose the
+connection for the agent's current owner.
+
+```json
+{
+  "url": "http://127.0.0.1:8080",
+  "token_file": "/absolute/path/to/node-gateway-token"
+}
+```
+
+The client reads the Node gateway bearer from the specified regular file with
+mode `0600`. Off-host gateways require HTTPS with a certificate the client
+trusts. The gateway resolves an imported Agent number using the Owner's
+verified conversion manifest. Existing connection files may retain an optional
+`aliases` map as a consistency check. A disagreement with the gateway fails
+before the request reaches the Agent. Use a UUID to address an Agent whose
+number is absent from the verified manifest.
+
+```bash
+meiva agents --node-config /absolute/path/to/connection.json ls
+meiva agents --node-config /absolute/path/to/connection.json timeline 42 --limit 32
+meiva agents --node-config /absolute/path/to/connection.json send 42 "Check in" --source user --client-message-id check-in-01
+```
+
+- `ls` lists active agents on this owner and prints both identities where
+  configured. Use `--query` to match a displayed column or `--limit` to cap rows.
+- `timeline` accepts a configured numeric alias or a UUIDv7. It prints the
+  Node timeline JSON page, ordered by inbox ID. Use its `next_after_id` as
+  `--after-id` for the next page. The page size is 1 to 64 entries.
+- `send` accepts the same targets and publishes operator chat with `--source user`.
+  Choose and keep a `--client-message-id` before sending. After an ambiguous
+  result, repeat the same message and key using the agent's current owner;
+  the JSON receipt reports the original inbox entry on replay.
+
+Without a connection file, these three commands look for
+`run/meiva-root/stand-down.json` in the legacy `MEIVA_HOME` (default `~/.meiva`).
+On a stood-down host, a local `node-gateway.token` selects the Node gateway at
+`http://127.0.0.1:8280`. Set `MEIVA_NODE_HOME` to select the token directory.
+Otherwise the CLI looks in `~/.meiva-node` and then on mounted macOS cutover
+volumes. Choose an explicit home if several mounted Node homes are available.
+Commands use the legacy runtime when there is no stand-down marker or local token.
 
 ## Read-only cluster queries
 

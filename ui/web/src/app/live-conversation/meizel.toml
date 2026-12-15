@@ -1,0 +1,13 @@
+exports = ["index.tsx"]
+
+[uses]
+"index.tsx" = ["read-state.ts", "view.tsx", "workspace-tabs.ts"]
+"read-state.test.ts" = ["read-state.ts"]
+"view.test.tsx" = ["view.tsx"]
+"view.tsx" = ["send.ts", "timeline.ts", "use-live-stream.ts"]
+"timeline.test.ts" = ["timeline.ts"]
+"use-live-stream.test.ts" = ["use-live-stream.ts"]
+"workspace-tabs.test.ts" = ["workspace-tabs.ts"]
+
+[purity]
+"timeline.ts" = "strict"

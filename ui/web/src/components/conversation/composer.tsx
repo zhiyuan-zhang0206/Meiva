@@ -1,6 +1,7 @@
 "use client";
 
-import type { Quote } from "@/lib/contracts/types";
+import { isOwnerQuote, type AgentUuid, type ChatQuote } from "@/lib/contracts/types";
+import type { OwnerAttachmentUpload } from "@/lib/transport/frozen-chat/live";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
@@ -65,6 +66,8 @@ import {
 const COMPOSER_BAND_CLASS = "border-t border-border pt-3 pb-6";
 const COMPOSER_BAND_ROW_CLASS = "min-h-9";
 
+const NO_COMMANDS: Awaited<ReturnType<ReturnType<typeof useApi>["getCommands"]>> = [];
+
 export type ComposerMode = "disabled" | "idle" | "busy";
 export type { StageQueueBatch } from "@/components/conversation/composer-uploads";
 
@@ -75,10 +78,14 @@ interface Props {
   // of replacing the console.
   diagnostics: Diagnostics;
   mode: ComposerMode;
+  canSend?: boolean;
+  supportsRichDelivery?: boolean;
+  ownerUploads?: OwnerAttachmentUpload;
   emptyConversation?: boolean;
   children?: React.ReactNode;
-  onSend: (content: string, fileIds: string[], clientMessageId: string, quote?: Quote) => Promise<boolean>;
-  quoteSelection?: { quote: Quote; revision: number } | null;
+  onSend: (content: string, fileIds: string[], clientMessageId: string, quote?: ChatQuote) => Promise<boolean>;
+  quoteSelection?: { quote: ChatQuote; revision: number } | null;
+  quoteAddress?: AgentUuid;
   onStop: () => void;
   onUploadFiles?: (files: File[]) => void;
   stageQueue?: StageQueueBatch | null;
@@ -87,6 +94,7 @@ interface Props {
   filesUploading?: boolean;
   focusToken?: number;
   agentId?: number | null;
+  draftAddress?: AgentUuid;
   maxWidthCss?: string;
   suggestions?: readonly string[] | null;
   suggestionOfferId?: number | null;
@@ -95,10 +103,14 @@ interface Props {
 export function Composer({
   diagnostics,
   mode,
+  canSend = true,
+  supportsRichDelivery = true,
+  ownerUploads,
   emptyConversation = false,
   onSend,
   onStop,
   quoteSelection,
+  quoteAddress,
   onUploadFiles,
   stageQueue = null,
   onDeliveringBatchChange,
@@ -106,6 +118,7 @@ export function Composer({
   filesUploading = false,
   focusToken,
   agentId = null,
+  draftAddress,
   maxWidthCss,
   suggestions = null,
   suggestionOfferId = null,
@@ -120,11 +133,13 @@ export function Composer({
   const session = browser.session;
   const objectUrls = browser.objectUrls;
   const prevAgentIdRef = useRef(agentId);
+  const draftId = draftAddress ?? agentId;
   const [value, setValue] = useState(() => {
-    if (agentId == null) return "";
-    return readSession(session, draftKey(agentId)) ?? "";
+    if (draftId === null) return "";
+    return readSession(session, draftKey(draftId)) ?? "";
   });
-  const [quote, setQuote] = useState<Quote | null>(() => agentId == null ? null : readQuote(session, agentId));
+  const quoteId = quoteAddress ?? agentId;
+  const [quote, setQuote] = useState<ChatQuote | null>(() => quoteId == null ? null : readQuote(session, quoteId));
   const quoteRef = useRef(quote);
   useEffect(() => { quoteRef.current = quote; }, [quote]);
   const [replySelection, setReplySelection] = useState<{
@@ -173,14 +188,17 @@ export function Composer({
     session,
     objectUrls,
     composerLocked,
+    sendingRef,
     stageQueue,
     onUploadFiles,
+    ownerUploads,
     onDeliveringBatchChange,
     onUploadError,
   });
 
-  const { data: commands = [] } = useQuery({
+  const { data: commandCatalog = NO_COMMANDS } = useQuery({
     queryKey: ["agent-commands", agentId],
+    enabled: supportsRichDelivery,
     queryFn: async () => {
       try {
         return await (agentId == null ? client.getCommands() : client.getCommands(agentId));
@@ -192,19 +210,20 @@ export function Composer({
     staleTime: Infinity,
     retry: false,
   });
+  const commands = supportsRichDelivery ? commandCatalog : NO_COMMANDS;
   const taRef = useRef<HTMLTextAreaElement>(null);
   const consumedQuoteRevision = useRef<number | null>(null);
   useEffect(() => {
-    if (!quoteSelection || quoteSelection.revision === consumedQuoteRevision.current || quoteSelection.quote.source_agent_id !== agentId) return;
+    if (!quoteSelection || quoteSelection.revision === consumedQuoteRevision.current || quoteSelection.quote.source_agent_id !== quoteId) return;
     consumedQuoteRevision.current = quoteSelection.revision;
     const selected = quoteSelection.quote;
     setQuote(selected);
     writeSession(session, quoteKey(quoteSelection.quote.source_agent_id), JSON.stringify(selected));
     taRef.current?.focus({ preventScroll: true });
-  }, [quoteSelection, agentId, session]);
+  }, [quoteSelection, quoteId, session]);
   const clearQuote = () => {
     setQuote(null);
-    if (agentId != null) removeSession(session, quoteKey(agentId));
+    if (quoteId != null) removeSession(session, quoteKey(quoteId));
   };
   const acRef = useRef<SlashAutocompleteHandle>(null);
   const pendingCaret = useRef<number | null>(null);
@@ -259,23 +278,23 @@ export function Composer({
     if (agentId != null && agentId !== prevId) {
       const draft = readSession(session, draftKey(agentId)) ?? "";
       setValue(draft);
-      setQuote(readQuote(session, agentId));
+      setQuote(readQuote(session, quoteAddress ?? agentId));
       setCaret(draft.length);
       const attempt = readSendAttempt(session, agentId);
       sendAttemptRef.current = attempt;
     }
     prevAgentIdRef.current = agentId;
-  }, [agentId, session]);
+  }, [agentId, quoteAddress, session]);
 
   useEffect(() => {
-    if (agentId == null) return;
+    if (draftId === null) return;
     const trimmed = value.trim();
     if (trimmed) {
-      writeSession(session, draftKey(agentId), value);
+      writeSession(session, draftKey(draftId), value);
     } else {
-      removeSession(session, draftKey(agentId));
+      removeSession(session, draftKey(draftId));
     }
-  }, [value, agentId, session]);
+  }, [value, draftId, session]);
 
   const send = async (content: string, fileIds: string[]) => {
     const sendingAgentId = agentId;
@@ -302,16 +321,16 @@ export function Composer({
         markMessageSent(sendingAgentId, wallNow());
       }
       let ok = false;
-      if (fileIds.length > 0 && sendingAgentId != null) {
+      if (!ownerUploads && fileIds.length > 0 && sendingAgentId != null) {
         try {
           const acceptedBatch = await client.submitUploadedFiles(
             sendingAgentId,
             fileIds,
             content,
             attempt.clientMessageId,
-            attempt.quote,
+            attempt.quote && !isOwnerQuote(attempt.quote) ? attempt.quote : undefined,
           );
-          recordBatchAccepted(acceptedBatch, content, attempt.quote);
+          recordBatchAccepted(acceptedBatch, content, attempt.quote && !isOwnerQuote(attempt.quote) ? attempt.quote : undefined);
           void queryClient.invalidateQueries({ queryKey: ["pending", sendingAgentId] });
           void queryClient.invalidateQueries({ queryKey: ["timeline", sendingAgentId] });
           ok = true;
@@ -347,10 +366,11 @@ export function Composer({
         }
         if (sendingAgentId != null) {
           removeSession(session, draftKey(sendingAgentId));
-          if (sendingQuote && JSON.stringify(readQuote(session, sendingAgentId)) === JSON.stringify(sendingQuote)) {
-            removeSession(session, quoteKey(sendingAgentId));
-          }
+
           removeSession(session, sendAttemptKey(sendingAgentId));
+        }
+        if (quoteId !== null && sendingQuote && JSON.stringify(readQuote(session, quoteId)) === JSON.stringify(sendingQuote)) {
+          removeSession(session, quoteKey(quoteId));
         }
         if (isAttempt(sendAttemptRef.current, attempt.clientMessageId)) {
           sendAttemptRef.current = null;
@@ -370,7 +390,7 @@ export function Composer({
   };
 
   const submit = () => {
-    if (composerLocked || hasPendingStage || deliveryInFlight) return;
+    if (!canSend || composerLocked || hasPendingStage || deliveryInFlight) return;
     const content = value.trim();
     if (quote && !content) return;
     if (!content && readyFileIds.length === 0) return;
@@ -404,7 +424,7 @@ export function Composer({
     setValue(text);
   };
 
-  const canReceiveFiles = !composerLocked && mode !== "disabled";
+  const canReceiveFiles = (supportsRichDelivery || ownerUploads !== undefined) && canSend && !composerLocked && mode !== "disabled";
   const handleDrop = (e: React.DragEvent) => {
     if (!canReceiveFiles) return;
     e.preventDefault();
@@ -429,11 +449,11 @@ export function Composer({
   const trimmed = value.trim();
   const hasContent = !!trimmed || (!quote && readyFileIds.length > 0);
   const coarsePointer = useCoarsePointer();
-  const showStop = mode === "busy" && !hasContent && !composerLocked;
+  const showStop = mode === "busy" && (!canSend || !hasContent) && !composerLocked;
   const buttonDisabled =
     composerLocked ||
     mode === "disabled" ||
-    (!showStop && (hasPendingStage || deliveryInFlight || !hasContent));
+    (!showStop && (!canSend || hasPendingStage || deliveryInFlight || !hasContent));
 
   return (
     <div
@@ -537,7 +557,7 @@ export function Composer({
               onClick={(e) => syncCaret(e.currentTarget)}
               onSelect={(e) => syncCaret(e.currentTarget)}
               onPaste={handlePaste}
-              disabled={mode === "disabled"}
+              disabled={mode === "disabled" || !canSend}
               focusVisible={false}
               className={cn(
                 "font-mono text-base md:text-base text-foreground placeholder:text-muted-foreground/60 resize-none max-h-[min(50vh,calc(var(--visual-viewport-height,100dvh)*0.45))] overflow-y-auto min-h-9 py-1.5 leading-5",

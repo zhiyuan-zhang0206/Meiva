@@ -13,6 +13,7 @@ import type { AgentRow } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { useStore } from "@/lib/state/store";
 
+import { LiveAgentTree } from "./live-tree";
 import type { InnerProps } from "./types";
 import { FLEX, FLEX_1, MIN_H_0 } from "@/lib/layout/layout";
 
@@ -26,16 +27,19 @@ export function SidebarBody(props: InnerProps) {
       ancestors: [...(ancestors ?? []), ...agents],
     });
   }, [agents, ancestors, showHidden]);
+  const liveAgents = props.liveAgents ?? [];
+  const hasVisibleLiveAgents = liveAgents.some((agent) => showHidden || !agent.chat_view?.hidden);
   const treeProps = pendingSpawnCount > 0 ? { ...props, activeId: null } : props;
 
   return (
     <AgentHoverGroup>
       <ScrollArea className={cn(FLEX_1, MIN_H_0)}>
-        {isLoading ? (
+        {isLoading && liveAgents.length === 0 ? (
           <div className={cn("items-center justify-center py-8", FLEX)}>
             <Spinner label={t("loadingAgents")} />
           </div>
-        ) : tree.length === 0 && pendingSpawnCount === 0 && (!showHidden || directory.isSuccess) ? (
+        ) : tree.length === 0 && !hasVisibleLiveAgents && pendingSpawnCount === 0 &&
+          (props.liveAgents !== undefined || !showHidden || directory.isSuccess) ? (
           // meiva:note
           // Zero agents is the one moment the create action needs words: a bare
           // + does not explain itself to someone who has never spawned (the
@@ -72,9 +76,16 @@ export function SidebarBody(props: InnerProps) {
                 {...treeProps}
               />
             ))}
+            <LiveAgentTree
+              agents={liveAgents}
+              showHidden={showHidden}
+              active={treeProps.activeId}
+              onSelect={(address) => props.onSelectLive?.(address)}
+              onInspectActivity={props.onInspectLiveActivity}
+            />
           </ul>
         )}
-        {showHidden && !isLoading && <DirectoryControls directory={directory} />}
+        {props.liveAgents === undefined && showHidden && !isLoading && <DirectoryControls directory={directory} />}
       </ScrollArea>
     </AgentHoverGroup>
   );

@@ -24,7 +24,6 @@ from base.agents.context import MeivaContext
 from base.agents.messages.kwargs import MeivaMsgType, read_meiva_kwargs
 from base.events.live.projection import CompactDone, CompactionStatus
 from base.native_process.runtime_incarnation import RowDisposition
-from base.paths import workspace_dir
 
 
 @dataclass(frozen=True)
@@ -114,7 +113,7 @@ async def _compact_outcome(
     halted = st.restart_preserves_idle and not st.committed_chat_ids
     dump_path = dump_history(
         state.messages,
-        workspace_dir(agent_id, home=ctx.require_meiva_home()),
+        ctx.agent_workspace(agent_id),
         ctx.require_agent().history_dump,
         now=now,
     )

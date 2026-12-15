@@ -1,9 +1,12 @@
-exports = ["builtin_schedules.py", "completion_notices.py", "heartbeat.py", "inputs.py", "occurrence.py", "owner_definition.py", "plugin_schedules.py", "sqlite_store.py", "watcher.py"]
+exports = ["builtin_schedules.py", "completion_notices.py", "heartbeat.py", "inputs.py", "legacy_wake.py", "occurrence.py", "owner_definition.py", "owner_read.py", "owner_read_store.py", "plugin_schedules.py", "sqlite_store.py", "sqlite_wake.py", "watcher.py"]
 
 [uses]
-"sqlite_store.py" = ["occurrence.py"]
+"owner_read.py" = ["occurrence.py", "owner_definition.py", "owner_read_store.py", "sqlite_store.py"]
+"owner_read_store.py" = ["occurrence.py"]
+"sqlite_store.py" = ["occurrence.py", "owner_read_store.py"]
+"sqlite_wake.py" = ["occurrence.py", "sqlite_store.py"]
 "plugin_schedules.py" = []
-"tests" = ["builtin_schedules.py", "completion_notices.py", "heartbeat.py", "occurrence.py"]
+"tests" = ["builtin_schedules.py", "completion_notices.py", "heartbeat.py", "occurrence.py", "owner_definition.py", "owner_read.py", "owner_read_store.py", "sqlite_store.py", "sqlite_wake.py"]
 
 [purity]
 "__init__.py" = "strict"

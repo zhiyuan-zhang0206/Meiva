@@ -28,9 +28,10 @@ from __future__ import annotations
 
 import argparse
 import subprocess
+from pathlib import Path
 from typing import TypeGuard
 
-from cli.commands.agents.parsers import add_agents_parser
+from cli.commands.agents.parsers import add_agents_parser, node_connection, select_agent_mode
 from cli.commands.extensions.parsers.mcp import add_mcp_parser, add_memory_parser
 from cli.commands.extensions.parsers.packages import add_packages_parser
 from cli.commands.extensions.parsers.plugins import add_plugins_parser, add_skill_parser
@@ -63,7 +64,7 @@ from cli.parsers.query import (
 )
 from cli.parsers.update import add_update_parser
 
-__all__ = ["build_parser", "command_options", "parse_args"]
+__all__ = ["build_parser", "command_options", "node_connection", "parse_args"]
 
 
 def build_parser(
@@ -115,13 +116,17 @@ def parse_args(
     argv: list[str],
     *,
     retained_children: list[subprocess.Popen[bytes]] | None = None,
+    node_token_file: Path | None = None,
 ) -> argparse.Namespace:
     # meiva:note
     # Parse the operator command without dispatch or Settings construction. The entry names the
     # arguments it parsed; nothing here reads `sys.argv`. Help and invalid arguments retain
     # argparse's output and SystemExit codes. Lifecycle handlers keep the supplied child-owner list
     # when the caller later dispatches the returned namespace.
-    return build_parser(retained_children=retained_children).parse_args(argv)
+    parser = build_parser(retained_children=retained_children)
+    args = parser.parse_args(argv)
+    select_agent_mode(parser, args, node_token_file=node_token_file)
+    return args
 
 
 def _is_subparsers_action(

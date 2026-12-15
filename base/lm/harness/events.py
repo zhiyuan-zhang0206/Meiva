@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Literal
 
@@ -54,6 +54,7 @@ class TextDelta:
     turn_id: str
     text: str
     block: str | None = None
+    reply_evidence: Literal["codex_final_answer", "agy_foreground_record"] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +87,7 @@ class ToolUse:
     tool_input: dict[str, object]
     parent_tool_use_id: str | None = None
     block: str | None = None
+    record_input_key: str | None = field(default=None, kw_only=True, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +100,12 @@ class ToolResult:
     block: str | None = None
 
 
+def command_output_text(output: str, exit_code: int | None) -> str:
+    if exit_code is None or exit_code == 0:
+        return output
+    return f"Exit status {exit_code}\n{output}".rstrip()
+
+
 @dataclass(frozen=True, slots=True)
 class RateLimitObserved:
     status: str
@@ -105,6 +113,7 @@ class RateLimitObserved:
     resets_at: int | None
     rate_limit_type: str | None
     turn_id: str | None = None
+    session_id: str | None = None
 
 
 # meiva:note
@@ -132,6 +141,15 @@ class Usage:
             ),
             cache_read_input_tokens=self.cache_read_input_tokens + other.cache_read_input_tokens,
         )
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderRecordProjection:
+    file_id: tuple[int, int]
+    input_key: str
+    input_row: tuple[int, str]
+    planner_rows: tuple[tuple[int, str], ...]
+    steered_rows: tuple[tuple[str, int, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,6 +184,7 @@ class TurnCompleted:
     # `subtype="success"`.
     error_code: str | None = None
     usage_uncertain: bool = False
+    record_projection: ProviderRecordProjection | None = None
 
 
 @dataclass(frozen=True, slots=True)

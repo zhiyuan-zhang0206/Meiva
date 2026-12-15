@@ -30,7 +30,6 @@ bookmarks with extra fields still restore their row and offset. Following
 the tail clears it, so a reload from the tail opens on the latest rows. Turning the feature off bypasses all `Browser.session` reads
 and writes.
 
-
 A saved place also records the timeline response's `current_epoch` (`epoch` on the
 place and on the bookmark). A harness switch re-labels every row of the ended epoch
 with an `e<seq>.` prefix, so when the place's epoch is older than the current one the

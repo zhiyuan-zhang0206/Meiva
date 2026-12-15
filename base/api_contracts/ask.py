@@ -6,9 +6,10 @@
 
 from typing import Annotated, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from base.api_contracts.question import NonBlank, QuestionAnswer, QuestionSpec
+from base.host.boundary.json_values import is_object_dict
 
 
 class AskQuestion(BaseModel):
@@ -23,6 +24,29 @@ class AskBatch(BaseModel):
     questions: Annotated[list[AskQuestion], Field(min_length=1)]
 
 
+_ASK_ITEMS = TypeAdapter(list[object])
+
+
+def parse_ask_items(questions: object) -> AskBatch:
+    if not isinstance(questions, list) or not questions:
+        raise ValueError("questions must be a non-empty list of dicts")
+    allowed = {"title", "content", "type", "options", "note_suggestion"}
+    items: list[dict[str, object]] = []
+    for index, raw in enumerate(_ASK_ITEMS.validate_python(questions, strict=True)):
+        if not is_object_dict(raw):
+            raise TypeError(f"questions[{index}] must be a dict")
+        unknown = set(raw) - allowed
+        if unknown:
+            raise ValueError(f"questions[{index}] has unknown keys: {sorted(unknown)}")
+        spec: dict[str, object] = {"type": raw.get("type", "text")}
+        if "options" in raw:
+            spec["options"] = raw["options"]
+        if "note_suggestion" in raw:
+            spec["note_suggestion"] = raw["note_suggestion"]
+        items.append({"title": raw.get("title"), "content": raw.get("content"), "question": spec})
+    return AskBatch.model_validate({"questions": items})
+
+
 class AskResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
     ids: list[int]
@@ -30,7 +54,6 @@ class AskResult(BaseModel):
 
 # meiva:note
 # An empty result and a legacy explicit skip share the same normalized receipt payload.
-# meiva:link gateway/agents/docs/operation-receipts.md
 class QuestionResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: int = Field(ge=1)

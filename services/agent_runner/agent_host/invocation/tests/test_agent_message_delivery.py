@@ -161,6 +161,22 @@ async def _serve(delivery: AgentMessageDelivery, *, port: int = 0) -> AsyncGener
         yield server
 
 
+async def test_empty_outbox_scan_does_not_install_outbox_schema(tmp_path: Path) -> None:
+    source, _ = _pair(tmp_path)
+
+    async def unexpected(_packet: AgentMessagePacket) -> AgentMessagePacket:
+        pytest.fail("an empty outbox cannot send")
+
+    assert await source.dispatch_pending(OTHER_AGENT, unexpected) == 0
+    with read_transaction(_database(source, OTHER_AGENT), timeout_s=2) as conn:
+        assert (
+            conn.execute(
+                "SELECT 1 FROM sqlite_schema WHERE name = 'agent_message_outbox'"
+            ).fetchone()
+            is None
+        )
+
+
 async def test_http_restart_partition_and_lost_ack_replay_from_durable_outbox(
     tmp_path: Path,
 ) -> None:
@@ -275,7 +291,8 @@ async def test_signed_redirect_preserves_original_receipt_across_target_handoff(
         return replace(reply, placement=(genesis, different_grant))
 
     assert await source.dispatch_pending(OTHER_AGENT, substitute_placement) == 0
-    assert source.writes.read_route_snapshot(AGENT)[1].owner_node == "air"
+    with write_transaction(source.writes.node.node_database, timeout_s=0, darwin=False):
+        assert source.writes.read_route_snapshot(AGENT)[1].owner_node == "air"
 
     async def exchange(packet: AgentMessagePacket) -> AgentMessagePacket:
         node = packet.envelope.audience_node

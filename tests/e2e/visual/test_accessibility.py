@@ -1,24 +1,21 @@
-from __future__ import annotations
-
-import pytest
-from playwright.sync_api import Page
+from playwright.sync_api import Browser
 
 from tests.e2e._ports import FRONTEND_URL
+from tests.e2e.visual.stubbed_home import new_context, open_page
 
 
-@pytest.mark.scenario("tests.e2e.fakes.scenarios.lifecycle_idle:build")
 def test_first_tab_focuses_skip_link_to_main_content(
-    gateway_proc: None,
     frontend_proc: None,
-    playwright_page: Page,
+    playwright_browser: Browser,
 ) -> None:
-    playwright_page.goto(FRONTEND_URL, wait_until="domcontentloaded")
-    playwright_page.locator("#main-content").wait_for(state="attached", timeout=20_000)
+    with new_context(playwright_browser, 1280) as context:
+        page = open_page(context, FRONTEND_URL, "/", stub_api=True, reconnect_sse=False)
+        page.locator("#main-content").wait_for(state="attached", timeout=20_000)
 
-    playwright_page.keyboard.press("Tab")
+        page.keyboard.press("Tab")
 
-    skip_link = playwright_page.locator('a[href="#main-content"]')
-    assert skip_link.evaluate("element => document.activeElement === element")
-    box = skip_link.bounding_box()
-    assert box is not None
-    assert box["width"] > 1
+        skip_link = page.locator('a[href="#main-content"]')
+        assert skip_link.evaluate("element => document.activeElement === element")
+        box = skip_link.bounding_box()
+        assert box is not None
+        assert box["width"] > 1

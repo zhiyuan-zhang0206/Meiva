@@ -10,7 +10,7 @@ The base-layer domain map below complements the public
 - [Logging](../log/docs/log.md) — structured logging, feeds the unified event emitter (`base/telemetry/emitter.py`)
 - [Metrics](../telemetry/metrics/docs/metrics.md) — system-level metrics computation core
 - [Database Layer](../../agent/db/docs/db.md) — base/db/__init__.py provides database connection pool, depended on by services and gateway
-- [Gateway & CLI](../../gateway/docs/gateway-cli.md) — gateway communicates with agent processes via the contracts in base/api_contracts/agent_contract.py
+- [Gateway & CLI](../../gateway/docs/gateway.md) — gateway communicates with agent processes via the contracts in base/api_contracts/agent_contract.py
 - [Live Event Channel (`meiva:events`)](../events/live/docs/live/live.md) — `meiva:events` live pub/sub payload union
 - [Machine Identity & Capabilities](../cluster/machine/docs/machine.md) — machine name + capability set, `machines` table, spawn-target invariant
 - [Schema Migrations (baseline + deltas)](../deploy/schema/docs/migrations.md) — baseline + delta schema model, applied set, version assertion

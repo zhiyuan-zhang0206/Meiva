@@ -220,7 +220,20 @@ export function rememberTimelineExpansion(key: string | undefined, value: Readin
 }
 
 
-export function runtimeReadingSequence(locator?: string): string | null {
+export function timelineReadingKey(
+  agentId: number | null, frozenChat: boolean, ready: boolean, manifestSha256?: string,
+): string | undefined {
+  if (agentId === null || (frozenChat && !ready)) return undefined;
+  if (frozenChat && manifestSha256 !== undefined) return `frozen-chat:${manifestSha256}:${agentId}`;
+  return String(agentId);
+}
+
+export function runtimeReadingSequence(locator?: string, threadKey?: string): string | null {
+  const scope = threadKey?.match(/^frozen-chat:([0-9a-f]{64}):[1-9][0-9]*$/);
+  if (scope) {
+    const archived = locator?.match(/^frozen-chat:([0-9a-f]{64}):([1-9][0-9]{0,18})$/);
+    return archived?.[1] === scope[1] ? archived[2] : null;
+  }
   const match = locator?.match(/^runtime:v2:([1-9][0-9]{0,18})$/);
   return match?.[1] ?? null;
 }

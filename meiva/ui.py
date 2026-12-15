@@ -8,7 +8,9 @@ __all_for_meiva__ = [
     "publish",
 ]
 
-from meiva.sdk_surface import agent_identity, process_context
+from uuid import uuid4
+
+from meiva.sdk_surface import agent_identity, attachment_transport, process_context
 
 
 def publish(content: str | None, *, suggestions: list[str] | None = None) -> int:
@@ -30,11 +32,11 @@ def publish(content: str | None, *, suggestions: list[str] | None = None) -> int
         idempotency_key=context.sdk_operation_uid(),
         context=context,
     )
-    result.raise_for_status()
+    _ = result.raise_for_status()
     return UserMessage.model_validate(transport.json_object(result)).id
 
 
-def ask(questions: list[dict[str, object]]) -> list[int]:
+def ask(questions: list[dict[str, object]], *, operation_key: str | None = None) -> list[int]:
     """Ask the user one or more persistent questions without ending your turn.
 
     questions is a non-empty list; each item has title, optional content, optional
@@ -48,36 +50,30 @@ def ask(questions: list[dict[str, object]]) -> list[int]:
     skipped), which arrives as one message with a "Re: question #<id>" block per
     question. Questions do not expire; close_question closes one you no longer
     need, and a question cannot be edited. The user is notified once per agent.
-    The runtime owns retry identity.
+    Pass the same operation_key when retrying the same ask across calls. When
+    omitted, the runtime supplies one.
     """
     from base.agents.context.gateway_client import transport
-    from base.api_contracts.ask import AskBatch, AskResult
+    from base.api_contracts.ask import AskResult, parse_ask_items
 
-    if not isinstance(questions, list) or not questions:
-        raise ValueError("questions must be a non-empty list of dicts")
-    allowed = {"title", "content", "type", "options", "note_suggestion"}
-    items: list[dict[str, object]] = []
-    for index, raw in enumerate(questions):
-        if not isinstance(raw, dict):
-            raise TypeError(f"questions[{index}] must be a dict")
-        unknown = set(raw) - allowed
-        if unknown:
-            raise ValueError(f"questions[{index}] has unknown keys: {sorted(unknown)}")
-        spec: dict[str, object] = {"type": raw.get("type", "text")}
-        if "options" in raw:
-            spec["options"] = raw["options"]
-        if "note_suggestion" in raw:
-            spec["note_suggestion"] = raw["note_suggestion"]
-        items.append({"title": raw.get("title"), "content": raw.get("content"), "question": spec})
-    body = AskBatch.model_validate({"questions": items})
+    body = parse_ask_items(questions)
+    owner = attachment_transport.node_owner_client()
+    if owner is not None:
+        context = process_context.bound_context()
+        key = (
+            context.sdk_operation_uid()
+            if operation_key is None and context is not None
+            else operation_key
+        )
+        return owner.ask(body, operation_key=str(uuid4()) if key is None else key)
     context = process_context.current_context()
     result = transport.post(
         f"/api/agents/{agent_identity.require_agent_id(context)}/asks",
         body.model_dump(mode="json"),
-        idempotency_key=context.sdk_operation_uid(),
+        idempotency_key=context.sdk_operation_uid() if operation_key is None else operation_key,
         context=context,
     )
-    result.raise_for_status()
+    _ = result.raise_for_status()
     return AskResult.model_validate(transport.json_object(result)).ids
 
 
@@ -94,6 +90,10 @@ def close_question(question_id: int) -> None:
 
     if isinstance(question_id, bool) or not isinstance(question_id, int):
         raise TypeError("question_id must be an int")
+    owner = attachment_transport.node_owner_client()
+    if owner is not None:
+        owner.close_question(question_id)
+        return
     context = process_context.current_context()
     result = transport.post(
         f"/api/agents/{agent_identity.require_agent_id(context)}/asks/{question_id}/close",
@@ -105,4 +105,4 @@ def close_question(question_id: int) -> None:
         raise LookupError(f"question {question_id} does not exist")
     if result.status_code == 409:
         raise ValueError(f"question {question_id} is not open: the user already resolved it")
-    result.raise_for_status()
+    _ = result.raise_for_status()

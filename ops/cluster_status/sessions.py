@@ -118,7 +118,6 @@ def collect_sessions(
 
 
 def agent_shell_counts(*, home: Path) -> dict[int, int]:
-    # meiva:link gateway/inspect/docs/inspect.md
     sessions = get_shell_backend(home=home).list_sessions(_cluster_prefix())
     return count_agent_shell_names(sessions)
 

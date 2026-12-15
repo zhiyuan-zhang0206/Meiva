@@ -52,7 +52,12 @@ from base.host.remote_hosts import has_remote_hosts
 from base.host.system.hostport import Host
 from base.host.system.probes import display_available
 from base.log.sinks import add_sink
-from base.paths import computer_mcp_socket, mcp_daemon_shared_socket, meiva_home
+from base.paths import (
+    computer_mcp_socket,
+    ensure_mcp_socket_parent,
+    mcp_daemon_shared_socket,
+    meiva_home,
+)
 from meiva.mcps._guards import reap_stale_daemons, socket_is_live, unlink_own_socket
 from meiva.mcps._plan import HttpConnect, StdioConnect, plan_connect, unmet_requirement
 from meiva.mcps._policy import DaemonConfig, retry_delay
@@ -516,7 +521,7 @@ async def handle_connection(
 def _prepare_socket(socket_path: str, config: DaemonConfig) -> None:
     """Clear the way for a fresh bind: create the socket's directory (the path helpers derive
     paths and create nothing), reap stale daemons, drop a stale file."""
-    Path(socket_path).parent.mkdir(parents=True, exist_ok=True)
+    ensure_mcp_socket_parent(Path(socket_path))
     reap_stale_daemons(root=str(config.project_root), home=str(config.home), me=config.pid)
     with suppress(OSError):
         Path(socket_path).unlink()

@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
 import type { Quote } from "@/lib/contracts/types";
 import type { StagedAttachment } from "@/components/conversation/composer-helpers";
@@ -18,6 +18,7 @@ import type {
 } from "@/lib/contracts/types";
 import { isRasterImageType } from "@/lib/format/utils";
 import type { Api } from "@/lib/transport/api";
+import type { OwnerAttachmentUpload } from "@/lib/transport/frozen-chat/live";
 
 export interface StageQueueBatch {
   readonly seq: number;
@@ -53,8 +54,10 @@ export function useComposerUploads({
   session,
   objectUrls,
   composerLocked,
+  sendingRef,
   stageQueue,
   onUploadFiles,
+  ownerUploads,
   onDeliveringBatchChange,
   onUploadError,
 }: {
@@ -63,8 +66,10 @@ export function useComposerUploads({
   session: BrowserStorage;
   objectUrls: BrowserObjectUrls;
   composerLocked: boolean;
+  sendingRef: RefObject<boolean>;
   stageQueue?: StageQueueBatch | null;
   onUploadFiles?: (files: File[]) => void;
+  ownerUploads?: OwnerAttachmentUpload;
   onDeliveringBatchChange?: (batch: DeliveredUploadStatus | null) => void;
   onUploadError?: (msg: string) => void;
 }) {
@@ -80,6 +85,7 @@ export function useComposerUploads({
   );
   const [activeBatchStatus, setActiveBatchStatus] = useState<DeliveredUploadStatus | null>(null);
   const prevAgentIdRef = useRef(agentId);
+  const prevOwnerUploadsRef = useRef(ownerUploads);
   const imagePreviewsRef = useRef(new Map<string, string>());
   const stageControllersRef = useRef(new Map<string, AbortController>());
   const restoredFileIdsRef = useRef(new Set<string>());
@@ -104,32 +110,44 @@ export function useComposerUploads({
     };
   }, [objectUrls]);
 
+  const discardReadyUploads = useCallback((owner?: OwnerAttachmentUpload) => {
+    if (sendingRef.current) return;
+    for (const att of attachmentsRef.current) {
+      if (att.status !== "ready" || !att.fileId || restoredFileIdsRef.current.has(att.fileId)) continue;
+      const discarded = owner
+        ? owner.discard(att.fileId)
+        : client.deleteStagedUploadFile(att.agentId ?? 1, att.fileId);
+      void discarded.catch(() => undefined);
+    }
+  }, [client, sendingRef]);
+
+  useEffect(() => () => {
+    if (prevOwnerUploadsRef.current) discardReadyUploads(prevOwnerUploadsRef.current);
+  }, [discardReadyUploads]);
+
   const runStageUpload = useCallback(
     (key: string, targetAgentId: number | null, file: File, operationKey: string) => {
       const stageAgentId = targetAgentId ?? 1;
       const controller = new AbortController();
       stageControllersRef.current.set(key, controller);
-      client
-        .stageUploadFile(
-          stageAgentId,
-          file,
-          operationKey,
-          (pct) => {
-            setAttachments((prev) =>
-              prev.map((att) =>
-                att.key === key && att.agentId === targetAgentId ? { ...att, progress: pct } : att,
-              ),
-            );
-          },
-          controller.signal,
-        )
+      const progress = (pct: number) => setAttachments((prev) =>
+        prev.map((att) => att.key === key && att.agentId === targetAgentId ? { ...att, progress: pct } : att),
+      );
+      const staged = ownerUploads
+        ? ownerUploads.stage(file, progress, controller.signal)
+        : client.stageUploadFile(stageAgentId, file, operationKey, progress, controller.signal);
+      const discard = (id: string) => ownerUploads
+        ? ownerUploads.discard(id)
+        : client.deleteStagedUploadFile(stageAgentId, id);
+      staged
         .then((staged) => {
           stageControllersRef.current.delete(key);
           const stillPresent =
+            !controller.signal.aborted &&
             prevAgentIdRef.current === targetAgentId &&
             attachmentsRef.current.some((att) => att.key === key);
           if (!stillPresent) {
-            void client.deleteStagedUploadFile(stageAgentId, staged.file_id).catch(() => undefined);
+            void discard(staged.file_id).catch(() => undefined);
             return;
           }
           setAttachments((prev) =>
@@ -160,7 +178,7 @@ export function useComposerUploads({
           );
         });
     },
-    [client],
+    [client, ownerUploads],
   );
 
   const stageFiles = useCallback(
@@ -208,17 +226,7 @@ export function useComposerUploads({
     if (prevId !== agentId) {
       for (const controller of stageControllersRef.current.values()) controller.abort();
       stageControllersRef.current.clear();
-      for (const att of attachmentsRef.current) {
-        if (
-          att.status === "ready" &&
-          att.fileId &&
-          !restoredFileIdsRef.current.has(att.fileId)
-        ) {
-          void client
-            .deleteStagedUploadFile(att.agentId ?? 1, att.fileId)
-            .catch(() => undefined);
-        }
-      }
+      discardReadyUploads(prevOwnerUploadsRef.current);
       restoredFileIdsRef.current.clear();
       setAttachments([]);
       const nextBatch = agentId == null ? null : readActiveUploadBatch(session, agentId);
@@ -226,7 +234,8 @@ export function useComposerUploads({
       setActiveBatchStatus(null);
       prevAgentIdRef.current = agentId;
     }
-  }, [agentId, client, session]);
+    prevOwnerUploadsRef.current = ownerUploads;
+  }, [agentId, discardReadyUploads, ownerUploads, session]);
 
   useEffect(() => {
     onDeliveringBatchChange?.(
@@ -292,12 +301,13 @@ export function useComposerUploads({
         target.fileId &&
         !restoredFileIdsRef.current.has(target.fileId)
       ) {
-        void client
-          .deleteStagedUploadFile(target.agentId ?? 1, target.fileId)
-          .catch(() => undefined);
+        const discarded = ownerUploads
+          ? ownerUploads.discard(target.fileId)
+          : client.deleteStagedUploadFile(target.agentId ?? 1, target.fileId);
+        void discarded.catch(() => undefined);
       }
     },
-    [client, composerLocked],
+    [client, composerLocked, ownerUploads],
   );
 
   const retryAttachment = useCallback(

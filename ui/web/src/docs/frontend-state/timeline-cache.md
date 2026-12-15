@@ -29,3 +29,15 @@ The pool discards the least recently used entries when it reaches its limit.
 The agent's token usage and pending input are separate React Query keys.
 `conversation-snapshot` refreshes those keys after reconnect. A timeline
 read does not own or reset them.
+
+### Node Chat history
+
+Node Chat reads the current Owner's inbox and imported prior messages. Their
+separate cursors let the browser page into imported history while keeping
+the live inbox position. Current Owner grants determine the available Chat
+actions.
+
+A new ordinary Node send uses a fresh `node-send-v2` operation key. The
+tab journal stores its key and digest until a receipt verifies. Retrying
+uses the original text and key. A verified pre-admission rejection releases
+only a first attempt. An ambiguous failure leaves the send pending.

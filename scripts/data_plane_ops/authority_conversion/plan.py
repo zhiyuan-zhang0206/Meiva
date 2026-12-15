@@ -8,6 +8,7 @@ from hashlib import sha256
 from typing import Literal
 
 from base.agents.incarnation.identity import AgentIdentity, build_agent_uuid
+from base.cluster.authority.peer_contract.legacy_aliases import legacy_alias_payload
 from scripts.data_plane_ops.authority_conversion.references import (
     Rejection,
     checkpoint_rejections,
@@ -32,6 +33,18 @@ def identity_for_row(cut: FrozenCut, row: Row) -> AgentIdentity:
     ).digest()[:10]
     return AgentIdentity(
         build_agent_uuid(timestamp_ms=timestamp_ms, random_bytes=entropy), row.agent_id
+    )
+
+
+def alias_manifest(cut: FrozenCut, *, cluster: str) -> bytes:
+    return legacy_alias_payload(
+        cluster,
+        cut.sha256,
+        (
+            (row.agent_id, identity_for_row(cut, row).agent_uuid)
+            for row in cut.rows
+            if row.table == "agents"
+        ),
     )
 
 

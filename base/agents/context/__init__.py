@@ -75,6 +75,7 @@ __all__ = [
     "BusFactory",
     "ContextCaptureOwner",
     "MeivaContext",
+    "NativeOwnerPrompt",
     "agent_id_from_config",
     "deferred_event_bus",
 ]
@@ -88,10 +89,11 @@ if TYPE_CHECKING:
     from psycopg import AsyncConnection
     from psycopg_pool import AsyncConnectionPool
 
+    from base.agents.questions.model import OpenQuestion
     from base.config import ConfigBoot
     from base.db import Database
     from base.events.live.bus import EventBus
-    from base.events.live.publisher import AgentEventPublisher
+    from base.events.live.publisher import AgentEventSink
     from base.host.env.agent_slices import AgentSlices
     from base.packages.composer_commands import CommandCatalog
     from base.packages.plugins.extensions import ExtensionRegistry
@@ -163,6 +165,17 @@ def _printed_value(value: object) -> str:
     return f"<{type(value).__name__}>"
 
 
+@dataclass(frozen=True, slots=True)
+class NativeOwnerPrompt:
+    workspace: Path
+    label: str | None
+    open_questions: Callable[[], Awaitable[Sequence[OpenQuestion]]]
+
+    def __post_init__(self) -> None:
+        if not self.workspace.is_absolute():
+            raise ValueError("Native owner prompt requires an absolute workspace")
+
+
 @dataclass(frozen=True)
 class MeivaContext:
     """Run-scoped dependency bundle — see module docstring."""
@@ -195,7 +208,7 @@ class MeivaContext:
     # a node makes.
     provider_keys: ProviderKeys | None = None
 
-    event_publisher: AgentEventPublisher | None = None
+    event_publisher: AgentEventSink | None = None
     """Best-effort SSE event fan-out (chat / reasoning / code deltas, exec
     output chunks, timeline snapshots). Required by graph runtime; graph entry
     points assert non-None. `emit()` is non-blocking, so a slow central Redis
@@ -365,6 +378,26 @@ class MeivaContext:
     """The exact admission this run received; never refreshed from a replacement row."""
 
     claim_native_inbox: Callable[[], Awaitable[list[ClaimedInbound]]] | None = None
+    native_owner_prompt: NativeOwnerPrompt | None = None
+
+    def builds_standing_context(self) -> bool:
+        if self.native_owner_prompt is None:
+            if self.ops_pool is None and self.claim_native_inbox is not None:
+                raise RuntimeError("Native owner graph requires standing context")
+            return self.ops_pool is not None
+        if self.claim_native_inbox is None or self.ops_pool is not None or self.db is not None:
+            raise RuntimeError("Native owner standing context requires an inbox without PostgreSQL")
+        return True
+
+    def agent_workspace(self, agent_id: int) -> Path:
+        owner = self.native_owner_prompt
+        if owner is not None:
+            if self.require_identity().agent_id != agent_id:
+                raise ValueError("Native owner workspace belongs to a different agent")
+            return owner.workspace
+        from base.paths import workspace_dir
+
+        return workspace_dir(agent_id, home=self.require_meiva_home())
 
     hosted_resources: HostedTurnResources | None = None
     """The actual turn's domains and late completions, shared by copied contexts."""

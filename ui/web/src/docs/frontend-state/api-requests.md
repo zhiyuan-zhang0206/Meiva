@@ -44,6 +44,15 @@ a module that cannot call a hook takes the client as a required parameter
 `use-harness-availability.ts:snapshotQuery`). All of them throw outside their provider;
 only the composition root itself imports `api.ts`.
 
+In live-only Node Chat, the browser cookie check establishes the session before
+the agent roster loads. Live Chat's query fetches the roster and installs the
+verified grants for per-agent actions. Transient failures back off and keep
+the open conversation and its verified grant. The retry notice appears when
+Chat has no roster yet or its selected conversation is unavailable. A partial
+response keeps omitted rows and grants for nodes named in `incomplete_nodes`.
+An authoritative omission or roster refusal clears the affected grants. A 401
+invalidates the browser session.
+
 ## Test boundary
 
 Plans are asserted as values: a path, an init, a verdict, the next delivery
@@ -89,7 +98,7 @@ context panel is the first reader that does — it names
 `to_user_document_too_large`, `to_user_reference_gone` and
 `to_user_document_unreadable` differently and offers a file too large to render
 as the file itself through the resource endpoint
-([classes](../../../../../gateway/agents/docs/to-user-read-failures.md)).
+(classes).
 
 Endpoint-shape cases assert the gateway path, method and payload rather than a
 particular test host. These cases do not establish runtime response-schema

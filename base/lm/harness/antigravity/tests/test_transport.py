@@ -192,6 +192,14 @@ async def test_close_recovers_an_unsampled_child_that_created_its_own_session(
     )
     transport = _transport(config)
     await transport.start()
+    unrelated = await asyncio.create_subprocess_exec(
+        "/bin/sleep",
+        "120",
+        env={"HOME": str(tmp_path)},
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        start_new_session=True,
+    )
     try:
         assert await transport.open_session(resume=None) == "conv-acp"
         transport.acp.prompt(
@@ -208,7 +216,11 @@ async def test_close_recovers_an_unsampled_child_that_created_its_own_session(
         assert probe.is_alive(pid)
         await transport.close(broken=True)
         assert not probe.is_alive(pid)
+        assert probe.is_alive(unrelated.pid)
     finally:
+        if unrelated.returncode is None:
+            unrelated.kill()
+        _ = await unrelated.wait()
         await transport.close(broken=True)
 
 

@@ -127,7 +127,9 @@ class _MultiAgentHost:
         key: OccurrenceKey,
         *,
         start: Callable[[OccurrenceRecord], Run],
+        admitted_at: datetime | None = None,
     ) -> tuple[ClaimStoreResult, Run | None]:
+        del admitted_at
         with self._gate:
             store = _AgentOccurrenceStore(self._custody, self._gate, self._stores[agent])
             claim = store.claim_locked(key)
@@ -144,13 +146,13 @@ def _request_for(
     schedule_id: int,
     run_id: int,
     mode: str,
-) -> FixedScheduleLaunchRequest:
+) -> FixedScheduleLaunchRequest[UUID]:
     work_dir = tmp_path / f"sched-{schedule_id}"
     outcome_path = work_dir / f"outcome-{run_id}.json"
     env = dict(os.environ)
     env["PYTHONPATH"] = str(_REPO_ROOT)
     return FixedScheduleLaunchRequest(
-        agent_id=agent_id,
+        owner=agent_id,
         occurrence_key=key,
         schedule_id=schedule_id,
         run_id=run_id,
@@ -171,11 +173,11 @@ def _request_for(
 
 def test_only_bound_dispatch_entry_is_public() -> None:
     assert gated_launch.__all__ == [
-        "AgentOccurrenceHostPort",
         "FixedScheduleLaunchRequest",
         "GatedChildHandle",
         "GatedChildSettlement",
         "GatedOccurrenceDispatchResult",
+        "OccurrenceHostPort",
         "dispatch_gated_occurrence",
     ]
 
@@ -403,3 +405,28 @@ def test_runner_outcome_writer_includes_matching_run_id(tmp_path: Path) -> None:
     substituted = tmp_path / "substituted.json"
     substituted.symlink_to(outcome_path)
     assert gated_launch.read_outcome_ok(substituted, expected_run_id=7) is False
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        ("known_failure", OccurrenceState.COMPLETED),
+        ("mismatched_failure", OccurrenceState.EXECUTION_UNKNOWN),
+    ],
+)
+def test_supervised_failure_requires_agreement_between_outcome_and_exit(
+    tmp_path: Path, mode: str, expected: OccurrenceState
+) -> None:
+    custody = _MutableCustody(CustodyGate(is_owner=True, frozen=False, owner_generation=2))
+    host = _MultiAgentHost(custody)
+    key = OccurrenceKey("111", datetime(2026, 8, 10, tzinfo=UTC))
+    request = _request_for(tmp_path, key=key, schedule_id=111, run_id=9, mode=mode)
+    result = dispatch_gated_occurrence(
+        host, request, process_control=SYSTEM_PROCESS_CONTROL, wait_timeout_s=5
+    )
+    assert result.launched
+    assert result.settlement is not None
+    assert result.settlement.known_completed is (expected is OccurrenceState.COMPLETED)
+    occurrence = host.occurrence_store(_AGENT_A).read_occurrence(key)
+    assert occurrence is not None and occurrence.state is expected
+    assert gated_launch.read_outcome_ok(request.outcome_path, expected_run_id=9) is False

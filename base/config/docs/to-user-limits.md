@@ -28,4 +28,4 @@ directory. The gateway reads it and sends it with every read it forwards, so the
 owning runner applies the gateway's decision; neither mode serves a non-regular
 file or lifts a size limit
 ([reach decision](../../../docs/decisions/frontend/documents/2026-11-21-file-viewer-reach.md),
-[the reads](../../../gateway/agents/docs/to-user-resources.md#workspace-file-reads)).
+the reads).

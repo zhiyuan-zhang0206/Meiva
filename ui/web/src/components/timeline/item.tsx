@@ -29,6 +29,8 @@ import { ChatMarkdown } from "@/components/content/markdown";
 import { PythonCode } from "@/components/content/python-code";
 import { Spinner } from "@/components/ui/spinner";
 import { assetUrl } from "@/lib/transport/api";
+import { useLiveChatView } from "@/lib/transport/transport-context";
+import { useOwnerFileSave, useOwnerFileUrl } from "@/lib/context/owner-file-url";
 import type { BackendTimelineItem, TimelineUploadFile } from "@/lib/contracts/types";
 import { SSE_EVENT_WINDOW_MS } from "@/lib/contracts/constants-generated";
 import {
@@ -361,7 +363,35 @@ function AttachContent({
 
 const MAX_INLINE_IMAGE_BYTES = 8 * 1024 * 1024;
 
-function UploadedFileCard({ file }: { file: TimelineUploadFile }) {
+function OwnerUploadedFileCard({ file }: { file: TimelineUploadFile }) {
+  const current = useLiveChatView()?.continuation;
+  const key = `${current?.agent}:${current?.generation}`;
+  const prefix = `owner-attachment:${key}:`;
+  const id = file.url.startsWith(prefix) ? file.url.slice(prefix.length) : "";
+  const fetch = current?.readAttachment;
+  const [requested, setRequested] = useState(false);
+  const inline = isRasterImageType(file.content_type) && file.size <= MAX_INLINE_IMAGE_BYTES;
+  const preview = useOwnerFileUrl(key, id, fetch && id && (inline || requested) ? (signal) => fetch(id, signal) : undefined);
+  const save = useOwnerFileSave(preview.url);
+  function download() {
+    save.wait();
+    if (preview.error) void preview.retry();
+    else setRequested(true);
+  }
+  return (
+    <>
+      {preview.url && !inline && <a ref={(anchor) => save.connect(anchor)} href={preview.url} download={file.name} hidden>{file.name}</a>}
+      <UploadedFileCard file={{ ...file, url: preview.url ?? "" }} download
+        onDownload={fetch && id && !inline && preview.url === null ? download : undefined} />
+    </>
+  );
+}
+
+function UploadedFileCard({ file, onDownload, download }: {
+  file: TimelineUploadFile;
+  onDownload?: () => void;
+  download?: boolean;
+}) {
   const [imgFailed, setImgFailed] = useState(false);
   const canPreviewImage =
     Boolean(file.url) && isRasterImageType(file.content_type) && file.size <= MAX_INLINE_IMAGE_BYTES;
@@ -388,12 +418,14 @@ function UploadedFileCard({ file }: { file: TimelineUploadFile }) {
       <FileText className="size-3.5 shrink-0 text-muted-foreground" />
       {file.url ? <a
         href={resolvedUrl}
+        download={download ? file.name : undefined}
         target="_blank"
         rel="noopener noreferrer"
         className="truncate font-mono font-medium text-foreground underline-offset-2 hover:underline"
       >
         {file.name}
-      </a> : <span className="truncate font-mono font-medium">{file.name}</span>}
+      </a> : onDownload ? <button type="button" onClick={onDownload} className="truncate font-mono font-medium hover:underline">{file.name}</button>
+        : <span className="truncate font-mono font-medium">{file.name}</span>}
       <span className="shrink-0 text-[11px] text-muted-foreground">
         {formatFileSize(file.size)} · {file.content_type}
       </span>
@@ -486,7 +518,9 @@ function EnvelopeContent({
       {files?.length ? (
         <div className={cn("items-start flex-wrap gap-2", showBody && "mt-2", FLEX)}>
           {files.map((file, idx) => (
-            <UploadedFileCard key={`${idx}:${file.url}`} file={file} />
+            file.url.startsWith("owner-attachment:")
+              ? <OwnerUploadedFileCard key={`${idx}:${file.url}`} file={file} />
+              : <UploadedFileCard key={`${idx}:${file.url}`} file={file} />
           ))}
         </div>
       ) : null}
@@ -502,6 +536,17 @@ export const ItemView = memo(function ItemView({
   item: BackendTimelineItem;
   streaming: boolean;
 }) {
+  const t = useTranslations("timeline");
+  const liveChat = useLiveChatView();
+  const current = liveChat?.continuation;
+  const replySource = current && !item.partial && (
+    item.item_id.startsWith(`owner-prior:${current.agent}:`) ||
+    (item.item_id.startsWith(`owner-live:${current.agent}:`) && item.item_id.endsWith(":1"))
+  ) ? item.item_id : undefined;
+  const openReplyFile = replySource || item.partial ? current?.openWorkspaceFile : undefined;
+  const unavailableAttachment = item.frozenChat?.attachmentUnavailable
+    ? <p className="text-xs text-muted-foreground">{t("frozenAttachmentUnavailable")}</p>
+    : null;
   // Display what the reveal has uncovered, not what has arrived: the store keeps
   // every received byte, this hook paces what the reader sees (see
   // reveal/controller.ts) and throttles React commits to the markdown / Prism parse
@@ -538,6 +583,7 @@ export const ItemView = memo(function ItemView({
             imagesFirst={inboundKind(item.source) === "human"}
             markdown
           />
+          {unavailableAttachment}
         </TimelineItemImageBatch>
       );
     }
@@ -579,7 +625,15 @@ export const ItemView = memo(function ItemView({
       return (
         <TimelineItemImageBatch>
           <div ref={bodyRef}>
-            <ChatMarkdown content={markdownPayload} />
+            <ChatMarkdown content={markdownPayload}
+              onOpenFile={openReplyFile ?
+                (href, lineRange) => openReplyFile(href, lineRange, replySource) : undefined}
+              operatorImages={liveChat ? {
+                scope: `${current?.agent}:${current?.inspector?.node}:${current?.generation}`,
+                workspace: openReplyFile ? current?.workspace : undefined,
+                base: "", replyReference: true, sourceItemId: replySource,
+              } : undefined} />
+            {unavailableAttachment}
           </div>
         </TimelineItemImageBatch>
       );

@@ -2,6 +2,7 @@
 
 import { Maximize2, Minimize2, PanelLeft, PanelRight, ScanSearch, X } from "lucide-react";
 import { useTranslations } from "next-intl";
+import type { ReactNode } from "react";
 
 import { attachNativeTitlebar } from "@/components/app/bridge";
 import { SidebarIconButton } from "@/components/agent-sidebar/icon-button";
@@ -39,9 +40,7 @@ export function PanelBar({ agentId, mobile, inspecting, hasOngoing = false, onIn
   onCollapse?: () => void;
   onOpenSidebar?: () => void;
 }) {
-  const tNav = useTranslations("nav");
   const t = useTranslations("toUser");
-  const tInspector = useTranslations("inspector");
   const tabs = useWorkspaceFileStore((s) => s.tabs[agentId] ?? EMPTY);
   const activeFile = useWorkspaceFileStore((s) => s.activeFile);
   const maximized = useWorkspaceFileStore((s) => s.maximized);
@@ -49,6 +48,87 @@ export function PanelBar({ agentId, mobile, inspecting, hasOngoing = false, onIn
   const shownFile = activeFile?.agentId === agentId ? activeFile : null;
   const ongoing = ongoingTab(agentId);
   const showingOngoing = isOngoingTab(shownFile, agentId);
+  return (
+    <PanelBarChrome mobile={mobile} inspecting={inspecting} onInspect={onInspect}
+      onCollapse={onCollapse} onOpenSidebar={onOpenSidebar}
+      maximized={maximized} onMaximize={() => setMaximized(!maximized)}
+      tabs={(
+        <ContextTabs>
+            <ContextTab selected={shownFile === null} onSelect={() => selectTab(null)}>{t("filesSharedContext")}</ContextTab>
+            <ContextTab selected={showingOngoing} onSelect={() => selectTab(ongoing)} marker={hasOngoing
+              ? <span role="img" aria-label={t("ongoingPresent")} className="size-1.5 rounded-full bg-current opacity-60" />
+              : undefined}
+            >
+              {t("ongoing")}
+            </ContextTab>
+            {tabs.map((tab) => {
+              const active = !showingOngoing && sameFile(shownFile, tab);
+              const name = fileName(tab.path);
+              return (
+                <ClosableFileTab key={`${machineOf(tab)}:${tab.path}`} selected={active} name={name} path={tab.path}
+                  onSelect={() => selectTab(tab)} onClose={() => closeTab(tab)} />
+              );
+            })}
+        </ContextTabs>
+      )}
+    />
+  );
+}
+
+export function ClosableFileTab({ selected, name, path, onSelect, onClose }: {
+  selected: boolean; name: string; path: string; onSelect: () => void; onClose: () => void;
+}) {
+  const t = useTranslations("toUser");
+  return (
+    <div className={cn(tabClass(selected), "pr-0")}>
+      <button type="button" role="tab" aria-selected={selected} onClick={onSelect} className={cn("items-center self-stretch", MIN_W_0, FLEX)}>
+        <span className="max-w-40 truncate" title={path}>{name}</span>
+      </button>
+      <SidebarIconButton label={t("filesClose", { name })} onClick={onClose}>
+        <X aria-hidden className={ICON_SIZE_CLASS} />
+      </SidebarIconButton>
+    </div>
+  );
+}
+
+export function ContextTabs({ children }: { children: ReactNode }) {
+  const t = useTranslations("toUser");
+  return (
+    <ScrollArea className={MIN_W_0} showVerticalScrollbar={false} showHorizontalScrollbar>
+      <div role="tablist" aria-label={t("filesSharedContext")} className={cn("w-max items-center gap-0.5", FLEX)}>
+        {children}
+      </div>
+    </ScrollArea>
+  );
+}
+
+export function ContextTab({ selected, onSelect, children, marker }: {
+  selected: boolean;
+  onSelect: () => void;
+  children: ReactNode;
+  marker?: ReactNode;
+}) {
+  return (
+    <button type="button" role="tab" aria-selected={selected} onClick={onSelect} className={tabClass(selected)}>
+      <span className="whitespace-nowrap">{children}</span>
+      {marker}
+    </button>
+  );
+}
+
+export function PanelBarChrome({ mobile, inspecting, tabs, onInspect, onCollapse, onOpenSidebar, maximized, onMaximize }: {
+  mobile: boolean;
+  inspecting: boolean;
+  tabs: ReactNode;
+  onInspect?: () => void;
+  onCollapse?: () => void;
+  onOpenSidebar?: () => void;
+  maximized?: boolean;
+  onMaximize?: () => void;
+}) {
+  const tNav = useTranslations("nav");
+  const t = useTranslations("toUser");
+  const tInspector = useTranslations("inspector");
   return (
     <div
       ref={mobile ? undefined : attachNativeTitlebar}
@@ -63,42 +143,13 @@ export function PanelBar({ agentId, mobile, inspecting, hasOngoing = false, onIn
       ) : null}
       {inspecting ? (
         <span className="px-1 text-[11px] text-muted-foreground">{tInspector("title")}</span>
-      ) : (
-        <ScrollArea className={MIN_W_0} showVerticalScrollbar={false} showHorizontalScrollbar>
-          <div role="tablist" aria-label={t("filesSharedContext")} className={cn("w-max items-center gap-0.5", FLEX)}>
-            <button type="button" role="tab" aria-selected={shownFile === null} onClick={() => selectTab(null)} className={tabClass(shownFile === null)}>
-              <span className="whitespace-nowrap">{t("filesSharedContext")}</span>
-            </button>
-            <button type="button" role="tab" aria-selected={showingOngoing} onClick={() => selectTab(ongoing)} className={tabClass(showingOngoing)}>
-              <span className="whitespace-nowrap">{t("ongoing")}</span>
-              {hasOngoing ? <span role="img" aria-label={t("ongoingPresent")} className="size-1.5 rounded-full bg-current opacity-60" /> : null}
-            </button>
-            {tabs.map((tab) => {
-              const active = !showingOngoing && sameFile(shownFile, tab);
-              const name = fileName(tab.path);
-              return (
-                <div key={`${machineOf(tab)}:${tab.path}`} className={cn(tabClass(active), "pr-0")}>
-                  <button type="button" role="tab" aria-selected={active} onClick={() => selectTab(tab)} className={cn("items-center self-stretch", MIN_W_0, FLEX)}>
-                    <span className="max-w-40 truncate" title={tab.path}>{name}</span>
-                  </button>
-                  <SidebarIconButton
-                    label={t("filesClose", { name })}
-                    onClick={() => closeTab(tab)}
-                  >
-                    <X aria-hidden className={ICON_SIZE_CLASS} />
-                  </SidebarIconButton>
-                </div>
-              );
-            })}
-          </div>
-        </ScrollArea>
-      )}
+      ) : tabs}
       <div className={cn("ml-auto shrink-0 items-center gap-0.5", FLEX)}>
-        {mobile || inspecting ? null : (
+        {mobile || inspecting || !onMaximize ? null : (
           <SidebarIconButton
             label={t(maximized ? "filesRestore" : "filesMaximize")}
             aria-pressed={maximized}
-            onClick={() => setMaximized(!maximized)}
+            onClick={onMaximize}
           >
             {maximized ? <Minimize2 aria-hidden className={ICON_SIZE_CLASS} /> : <Maximize2 aria-hidden className={ICON_SIZE_CLASS} />}
           </SidebarIconButton>

@@ -42,7 +42,7 @@ from base.agents.messages.inbound import InboundKind
 from base.api_contracts.agent_contract import Harness
 from base.db.rows import query_all
 from base.events.live.projection import InboundCommitted
-from base.events.live.publisher import AgentEventPublisher
+from base.events.live.publisher import AgentEventSink
 from base.host.boundary.json_values import is_object_dict
 from base.lm.harness import (
     BridgeEvent,
@@ -122,7 +122,7 @@ class ReadTimelineSink:
         self,
         ctx: MeivaContext,
         agent_id: int,
-        publisher: AgentEventPublisher,
+        publisher: AgentEventSink,
         *,
         non_human_wake: bool,
         session_id: Callable[[], str | None],

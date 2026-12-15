@@ -3,30 +3,34 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from pathlib import Path
 from typing import Protocol, TypeGuard
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.antigravity.acp import (
     Evidence,
     PlannerRowCodec,
+    ToolCall,
     UnrecognisedError,
     classify_system_message,
     content_text,
     planner_block_key,
 )
-from base.lm.harness.antigravity.subagents import addressed_child
+from base.lm.harness.antigravity.subagents import INVOKE_SUBAGENT, addressed_child
 from base.lm.harness.antigravity.transcript import snapshot as transcript_snapshot
-from base.lm.harness.antigravity.transcript.input_store import row_input_key
+from base.lm.harness.antigravity.transcript.input_store import (
+    ROW_KEY,
+    row_input_key,
+)
 from base.lm.harness.events import (
     AssistantText,
     HarnessCause,
+    ToolResult,
+    ToolUse,
     TurnCompleted,
     TurnOrigin,
     TurnStarted,
     Usage,
 )
-from base.lm.harness.session.transcript.record_file import RecordFile, RecordPrefix
 
 Frame = dict[str, object]
 _MISSING_STEP = object()
@@ -44,6 +48,7 @@ class PlannerRow:
     input_key: str | None
     notice: BackgroundNotice | None
     input_index: int
+    bound_input: bool = False
 
     @property
     def carries_notice(self) -> bool:
@@ -74,6 +79,7 @@ class _AttributionCursor:
     answered_at: Mapping[int, int]
     carry_scheduled_notices: bool
     foreground: str | None = None
+    bound_input: bool = False
     input_index: int = -1
     background: BackgroundNotice | None = None
     notice_boundary: ForegroundBoundary | None = None
@@ -91,6 +97,12 @@ class _AttributionCursor:
         )
         self.input_index = index
         self.foreground = row_input_key(row, self.keys)
+        native_binding = (row.get(ROW_KEY), row.get("source"), row.get("status"))
+        self.bound_input = self.foreground is not None and native_binding == (
+            self.foreground,
+            "USER_EXPLICIT",
+            "DONE",
+        )
         self.boundary = self.boundaries.get(self.foreground or "")
         if self.foreground is None:
             self.foreground_senders = None
@@ -166,7 +178,9 @@ class _AttributionCursor:
             and is_object_list(calls)
         ):
             self._calls.update(enumerate(calls))
-        return PlannerRow(index, row, self.foreground, self.background, self.input_index)
+        return PlannerRow(
+            index, row, self.foreground, self.background, self.input_index, self.bound_input
+        )
 
 
 def _valid_step(value: object) -> TypeGuard[int]:
@@ -284,6 +298,8 @@ class ProjectedFrame:
     reply: str = ""
     text_finished: bool = False
     evidence: Evidence | None = None
+    direct_reply: bool = False
+    record_input_key: str | None = None
 
     def native_notice(
         self, session_id: str | None, subagents: ChildLookup | None = None
@@ -541,7 +557,10 @@ class OutputProjection:
             return None
         owner = self._owner(step, frame)
         if owner is not None:
-            owner = replace(owner, evidence=evidence)
+            key = (
+                owner.input_key if step.bound_input and step.row.get("source") == "MODEL" else None
+            )
+            owner = replace(owner, evidence=evidence, record_input_key=key)
             self.seen.add(evidence)
             self._native_echoes.discard(evidence)
             self._tool_owners[tool_id] = owner
@@ -583,7 +602,8 @@ class OutputProjection:
                 evidence = step.index, name, 0
                 self.seen.add(evidence)
                 self._native_echoes.discard(evidence)
-                return replace(owner, evidence=evidence), indices
+                direct_reply = name == "content" and len(options) == 1 and step.notice is None
+                return replace(owner, evidence=evidence, direct_reply=direct_reply), indices
         return None
 
     def _same_text_lane(
@@ -733,68 +753,43 @@ class NativeReply:
 
 
 @dataclass(slots=True)
-class IdleReplies:
-    offset: int
-    max_buffered_events: int
-    pending: bool = False
-    startup_prefix: RecordPrefix | None = None
-    reader: transcript_snapshot.IncrementalTranscriptReader | None = None
-    _signature: tuple[int, ...] | None = None
-    _frames: deque[Frame] = field(init=False)
-    _unregistered: tuple[BackgroundNotice, ...] = ()
+class ToolUpdates:
+    calls: dict[str, ToolCall] = field(default_factory=dict[str, ToolCall])
 
-    def __post_init__(self) -> None:
-        self._frames = deque(maxlen=self.max_buffered_events)
+    def __contains__(self, tool_id: str) -> bool:
+        return tool_id in self.calls
 
-    def note_frame(self, frame: Frame) -> None:
-        self.pending = True
-        self._frames.append(frame)
-        self._signature = None
+    def clear(self) -> None:
+        self.calls.clear()
 
-    def replay(
+    def update(
         self,
-        projection: OutputProjection | None,
-        session_id: str | None,
-        subagents: ChildLookup,
+        frame: dict[str, object],
+        turn_id: str | None,
         *,
-        home: Path | None,
-    ) -> tuple[OutputProjection, tuple[NativeReply, ...], bool] | None:
-        if any(notice.belongs_to(session_id, subagents) for notice in self._unregistered):
-            self._signature = None
-        transcript = self.changed(session_id, home=home, projecting=projection is not None)
-        if transcript is None:
-            return None
-        if self.startup_prefix is not None:
-            prefix, self.startup_prefix = self.startup_prefix, None
-            if transcript.matches_prefix:
-                self.offset = prefix.count
-        projection = projection or OutputProjection(self.offset)
-        projection.pending.extend(self._frames)
-        self._frames.clear()
-        _ = deque(projection.project(transcript.rows, idle=True), maxlen=0)
-        replies = tuple(projection.background_replies(transcript, session_id, subagents))
-        projection.retain_native_prefix(transcript.rows)
-        notices = projection.pending_notices(transcript.rows)
-        self._unregistered = tuple(n for n in notices if not n.belongs_to(session_id, subagents))
-        needed = bool(notices) or projection.has_undrained_native
-        if not needed:
-            self.offset = len(transcript.rows)
-        return projection, replies, needed
+        block: str | None = None,
+        input_key: str | None = None,
+    ) -> Iterator[ToolUse | ToolResult]:
+        tool_id = frame.get("toolCallId")
+        if not isinstance(tool_id, str) or frame.get("name") == INVOKE_SUBAGENT:
+            return
+        call = self.calls.get(tool_id)
+        if call is None:
+            if turn_id is None or frame.get("sessionUpdate") != "tool_call":
+                return
+            call = ToolCall.from_update(
+                frame, turn_id=turn_id, tool_id=tool_id, block=block, input_key=input_key
+            )
+            self.calls[tool_id] = call
+            yield call.use
+        if (result := call.result(frame)) is not None:
+            del self.calls[tool_id]
+            yield result
 
-    def changed(
-        self, session_id: str | None, *, home: Path | None, projecting: bool
-    ) -> transcript_snapshot.TranscriptSnapshot | None:
-        if not (self.pending or projecting) or session_id is None:
-            return None
-        path = transcript_snapshot.transcript_path(session_id, home=home)
-        if path is None:
-            return None
-        signature = RecordFile(path).watch_signature()
-        if signature is None or signature == self._signature:
-            return None
-        read = self.reader.read if self.reader else transcript_snapshot.TranscriptSnapshot.read
-        transcript = read(path, prefix=self.startup_prefix)
-        if transcript.file_id is None:
-            return None
-        self._signature = signature
-        return transcript
+    def cancel(self, turn_id: str) -> Iterator[ToolResult]:
+        for tool_id, call in tuple(self.calls.items()):
+            if call.use.turn_id == turn_id:
+                del self.calls[tool_id]
+                yield ToolResult(
+                    turn_id, tool_id, is_error=True, content="Cancelled", block=call.use.block
+                )

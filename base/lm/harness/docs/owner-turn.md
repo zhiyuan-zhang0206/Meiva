@@ -14,6 +14,24 @@ provider adopts an ambient API key. Network proxy settings use the explicit
 environment passed to the session. Custom provider endpoints and trust
 configuration belong in the provider profile or configured executable.
 
+## Chat steering
+
+The agent host offers newly committed local and peer Chat receipts to the
+running foreground. The next eligible receipt is reserved before delivery and
+becomes visible when the provider confirms it in context. Antigravity drains
+every queued receipt into the active turn as steering prompts, so a later
+receipt does not wait for an earlier prompt result; the exact transcript row
+bound to a steered input key can confirm its in-context state during the active
+turn. Claude and Codex keep one outstanding steering input; Claude's reader
+stays with an input that revives as a successor turn. Explicit refusals return
+to the queue at the original position. A Claude input that the provider revives
+at a turn boundary stays with the same provider process and event reader.
+
+A provider answer receives one publication after the attributed inputs in
+that provider turn. The sealed record verifies the sequence of receipts. An
+unconfirmed submission holds the inbox for reconciliation after interruption
+or daemon restart.
+
 ## Claude Code
 
 `OwnerHarnessConfig.provider_home` is the Claude configuration directory, separate
@@ -23,8 +41,8 @@ same workspace. A fresh launch gets a deterministic provider UUID in the input
 key's namespace. Input and session UUIDs are distinct. An already existing fresh
 record or a missing resume record requires reconciliation.
 
-The session driver sends one input through the SDK's stream-JSON transport and
-accepts only a result attributed to that input. It closes the session and checks
+The session driver sends inputs through the SDK's stream-JSON transport and
+requires an attributed result. It closes the session and checks
 observed process isolation before returning. A failure before handing the input
 to the transport can be recorded as unsubmitted. A timeout, interruption,
 disconnect, uncertain teardown or provider failure after dispatch requires
@@ -44,6 +62,47 @@ span and its SHA-256. The provider record supplies the final assistant message.
 Its bytes remain in that record. Later appends preserve earlier references.
 A transferred copy verifies under the new canonical workspace when that copy
 preserves the sealed bytes and is staged at the provider's project path.
+For a published reply, the same span can supply completed Work steps when its
+root chain still proves the exact inbox operation. Each displayed step pairs a
+tool call with its own terminal result. It exposes only a fixed tool label,
+an ordinal and completion status. Unmatched results and sidechain steps
+are omitted, and unavailable work evidence leaves the reply available.
+
+The Owner waits for a provider terminal event without a wall-clock limit on
+the foreground turn. Provider request and interrupt timeouts still bound
+individual protocol operations. Provider disconnects and results that cannot
+be linked to the original input still require reconciliation when the input
+may have been submitted.
+
+## Live Chat
+
+A signed operator timeline grant also admits a watch of the same Agent and
+placement generation. The gateway uses the existing signed Node exchange with
+the active owner and serves one authenticated SSE connection per selected
+conversation. The owner waits for events in a bounded in-memory queue. No
+history import or event broker is needed. A reconnect or expired cursor starts
+with a reset, and the browser reloads the committed timeline. Drafts use
+separate block and fragment indexes and are never used as durable replies.
+
+The owner starts a draft only after seeing a foreground turn for the submitted
+input and a matching provider input acknowledgement. A text block must mark
+its first line with `MEIVA_DISPLAY_TO_USER`. Claude and Codex receive this
+instruction through their provider configuration. Codex also requires a
+matched explicit final-answer item. Antigravity requires a block attributed
+to this foreground input by the native planner record. Antigravity releases
+only portions that satisfy the input acknowledgement gate while the turn is
+open, including buffered text once the same block gains planner evidence. Reasoning, tool content, child output, and unmarked commentary stay
+outside the stream. Native turns emit timeline updates on commit. Every
+durable final reply still requires the sealed provider record or Native checkpoint.
+Completed public progress blocks are visible after reconnect during an external
+turn. Once the final reply is available, it represents the full public response.
+
+Owner Chat records attributed tool steps throughout an external turn. A step
+uses a public operation name, an ordinal scoped to the input and the observed
+phase. The Owner confirms the original foreground input before publishing
+steps and commits each change before sending a timeline notification. Tool
+arguments, outputs, provider identifiers, nested frames, and reasoning stay
+out of this projection. A missing result leaves the last observed phase.
 
 ## Codex
 
@@ -52,10 +111,28 @@ Codex app-server on stdio in the workspace. On resume it verifies the thread
 reported by the app-server before submitting a new input. Its turn reference
 uses the native turn ID, the app-server's input key, and a SHA-256 over the
 rollout through the matching `task_complete` row. The rollout must verify that
-the app-server input key belonged to that exact native turn. A known native
-environment-context row before the user input can accompany a fresh thread.
+the app-server input key belonged to that exact native turn. Codex can write
+its model instructions, skills, permissions, collaboration instructions, tool
+definition updates and removals, and workspace context before the input. These
+records must match observed native row shapes and provenance for the same turn.
+The developer row that includes plugin recommendations must contain, in order,
+developer instructions, host skills, permissions, collaboration mode and
+recommendations. The final three entries must all originate from the harness.
+Tool calls and results remain
+part of the sealed turn, and the closing row supplies the final reply.
 The owner cold-reads the reply from the task completion row when its prefix
 still verifies.
+Work steps for published replies use terminal native tool items after the
+verified inbox operation on that root turn. Raw call mirrors and child-turn
+items do not produce steps.
+
+Codex can also complete a root turn with an explicit empty final answer.
+The owner verifies the submitted client key, the root final item and its
+matching empty assistant response row, and a successful terminal
+`task_complete` with a null summary. This proof can reopen the same
+session without publishing a reply. Other assistant rows still need
+attributed output. The general delivery reconciliation scan keeps its
+successor requirement for an empty result.
 
 A resumed turn uses the app-server's restored plain rollout after opening
 the thread. The owner checks the previous local proof when present, captures
@@ -67,6 +144,76 @@ bytes without retaining them. The header and one turn's append each use the
 shared 16 MiB read budget. If the app-server cannot restore a plain rollout
 before dispatch, the owner holds the input for reconciliation without
 submitting it.
+
+## Antigravity
+
+The owner points the normal ACP transport at the explicitly configured
+executable and an isolated provider login home. Antigravity supplies the
+conversation UUID through `session/new` or confirms loading that UUID through
+`session/load`. The owner requires ACP v1 and the transport's configured minimum
+Antigravity version. It uses ordinary permission handling.
+
+An active Antigravity agent can register up to 16 `antigravity_workspace_reads`
+in its node profile with `enable_sdk` enabled. Each entry maps a lowercase tool
+name to a workspace-relative `path` and its `sha256` digest. For example,
+`"release_notes": {"path": "notes/current.md", "sha256": "<64 lowercase hex digits>"}`
+exposes `read_release_notes`. Its exact ACP permission summary is
+`Read workspace release_notes`. The owner selects only the matching ACP
+one-time option while the provider process holds the current local claim.
+
+The actual MCP call has an empty argument object and the approved root session.
+The existing owner SDK socket checks the caller's kernel identity and live
+provider ancestry. Each configured tool gets one read per claim. The SDK reads
+a regular file through the configured relative path without following symlinks.
+It returns up to 4096 bytes of UTF-8 only when the bytes match the configured
+digest. Newly claimed turns obtain their own grants, including after a cold
+resume. An empty allowlist leaves this server unavailable.
+
+The foreground owner proof requires the submitted input receipts and a recognized
+ACP terminal response. The live adapter must attribute a span without relying on
+its degraded projection fallback. A span may include multiple planner rows
+and intervening native tool rows. The owner verifies the input journal and
+the live projection's file identity, row offsets and digests, then seals the
+native span through its last attributed row. To publish a prefix-mode reply,
+the owner applies the timeline visibility rule to each attributed planner
+text block before joining visible bodies in order. Cold reads check the sealed
+bytes and apply the same projection. Earlier single-planner proofs remain readable.
+Each proof is bounded to 16 MiB and 512 planner rows.
+During a turn, a tool can appear as soon as its ACP call matches an attributed
+native planner and the planner's foreground input has an exact durable journal
+binding. Only that call and its paired result use this evidence. Antigravity's
+ACP prompt result still supplies its normal delivery acknowledgement.
+Cold work step replay requires a current input journal binding at the sealed
+input, with its row digest, and a unique terminal result at the native step of a
+tool declared by an attributed planner. A background command can also settle
+through one native completion notice later in that seal. The command's launch,
+the notice sender, and the completion heading must identify the same task in
+the same conversation. Its exit status comes from the provider's result summary
+before command output. Missing or ambiguous steps are omitted.
+
+A proved refusal, permission denial or limit response settles the inbox with
+an explicit `provider_status` and retains the provider session for the next
+input. If the current input receives a recognized ACP stop in the same
+session as a previously sealed turn, the owner can end the turn even when
+the native projection is missing. It records the turn as interrupted, with
+no reply or replay of that input. The previous seal anchors the next input,
+and a resident keeps its writer for background work and subsequent turns.
+A cancellation or disconnect after dispatch still requires reconciliation.
+A missing projection on a session without a prior seal also holds the queue
+for reconciliation, since the owner has no durable anchor for the next input.
+
+The standalone owner retains Antigravity's ACP session while native
+background work runs. It watches the provider transcript even when a wake
+does not emit a live ACP update. On resume, the transcript prefix must match
+before historical rows can be excluded. A verified native notice and its
+reply become a separate publication. The owner checks the sealed reply span
+on read and deduplicates by session and native notice position. It keeps
+the last known foreground inbox receipt separately from these publications.
+
+An imported conversation must have a proven current legacy Agent and epoch
+binding covering the complete native transcript. The migration must settle
+or preserve old pending tasks and copy the provider companion state before
+allowing the new owner to load that conversation.
 
 ## Process verification
 
@@ -80,3 +227,21 @@ fixture has no credentials and sends no network requests. A Preview can install
 it with a shebang pointing to the Preview interpreter and pass it as the
 configured Claude executable. Provider behavior against a real account requires
 its own isolated provider configuration and acceptance run.
+
+## Persistent user questions
+
+When the Node enables its Owner SDK, the current Agent can call
+`meiva.ui.ask` and `meiva.ui.close_question` from its verified Python
+execution process. External providers use their shell tool and
+`"$MEIVA_PYTHON"` for CodeAct. Antigravity receives the instruction within its
+foreground prompt, so the input journal and transcript proof cover the same
+bytes. The Owner authenticates the process and checks its generation and
+running claim inside the write transaction. The SDK profile may disable
+either operation. Use a stable operation key to retry an ask after an
+uncertain result.
+
+The Owner stores the questions locally by Agent and generation. Browser
+answers and skips return as one ordinary chat input with a
+`Re: question #id` block for each question. The question panel updates on a
+live timeline signal and reads the Owner's committed state. Withdrawn questions
+do not enqueue an input.

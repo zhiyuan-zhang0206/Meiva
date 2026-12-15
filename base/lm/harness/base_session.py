@@ -208,6 +208,11 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
     async def deliver(self, inputs: Sequence[HarnessInput]) -> None:
         raise NotImplementedError
 
+    async def steer(self, entry: HarnessInput, turn_id: str, generation: int) -> bool:
+        if accepted := self.active_turn_id == turn_id and self.generation == generation:
+            await self.deliver((entry,))
+        return accepted
+
     @property
     def generation(self) -> int:
         return self._ledger.generation

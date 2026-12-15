@@ -7,6 +7,7 @@ from hashlib import sha256
 from pathlib import Path
 from stat import S_ISREG
 from typing import Literal
+from uuid import UUID
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.claude.delivery import key_uuid
@@ -28,9 +29,17 @@ from base.lm.harness.session.evidence.record import (
     jsonl_rows,
     read_record,
 )
-from base.lm.harness.session.transcript.entries import Anomaly, AnyEntry, HumanInput, TurnEnd
+from base.lm.harness.session.transcript.entries import (
+    Anomaly,
+    AnyEntry,
+    Compaction,
+    HumanInput,
+    TurnEnd,
+)
 
 # meiva:link base/lm/harness/docs/input-output-evidence.md
+
+_ISOLATION_LATCH_TYPES = ("isolation-latch", "isolation_latch")
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,11 +91,18 @@ def inspect_claude(path: Path | None, attempt: InputAttempt, *, max_bytes: int) 
     record = read_record(path, max_bytes=max_bytes)
     if isinstance(record, Indeterminate):
         return ReconciledInput(attempt, "unknown", record)
-    return _judge(record.rows, attempt).reconciled
+    return inspect_claude_rows(record.rows, attempt).reconciled
 
 
-def _judge(all_rows: Sequence[RecordRow], attempt: InputAttempt) -> ClaudeTurnRecord:
-    rows = tuple(row for row in all_rows if row.fields.get("isSidechain") is not True)
+def inspect_claude_rows(
+    all_rows: Sequence[RecordRow], attempt: InputAttempt, *, steered: tuple[str, ...] = ()
+) -> ClaudeTurnRecord:
+    rows = tuple(
+        row
+        for row in all_rows
+        if row.fields.get("isSidechain") is not True
+        or row.fields.get("type") in _ISOLATION_LATCH_TYPES
+    )
     end = all_rows[-1].end if all_rows else 0
     anchor = _input(rows, attempt)
     if anchor is None:
@@ -98,7 +114,12 @@ def _judge(all_rows: Sequence[RecordRow], attempt: InputAttempt) -> ClaudeTurnRe
         joined = ReconciledInput(attempt, "in_context", Indeterminate("ambiguous"), attribution)
         return ClaudeTurnRecord(joined, anchor.ref, None, None, end)
     try:
-        segment = _segment(rows[anchor.position + 1 :], anchor, attempt.binding.session)
+        segment = _segment(
+            rows[anchor.position + 1 :],
+            anchor,
+            attempt.binding.session,
+            tuple(key_uuid(key) for key in steered),
+        )
     except (TypeError, ValueError, OverflowError):
         unreadable = ReconciledInput(attempt, "unknown", Indeterminate("unreadable"))
         return ClaudeTurnRecord(unreadable, None, None, None, end)
@@ -158,27 +179,59 @@ class _ParentChain:
     final_message: str | None = None
     output_ref: RowRef | None = None
     seal_ref: RowRef | None = None
+    compacted_messages: frozenset[str] | None = None
+    awaiting_compact_summary: bool = False
 
 
-def _segment(rows: Sequence[RecordRow], anchor: _Input, session: str) -> _Segment | Indeterminate:
+def _segment(
+    rows: Sequence[RecordRow], anchor: _Input, session: str, steered: tuple[str, ...]
+) -> _Segment | Indeterminate:
     chain = _ParentChain(anchor.uuid, {anchor.uuid})
+    accepted: list[str] = []
     for position, row in enumerate(rows):
         fields = row.fields
         _, entries = parse_row(ParseState(), fields, line=row.offset)
         successor = next((entry for entry in entries if isinstance(entry, HumanInput)), None)
-        if successor is not None:
-            if not _independent_successor(
-                chain, fields, successor, anchor, session
-            ) or _has_late_rows(chain, rows[position + 1 :], successor.wire_id, session):
+        if successor is not None and successor.joined_running_turn and chain.seal is None:
+            key = successor.wire_id
+            if key is None or steered[len(accepted) : len(accepted) + 1] != (key,):
                 return Indeterminate("ambiguous")
-            break
+            accepted.append(key)
+        elif successor is not None:
+            return _successor_segment(
+                chain, anchor, rows, position, successor, session, steered, accepted
+            )
         if not _observe(chain, row, entries, session):
             return Indeterminate("ambiguous")
-    else:
-        if chain.output is None:
-            return Indeterminate("unsealed")
-    if chain.seal is None or chain.seal_ref is None:
+    if chain.output is None:
         return Indeterminate("unsealed")
+    return _sealed_segment(chain, steered, accepted)
+
+
+def _successor_segment(
+    chain: _ParentChain,
+    anchor: _Input,
+    rows: Sequence[RecordRow],
+    position: int,
+    successor: HumanInput,
+    session: str,
+    steered: tuple[str, ...],
+    accepted: list[str],
+) -> _Segment | Indeterminate:
+    if not _independent_successor(
+        chain, rows[position].fields, successor, anchor, session
+    ) or _has_late_rows(chain, rows[position + 1 :], successor.wire_id, session):
+        return Indeterminate("ambiguous")
+    return _sealed_segment(chain, steered, accepted)
+
+
+def _sealed_segment(
+    chain: _ParentChain, steered: tuple[str, ...], accepted: list[str]
+) -> _Segment | Indeterminate:
+    if chain.seal is None or chain.seal_ref is None or tuple(accepted) != steered:
+        return Indeterminate("unsealed")
+    if chain.compacted_messages is not None and chain.output is None:
+        return Indeterminate("ambiguous")
     return _Segment(chain.output, chain.output_ref, chain.seal.key, chain.seal_ref)
 
 
@@ -210,6 +263,14 @@ def _has_late_rows(
         if fields.get("sessionId") != session:
             continue
         uuid, parent = fields.get("uuid"), fields.get("parentUuid")
+        logical_parent = fields.get("logicalParentUuid")
+        if (
+            fields.get("type") == "system"
+            and fields.get("subtype") == "compact_boundary"
+            and isinstance(logical_parent, str)
+            and logical_parent in chain.ancestors
+        ):
+            return True
         message_id = _assistant_message_id(fields)
         if (
             uuid == successor_uuid
@@ -235,13 +296,17 @@ def _observe(
 ) -> bool:
     fields = row.fields
     uuid = fields.get("uuid")
-    if not entries and uuid is None:
-        return True
-    if not isinstance(uuid, str) or not _extends_tip(chain, fields, session, uuid):
+    if uuid is None or fields.get("type") in _ISOLATION_LATCH_TYPES:
+        return _unlinked_metadata(fields, entries, session)
+    if not isinstance(uuid, str) or any(isinstance(entry, Anomaly) for entry in entries):
         return False
-    if any(isinstance(entry, Anomaly) for entry in entries):
+    if not _observe_parent(chain, fields, entries, session, uuid):
         return False
     message_id = _assistant_message_id(fields)
+    if chain.compacted_messages is not None and not _admitted_after_compaction(
+        chain.compacted_messages, fields, entries, message_id
+    ):
+        return False
     if not _observe_block(chain, fields, message_id):
         return False
     chain.tip = uuid
@@ -254,6 +319,102 @@ def _observe(
         chain.output, chain.output_ref = key, _row_ref(row, uuid)
     _observe_end(chain, row, entries, uuid, message_id)
     return True
+
+
+def _unlinked_metadata(
+    fields: Mapping[str, object], entries: Sequence[AnyEntry], session: str
+) -> bool:
+    kind = fields.get("type")
+    if kind not in _ISOLATION_LATCH_TYPES:
+        return not entries and fields.get("isCompactSummary") is not True
+    side = fields.get("side")
+    if (
+        not isinstance(side, str)
+        or not side
+        or fields
+        != {
+            "type": kind,
+            "sessionId": session,
+            "side": side,
+        }
+    ):
+        return False
+    try:
+        return str(UUID(session)) == session
+    except ValueError:
+        return False
+
+
+def _observe_parent(
+    chain: _ParentChain,
+    fields: Mapping[str, object],
+    entries: Sequence[AnyEntry],
+    session: str,
+    uuid: str,
+) -> bool:
+    if len(entries) == 1 and isinstance(entries[0], Compaction):
+        return _open_compaction(chain, fields, session, uuid)
+    if not _extends_tip(chain, fields, session, uuid):
+        return False
+    if fields.get("isCompactSummary") is True:
+        if not chain.awaiting_compact_summary or not _compact_summary(fields, entries):
+            return False
+        chain.awaiting_compact_summary = False
+    return not chain.awaiting_compact_summary or (
+        fields.get("type") == "attachment" and not entries
+    )
+
+
+def _open_compaction(
+    chain: _ParentChain, fields: Mapping[str, object], session: str, uuid: str
+) -> bool:
+    metadata = fields.get("compactMetadata")
+    if not (
+        chain.seal is None
+        and not chain.awaiting_compact_summary
+        and _new_main_row(chain, fields, session, uuid)
+        and "parentUuid" in fields
+        and fields["parentUuid"] is None
+        and fields.get("logicalParentUuid") == chain.tip
+        and is_object_dict(metadata)
+        and metadata.get("trigger") == "auto"
+    ):
+        return False
+    chain.compacted_messages = frozenset(chain.blocks)
+    chain.awaiting_compact_summary = True
+    return True
+
+
+def _compact_summary(fields: Mapping[str, object], entries: Sequence[AnyEntry]) -> bool:
+    message = fields.get("message")
+    return (
+        not entries
+        and fields.get("type") == "user"
+        and fields.get("isVisibleInTranscriptOnly") is True
+        and is_object_dict(message)
+        and message.get("role") == "user"
+        and isinstance(content := message.get("content"), str)
+        and bool(content.strip())
+    )
+
+
+def _admitted_after_compaction(
+    compacted_messages: frozenset[str],
+    fields: Mapping[str, object],
+    entries: Sequence[AnyEntry],
+    message_id: str | None,
+) -> bool:
+    if message_id is not None and message_id in compacted_messages:
+        return False
+    if not any(isinstance(entry, TurnEnd) for entry in entries):
+        return True
+    message = fields.get("message")
+    return (
+        is_object_dict(message)
+        and message.get("role") == "assistant"
+        and message.get("stop_reason") == "end_turn"
+        and _closing(fields, entries, message_id) is not None
+    )
 
 
 def _admitted_after_seal(
@@ -300,11 +461,17 @@ def _observe_end(
 def _extends_tip(
     chain: _ParentChain, fields: Mapping[str, object], session: str, uuid: str
 ) -> bool:
+    return _new_main_row(chain, fields, session, uuid) and fields.get("parentUuid") == chain.tip
+
+
+def _new_main_row(
+    chain: _ParentChain, fields: Mapping[str, object], session: str, uuid: str
+) -> bool:
     return (
-        fields.get("sessionId") == session
+        bool(uuid)
+        and fields.get("sessionId") == session
         and fields.get("isSidechain") is False
         and uuid not in chain.ancestors
-        and fields.get("parentUuid") == chain.tip
     )
 
 
@@ -344,7 +511,7 @@ def read_claude_turn_record(
     rows = jsonl_rows(data)
     if isinstance(rows, Indeterminate):
         return _unread(attempt, rows)
-    judged = _judge(rows, attempt)
+    judged = inspect_claude_rows(rows, attempt)
     refs = (judged.input_row, judged.output_row, judged.cut_row, judged.seal_row)
     return replace(
         judged,
@@ -543,9 +710,15 @@ def read_claude_record_append(
         return LocatorMiss("unreadable")
 
 
-def inspect_claude_append(data: bytes, attempt: InputAttempt) -> ClaudeTurnRecord:
+def inspect_claude_append(
+    data: bytes, attempt: InputAttempt, *, steered: tuple[str, ...] = ()
+) -> ClaudeTurnRecord:
     rows = jsonl_rows(data)
-    return _unread(attempt, rows) if isinstance(rows, Indeterminate) else _judge(rows, attempt)
+    return (
+        _unread(attempt, rows)
+        if isinstance(rows, Indeterminate)
+        else inspect_claude_rows(rows, attempt, steered=steered)
+    )
 
 
 def read_record_span(

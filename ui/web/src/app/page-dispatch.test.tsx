@@ -418,7 +418,7 @@ describe("feature.reloadReadingRestore on HomePageView", () => {
 });
 
 describe("home server-authoritative send lifecycle", () => {
-  it("shows submitted text immediately and shows it as pending on the POST receipt before a queue read returns", async () => {
+  it("spins the Send button and shows pending on the POST receipt before a queue read returns", async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     queryClient.setQueryData(["user-settings"], { ...USER_SETTING_DEFAULTS, "behavior.replySuggestions": false });
     queryClient.setQueryData(["config", null], { fields: [] });
@@ -473,9 +473,9 @@ describe("home server-authoritative send lifecycle", () => {
     expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
 
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(screen.getByTestId("pending-sending-chat").textContent).toBe("server truth");
-    expect(screen.getByRole("status", { name: "" }).textContent).toBe("Sending…");
-    expect(screen.queryByText("1 pending")).toBeNull();
+    expect(screen.getByRole("button", { name: "Sending" }).querySelector(".animate-spin")).toBeTruthy();
+    expect(input.disabled || input.readOnly).toBe(false);
+    expect(screen.queryByTestId("pending-strip")).toBeNull();
     await waitFor(() => expect(transport.sendMessage).toHaveBeenCalledTimes(2));
     expect(transport.sendMessage.mock.calls[1][2]).toMatch(/^web-send:/);
     expect(transport.sendMessage.mock.calls[1][2]).toBe(transport.sendMessage.mock.calls[0][2]);
@@ -486,7 +486,7 @@ describe("home server-authoritative send lifecycle", () => {
       pendingSend.resolve({ inbound_id: 99, status: "running", duplicate: false });
     });
     await waitFor(() => expect(input.value).toBe(""));
-    expect(screen.queryByTestId("pending-sending-chat")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Sending" })).toBeNull();
     expect(screen.getByTestId("pending-strip").textContent).toContain("server truth");
     expect(screen.getByText("1 pending")).toBeDefined();
     await waitFor(() => {
@@ -986,7 +986,7 @@ describe("warm V2 agent switches without flash", () => {
 
     const bumpReconnect = () => undefined;
     function Harness() {
-      const activeId = useStore((s) => s.activeId);
+      const activeId = useStore((s) => typeof s.activeId === "number" ? s.activeId : null);
       const sseRuntime: SseRuntime = useMemo(() => ({
         authStatus: "authenticated",
         isVisible: true,

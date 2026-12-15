@@ -29,6 +29,6 @@ before, on means the browser holds one socket per tab instead of two.
   data repairs itself through the open reconcile, as they did when
   they had their own sockets.
 
-Gateway owner: [SSE (Server-Sent Events)](../../../../../gateway/events/docs/sse/sse.md).
+Gateway owner: SSE (Server-Sent Events).
 
 Parent: [Frontend Data Flow](frontend-data-flow.md).

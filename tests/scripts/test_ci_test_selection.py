@@ -663,9 +663,7 @@ def test_heavy_linux_jobs_run_in_digest_pinned_ghcr_runner_container() -> None:
         "backend-selected",
         "backend-serial",
         "backend-pgvector-smoke",
-        "e2e-shard",
-        "e2e-hosted",
-        "e2e-env-guard",
+        "e2e",
     )
     for job_name in heavy_jobs:
         job = jobs[job_name]

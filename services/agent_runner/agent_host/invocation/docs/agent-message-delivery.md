@@ -10,8 +10,11 @@ different data raises a conflict. A queued result means sender custody, and a
 receipt means owner acceptance. The sender needs no live connection or known
 target placement to queue.
 
-The daemon calls `dispatch_pending(source, exchange)` periodically for each
-active local source. A dispatch takes a bounded batch from durable storage.
+The daemon wakes a source's outbox after it commits a pending delivery. A
+dispatch takes a bounded batch from durable storage. Pending rows get an
+initial dispatch on startup and retry at the configured interval when a
+delivery is unsettled. A shared repair sweep visits up to 16 Agents per
+second to catch work without a local wake signal.
 Each send uses the latest committed target route and sender generation, and
 carries the original signed sender placement chain. The receiver first
 authenticates the request as a node, verifies the offered origin placement

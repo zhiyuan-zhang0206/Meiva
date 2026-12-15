@@ -76,9 +76,28 @@ export function modelLabel(model: string): string {
   })].join(" ");
 }
 
+const EFFORT_LABELS: Record<string, string | undefined> = {
+  none: "None",
+  minimal: "Minimal",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra High",
+  extra_high: "Extra High",
+  max: "Max",
+  ultra: "Ultra",
+};
+
 export function reasoningEffortLabel(effort: string): string {
-  if (effort === "xhigh") return "Extra High";
-  return effort.length > 0 ? effort[0].toUpperCase() + effort.slice(1) : effort;
+  const trimmed = effort.trim();
+  if (!trimmed) return "";
+  const known = EFFORT_LABELS[trimmed.toLowerCase()];
+  if (known !== undefined) return known;
+  return trimmed
+    .split(/[_-]+/)
+    .filter((word) => word.length > 0)
+    .map((word) => word[0].toUpperCase() + word.slice(1).toLowerCase())
+    .join(" ");
 }
 
 /**

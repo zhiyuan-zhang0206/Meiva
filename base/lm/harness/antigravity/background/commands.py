@@ -2,12 +2,17 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_sequence
-from base.lm.harness.antigravity.acp import PlannerRowCodec
+from base.lm.harness.antigravity.acp import (
+    PlannerRowCodec,
+    UnrecognisedError,
+    classify_system_message,
+)
 from base.lm.harness.events import ToolResult, ToolUse
 from base.lm.harness.session import BackgroundItem, BackgroundKind, describe
 
@@ -28,6 +33,8 @@ _TASK_CANCELLED_RE = re.compile(r'Task\s+"([^"]+)"\s+cancelled\.', re.IGNORECASE
 _TASK_HEADER_RE = re.compile(r"^Task:\s*(\S+)$", re.MULTILINE)
 _STATUS_HEADER_RE = re.compile(r"^Status:\s*(\S+)$", re.MULTILINE)
 _FINISHED_NOTICE_RE = re.compile(r'\ATask id "([^"]+)" finished\b')
+_COMMAND_EXIT_RE = re.compile(r"^Command exited with code (-?[0-9]{1,10})\.\r?$", re.MULTILINE)
+_COMMAND_OUTPUT_RE = re.compile(r"^Command output:\r?$", re.MULTILINE)
 _STILL_RUNNING_RE = re.compile(
     r"\ABackground command is still running after [^:]+:\s*(.*)", re.DOTALL
 )
@@ -302,12 +309,10 @@ def parent_background_commands(
             continue
         if kind != "GENERIC" or planner is None:
             continue
-        task_id = PlannerRowCodec.launched_command(dict(row))
-        if task_id is None:
+        launch = _background_launch(planner, row)
+        if launch is None:
             continue
-        call = _parent_call(planner, row)
-        if call is None or call.get("name") != RUN_COMMAND_TOOL:
-            continue
+        task_id, call = launch
         args = call.get("args")
         content = row.get("content")
         yield (
@@ -315,6 +320,89 @@ def parent_background_commands(
             dict(args) if is_object_dict(args) else {},
             content if isinstance(content, str) else "",
         )
+
+
+def _native_command_completion(content: str) -> tuple[str, bool | None, str] | None:
+    try:
+        notice = classify_system_message(content, exact_envelope=True)
+    except UnrecognisedError:
+        return None
+    if notice is None:
+        return None
+    heading, _, result = notice.text.partition("\n")
+    if heading.rstrip("\r") != f'Task id "{notice.sender}" finished with result:':
+        return None
+    sections = _COMMAND_OUTPUT_RE.split(result, maxsplit=1)
+    metadata = sections[0].strip()
+    if len(sections) == 1:
+        match = _COMMAND_EXIT_RE.fullmatch(metadata)
+    else:
+        exits = list(_COMMAND_EXIT_RE.finditer(metadata))
+        match = exits[0] if len(exits) == 1 and exits[0].end() == len(metadata) else None
+    succeeded = int(match.group(1)) == 0 if match is not None else None
+    return notice.sender, succeeded, result.strip()
+
+
+def sealed_command_completions(
+    rows: Sequence[Mapping[str, object]], attributed_planners: Collection[int], session_id: str
+) -> dict[int, tuple[bool, str]]:
+    launched: dict[str, list[tuple[int, int, bool]]] = {}
+    notices: dict[str, list[tuple[int, bool | None, str]]] = {}
+    planner: Mapping[str, object] | None = None
+    attributed = False
+    for index, row in enumerate(rows):
+        kind, source, status = row.get("type"), row.get("source"), row.get("status")
+        if kind == "PLANNER_RESPONSE":
+            planner, attributed = row, index in attributed_planners
+        elif kind == "GENERIC" and planner is not None:
+            step = row.get("step_index")
+            if type(step) is int and (launch := _background_launch(planner, row)) is not None:
+                task, _ = launch
+                if task == f"{session_id}/task-{step}":
+                    launched.setdefault(task, []).append((index, step, attributed))
+        elif (kind, source, status) == ("SYSTEM_MESSAGE", "SYSTEM", "DONE"):
+            content = row.get("content")
+            if isinstance(content, str) and (notice := _native_command_completion(content)):
+                task, succeeded, result = notice
+                notices.setdefault(task, []).append((index, succeeded, result))
+    return _unique_sealed_completions(launched, notices, _unique_command_slots(rows))
+
+
+def _unique_command_slots(rows: Sequence[Mapping[str, object]]) -> set[int]:
+    planned: Counter[int] = Counter()
+    for row in rows:
+        kind, step = row.get("type"), row.get("step_index")
+        if type(step) is not int:
+            continue
+        if kind == "PLANNER_RESPONSE" and is_object_list(calls := row.get("tool_calls")):
+            planned.update(range(step + 1, step + 1 + len(calls)))
+    return {step for step, count in planned.items() if count == 1}
+
+
+def _unique_sealed_completions(
+    launched: Mapping[str, list[tuple[int, int, bool]]],
+    notices: Mapping[str, list[tuple[int, bool | None, str]]],
+    unique_slots: set[int],
+) -> dict[int, tuple[bool, str]]:
+    settled: dict[int, tuple[bool, str]] = {}
+    for task, matches in launched.items():
+        match matches, notices.get(task):
+            case ([(start, step, True)], [(end, bool() as succeeded, result)]):
+                if end > start and step in unique_slots:
+                    settled[start] = succeeded, result
+            case _:
+                continue
+    return settled
+
+
+def _background_launch(
+    planner: Mapping[str, object], row: Mapping[str, object]
+) -> tuple[str, Mapping[str, object]] | None:
+    task = PlannerRowCodec.launched_command(dict(row))
+    if task is None:
+        return None
+    call = _parent_call(planner, row)
+    return (task, call) if call is not None and call.get("name") == RUN_COMMAND_TOOL else None
 
 
 def parent_completed_commands(

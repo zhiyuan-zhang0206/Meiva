@@ -17,12 +17,12 @@ def main() -> None:
     by_session = {spec.session: spec for spec in specs}
     report = {
         "sessions": sorted(by_session),
-        "labeler_curl_url": by_session["labeler"].curl_url,
-        "ops_curl_url": by_session["ops"].curl_url,
+        "memory_indexer_curl_url": by_session["memory-indexer"].curl_url,
+        "agent_host_curl_url": by_session["agent-host"].curl_url,
         "memory_search_tcp_port": by_session["memory-search"].tcp_port,
+        "gate_curl_url": by_session["gate"].curl_url,
         "frontend_curl_url": by_session["frontend"].curl_url,
         "frontend_cmd": by_session["frontend"].cmd,
-        "gateway_curl_url": by_session["gateway"].curl_url,
     }
     sys.stdout.write(json.dumps(report) + "\n")
 

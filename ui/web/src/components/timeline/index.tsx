@@ -3,7 +3,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 
-import type { BackendTimelineItem, Quote } from "@/lib/contracts/types";
+import type { BackendTimelineItem, ChatQuote, ConversationAddress } from "@/lib/contracts/types";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { findOldestTimelineCursor, isReattachedTimelineContext, parseItemIdParts, standingHeadNoteIds } from "@/lib/timeline/timeline";
 import type { OlderLoadOrigin } from "@/lib/timeline/timeline-view";
@@ -31,7 +31,7 @@ import { useViewportAnchor, type AnchorChangeCause } from "./anchor/use-viewport
 import { LoadOlderSpinner, LoadOlderKeyboardButton, ColdLoadSpinner, FOOTER_HEIGHT_VAR, ScrollToBottomButton } from "./overlays";
 import { TimelineImageScope, useTimelineInitialImageGate } from "./model/image-loading";
 
-export type { ReloadRestoreConfig } from "./model/reading-position";
+export { timelineReadingKey, type ReloadRestoreConfig } from "./model/reading-position";
 export type { RevealDecision } from "./anchor/use-placement";
 export { hasSavedPlace as hasSavedTimelinePlace, hasTailDeparture } from "./anchor/saved";
 
@@ -52,7 +52,8 @@ export function hasQuietTailReturn(
 const COLD_FILL_MAX_PAGES = 2;
 
 interface Props {
-  onQuote?: (quote: Quote) => void;
+  onQuote?: (quote: ChatQuote) => void;
+  quoteAgent?: ConversationAddress;
   // meiva:note
   // What floats over the bottom of the timeline, just above the composer. Its height (plus any
   // `bottomOverlayHeight` from the composer/pending dock rising above its resting band) lifts the
@@ -98,6 +99,8 @@ interface Props {
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/sticky-scroll.md
   reveal?: RevealDecision;
   onOpeningShown?: () => void;
+  onReadingTail?: (reading: boolean) => void;
+  scrollToBottomSignal?: number;
 }
 
 const DEFAULT_RELOAD_RESTORE: ReloadRestoreConfig = { state: "disabled" };
@@ -127,14 +130,17 @@ export const TimelineView = memo(function TimelineView({
   maxWidthCss,
   reveal = DECIDED_NO_REVEAL,
   onOpeningShown,
+  onReadingTail,
+  scrollToBottomSignal,
   onQuote,
+  quoteAgent,
   footer,
   bottomOverlayHeight = 0,
 }: Props) {
   const t = useTranslations("timeline");
   const markdownClassifier = useMarkdownMetadataClassifier();
   const isMetadataOnly = markdownClassifier ?? undefined;
-  const [quoteRequest, setQuoteRequest] = useState<{ quote: Quote; pages: number } | null>(null);
+  const [quoteRequest, setQuoteRequest] = useState<{ quote: ChatQuote; pages: number } | null>(null);
   const [quoteStatus, setQuoteStatus] = useState<string | null>(null);
   const [quoteTarget, setQuoteTarget] = useState<{ itemId: string; token: number } | null>(null);
   const bufferedItems = useMemo(
@@ -269,6 +275,10 @@ export const TimelineView = memo(function TimelineView({
   });
   handlers.current = { onChange: placement.onAnchorChange, onUnresolved: placement.onUnresolved, onFree: placement.onFree, onRideEnd: () => undefined };
   const { visible, scopeValue: imageScope } = useTimelineInitialImageGate(threadKey, placement.visible);
+  useEffect(() => {
+    onReadingTail?.(visible && !loading && atEnd);
+    return () => onReadingTail?.(false);
+  }, [atEnd, loading, onReadingTail, visible]);
   // meiva:note
   // The writer applies after placement has seen this commit's rows and before the window measures it.
   useLayoutEffect(() => {
@@ -384,8 +394,15 @@ export const TimelineView = memo(function TimelineView({
     controls.place(TAIL, { smooth: true });
   }, [controls]);
 
-  const navigateQuote = useCallback((quote: Quote) => {
-    if (!quote.source_seq && !quote.source_message_id && quote.source_inbound_id == null) {
+  const lastScrollSignalRef = useRef(scrollToBottomSignal ?? 0);
+  useLayoutEffect(() => {
+    if (scrollToBottomSignal === undefined || scrollToBottomSignal <= lastScrollSignalRef.current) return;
+    lastScrollSignalRef.current = scrollToBottomSignal;
+    controls.place(TAIL, { smooth: true });
+  }, [controls, scrollToBottomSignal]);
+
+  const navigateQuote = useCallback((quote: ChatQuote) => {
+    if (typeof quote.source_agent_id === "number" && !quote.source_seq && !quote.source_message_id && quote.source_inbound_id == null) {
       setQuoteStatus(t("quoteUnavailable"));
       return;
     }
@@ -396,8 +413,9 @@ export const TimelineView = memo(function TimelineView({
     if (!quoteRequest) return;
     const { quote, pages } = quoteRequest;
     const item = canonicalItems.find((candidate) =>
-      quote.source_agent_id === Number(threadKey) &&
-      (quote.source_seq ? candidate.runtimeSeq === quote.source_seq && candidate.item_id === quote.source_item_id :
+      quote.source_agent_id === (quoteAgent ?? Number(threadKey)) &&
+      (typeof quote.source_agent_id === "string" ? candidate.item_id === quote.source_item_id :
+        quote.source_seq ? candidate.runtimeSeq === quote.source_seq && candidate.item_id === quote.source_item_id :
         quote.source_message_id ? candidate.source_message_id === quote.source_message_id :
         quote.source_inbound_id != null && (candidate.source_inbound_id ?? candidate.inbound_id) === quote.source_inbound_id) &&
       (quote.source_block_idx == null || candidate.source_block_idx === quote.source_block_idx));
@@ -418,7 +436,7 @@ export const TimelineView = memo(function TimelineView({
       setQuoteStatus(t("quoteUnavailable"));
       setQuoteRequest(null);
     }
-  }, [quoteRequest, canonicalItems, compactBuffer, threadKey, groupEntries, placement, toggleTurn, toggleExpanded, loadingOlder, hasMoreOlder, onLoadOlder, onLoadAround, t]);
+  }, [quoteRequest, canonicalItems, compactBuffer, threadKey, quoteAgent, groupEntries, placement, toggleTurn, toggleExpanded, loadingOlder, hasMoreOlder, onLoadOlder, onLoadAround, t]);
 
   const [announcedTurnActive, setAnnouncedTurnActive] = useState(turnActive);
   const [turnAnnouncement, setTurnAnnouncement] = useState<string | null>(null);
@@ -433,7 +451,7 @@ export const TimelineView = memo(function TimelineView({
     <QuoteNavigation.Provider value={navigateQuote}>
     <QuoteTarget.Provider value={quoteTarget}>
     <div ref={wrapperRef} className={cn("relative", FLEX_1, MIN_H_0, OVERFLOW_HIDDEN)}>
-      {onQuote ? <QuoteSelection scope={wrapperRef} items={items} agentId={Number(threadKey)} onQuote={onQuote} /> : null}
+      {onQuote ? <QuoteSelection scope={wrapperRef} items={items} agentId={quoteAgent ?? Number(threadKey)} onQuote={onQuote} /> : null}
       {quoteStatus ? <div role="status" className="absolute bottom-12 left-4 z-40 rounded border border-border bg-background px-3 py-2 text-sm">{quoteStatus}</div> : null}
       <LoadOlderSpinner loadingOlder={readerLoadingOlder && !showRing && !runnerOffline} />
       {hasMoreOlder && onLoadOlder ? <LoadOlderKeyboardButton loading={loadingOlder} onClick={pullOlderPage} /> : null}

@@ -9,7 +9,6 @@ from services.supervision.roster import composition
 from services.supervision.roster.service_spec import ServiceSpec
 
 _NOT_DAEMON_PORTS = (
-    "gateway",
     "browser",
     "frontend",
     "memory-search",

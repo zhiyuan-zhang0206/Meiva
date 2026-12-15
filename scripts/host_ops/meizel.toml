@@ -1,12 +1,13 @@
-exports = ["check_worktree_remove.py", "onboarding", "release"]
+exports = ["check_worktree_remove.py", "metaharness_cluster_deploy.py", "metaharness_observability.py", "node_deploy.py", "node_entry.py", "onboarding", "release"]
 
 [uses]
-"tests" = ["admission_run.py", "guard_editable_venv.py", "host_memory_sample.py", "import_external_preparation.py", "observability_keep.py", "run_with_token.py", "set_schedule_owner.py", "update_schedule_script.py", "watchdog_sentinel.py"]
+"tests" = ["admission_run.py", "guard_editable_venv.py", "host_memory_sample.py", "import_external_preparation.py", "metaharness_cluster_deploy.py", "metaharness_observability.py", "node_deploy.py", "node_entry.py", "observability_keep.py", "run_with_token.py", "set_schedule_owner.py", "watchdog_sentinel.py"]
 
 [external]
-"update_schedule_script.py" = "compiles a user-written schedule script before replacing the stored copy"
 
 [roots]
+"metaharness_cluster_deploy.py" = { kinds = ["argv", "clock", "environ", "pid", "random"], why = "The coordinator and its SSH workers own release identities, phase deadlines, staging scratch directories and the cutover signal on stdin." }
+"metaharness_observability.py" = { kinds = ["argv", "home", "pid"], why = "MetaHarness observability CLI reads command-line flags, resolves the operator account home for default legacy ~/.meiva and ~/Library/LaunchAgents paths, and reads effective UID for launchctl gui/<uid>." }
 "import_external_preparation.py" = { kinds = ["argv", "environ", "home", "settings"], why = "The offline importer chooses its explicit database and verifies the running local unit before repairing a retained lease" }
 "observability_keep.py" = { kinds = ["argv"], why = "Read-only operator advice CLI: the `__main__` guard reads argv[1:] once and hands it to main, which runs `git diff` between the two named commits and prints the verdict" }
 "recover_background_notices.py" = { kinds = ["argv", "clock"], why = "Host-local recovery CLI reads its explicit path/budget arguments and stamps the health-check attempt time; no daemon or remote polling" }
@@ -16,5 +17,6 @@ exports = ["check_worktree_remove.py", "onboarding", "release"]
 "host_memory_sample.py" = { kinds = ["clock", "home", "pid", "argv"], why = "host memory sampler CLI reads the current user slice by UID, timestamps the sample, and appends to ~/.meiva/logs/host-memory.jsonl; the __main__ guard reads argv[1:] once and hands it to main" }
 "set_schedule_owner.py" = { kinds = ["argv", "clock", "home", "platform", "settings"], why = "Operator provisioning CLI entry for one schedule's owner: it types the reason, names the host that made the assignment for the audit row, resolves the home whose .env carries the database URL (and refuses before dialing when that file still holds the boot placeholder), opens that database to write the schedules row and its change row in one transaction, and stamps the change time; the __main__ guard reads argv[1:] once and hands it to main" }
 "run_with_token.py" = { kinds = ["environ", "home", "argv"], why = "Run-with-token CLI entry: it reads its own process environment to build the child's and resolves the home whose installed capability supplies the bearer, then execs the caller's command with that token in the child environment only; it also reads its command line (argv): the `__main__` guard reads argv[1:] once and hands it to main" }
+"node_entry.py" = { kinds = ["argv", "environ", "home"], why = "launchd host entrypoint parses its CLI arguments, resolves current release symlinks inside the host home, sets child PYTHONPATH, and execs the owner_runtime module cleanly" }
+"node_deploy.py" = { kinds = ["argv", "clock", "environ", "home", "pid"], why = "host self-deploy and rollback CLI parses subcommands, reads UTC timestamps for release IDs and timeouts, resolves default home paths, and runs detached activation/launchctl commands" }
 "watchdog_sentinel.py" = { kinds = ["argv", "clock", "environ", "home"], why = "Alert-path sentinel CLI: it resolves the home to observe (state, log, .env and the installed CLI under it) and reads the clock for the silence budget, the repeat window and the log stamp; it reads its own process environment only to build the child environment for the escalation it runs; the __main__ guard reads argv[1:] once and hands it to main" }
-"update_schedule_script.py" = { kinds = ["clock", "db", "environ", "home", "pid", "argv"], why = "Operator maintenance CLI entry: it reads its own process environment and home to admit the installed runtime, opens the target home's database pool after verifying the agent host is stopped, and names itself by its pid and the host clock's instant in the lifecycle lock — it runs outside the installed checkout and stamps the lock before that runtime's clock is admitted; the __main__ guard reads argv[1:] once and hands it to main" }

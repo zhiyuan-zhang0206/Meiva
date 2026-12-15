@@ -8,6 +8,9 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } f
 import { resolveWorkspaceFile } from "@/components/content/markdown-image-url";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
+import { encodeFile } from "@/lib/context/reference-url";
+import type { OwnerWorkspace } from "@/lib/transport/frozen-chat/owner-files";
+import type { LiveWorkspaceFile } from "@/lib/transport/transport-context";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import { useWallDate } from "@/lib/format/now/use-wall-date";
 import { formatRelative } from "@/lib/format/time";
@@ -68,20 +71,27 @@ function below(root: Root, absolute: string): string[] {
 // meiva:note
 // One folder's entries under a segment, like an address bar's drop-down: a folder opens in place
 // (with a way back up), a file opens as a tab.
-function FolderMenu({ agentId, start, onClose }: { agentId: number; start: Folder; onClose: () => void }) {
+function FolderMenu({ agentId, start, onClose, owner }: {
+  agentId: number; start: Folder; onClose: () => void;
+  owner?: { workspace: OwnerWorkspace; scope: string; choose: (path: string) => void };
+}) {
   const t = useTranslations("toUser");
   const client = useApi();
   const [trail, setTrail] = useState<Folder[]>([start]);
   const folder = trail[trail.length - 1];
   const listing = useQuery({
-    queryKey: ["workspace-dir", folder.machineAgent, folder.path],
-    queryFn: ({ signal }) => client.listWorkspaceDir(folder.machineAgent, folder.path, signal),
+    queryKey: ["workspace-dir", owner?.scope ?? folder.machineAgent, folder.path],
+    queryFn: ({ signal }) => owner ? owner.workspace.list(encodeFile(folder.path), signal) :
+      client.listWorkspaceDir(folder.machineAgent, folder.path, signal),
     staleTime: 10_000,
   });
+  const parent = owner ? listing.data?.parent : undefined;
   return (
     <div data-testid="path-menu" role="menu" className="absolute left-0 top-full z-40 mt-1 w-72 rounded-lg border border-border bg-background py-1 font-sans shadow-lg">
-      {trail.length > 1 ? (
-        <button type="button" role="menuitem" onClick={() => setTrail(trail.slice(0, -1))} className={cn("w-full items-center gap-1 px-3 py-1 text-left text-[12px] text-muted-foreground hover:bg-accent", FLEX)}>
+      {trail.length > 1 || typeof parent === "string" ? (
+        <button type="button" role="menuitem" onClick={() => setTrail(trail.length > 1
+          ? trail.slice(0, -1)
+          : typeof parent === "string" ? [{ ...folder, path: parent }] : trail)} className={cn("w-full items-center gap-1 px-3 py-1 text-left text-[12px] text-muted-foreground hover:bg-accent", FLEX)}>
           <ChevronLeft aria-hidden className="size-3" />..
         </button>
       ) : null}
@@ -99,7 +109,8 @@ function FolderMenu({ agentId, start, onClose }: { agentId: number; start: Folde
                 setTrail([...trail, { machineAgent: folder.machineAgent, path: entry.path }]);
                 return;
               }
-              useWorkspaceFileStore.getState().openFile({ agentId, machineAgentId: folder.machineAgent, path: entry.path });
+              if (owner) owner.choose(encodeFile(entry.path));
+              else useWorkspaceFileStore.getState().openFile({ agentId, machineAgentId: folder.machineAgent, path: entry.path });
               onClose();
             }}
             className={cn("w-full items-center justify-between gap-2 px-3 py-1 text-left text-[12px] hover:bg-accent", FLEX)}
@@ -123,7 +134,33 @@ function FolderMenu({ agentId, start, onClose }: { agentId: number; start: Folde
 // drop-down, a file opens as a tab) and Escape gives up. The full-page viewer shows the tree on the
 // left instead.
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-export function PathBar({ agentId, documentModifiedAt, ongoing = false }: { agentId: number; documentModifiedAt: string | null | undefined; ongoing?: boolean }) {
+interface PathBarProps {
+  agentId: number;
+  documentModifiedAt: string | null | undefined;
+  ongoing?: boolean;
+  readOnly?: boolean;
+}
+
+export function PathBar({ readOnly, ...props }: PathBarProps) {
+  return readOnly ? <FixedDocumentPath {...props} /> : <WorkspacePathBar {...props} />;
+}
+
+export function FixedDocumentPath({ documentModifiedAt, ongoing }: Pick<PathBarProps, "documentModifiedAt" | "ongoing">) {
+  const t = useTranslations("toUser");
+  const now = useWallDate();
+  return (
+    <div data-testid="path-bar" className={cn(BAR_CLASS, "font-mono text-[11px] text-muted-foreground", MIN_W_0)}>
+      <span className={cn("px-0.5 text-foreground", FLEX_1)}>{ongoing ? "ongoing.md" : "to_user.md"}</span>
+      {documentModifiedAt && (
+        <span className="shrink-0 whitespace-nowrap pl-2 font-sans text-[10px]">
+          {t("updated", { time: formatRelative(documentModifiedAt, now) })}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function WorkspacePathBar({ agentId, documentModifiedAt, ongoing = false }: PathBarProps) {
   const t = useTranslations("toUser");
   const client = useApi();
   const now = useWallDate();
@@ -326,6 +363,128 @@ export function PathBar({ agentId, documentModifiedAt, ongoing = false }: { agen
         </div>
       ) : null}
       {detail ? <span className="shrink-0 whitespace-nowrap pl-2 font-sans text-[10px]">{detail}</span> : null}
+    </div>
+  );
+}
+
+export function OwnerWorkspacePathBar({ workspace, scope, file, ongoing, documentModifiedAt, choose }: {
+  workspace: OwnerWorkspace;
+  scope: string;
+  file?: LiveWorkspaceFile;
+  ongoing: boolean;
+  documentModifiedAt?: string | null;
+  choose: (path: string, lineRange?: string, sourceItemId?: string, via?: readonly string[]) => void;
+}) {
+  const t = useTranslations("toUser");
+  const now = useWallDate();
+  const [editing, setEditing] = useState<string | null>(null);
+  const [folder, setFolder] = useState<string | null>(null);
+  const bar = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const navigation = useRef<AbortController | null>(null);
+  useEffect(() => () => navigation.current?.abort(), []);
+  const isEditing = editing !== null;
+  useEffect(() => {
+    if (isEditing) {
+      input.current?.focus();
+      input.current?.select();
+    }
+  }, [isEditing]);
+  useEffect(() => {
+    if (folder === null) return;
+    const close = (event: MouseEvent | KeyboardEvent) => {
+      if (event instanceof KeyboardEvent ? event.key === "Escape" :
+        event.target instanceof Node && !bar.current?.contains(event.target)) setFolder(null);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", close);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", close);
+    };
+  }, [folder]);
+
+  const content = useQuery({
+    queryKey: ["workspace-file", scope, file?.path, ...(file?.sourceItemId ? [file.sourceItemId, file.via] : [])],
+    queryFn: ({ signal }) => {
+      if (!file) throw new Error("A workspace file is required.");
+      return workspace.content(file.path, signal, file.sourceItemId, file.via);
+    },
+    enabled: file !== undefined,
+    refetchOnMount: file?.sourceItemId ? "always" : true,
+  });
+  const data = content.isError || (file?.sourceItemId && content.isFetching && !content.isFetchedAfterMount)
+    ? undefined : content.data;
+  const canonical = data?.path;
+  const writablePath = file?.path ?? (ongoing ? "ongoing.md" : "to_user.md");
+  const inside = data?.root.kind === "workspace" && canonical !== undefined
+    ? data.root.path ? canonical.slice(data.root.path.length + 1) : canonical
+    : undefined;
+  const parts = (inside ?? canonical ?? writablePath.split("#", 1)[0]).split("/").filter(Boolean);
+  const canBrowse = !file || inside !== undefined || !file.sourceItemId;
+  const updated = file ? data?.modified_at : documentModifiedAt;
+  async function go(value: string) {
+    setEditing(null);
+    setFolder(null);
+    if (file?.sourceItemId && (value === writablePath || (canonical && value === encodeFile(canonical)))) {
+      choose(writablePath, file.lineRange, file.sourceItemId, file.via);
+      return;
+    }
+    const range = /#L(\d+)(?:-L?(\d+))?$/i.exec(value);
+    if (range) {
+      choose(value, range[2] ? `${range[1]}-${range[2]}` : range[1]);
+      return;
+    }
+    navigation.current?.abort();
+    const request = new AbortController();
+    navigation.current = request;
+    try {
+      const listing = await workspace.list(value === "." ? "" : value, request.signal);
+      if (!request.signal.aborted) setFolder(listing.path);
+    } catch {
+      if (!request.signal.aborted) choose(value);
+    }
+  }
+
+  return (
+    <div ref={bar} data-testid="path-bar" className={cn(BAR_CLASS, "font-mono text-[11px] text-muted-foreground", MIN_W_0)}>
+      {editing !== null ? (
+        <input ref={input} aria-label={t("filesPath")} value={editing}
+          onChange={(event) => setEditing(event.target.value)} onBlur={() => setEditing(null)}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === "Escape") setEditing(null);
+            else if (event.key === "Enter") { event.preventDefault(); void go(editing.trim()); }
+          }}
+          className="h-6 w-full rounded border border-input bg-transparent px-[3px] font-mono text-[11px] text-foreground outline-none focus:border-ring"
+        />
+      ) : (
+        <>
+          <div className={cn("items-center", OVERFLOW_HIDDEN, FLEX, FLEX_1, MIN_W_0)}>
+            <button type="button" aria-haspopup="menu" aria-expanded={folder === ""} onClick={() => setFolder(folder === "" ? null : "")}
+              className="shrink-0 rounded px-0.5 hover:bg-accent">Workspace</button>
+            {parts.slice(0, -1).map((name, index) => {
+              const path = parts.slice(0, index + 1).join("/");
+              return <Fragment key={path}>
+                <span aria-hidden>/</span>
+                {canBrowse ? <button type="button" aria-haspopup="menu" aria-expanded={folder === path} title={name}
+                  className={cn(MIN_W_0, "truncate rounded px-0.5 hover:bg-accent")}
+                  onClick={() => setFolder(folder === path ? null : path)}>{name}</button>
+                  : <span className={cn(MIN_W_0, "truncate")} title={name}>{name}</span>}
+              </Fragment>;
+            })}
+            <span aria-hidden>/</span>
+            <span className="max-w-[55%] truncate px-0.5 text-foreground" title={parts.at(-1)}>{parts.at(-1)}</span>
+            {file?.lineRange && <span data-testid="file-line-range-badge" className="shrink-0 rounded bg-primary/20 px-1.5 text-[10px] text-primary">#L{file.lineRange}</span>}
+            <button type="button" aria-label={t("filesEditPath")} onClick={() => setEditing(canonical ? encodeFile(canonical) : writablePath)}
+              className={cn("h-5 min-w-5 cursor-text self-stretch", FLEX_1)} />
+          </div>
+          {data && <span className="shrink-0 pl-2 font-sans text-[10px]">{formatFileSize(data.size)}</span>}
+          {updated && <span className="shrink-0 pl-2 font-sans text-[10px]">{t("updated", { time: formatRelative(updated, now) })}</span>}
+        </>
+      )}
+      {folder !== null && <FolderMenu key={folder} start={{ machineAgent: 0, path: folder }} agentId={0}
+        owner={{ workspace, scope, choose }} onClose={() => setFolder(null)} />}
     </div>
   );
 }

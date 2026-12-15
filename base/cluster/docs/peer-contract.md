@@ -14,6 +14,12 @@ document's digest. `verify_membership` accepts the same canonical document
 again or the next version linked to the committed digest. It rejects gaps,
 forks and rollback. Reordering members leaves the digest unchanged.
 
+Membership can sign an `agent_numbering` allocation for births. It binds the
+full frozen alias source digest and maximum number to disjoint slots from
+0 through 15. An assigned node allocates `frozen_maximum + 1 + slot + 16 * ordinal`.
+Later membership may add unused slots, and must preserve the initial cut,
+maximum, and all assigned slots, including those of retired members.
+
 A public key binds one canonical node. Duplicate keys in a signed membership
 document fail verification, including when a duplicate belongs to a revoked
 node. Revocation, removal and key rotation retire the old binding. Later
@@ -66,10 +72,16 @@ prefix in force.
 
 The inbox writer reads the committed generation and status inside its write
 transaction. The shared vocabulary is `AuthorityStatus`, with storage values
-`active`, `frozen` and `relinquished`. The database consumer parses the status
+`active`, `frozen`, `relinquished`, and `directory_only`. The database consumer parses the status
 with `AuthorityStatus(raw_status)`, which rejects unknown values. `active`
 permits writes, `frozen` pauses them, and `relinquished` requires a fresh
 activation or routing to the current owner.
+
+`directory_only` is the persisted state of a staged, inactive legacy Agent
+with verified local custody and reviewed directory data. The shared authority
+refuses activation, changes of placement, and ordinary handoff for that state.
+Its signed origin still identifies its custodian. The placement wire has no
+directory-only origin, so a missing origin remains an admission failure.
 
 ## Signed transport and origin admission
 
@@ -88,6 +100,41 @@ verification to the guarded local transaction. It carries the verified action
 and body into that same operation and supplies current persisted state. Python
 data types help trusted code keep these roles distinct. UUIDv7 validation belongs to
 the agent identity boundary in `base/agents/incarnation/identity.py`.
+
+## Complete cluster metadata reads
+
+The owner peer listener serves `POST /owner-local/cluster-read` on the
+configured private peer network. Requests sign the cluster, exact membership
+version and digest, sender and recipient nodes, query, and a fresh nonce. Each
+reply signs the complete page and binds the original request digest. The
+recipient authenticates a permitted, active member before reading its local
+projection. Send this traffic only over the private peer transport. The
+packet signature authenticates its sender and contents.
+
+A page has one explicit machine scope and the represented Agent scopes. Each
+Agent scope carries its placement chain and generation. Verify the chain
+against the committed prefix, when present, and reject earlier generations.
+Rows must match an advertised scope and public identifier. Public projections
+use an allowlist of fields. Schedule program text and environment bindings
+remain in the owner database. A paused machine can present its persisted
+read-only scope through its enrolled peer. Requests are bounded at 16 KiB and
+a whole signed owner response is bounded at 16 MiB. An oversized response
+makes the full query unavailable.
+
+The requesting owner gathers every active signed node twice under a single
+membership revision. Both observations must have matching scopes, rows,
+placement chains and source revisions. Before publication an authoritative
+coverage check verifies the result against the full signed Agent roster and
+known placements. A duplicate identity, unavailable peer, missing scope, or
+changed observation makes the full query unavailable.
+
+The requesting node records accepted membership, Agent placement heads, and
+per-scope revision floors in its node database. A later proof must extend the
+accepted placement across all query kinds. Revisions cannot decrease within one placement
+generation, and equal revisions require identical projection content. A
+verified newer generation can carry a new owner's revision history.
+Publication waits for the floor transaction to commit. Keep the node
+database through process restarts to retain the accepted floors.
 
 ## SQLite store interfaces
 
