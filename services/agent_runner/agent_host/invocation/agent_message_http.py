@@ -97,6 +97,8 @@ class AgentMessagePeerExchange:
     client: httpx.AsyncClient
     endpoint_for: Callable[[str], httpx.URL]
     resolve_endpoint: Callable[[httpx.URL], Awaitable[httpx.URL]] | None = None
+    bearer_token: str | None = None
+    local_node: str | None = None
 
     async def __call__(self, packet: AgentMessagePacket) -> AgentMessagePacket:
         raw = await self.post_peer(
@@ -118,7 +120,14 @@ class AgentMessagePeerExchange:
             endpoint = await self.resolve_endpoint(endpoint)
         url = endpoint.copy_with(path=path, query=None, fragment=None)
         try:
-            return await post_peer_bytes(self.client, url, payload, limit=limit)
+            return await post_peer_bytes(
+                self.client,
+                url,
+                payload,
+                limit=limit,
+                bearer_token=self.bearer_token,
+                peer_host=self.local_node,
+            )
         except PeerReplyTooLargeError as exc:
             raise PeerContractError("peer reply exceeds the limit") from exc
 

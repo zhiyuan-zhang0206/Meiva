@@ -7,9 +7,7 @@ from dataclasses import dataclass
 from pydantic import TypeAdapter
 
 from base.agents.to_user.delivery.sqlite_store import (
-    StoredPublication,
     has_present_publication_after,
-    read_present_publications,
 )
 from base.api_contracts.user_delivery import (
     AdvancePublicationSeen,
@@ -30,12 +28,6 @@ class PublicationReadState:
 class PublicationAttention:
     has_unread_user_messages: bool
     manual_unread_revision: str | None
-
-
-@dataclass(frozen=True, slots=True)
-class PublicationFeedPage:
-    seen_id: int
-    items: tuple[StoredPublication, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,22 +141,6 @@ def read_publication_attention(conn: sqlite3.Connection) -> PublicationAttention
         has_unread_user_messages=has_present_publication_after(conn, state.seen_id),
         manual_unread_revision=None if revision is None else str(revision),
     )
-
-
-def read_publication_feed_page(
-    conn: sqlite3.Connection,
-    *,
-    pending: bool,
-    after_id: int,
-    limit: int,
-    newest: bool,
-) -> PublicationFeedPage:
-    if not conn.in_transaction:
-        raise RuntimeError("publication feed requires the owner read transaction")
-    cursor = read_state(conn).seen_id
-    floor = max(after_id, cursor) if pending else after_id
-    rows = read_present_publications(conn, after_id=floor, limit=limit, newest=newest)
-    return PublicationFeedPage(cursor, tuple(rows))
 
 
 def apply_read_state(

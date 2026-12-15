@@ -30,12 +30,14 @@ from base.events.live.bus import EventBus
 from base.lm.harness.registration import SecureRandom
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.lm.harness.session.transcript.record_file import UnreadRows, extend_jsonl_anchor
-from ops.harness_timeline import read_harness_body_batch
 from ops.rpc_schemas import HarnessTimelineReadRequest
 from scripts.data_plane_ops.rebind_runtime_record import main
 from services.agent_runner.agent_host.scheduling.record_recovery.files import probe
 from services.agent_runner.agent_host.scheduling.record_recovery.host_recovery import (
     HostRecordRecovery,
+)
+from services.agent_runner.tests.record_body_reader import (
+    read_harness_body_batch,
 )
 
 _SESSION = "moved-claude-session"

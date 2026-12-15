@@ -1,4 +1,4 @@
-exports = ["operations.py", "rpc.py", "rpc_plans.py"]
+exports = ["rpc.py", "rpc_plans.py"]
 
 [uses]
 "rpc.py" = ["rpc_plans.py"]

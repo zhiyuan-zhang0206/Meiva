@@ -1,1 +1,1 @@
-exports = ["real_daemon.py"]
+exports = ["agent_birth_support.py", "real_daemon.py", "record_body_reader.py"]

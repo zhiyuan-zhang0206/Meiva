@@ -10,8 +10,11 @@ from base.config.tests.config_authority import config_authority as config_author
 from base.db.code_version_gate import ProcessDbGate
 from base.lm.catalog import ModelCatalog
 from base.packages.tests.model_catalog import model_catalog as model_catalog
-from ops.agents.tests.test_agents_internals import insert_checkpoint, spawn_agent
 from services.agent_runner.agent_host.scheduling.wake_screening import read_stored_config
+from services.agent_runner.tests.agent_birth_support import (
+    insert_checkpoint,
+    spawn_agent,
+)
 
 
 async def test_the_runner_reads_the_fork_source_with_the_stored_config(

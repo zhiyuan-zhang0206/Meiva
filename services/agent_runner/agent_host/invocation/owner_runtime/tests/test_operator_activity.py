@@ -162,7 +162,7 @@ async def test_operator_live_agents_tracks_a_spawned_hidden_worker(
         actions=("timeline",),
     )
     relay = OperatorRelay(
-        writes, unused, (grant,), None, None, None, lambda: now, activity.read, activity.children
+        writes, unused, (grant,), None, lambda: now, activity.read, activity.children
     )
 
     with writes.node.commit_gate:
@@ -267,7 +267,7 @@ async def test_operator_live_agents_reports_running_and_idling_status(tmp_path: 
         actions=("timeline",),
     )
     relay = OperatorRelay(
-        writes, unused, (grant,), None, None, None, lambda: now, activity.read, activity.children
+        writes, unused, (grant,), None, lambda: now, activity.read, activity.children
     )
     assert (await _only_live_row(relay))["status"] == "idling"
     running, finish = asyncio.Event(), asyncio.Event()

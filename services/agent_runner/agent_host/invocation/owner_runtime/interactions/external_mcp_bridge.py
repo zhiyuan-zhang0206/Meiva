@@ -38,7 +38,7 @@ from ..host_db import (
     host_db_connection,
 )
 from ..peer.agent_calls import AgentPeerCalls
-from ..peer.owner_status import LiveOwnerStatusPeer
+from ..peer.owner_status import HostStatusPeer
 from .external_host_state import (
     HostScheduleSubscriptionMixin,
     HostSyncMixin,
@@ -93,7 +93,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
     delivery: AgentMessageDelivery | None = None
     host_deliver: HostDeliverFn | None = None
     agent_calls: AgentPeerCalls | None = None
-    peer_status: LiveOwnerStatusPeer | None = None
+    peer_status: HostStatusPeer | None = None
     managed_births: Mapping[UUID, ManagedBirthFacts] = field(
         default_factory=dict[UUID, ManagedBirthFacts]
     )
@@ -723,7 +723,7 @@ def build_external_mcp_router(
     delivery: AgentMessageDelivery | None = None,
     host_deliver: HostDeliverFn | None = None,
     agent_calls: AgentPeerCalls | None = None,
-    peer_status: LiveOwnerStatusPeer | None = None,
+    peer_status: HostStatusPeer | None = None,
     managed_births: Mapping[UUID, ManagedBirthFacts] | None = None,
     configured_agents: Sequence[AgentConfig] = (),
     available_harnesses: tuple[str, ...] = ("meiva", "claude_code", "codex", "antigravity"),

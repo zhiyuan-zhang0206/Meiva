@@ -1,7 +1,6 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator, Callable
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -14,14 +13,9 @@ from pydantic import JsonValue, TypeAdapter
 from base.agents.incarnation.prior_messages import install_prior_chat_schema
 from base.cluster.authority.peer_contract.tests.signing import (
     AGENT,
-    CLUSTER,
-    KEYS,
     OTHER_AGENT,
-    signed_membership,
-    signed_origin,
-    verify_document,
 )
-from base.cluster.authority.peer_contract.trust import PeerRequest, body_digest, canonical_json
+from base.cluster.authority.peer_contract.trust import canonical_json
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.boundary.untyped import object_of
 from gateway.http.tests.node_fixture import (
@@ -103,41 +97,25 @@ class _FaultProxy:
 
 
 async def _verify_peer_denials(peer: httpx.AsyncClient) -> None:
-    membership = verify_document(signed_membership()).revision
-    origin = signed_origin()
-    now = datetime.now(UTC)
-    for sender, audience, head, at in (
-        ("laptop-air", "mini", origin.digest(), now),
-        ("air", "laptop-air", origin.digest(), now),
-        ("air", "mini", "f" * 64, now),
-        ("air", "mini", origin.digest(), now - timedelta(minutes=2)),
+    for ingress, target_agent, generation, action in (
+        ("laptop-air", str(AGENT), 0, "send"),
+        ("air", str(OTHER_AGENT), 0, "send"),
+        ("air", str(AGENT), 1, "send"),
+        ("air", str(AGENT), 0, "workspace_files"),
     ):
-        body = canonical_json(
-            {
-                "action": "send",
-                "membership_version": membership.version,
-                "membership_digest": membership.digest,
-                "nonce": "1" * 64,
-                "issued_at": at.isoformat().replace("+00:00", "Z"),
-                "head": head,
-                "values": {
-                    "agent": str(AGENT),
-                    "content": "outside the authorized fixture scope",
-                    "operation_key": "must-never-commit",
-                },
-            }
-        )
-        unsigned = PeerRequest(
-            CLUSTER, sender, audience, AGENT, 0, "operator.call", body_digest(body), b""
-        )
-        envelope = replace(unsigned, signature=KEYS[sender].sign(unsigned.signing_bytes()))
         response = await peer.post(
             "/owner-local/operator-peer",
             content=canonical_json(
                 {
-                    "envelope": envelope.signing_bytes().decode(),
-                    "signature": envelope.signature.hex(),
-                    "body": body.decode(),
+                    "ingress": ingress,
+                    "agent": target_agent,
+                    "generation": generation,
+                    "action": action,
+                    "values": {
+                        "agent": target_agent,
+                        "content": "outside the authorized fixture scope",
+                        "operation_key": "must-never-commit",
+                    },
                 }
             ),
         )
@@ -448,13 +426,7 @@ async def _exercise_live_chat(
             private_work = str(before[0]["work_items"])
             assert "private plan" in private_work and "private child" not in private_work
             await _assert_queued_live_head(client, ingress, owner, local_lines, remote_lines)
-        async with client.stream("GET", f"{owner}{watch}") as reconnected:
-            local_lines = reconnected.aiter_lines()
-            assert (await _next_event(local_lines))[0] == "reset"
-            (workspace_dir,) = (target / ".claude" / "projects").iterdir()
-            (workspace_dir / "release-stream-fixture").touch()
-            assert (await _next_event(local_lines))[0] == "timeline_head"
-        assert (await _next_event(remote_lines))[0] == "timeline_head"
+        await _release_reconnected_stream(client, owner, watch, target, remote_lines)
     settled = await get_when(
         client,
         f"{ingress}{_AGENT_ROUTE}/timeline?generation=0",
@@ -465,6 +437,22 @@ async def _exercise_live_chat(
         ),
     )
     assert len(timeline_rows(settled)) == 2
+
+
+async def _release_reconnected_stream(
+    client: httpx.AsyncClient,
+    owner: str,
+    watch: str,
+    target: Path,
+    remote_lines: AsyncIterator[str],
+) -> None:
+    async with client.stream("GET", f"{owner}{watch}") as reconnected:
+        local_lines = reconnected.aiter_lines()
+        assert (await _next_event(local_lines))[0] == "reset"
+        (workspace_dir,) = (target / ".claude" / "projects").iterdir()
+        (workspace_dir / "release-stream-fixture").touch()
+        assert (await _next_event(local_lines))[0] == "timeline_head"
+    assert (await _next_event(remote_lines))[0] == "timeline_head"
 
 
 async def _assert_queued_live_head(

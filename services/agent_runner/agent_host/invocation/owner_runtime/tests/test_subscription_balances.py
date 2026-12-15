@@ -13,11 +13,10 @@ from base.api_contracts.status import (
     SubscriptionWindow,
 )
 from base.cluster.authority.peer_contract.tests.signing import signed_membership, verify_document
-from base.cluster.authority.peer_contract.trust import ClusterTrust
 from base.lm.harness import RateLimitObserved
 from services.agent_runner.agent_host.invocation.owner_runtime.peer.owner_status import (
-    LiveOwnerStatusPeer,
-    LocalOwnerStatus,
+    HostStatusPeer,
+    HostStatusService,
 )
 from services.agent_runner.agent_host.invocation.owner_runtime.peer.subscription_balances import (
     LocalSubscriptionBalances,
@@ -120,7 +119,7 @@ async def test_antigravity_cli_probe_refreshes_and_replaces_expired_peer_placeho
         windows=live.windows[:1],
     )
     trust = verify_document(signed_membership())
-    status = LocalOwnerStatus("main-mini", lambda: trust, lambda: now, None, lambda: (live,))
+    status = HostStatusService("main-mini", lambda: trust, lambda: now, None, lambda: (live,))
     merged = status._merge_balances(["laptop-air"], (live,), [(stale_laptop_air,)])
     assert [(entry.node, entry.account, len(entry.windows)) for entry in merged.entries] == [
         ("main-mini", "antigravity-388", 4)
@@ -222,7 +221,7 @@ def test_single_source_merge_picks_freshest_and_hides_unavailable_when_satisfied
             ),
         ),
     )
-    status = LocalOwnerStatus("main-mini", lambda: trust, lambda: now, None, lambda: (older_codex,))
+    status = HostStatusService("main-mini", lambda: trust, lambda: now, None, lambda: (older_codex,))
     merged = status._merge_balances(
         ["office-air", "office-mini"],
         (older_codex,),
@@ -281,9 +280,7 @@ async def test_read_balances_is_instant_when_peer_hangs_and_uses_background_cach
     calls: list[str] = []
 
     class _FakePeer:
-        async def balances(
-            self, node: str, _trust: ClusterTrust
-        ) -> tuple[SubscriptionBalance, ...] | None:
+        async def balances(self, node: str) -> tuple[SubscriptionBalance, ...] | None:
             calls.append(node)
             if node == "laptop-air":
                 _ = await release_hang.wait()
@@ -292,11 +289,11 @@ async def test_read_balances_is_instant_when_peer_hangs_and_uses_background_cach
                 return (peer_claude,)
             return ()
 
-    status = LocalOwnerStatus(
+    status = HostStatusService(
         "mini",
         lambda: trust,
         lambda: now,
-        cast("LiveOwnerStatusPeer", _FakePeer()),
+        cast("HostStatusPeer", _FakePeer()),
         lambda: (local_codex,),
     )
     stop = asyncio.Event()

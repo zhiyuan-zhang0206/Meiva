@@ -54,7 +54,7 @@ from .peer.live_chat import LiveChatWatch
 from .peer.operator_activity import OperatorActivity, WorkerIdentity, managed_worker
 from .peer.operator_relay import OperatorRelay, configure_operator_peers
 from .peer.operator_roster import OperatorWorkersPeer
-from .peer.owner_status import owner_status
+from .peer.owner_status import host_status
 from .peer.peer_worker import PeerWorker, serve_peer_worker, start_peer_worker
 from .peer.queue_workers import QueueWake, run_outbox, sweep_queues
 from .provider_settings import harness_config, harness_configs_for, initial_known_principals
@@ -501,7 +501,7 @@ async def _run_live_services(
         peer = _register_agent_calls(
             process, writes, turns, delivery, sdk, peer, birth_service=birth_service, known=known
         )
-        live_status = owner_status(
+        live_status = host_status(
             config,
             home,
             process.euid,
@@ -590,8 +590,7 @@ async def _run_live_services(
             provisioned.trust,
             local_routes.apply_operator,
             operator_activity,
-            transport=None if peer is None else (peer.exchange, peer.sign),
-            nonce=process.read_nonce,
+            exchange=None if peer is None else peer.exchange,
             now=process.clock.now,
         )
 

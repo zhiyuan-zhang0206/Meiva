@@ -927,16 +927,7 @@ root = "meiva_builtins/skills/coordination/meiva-dynamic-workflow/tests"
 root = "meiva_builtins/skills/platform/meiva-self-evolution/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "ops/agents/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "ops/cluster_status/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "ops/inventory/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "ops/lifecycle/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "ops/private_files/tests"

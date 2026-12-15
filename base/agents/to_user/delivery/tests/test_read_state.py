@@ -18,7 +18,6 @@ from base.agents.to_user.delivery.read_state import (
     import_seen_position,
     initialize_read_state,
     read_publication_attention,
-    read_publication_feed_page,
     read_state,
 )
 from base.agents.to_user.delivery.sqlite_store import (
@@ -147,42 +146,6 @@ def test_publication_attention_projects_visible_deliveries_and_manual_marker(
         assert read_publication_attention(conn) == PublicationAttention(False, "1")
         _ = apply(conn, ClearManualUnread(1), "explicit-open")
         assert read_publication_attention(conn) == PublicationAttention(False, None)
-
-
-def test_publication_feed_uses_snapshot_cursor_and_chronological_selection(tmp_path: Path) -> None:
-    database = tmp_path / "agent.db"
-    created_at = datetime(2026, 12, 12, tzinfo=UTC)
-    with write_transaction(database, darwin=False, timeout_s=1) as conn:
-        ensure_publication_schema(conn)
-        initialize_read_state(conn)
-        _ = import_publications(
-            conn,
-            [
-                StoredPublication(2, "absent", "prefix", created_at),
-                StoredPublication(
-                    4, "reference", "prefix", created_at, runtime_source_key=b"r" * 32
-                ),
-                StoredPublication(6, "visible", "sdk", created_at, content="Ready"),
-                StoredPublication(8, "later-absent", "prefix", created_at),
-            ],
-        )
-        assert latest_publication_id(conn) == 8
-        _ = apply_read_state(
-            conn,
-            AdvanceSeen(4),
-            principal="reader",
-            operation_key="advance",
-            latest_delivery_id=latest_publication_id,
-        )
-        pending = read_publication_feed_page(conn, pending=True, after_id=2, limit=2, newest=True)
-        assert pending.seen_id == 4
-        assert [row.id for row in pending.items] == [6]
-
-        newest = read_publication_feed_page(conn, pending=False, after_id=0, limit=2, newest=True)
-        assert [row.id for row in newest.items] == [4, 6]
-
-        older = read_publication_feed_page(conn, pending=False, after_id=0, limit=1, newest=False)
-        assert [row.id for row in older.items] == [4]
 
 
 @pytest.mark.parametrize("old_seen_id", [0, 4])

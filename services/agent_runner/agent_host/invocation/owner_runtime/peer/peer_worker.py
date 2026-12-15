@@ -34,7 +34,7 @@ from .machine_peer_wire import MACHINE_LOOKUP, MACHINE_SUBMIT, MachineScheduleGr
 from .operator_relay import OperatorRelay
 from .operator_roster import OperatorWorkersPeer
 from .operator_wire import MAX_OPERATOR_REQUEST, OPERATOR_PEER_PATH
-from .owner_status import LiveOwnerStatusPeer
+from .owner_status import HostStatusPeer
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,7 +44,7 @@ class PeerWorker:
     config: PeerConfig
     sign: Callable[[bytes], bytes]
     machine: MachineSchedulePeer | None
-    status: LiveOwnerStatusPeer | None = None
+    status: HostStatusPeer | None = None
     agent_calls: AgentPeerCalls | None = None
     host_deliver: HostDeliverClient | None = None
     http_client: httpx.AsyncClient | None = None
@@ -84,15 +84,19 @@ async def start_peer_worker(
     client = await serving.enter_async_context(
         httpx.AsyncClient(timeout=timeout_s, trust_env=False)
     )
-    exchange = AgentMessagePeerExchange(
-        client, endpoints.__getitem__, partial(resolve_peer_endpoint, peer)
-    )
-    machine = None if not grants else MachineSchedulePeer(writes, signer.sign, grants)
     bearer_token = (
         None
         if peer.cluster_token_file is None
         else read_local_token(peer.cluster_token_file, home=home)
     )
+    exchange = AgentMessagePeerExchange(
+        client,
+        endpoints.__getitem__,
+        partial(resolve_peer_endpoint, peer),
+        bearer_token=bearer_token,
+        local_node=writes.node.local_node,
+    )
+    machine = None if not grants else MachineSchedulePeer(writes, signer.sign, grants)
     host_deliver = (
         None
         if clock is None
@@ -107,15 +111,13 @@ async def start_peer_worker(
             bearer_token=bearer_token,
         )
     )
+    _ = nonce
     status = None
-    if nonce is not None and clock is not None:
-        status = LiveOwnerStatusPeer(
+    if clock is not None:
+        status = HostStatusPeer(
             writes.node.local_node,
             frozenset(endpoints),
-            writes.read_membership_snapshot,
             exchange,
-            signer.sign,
-            nonce,
             clock,
         )
     return PeerWorker(

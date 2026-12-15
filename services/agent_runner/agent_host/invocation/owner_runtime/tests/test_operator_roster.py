@@ -2,7 +2,6 @@ import asyncio
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from datetime import UTC, datetime
-from itertools import count
 from pathlib import Path
 from threading import Lock
 from typing import Literal, NotRequired, TypedDict
@@ -27,10 +26,6 @@ from base.cluster.authority.peer_contract.tests.signing import (
 )
 from base.db.sqlite.write import write_transaction
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
-from services.agent_runner.agent_host.invocation.agent_message_wire import (
-    AgentMessageScope,
-    signed_message_packet,
-)
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_runtime.peer.operator_activity import (
     OperatorActivity,
@@ -39,14 +34,12 @@ from services.agent_runner.agent_host.invocation.owner_runtime.peer.operator_rel
     OperatorRelay,
 )
 from services.agent_runner.agent_host.invocation.owner_runtime.peer.operator_wire import (
-    OPERATOR_REPLY,
     LiveOperations,
     LiveOperatorAgent,
+    OperatorCall,
     OperatorPeerGrant,
     OperatorReply,
     WorkerObservation,
-    decode_operator_packet,
-    encode_operator_packet,
 )
 
 _NOW = datetime(2026, 12, 14, tzinfo=UTC)
@@ -97,27 +90,19 @@ def _roster_fixture(home: Path) -> tuple[OwnerLocalWrites, tuple[OperatorPeerGra
 def _signed_capabilities(
     request: httpx.Request, audience: str, status: Literal[200, 404, 503] = 200
 ) -> httpx.Response:
-    packet = decode_operator_packet(request.content)
-    agent = packet.envelope.agent
+    call = OperatorCall.model_validate_json(request.content)
     row = LiveOperatorAgent(
-        agent=agent,
+        agent=call.agent,
         generation=0,
         harness=Harness.MEIVA,
         node=audience,
         capabilities=LiveOperations(submit=False, stop=False),
     )
     reply = OperatorReply(
-        attempt=packet.attempt_digest,
         status=status,
         values=row.model_dump(mode="json") if status == 200 else {},
     )
-    signed = signed_message_packet(
-        KEYS[audience].sign,
-        AgentMessageScope(CLUSTER, audience, "mini", agent, 0),
-        action=OPERATOR_REPLY,
-        body=reply.wire(),
-    )
-    return httpx.Response(200, stream=httpx.ByteStream(encode_operator_packet(signed)))
+    return httpx.Response(200, stream=httpx.ByteStream(reply.wire()))
 
 
 async def _unused(*_args: object) -> tuple[int, bytes, str]:
@@ -212,7 +197,6 @@ async def test_live_roster_isolates_an_unavailable_host(
         children_calls.append(roots)
         return _worker_observations(healthy[0])
 
-    nonces = count()
     async with (
         asyncio.timeout(2),
         httpx.AsyncClient(transport=httpx.MockTransport(transport), trust_env=False) as client,
@@ -223,8 +207,6 @@ async def test_live_roster_isolates_an_unavailable_host(
             _unused,
             grants,
             exchange,
-            KEYS["mini"].sign,
-            lambda: f"{next(nonces):064x}",
             lambda: _NOW,
             activity.read,
             children,
@@ -280,8 +262,6 @@ async def test_route_and_roster_read_committed_snapshots_while_writers_hold_lock
         writes,
         _unused,
         (grant,),
-        None,
-        None,
         None,
         lambda: _NOW,
         activity.read,

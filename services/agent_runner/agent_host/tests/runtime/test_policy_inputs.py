@@ -20,12 +20,12 @@ from base.lm.harness import HarnessBridge
 from base.lm.harness.codex.session import CodexSession
 from base.lm.harness.registration import SecureRandom
 from base.packages.tests.model_catalog import model_catalog as model_catalog
-from ops.agents.tests.test_agents_internals import spawn_agent
 from services.agent_runner.agent_host.lifecycle.configuration import host_policy
 from services.agent_runner.agent_host.runtime import HarnessOomPolicy, HostCachePolicy
 from services.agent_runner.agent_host.scheduling.wake_screening import read_stored_config
 from services.agent_runner.agent_host.tests.host_policy import configured_policy
 from services.agent_runner.agent_host.tests.runtime.host_support import Build, Row
+from services.agent_runner.tests.agent_birth_support import spawn_agent
 
 # meiva:note
 # Two chat models in the real catalog.

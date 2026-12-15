@@ -348,15 +348,7 @@ async def _start_peer_node(
         remote_birth=birth.create_remote_child,
         on_remote_child=on_remote_child,
     )
-    workers_peer = OperatorWorkersPeer(
-        name,
-        writes.read_membership_snapshot,
-        activity,
-        exchange,
-        KEYS[name].sign,
-        _peer_nonces(),
-        lambda: now_box[0],
-    )
+    workers_peer = OperatorWorkersPeer(name, activity, exchange)
     server = await start_daemon_http(
         host="127.0.0.1",
         port=0,

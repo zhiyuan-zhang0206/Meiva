@@ -1,7 +1,9 @@
 import asyncio
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
+import httpx
 import psycopg
 import pytest
 from psycopg_pool import AsyncConnectionPool
@@ -23,12 +25,29 @@ from base.native_process.runtime_incarnation import StaleIncarnationError
 from base.sessions.pty.tests.pty_service import pty_service as pty_service
 from base.sessions.pty.tests.pty_shells import gone, new, shell_process
 from ops.cluster_status import ShellCleanup
-from ops.lifecycle.hosted_turn import LocalAgentHost, release_agent_on_host
 from ops.rpc_schemas import ReleaseAgentRequest, ReleaseAgentResponse
 from services.agent_runner.agent_host.dispatcher import TurnScheduler
 from services.agent_runner.agent_host.health_routes import release_agent_route
 from services.agent_runner.agent_host.lifecycle.release import release_resources
 from services.agent_runner.agent_host.scheduling.pending_wakes import scan_rows
+
+
+@dataclass(frozen=True)
+class _LocalAgentHost:
+    home: Path
+    health_port: int
+
+
+async def _release_agent_on_host(
+    agent_id: int, body: ReleaseAgentRequest, *, host: _LocalAgentHost
+) -> ReleaseAgentResponse:
+    async with httpx.AsyncClient(timeout=10.0, trust_env=False) as client:
+        response = await client.post(
+            f"http://127.0.0.1:{host.health_port}/release-agent",
+            json={"agent_id": agent_id, "request": body.model_dump(mode="json")},
+        )
+        _ = response.raise_for_status()
+    return ReleaseAgentResponse.model_validate_json(response.content)
 
 
 def _seed(db_conn: psycopg.Connection) -> tuple[int, int]:
@@ -181,8 +200,8 @@ async def test_release_drains_turn_and_reclaims_resources_without_terminating(
         _ = scheduler.wake(target)
         await asyncio.wait_for(entered.wait(), timeout=2)
         (sock,) = server.sockets
-        host = LocalAgentHost(unit_home, int(sock.getsockname()[1]))
-        answer = await release_agent_on_host(
+        host = _LocalAgentHost(unit_home, int(sock.getsockname()[1]))
+        answer = await _release_agent_on_host(
             target, ReleaseAgentRequest(hide=True, source="agent:42", message="Clean up"), host=host
         )
         assert answer.status == "idling"

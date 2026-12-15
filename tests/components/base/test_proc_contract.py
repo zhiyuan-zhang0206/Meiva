@@ -8,10 +8,7 @@ import pytest
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
-_GIT_DRIVING_MODULES = (
-    "ops/cluster/operations.py",
-    "base/deploy/git/cluster_drift.py",
-)
+_GIT_DRIVING_MODULES = ("base/deploy/git/cluster_drift.py",)
 
 
 @pytest.mark.parametrize("rel", _GIT_DRIVING_MODULES)
