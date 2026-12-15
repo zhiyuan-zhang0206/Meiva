@@ -26,7 +26,7 @@ machine running the external runtime.
   [`AttachedRuntimeAdapter`](../../base/lm/harness/session/attached.py)
   - [`providers/antigravity/`](providers/antigravity/adapter.py): Delivers
     wakes via Antigravity local Connect RPC (`SendUserCascadeMessage`) and
-    parses `transcript.jsonl` through
+    parses `transcript_full.jsonl` through
     `base.lm.harness.antigravity.transcript.parse_row`.
 
 ## Usage
