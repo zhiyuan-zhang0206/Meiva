@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TypeGuard
 
-from base.agents.inbox.owner_write import OperationKey, OperationKeyConflictError
+from base.agents.inbox.host_write import OperationKey, OperationKeyConflictError
 from base.api_contracts.live_chat import (
     AdvanceChatSeen,
     ChatViewState,

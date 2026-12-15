@@ -6,7 +6,7 @@ from sqlite3 import Connection
 from typing import Literal
 from uuid import UUID
 
-from base.agents.inbox.owner_write import NotCurrentOwnerError, OperationKeyConflictError
+from base.agents.inbox.host_write import NotCurrentHostError, OperationKeyConflictError
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.trust import ClusterTrust, PeerContractError, body_digest
 from base.daemon.schedules.host_definition import ScheduleWake, read_host_schedule
@@ -192,7 +192,7 @@ class MachineSchedulePeer:
                     "machine schedule peer approval differs from the stored script"
                 )
             if read_occurrence(conn, slot) != OccurrenceRecord(slot, OccurrenceState.CLAIMED, 0):
-                raise NotCurrentOwnerError("machine schedule owner no longer holds this slot")
+                raise NotCurrentHostError("machine schedule owner no longer holds this slot")
             _ = conn.execute(_SCHEMA)
             key = request.key().value
             row = object_of(
@@ -268,7 +268,7 @@ class MachineSchedulePeer:
         with node.commit_gate, transaction as conn:
             trust = node.membership.read(conn)
             if trust is None:
-                raise NotCurrentOwnerError("machine schedule peer requires committed membership")
+                raise NotCurrentHostError("machine schedule peer requires committed membership")
             _ = trust.require_active(node.local_node)
             MachineScheduleScope(trust.cluster_id, node.local_node).require(conn)
             yield conn, trust

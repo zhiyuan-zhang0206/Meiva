@@ -7,25 +7,25 @@ from sqlite3 import Connection
 from typing import Protocol
 from uuid import UUID
 
-from base.agents.inbox.owner_write import (
+from base.agents.inbox.host_write import (
     InboundRequest,
-    NotCurrentOwnerError,
+    NotCurrentHostError,
     OperationKey,
     OperationKeyConflictError,
     OriginPrincipal,
     PrincipalNotAuthorizedError,
 )
-from base.agents.incarnation.identity import parse_agent_uuid
-from base.agents.incarnation.owner_sdk import (
+from base.agents.incarnation.host_sdk import (
     AgentInterruptResult,
     AgentLastMessageRead,
     AgentStatusRead,
+    HostAgentCall,
+    HostAgentResult,
     InterruptAgent,
-    OwnerAgentCall,
-    OwnerAgentResult,
     ReadAgentStatus,
     SpawnAgent,
 )
+from base.agents.incarnation.identity import parse_agent_uuid
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.placement import (
     LinkKind,
@@ -91,8 +91,8 @@ class AgentPeerCalls:
     on_remote_child: Callable[[UUID, int], None] | None = None
 
     async def call(
-        self, source: UUID, target: UUID, request: OwnerAgentCall, authorize_source: _SourceClaim
-    ) -> OwnerAgentResult:
+        self, source: UUID, target: UUID, request: HostAgentCall, authorize_source: _SourceClaim
+    ) -> HostAgentResult:
         if isinstance(request, InterruptAgent):
             return await self._interrupt(source, target, request, authorize_source)
         if isinstance(request, ReadAgentStatus):
@@ -118,7 +118,7 @@ class AgentPeerCalls:
                 state,
             ):
                 if not state.writable:
-                    raise NotCurrentOwnerError("Agent interruption requires its active source")
+                    raise NotCurrentHostError("Agent interruption requires its active source")
                 authorize_source(conn, state.placement.generation)
                 return interrupt_intent(conn, key, target, request.message, selection=selection)
 
@@ -147,7 +147,7 @@ class AgentPeerCalls:
             trust, placement, _ = self.writes.read_route_snapshot(target)
             node = placement.host_node
             if node is None:
-                raise NotCurrentOwnerError("Agent operation requires a known target owner")
+                raise NotCurrentHostError("Agent operation requires a known target owner")
             query = AgentCall(
                 target=target,
                 generation=placement.generation,
@@ -158,13 +158,13 @@ class AgentPeerCalls:
             _, origin, chain = self.writes.read_route_snapshot(source)
             with self.writes.local_turn_transaction(source, write=False) as (conn, state):
                 if not state.writable or state.placement != origin:
-                    raise NotCurrentOwnerError("Agent operation source placement changed")
+                    raise NotCurrentHostError("Agent operation source placement changed")
                 authorize_source(conn, origin.generation)
                 if node == local:
                     return node, query, None
                 delivery = self.delivery
                 if delivery is None:
-                    raise NotCurrentOwnerError("Agent operation has no enrolled peer signer")
+                    raise NotCurrentHostError("Agent operation has no enrolled peer signer")
                 packet = signed_message_packet(
                     delivery.sign,
                     AgentMessageScope(trust.cluster_id, local, node, source, origin.generation),
@@ -217,12 +217,12 @@ class AgentPeerCalls:
         def prepare() -> AgentMessagePacket:
             delivery = self.delivery
             if delivery is None:
-                raise NotCurrentOwnerError("Remote spawn has no enrolled peer signer")
+                raise NotCurrentHostError("Remote spawn has no enrolled peer signer")
             trust, origin, chain = self.writes.read_route_snapshot(source)
             _ = trust.require_active(target_node)
             with self.writes.local_turn_transaction(source, write=False) as (conn, state):
                 if not state.writable or state.placement != origin:
-                    raise NotCurrentOwnerError("Remote spawn source placement changed")
+                    raise NotCurrentHostError("Remote spawn source placement changed")
                 authorize_source(conn, origin.generation)
                 body = (
                     RemoteSpawnCall(
@@ -303,7 +303,7 @@ class AgentPeerCalls:
             return await self.receive_spawn(packet)
         delivery = self.delivery
         if delivery is None:
-            raise NotCurrentOwnerError("Agent operation has no enrolled peer receiver")
+            raise NotCurrentHostError("Agent operation has no enrolled peer receiver")
         query = AgentCall.model_validate_json(packet.body)
         principal = OriginPrincipal(f"agent:{packet.envelope.agent}")
         target_scope = self._target_scope(query, principal)
@@ -333,7 +333,7 @@ class AgentPeerCalls:
     async def receive_spawn(self, packet: AgentMessagePacket) -> AgentMessagePacket:
         delivery, remote_birth = self.delivery, self.remote_birth
         if delivery is None or remote_birth is None:
-            raise NotCurrentOwnerError("Remote spawn is unavailable on this node")
+            raise NotCurrentHostError("Remote spawn is unavailable on this node")
         local = self.writes.node.local_node
         if packet.envelope.sender_node == local:
             raise PeerContractError("Remote spawn must originate from another node")
@@ -395,7 +395,7 @@ class AgentPeerCalls:
     def _target_scope(self, query: AgentCall, principal: OriginPrincipal) -> OwnerScopeCheck:
         def authorize(_trust: ClusterTrust, state: AuthorityState) -> None:
             if not state.writable or state.placement.generation != query.generation:
-                raise NotCurrentOwnerError("Agent operation target placement is unavailable")
+                raise NotCurrentHostError("Agent operation target placement is unavailable")
             if not self.writes.admit_inbound(principal, query.target):
                 raise PrincipalNotAuthorizedError(principal.value)
 
@@ -440,7 +440,7 @@ class AgentPeerCalls:
             inbox_id = None
             if turn is not None and turn.status is OwnerTurnStatus.RUNNING:
                 if turn.generation != state.placement.generation:
-                    raise NotCurrentOwnerError("Agent running claim belongs to another placement")
+                    raise NotCurrentHostError("Agent running claim belongs to another placement")
                 inbox_id = turn.inbox_id
             selection = Selection(generation=state.placement.generation, inbox_id=inbox_id)
             return TurnSnapshot(selection=selection)
@@ -449,7 +449,7 @@ class AgentPeerCalls:
 def _known_placement(writes: OwnerLocalWrites, agent: UUID) -> PlacementPrefix:
     try:
         placement, _ = writes.read_route_evidence(agent)
-    except NotCurrentOwnerError:
+    except NotCurrentHostError:
         return PlacementPrefix(writes.node.membership.cluster_id, agent)
     return placement
 

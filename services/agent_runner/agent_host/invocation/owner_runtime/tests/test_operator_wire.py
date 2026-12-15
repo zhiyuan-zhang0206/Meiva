@@ -13,8 +13,8 @@ import httpx
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from base.agents.inbox.owner_write import OriginPrincipal
-from base.agents.to_user.steps.owner_store import write_agent_steps
+from base.agents.inbox.host_write import OriginPrincipal
+from base.agents.to_user.steps.host_store import write_agent_steps
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.user_delivery import AgentStepsSnapshot, StepItemIn
 from base.cluster.authority.peer_contract.membership_store import MembershipLog

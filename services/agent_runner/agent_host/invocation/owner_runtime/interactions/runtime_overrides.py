@@ -10,8 +10,8 @@ from uuid import UUID
 from pydantic import Field, TypeAdapter, ValidationError
 
 from base.agents.history.timeline_item import TimelineItem
-from base.agents.inbox.owner_write import AgentFrozenError, NotCurrentOwnerError
-from base.agents.runtime_events.owner_provider_writer import provider_writer_pending
+from base.agents.inbox.host_write import AgentFrozenError, NotCurrentHostError
+from base.agents.runtime_events.host_provider_writer import provider_writer_pending
 from base.api_contracts.agent_contract import Harness
 from base.clock import Clock
 from base.db.sqlite.write import read_transaction, write_transaction
@@ -156,7 +156,7 @@ class RuntimeStore:
     def check_idle(self, agent: UUID, *, check_writer: bool = False) -> None:
         with self.writes.local_turn_transaction(agent, write=False) as (conn, state):
             if not state.writable:
-                raise NotCurrentOwnerError("Agent has no writable local placement")
+                raise NotCurrentHostError("Agent has no writable local placement")
             latest = latest_turn(conn) if has_turn_schema(conn) else None
             if latest is not None and latest.status in (
                 OwnerTurnStatus.RUNNING,
@@ -316,7 +316,7 @@ class RuntimeHarnesses:
         while not stop.is_set():
             _ = await wake.wait()
             wake.clear()
-            with suppress(AgentFrozenError, NotCurrentOwnerError):
+            with suppress(AgentFrozenError, NotCurrentHostError):
                 while not stop.is_set():
                     async with lock:
                         await self._adapter(agent).quiesce_frozen(agent)
@@ -398,7 +398,7 @@ class RuntimeHarnesses:
             )
         except RuntimeConflictError as exc:
             return json_response(409, {"error": str(exc)})
-        except (AgentFrozenError, NotCurrentOwnerError):
+        except (AgentFrozenError, NotCurrentHostError):
             return json_response(409, {"error": "Agent has no writable local placement"})
         except ValidationError:
             return json_response(400, {"error": "Invalid runtime configuration"})

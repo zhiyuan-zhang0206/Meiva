@@ -7,7 +7,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from base.agents.inbox.owner_write import InboundRequest, OperationKey, OriginPrincipal
+from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.cluster.authority.peer_contract.placement import PlacementLink

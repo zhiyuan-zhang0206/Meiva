@@ -12,7 +12,7 @@ from uuid import UUID
 import httpx
 import pytest
 
-from base.agents.inbox.owner_write import OriginPrincipal
+from base.agents.inbox.host_write import OriginPrincipal
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.tests.signing import (

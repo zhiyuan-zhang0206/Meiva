@@ -2,7 +2,7 @@ from hashlib import sha256
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.agents.inbox.owner_write import OperationKeyConflictError
+from base.agents.inbox.host_write import OperationKeyConflictError
 from base.host.boundary.untyped import object_of
 
 from .agent_call_wire import Selection

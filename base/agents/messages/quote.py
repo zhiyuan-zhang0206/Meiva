@@ -27,7 +27,7 @@ class QuoteV2(BaseModel):
         return Quote.nonempty_selection(value)
 
 
-class OwnerChatQuote(BaseModel):
+class HostChatQuote(BaseModel):
     model_config = ConfigDict(strict=True, frozen=True, extra="forbid", hide_input_in_errors=True)
 
     source_item_id: str = Field(min_length=1, max_length=200)
@@ -40,8 +40,8 @@ class OwnerChatQuote(BaseModel):
         return Quote.nonempty_selection(value)
 
 
-def owner_chat_payload(
-    quote: OwnerChatQuote | None, attachments: Sequence[dict[str, object]] = ()
+def host_chat_payload(
+    quote: HostChatQuote | None, attachments: Sequence[dict[str, object]] = ()
 ) -> str | None:
     payload: dict[str, object] = {}
     if attachments:
@@ -52,13 +52,13 @@ def owner_chat_payload(
     return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
-def owner_chat_quote(payload_json: str | None) -> OwnerChatQuote | None:
+def host_chat_quote(payload_json: str | None) -> HostChatQuote | None:
     if payload_json is None:
         return None
     value = object_of(json.loads, payload_json)
     if not is_object_dict(value) or "quote" not in value:
         return None
-    return OwnerChatQuote.model_validate(value["quote"])
+    return HostChatQuote.model_validate(value["quote"])
 
 
 @dataclass(frozen=True)
@@ -75,7 +75,7 @@ def payload_quote(payload: Mapping[str, object] | None) -> Quote | None:
     return None if raw is None else Quote.model_validate(raw)
 
 
-def quoted_context(text: str, quote: Quote | OwnerChatQuote | None) -> str:
+def quoted_context(text: str, quote: Quote | HostChatQuote | None) -> str:
     # meiva:note
     # Keep arbitrary selected text inside a JSON string and the user's new text separate.
     if quote is None:

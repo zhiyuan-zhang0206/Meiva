@@ -9,8 +9,8 @@ import httpx
 import pytest
 from pydantic import BaseModel, JsonValue, TypeAdapter
 
+from base.agents.to_user.host_workspace import WorkspaceFileChunk
 from base.agents.to_user.models import WorkspaceFileResponse
-from base.agents.to_user.owner_workspace import WorkspaceFileChunk
 from base.cluster.authority.peer_contract.tests.signing import AGENT, OTHER_AGENT
 from gateway.http.tests.node_fixture import (
     GATEWAY_TOKEN,

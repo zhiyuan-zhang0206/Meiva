@@ -11,7 +11,7 @@ from uuid import UUID
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from base.agents.inbox.owner_write import OperationKeyConflictError
+from base.agents.inbox.host_write import OperationKeyConflictError
 from services.agent_runner.agent_host.invocation.owner_runtime.host_db import (
     ExternalAgentRecord,
     ExternalAgentStore,

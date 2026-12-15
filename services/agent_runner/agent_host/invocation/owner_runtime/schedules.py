@@ -11,12 +11,12 @@ from uuid import UUID
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from base.agents.inbox.owner_write import AgentFrozenError, NotCurrentOwnerError
+from base.agents.inbox.host_write import AgentFrozenError, NotCurrentHostError
 from base.api_contracts.web.schedules import TriggerKind
 from base.cluster.authority.peer_contract.trust import ClusterTrust, body_digest
 from base.daemon.health import RouteHandler
 from base.daemon.schedules.occurrence import OccurrenceKey
-from base.host.env.agent_env import OWNER_SCHEDULE_SDK_SOCKET_ENV
+from base.host.env.agent_env import HOST_SCHEDULE_SDK_SOCKET_ENV
 from base.native_process.process_control import ProcessControl
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
@@ -302,7 +302,7 @@ def build_schedule_runtimes(
 ) -> ScheduleRuntimeHandles:
     wake_delivery = ScheduleWakeDelivery(writes, delivery)
     environment = dict(launch.environment)
-    environment[OWNER_SCHEDULE_SDK_SOCKET_ENV] = "" if sdk is None else str(sdk.path)
+    environment[HOST_SCHEDULE_SDK_SOCKET_ENV] = "" if sdk is None else str(sdk.path)
     if not environment.get("MEIVA_MACHINE_NAME", "").strip():
         environment["MEIVA_MACHINE_NAME"] = config.node
     launch = replace(launch, environment=environment)
@@ -493,7 +493,7 @@ async def _run_schedules[Owner: UUID | str](
         try:
             _ = await asyncio.to_thread(runner.run_due, owner, workspace)
             last_error = None
-        except (AgentFrozenError, NotCurrentOwnerError, HostScheduleConfigurationError) as exc:
+        except (AgentFrozenError, NotCurrentHostError, HostScheduleConfigurationError) as exc:
             issue = str(exc)
             if issue != last_error:
                 _log.warning("Owner-local schedules paused for %s: %s", owner, issue)

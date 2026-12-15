@@ -7,9 +7,9 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, TypeAdapter
 
-from base.agents.inbox.owner_write import (
+from base.agents.inbox.host_write import (
     InboundRequest,
-    NotCurrentOwnerError,
+    NotCurrentHostError,
     OperationKey,
     OperationKeyConflictError,
     OriginPrincipal,
@@ -159,7 +159,7 @@ class OwnerQuestions:
         with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
             generation = state.placement.generation
             if not state.writable:
-                raise NotCurrentOwnerError("Questions require the current writable Owner")
+                raise NotCurrentHostError("Questions require the current writable Owner")
             authorize(conn, generation)
             _ = conn.execute(_SCHEMA)
             _ = conn.execute(_OPERATIONS)
@@ -196,7 +196,7 @@ class OwnerQuestions:
         with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
             generation = state.placement.generation
             if not state.writable:
-                raise NotCurrentOwnerError("Questions require the current writable Owner")
+                raise NotCurrentHostError("Questions require the current writable Owner")
             authorize(conn, generation)
             if not any(item.id == question_id for item in _open(conn, generation)):
                 row = (
@@ -241,7 +241,7 @@ class OwnerQuestions:
         ):
             generation = state.placement.generation
             if not state.writable:
-                raise NotCurrentOwnerError("Question answers require the current writable Owner")
+                raise NotCurrentHostError("Question answers require the current writable Owner")
             _ = conn.execute(_OPERATIONS)
             previous = _receipt(conn, generation, "answer", key, digest)
             if previous is not None:

@@ -9,12 +9,12 @@ from threading import Lock
 from typing import Literal, Protocol
 from uuid import UUID
 
-from base.agents.inbox.owner_write import NotCurrentOwnerError
-from base.agents.incarnation.owner_sdk import (
+from base.agents.inbox.host_write import NotCurrentHostError
+from base.agents.incarnation.host_sdk import (
     AgentDirectoryRead,
-    OwnerSDKRead,
-    OwnerSDKRefusal,
-    OwnerSDKResult,
+    HostSDKRead,
+    HostSDKRefusal,
+    HostSDKResult,
     ReadAgentDirectory,
 )
 from base.daemon.schedules.occurrence import OccurrenceKey
@@ -45,7 +45,7 @@ class ScheduleClusterDirectory(Protocol):
         self, owner: str | UUID, slot: OccurrenceKey
     ) -> frozenset[Literal["agents", "schedules"]]: ...
 
-    async def read(self, request: OwnerSDKRead) -> OwnerSDKResult | OwnerSDKRefusal: ...
+    async def read(self, request: HostSDKRead) -> HostSDKResult | HostSDKRefusal: ...
 
     async def read_collaborators(self, request: ReadAgentDirectory) -> AgentDirectoryRead: ...
 
@@ -60,7 +60,7 @@ class LaunchSession:
 
     def require_claim(self, conn: Connection, generation: int) -> None:
         if generation != self.turn.generation:
-            raise NotCurrentOwnerError("Provider tool belongs to a superseded owner")
+            raise NotCurrentHostError("Provider tool belongs to a superseded owner")
         claim = require_running_claim(conn, self.turn)
         if claim.cancel_requested:
             raise UnverifiedCallerError("Provider turn has a stop request")

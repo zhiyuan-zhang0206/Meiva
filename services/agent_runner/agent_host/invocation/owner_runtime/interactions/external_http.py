@@ -12,7 +12,7 @@ from uuid import UUID
 
 from pydantic import TypeAdapter
 
-from base.agents.inbox.owner_write import OperationKey
+from base.agents.inbox.host_write import OperationKey
 from base.api_contracts.live_chat import (
     MAX_WATCH_EVENTS,
     LiveChatEvent,

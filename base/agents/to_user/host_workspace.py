@@ -13,13 +13,13 @@ from typing import Annotated, Literal
 
 from pydantic import UUID7, BaseModel, ConfigDict, Field
 
+from base.agents.to_user.host_links import LinkedFilePolicy, ordinary_component, written_path
 from base.agents.to_user.models import (
     FileRoot,
     WorkspaceDirEntry,
     WorkspaceDirListing,
     WorkspaceFileResponse,
 )
-from base.agents.to_user.owner_links import LinkedFilePolicy, ordinary_component, written_path
 from base.agents.to_user.resources import open_workspace_directory
 
 _FILE_LIMIT = 50 << 20
@@ -50,7 +50,7 @@ class WorkspaceDirectoryError(ValueError):
     pass
 
 
-class OwnerWorkspaceRead(BaseModel):
+class HostWorkspaceRead(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     agent: UUID7
     mode: Literal["list", "content", "raw"]
@@ -165,7 +165,7 @@ def _text(handle: int, size: int) -> str | None:
 
 
 def _chunk(
-    handle: int, name: str, info: os.stat_result, request: OwnerWorkspaceRead, version: str
+    handle: int, name: str, info: os.stat_result, request: HostWorkspaceRead, version: str
 ) -> WorkspaceFileChunk:
     if info.st_size > _FILE_LIMIT or request.offset > info.st_size:
         raise ValueError("Workspace download exceeds the file window")
@@ -191,8 +191,8 @@ def normalized_workspace_path(workspace: Path, href: str) -> tuple[str, ...]:
     return workspace_path("/".join(clean.parts))
 
 
-def read_owner_workspace(
-    workspace: Path, request: OwnerWorkspaceRead, *, policy: LinkedFilePolicy | None = None
+def read_host_workspace(
+    workspace: Path, request: HostWorkspaceRead, *, policy: LinkedFilePolicy | None = None
 ) -> WorkspaceDirListing | WorkspaceFileResponse | WorkspaceFileChunk:
     if request.source_item_id is not None or request.via:
         raise ValueError("A linked file requires its verified message")
@@ -223,11 +223,11 @@ def read_owner_workspace(
     return _read_file(workspace, parts, relative, root, request)
 
 
-def read_owner_linked_file(
+def read_host_linked_file(
     workspace: Path,
     policy: LinkedFilePolicy,
     target: Path,
-    request: OwnerWorkspaceRead,
+    request: HostWorkspaceRead,
     *,
     alias: int | None,
 ) -> WorkspaceFileResponse | WorkspaceFileChunk:
@@ -248,7 +248,7 @@ def _read_file(
     parts: tuple[str, ...],
     shown_path: str,
     root: FileRoot,
-    request: OwnerWorkspaceRead,
+    request: HostWorkspaceRead,
 ) -> WorkspaceFileResponse | WorkspaceFileChunk:
     name = Path(shown_path).name
     with _open_file(workspace, parts) as (directory, handle, entry, info):

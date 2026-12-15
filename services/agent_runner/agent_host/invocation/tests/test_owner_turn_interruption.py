@@ -11,15 +11,15 @@ from uuid import UUID, uuid5
 import pytest
 
 from base.agents.history.timeline_item import TimelineItem
-from base.agents.inbox.owner_write import (
+from base.agents.inbox.host_write import (
     DeliveryReceipt,
     InboundRequest,
-    NotCurrentOwnerError,
+    NotCurrentHostError,
     OperationKey,
     OriginPrincipal,
 )
 from base.agents.messages.reply_intent import DISPLAY_TO_USER
-from base.agents.runtime_events.owner_provider_writer import (
+from base.agents.runtime_events.host_provider_writer import (
     acquire_provider_writer,
     holds_provider_writer,
     provider_writer_pending,
@@ -470,7 +470,7 @@ async def test_interruption_rejects_wrong_scope(
     wrong = AgyTurnInterruption.model_validate(request.model_dump() | update)
     with pytest.raises(ValueError, match=error):
         _ = interrupt_unknown_agy_turn(writes, wrong, verify_isolation=_verify_isolation)
-    with pytest.raises(NotCurrentOwnerError):
+    with pytest.raises(NotCurrentHostError):
         _ = interrupt_unknown_agy_turn(
             writes,
             request.model_copy(update={"agent": OTHER_AGENT}),

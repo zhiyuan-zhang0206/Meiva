@@ -10,16 +10,16 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from base.agents.inbox.owner_write import (
+from base.agents.inbox.host_write import (
     AgentFrozenError,
     InboundRequest,
-    NotCurrentOwnerError,
+    NotCurrentHostError,
     OperationKey,
     OperationKeyConflictError,
     OriginPrincipal,
     PrincipalNotAuthorizedError,
-    StaleOwnerRouteError,
-    UnprovenFutureRouteError,
+    StaleHostRouteError,
+    UnprovenFutureHostError,
 )
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.cluster.authority.peer_contract.ed25519 import verify_ed25519
@@ -128,7 +128,7 @@ def _verify_envelope_trust(
             cluster_id, env.sender_node, local_node, env.timestamp_ms, digest_hex
         )
         check_signature(verify_ed25519, sender_key, signed, bytes.fromhex(env.signature_hex))
-    except (PeerContractError, ValueError, NotCurrentOwnerError):
+    except (PeerContractError, ValueError, NotCurrentHostError):
         return False
     return True
 
@@ -158,7 +158,7 @@ def _handle_host_deliver_sync(
         return 403, _error_json("host-deliver signature or node trust rejected"), _JSON
     try:
         _, place, _ = writes.read_route_snapshot(target_uuid)
-    except NotCurrentOwnerError:
+    except NotCurrentHostError:
         return 404, _error_json("target agent is not owned locally"), _JSON
     if place.host_node != local_node:
         return 409, _error_json("target agent is owned by another node"), _JSON
@@ -180,10 +180,10 @@ def _handle_host_deliver_sync(
         return 403, _error_json("sender principal is not authorized"), _JSON
     except (
         OperationKeyConflictError,
-        NotCurrentOwnerError,
+        NotCurrentHostError,
         AgentFrozenError,
-        StaleOwnerRouteError,
-        UnprovenFutureRouteError,
+        StaleHostRouteError,
+        UnprovenFutureHostError,
     ):
         return 409, _error_json("target agent delivery conflict or ownership changed"), _JSON
     reply = {

@@ -14,20 +14,20 @@ import httpx
 import pytest
 from pydantic import TypeAdapter
 
-from base.agents.inbox.owner_write import (
+from base.agents.inbox.host_write import (
     InboundRequest,
     OperationKey,
     OperationKeyConflictError,
     OriginPrincipal,
 )
 from base.agents.inbox.sqlite_store import read_inbound_facts
-from base.agents.incarnation.owner_sdk import (
+from base.agents.incarnation.host_sdk import (
     AgentInterruptResult,
     AgentLastMessageRead,
     AgentStatusRead,
+    HostSDKClient,
+    HostSDKError,
     InterruptAgent,
-    OwnerSDKClient,
-    OwnerSDKError,
     ReadAgentLastMessage,
     ReadAgentStatus,
     SpawnAgent,
@@ -536,7 +536,7 @@ async def test_owner_sdk_enforces_local_and_target_permits_and_unknown_machine(
             )
         )
         entered, release = asyncio.Event(), asyncio.Event()
-        client = OwnerSDKClient(sdk.path)
+        client = HostSDKClient(sdk.path)
 
         async def run_parent_turn(turn: OwnerTurnInput) -> OwnerTurnResult:
             with sdk.register_native_child(turn, mini.home, os.getpid()):
@@ -554,7 +554,7 @@ async def test_owner_sdk_enforces_local_and_target_permits_and_unknown_machine(
         turn_task = asyncio.create_task(parent_turns.run_next(AGENT))
         _ = await asyncio.wait_for(entered.wait(), timeout=3)
         try:
-            with pytest.raises(OwnerSDKError, match="invalid_request"):
+            with pytest.raises(HostSDKError, match="invalid_request"):
                 _ = await asyncio.to_thread(
                     client.spawn, SpawnAgent(model="child-model", machine="no-such-machine")
                 )

@@ -17,8 +17,8 @@ import httpx
 from fastapi import FastAPI, Response
 from pydantic import TypeAdapter
 
-from base.agents.inbox.owner_write import OriginPrincipal
-from base.agents.incarnation.owner_sdk import (
+from base.agents.inbox.host_write import OriginPrincipal
+from base.agents.incarnation.host_sdk import (
     AgentInterruptResult,
     AgentLastMessageRead,
     AgentStatusRead,

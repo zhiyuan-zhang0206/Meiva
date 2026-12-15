@@ -8,7 +8,7 @@ from uuid import UUID
 
 import pytest
 
-from base.agents.inbox.owner_write import NotCurrentOwnerError
+from base.agents.inbox.host_write import NotCurrentHostError
 from base.api_contracts.user_delivery import AgentStepsSnapshot, StepItemIn
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import LinkKind
@@ -119,5 +119,5 @@ def test_owner_steps_rejects_frozen_agent(tmp_path: Path) -> None:
     writes = _writes(tmp_path.resolve())
     writes.freeze_for_transfer(_AGENT)
     steps = OwnerSteps(writes, lambda: _T0)
-    with pytest.raises(NotCurrentOwnerError):
+    with pytest.raises(NotCurrentHostError):
         _ = steps.set(_AGENT, [StepItemIn(title="Work", status="in_progress")], lambda _c, _g: None)

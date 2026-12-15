@@ -12,9 +12,9 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 
-from base.agents.incarnation.owner_sdk import OwnerSDKClient, OwnerSDKError
+from base.agents.incarnation.host_sdk import HostSDKClient, HostSDKError
 from base.host.boundary.json_values import is_object_dict
-from base.host.env.agent_env import OWNER_SCHEDULE_SDK_SOCKET_ENV, OWNER_SDK_SOCKET_ENV
+from base.host.env.agent_env import host_schedule_sdk_socket_from, host_sdk_socket_from
 from base.lm.catalog import ModelCatalog
 from base.paths.expand import expand_home
 from meiva.sdk_surface import process_context
@@ -104,22 +104,22 @@ def register(path: str | Path, *, label: str | None, base: Path, user_home: Path
     record_media(process_context.get_state_update(), entry)
 
 
-def node_owner_client() -> OwnerSDKClient | None:
-    configured = os.environ.get(OWNER_SDK_SOCKET_ENV)
-    return None if configured is None else OwnerSDKClient(Path(configured))
+def node_owner_client() -> HostSDKClient | None:
+    configured = host_sdk_socket_from(os.environ)
+    return None if configured is None else HostSDKClient(Path(configured))
 
 
 def owner_process_environ() -> Mapping[str, str]:
     return dict(os.environ)
 
 
-def node_schedule_client() -> OwnerSDKClient | None:
-    configured = os.environ.get(OWNER_SCHEDULE_SDK_SOCKET_ENV)
+def node_schedule_client() -> HostSDKClient | None:
+    configured = host_schedule_sdk_socket_from(os.environ)
     if configured is None:
         return None
     if not configured:
-        raise OwnerSDKError("this owner schedule has no SDK authority")
-    return OwnerSDKClient(Path(configured))
+        raise HostSDKError("this owner schedule has no SDK authority")
+    return HostSDKClient(Path(configured))
 
 
 def send_schedule_message(target: object, content: str, *, operation_key: str | None) -> bool:

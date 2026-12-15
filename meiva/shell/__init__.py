@@ -7,7 +7,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from base.agents.incarnation.owner_sdk import ShellNotifyPolicy
+from base.agents.incarnation.host_sdk import ShellNotifyPolicy
 from meiva.files import agent_workspace
 from meiva.sdk_surface import agent_identity, attachment_transport, process_context
 from meiva.sdk_surface.validation import coerce_str, coerce_typed

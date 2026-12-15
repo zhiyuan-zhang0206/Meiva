@@ -7,17 +7,17 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
-from base.agents.inbox.owner_write import NotCurrentOwnerError, OriginPrincipal
+from base.agents.inbox.host_write import NotCurrentHostError, OriginPrincipal
 from base.agents.to_user.document import read_workspace_document
-from base.agents.to_user.models import WorkspaceFileResponse
-from base.agents.to_user.owner_links import LinkedFilePolicy, verify_link_target
-from base.agents.to_user.owner_workspace import (
-    OwnerWorkspaceRead,
+from base.agents.to_user.host_links import LinkedFilePolicy, verify_link_target
+from base.agents.to_user.host_workspace import (
+    HostWorkspaceRead,
     WorkspaceDirectoryError,
     WorkspaceFileChangedError,
-    read_owner_linked_file,
-    read_owner_workspace,
+    read_host_linked_file,
+    read_host_workspace,
 )
+from base.agents.to_user.models import WorkspaceFileResponse
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_turn_types import OwnerScopeCheck
 
@@ -89,7 +89,7 @@ class OperatorFiles:
         )
 
     async def _workspace(self, raw: bytes) -> JSONAnswer:
-        query = OwnerWorkspaceRead.model_validate_json(raw)
+        query = HostWorkspaceRead.model_validate_json(raw)
         self._require_agent(query.agent)
         workspace = self.workspace
         if workspace is None:
@@ -101,7 +101,7 @@ class OperatorFiles:
     async def _linked_workspace(
         self,
         workspace: Path,
-        query: OwnerWorkspaceRead,
+        query: HostWorkspaceRead,
         source: str,
     ) -> JSONAnswer:
         if query.mode == "list" or self.policy is None:
@@ -116,7 +116,7 @@ class OperatorFiles:
             return await asyncio.to_thread(
                 self._read_linked, workspace, query, markdown, self.policy
             )
-        except NotCurrentOwnerError:
+        except NotCurrentHostError:
             raise
         except (LookupError, OSError, RuntimeError, ValueError) as error:
             return _file_failure(error)
@@ -124,7 +124,7 @@ class OperatorFiles:
     def _read_linked(
         self,
         workspace: Path,
-        query: OwnerWorkspaceRead,
+        query: HostWorkspaceRead,
         markdown: str,
         policy: LinkedFilePolicy,
     ) -> JSONAnswer:
@@ -138,7 +138,7 @@ class OperatorFiles:
                 document = verify_link_target(
                     policy, workspace, href, markdown, legacy_alias=self.alias, document=document
                 )
-                source = read_owner_linked_file(
+                source = read_host_linked_file(
                     workspace,
                     policy,
                     document,
@@ -155,17 +155,17 @@ class OperatorFiles:
             target = verify_link_target(
                 policy, workspace, query.path, markdown, legacy_alias=self.alias, document=document
             )
-            result = read_owner_linked_file(workspace, policy, target, query, alias=self.alias)
+            result = read_host_linked_file(workspace, policy, target, query, alias=self.alias)
         return 200, result.model_dump_json().encode(), "application/json"
 
-    def _read_workspace(self, workspace: Path, query: OwnerWorkspaceRead) -> JSONAnswer:
+    def _read_workspace(self, workspace: Path, query: HostWorkspaceRead) -> JSONAnswer:
         with self.writes.local_turn_transaction(
             self.agent, write=False, authorize=self.authorize
         ) as (_, state):
             if state.placement.generation != self.generation:
                 return operator_json(409, {"code": "file_generation_changed"})
             try:
-                result = read_owner_workspace(workspace, query, policy=self.policy)
+                result = read_host_workspace(workspace, query, policy=self.policy)
             except (OSError, ValueError) as error:
                 return _file_failure(error)
         return 200, result.model_dump_json().encode(), "application/json"

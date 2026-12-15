@@ -16,19 +16,20 @@ __all__ = [
     "AgentFrozenError",
     "DeliveryReceipt",
     "DeliveryResult",
+    "HostFacts",
+    "HostInboxWriter",
+    "HostWake",
     "InboundRequest",
     "Insert",
     "LegacyOperatorRetryError",
-    "NotCurrentOwnerError",
+    "NotCurrentHostError",
     "OperationKey",
     "OperationKeyConflictError",
     "OriginPrincipal",
-    "OwnerFacts",
-    "OwnerInboxWriter",
-    "OwnerWake",
     "PrincipalNotAuthorizedError",
     "Replay",
-    "StaleOwnerRouteError",
+    "StaleHostRouteError",
+    "UnprovenFutureHostError",
     "WrongTargetError",
     "accept_and_wake",
     "decide_inbound",
@@ -84,7 +85,7 @@ class InboundRequest:
     def __post_init__(self) -> None:
         _ = parse_agent_uuid(self.agent)
         if self.routed_generation < 0:
-            raise ValueError("owner generation must not be negative")
+            raise ValueError("host generation must not be negative")
         _ = _token("inbound kind", self.kind)
 
 
@@ -131,19 +132,19 @@ class OperationKeyConflictError(ValueError): ...
 class LegacyOperatorRetryError(OperationKeyConflictError): ...
 
 
-class StaleOwnerRouteError(RuntimeError):
+class StaleHostRouteError(RuntimeError):
     def __init__(self, requested: int, current: int) -> None:
         self.requested = requested
         self.current = current
-        super().__init__(f"route targets generation {requested}; owner is at {current}")
+        super().__init__(f"route targets generation {requested}; host is at {current}")
 
 
-class UnprovenFutureRouteError(RuntimeError):
+class UnprovenFutureHostError(RuntimeError):
     def __init__(self, requested: int, current: int) -> None:
         self.requested = requested
         self.current = current
         super().__init__(
-            f"route claims generation {requested} ahead of this owner at {current}; reject and re-route"
+            f"route claims generation {requested} ahead of this host at {current}; reject and re-route"
         )
 
 
@@ -158,7 +159,7 @@ class Replay:
 
 
 @dataclass(frozen=True, slots=True)
-class OwnerFacts:
+class HostFacts:
     agent: uuid.UUID
     generation: int
     status: AuthorityStatus | None
@@ -168,7 +169,7 @@ class OwnerFacts:
 class WrongTargetError(ValueError): ...
 
 
-class NotCurrentOwnerError(RuntimeError): ...
+class NotCurrentHostError(RuntimeError): ...
 
 
 class AgentFrozenError(RuntimeError): ...
@@ -177,23 +178,23 @@ class AgentFrozenError(RuntimeError): ...
 class PrincipalNotAuthorizedError(PermissionError): ...
 
 
-def require_inbound_authority(request: InboundRequest, *, facts: OwnerFacts) -> int:
+def require_inbound_authority(request: InboundRequest, *, facts: HostFacts) -> int:
     if request.agent != facts.agent:
         raise WrongTargetError(f"this database holds agent {facts.agent}, not {request.agent}")
     if facts.status is AuthorityStatus.FROZEN:
         raise AgentFrozenError(f"agent {facts.agent} is frozen for transfer; retry later")
     if facts.status is not AuthorityStatus.ACTIVE:
-        raise NotCurrentOwnerError(f"agent {facts.agent} has no active owner here; re-route")
+        raise NotCurrentHostError(f"agent {facts.agent} has no active host here; re-route")
     if not facts.principal_authorized:
         raise PrincipalNotAuthorizedError(request.principal.value)
     local_generation = facts.generation
     if request.routed_generation > local_generation:
-        raise UnprovenFutureRouteError(request.routed_generation, local_generation)
+        raise UnprovenFutureHostError(request.routed_generation, local_generation)
     return local_generation
 
 
 def decide_inbound(
-    existing: DeliveryReceipt | None, request: InboundRequest, *, owner_generation: int
+    existing: DeliveryReceipt | None, request: InboundRequest, *, host_generation: int
 ) -> Insert | Replay:
     digest = request_digest(request)
     if existing is not None:
@@ -203,21 +204,21 @@ def decide_inbound(
                 f"{request.principal.value!r} already identifies a different inbound"
             )
         return Replay(existing)
-    if request.routed_generation < owner_generation:
-        raise StaleOwnerRouteError(request.routed_generation, owner_generation)
+    if request.routed_generation < host_generation:
+        raise StaleHostRouteError(request.routed_generation, host_generation)
     return Insert(digest)
 
 
-class OwnerInboxWriter(Protocol):
+class HostInboxWriter(Protocol):
     def accept(self, request: InboundRequest) -> DeliveryResult: ...
 
 
-class OwnerWake(Protocol):
+class HostWake(Protocol):
     def wake(self, agent: uuid.UUID) -> None: ...
 
 
 def accept_and_wake(
-    writer: OwnerInboxWriter, waker: OwnerWake, request: InboundRequest
+    writer: HostInboxWriter, waker: HostWake, request: InboundRequest
 ) -> DeliveryResult:
     result = writer.accept(request)
     waker.wake(request.agent)

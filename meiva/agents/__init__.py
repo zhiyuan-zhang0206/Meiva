@@ -4,8 +4,8 @@ from typing import Literal
 from uuid import UUID
 
 import meiva.sdk_surface.agent_identity
+from base.agents.incarnation.host_sdk import ReadAgentDirectory, SpawnAgent
 from base.agents.incarnation.identity import parse_agent_uuid
-from base.agents.incarnation.owner_sdk import ReadAgentDirectory, SpawnAgent
 from base.api_contracts import agent_contract as _agent_contract
 from base.api_contracts.agent_contract import AgentLaunchFailed as AgentLaunchFailed
 
