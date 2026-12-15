@@ -1,1 +1,1 @@
-exports = ["delivery_watchdog", "heartbeat", "schedule_manager"]
+exports = ["heartbeat", "schedule_manager"]

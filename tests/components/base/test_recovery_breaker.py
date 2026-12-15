@@ -5,9 +5,10 @@ from pathlib import Path
 import psycopg
 import pytest
 from psycopg import sql
-from psycopg_pool import AsyncConnectionPool, ConnectionPool
+from psycopg_pool import AsyncConnectionPool
 
 from base.agents.recovery.breaker import (
+    ACTIVE_RECOVERY_HALT,
     FRESH_RECOVERY_CHAT,
     HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS,
     HALT_REASON_PREPARATION_IMPORT,
@@ -30,11 +31,8 @@ from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.lm.catalog import ModelCatalog
 from base.sessions.pty.tests.pty_service import pty_service as pty_service
-from base.telemetry.tests.capture.event_capture import EmittedEvents
-from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
 from ops.rpc_schemas import ReleaseAgentRequest
 from services.agent_runner.agent_host.lifecycle.release import release_resources
-from services.wake.delivery_watchdog.daemon import observe_recovery_halts
 
 
 def test_clear_literal_matches_the_halt_threshold() -> None:
@@ -332,12 +330,10 @@ async def test_cross_transaction_operator_chat_is_not_masked_by_halt_clock(
 )
 @pytest.mark.usefixtures("pty_service")
 async def test_release_clears_active_recovery_halt_from_watchdog(
-    db_url: str,
     db_conn: psycopg.Connection,
     aops_pool: AsyncConnectionPool,
     event_bus: EventBus,
     unit_home: Path,
-    emitted_events: EmittedEvents,
     *,
     model_catalog: ModelCatalog,
     config_authority: ConfigAuthority,
@@ -358,33 +354,24 @@ async def test_release_clears_active_recovery_halt_from_watchdog(
         async with aops_pool.connection() as conn, conn.transaction():
             await record_harness_halt(conn, aid, reason)
 
-    with ConnectionPool(
-        conninfo=db_url,
-        connection_class=psycopg.Connection,
-        min_size=1,
-        max_size=2,
-        open=True,
-    ) as sync_pool:
-        observe_recovery_halts(sync_pool)
-        assert [e.attributes for e in emitted_events.named("recovery_breaker_active")] == [
-            {"count": 1}
-        ]
+    active_query = sql.SQL("SELECT count(*) FROM agents_meta WHERE {active_halt}").format(
+        active_halt=sql.SQL(ACTIVE_RECOVERY_HALT)
+    )
+    assert db_conn.execute(active_query).fetchone() == (1,)
 
-        _ = await release_resources(
-            aid,
-            ReleaseAgentRequest(hide=True),
-            pool=aops_pool,
-            bus=event_bus,
-            machine=machine_identity.name(),
-            home=unit_home,
-        )
+    _ = await release_resources(
+        aid,
+        ReleaseAgentRequest(hide=True),
+        pool=aops_pool,
+        bus=event_bus,
+        machine=machine_identity.name(),
+        home=unit_home,
+    )
 
-        assert db_conn.execute(
-            "SELECT permanent_reject_streak, recovery_halted_at, last_permanent_reject_reason, "
-            "wake_suppress_reason FROM agents_meta WHERE id = %s",
-            (aid,),
-        ).fetchone() == (0, None, None, None)
+    assert db_conn.execute(
+        "SELECT permanent_reject_streak, recovery_halted_at, last_permanent_reject_reason, "
+        "wake_suppress_reason FROM agents_meta WHERE id = %s",
+        (aid,),
+    ).fetchone() == (0, None, None, None)
 
-        before_after_release = len(emitted_events.named("recovery_breaker_active"))
-        observe_recovery_halts(sync_pool)
-        assert len(emitted_events.named("recovery_breaker_active")) == before_after_release
+    assert db_conn.execute(active_query).fetchone() == (0,)

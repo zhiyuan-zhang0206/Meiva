@@ -18,7 +18,6 @@ _CONSUMERS = (
     "services/wake/",
     "services/backup/",
     "services/derived/",
-    "services/upkeep/",
     "cli/commands/cluster/",
     "cli/commands/management/",
     "cli/commands/lifecycle/start/",

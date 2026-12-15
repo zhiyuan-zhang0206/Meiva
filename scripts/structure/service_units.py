@@ -2,7 +2,7 @@
 
 `services/<group>/<service>/` directories hold service packages and carry no `__init__.py`: the
 unit of a module in a group is its service package, not the group. A package or module directly
-under `services/` (`services/redis_bridge/`, `services/pidfile.py`) is a unit of its own.
+under `services/` (`services/external_bridge/`, `services/pidfile.py`) is a unit of its own.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ __all__ = [
 ]
 
 SERVICE_GROUPS = frozenset(
-    {"agent_runner", "backup", "derived", "desktop", "entrypoints", "supervision", "upkeep", "wake"}
+    {"agent_runner", "backup", "derived", "desktop", "entrypoints", "supervision", "wake"}
 )
 
 

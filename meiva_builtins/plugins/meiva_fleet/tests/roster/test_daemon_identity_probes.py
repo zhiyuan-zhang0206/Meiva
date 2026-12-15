@@ -13,21 +13,13 @@ from base.daemon.endpoints import ServiceEndpoints
 from base.daemon.health import DaemonProbe, probe_daemon
 from base.paths import meiva_home, run_dir
 from services.agent_runner.agent_host import daemon as agent_host
-from services.derived.labeler import daemon as labeler
 from services.derived.memory_indexer import daemon as memory_indexer
 from services.supervision.roster import composition
 from services.supervision.roster.service_spec import ServiceSpec
-from services.upkeep.events_maintenance import daemon as events_maintenance
-from services.upkeep.ttl_reaper import daemon as ttl_reaper
-from services.wake.delivery_watchdog import daemon as delivery_watchdog
 
 _DAEMON_MODULES: dict[str, ModuleType] = {
     module.__name__: module
     for module in (
-        labeler,
-        delivery_watchdog,
-        events_maintenance,
-        ttl_reaper,
         agent_host,
         memory_indexer,
     )

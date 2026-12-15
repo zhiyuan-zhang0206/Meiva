@@ -96,7 +96,6 @@ _ENTRIES = [
     ("scripts/structure/skip_sites.py", None),
     ("scripts/structure/tests_location.py", None),
     ("scripts/verify/understanding_replay.py", None),
-    ("services/redis_bridge/relay.py", None),
     (
         "services/supervision/meiva_root/__main__.py",
         "services/supervision/meiva_root/daemon.py",
@@ -112,7 +111,6 @@ _CASES = [(guard, definer, "main") for guard, definer in _ENTRIES]
 # that `None` cannot reach argparse and make it read `sys.argv` there.
 _PARSERS = [
     ("scripts/hooks/affected_tests.py", "parse_args"),
-    ("services/redis_bridge/relay.py", "_parse_args"),
 ]
 
 

@@ -11,11 +11,8 @@ import pytest
 
 from base.config import ConfigBoot
 from base.host.proc import process_cmdline
-from services.derived.labeler import daemon as labeler_daemon
 from services.derived.memory_indexer import daemon as memory_indexer_daemon
 from services.pidfile import acquire_pidfile, pidfile_holds_daemon, remove_pidfile
-from services.upkeep.events_maintenance import daemon as events_maintenance_daemon
-from services.wake.delivery_watchdog import daemon as delivery_watchdog_daemon
 
 
 # meiva:note
@@ -42,10 +39,7 @@ def _guard(daemon: ModuleType, config: ConfigBoot, runtime: Path) -> tuple[Path,
 @pytest.mark.parametrize(
     "daemon",
     [
-        labeler_daemon,
         memory_indexer_daemon,
-        delivery_watchdog_daemon,
-        events_maintenance_daemon,
     ],
     ids=lambda module: module.__name__.split(".")[-2],
 )

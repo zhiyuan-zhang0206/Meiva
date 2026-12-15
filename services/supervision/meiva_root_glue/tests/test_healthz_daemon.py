@@ -78,7 +78,7 @@ def _daemon_probe(spec: ServiceSpec) -> partial[DaemonProbe]:
 
 def test_the_factory_derives_command_url_probe_and_health_name() -> None:
     spec = healthz_daemon(
-        "delivery-watchdog",
+        "agent-host",
         home=meiva_home(),
         endpoints=_table(),
         module="services.x.daemon",
@@ -86,16 +86,16 @@ def test_the_factory_derives_command_url_probe_and_health_name() -> None:
         requires_db=True,
     )
 
-    assert spec.session == "delivery-watchdog"
-    assert spec.health_name == "delivery_watchdog"
+    assert spec.session == "agent-host"
+    assert spec.health_name == "agent_host"
     assert spec.cmd == ".venv/bin/python -m services.x.daemon"
     table = _table()
-    assert spec.curl_url == f"http://localhost:{table.of('delivery_watchdog').health_port}/healthz"
+    assert spec.curl_url == f"http://localhost:{table.of('agent_host').health_port}/healthz"
     probe = cast("partial[DaemonProbe]", spec.identity_probe)
     assert probe.func.__name__ == "probe_daemon"
-    assert probe.args == ("delivery_watchdog", spec.curl_url)
+    assert probe.args == ("agent_host", spec.curl_url)
     assert probe.keywords == {
-        "pidfile": table.of("delivery_watchdog").pidfile,
+        "pidfile": table.of("agent_host").pidfile,
         "expected_home": meiva_home(),
     }
 
@@ -105,10 +105,10 @@ def test_the_factory_passes_the_optional_declarations_through() -> None:
         return None
 
     spec = healthz_daemon(
-        "labeler",
+        "memory-indexer",
         home=meiva_home(),
         endpoints=_table(),
-        module="services.derived.labeler.daemon",
+        module="services.derived.memory_indexer.daemon",
         capabilities=_GATEWAY,
         requires_db=False,
         gate=gate,
@@ -129,9 +129,9 @@ def test_the_url_follows_the_endpoint_table_resolved_when_the_roster_is_built(
         return 18111
 
     pin_endpoints(monkeypatch, port=_fake_health_port)
-    assert healthz_url("labeler", _table()) == "http://localhost:18111/healthz"
+    assert healthz_url("memory_indexer", _table()) == "http://localhost:18111/healthz"
     spec = healthz_daemon(
-        "labeler",
+        "memory-indexer",
         home=meiva_home(),
         endpoints=_table(),
         module="a.b",
