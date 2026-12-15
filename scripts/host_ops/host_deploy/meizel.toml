@@ -1,10 +1,11 @@
-exports = ["__init__.py", "adopt.py", "cli.py", "contracts.py", "node_deploy.py", "node_entry.py", "plist.py", "web_deploy.py", "web_entry.py"]
+exports = ["__init__.py", "adopt.py", "cli.py", "contracts.py", "fleet.py", "node_deploy.py", "node_entry.py", "plist.py", "web_deploy.py", "web_entry.py"]
 
 [uses]
-"__init__.py" = ["adopt.py", "contracts.py", "node_deploy.py", "plist.py", "web_deploy.py"]
+"__init__.py" = ["adopt.py", "contracts.py", "fleet.py", "node_deploy.py", "plist.py", "web_deploy.py"]
 "__main__.py" = ["cli.py"]
 "adopt.py" = ["contracts.py", "fs_ops.py", "plist.py", "web_deploy.py"]
-"cli.py" = ["adopt.py", "contracts.py", "fs_ops.py", "node_deploy.py", "web_deploy.py"]
+"cli.py" = ["adopt.py", "contracts.py", "fleet.py", "fs_ops.py", "node_deploy.py", "web_deploy.py"]
+"fleet.py" = ["contracts.py"]
 "fs_ops.py" = ["contracts.py"]
 "node_deploy.py" = ["contracts.py", "fs_ops.py", "plist.py"]
 "plist.py" = ["contracts.py"]
@@ -12,7 +13,7 @@ exports = ["__init__.py", "adopt.py", "cli.py", "contracts.py", "node_deploy.py"
 
 [roots]
 "__main__.py" = { kinds = ["argv"], why = "the `__main__` guard reads argv[1:] once and hands it to main" }
-"cli.py" = { kinds = ["argv", "clock", "home", "pid"], why = "unified host deploy CLI parses arguments, reads UTC time for adoption/release stamps, resolves default user home, and reads effective UID for launchctl gui/<uid>" }
+"cli.py" = { kinds = ["clock", "home", "pid"], why = "unified host deploy CLI reads UTC time for adoption/release stamps, resolves default user home, and reads effective UID for launchctl gui/<uid>" }
 "node_entry.py" = { kinds = ["argv", "environ", "home"], why = "launchd host entrypoint parses its CLI arguments, resolves current release symlinks inside the host home, sets child PYTHONPATH, and execs the owner_runtime module cleanly" }
 "web_entry.py" = { kinds = ["argv", "environ", "home"], why = "launchd web entrypoint parses its CLI arguments, resolves web/current symlink inside the host home, sets production Next.js env, and execs node cleanly" }
 "node_deploy.py" = { kinds = ["argv", "clock", "environ", "home", "pid"], why = "host self-deploy and rollback CLI parses subcommands, reads UTC timestamps for release IDs and timeouts, resolves default home paths, and runs detached activation/launchctl commands" }
