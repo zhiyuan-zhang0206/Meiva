@@ -49,6 +49,31 @@ async def test_mcp_rpc_options_unauth_and_session_lifecycle_unit() -> None:
         assert notif.status_code == 202
         assert notif.headers["mcp-session-id"] == session_id
 
+        init_2025_06 = await client.post(
+            "/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": 98,
+                "method": "initialize",
+                "params": {"protocolVersion": "2025-06-18"},
+            },
+            headers=hdrs,
+        )
+        assert OBJ.validate_python(init_2025_06.json()["result"])["protocolVersion"] == "2025-06-18"
+        init_fallback = await client.post(
+            "/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": 99,
+                "method": "initialize",
+                "params": {"protocolVersion": "2024-01-01"},
+            },
+            headers=hdrs,
+        )
+        assert (
+            OBJ.validate_python(init_fallback.json()["result"])["protocolVersion"] == "2025-03-26"
+        )
+
         closed = await client.delete("/mcp", headers=session_hdrs)
         assert closed.status_code == 204
         assert closed.headers["mcp-session-id"] == session_id
@@ -464,7 +489,11 @@ async def test_oauth_pkce_dcr_claude_duet_resource_and_rotation_unit() -> None:
                 "redirect_uris": ["https://claude.ai/api/mcp/auth_callback"],
             },
         )
-        client_id = str(OBJ.validate_python(reg.json())["client_id"])
+        reg_json = OBJ.validate_python(reg.json())
+        assert reg_json["grant_types"] == ["authorization_code", "refresh_token"]
+        assert reg_json["response_types"] == ["code"]
+        assert reg.headers["access-control-allow-origin"] == "*"
+        client_id = str(reg_json["client_id"])
         verifier = "fixture-verifier-0123456789abcdef0123456789abcdef"
         challenge = (
             base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest())
@@ -485,6 +514,7 @@ async def test_oauth_pkce_dcr_claude_duet_resource_and_rotation_unit() -> None:
             },
         )
         assert consent.status_code == 200 and "Claude Duet" in consent.text
+        assert consent.text.index('value="approve"') < consent.text.index('value="deny"')
         assert f'name="resource" value="{resource_uri}"' in consent.text
         assert (
             consent.headers["content-security-policy"]
@@ -552,18 +582,22 @@ async def test_oauth_pkce_dcr_claude_duet_resource_and_rotation_unit() -> None:
         assert ping.status_code == 200 and ping.json()["result"] == {}
 
         now_box[0] = now_box[0] + timedelta(minutes=5)
+        basic = base64.b64encode(f"{client_id}:".encode("ascii")).decode("ascii")
         refreshed = await client.post(
             "/oauth/token",
-            data={
+            json={
                 "grant_type": "refresh_token",
-                "client_id": client_id,
                 "refresh_token": refresh,
                 "resource": resource_uri,
             },
+            headers={"Authorization": f"Basic {basic}"},
         )
         assert (
             refreshed.status_code == 200
             and OBJ.validate_python(refreshed.json())["access_token"] != access
+            and refreshed.headers["cache-control"] == "no-store"
+            and refreshed.headers["pragma"] == "no-cache"
+            and refreshed.headers["access-control-allow-origin"] == "*"
         )
 
 

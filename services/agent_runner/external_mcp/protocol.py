@@ -13,6 +13,7 @@ from ._tool_schemas import SUPPORTED_EVENT_TYPES, TOOLS
 from .webhooks import validate_webhook_url
 
 _PROTOCOL_VERSION: Final[str] = "2025-03-26"
+_SUPPORTED_PROTOCOL_VERSIONS: Final[tuple[str, ...]] = ("2025-06-18", "2025-03-26")
 _ASK_ALLOWED_KEYS: Final[frozenset[str]] = frozenset(
     {"title", "content", "type", "options", "note_suggestion"}
 )
@@ -379,10 +380,16 @@ class McpService:
             return None
 
         if method == "initialize":
+            requested = params.get("protocolVersion")
+            version = (
+                requested
+                if isinstance(requested, str) and requested in _SUPPORTED_PROTOCOL_VERSIONS
+                else _PROTOCOL_VERSION
+            )
             return _rpc_ok(
                 rpc_id,
                 {
-                    "protocolVersion": _PROTOCOL_VERSION,
+                    "protocolVersion": version,
                     "serverInfo": {"name": "meiva-agent-network", "version": "1.0.0"},
                     "capabilities": {
                         "tools": {"listChanged": False},
