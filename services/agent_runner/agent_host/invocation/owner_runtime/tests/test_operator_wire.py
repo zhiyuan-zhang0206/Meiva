@@ -93,7 +93,7 @@ def _build_node(home: Path, node_name: str, *, owner_node: str) -> OwnerLocalWri
     (home / str(_RELAY_AGENT)).mkdir(parents=True, exist_ok=True)
     origin = signed_link(
         index=0,
-        owner=owner_node,
+        host=owner_node,
         kind=LinkKind.ORIGIN,
         previous=None,
         signer=OPERATOR,

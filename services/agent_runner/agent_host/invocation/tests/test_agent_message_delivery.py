@@ -88,7 +88,7 @@ def _pair(path: Path) -> tuple[AgentMessageDelivery, AgentMessageDelivery]:
     source, target = _delivery(path / "mini", "mini"), _delivery(path / "air", "air")
     origin = signed_link(
         index=0,
-        owner="mini",
+        host="mini",
         kind=LinkKind.ORIGIN,
         previous=None,
         signer=OPERATOR,
@@ -126,10 +126,10 @@ def _transfer_snapshot(
         source.backup(target)
     next_owner = signed_link(
         index=origin.generation + 1,
-        owner=successor.writes.node.local_node,
+        host=successor.writes.node.local_node,
         kind=LinkKind.HANDOFF,
         previous=origin,
-        signer=origin.owner_node,
+        signer=origin.host_node,
         agent=agent,
     )
     chain = (origin, next_owner)
@@ -286,13 +286,13 @@ async def test_signed_redirect_preserves_original_receipt_across_target_handoff(
         assert reply.envelope.action == INBOX_REDIRECT
         genesis = reply.placement[0]
         different_grant = signed_link(
-            index=1, owner="mini", kind=LinkKind.HANDOFF, previous=genesis, signer="air"
+            index=1, host="mini", kind=LinkKind.HANDOFF, previous=genesis, signer="air"
         )
         return replace(reply, placement=(genesis, different_grant))
 
     assert await source.dispatch_pending(OTHER_AGENT, substitute_placement) == 0
     with write_transaction(source.writes.node.node_database, timeout_s=0, darwin=False):
-        assert source.writes.read_route_snapshot(AGENT)[1].owner_node == "air"
+        assert source.writes.read_route_snapshot(AGENT)[1].host_node == "air"
 
     async def exchange(packet: AgentMessagePacket) -> AgentMessagePacket:
         node = packet.envelope.audience_node

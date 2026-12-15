@@ -160,7 +160,7 @@ def _handle_host_deliver_sync(
         _, place, _ = writes.read_route_snapshot(target_uuid)
     except NotCurrentOwnerError:
         return 404, _error_json("target agent is not owned locally"), _JSON
-    if place.owner_node != local_node:
+    if place.host_node != local_node:
         return 409, _error_json("target agent is owned by another node"), _JSON
     try:
         request = InboundRequest(

@@ -29,14 +29,16 @@ revision in order before installing the latest roster for authorization. A
 joining runner starts from version 1 or a trusted durable checkpoint with the
 current roster and all retired bindings, then verifies the remaining history.
 
-For each agent, persist the cluster and agent UUID, the head owner, and the
+For each agent, persist the cluster and agent UUID, the head host, and the
 ordered SHA-256 digests of accepted links in a `PlacementPrefix`. The empty
 prefix is scoped to the cluster and agent when the database has no placement
 yet. A link binds the cluster, agent, generation, previous digest, signer and
-new owner. `BIRTH` is a runner attesting its own generation zero. `ORIGIN`
-is the operator signing the first placement. `HANDOFF` is the previous
-owner granting the next generation. `RECOVERY` is the operator granting a new
-placement after the previous owner is fenced.
+new host (encoded under the `"owner"` wire key in `meiva.placement.v1` for
+backward compatibility with existing signed records). `BIRTH` is a runner
+attesting its own generation zero. `ORIGIN` is the operator signing the first
+placement. `HANDOFF` is the previous host granting the next generation.
+`RECOVERY` is the operator granting a new placement after the previous host is
+fenced.
 
 `verify_placement_chain` checks the offered chain against the latest durable
 prefix. A matching digest attests to a statement the database already accepted.
@@ -58,7 +60,7 @@ write authority before routing from it.
 
 `AuthorityState` describes the persisted local row and its accepted placement.
 Observing a valid extension advances the accepted prefix and sets the local
-status to `relinquished`, including when the latest owner is this node. The
+status to `relinquished`, including when the latest host is this node. The
 destination can propose `active` for a valid current grant to itself.
 Reactivating an already active generation is idempotent. A frozen generation
 requires a newer valid grant to activate again.
@@ -75,7 +77,7 @@ transaction. The shared vocabulary is `AuthorityStatus`, with storage values
 `active`, `frozen`, `relinquished`, and `directory_only`. The database consumer parses the status
 with `AuthorityStatus(raw_status)`, which rejects unknown values. `active`
 permits writes, `frozen` pauses them, and `relinquished` requires a fresh
-activation or routing to the current owner.
+activation or routing to the current host.
 
 `directory_only` is the persisted state of a staged, inactive legacy Agent
 with verified local custody and reviewed directory data. The shared authority
@@ -92,7 +94,7 @@ receiver supplies its local audience and the action assigned to the route.
 verify them. `authorize_agent_origin` consumes the authenticated fact and
 the sender agent's latest durable placement, scoped to the same cluster. It
 requires the exact signed agent and generation, the local audience, the current
-membership revision, and the current owner as sender. The inbox also checks
+membership revision, and the current host as sender. The inbox also checks
 local principal admission policy.
 
 The trust boundary is the runtime path from parsing untrusted input through
@@ -156,7 +158,7 @@ current generation. `read` returns the prefix and decodes the status with
 configuration. An active row grants write authority only on the node named
 by its placement head. Staged and copied databases retain readable facts. Activation, supersession and freeze run on the same
 connection as the authority read. Ordinary transfer freeze requires an active
-source. The previous owner retains the relinquished state for redirects.
+source. The previous host retains the relinquished state for redirects.
 The handoff transaction commits accepted links and the authority row together.
 
 The caller obtains both write connections through
@@ -272,7 +274,7 @@ trusted boundary using its committed state.
 `AgentAuthorityStore.read_placement_evidence(connection)` returns the
 authority state and original signed placement chain through the same SQLite
 transaction. It checks the chain's scope, generations, payload digests and
-final owner against the committed prefix. Each link also has a digest of its
+final host against the committed prefix. Each link also has a digest of its
 canonical payload and original signature. The store commits this digest when
 accepting the link in the same transaction as the authority update and checks
 it when reading the evidence. This preserves the accepted historical proof

@@ -197,7 +197,7 @@ class AgentMessageDelivery:
         with self._source_transaction(message.source) as (conn, trust, store):
             origin, chain = store.read_placement_evidence(conn)
             route = self._target_state(message, origin).placement
-            target_node = route.owner_node
+            target_node = route.host_node
             if target_node is None:
                 raise NotCurrentOwnerError("agent message has no verified target route")
             _ = trust.require_active(target_node)
@@ -252,7 +252,7 @@ class AgentMessageDelivery:
             current = store.read(conn)
             route = self._target_state(message, current).placement
             if current.placement.generation != attempt.envelope.generation or (
-                route.owner_node,
+                route.host_node,
                 route.generation,
             ) != (reply.envelope.sender_node, routed):
                 raise PeerContractError("agent message acknowledgement uses a superseded placement")
@@ -307,7 +307,7 @@ class AgentMessageDelivery:
         )
         held = self._known_placement(origin.agent)
         offered = verify_placement_chain(trust, held=held, chain=packet.placement)
-        if offered.generation < held.generation or (offered.generation, offered.owner_node) != (
+        if offered.generation < held.generation or (offered.generation, offered.host_node) != (
             origin.generation,
             origin.sender_node,
         ):
@@ -357,7 +357,7 @@ class AgentMessageDelivery:
         return PlacementPrefix(self.writes.node.membership.cluster_id, agent)
 
     def _require_received_route(self, route: PlacementPrefix, routed: int) -> None:
-        if route.owner_node != self.writes.node.local_node:
+        if route.host_node != self.writes.node.local_node:
             raise NotCurrentOwnerError("agent message recipient is not owned by the addressed node")
         if route.generation < routed:
             raise UnprovenFutureRouteError(routed, route.generation)
@@ -395,7 +395,7 @@ class AgentMessageDelivery:
                 state = store.read(conn)
                 if (
                     state.status is AuthorityStatus.FROZEN
-                    and state.placement.owner_node == self.writes.node.local_node
+                    and state.placement.host_node == self.writes.node.local_node
                 ):
                     raise AgentFrozenError(f"agent {source} is frozen for transfer")
                 if not state.writable:

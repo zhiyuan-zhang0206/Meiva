@@ -96,7 +96,7 @@ def _add_migrated_worker(
     workspace.mkdir()
     origin = signed_link(
         index=0,
-        owner=node,
+        host=node,
         kind=LinkKind.ORIGIN,
         previous=None,
         signer=OPERATOR,

@@ -300,7 +300,7 @@ def _unsigned_placement(reservation: BirthReservation) -> PlacementLink:
         cluster_id=intent.cluster,
         agent=reservation.agent,
         generation=0,
-        owner_node=intent.node,
+        host_node=intent.node,
         kind=LinkKind.BIRTH,
         previous_digest=None,
         signer=intent.node,

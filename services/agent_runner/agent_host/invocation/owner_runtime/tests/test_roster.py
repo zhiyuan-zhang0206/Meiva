@@ -61,7 +61,7 @@ def _seed_roster(home: Path, count: int, *, darwin: bool) -> OwnerLocalWrites:
             owner = "air" if index == count + 1 else node.local_node
             origin = signed_link(
                 index=0,
-                owner=owner,
+                host=owner,
                 kind=LinkKind.ORIGIN,
                 previous=None,
                 signer=OPERATOR,
@@ -86,7 +86,7 @@ def test_large_roster_reads_committed_placements_while_writers_hold_sqlite_locks
     ):
         roster = list(writes.read_roster_placements(candidates))
     assert [placement.agent for placement in roster] == candidates[:_ROSTER_SIZE]
-    assert all((placement.owner_node, placement.generation) == ("mini", 0) for placement in roster)
+    assert all((placement.host_node, placement.generation) == ("mini", 0) for placement in roster)
     assert not (home / str(candidates[-1])).exists()
 
 

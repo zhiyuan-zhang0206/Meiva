@@ -681,7 +681,7 @@ def _configure_schedule_sdk(home: Path, definition: OwnerScheduleDefinition) -> 
     source_workspace.mkdir()
     source_link = signed_link(
         index=0,
-        owner=_OWNER,
+        host=_OWNER,
         kind=LinkKind.ORIGIN,
         previous=None,
         signer=OPERATOR,

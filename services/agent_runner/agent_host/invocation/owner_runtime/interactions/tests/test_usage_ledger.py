@@ -91,7 +91,7 @@ def _build_node(home: Path) -> OwnerLocalWrites:
     (home / str(_AGENT)).mkdir(parents=True, exist_ok=True)
     origin = signed_link(
         index=0,
-        owner="mini",
+        host="mini",
         kind=LinkKind.ORIGIN,
         previous=None,
         signer=OPERATOR,

@@ -367,7 +367,7 @@ def test_birth_starts_and_reopens_under_normal_provisioning(tmp_path: Path) -> N
     ).local_agents
     assert active == active_restarted == {old_agent.agent, _BIRTH_AGENT}
     _, place, evidence = writes.read_route_snapshot(_BIRTH_AGENT)
-    assert (place.generation, place.owner_node) == (0, "mini")
+    assert (place.generation, place.host_node) == (0, "mini")
     assert evidence == result.route.chain()
 
 
