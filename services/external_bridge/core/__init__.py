@@ -14,6 +14,7 @@ from .projector import (
     ProjectionBatch,
     ProjectionResult,
     TranscriptProjector,
+    read_eof_cursor,
 )
 from .service import ExternalBridgeConfig, ExternalBridgeService
 
@@ -33,5 +34,6 @@ __all__ = [
     "build_launchd_plist",
     "install_launchd_plist",
     "plist_label",
+    "read_eof_cursor",
     "render_launchd_plist",
 ]

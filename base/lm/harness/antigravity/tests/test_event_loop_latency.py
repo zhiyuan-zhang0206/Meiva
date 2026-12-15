@@ -3,11 +3,14 @@ from __future__ import annotations
 import asyncio
 import http.server
 import json
+import os
 import sys
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
+import psutil
 import pytest
 
 from base.clock import Clock, ClockConfig
@@ -17,6 +20,7 @@ from base.lm.harness.antigravity.background.tracker import BackgroundTracker
 from base.lm.harness.antigravity.config import AntigravityConfig
 from base.lm.harness.antigravity.rpc import (
     AntigravityServer,
+    discover_antigravity_server,
     read_descendant_snapshot,
     read_trajectory,
 )
@@ -368,3 +372,152 @@ async def test_transport_descendant_snapshot_cancel_and_close_safety(tmp_path: P
         await transport.close()
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_discover_antigravity_server_hub_json_ordering_and_validation(tmp_path: Path) -> None:
+    daemon_dir = tmp_path / "daemon"
+    daemon_dir.mkdir()
+    live_token = f"live-{tmp_path.name}"
+    _ = (daemon_dir / "hub_100.json").write_text("{not-json", encoding="utf-8")
+    _ = (daemon_dir / "hub_110.json").write_text("[1, 2, 3]", encoding="utf-8")
+    _ = (daemon_dir / "hub_120.json").write_text(
+        json.dumps({"httpPort": 12000, "csrfToken": "   "}), encoding="utf-8"
+    )
+    _ = (daemon_dir / "hub_130.json").write_text(
+        json.dumps({"httpPort": True, "csrfToken": "bool-port"}), encoding="utf-8"
+    )
+    _ = (daemon_dir / "hub_140.json").write_text(
+        json.dumps({"pid": 99999, "httpPort": 14000, "csrfToken": "dead-pid"}), encoding="utf-8"
+    )
+    _ = (daemon_dir / "hub_150.json").write_text(
+        json.dumps({"pid": True, "httpPort": 15000, "csrfToken": "bool-pid"}), encoding="utf-8"
+    )
+    _ = (daemon_dir / "hub_160.json").write_text(
+        json.dumps({"pid": 4242, "httpPort": 16000, "csrfToken": "unresponsive"}), encoding="utf-8"
+    )
+    _ = (daemon_dir / "hub_170.json").write_text(
+        json.dumps({"httpPort": 17000, "csrfToken": live_token}), encoding="utf-8"
+    )
+    _ = (daemon_dir / "hub_180.json").write_text(
+        json.dumps({"pid": 4242, "httpPort": 18000, "csrfToken": "later-server"}), encoding="utf-8"
+    )
+
+    checked_pids: list[int] = []
+    probed: list[tuple[AntigravityServer, float]] = []
+
+    def fake_pid_exists(pid: int) -> bool:
+        checked_pids.append(pid)
+        return pid == 4242
+
+    def fake_probe(candidate: AntigravityServer, timeout: float) -> bool:
+        probed.append((candidate, timeout))
+        return candidate.csrf_token == live_token
+
+    def unexpected_process_iter(_attrs: list[str]) -> list[psutil.Process]:
+        raise AssertionError("process_iter fallback should not run when hub_*.json succeeds")
+
+    found = discover_antigravity_server(
+        timeout=2.0,
+        daemon_dir=daemon_dir,
+        pid_exists=fake_pid_exists,
+        probe=fake_probe,
+        process_iter=unexpected_process_iter,
+    )
+    assert found == AntigravityServer(address="127.0.0.1:17000", csrf_token=live_token)
+    assert checked_pids == [99999, 4242]
+    assert [srv.address for srv, _ in probed] == ["127.0.0.1:16000", "127.0.0.1:17000"]
+
+
+def test_discover_antigravity_server_real_http_hub_json_via_home_dir(tmp_path: Path) -> None:
+    seen_tokens: list[str | None] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            _ = self.rfile.read(length)
+            seen_tokens.append(self.headers.get("x-codeium-csrf-token"))
+            body = json.dumps({"workspaceInfos": []}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            _ = self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:
+            del format, args
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    port = httpd.server_address[1]
+    token = f"real-hub-{port}"
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        daemon_dir = tmp_path / ".gemini" / "antigravity" / "daemon"
+        daemon_dir.mkdir(parents=True)
+        _ = (daemon_dir / f"hub_{port}.json").write_text(
+            json.dumps(
+                {
+                    "pid": os.getpid(),
+                    "httpPort": port,
+                    "httpsPort": port + 1,
+                    "lsVersion": "2.41.1",
+                    "csrfToken": token,
+                }
+            ),
+            encoding="utf-8",
+        )
+        found = discover_antigravity_server(home_dir=tmp_path)
+        assert found == AntigravityServer(address=f"127.0.0.1:{port}", csrf_token=token)
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+    assert seen_tokens == [token]
+
+
+@dataclass(frozen=True)
+class _FakeAddr:
+    port: int
+
+
+@dataclass(frozen=True)
+class _FakeConn:
+    status: str
+    laddr: _FakeAddr | None
+
+
+@dataclass(frozen=True)
+class _FakeProc:
+    info: dict[str, object]
+    conns: list[_FakeConn]
+
+    def net_connections(self, kind: str = "inet") -> list[_FakeConn]:
+        del kind
+        return self.conns
+
+
+def test_discover_antigravity_server_falls_back_to_process_iter_and_errors(tmp_path: Path) -> None:
+    missing_daemon_dir = tmp_path / "missing-daemon"
+    proc_token = f"proc-{tmp_path.name}"
+    fake_proc = _FakeProc(
+        info={
+            "pid": 777,
+            "name": "language_server_macos_arm",
+            "cmdline": ["/Applications/Antigravity/language_server", f"--csrf_token={proc_token}"],
+        },
+        conns=[_FakeConn(status=psutil.CONN_LISTEN, laddr=_FakeAddr(port=41234))],
+    )
+
+    found = discover_antigravity_server(
+        daemon_dir=missing_daemon_dir,
+        probe=lambda candidate, _timeout: candidate.csrf_token == proc_token,
+        process_iter=lambda _attrs: [fake_proc],
+    )
+    assert found == AntigravityServer(address="127.0.0.1:41234", csrf_token=proc_token)
+
+    with pytest.raises(RuntimeError, match="No running Antigravity language_server"):
+        _ = discover_antigravity_server(
+            daemon_dir=missing_daemon_dir,
+            probe=lambda _candidate, _timeout: False,
+            process_iter=lambda _attrs: [],
+        )

@@ -16,7 +16,7 @@ from base.lm.harness.session import AttachedRuntimeAdapter
 
 from .bridge_state import BridgeState, BridgeStateStore
 from .mcp_client import McpRpcError, McpStreamableClient
-from .projector import TranscriptProjector
+from .projector import TranscriptProjector, read_eof_cursor
 
 _log = logging.getLogger(__name__)
 
@@ -48,6 +48,7 @@ class ExternalBridgeConfig:
     reconnect_max_s: float = 15.0
     ack_timing: Literal["before", "after"] = "after"
     auto_display_final: bool = True
+    start_from_end: bool = False
 
 
 @dataclass(slots=True)
@@ -106,12 +107,25 @@ class ExternalBridgeService:
         _ = await self.mcp.initialize()
         alias, agent_uuid = await self._resolve_identity(state)
         _ = await self.adapter.bind(self.config.session_id)
+        transcript_offset = state.transcript_offset
+        transcript_inode = state.transcript_inode
+        if (
+            self.config.start_from_end
+            and state.transcript_inode is None
+            and state.transcript_offset == 0
+            and self.config.transcript_path.exists()
+        ):
+            eof_cursor = read_eof_cursor(self.config.transcript_path)
+            if eof_cursor is not None:
+                transcript_offset, transcript_inode = eof_cursor
         self._state = replace(
             state,
             provider=self.adapter.provider,
             agent_alias=alias,
             agent_uuid=agent_uuid,
             session_id=self.config.session_id,
+            transcript_offset=transcript_offset,
+            transcript_inode=transcript_inode,
         )
         self.state_store.save(self._state)
         return self._state
