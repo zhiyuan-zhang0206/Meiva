@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from services.agent_runner.agent_host.invocation.owner_runtime.config import (
+from services.agent_runner.agent_host.invocation.host_runtime.config import (
     PeerConfig,
     read_node_key,
 )

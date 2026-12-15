@@ -39,10 +39,10 @@ from .work_record import project_work_record
 # meiva:link base/lm/harness/docs/owner-turn.md
 
 
-class ClaudeOwnerRecordError(RuntimeError): ...
+class ClaudeHostRecordError(RuntimeError): ...
 
 
-class ClaudeOwnerRecord(BaseModel):
+class ClaudeHostRecord(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
     version: Literal[1] = 1
@@ -61,7 +61,7 @@ class ClaudeOwnerRecord(BaseModel):
         return self
 
 
-def prove_owner_turn(
+def prove_host_turn(
     home: Path,
     workspace: Path,
     session: str,
@@ -69,15 +69,15 @@ def prove_owner_turn(
     *,
     floor: ClaudeRecordFloor | None = None,
     input_keys: tuple[str, ...] = (),
-) -> ClaudeOwnerRecord:
+) -> ClaudeHostRecord:
     data = read_claude_record_append(
         home, workspace, session, floor=floor, max_bytes=MAX_BLOCK_BYTES
     )
     if isinstance(data, LocatorMiss):
-        raise ClaudeOwnerRecordError(f"Claude appended record could not be verified: {data.reason}")
+        raise ClaudeHostRecordError(f"Claude appended record could not be verified: {data.reason}")
     attempt = InputAttempt(RecordBinding(session, session, 1), input_key, input_key)
     if input_keys and (input_keys[0] != input_key or len(set(input_keys)) != len(input_keys)):
-        raise ClaudeOwnerRecordError("Claude steering receipt sequence is invalid")
+        raise ClaudeHostRecordError("Claude steering receipt sequence is invalid")
     observed = inspect_claude_append(data, attempt, steered=input_keys[1:])
     stop = observed.seal_row
     if (
@@ -86,11 +86,11 @@ def prove_owner_turn(
         or not isinstance(observed.reconciled.output, ConfirmedOutput)
         or observed.input_row.uuid != key_uuid(input_key)
     ):
-        raise ClaudeOwnerRecordError(
+        raise ClaudeHostRecordError(
             "Claude record does not prove this turn's input and closing row"
         )
     start = floor.offset if floor is not None else 0
-    return ClaudeOwnerRecord(
+    return ClaudeHostRecord(
         session_id=session,
         turn_id=observed.input_row.uuid,
         stop_id=stop.uuid,
@@ -101,19 +101,19 @@ def prove_owner_turn(
     )
 
 
-def read_owner_reply(home: Path, workspace: Path, evidence: ClaudeOwnerRecord) -> str:
+def read_host_reply(home: Path, workspace: Path, evidence: ClaudeHostRecord) -> str:
     rows = _sealed_rows(home, workspace, evidence)
     return _reply_text(rows, evidence, _stop_message(rows[-1], evidence))
 
 
 def read_claude_sealed_rows(
-    home: Path, workspace: Path, evidence: ClaudeOwnerRecord
+    home: Path, workspace: Path, evidence: ClaudeHostRecord
 ) -> tuple[RecordRow, ...]:
     return _sealed_rows(home, workspace, evidence)
 
 
 def read_claude_input_timestamp(
-    home: Path, workspace: Path, evidence: ClaudeOwnerRecord, input_key: str
+    home: Path, workspace: Path, evidence: ClaudeHostRecord, input_key: str
 ) -> str | None:
     rows = _sealed_rows(home, workspace, evidence)
     anchor = _sealed_input(rows, evidence, input_key)
@@ -127,7 +127,7 @@ def read_claude_input_timestamp(
 def read_claude_reply_with_work(
     home: Path,
     workspace: Path,
-    evidence: ClaudeOwnerRecord,
+    evidence: ClaudeHostRecord,
     input_key: str,
     *,
     public_text: Callable[[str], str | None],
@@ -151,7 +151,7 @@ def read_claude_reply_with_work(
     )
 
 
-def _sealed_rows(home: Path, workspace: Path, evidence: ClaudeOwnerRecord) -> tuple[RecordRow, ...]:
+def _sealed_rows(home: Path, workspace: Path, evidence: ClaudeHostRecord) -> tuple[RecordRow, ...]:
     read_start = max(0, evidence.start - 1)
     span = read_record_span(
         home,
@@ -162,18 +162,18 @@ def _sealed_rows(home: Path, workspace: Path, evidence: ClaudeOwnerRecord) -> tu
         max_bytes=MAX_BLOCK_BYTES + 1,
     )
     if isinstance(span, LocatorMiss) or (evidence.start and span[:1] != b"\n"):
-        raise ClaudeOwnerRecordError("Claude reply record no longer matches its sealed span")
+        raise ClaudeHostRecordError("Claude reply record no longer matches its sealed span")
     data = span[evidence.start - read_start :]
     if sha256(data).hexdigest() != evidence.digest:
-        raise ClaudeOwnerRecordError("Claude reply record no longer matches its sealed span")
+        raise ClaudeHostRecordError("Claude reply record no longer matches its sealed span")
     rows = jsonl_rows(data)
     if isinstance(rows, Indeterminate) or not rows:
-        raise ClaudeOwnerRecordError("Claude reply record cannot be decoded")
+        raise ClaudeHostRecordError("Claude reply record cannot be decoded")
     return rows
 
 
 def _sealed_input(
-    rows: tuple[RecordRow, ...], evidence: ClaudeOwnerRecord, input_key: str
+    rows: tuple[RecordRow, ...], evidence: ClaudeHostRecord, input_key: str
 ) -> RowRef | None:
     root = evidence.input_keys[0] if evidence.input_keys else input_key
     if key_uuid(root) != evidence.turn_id or (
@@ -200,7 +200,7 @@ def _sealed_input(
     return joined if joined is not None and anchor.offset < joined.offset < stop.offset else None
 
 
-def _stop_message(stop: RecordRow, evidence: ClaudeOwnerRecord) -> str:
+def _stop_message(stop: RecordRow, evidence: ClaudeHostRecord) -> str:
     message = stop.fields.get("message")
     _, entries = parse_row(ParseState(), stop.fields, line=stop.offset)
     if (
@@ -210,11 +210,11 @@ def _stop_message(stop: RecordRow, evidence: ClaudeOwnerRecord) -> str:
         or not isinstance(message_id := message.get("id"), str)
         or not any(isinstance(entry, TurnEnd) for entry in entries)
     ):
-        raise ClaudeOwnerRecordError("Claude reply record has an unexpected closing row")
+        raise ClaudeHostRecordError("Claude reply record has an unexpected closing row")
     return message_id
 
 
-def _reply_text(rows: Sequence[RecordRow], evidence: ClaudeOwnerRecord, message_id: str) -> str:
+def _reply_text(rows: Sequence[RecordRow], evidence: ClaudeHostRecord, message_id: str) -> str:
     texts: list[str] = []
     seen_input = False
     for row in rows:
@@ -229,7 +229,7 @@ def _reply_text(rows: Sequence[RecordRow], evidence: ClaudeOwnerRecord, message_
                 entry.text for entry in entries if isinstance(entry, AgentText) and entry.complete
             )
     if not seen_input:
-        raise ClaudeOwnerRecordError("Claude reply record has no matching input")
+        raise ClaudeHostRecordError("Claude reply record has no matching input")
     return "\n".join(texts)
 
 

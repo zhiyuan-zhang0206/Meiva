@@ -18,7 +18,7 @@ from gateway.http.tests.node_fixture import (
     operator_key,
     serve_fixture,
     start_gateway,
-    start_owner,
+    start_host,
 )
 from gateway.http.tests.node_operator_fixture import configure_operator_relay, operator_grant
 
@@ -125,7 +125,7 @@ def _agy_fixture(config: dict[str, JsonValue], target: Path, *, record_delayed: 
     home.mkdir()
     executable = home / "agy"
     fixture = files("services.agent_runner.agent_host.invocation.provider.tests").joinpath(
-        "owner_agy_cli.py"
+        "host_agy_cli.py"
     )
     _ = executable.write_text(f"#!{sys.executable}\n{fixture.read_text(encoding='utf-8')}")
     executable.chmod(0o700)
@@ -250,7 +250,7 @@ async def test_work_steps_use_scoped_sse_and_survive_owner_restart(
     local = f"http://127.0.0.1:{target_gateway}"
 
     async with (
-        serve_fixture(source, "origin.log", partial(start_owner, source, origin)),
+        serve_fixture(source, "origin.log", partial(start_host, source, origin)),
         serve_fixture(
             source, "ingress.log", partial(start_gateway, source, source_gateway, source_port)
         ),
@@ -263,7 +263,7 @@ async def test_work_steps_use_scoped_sse_and_survive_owner_restart(
             client, f"{ingress}{_TIMELINE}", lambda response: response.status_code == 401
         )
         client.headers["Authorization"] = f"Bearer {GATEWAY_TOKEN}"
-        async with serve_fixture(target, "owner.log", partial(start_owner, target, owner)):
+        async with serve_fixture(target, "owner.log", partial(start_host, target, owner)):
             _ = await get_when(
                 client, f"{ingress}{_TIMELINE}", lambda response: response.status_code == 200
             )
@@ -286,7 +286,7 @@ async def test_work_steps_use_scoped_sse_and_survive_owner_restart(
         def settled(response: httpx.Response) -> bool:
             return response.status_code == 200 and _rows(response) == before
 
-        async with serve_fixture(target, "reopened.log", partial(start_owner, target, owner)):
+        async with serve_fixture(target, "reopened.log", partial(start_host, target, owner)):
             assert _rows(await get_when(client, f"{local}{_TIMELINE}", settled)) == before
             assert _rows(await get_when(client, f"{ingress}{_TIMELINE}", settled)) == before
             assert (await client.get(f"{ingress}{_AGENT}/timeline?generation=1")).status_code == 409

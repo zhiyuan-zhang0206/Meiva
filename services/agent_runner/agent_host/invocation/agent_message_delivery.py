@@ -57,7 +57,7 @@ from .agent_message_wire import (
     redirect_body,
     signed_message_packet,
 )
-from .owner_local import OwnerLocalWrites
+from .host_local import HostLocalWrites
 
 PeerMessageExchange = Callable[[AgentMessagePacket], Awaitable[AgentMessagePacket]]
 
@@ -81,7 +81,7 @@ class AgentMessageBatch:
 
 @dataclass(frozen=True, slots=True)
 class AgentMessageDelivery:
-    writes: OwnerLocalWrites
+    writes: HostLocalWrites
     sign: Callable[[bytes], bytes]
     wake_outbox: Callable[[UUID], None] | None = None
 

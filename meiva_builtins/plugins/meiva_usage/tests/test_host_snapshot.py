@@ -11,7 +11,7 @@ from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance, 
 from base.sessions.pty.screen import PtyScreen
 from meiva_builtins.plugins.meiva_usage.host_snapshot import build_snapshot, publish_snapshot
 from meiva_builtins.plugins.meiva_usage.types import UsageProbeError
-from services.agent_runner.agent_host.invocation.owner_runtime.host_db import (
+from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
     ensure_host_db,
     host_db_connection,
     read_outbox_since,

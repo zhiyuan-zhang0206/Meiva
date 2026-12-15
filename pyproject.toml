@@ -999,16 +999,16 @@ root = "scripts/structure/tests"
 root = "scripts/verify/tests"
 
 [[tool.pyright.executionEnvironments]]
+root = "services/agent_runner/agent_host/invocation/host_runtime/host_db/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "services/agent_runner/agent_host/invocation/host_runtime/interactions/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "services/agent_runner/agent_host/invocation/host_runtime/tests"
+
+[[tool.pyright.executionEnvironments]]
 root = "services/agent_runner/agent_host/invocation/host_schedules/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/agent_runner/agent_host/invocation/owner_runtime/host_db/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/agent_runner/agent_host/invocation/owner_runtime/interactions/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/agent_runner/agent_host/invocation/owner_runtime/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "services/agent_runner/agent_host/invocation/provider/tests"

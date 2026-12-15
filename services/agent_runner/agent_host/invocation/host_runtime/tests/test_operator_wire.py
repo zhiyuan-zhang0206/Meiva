@@ -1,0 +1,331 @@
+import hashlib
+from contextlib import AsyncExitStack, asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from threading import Lock
+from typing import TYPE_CHECKING
+from uuid import UUID
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
+
+import httpx
+import pytest
+from pydantic import TypeAdapter, ValidationError
+
+from base.agents.inbox.host_write import OriginPrincipal
+from base.agents.to_user.steps.host_store import write_agent_steps
+from base.api_contracts.agent_contract import Harness
+from base.api_contracts.user_delivery import AgentStepsSnapshot, StepItemIn
+from base.cluster.authority.peer_contract.membership_store import MembershipLog
+from base.cluster.authority.peer_contract.placement import LinkKind
+from base.cluster.authority.peer_contract.tests.signing import (
+    AGENT,
+    CLUSTER,
+    KEYS,
+    OPERATOR,
+    public_key,
+    signed_link,
+    signed_membership,
+    verify_document,
+)
+from base.cluster.authority.peer_contract.trust import canonical_json
+from base.lm.pricing import PriceBook
+from base.lm.pricing.archive import load_archive
+from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
+from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_runtime.interactions.steps import HostSteps
+from services.agent_runner.agent_host.invocation.host_runtime.interactions.usage_ledger import (
+    HostUsageLedgerService,
+    upsert_usage_rows,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_activity import (
+    OperatorActivity,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_relay import (
+    OperatorRelay,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_wire import (
+    OPERATOR_PEER_PATH,
+    LiveOperatorAgent,
+    OperatorPeerGrant,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.routes import (
+    LocalRoutes,
+    local_operator_routes,
+)
+from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
+from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HostTurnInput,
+    HostTurnResult,
+)
+from services.agent_runner.agent_host.invocation.provider.usage_record import price_usage_row
+from services.agent_runner.browser_http.app import create_browser_app
+from services.agent_runner.browser_http.server import local_route_caller
+
+_NOW = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
+_RELAY_AGENT = UUID("0190a000-0000-7000-8000-000000000305")
+_JSON_OBJ = TypeAdapter(dict[str, object])
+
+
+class _NoWake:
+    def wake(self, agent: UUID) -> None:
+        _ = agent
+
+
+def _no_schedules(_agent: UUID, _generation: int) -> tuple[()]:
+    return ()
+
+
+async def _no_execute(_request: HostTurnInput) -> HostTurnResult:
+    raise AssertionError("not executed")
+
+
+def _build_node(home: Path, node_name: str, *, owner_node: str) -> HostLocalWrites:
+    home.mkdir(parents=True, exist_ok=True)
+    membership = signed_membership()
+    log = MembershipLog(
+        CLUSTER, public_key(KEYS[OPERATOR]), verify_document(membership).revision.digest
+    )
+    node = HostLocalNode(home, home / "node.db", log, node_name, False, 2, Lock())
+    writes = HostLocalWrites(node, lambda _principal, _agent: True, _NoWake())
+    writes.append_membership(membership)
+    (home / str(_RELAY_AGENT)).mkdir(parents=True, exist_ok=True)
+    origin = signed_link(
+        index=0,
+        host=owner_node,
+        kind=LinkKind.ORIGIN,
+        previous=None,
+        signer=OPERATOR,
+        agent=_RELAY_AGENT,
+    )
+    if node_name == owner_node:
+        writes.activate(_RELAY_AGENT, (origin,))
+    else:
+        writes.observe(_RELAY_AGENT, (origin,))
+    return writes
+
+
+def _build_remote_owner_relay(tmp_path: Path, grant: OperatorPeerGrant) -> OperatorRelay:
+    writes_b = _build_node(tmp_path / "node-b", "mini", owner_node="mini")
+    prices = PriceBook(load_archive(), {})
+    with writes_b.local_turn_transaction(_RELAY_AGENT, write=True) as (conn, _):
+        _ = write_agent_steps(
+            conn,
+            [
+                StepItemIn(title="Collect metrics", status="done"),
+                StepItemIn(
+                    title="Await deploy", status="blocked", blocked_reason="Operator approval"
+                ),
+            ],
+            now=_NOW,
+        )
+        _ = upsert_usage_rows(
+            conn,
+            [
+                price_usage_row(
+                    call_id="mini-30m",
+                    turn_inbox_id=1,
+                    occurred_at=_NOW - timedelta(minutes=30),
+                    source="claude_code",
+                    raw_model="claude-sonnet-5-5",
+                    calls=1,
+                    tokens_in=10_000,
+                    tokens_out=1_000,
+                    tokens_reasoning=0,
+                    cache_read=5_000,
+                    cache_write_5m=0,
+                    cache_write_1h=0,
+                    cache_write_30m=0,
+                    prices=prices,
+                ),
+                price_usage_row(
+                    call_id="mini-5h",
+                    turn_inbox_id=2,
+                    occurred_at=_NOW - timedelta(hours=5),
+                    source="codex",
+                    raw_model="gpt-6-sol",
+                    calls=1,
+                    tokens_in=4_000,
+                    tokens_out=500,
+                    tokens_reasoning=0,
+                    cache_read=2_000,
+                    cache_write_5m=0,
+                    cache_write_1h=0,
+                    cache_write_30m=0,
+                    prices=prices,
+                ),
+            ],
+        )
+    usage_b = HostUsageLedgerService(
+        writes=writes_b,
+        now=lambda: _NOW,
+        resolve_harness=lambda _agent, _harness: None,
+        lookup_alias=lambda _agent: 405,
+    )
+    routes_b = LocalRoutes(
+        writes_b,
+        HostTurnExecutor(writes_b, _no_execute, lambda: _NOW),
+        {_RELAY_AGENT: Harness.CLAUDE_CODE},
+        OriginPrincipal(f"operator:{writes_b.node.membership.cluster_id}"),
+        {},
+        0,
+        {},
+        {},
+        steps=HostSteps(writes_b, lambda: _NOW),
+        usage_activity=lambda agent, hours, authorize: usage_b.query_activity(
+            agent, hours=hours, authorize=authorize
+        ),
+    )
+    activity_b = OperatorActivity(
+        writes_b, {_RELAY_AGENT: Harness.CLAUDE_CODE}, None, _no_schedules, {}, {}, lambda _: 0
+    )
+    return OperatorRelay(
+        writes_b,
+        routes_b.apply_operator,
+        (grant,),
+        None,
+        lambda: _NOW,
+        activity_b.read,
+        activity_b.children,
+    )
+
+
+def test_host_model_is_optional_and_preserves_explicit_default_effort() -> None:
+    row: dict[str, object] = {
+        "agent": str(AGENT),
+        "generation": 0,
+        "harness": "codex",
+        "node": "mini",
+        "capabilities": {"submit": True, "stop": True},
+    }
+    current = LiveOperatorAgent.model_validate_json(canonical_json(row))
+    assert "host_model" not in current.model_dump(mode="json")
+
+    facts = {"model": "gpt-5.6", "reasoning_effort": None}
+    current = LiveOperatorAgent.model_validate_json(canonical_json({**row, "host_model": facts}))
+    assert current.model_dump(mode="json")["host_model"] == facts
+    for invalid in (
+        {"model": "gpt-5.6"},
+        {"model": " ", "reasoning_effort": None},
+        {**facts, "credential": "not-display-metadata"},
+    ):
+        with pytest.raises(ValidationError):
+            _ = LiveOperatorAgent.model_validate_json(
+                canonical_json({**row, "host_model": invalid})
+            )
+
+
+@asynccontextmanager
+async def _relay_http(
+    tmp_path: Path, grant: OperatorPeerGrant
+) -> "AsyncGenerator[httpx.AsyncClient]":
+    relay_b = _build_remote_owner_relay(tmp_path, grant)
+    writes_a = _build_node(tmp_path / "node-a", "air", owner_node="mini")
+
+    async def peer_handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == OPERATOR_PEER_PATH
+        status, body, content_type = await relay_b.receive(request.content)
+        return httpx.Response(
+            status, stream=httpx.ByteStream(body), headers={"Content-Type": content_type}
+        )
+
+    async with AsyncExitStack() as stack:
+        client = await stack.enter_async_context(
+            httpx.AsyncClient(transport=httpx.MockTransport(peer_handler))
+        )
+        exchange = AgentMessagePeerExchange(client, lambda _node: httpx.URL("https://mini.local"))
+        routes_a = LocalRoutes(
+            writes_a,
+            HostTurnExecutor(writes_a, _no_execute, lambda: _NOW),
+            {},
+            OriginPrincipal(f"operator:{writes_a.node.membership.cluster_id}"),
+            {},
+            0,
+            {},
+            {},
+        )
+        activity_a = OperatorActivity(writes_a, {}, None, _no_schedules, {}, {}, lambda _: 0)
+        relay_a = OperatorRelay(
+            writes_a,
+            routes_a.apply_operator,
+            (grant,),
+            exchange,
+            lambda: _NOW,
+            activity_a.read,
+            activity_a.children,
+        )
+        token = "t" * 40
+        app = create_browser_app(
+            local_route_caller(local_operator_routes(routes_a, None, relay_a)),
+            gateway_token_digest=hashlib.sha256(token.encode("ascii")).hexdigest(),
+            monotonic=lambda: 100.0,
+            wall_clock=_NOW.timestamp,
+            mint_session=lambda: "s" * 40,
+        )
+        yield await stack.enter_async_context(
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://127.0.0.1:8280",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        )
+
+
+async def test_cross_node_browser_http_activity_relay(tmp_path: Path) -> None:
+    grant = OperatorPeerGrant(
+        domain="meiva.operator-peer-grant.v1",
+        cluster=CLUSTER,
+        ingress="air",
+        audience="mini",
+        agent=_RELAY_AGENT,
+        generation=0,
+        actions=("timeline",),
+    )
+    async with _relay_http(tmp_path, grant) as http:
+        r_1h = await http.get(f"/api/node/agents/{_RELAY_AGENT}/activity?hours=1&generation=0")
+        assert r_1h.status_code == 200
+        data_1h = _JSON_OBJ.validate_json(r_1h.content)
+        cost_1h = data_1h["cost"]
+        assert isinstance(cost_1h, dict)
+        assert (data_1h["agent_id"], data_1h["window_hours"], cost_1h["llm_calls"]) == (405, 1, 1)
+        assert (cost_1h["tokens_in"], cost_1h["cache_hit_pct"]) == (10_000, 50.0)
+        assert isinstance(cost_1h["cost_usd_subscription"], float)
+        assert cost_1h["cost_usd_subscription"] > 0
+
+        r_all = await http.get(f"/api/node/agents/{_RELAY_AGENT}/activity?generation=0")
+        assert r_all.status_code == 200
+        data_all = _JSON_OBJ.validate_json(r_all.content)
+        cost_all = data_all["cost"]
+        assert isinstance(cost_all, dict)
+        assert (data_all["window_hours"], data_all["applied_window_hours"]) == (None, None)
+        assert (cost_all["llm_calls"], cost_all["tokens_in"], cost_all["tokens_out"]) == (
+            2,
+            14_000,
+            1_500,
+        )
+
+
+async def test_cross_node_browser_http_steps_relay(tmp_path: Path) -> None:
+    grant = OperatorPeerGrant(
+        domain="meiva.operator-peer-grant.v1",
+        cluster=CLUSTER,
+        ingress="air",
+        audience="mini",
+        agent=_RELAY_AGENT,
+        generation=0,
+        actions=("timeline",),
+    )
+    async with _relay_http(tmp_path, grant) as http:
+        r_steps = await http.get(f"/api/node/agents/{_RELAY_AGENT}/steps?generation=0")
+        assert r_steps.status_code == 200
+        snap = AgentStepsSnapshot.model_validate_json(r_steps.content)
+        assert [step.title for step in snap.steps] == ["Collect metrics", "Await deploy"]
+        assert snap.steps[1].blocked_reason == "Operator approval"
+        assert snap.updated_at == _NOW
+
+        r_stale = await http.get(f"/api/node/agents/{_RELAY_AGENT}/steps?generation=99")
+        assert r_stale.status_code == 409
+
+        r_unscoped = await http.get(f"/api/node/agents/{_RELAY_AGENT}/steps")
+        assert r_unscoped.status_code == 404

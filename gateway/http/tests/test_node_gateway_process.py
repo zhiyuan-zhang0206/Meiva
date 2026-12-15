@@ -37,7 +37,7 @@ from gateway.http.tests.node_fixture import (
     get_when,
     serve_fixture,
     start_gateway,
-    start_owner,
+    start_host,
 )
 from gateway.http.tests.node_fixture import (
     operator_key as _node_key,
@@ -135,7 +135,7 @@ async def test_node_operator_keyspace_preserves_receipts_and_refuses_old_keys(
     home = tmp_path.resolve()
     owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
     config = configure_node(home, owner_port)
-    owner = partial(start_owner, home, config)
+    owner = partial(start_host, home, config)
     _ = (home / "operator.json").write_text(
         json.dumps(
             {
@@ -241,7 +241,7 @@ async def test_prefix_replies_keep_only_explicit_public_text_across_owner_restar
     home = tmp_path.resolve()
     owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
     config = configure_node(home, owner_port, user_delivery_mode="prefix")
-    owner = partial(start_owner, home, config)
+    owner = partial(start_host, home, config)
     async with (
         serve_fixture(home, "gateway.log", partial(start_gateway, home, gateway_port, owner_port)),
         httpx.AsyncClient(
@@ -367,7 +367,7 @@ async def test_node_gateway_cold_boot_resume_and_replay(
     home = tmp_path.resolve()
     owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
     config = configure_node(home, owner_port)
-    owner = partial(start_owner, home, config)
+    owner = partial(start_host, home, config)
     async with (
         serve_fixture(home, "gateway.log", partial(start_gateway, home, gateway_port, owner_port)),
         httpx.AsyncClient(
@@ -496,7 +496,7 @@ async def test_operator_cli_alias_uuid_replay_and_gateway_failure(
         code, out, error = await _operator_cli(home, "ls")
         assert (code, out, error) == (1, "", "meiva agents: Node gateway returned HTTP 503\n")
 
-        async with serve_fixture(home, "owner.log", partial(start_owner, home, config)):
+        async with serve_fixture(home, "owner.log", partial(start_host, home, config)):
             _ = await get_when(web, roster_path, lambda response: response.status_code == 200)
             code, out, error = await _operator_cli(home, "ls", "--query", "42")
             assert (code, error) == (0, "")
@@ -548,7 +548,7 @@ async def test_node_gateway_works_with_peer_interface_absent(
     }
     _ = config.write_text(json.dumps(node), encoding="utf-8")
     async with (
-        serve_fixture(home, "owner.log", partial(start_owner, home, config)),
+        serve_fixture(home, "owner.log", partial(start_host, home, config)),
         serve_fixture(home, "gateway.log", partial(start_gateway, home, gateway_port, owner_port)),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
@@ -574,7 +574,7 @@ async def test_owner_shutdown_drains_active_turn_without_picking_up_queued_input
     config = configure_node(home, owner_port)
     provider = home / ".claude"
     async with (
-        serve_fixture(home, "owner.log", partial(start_owner, home, config)) as owner,
+        serve_fixture(home, "owner.log", partial(start_host, home, config)) as owner,
         serve_fixture(home, "gateway.log", partial(start_gateway, home, gateway_port, owner_port)),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
@@ -639,7 +639,7 @@ async def test_stopping_a_claimed_turn_over_http_survives_cold_boot(
 ) -> None:
     home, provider = tmp_path.resolve(), tmp_path.resolve() / ".claude"
     owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
-    owner = partial(start_owner, home, configure_node(home, owner_port))
+    owner = partial(start_host, home, configure_node(home, owner_port))
     timeline, roster = f"{_AGENT_ROUTE}/timeline", "/api/node/agents"
     headers = {"Authorization": f"Bearer {GATEWAY_TOKEN}"}
     async with (
@@ -717,7 +717,7 @@ async def _probe_harness_sdk(home: Path, unused_tcp_port_factory: Callable[[], i
     owner_port, gateway_port, peer_port = (unused_tcp_port_factory() for _ in range(3))
     config = configure_node(home, owner_port, sdk_peer_port=peer_port, legacy_aliases=True)
     async with (
-        serve_fixture(home, "owner.log", partial(start_owner, home, config)),
+        serve_fixture(home, "owner.log", partial(start_host, home, config)),
         serve_fixture(home, "gateway.log", partial(start_gateway, home, gateway_port, owner_port)),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",

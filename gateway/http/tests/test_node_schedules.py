@@ -24,9 +24,9 @@ from gateway.http.tests.node_fixture import (
     get_when,
     serve_fixture,
     start_gateway,
-    start_owner,
+    start_host,
 )
-from services.agent_runner.agent_host.invocation.owner_runtime.host_db import (
+from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
     ExternalScheduleStore,
     ensure_host_db,
     host_db_connection,
@@ -246,7 +246,7 @@ async def _run_node_schedules_scenario(
     route = "/api/node/schedules"
     async with AsyncExitStack() as stack:
         mini_proc = await stack.enter_async_context(
-            serve_fixture(mini, "owner.log", partial(start_owner, mini, mini_cfg))
+            serve_fixture(mini, "owner.log", partial(start_host, mini, mini_cfg))
         )
         gw_proc = await stack.enter_async_context(
             serve_fixture(
@@ -255,7 +255,7 @@ async def _run_node_schedules_scenario(
         )
         air_stack = await stack.enter_async_context(AsyncExitStack())
         air_proc = await air_stack.enter_async_context(
-            serve_fixture(air, "owner.log", partial(start_owner, air, air_cfg))
+            serve_fixture(air, "owner.log", partial(start_host, air, air_cfg))
         )
         client = await stack.enter_async_context(
             httpx.AsyncClient(base_url=f"http://127.0.0.1:{gateway_port}", trust_env=False)

@@ -47,7 +47,7 @@ from services.agent_runner.agent_host.invocation.agent_message_wire import (
     AgentMessageScope,
     signed_message_packet,
 )
-from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
+from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 
 _KEY = OperationKey("operation-1")
 
@@ -65,8 +65,8 @@ def _delivery(path: Path, node: str) -> AgentMessageDelivery:
     path.mkdir()
     genesis = signed_membership()
     log = MembershipLog(CLUSTER, public_key(KEYS[OPERATOR]), body_digest(genesis.signing_bytes()))
-    writes = OwnerLocalWrites(
-        OwnerLocalNode(path, path / "node.db", log, node, False, 2, Lock()),
+    writes = HostLocalWrites(
+        HostLocalNode(path, path / "node.db", log, node, False, 2, Lock()),
         lambda _principal, _target: True,
         _NoWake(),
     )

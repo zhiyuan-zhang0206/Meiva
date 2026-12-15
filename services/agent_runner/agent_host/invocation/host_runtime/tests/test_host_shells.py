@@ -1,0 +1,474 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import sys
+from collections.abc import AsyncGenerator
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
+from datetime import UTC, datetime, timedelta
+from itertools import count
+from pathlib import Path
+from threading import Lock
+from uuid import UUID
+
+import pytest
+
+from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
+from base.agents.incarnation.host_sdk import AllocateShellSession
+from base.api_contracts.agent_contract import Harness
+from base.cluster.authority.peer_contract.membership_store import MembershipLog
+from base.cluster.authority.peer_contract.tests.signing import (
+    AGENT,
+    CLUSTER,
+    KEYS,
+    OTHER_AGENT,
+    public_key,
+    signed_membership,
+    signed_origin,
+    verify_document,
+)
+from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
+from base.paths import repo_root, run_dir
+from base.sessions.backend import PtySessionBackend
+from base.sessions.pty.client import PtyClientConfig
+from base.sessions.pty.paths import service_socket_path
+from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_runtime.host_sdk import (
+    HostSDKServer,
+    host_sdk_socket_path,
+    serve_host_sdk,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.interactions.host_shells import (
+    HostShells,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_activity import (
+    OperatorActivity,
+    WorkerIdentity,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_wire import (
+    LiveOperations,
+)
+from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
+from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HostTurnInput,
+    HostTurnResult,
+)
+
+
+class _Clock:
+    def __init__(self, current: datetime) -> None:
+        self.current = current
+
+    def now(self) -> datetime:
+        return self.current
+
+    def advance(self, seconds: float) -> None:
+        self.current += timedelta(seconds=seconds)
+
+
+class _WakeRecorder:
+    def __init__(self) -> None:
+        self.woken: list[UUID] = []
+
+    def wake(self, agent: UUID) -> None:
+        self.woken.append(agent)
+
+
+def _owner(home: Path, waker: _WakeRecorder) -> HostLocalWrites:
+    (home / str(AGENT)).mkdir(parents=True, exist_ok=True)
+    run_dir(home).mkdir(parents=True, exist_ok=True)
+    genesis = signed_membership()
+    log = MembershipLog(
+        CLUSTER, public_key(KEYS["operator"]), verify_document(genesis).revision.digest
+    )
+    node = HostLocalNode(home, home / "node.db", log, "mini", False, 5.0, Lock())
+    writes = HostLocalWrites(node, lambda _origin, agent: agent == AGENT, waker)
+    writes.append_membership(genesis)
+    writes.activate(AGENT, (signed_origin(),))
+    _ = writes.accept(
+        InboundRequest(
+            AGENT,
+            0,
+            OriginPrincipal("operator:fixture"),
+            OperationKey("node-send-v2:0190a000-0000-4a2f-8180-4641140eeb2e"),
+            "chat",
+            "initial turn",
+        )
+    )
+    return writes
+
+
+@asynccontextmanager
+async def _running_turn(writes: HostLocalWrites, clock: _Clock) -> AsyncGenerator[HostTurnInput]:
+    entered: asyncio.Queue[HostTurnInput] = asyncio.Queue()
+    release = asyncio.Event()
+
+    async def execute(turn: HostTurnInput) -> HostTurnResult:
+        entered.put_nowait(turn)
+        _ = await release.wait()
+        return HostTurnResult(
+            harness="meiva",
+            session_id="sess-1",
+            provider_turn_id="turn-1",
+            evidence_ref="ev-1",
+        )
+
+    turns = HostTurnExecutor(writes, execute, clock.now)
+    runner = asyncio.create_task(turns.run_next(AGENT))
+    try:
+        yield await asyncio.wait_for(entered.get(), timeout=5.0)
+    finally:
+        release.set()
+        _ = await asyncio.wait_for(runner, timeout=5.0)
+
+
+@asynccontextmanager
+async def _pty_service(home: Path) -> AsyncGenerator[PtySessionBackend]:
+    run = run_dir(home)
+    run.mkdir(parents=True, exist_ok=True)
+    sock = service_socket_path(run)
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": os.environ.get("HOME", str(home)),
+        "PYTHONPATH": f"{repo_root()}:{os.environ.get('PYTHONPATH', '')}",
+    }
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-m",
+        "services.agent_runner.pty_sessions.daemon",
+        "--home",
+        str(home),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env=env,
+    )
+    try:
+        for _ in range(150):
+            if sock.exists():
+                break
+            await asyncio.sleep(0.05)
+        assert sock.exists(), f"pty-sessions socket did not bind at {sock}"
+        yield PtySessionBackend(PtyClientConfig(socket_path=sock), home)
+    finally:
+        proc.terminate()
+        with suppress(TimeoutError):
+            _ = await asyncio.wait_for(proc.wait(), timeout=5.0)
+        if proc.returncode is None:
+            proc.kill()
+            _ = await asyncio.wait_for(proc.wait(), timeout=2.0)
+
+
+async def _run_codeact_in_turn(
+    sdk: HostSDKServer,
+    turn: HostTurnInput,
+    workspace: Path,
+    action: str,
+    *,
+    disabled: tuple[str, ...] = ("agents", "ui"),
+) -> dict[str, object]:
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": os.environ.get("HOME", str(workspace)),
+        "PYTHONPATH": f"{repo_root()}:{os.environ.get('PYTHONPATH', '')}",
+        HOST_SDK_SOCKET_ENV: str(sdk.path),
+    }
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable,
+        str(Path(__file__).with_name("test_host_shells.py")),
+        action,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env=env,
+    )
+    assert proc.pid is not None
+    with sdk.register_native_child(turn, workspace, proc.pid, disabled=disabled):
+        out, err = await asyncio.wait_for(proc.communicate(), timeout=20.0)
+    assert proc.returncode == 0, f"codeact failed ({proc.returncode}): {err.decode()}"
+    return json.loads(out.decode())
+
+
+def _read_system_inbox(writes: HostLocalWrites) -> list[tuple[str, str, str]]:
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _state):
+        rows = conn.execute(
+            "SELECT principal, kind, content FROM host_inbox WHERE principal = 'system' ORDER BY id"
+        ).fetchall()
+    return [(str(r[0]), str(r[1]), str(r[2])) for r in rows]
+
+
+def _make_shells(writes: HostLocalWrites, home: Path, clock: _Clock) -> HostShells:
+    counter = count(1)
+    return HostShells(writes, home, clock.now, token_factory=lambda: f"tok-{next(counter)}")
+
+
+async def _assert_activity_shell_count(activity: OperatorActivity, expected: int) -> None:
+    row = await activity.read(
+        AGENT,
+        LiveOperations(submit=True, stop=True),
+        lambda _t, _s: None,
+        include_schedules=False,
+        include_workers=True,
+    )
+    assert row is not None
+    assert row.active_shells_count == expected
+    assert row.worker is not None and row.worker.active_shells_count == expected
+
+
+@pytest.mark.asyncio
+async def test_codeact_shells_lifecycle_and_active_counts(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    workspace = (home / "workspace").resolve()
+    workspace.mkdir()
+    clock = _Clock(datetime(2026, 12, 14, 12, 0, tzinfo=UTC))
+    waker = _WakeRecorder()
+    writes = _owner(home, waker)
+    shells = _make_shells(writes, home, clock)
+
+    activity = OperatorActivity(
+        writes,
+        {AGENT: Harness.MEIVA},
+        None,
+        lambda _agent, _gen: (),
+        {},
+        {
+            AGENT: WorkerIdentity(
+                parent=OTHER_AGENT,
+                alias=405,
+                label="worker",
+                display_to_user=False,
+                model="claude",
+            )
+        },
+        shells.active_count,
+    )
+
+    async with (
+        _running_turn(writes, clock) as turn,
+        _pty_service(home) as backend,
+        AsyncExitStack() as stack,
+    ):
+        sdk = HostSDKServer(
+            host_sdk_socket_path(home, stack),
+            Path(sys.executable),
+            os.getpid(),
+            writes,
+            None,
+            shells=shells,
+        )
+        _ = await stack.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
+
+        assert shells.active_count(AGENT) == 0
+        await _assert_activity_shell_count(activity, 0)
+
+        res = await _run_codeact_in_turn(sdk, turn, workspace, "lifecycle-create")
+        assert res["rc"] == 0
+        assert Path(str(res["pwd"])).resolve() == workspace
+        assert res["sid"] == 0
+        assert "HELLO_OWNER_SHELL" in str(res["cap"])
+        assert res["listed"] == {"0": "dev-box"}
+        assert shells.active_count(AGENT) == 1
+        assert (shells.db_path.stat().st_mode & 0o777) == 0o600
+        await _assert_activity_shell_count(activity, 1)
+
+        killed = await _run_codeact_in_turn(sdk, turn, workspace, "lifecycle-kill")
+        assert killed["listed"] == {}
+        assert shells.active_count(AGENT) == 0
+        assert backend.list_sessions() == []
+        await _assert_activity_shell_count(activity, 0)
+
+
+@pytest.mark.asyncio
+async def test_ttl_reaper_kills_expired_pty_session(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    workspace = (home / "workspace").resolve()
+    workspace.mkdir()
+    clock = _Clock(datetime(2026, 12, 14, 12, 0, tzinfo=UTC))
+    waker = _WakeRecorder()
+    writes = _owner(home, waker)
+    shells = _make_shells(writes, home, clock)
+
+    async with (
+        _running_turn(writes, clock) as turn,
+        _pty_service(home) as backend,
+        AsyncExitStack() as stack,
+    ):
+        sdk = HostSDKServer(
+            host_sdk_socket_path(home, stack),
+            Path(sys.executable),
+            os.getpid(),
+            writes,
+            None,
+            shells=shells,
+        )
+        _ = await stack.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
+
+        res = await _run_codeact_in_turn(sdk, turn, workspace, "ttl-create")
+        assert res["sid"] == 0
+        assert shells.active_count(AGENT) == 1
+        assert len(backend.list_sessions()) == 1
+
+        clock.advance(15)
+        reaped = await asyncio.to_thread(shells.sweep_once)
+        assert reaped == 1
+        assert shells.active_count(AGENT) == 0
+        assert backend.list_sessions() == []
+
+
+@pytest.mark.asyncio
+async def test_run_background_delivers_completion_inbox_and_wakes(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    workspace = (home / "workspace").resolve()
+    workspace.mkdir()
+    clock = _Clock(datetime(2026, 12, 14, 12, 0, tzinfo=UTC))
+    waker = _WakeRecorder()
+    writes = _owner(home, waker)
+    shells = _make_shells(writes, home, clock)
+
+    async with _running_turn(writes, clock) as turn, _pty_service(home), AsyncExitStack() as stack:
+        sdk = HostSDKServer(
+            host_sdk_socket_path(home, stack),
+            Path(sys.executable),
+            os.getpid(),
+            writes,
+            None,
+            shells=shells,
+        )
+        _ = await stack.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
+
+        waker.woken.clear()
+        res = await _run_codeact_in_turn(sdk, turn, workspace, "bg-start")
+        assert res["sid"] == 0
+        log_path = Path(str(res["log"]))
+        assert log_path.parent == workspace / ".shell_logs"
+
+        for _ in range(60):
+            if _read_system_inbox(writes):
+                break
+            await asyncio.sleep(0.1)
+        messages = _read_system_inbox(writes)
+        assert len(messages) == 1
+        principal, kind, content = messages[0]
+        assert principal == "system"
+        assert kind == "chat"
+        assert "build-job" in content
+        assert "exit code 0" in content
+        assert "LINE_TWO" in content
+        assert str(log_path) in content
+        assert AGENT in waker.woken
+
+
+def test_background_notify_policies_and_sweep_fallback(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    workspace = (home / "workspace").resolve()
+    workspace.mkdir()
+    clock = _Clock(datetime(2026, 12, 14, 12, 0, tzinfo=UTC))
+    waker = _WakeRecorder()
+    writes = _owner(home, waker)
+    shells = _make_shells(writes, home, clock)
+
+    ok_job = shells.allocate(
+        AGENT,
+        AllocateShellSession(
+            label="ok-job",
+            cwd=str(workspace),
+            ttl_seconds=60,
+            is_background=True,
+            notify_policy="on_failure",
+        ),
+        workspace=workspace,
+    )
+    assert ok_job.log_path is not None
+    Path(ok_job.log_path).parent.mkdir(parents=True, exist_ok=True)
+    Path(ok_job.log_path).write_text("all good\n[exit 0]\n")
+    assert shells.sweep_once() == 1
+    assert _read_system_inbox(writes) == []
+
+    silent_job = shells.allocate(
+        AGENT,
+        AllocateShellSession(
+            label="silent-job",
+            cwd=str(workspace),
+            ttl_seconds=60,
+            is_background=True,
+            notify_policy="never",
+        ),
+        workspace=workspace,
+    )
+    assert silent_job.log_path is not None
+    Path(silent_job.log_path).write_text("boom\n[exit 1]\n")
+    assert shells.sweep_once() == 1
+    assert _read_system_inbox(writes) == []
+
+    waker.woken.clear()
+    fail_job = shells.allocate(
+        AGENT,
+        AllocateShellSession(
+            label="fail-job",
+            cwd=str(workspace),
+            ttl_seconds=60,
+            is_background=True,
+            notify_policy="on_failure",
+        ),
+        workspace=workspace,
+    )
+    assert fail_job.log_path is not None
+    Path(fail_job.log_path).write_text("err line 1\nerr line 2\n[exit 2]\n")
+    assert shells.sweep_once() == 1
+    messages = _read_system_inbox(writes)
+    assert len(messages) == 1
+    assert "fail-job" in messages[0][2]
+    assert "exit code 2" in messages[0][2]
+    assert "err line 2" in messages[0][2]
+    assert AGENT in waker.woken
+
+
+def _emit(payload: dict[str, object]) -> None:
+    _ = sys.stdout.write(json.dumps(payload) + "\n")
+
+
+def _run_child_cli(action: str) -> None:
+    import time
+
+    import meiva
+
+    if action == "lifecycle-create":
+        out, _err, rc = meiva.shell.run("pwd")
+        sid = meiva.shell.sessions.new("dev-box", ttl=120)
+        meiva.shell.sessions.send(sid, "echo HELLO_OWNER_SHELL")
+        time.sleep(0.3)
+        cap = meiva.shell.sessions.capture(sid, lines=50)
+        listed = meiva.shell.sessions.list()
+        renewed = meiva.shell.sessions.renew(sid, ttl=300)
+        _emit(
+            {
+                "pwd": out.strip(),
+                "rc": rc,
+                "sid": sid,
+                "cap": cap,
+                "listed": listed,
+                "renewed": renewed.isoformat(),
+            }
+        )
+        return
+    if action == "lifecycle-kill":
+        meiva.shell.sessions.send_keys(0, "C-c")
+        meiva.shell.sessions.kill(0)
+        _emit({"listed": meiva.shell.sessions.list()})
+        return
+    if action == "ttl-create":
+        _emit({"sid": meiva.shell.sessions.new("ephemeral", ttl=10)})
+        return
+    if action == "bg-start":
+        sid, log = meiva.shell.run_background(
+            "sleep 0.2; echo LINE_ONE; echo LINE_TWO",
+            name="build-job",
+            timeout=60,
+            notify="always",
+        )
+        _emit({"sid": sid, "log": log})
+        return
+    raise ValueError(f"unknown child action {action!r}")
+
+
+if __name__ == "__main__":
+    _run_child_cli(sys.argv[1])

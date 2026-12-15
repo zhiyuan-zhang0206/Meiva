@@ -54,7 +54,7 @@ def operator_key(label: str) -> str:
 def _claude_executable(home: Path) -> Path:
     fixture = home / "claude_fixture.py"
     source = files("services.agent_runner.agent_host.invocation.provider.tests").joinpath(
-        "owner_claude_cli.py"
+        "host_claude_cli.py"
     )
     _ = fixture.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
     executable = home / "claude"
@@ -238,13 +238,13 @@ async def start_gateway(
     )
 
 
-async def start_owner(
+async def start_host(
     home: Path, config: Path, env: dict[str, str], log: BinaryIO
 ) -> asyncio.subprocess.Process:
     return await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
-        "services.agent_runner.agent_host.invocation.owner_runtime",
+        "services.agent_runner.agent_host.invocation.host_runtime",
         "--home",
         str(home),
         "--config",

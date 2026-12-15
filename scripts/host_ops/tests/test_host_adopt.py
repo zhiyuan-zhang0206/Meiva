@@ -27,7 +27,7 @@ def _seed_legacy_host_home(root: Path) -> Path:
     legacy = root / "legacy-node-home"
     rel = legacy / "releases" / "rel-599ea5d424"
     src = root / "repo-src"
-    (src / "services" / "agent_runner" / "agent_host" / "invocation" / "owner_runtime").mkdir(
+    (src / "services" / "agent_runner" / "agent_host" / "invocation" / "host_runtime").mkdir(
         parents=True
     )
     py = src / ".venv" / "bin" / "python"
