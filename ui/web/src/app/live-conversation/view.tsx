@@ -26,6 +26,28 @@ interface PendingReceipt {
 
 type SendIssue = ReturnType<typeof savedSend> | "retryTextMismatch" | "sendUnconfirmed" | "sendRejected";
 
+const MAX_HEAD_CONTINUATION_PAGES = 8;
+
+function needsOlderHeadPage(entries: readonly LiveTurn[], nextBeforeId: number | null): boolean {
+  if (nextBeforeId === null || entries.length === 0) return false;
+  if (entries.every(({ status }) => status === "received")) return true;
+  const loadedIds = new Set(entries.map((entry) => entry.inbox_id));
+  if (entries.some((entry) =>
+    entry.foreground_inbox_id !== undefined &&
+    entry.foreground_inbox_id < nextBeforeId &&
+    !loadedIds.has(entry.foreground_inbox_id)
+  )) {
+    return true;
+  }
+  return entries.every((entry) =>
+    entry.status === "received" ||
+    (entry.foreground_inbox_id === undefined &&
+      entry.status === "running" &&
+      entry.reply === null &&
+      (entry.work_items?.length ?? 0) === 0)
+  );
+}
+
 async function readLivePage(
   client: LiveChatClient, row: LiveChatAgent, before: number | null, signal: AbortSignal, wallNow: () => number,
 ) {
@@ -37,11 +59,19 @@ async function readLivePage(
   if (before !== null) return { page: firstPage, offsetSample, rttMs };
 
   let page = firstPage;
-
   const entries = [...page.entries];
-  while (page.next_before_id !== null && page.entries.every(({ status }) => status === "received")) {
-    page = await client.timeline(row.agent, page.next_before_id, signal, row, "latest");
-    entries.push(...page.entries);
+  let pagesFetched = 1;
+  while (
+    pagesFetched < MAX_HEAD_CONTINUATION_PAGES &&
+    page.next_before_id !== null &&
+    needsOlderHeadPage(entries, page.next_before_id)
+  ) {
+    const cursor = page.next_before_id;
+    const nextPage = await client.timeline(row.agent, cursor, signal, row, "latest");
+    entries.push(...nextPage.entries);
+    pagesFetched += 1;
+    page = nextPage;
+    if (page.next_before_id !== null && page.next_before_id >= cursor) break;
   }
   return { page: { ...page, entries }, offsetSample, rttMs };
 }
