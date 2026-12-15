@@ -44,6 +44,7 @@ class ProjectionResult:
     next_state: BridgeState
     batches: tuple[ProjectionBatch, ...]
     replies: tuple[ProjectedFinalReply, ...]
+    consumed_inbox_ids: tuple[int, ...] = ()
 
 
 @dataclass(slots=True)
@@ -57,6 +58,13 @@ class _TurnAccumulator:
     replies: list[ProjectedFinalReply]
     current_entries: list[AnyEntry]
     current_turn_emitted: bool = False
+    consumed_inbox_ids: list[int] = field(default_factory=list[int])
+    _consumed_set: set[int] = field(default_factory=set[int])
+
+    def _mark_consumed(self, inbox_id: int) -> None:
+        if inbox_id not in self._consumed_set:
+            self._consumed_set.add(inbox_id)
+            self.consumed_inbox_ids.append(inbox_id)
 
     def _ensure_turn_key(self) -> str:
         if self.state.active_turn_key is not None:
@@ -70,14 +78,51 @@ class _TurnAccumulator:
         normalized = content.strip()
         if not normalized:
             return None
+        candidates: list[tuple[int, str]] = []
         for inbox_id, prompt_text in self.pending_inbox_prompts.items():
-            if prompt_text.strip() and prompt_text.strip() in normalized:
+            stripped = prompt_text.strip()
+            if stripped and inbox_id not in self._consumed_set:
+                candidates.append((inbox_id, stripped))
+        for inbox_id, prompt_text in candidates:
+            if prompt_text == normalized:
                 return inbox_id
-        return None
+        best_id: int | None = None
+        best_len = 0
+        for inbox_id, prompt_text in candidates:
+            if prompt_text in normalized and len(prompt_text) > best_len:
+                best_id = inbox_id
+                best_len = len(prompt_text)
+        return best_id
+
+    def _collect_auto_replies(self, turn_key: str, tool_call_seqs: set[int]) -> None:
+        if not self.auto_display_final or self.state.turn_used_display_tool:
+            return
+        for entry in self.current_entries:
+            if not (
+                isinstance(entry, AgentText)
+                and entry.complete
+                and entry.order.seq not in tool_call_seqs
+                and entry.text.strip()
+            ):
+                continue
+            op_key = f"bridge:{self.provider}:{self.session_id}:{entry.key}"
+            if op_key in self.state.displayed_operation_keys:
+                continue
+            self.replies.append(
+                ProjectedFinalReply(
+                    turn_key=turn_key,
+                    inbox_id=self.state.active_inbox_id,
+                    content=entry.text.strip(),
+                    operation_key=op_key,
+                )
+            )
+            self.state = self.state.with_displayed_reply(op_key)
 
     def flush(self) -> None:
         if not self.current_entries:
             return
+        if not self.state.active_turn_started:
+            self.state = replace(self.state, active_turn_started=True)
         turn_key = self._ensure_turn_key()
         steps = tuple(entries_to_work_steps(self.current_entries))
         if steps:
@@ -95,25 +140,7 @@ class _TurnAccumulator:
                 tool_call_seqs.add(entry.order.seq)
                 if is_user_display_tool(entry.name):
                     self.state = replace(self.state, turn_used_display_tool=True)
-        if self.auto_display_final and not self.state.turn_used_display_tool:
-            for entry in self.current_entries:
-                if (
-                    isinstance(entry, AgentText)
-                    and entry.complete
-                    and entry.order.seq not in tool_call_seqs
-                    and entry.text.strip()
-                ):
-                    op_key = f"bridge:{self.provider}:{self.session_id}:{entry.key}"
-                    if op_key not in self.state.displayed_operation_keys:
-                        self.replies.append(
-                            ProjectedFinalReply(
-                                turn_key=turn_key,
-                                inbox_id=self.state.active_inbox_id,
-                                content=entry.text.strip(),
-                                operation_key=op_key,
-                            )
-                        )
-                        self.state = self.state.with_displayed_reply(op_key)
+        self._collect_auto_replies(turn_key, tool_call_seqs)
         self.current_entries.clear()
 
     def on_entry(self, entry: AnyEntry) -> None:
@@ -123,20 +150,28 @@ class _TurnAccumulator:
         matched_inbox = self._match_pending_inbox(entry.text)
         if (
             self.state.active_inbox_id is not None
+            and not self.state.active_turn_started
             and not self.current_turn_emitted
             and not self.current_entries
             and (matched_inbox is None or matched_inbox == self.state.active_inbox_id)
         ):
-            self.state = replace(self.state, turn_used_display_tool=False)
+            self._mark_consumed(self.state.active_inbox_id)
+            self.state = replace(
+                self.state,
+                turn_used_display_tool=False,
+                active_turn_started=True,
+            )
             return
         self.flush()
         self.current_turn_emitted = False
         if matched_inbox is not None:
+            self._mark_consumed(matched_inbox)
             self.state = replace(
                 self.state,
                 active_inbox_id=matched_inbox,
                 active_turn_key=f"inbox:{matched_inbox}",
                 turn_used_display_tool=False,
+                active_turn_started=True,
             )
             return
         next_counter = self.state.turn_counter + 1
@@ -146,6 +181,7 @@ class _TurnAccumulator:
             active_inbox_id=None,
             active_turn_key=f"conv:{self.session_id}:turn:{next_counter}",
             turn_used_display_tool=False,
+            active_turn_started=True,
         )
 
 
@@ -238,4 +274,5 @@ class TranscriptProjector:
             next_state=final_state,
             batches=tuple(acc.batches),
             replies=tuple(acc.replies),
+            consumed_inbox_ids=tuple(acc.consumed_inbox_ids),
         )

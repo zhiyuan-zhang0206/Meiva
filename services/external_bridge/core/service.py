@@ -16,7 +16,7 @@ from base.lm.harness.session import AttachedRuntimeAdapter
 
 from .bridge_state import BridgeState, BridgeStateStore
 from .mcp_client import McpRpcError, McpStreamableClient
-from .projector import TranscriptProjector, read_eof_cursor
+from .projector import ProjectionResult, TranscriptProjector, read_eof_cursor
 
 _log = logging.getLogger(__name__)
 
@@ -118,6 +118,7 @@ class ExternalBridgeService:
             eof_cursor = read_eof_cursor(self.config.transcript_path)
             if eof_cursor is not None:
                 transcript_offset, transcript_inode = eof_cursor
+        self._pending_prompts.update(dict(state.pending_inbox_prompts))
         self._state = replace(
             state,
             provider=self.adapter.provider,
@@ -128,6 +129,15 @@ class ExternalBridgeService:
             transcript_inode=transcript_inode,
         )
         self.state_store.save(self._state)
+        _log.info(
+            "Bridge bootstrap bound #%s (%s) client_name=%s mcp_session_id=%s session_id=%s offset=%d",
+            alias,
+            agent_uuid,
+            self.mcp.client_name or self.config.client_name,
+            self.mcp.session_id or "-",
+            self.config.session_id,
+            transcript_offset,
+        )
         return self._state
 
     async def _deliver_inbox_item(self, item: Mapping[str, object]) -> bool:
@@ -141,12 +151,16 @@ class ExternalBridgeService:
         if self.config.ack_timing == "before":
             _ = await self.mcp.ack_inbox([inbox_id])
         self._pending_prompts[inbox_id] = prompt_text
-        self._state = replace(
-            self._state,
-            active_inbox_id=inbox_id,
-            active_turn_key=f"inbox:{inbox_id}",
-            turn_used_display_tool=False,
-        )
+        next_state = self._state.with_pending_prompt(inbox_id, prompt_text)
+        if next_state.active_inbox_id is None and next_state.active_turn_key is None:
+            next_state = replace(
+                next_state,
+                active_inbox_id=inbox_id,
+                active_turn_key=f"inbox:{inbox_id}",
+                turn_used_display_tool=False,
+                active_turn_started=False,
+            )
+        self._state = next_state
         self.state_store.save(self._state)
         _ = await self.adapter.deliver_wake(
             self.config.session_id,
@@ -158,6 +172,14 @@ class ExternalBridgeService:
         self._state = self._state.with_processed_inbox(inbox_id)
         self.state_store.save(self._state)
         self._wake_signal.set()
+        _log.info(
+            "Wake delivered inbox_id=%d alias=#%s session_id=%s ack_timing=%s active_inbox_id=%s",
+            inbox_id,
+            alias,
+            self.config.session_id,
+            self.config.ack_timing,
+            self._state.active_inbox_id,
+        )
         return True
 
     async def drain_inbox_once(self) -> int:
@@ -174,6 +196,41 @@ class ExternalBridgeService:
                 delivered += 1
         return delivered
 
+    def _commit_projection(self, result: ProjectionResult) -> None:
+        for consumed_id in result.consumed_inbox_ids:
+            _ = self._pending_prompts.pop(consumed_id, None)
+        current = self._state
+        next_projection = result.next_state
+        preserve_wake_armed = (
+            next_projection.active_turn_key is None and current.active_turn_key is not None
+        )
+        merged = replace(
+            current,
+            transcript_offset=next_projection.transcript_offset,
+            transcript_inode=next_projection.transcript_inode,
+            turn_counter=next_projection.turn_counter,
+            displayed_operation_keys=next_projection.displayed_operation_keys,
+            active_turn_key=(
+                current.active_turn_key if preserve_wake_armed else next_projection.active_turn_key
+            ),
+            active_inbox_id=(
+                current.active_inbox_id if preserve_wake_armed else next_projection.active_inbox_id
+            ),
+            turn_used_display_tool=(
+                current.turn_used_display_tool
+                if preserve_wake_armed
+                else next_projection.turn_used_display_tool
+            ),
+            active_turn_started=(
+                current.active_turn_started
+                if preserve_wake_armed
+                else next_projection.active_turn_started
+            ),
+        ).without_pending_prompts(result.consumed_inbox_ids)
+        if merged != current:
+            self._state = merged
+            self.state_store.save(self._state)
+
     async def project_once(self) -> tuple[int, int]:
         alias = self._state.agent_alias
         if alias is None:
@@ -181,7 +238,7 @@ class ExternalBridgeService:
                 "ExternalBridgeService.bootstrap() must run before projecting transcript"
             )
         result = self._get_projector().poll(
-            self._state, pending_inbox_prompts=self._pending_prompts
+            self._state, pending_inbox_prompts=dict(self._pending_prompts)
         )
         step_count = 0
         for batch in result.batches:
@@ -197,9 +254,15 @@ class ExternalBridgeService:
                 inbox_id=reply.inbox_id,
                 operation_key=reply.operation_key,
             )
-        if result.next_state != self._state:
-            self._state = result.next_state
-            self.state_store.save(self._state)
+        self._commit_projection(result)
+        if step_count or result.replies:
+            _log.info(
+                "Projected transcript steps=%d replies=%d inbox_id=%s turn_key=%s",
+                step_count,
+                len(result.replies),
+                self._state.active_inbox_id,
+                self._state.active_turn_key or "-",
+            )
         return step_count, len(result.replies)
 
     async def _handle_sse_event(self, event_id: int | None, payload: Mapping[str, object]) -> None:
@@ -228,6 +291,13 @@ class ExternalBridgeService:
                 return
             try:
                 _ = await self.drain_inbox_once()
+                _log.info(
+                    "SSE wake stream connecting agent_uuid=%s last_event_id=%d client_name=%s mcp_session_id=%s",
+                    agent_uuid,
+                    self._state.last_sse_event_id,
+                    self.mcp.client_name or self.config.client_name,
+                    self.mcp.session_id or "-",
+                )
                 async for event in self.mcp.iter_sse_events(
                     agent_uuid, last_event_id=self._state.last_sse_event_id
                 ):
@@ -236,7 +306,23 @@ class ExternalBridgeService:
                     delay = self.config.reconnect_base_s
                     await self._handle_sse_event(event.id, event.data)
             except (httpx.HTTPError, McpRpcError, OSError) as exc:
-                _log.warning("SSE wake stream interrupted (%s); reconnecting", exc)
+                _log.warning(
+                    "SSE wake stream interrupted (%s); reconnecting in %.1fs "
+                    "(last_event_id=%d mcp_session_id=%s)",
+                    exc,
+                    delay,
+                    self._state.last_sse_event_id,
+                    self.mcp.session_id or "-",
+                )
+            else:
+                if not stop_event.is_set():
+                    _log.info(
+                        "SSE wake stream closed; reconnecting in %.1fs "
+                        "(last_event_id=%d mcp_session_id=%s)",
+                        delay,
+                        self._state.last_sse_event_id,
+                        self.mcp.session_id or "-",
+                    )
             if stop_event.is_set():
                 return
             with suppress(TimeoutError):
@@ -269,5 +355,10 @@ class ExternalBridgeService:
                 _ = wake_task.cancel()
                 _ = proj_task.cancel()
         finally:
+            _log.info(
+                "Shutting down external bridge (session_id=%s mcp_session_id=%s)",
+                self.config.session_id,
+                self.mcp.session_id or "-",
+            )
             with suppress(McpRpcError, httpx.HTTPError, RuntimeError):
                 await self.mcp.close_session()
