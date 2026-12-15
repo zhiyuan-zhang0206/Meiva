@@ -35,7 +35,6 @@ from ..host_db import (
     ExternalAgentRecord,
     ExternalAgentStore,
     ExternalScheduleStore,
-    WorkStepInput,
     ensure_host_db,
     host_db_connection,
 )
@@ -45,6 +44,8 @@ from .external_host_state import (
     HostOAuthMixin,
     HostScheduleSubscriptionMixin,
     cluster_owner_node,
+    external_sender_context,
+    parse_work_step_inputs,
     read_cluster_running_inbox,
     resolve_cluster_uuid,
     sync_update_external_label,
@@ -55,10 +56,11 @@ from .external_http import (
     format_utc,
 )
 from .external_mcp_ops import (
+    HostDeliverFn,
     cluster_get_last_message,
     cluster_get_status,
     cluster_interrupt_agent,
-    cluster_send_message_sync,
+    cluster_send_message,
     cluster_spawn_agent,
     collect_agents_page,
     list_machines_snapshot,
@@ -71,29 +73,6 @@ from .external_mcp_ops import (
 
 def _spawn_op_key(allocate_uuid: Callable[[], UUID], prefix: str) -> str:
     return f"{prefix}:{allocate_uuid()}"
-
-
-def _parse_work_step_inputs(steps: Sequence[Mapping[str, object]]) -> list[WorkStepInput]:
-    out: list[WorkStepInput] = []
-    for raw in steps:
-        pending = raw.get("activity_pending")
-        out.append(
-            WorkStepInput(
-                item_id=str(raw["item_id"]),
-                kind=str(raw["kind"]),
-                payload=str(raw["payload"]),
-                source=str(raw["source"]) if isinstance(raw.get("source"), str) else None,
-                created_at=(
-                    str(raw["created_at"]) if isinstance(raw.get("created_at"), str) else None
-                ),
-                started_at=(
-                    str(raw["started_at"]) if isinstance(raw.get("started_at"), str) else None
-                ),
-                ended_at=str(raw["ended_at"]) if isinstance(raw.get("ended_at"), str) else None,
-                activity_pending=pending if isinstance(pending, bool) else None,
-            )
-        )
-    return out
 
 
 @dataclass(slots=True)
@@ -111,6 +90,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
     birth_service: ManagedBirthService | None = None
     loop: asyncio.AbstractEventLoop | None = None
     delivery: AgentMessageDelivery | None = None
+    host_deliver: HostDeliverFn | None = None
     agent_calls: AgentPeerCalls | None = None
     peer_status: LiveOwnerStatusPeer | None = None
     managed_births: Mapping[UUID, ManagedBirthFacts] = field(
@@ -132,6 +112,13 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
 
     def _open(self, *, read_only: bool = False) -> AbstractContextManager[Connection]:
         return self.open_db(read_only=read_only)
+
+    def lookup_external_sender(self, agent: UUID) -> tuple[str | None, int | None]:
+        with self._open(read_only=True) as conn:
+            ext = self.store.get_by_uuid(conn, str(agent))
+        if ext is None:
+            return None, None
+        return ext.label, ext.alias
 
     def resolve_external(self, target: int | str) -> ExternalAgentRecord | None:
         with self._open(read_only=True) as conn:
@@ -513,7 +500,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
         )
         if resolved_turn_key is None:
             raise ValueError("report_work_steps requires turn_key, inbox_id, or display_id")
-        parsed_steps = _parse_work_step_inputs(steps)
+        parsed_steps = parse_work_step_inputs(steps)
 
         def run() -> tuple[ExternalAgentRecord, int]:
             ext = self._resolve_self_or_target(agent)
@@ -633,7 +620,12 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
         self, to: int | str, content: str, *, from_alias: int | None, operation_key: str | None
     ) -> dict[str, object]:
         op_key = operation_key or _spawn_op_key(self.allocate_uuid, "ext-mcp")
-        principal = f"external:{from_alias}" if from_alias is not None else "external:mcp"
+        ext = (
+            await asyncio.to_thread(self.resolve_external, from_alias)
+            if from_alias is not None
+            else None
+        )
+        principal, payload_json = external_sender_context(ext, from_alias)
         ext_res = await asyncio.to_thread(
             self._deliver_external_sync,
             to,
@@ -647,18 +639,20 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
         cluster_uuid = await asyncio.to_thread(self._resolve_cluster_uuid, to)
         if cluster_uuid is None:
             raise LookupError(f"Unknown target agent: {to}")
-        return await asyncio.to_thread(
-            cluster_send_message_sync,
+        owner_node = await asyncio.to_thread(self._cluster_owner_node, cluster_uuid)
+        return await cluster_send_message(
             writes=self.writes,
+            host_deliver=self.host_deliver,
             delivery=self.delivery,
             local_anchor=self._local_cluster_anchor(),
             local_node=self.local_node,
             cluster_uuid=cluster_uuid,
-            owner_node=self._cluster_owner_node(cluster_uuid),
+            owner_node=owner_node,
             alias=self._cluster_alias_for(cluster_uuid),
             principal=principal,
             op_key=op_key,
             content=content,
+            payload_json=payload_json,
         )
 
     def _resolve_fork_parent(self, fork_from: int | str) -> UUID:
@@ -744,6 +738,7 @@ def build_external_mcp_router(
     loop: asyncio.AbstractEventLoop | None = None,
     issuer_url: str | None = None,
     delivery: AgentMessageDelivery | None = None,
+    host_deliver: HostDeliverFn | None = None,
     agent_calls: AgentPeerCalls | None = None,
     peer_status: LiveOwnerStatusPeer | None = None,
     managed_births: Mapping[UUID, ManagedBirthFacts] | None = None,
@@ -767,6 +762,7 @@ def build_external_mcp_router(
         birth_service=birth_service,
         loop=loop,
         delivery=delivery,
+        host_deliver=host_deliver,
         agent_calls=agent_calls,
         peer_status=peer_status,
         managed_births={} if managed_births is None else managed_births,
