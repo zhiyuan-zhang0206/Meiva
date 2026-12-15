@@ -38,6 +38,7 @@ from .fs_ops import (
     sqlite_backup,
     write_deploy_status,
 )
+from .launchd import graceful_restart_launchd_service
 from .plist import host_plist_label, render_host_plist
 
 _log = logging.getLogger(__name__)
@@ -123,6 +124,7 @@ class NodeDeployer:
     run_subprocess: SubprocessRunner = default_run_subprocess
     probe_url: UrlProbe = default_probe_url
     spawn_detached: DetachedSpawner = default_spawn_detached
+    graceful_timeout_s: float = 30.0
 
     @property
     def releases_dir(self) -> Path:
@@ -247,9 +249,13 @@ class NodeDeployer:
     def _restart_service(self) -> None:
         resolved_uid = os.geteuid() if self.uid is None else self.uid
         target = f"gui/{resolved_uid}/{self.label}"
-        code, output = self.run_subprocess(["launchctl", "kickstart", "-k", target], None)
-        if code != 0:
-            raise RuntimeError(f"launchctl kickstart failed for {target}: {output.strip()}")
+        graceful_restart_launchd_service(
+            target,
+            run_subprocess=self.run_subprocess,
+            sleep=self.sleep,
+            monotonic=self.monotonic,
+            graceful_timeout_s=self.graceful_timeout_s,
+        )
 
     def _wait_for_drain(self, timeout_s: float, *, poll_s: float = 0.5) -> None:
         deadline = self.monotonic() + max(0.0, timeout_s)
