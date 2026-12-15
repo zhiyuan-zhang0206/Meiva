@@ -351,9 +351,14 @@ def test_static_pass_is_published_and_required_after_junit_validation() -> None:
     stage = _step(static_job, "Name the validated static shard report")
     assert stage["if"] == publish["if"]
     assert steps.index(stage) < steps.index(publish)
+    expected_non_pr_backend_if = (
+        "${{ github.event_name != 'pull_request' && needs.classify.outputs.backend == 'true' }}"
+    )
+    assert download["if"] == expected_non_pr_backend_if
     assert "continue-on-error" not in download
     verify = _step(backend, "Verify static shard passes")
-    assert "continue-on-error" not in verify and "if" not in verify
+    assert "continue-on-error" not in verify
+    assert verify["if"] == expected_non_pr_backend_if
 
 
 def test_static_pass_publication_failure_makes_the_shard_eligible_for_retry() -> None:

@@ -387,7 +387,12 @@ def test_the_total_job_is_informational_and_needs_only_read_access() -> None:
         "backend-shard",
         "backend-serial",
     }
-    assert job["if"] == _JOBS["backend-shard"]["if"]
+    assert job["if"] == (
+        "${{ github.event_name != 'pull_request' && !cancelled() "
+        "&& needs.classify.outputs.backend == 'true' "
+        "&& (needs.classify.outputs.mode != 'enforce' "
+        "|| needs.classify.outputs.decision != 'SELECTED') }}"
+    )
     # Nothing waits on it: the required aggregator does not list it.
     assert "backend-test-counts" not in _JOBS["backend"]["needs"]
     for step in job["steps"]:
