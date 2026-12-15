@@ -20,14 +20,14 @@ from base.api_contracts.ask import AskBatch
 from base.api_contracts.runtime_event import LegacyAgentAlias
 from base.api_contracts.user_delivery import MAX_AGENT_STEPS, AgentStepsSnapshot, StepItemIn
 
-OWNER_SDK_FRAME_LIMIT = 64 * 1024
-OWNER_SDK_READ_LIMIT = 4 * 1024 * 1024
+HOST_SDK_FRAME_LIMIT = 64 * 1024
+HOST_SDK_READ_LIMIT = 4 * 1024 * 1024
 
 
-class OwnerSDKError(RuntimeError): ...
+class HostSDKError(RuntimeError): ...
 
 
-class _OwnerSDKTransportError(OwnerSDKError): ...
+class _HostSDKTransportError(HostSDKError): ...
 
 
 class _Wire(BaseModel):
@@ -139,7 +139,7 @@ class CompleteBackgroundShell(_Wire):
     completion_token: Annotated[str, Field(min_length=1, max_length=256)] | None = None
 
 
-type OwnerShellCall = (
+type HostShellCall = (
     AllocateShellSession
     | RenewShellSession
     | ReleaseShellSession
@@ -191,7 +191,7 @@ class BackgroundShellCompleted(_Wire):
     delivered: bool
 
 
-type OwnerShellResult = (
+type HostShellResult = (
     ShellSessionAllocated
     | ShellSessionRenewed
     | ShellSessionReleased
@@ -240,7 +240,7 @@ class InterruptAgent(_Wire):
     operation_key: Annotated[str, Field(min_length=1, max_length=256)] | None = None
 
 
-type OwnerAgentCall = ReadAgentStatus | ReadAgentLastMessage | InterruptAgent
+type HostAgentCall = ReadAgentStatus | ReadAgentLastMessage | InterruptAgent
 
 
 class AgentStatusRead(_Wire):
@@ -258,7 +258,7 @@ class AgentInterruptResult(_Wire):
     interrupted: bool
 
 
-type OwnerAgentResult = AgentStatusRead | AgentLastMessageRead | AgentInterruptResult
+type HostAgentResult = AgentStatusRead | AgentLastMessageRead | AgentInterruptResult
 
 
 class ReadScheduleDirectory(_Wire):
@@ -270,7 +270,7 @@ class ReadScheduleDetails(_Wire):
     schedule_id: ScheduleCallOrdinal
 
 
-type OwnerSDKRead = ReadAgentDirectory | ReadScheduleDirectory | ReadScheduleDetails
+type HostSDKRead = ReadAgentDirectory | ReadScheduleDirectory | ReadScheduleDetails
 
 
 class AgentDirectoryRow(_Wire):
@@ -329,7 +329,7 @@ class ReservedScheduleCall(_Wire):
     ordinal: ScheduleCallOrdinal
 
 
-class OwnerSDKRefusal(_Wire):
+class HostSDKRefusal(_Wire):
     result: Literal["refused"] = "refused"
     reason: Literal[
         "unauthorized",
@@ -345,21 +345,21 @@ class OwnerSDKRefusal(_Wire):
     ]
 
 
-type OwnerSDKRequest = (
+type HostSDKRequest = (
     IdentifyCaller
     | SendToAgent
     | ReserveScheduleCall
     | SendFromSchedule
-    | OwnerSDKRead
+    | HostSDKRead
     | ReadWorkspace
     | SpawnAgent
-    | OwnerAgentCall
+    | HostAgentCall
     | AskUser
     | CloseUserQuestion
     | SetSteps
-    | OwnerShellCall
+    | HostShellCall
 )
-type OwnerSDKResult = (
+type HostSDKResult = (
     CallerIdentity
     | SendAccepted
     | ReservedScheduleCall
@@ -367,41 +367,41 @@ type OwnerSDKResult = (
     | ScheduleDirectoryRead
     | WorkspaceRead
     | SpawnAccepted
-    | OwnerAgentResult
+    | HostAgentResult
     | QuestionsAsked
     | QuestionClosed
     | StepsUpdatedResult
-    | OwnerShellResult
+    | HostShellResult
 )
 
-OWNER_SDK_REQUEST: TypeAdapter[OwnerSDKRequest] = TypeAdapter(
-    Annotated[OwnerSDKRequest, Field(discriminator="action")]
+HOST_SDK_REQUEST: TypeAdapter[HostSDKRequest] = TypeAdapter(
+    Annotated[HostSDKRequest, Field(discriminator="action")]
 )
-OWNER_SDK_RESPONSE: TypeAdapter[OwnerSDKResult | OwnerSDKRefusal] = TypeAdapter(
-    Annotated[OwnerSDKResult | OwnerSDKRefusal, Field(discriminator="result")]
+HOST_SDK_RESPONSE: TypeAdapter[HostSDKResult | HostSDKRefusal] = TypeAdapter(
+    Annotated[HostSDKResult | HostSDKRefusal, Field(discriminator="result")]
 )
 
 
 @dataclass(frozen=True, slots=True)
-class OwnerSDKClient:
+class HostSDKClient:
     path: Path
 
     def identity(self) -> CallerIdentity:
         reply = self._request(IdentifyCaller())
         if not isinstance(reply, CallerIdentity):
-            raise OwnerSDKError("Node owner SDK returned another response")
+            raise HostSDKError("Node host SDK returned another response")
         return reply
 
     def read_workspace(self, tool: str, session: UUID) -> str:
         reply = self._request(ReadWorkspace(tool=tool, session=session))
         if not isinstance(reply, WorkspaceRead):
-            raise OwnerSDKError("Node owner SDK returned another response")
+            raise HostSDKError("Node host SDK returned another response")
         return reply.content
 
     def spawn(self, request: SpawnAgent) -> int:
         reply = self._request(request)
         if not isinstance(reply, SpawnAccepted):
-            raise OwnerSDKError("Node owner SDK returned another response")
+            raise HostSDKError("Node host SDK returned another response")
         return reply.alias
 
     def send(self, target: UUID | int, content: str, *, operation_key: str) -> None:
@@ -409,22 +409,22 @@ class OwnerSDKClient:
             SendToAgent(target=target, operation_key=operation_key, content=content)
         )
         if not isinstance(reply, SendAccepted):
-            raise OwnerSDKError("Node owner SDK returned another response")
+            raise HostSDKError("Node host SDK returned another response")
 
     def ask(self, body: AskBatch, *, operation_key: str) -> list[int]:
         request = AskUser(body=body, operation_key=operation_key)
         try:
             reply = self._request(request)
-        except _OwnerSDKTransportError:
+        except _HostSDKTransportError:
             reply = self._request(request)
         if not isinstance(reply, QuestionsAsked):
-            raise OwnerSDKError("Node owner SDK returned another response")
+            raise HostSDKError("Node host SDK returned another response")
         return reply.ids
 
     def close_question(self, question_id: int) -> None:
         reply = self._request(CloseUserQuestion(id=question_id))
         if not isinstance(reply, QuestionClosed):
-            raise OwnerSDKError("Node owner SDK returned another response")
+            raise HostSDKError("Node host SDK returned another response")
 
     def set_steps(
         self, items: Sequence[StepItemIn], *, operation_key: str | None = None
@@ -432,16 +432,16 @@ class OwnerSDKClient:
         request = SetSteps(steps=tuple(items), operation_key=operation_key)
         try:
             reply = self._request(request)
-        except _OwnerSDKTransportError:
+        except _HostSDKTransportError:
             reply = self._request(request)
         if not isinstance(reply, StepsUpdatedResult):
-            raise OwnerSDKError("Node owner SDK returned another response")
+            raise HostSDKError("Node host SDK returned another response")
         return reply.snapshot
 
     def reserve_schedule_call(self, target: int) -> int:
         reply = self._schedule_request(ReserveScheduleCall(target=target))
         if not isinstance(reply, ReservedScheduleCall):
-            raise OwnerSDKError("Node owner SDK returned another response")
+            raise HostSDKError("Node host SDK returned another response")
         return reply.ordinal
 
     def send_from_schedule(self, target: int, content: str, *, ordinal: int | None = None) -> None:
@@ -451,24 +451,24 @@ class OwnerSDKClient:
             SendFromSchedule(target=target, content=content, ordinal=ordinal)
         )
         if not isinstance(reply, SendAccepted):
-            raise OwnerSDKError("Node owner SDK returned another response")
+            raise HostSDKError("Node host SDK returned another response")
 
     def read_agents(self, request: ReadAgentDirectory) -> AgentDirectoryRead:
         response = self._request(request)
         if not isinstance(response, AgentDirectoryRead):
-            raise OwnerSDKError("Node owner SDK returned another response")
+            raise HostSDKError("Node host SDK returned another response")
         return response
 
     def agent_status(self, target: int) -> Literal["running", "idling"]:
         response = self._request(ReadAgentStatus(target=target))
         if not isinstance(response, AgentStatusRead):
-            raise OwnerSDKError("Node owner SDK returned another response")
+            raise HostSDKError("Node host SDK returned another response")
         return response.status
 
     def agent_last_message(self, target: int) -> str | None:
         response = self._request(ReadAgentLastMessage(target=target))
         if not isinstance(response, AgentLastMessageRead):
-            raise OwnerSDKError("Node owner SDK returned another response")
+            raise HostSDKError("Node host SDK returned another response")
         return response.text
 
     def interrupt(self, target: int, message: str, *, operation_key: str | None = None) -> bool:
@@ -476,19 +476,19 @@ class OwnerSDKClient:
             InterruptAgent(target=target, message=message, operation_key=operation_key)
         )
         if not isinstance(response, AgentInterruptResult):
-            raise OwnerSDKError("Node owner SDK returned another response")
+            raise HostSDKError("Node host SDK returned another response")
         return response.interrupted
 
     def read_schedules(self) -> tuple[ScheduleReadFields, ...]:
         response = self._request(ReadScheduleDirectory())
         if not isinstance(response, ScheduleDirectoryRead):
-            raise OwnerSDKError("Node owner SDK returned another response")
+            raise HostSDKError("Node host SDK returned another response")
         return response.rows
 
     def read_schedule(self, schedule_id: int) -> ScheduleReadFields:
         response = self._request(ReadScheduleDetails(schedule_id=schedule_id))
         if not isinstance(response, ScheduleDirectoryRead) or len(response.rows) != 1:
-            raise OwnerSDKError("Node owner SDK returned another response")
+            raise HostSDKError("Node host SDK returned another response")
         return response.rows[0]
 
     def allocate_shell(
@@ -512,24 +512,24 @@ class OwnerSDKClient:
             )
         )
         if not isinstance(response, ShellSessionAllocated):
-            raise OwnerSDKError("Node owner SDK returned another response")
+            raise HostSDKError("Node host SDK returned another response")
         return response
 
     def renew_shell(self, session_id: int, ttl_seconds: float) -> ShellSessionRenewed:
         response = self._request(RenewShellSession(session_id=session_id, ttl_seconds=ttl_seconds))
         if not isinstance(response, ShellSessionRenewed):
-            raise OwnerSDKError("Node owner SDK returned another response")
+            raise HostSDKError("Node host SDK returned another response")
         return response
 
     def release_shell(self, session_id: int) -> None:
         response = self._request(ReleaseShellSession(session_id=session_id))
         if not isinstance(response, ShellSessionReleased):
-            raise OwnerSDKError("Node owner SDK returned another response")
+            raise HostSDKError("Node host SDK returned another response")
 
     def list_shells(self) -> ShellSessionsListed:
         response = self._request(ListShellSessions())
         if not isinstance(response, ShellSessionsListed):
-            raise OwnerSDKError("Node owner SDK returned another response")
+            raise HostSDKError("Node host SDK returned another response")
         return response
 
     def complete_background_shell(
@@ -549,19 +549,19 @@ class OwnerSDKClient:
             )
         )
         if not isinstance(response, BackgroundShellCompleted):
-            raise OwnerSDKError("Node owner SDK returned another response")
+            raise HostSDKError("Node host SDK returned another response")
         return response.delivered
 
-    def _schedule_request(self, request: ReserveScheduleCall | SendFromSchedule) -> OwnerSDKResult:
+    def _schedule_request(self, request: ReserveScheduleCall | SendFromSchedule) -> HostSDKResult:
         try:
             return self._request(request)
-        except _OwnerSDKTransportError:
+        except _HostSDKTransportError:
             return self._request(request)
 
-    def _request(self, request: OwnerSDKRequest) -> OwnerSDKResult:
+    def _request(self, request: HostSDKRequest) -> HostSDKResult:
         raw = request.model_dump_json().encode() + b"\n"
-        if len(raw) > OWNER_SDK_FRAME_LIMIT:
-            raise OwnerSDKError("Node owner SDK request is too large")
+        if len(raw) > HOST_SDK_FRAME_LIMIT:
+            raise HostSDKError("Node host SDK request is too large")
         read = isinstance(
             request,
             (
@@ -573,7 +573,7 @@ class OwnerSDKClient:
             ),
         )
         timeout = 20 if read or isinstance(request, (InterruptAgent, SpawnAgent)) else 6
-        limit = OWNER_SDK_READ_LIMIT if read else OWNER_SDK_FRAME_LIMIT
+        limit = HOST_SDK_READ_LIMIT if read else HOST_SDK_FRAME_LIMIT
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
                 channel.settimeout(timeout)
@@ -582,19 +582,19 @@ class OwnerSDKClient:
                 with channel.makefile("rb") as response:
                     line = response.readline(limit + 1)
         except OSError as exc:
-            raise _OwnerSDKTransportError("Node owner SDK is unavailable") from exc
+            raise _HostSDKTransportError("Node host SDK is unavailable") from exc
         if len(line) > limit or not line.endswith(b"\n"):
-            raise _OwnerSDKTransportError("Node owner SDK response is incomplete")
+            raise _HostSDKTransportError("Node host SDK response is incomplete")
         try:
-            reply = OWNER_SDK_RESPONSE.validate_json(line)
+            reply = HOST_SDK_RESPONSE.validate_json(line)
         except ValidationError as exc:
-            raise OwnerSDKError("Node owner SDK response is invalid") from exc
-        if isinstance(reply, OwnerSDKRefusal):
+            raise HostSDKError("Node host SDK response is invalid") from exc
+        if isinstance(reply, HostSDKRefusal):
             self._raise_refusal(request, reply.reason)
         return reply
 
     @staticmethod
-    def _raise_refusal(request: OwnerSDKRequest, reason: str) -> NoReturn:
+    def _raise_refusal(request: HostSDKRequest, reason: str) -> NoReturn:
         if isinstance(request, CloseUserQuestion):
             if reason == "question_not_found":
                 raise LookupError(f"question {request.id} does not exist")
@@ -611,4 +611,4 @@ class OwnerSDKClient:
                     f"session {request.session_id} is already past its TTL — "
                     "expired sessions are reclaimed automatically; renew before the deadline"
                 )
-        raise OwnerSDKError(f"Node owner SDK refused the operation: {reason}")
+        raise HostSDKError(f"Node host SDK refused the operation: {reason}")

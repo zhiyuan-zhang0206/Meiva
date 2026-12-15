@@ -18,14 +18,14 @@ from uuid import UUID
 
 import pytest
 
-from base.agents.inbox.owner_write import (
+from base.agents.inbox.host_write import (
     AgentFrozenError,
     InboundRequest,
-    NotCurrentOwnerError,
+    NotCurrentHostError,
     OperationKey,
     OriginPrincipal,
     PrincipalNotAuthorizedError,
-    UnprovenFutureRouteError,
+    UnprovenFutureHostError,
     WrongTargetError,
 )
 from base.agents.inbox.sqlite_store import read_inbound_fact, read_inbound_facts
@@ -384,7 +384,7 @@ async def test_owner_turn_cold_resumes_on_new_owner_with_inherited_input(tmp_pat
     _ = copyfile(_datapath(source_path), _datapath(target_path))
     chain = (origin, signed_handoff(origin, "air"))
     source.observe(AGENT, chain)
-    with pytest.raises(NotCurrentOwnerError):
+    with pytest.raises(NotCurrentHostError):
         _ = await runner.run_next(AGENT)
     target.activate(AGENT, chain)
     reopened = OwnerTurnExecutor(target, execute, _turn_time)
@@ -542,7 +542,7 @@ def test_wrong_target_and_unapproved_or_future_route_do_not_read_receipts(tmp_pa
     with write_transaction(_datapath(tmp_path), darwin=False, timeout_s=0) as conn:
         _ = conn.execute("DROP TABLE owner_inbox_receipts")
 
-    with pytest.raises(UnprovenFutureRouteError):
+    with pytest.raises(UnprovenFutureHostError):
         _ = _accept(host, generation=1)
 
     wrong = _body(agent=OTHER_AGENT)
@@ -606,7 +606,7 @@ def test_handoff_replays_on_new_local_head_and_keeps_terminal_occurrence(tmp_pat
     )
     assert done.record is not None and done.record.state is OccurrenceState.COMPLETED
     _ = copyfile(_datapath(old_path), _datapath(new_path))
-    with pytest.raises(NotCurrentOwnerError):
+    with pytest.raises(NotCurrentHostError):
         _ = _accept(new)
     assert new.claim_occurrence(AGENT, key).decision.reason is ClaimRejectionReason.NOT_HOST
     not_host = new.occurrence_store(AGENT).transition_occurrence(
@@ -617,7 +617,7 @@ def test_handoff_replays_on_new_local_head_and_keeps_terminal_occurrence(tmp_pat
 
     chain = (origin, signed_handoff(origin, "air"))
     old.observe(AGENT, chain)
-    with pytest.raises(NotCurrentOwnerError, match="re-route"):
+    with pytest.raises(NotCurrentHostError, match="re-route"):
         _ = _accept(old)
     new.activate(AGENT, chain)
     replay = _accept(new)

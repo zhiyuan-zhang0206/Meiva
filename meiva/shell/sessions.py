@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 from base.agents.context.clients import DatabaseHandle
-from base.agents.incarnation.owner_sdk import OwnerSDKClient
+from base.agents.incarnation.host_sdk import HostSDKClient
 from base.cluster import session_name
 from base.host.env.harness_binaries import meiva_python_env, with_git_shim
 from base.log import logger
@@ -183,7 +183,7 @@ class ShellSessions:
 
 
 class OwnerShellSessions:
-    def __init__(self, owner: OwnerSDKClient) -> None:
+    def __init__(self, owner: HostSDKClient) -> None:
         self._owner = owner
 
     @staticmethod

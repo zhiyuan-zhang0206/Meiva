@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.agents.inbox.owner_write import (
+from base.agents.inbox.host_write import (
     DeliveryReceipt,
     InboundRequest,
     OperationKey,

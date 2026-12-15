@@ -10,7 +10,7 @@ from sqlite3 import Error as SQLiteError
 from threading import Lock
 from uuid import UUID
 
-from base.agents.inbox.owner_write import NotCurrentOwnerError
+from base.agents.inbox.host_write import NotCurrentHostError
 from base.api_contracts.agent_contract import Harness, parse_spawner_agent_id
 from base.api_contracts.live_chat import LiveSubagent
 from base.cluster.authority.peer_contract.authority import AuthorityState
@@ -231,7 +231,7 @@ class OperatorActivity:
             return True
         try:
             _ = self.writes.read_membership_snapshot()
-        except (NotCurrentOwnerError, OSError, SQLiteError, ValueError):
+        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return False
         return True
 
@@ -301,7 +301,7 @@ class OperatorActivity:
                 agents, project, membership_verified=True
             ):
                 loaded[agent] = entry
-        except (NotCurrentOwnerError, OSError, SQLiteError, ValueError):
+        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return loaded
         return loaded
 

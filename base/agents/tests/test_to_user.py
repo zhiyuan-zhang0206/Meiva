@@ -18,15 +18,15 @@ from base.agents.to_user import (
     to_user_limits,
 )
 from base.agents.to_user.document import read_workspace_document
-from base.agents.to_user.models import WorkspaceFileResponse
-from base.agents.to_user.owner_links import LinkedFilePolicy, verify_link_target
-from base.agents.to_user.owner_workspace import (
-    OwnerWorkspaceRead,
+from base.agents.to_user.host_links import LinkedFilePolicy, verify_link_target
+from base.agents.to_user.host_workspace import (
+    HostWorkspaceRead,
     WorkspaceFileChangedError,
     WorkspaceFileChunk,
-    read_owner_linked_file,
-    read_owner_workspace,
+    read_host_linked_file,
+    read_host_workspace,
 )
+from base.agents.to_user.models import WorkspaceFileResponse
 from base.agents.to_user.resources import resource_path
 from base.config import settings
 
@@ -292,8 +292,8 @@ def _linked_policy(home: Path) -> LinkedFilePolicy:
     return LinkedFilePolicy(home, (home / "authority",), False)
 
 
-def _linked_request(href: str) -> OwnerWorkspaceRead:
-    return OwnerWorkspaceRead(agent=_AGENT, mode="content", path=href, source_item_id="source")
+def _linked_request(href: str) -> HostWorkspaceRead:
+    return HostWorkspaceRead(agent=_AGENT, mode="content", path=href, source_item_id="source")
 
 
 @pytest.mark.parametrize("folder", [".codex/worktrees", ".codex/visualizations", ".hidden/reports"])
@@ -314,7 +314,7 @@ def test_owner_file_link_visits_an_external_development_worktree(
         _linked_policy(home), workspace, relative, markdown, legacy_alias=None
     )
     assert selected == target
-    result = read_owner_linked_file(
+    result = read_host_linked_file(
         workspace, _linked_policy(home), selected, _linked_request(href), alias=None
     )
     assert isinstance(result, WorkspaceFileResponse) and result.content == text
@@ -403,13 +403,13 @@ def test_owner_linked_file_rechecks_the_exact_regular_file(tmp_path: Path) -> No
     _ = target.write_bytes(b"first")
     policy = _linked_policy(home)
     request = _linked_request(str(target)).model_copy(update={"mode": "raw"})
-    chunk = read_owner_linked_file(workspace, policy, target, request, alias=None)
+    chunk = read_host_linked_file(workspace, policy, target, request, alias=None)
     assert isinstance(chunk, WorkspaceFileChunk) and chunk.content_base64 == "Zmlyc3Q="
     replaced = home / "replacement.txt"
     _ = replaced.write_bytes(b"second")
     _ = replaced.replace(target)
     with pytest.raises(WorkspaceFileChangedError):
-        _ = read_owner_linked_file(
+        _ = read_host_linked_file(
             workspace,
             policy,
             target,
@@ -418,11 +418,11 @@ def test_owner_linked_file_rechecks_the_exact_regular_file(tmp_path: Path) -> No
         )
     alias = home / "alias.txt"
     alias.symlink_to(target)
-    linked = read_owner_linked_file(workspace, policy, alias, request, alias=None)
+    linked = read_host_linked_file(workspace, policy, alias, request, alias=None)
     assert isinstance(linked, WorkspaceFileChunk) and linked.name == alias.name
     os.link(target, alias.with_suffix(".hardlink"))
     with pytest.raises(ValueError, match="single-link"):
-        _ = read_owner_linked_file(workspace, policy, target, request, alias=None)
+        _ = read_host_linked_file(workspace, policy, target, request, alias=None)
 
 
 def test_owner_linked_file_refuses_a_protected_symlink_target(tmp_path: Path) -> None:
@@ -437,7 +437,7 @@ def test_owner_linked_file_refuses_a_protected_symlink_target(tmp_path: Path) ->
         policy, workspace, alias.as_uri(), f"[Published]({alias.as_uri()})", legacy_alias=None
     )
     with pytest.raises(ValueError, match="unavailable"):
-        _ = read_owner_linked_file(
+        _ = read_host_linked_file(
             workspace, policy, selected, _linked_request(str(alias)), alias=None
         )
 
@@ -447,7 +447,7 @@ def test_owner_linked_preview_refuses_a_named_pipe(tmp_path: Path) -> None:
     target = home / "published.md"
     os.mkfifo(target)
     with pytest.raises(ValueError, match="regular files"):
-        _ = read_owner_linked_file(
+        _ = read_host_linked_file(
             home / "workspace",
             _linked_policy(home),
             target,
@@ -467,8 +467,8 @@ def test_owner_workspace_normalizes_markdown_targets(tmp_path: Path, folder: str
         f"./scratch/../{relative}#section",
         f"file://localhost{quote(str(target))}#L10-20",
     ):
-        file = read_owner_workspace(
-            workspace, OwnerWorkspaceRead(agent=_AGENT, mode="content", path=href)
+        file = read_host_workspace(
+            workspace, HostWorkspaceRead(agent=_AGENT, mode="content", path=href)
         )
         assert isinstance(file, WorkspaceFileResponse)
         assert file.content == "review"
@@ -485,17 +485,17 @@ def test_owner_workspace_preview_follows_a_symlink_only_within_the_workspace(
     _ = outside.write_text("outside")
     alias = workspace / "alias.md"
     policy = _linked_policy(home)
-    request = OwnerWorkspaceRead(agent=_AGENT, mode="content", path=alias.name)
+    request = HostWorkspaceRead(agent=_AGENT, mode="content", path=alias.name)
 
     alias.symlink_to(source)
-    preview = read_owner_workspace(workspace, request, policy=policy)
+    preview = read_host_workspace(workspace, request, policy=policy)
     assert isinstance(preview, WorkspaceFileResponse)
     assert (preview.content, preview.name, preview.path) == ("inside", alias.name, alias.name)
 
     alias.unlink()
     alias.symlink_to(outside)
     with pytest.raises(ValueError):
-        _ = read_owner_workspace(workspace, request, policy=policy)
+        _ = read_host_workspace(workspace, request, policy=policy)
 
 
 @pytest.mark.parametrize(
@@ -511,6 +511,6 @@ def test_owner_workspace_preview_follows_a_symlink_only_within_the_workspace(
 )
 def test_owner_workspace_rejects_protected_targets(tmp_path: Path, path: str) -> None:
     with pytest.raises(ValueError):
-        _ = read_owner_workspace(
-            tmp_path.resolve(), OwnerWorkspaceRead(agent=_AGENT, mode="content", path=path)
+        _ = read_host_workspace(
+            tmp_path.resolve(), HostWorkspaceRead(agent=_AGENT, mode="content", path=path)
         )

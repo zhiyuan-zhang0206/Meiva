@@ -13,14 +13,14 @@ import httpx
 import pytest
 from pydantic import TypeAdapter
 
-from base.agents.inbox.owner_write import (
+from base.agents.inbox.host_write import (
     InboundRequest,
     OperationKey,
     OriginPrincipal,
     inbox_operation_id,
     request_digest,
 )
-from base.agents.incarnation.owner_sdk import OwnerSDKClient, OwnerSDKError
+from base.agents.incarnation.host_sdk import HostSDKClient, HostSDKError
 from base.api_contracts.status import LiveOwnerUsage
 from base.cluster.authority.peer_contract.tests.signing import (
     AGENT,
@@ -727,8 +727,8 @@ async def _probe_harness_sdk(home: Path, unused_tcp_port_factory: Callable[[], i
         ) as web,
     ):
         _ = await get_when(web, "/api/node/agents", lambda reply: reply.status_code == 200)
-        unmanaged = OwnerSDKClient(home / "run" / "owner-sdk.sock")
-        with pytest.raises(OwnerSDKError, match="unauthorized"):
+        unmanaged = HostSDKClient(home / "run" / "owner-sdk.sock")
+        with pytest.raises(HostSDKError, match="unauthorized"):
             _ = await asyncio.to_thread(unmanaged.identity)
 
         first = await _submit(web, "call-node-sdk", f"sdk send to 43:{OTHER_AGENT}")

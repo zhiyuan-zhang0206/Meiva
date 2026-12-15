@@ -10,10 +10,10 @@ from uuid import UUID, uuid5
 
 import pytest
 
-from base.agents.inbox.owner_write import InboundRequest, OperationKey, OriginPrincipal
+from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.agents.inbox.sqlite_store import read_inbound_fact
 from base.agents.messages.reply_intent import DISPLAY_TO_USER, HIDE_FROM_USER
-from base.agents.runtime_events.owner_provider_writer import (
+from base.agents.runtime_events.host_provider_writer import (
     holds_provider_writer,
     provider_writer_pending,
 )

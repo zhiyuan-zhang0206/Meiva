@@ -8,7 +8,7 @@ from typing import Final
 
 from pydantic import AwareDatetime, TypeAdapter
 
-from base.agents.inbox.owner_write import OperationKey, OperationKeyConflictError
+from base.agents.inbox.host_write import OperationKey, OperationKeyConflictError
 from base.agents.questions.model import OpenQuestion
 from base.api_contracts.ask import AnswerQuestions, AskBatch, AskResult, QuestionResult
 from base.api_contracts.question import (

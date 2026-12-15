@@ -16,8 +16,8 @@ from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import CallToolRequestParams, CallToolResult, ListToolsResult, TextContent, Tool
 
-from base.agents.incarnation.owner_sdk import OwnerSDKClient, OwnerSDKError
-from base.host.env.agent_env import OWNER_SDK_SOCKET_ENV
+from base.agents.incarnation.host_sdk import HostSDKClient, HostSDKError
+from base.host.env.agent_env import HOST_SDK_SOCKET_ENV, host_sdk_socket_from
 from base.lm.harness.session.acp.transport import StdioMcpServer, StdioMcpToolScope
 
 _SERVER = "meiva_workspace"
@@ -60,7 +60,7 @@ def workspace_read_scopes(
             "services.agent_runner.agent_host.invocation.provider.agy_mcp_workspace",
             *registered,
         ),
-        env=((OWNER_SDK_SOCKET_ENV, str(socket)),),
+        env=((HOST_SDK_SOCKET_ENV, str(socket)),),
     )
     return tuple(
         StdioMcpToolScope(
@@ -100,7 +100,7 @@ def _session(params: CallToolRequestParams) -> UUID:
     return UUID(root)
 
 
-async def serve_workspace_reads(client: OwnerSDKClient, names: tuple[str, ...]) -> None:
+async def serve_workspace_reads(client: HostSDKClient, names: tuple[str, ...]) -> None:
     by_tool = {_tool(name): name for name in names}
 
     async def list_tools(_context: object, _params: object) -> ListToolsResult:
@@ -124,7 +124,7 @@ async def serve_workspace_reads(client: OwnerSDKClient, names: tuple[str, ...]) 
             content = await asyncio.to_thread(
                 client.read_workspace, by_tool[params.name], _session(params)
             )
-        except (OwnerSDKError, KeyError, TypeError, ValueError):
+        except (HostSDKError, KeyError, TypeError, ValueError):
             return CallToolResult(
                 content=[TextContent(type="text", text="The workspace read was denied")],
                 is_error=True,
@@ -137,8 +137,7 @@ async def serve_workspace_reads(client: OwnerSDKClient, names: tuple[str, ...]) 
 
 
 if __name__ == "__main__":
-    asyncio.run(
-        serve_workspace_reads(
-            OwnerSDKClient(Path(os.environ[OWNER_SDK_SOCKET_ENV])), tuple(sys.argv[1:])
-        )
-    )
+    sock = host_sdk_socket_from(os.environ)
+    if not sock:
+        raise HostSDKError("missing host SDK socket")
+    asyncio.run(serve_workspace_reads(HostSDKClient(Path(sock)), tuple(sys.argv[1:])))

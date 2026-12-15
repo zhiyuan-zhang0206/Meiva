@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
 
-from base.agents.inbox.owner_write import NotCurrentOwnerError
+from base.agents.inbox.host_write import NotCurrentHostError
 from base.api_contracts.status import (
     LiveOwnerPeerObservation,
     LiveOwnerState,
@@ -140,7 +140,7 @@ class HostStatusService:
             peers = await self._collect(trust)
             if (await asyncio.to_thread(self.read_trust)).revision != trust.revision:
                 raise PeerContractError("host membership changed during observation")
-        except (ValueError, NotCurrentOwnerError, SQLiteError):
+        except (ValueError, NotCurrentHostError, SQLiteError):
             return 503, b'{"error":"host status is unavailable"}', "application/json"
         result = LiveOwnerStatus(node=self.node, observed_at=self.clock(), peers=peers)
         return 200, result.model_dump_json().encode(), "application/json"
@@ -172,7 +172,7 @@ class HostStatusService:
         interval_s = _PEER_REFRESH_INTERVAL.total_seconds()
         while not stop.is_set():
             self._peer_cache.wake.clear()
-            with suppress(OSError, ValueError, NotCurrentOwnerError, SQLiteError):
+            with suppress(OSError, ValueError, NotCurrentHostError, SQLiteError):
                 trust = await asyncio.to_thread(self.read_trust)
                 names = self._peer_names(trust)
                 if names:
@@ -207,7 +207,7 @@ class HostStatusService:
             result = self._merge_balances(
                 names, local, remote, failed=failed, replicated=replicated
             )
-        except (ValueError, OSError, NotCurrentOwnerError, SQLiteError):
+        except (ValueError, OSError, NotCurrentHostError, SQLiteError):
             return 503, b'{"error":"subscription balances are unavailable"}', "application/json"
         return 200, result.model_dump_json().encode(), "application/json"
 

@@ -13,9 +13,9 @@ import pytest
 from pydantic import JsonValue, TypeAdapter
 
 from base.agents.history.timeline_item import TimelineItem
-from base.agents.inbox.owner_write import (
+from base.agents.inbox.host_write import (
     InboundRequest,
-    NotCurrentOwnerError,
+    NotCurrentHostError,
     OperationKey,
     OriginPrincipal,
 )
@@ -141,7 +141,7 @@ async def test_user_cancel_matches_only_the_explicit_claim_and_owner(tmp_path: P
     assert await turns.run_next(AGENT) is None and attempts == [first]
     origin = signed_origin()
     writes.observe(AGENT, (origin, signed_handoff(origin, "air")))
-    with pytest.raises(NotCurrentOwnerError):
+    with pytest.raises(NotCurrentHostError):
         _ = turns.request_cancel(AGENT, first, generation=0)
 
 

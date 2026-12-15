@@ -6,7 +6,7 @@ from hashlib import sha256
 from sqlite3 import Connection
 
 from base.agents.history.timeline_item import TimelineItem
-from base.agents.inbox.sqlite_store import OwnerInboundFact, read_inbound_received_times
+from base.agents.inbox.sqlite_store import HostInboundFact, read_inbound_received_times
 from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnFailure,
@@ -377,7 +377,7 @@ def latest_completed(conn: Connection) -> OwnerTurnRecord | None:
     )
 
 
-def set_running(conn: Connection, inbound: OwnerInboundFact, *, generation: int) -> OwnerTurnRecord:
+def set_running(conn: Connection, inbound: HostInboundFact, *, generation: int) -> OwnerTurnRecord:
     receipt = inbound.receipt
     record = OwnerTurnRecord(
         receipt.inbox_id,
@@ -412,7 +412,7 @@ def publication_source_key(record: OwnerTurnRecord) -> str:
     return f"meiva.owner-turn.reply.v1:{record.inbox_operation_id}"
 
 
-def has_published_reply(conn: Connection, fact: OwnerInboundFact, generation: int) -> bool:
+def has_published_reply(conn: Connection, fact: HostInboundFact, generation: int) -> bool:
     record = read_turn(conn, fact.receipt.inbox_id) if has_turn_schema(conn) else None
     return (
         record is not None
@@ -642,7 +642,7 @@ def _reconciled_outcomes(
 @dataclass(frozen=True, slots=True)
 class OwnerTimelineEntry:
     turn: OwnerTurnRecord | None
-    fact: OwnerInboundFact
+    fact: HostInboundFact
     work_steps: tuple[TimelineItem, ...]
     may_replay_work: bool
     received_at: str | None = None
@@ -674,7 +674,7 @@ def read_steered_foregrounds(conn: Connection, inbox_ids: Sequence[int]) -> dict
 
 
 def _turn_for_fact(
-    conn: Connection, fact: OwnerInboundFact, *, exists: bool, generation: int
+    conn: Connection, fact: HostInboundFact, *, exists: bool, generation: int
 ) -> OwnerTurnRecord | None:
     record = read_turn(conn, fact.receipt.inbox_id) if exists else None
     if fact.receipt.generation > generation or (
@@ -691,7 +691,7 @@ def _turn_for_fact(
 
 
 def _orphan_steered_carriers(
-    claimed: Sequence[tuple[OwnerTurnRecord | None, OwnerInboundFact]],
+    claimed: Sequence[tuple[OwnerTurnRecord | None, HostInboundFact]],
     steered: dict[int, int],
     page_ids: set[int],
     generation: int,
@@ -723,7 +723,7 @@ def _entry_work_steps(
 
 def timeline_entries(
     conn: Connection,
-    facts: Sequence[OwnerInboundFact],
+    facts: Sequence[HostInboundFact],
     generation: int,
     *,
     may_replay_work: bool,

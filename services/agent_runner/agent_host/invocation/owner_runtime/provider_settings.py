@@ -6,9 +6,9 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
-from base.agents.inbox.owner_write import OriginPrincipal, machine_schedule_principal
-from base.agents.incarnation.owner_sdk import SpawnAgent
-from base.agents.to_user.owner_links import LinkedFilePolicy
+from base.agents.inbox.host_write import OriginPrincipal, machine_schedule_principal
+from base.agents.incarnation.host_sdk import SpawnAgent
+from base.agents.to_user.host_links import LinkedFilePolicy
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance
 from services.agent_runner.agent_host.invocation.owner_turn_types import ExternalHarnessHandoff

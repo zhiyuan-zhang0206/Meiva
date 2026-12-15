@@ -8,8 +8,8 @@ from pathlib import Path
 from typing import Protocol
 from uuid import UUID
 
-from base.agents.inbox.owner_write import OriginPrincipal, machine_schedule_principal
-from base.agents.to_user.owner_links import LinkedFilePolicy
+from base.agents.inbox.host_write import OriginPrincipal, machine_schedule_principal
+from base.agents.to_user.host_links import LinkedFilePolicy
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import RuntimeDraft, TimelineHead
 from base.clock import Clock

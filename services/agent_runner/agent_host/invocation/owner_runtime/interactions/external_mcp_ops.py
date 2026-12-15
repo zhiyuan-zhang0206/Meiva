@@ -14,13 +14,13 @@ from uuid import UUID
 import httpx
 from pydantic import TypeAdapter
 
-from base.agents.inbox.owner_write import (
+from base.agents.inbox.host_write import (
     InboundRequest,
-    NotCurrentOwnerError,
+    NotCurrentHostError,
     OperationKey,
     OriginPrincipal,
 )
-from base.agents.incarnation.owner_sdk import (
+from base.agents.incarnation.host_sdk import (
     AgentLastMessageRead,
     AgentStatusRead,
     InterruptAgent,
@@ -509,7 +509,7 @@ def _resolve_send_route(
         _, place, _ = writes.read_route_snapshot(cluster_uuid)
         target_node = place.host_node
         generation = place.generation
-    except NotCurrentOwnerError:
+    except NotCurrentHostError:
         if target_node is None or target_node == local_node:
             raise
     return target_node, generation

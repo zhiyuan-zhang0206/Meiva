@@ -12,9 +12,9 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import UUID7, BaseModel, ConfigDict, Field, JsonValue, TypeAdapter, model_validator
 
-from base.agents.messages.quote import OwnerChatQuote
+from base.agents.messages.quote import HostChatQuote
 from base.agents.to_user.models import WorkspaceDocumentKind
-from base.agents.upload_delivery.owner_attachments import (
+from base.agents.upload_delivery.host_attachments import (
     AttachmentChunk,
     AttachmentId,
 )
@@ -53,7 +53,7 @@ class InboxSubmission(BaseModel):
 
     operation_key: Annotated[str, Field(min_length=1)]
     content: str
-    quote: OwnerChatQuote | None = None
+    quote: HostChatQuote | None = None
     attachment_ids: Annotated[
         list[
             Annotated[

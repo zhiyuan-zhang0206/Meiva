@@ -8,8 +8,8 @@ from pathlib import Path
 from base.host.env.agent_env import (
     CHROME_MCP_SOCKET_ENV,
     COMPUTER_MCP_SOCKET_ENV,
+    HOST_SDK_SOCKET_ENV,
     MEIVA_HOME_ENV,
-    OWNER_SDK_SOCKET_ENV,
 )
 from base.paths import (
     MCP_SUN_PATH_MAX,
@@ -60,7 +60,7 @@ def test_desktop_mcp_long_node_home_server_client_parity(tmp_path: Path) -> None
     try:
         base_env = {
             MEIVA_HOME_ENV: str(long_home),
-            OWNER_SDK_SOCKET_ENV: str(owner_sock),
+            HOST_SDK_SOCKET_ENV: str(owner_sock),
         }
         injected = desktop_mcps.desktop_mcp_environment(owner_sock, base_env)
         assert injected[CHROME_MCP_SOCKET_ENV] == str(chrome_sock)
@@ -104,7 +104,7 @@ def test_desktop_mcp_scopes_mount_only_active_sockets_and_never_meiva_owner() ->
         empty = desktop_mcps.desktop_mcp_scopes(
             python=Path(sys.executable),
             socket_path=owner_sock,
-            environ={OWNER_SDK_SOCKET_ENV: str(owner_sock)},
+            environ={HOST_SDK_SOCKET_ENV: str(owner_sock)},
         )
         assert empty == ()
 
@@ -114,7 +114,7 @@ def test_desktop_mcp_scopes_mount_only_active_sockets_and_never_meiva_owner() ->
             scopes = desktop_mcps.desktop_mcp_scopes(
                 python=Path(sys.executable),
                 socket_path=owner_sock,
-                environ={OWNER_SDK_SOCKET_ENV: str(owner_sock)},
+                environ={HOST_SDK_SOCKET_ENV: str(owner_sock)},
             )
             names = [scope.server.name for scope in scopes]
             assert names == ["chrome", "computer-use"]

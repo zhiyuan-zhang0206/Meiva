@@ -14,9 +14,9 @@ from uuid import UUID
 from loguru import logger
 
 from base.agents.history.timeline_item import TimelineItem
-from base.agents.inbox.owner_write import AgentFrozenError, InboundRequest, NotCurrentOwnerError
+from base.agents.inbox.host_write import AgentFrozenError, InboundRequest, NotCurrentHostError
 from base.agents.inbox.sqlite_store import (
-    OwnerInboundFact,
+    HostInboundFact,
     read_inbound_fact,
     read_inbound_facts,
 )
@@ -24,7 +24,7 @@ from base.agents.incarnation.prior_messages import read_latest_prior_reply
 from base.agents.to_user.delivery.sqlite_store import append_publication_reference
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of
-from base.telemetry.owner_telemetry import emit_turn
+from base.telemetry.host_telemetry import emit_turn
 from services.agent_runner.agent_host.invocation.owner_local import (
     OwnerLocalWrites,
 )
@@ -599,7 +599,7 @@ class OwnerTurnExecutor:
     ) -> OwnerTurnRecord:
         with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
             if state.placement.generation != running.generation:
-                raise NotCurrentOwnerError("turn claim belongs to a superseded owner generation")
+                raise NotCurrentHostError("turn claim belongs to a superseded owner generation")
             _require_claim_receipt(conn, agent, running)
             committed = read_turn(conn, running.inbox_id)
             if (
@@ -661,10 +661,10 @@ class OwnerTurnExecutor:
     ) -> None:
         with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
             if state.placement.generation != foreground.generation or not state.writable:
-                raise NotCurrentOwnerError("Steered input belongs to another owner generation")
+                raise NotCurrentHostError("Steered input belongs to another owner generation")
             root = read_turn(conn, foreground.inbox_id)
             if root is None or root.status is not OwnerTurnStatus.RUNNING:
-                raise NotCurrentOwnerError("Steered input no longer has a running foreground")
+                raise NotCurrentHostError("Steered input no longer has a running foreground")
             turn = next(
                 turn
                 for turn in steered_turns(conn, foreground.inbox_id)
@@ -729,7 +729,7 @@ def require_running_claim(conn: Connection, request: OwnerTurnInput) -> OwnerTur
         or not claim.matches(request.inbound.receipt)
         or read_inbound_fact(conn, receipt.agent, receipt.inbox_id) != request.inbound
     ):
-        raise NotCurrentOwnerError("No matching owner turn claim")
+        raise NotCurrentHostError("No matching owner turn claim")
     return claim
 
 
@@ -770,7 +770,7 @@ def _validate_claim(
     _require_claim_receipt(conn, agent, claim)
 
 
-def _next_inbound(conn: Connection, agent: UUID, *, after_id: int) -> OwnerInboundFact | None:
+def _next_inbound(conn: Connection, agent: UUID, *, after_id: int) -> HostInboundFact | None:
     while rows := read_inbound_facts(conn, agent, after_id=after_id, limit=_INBOX_PAGE_SIZE):
         for row in rows:
             if row.kind in _TURN_INBOUND_KINDS:

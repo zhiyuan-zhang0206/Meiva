@@ -87,10 +87,10 @@ def test_managed_codex_keeps_the_turn_bound_sdk(executable: Path, full_access: b
     env = policy.codeact.environment
     assert Path(env["MEIVA_PYTHON"]).is_file()
     assert env["MEIVA_PYTHON_EXECUTABLE"] == sys.executable
-    assert env["MEIVA_OWNER_SDK_SOCKET"] == str(tools.socket_path)
+    assert env["MEIVA_HOST_SDK_SOCKET"] == str(tools.socket_path)
     command = config.command()
     assert 'mcp_servers={"external"={enabled=false}}' in command
-    assert f'shell_environment_policy.set.MEIVA_OWNER_SDK_SOCKET="{tools.socket_path}"' in command
+    assert f'shell_environment_policy.set.MEIVA_HOST_SDK_SOCKET="{tools.socket_path}"' in command
     settings: dict[str, object] = tomllib.loads("\n".join(policy.overrides()[1::2]))
     policy.verify_configuration({"config": settings})
     active_servers: dict[str, dict[str, object]] = {"meiva_owner": {}}

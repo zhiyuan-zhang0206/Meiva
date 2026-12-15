@@ -9,7 +9,7 @@ from uuid import UUID
 
 import pytest
 
-from base.agents.inbox.owner_write import OperationKeyConflictError
+from base.agents.inbox.host_write import OperationKeyConflictError
 from base.api_contracts.ask import AnswerQuestions, AskBatch, AskQuestion, QuestionResult
 from base.api_contracts.question import (
     ChoiceQuestion,

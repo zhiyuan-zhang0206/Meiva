@@ -17,15 +17,15 @@ from uuid import UUID
 from pydantic import TypeAdapter
 
 from base.agents.inbox import sqlite_store
-from base.agents.inbox.owner_write import (
+from base.agents.inbox.host_write import (
     InboundRequest,
     Insert,
-    NotCurrentOwnerError,
+    NotCurrentHostError,
     OperationKey,
     OriginPrincipal,
     decide_inbound,
 )
-from base.agents.incarnation.owner_sdk import (
+from base.agents.incarnation.host_sdk import (
     AllocateShellSession,
     RenewShellSession,
     ShellNotifyPolicy,
@@ -565,7 +565,7 @@ class OwnerShells:
     def _deliver_system_inbox(self, agent: UUID, session_id: int, content: str) -> None:
         with self._writes.local_turn_transaction(agent, write=True) as (conn, state):
             if not state.writable:
-                raise NotCurrentOwnerError(f"agent {agent} is not writable on this node")
+                raise NotCurrentHostError(f"agent {agent} is not writable on this node")
             request = InboundRequest(
                 agent=agent,
                 routed_generation=state.placement.generation,
@@ -577,7 +577,7 @@ class OwnerShells:
             receipt = sqlite_store.read_receipt(
                 conn, agent, request.principal, request.operation_key
             )
-            decision = decide_inbound(receipt, request, owner_generation=state.placement.generation)
+            decision = decide_inbound(receipt, request, host_generation=state.placement.generation)
             if isinstance(decision, Insert):
                 _ = sqlite_store.insert_inbound(
                     conn, request, generation=state.placement.generation, digest=decision.digest
@@ -662,7 +662,7 @@ class OwnerShells:
         self._kill_pty(row.pty_name)
         self._mark_reaped(row.agent, row.session_id, now.isoformat())
         if row.is_background and row.completion_delivered_at is None:
-            with suppress(NotCurrentOwnerError, OSError, SQLiteError):
+            with suppress(NotCurrentHostError, OSError, SQLiteError):
                 _ = self.complete_background(row.agent, row.session_id, 124, timed_out=True)
 
     def _release_orphan_row(

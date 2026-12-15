@@ -11,13 +11,13 @@ from uuid import UUID
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from base.agents.inbox.owner_write import (
+from base.agents.inbox.host_write import (
     InboundRequest,
     OperationKey,
     OriginPrincipal,
     PrincipalNotAuthorizedError,
 )
-from base.agents.incarnation.owner_sdk import SpawnAgent
+from base.agents.incarnation.host_sdk import SpawnAgent
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.tests.signing import KEYS, signed_membership

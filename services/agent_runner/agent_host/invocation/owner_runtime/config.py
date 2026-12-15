@@ -21,8 +21,8 @@ from pydantic import (
     model_validator,
 )
 
+from base.agents.incarnation.host_sdk import WorkspaceReadName
 from base.agents.incarnation.identity import parse_agent_uuid
-from base.agents.incarnation.owner_sdk import WorkspaceReadName
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.api_contracts.status import SubscriptionAccount, SubscriptionAccountID

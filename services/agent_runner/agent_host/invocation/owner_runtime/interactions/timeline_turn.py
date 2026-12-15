@@ -10,9 +10,9 @@ from typing import Protocol
 from uuid import UUID
 
 from base.agents.history.timeline_item import TimelineItem
-from base.agents.inbox.owner_write import OriginPrincipal
-from base.agents.messages.quote import owner_chat_quote
-from base.agents.upload_delivery.owner_attachments import inbound_attachments
+from base.agents.inbox.host_write import OriginPrincipal
+from base.agents.messages.quote import host_chat_quote
+from base.agents.upload_delivery.host_attachments import inbound_attachments
 from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX, browser_send_id
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.host.boundary.json_values import is_object_dict
@@ -187,7 +187,7 @@ def _work_timing_fields(item: OwnerTimelineEntry) -> dict[str, str]:
 def _input_metadata_fields(item: OwnerTimelineEntry, *, user_chat: bool) -> dict[str, object]:
     fact = item.fact
     details: dict[str, object] = {}
-    quote = owner_chat_quote(fact.payload_json)
+    quote = host_chat_quote(fact.payload_json)
     if quote is not None:
         details["quote"] = quote.model_dump(mode="json")
     attachments = inbound_attachments(fact.payload_json)

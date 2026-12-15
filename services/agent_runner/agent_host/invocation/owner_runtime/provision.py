@@ -6,7 +6,7 @@ from pathlib import Path
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.agents.runtime_events.owner_provider_writer import provider_writer_pending
+from base.agents.runtime_events.host_provider_writer import provider_writer_pending
 from base.cluster.authority.peer_contract.authority import AuthorityState, AuthorityStatus
 from base.cluster.authority.peer_contract.ed25519 import verify_ed25519
 from base.cluster.authority.peer_contract.legacy_aliases import (

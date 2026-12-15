@@ -12,19 +12,19 @@ from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
 from base.agents.inbox import sqlite_store
-from base.agents.inbox.owner_write import (
+from base.agents.inbox.host_write import (
     AgentFrozenError,
     DeliveryResult,
+    HostFacts,
+    HostWake,
     InboundRequest,
     Insert,
-    NotCurrentOwnerError,
+    NotCurrentHostError,
     OperationKey,
     OriginPrincipal,
-    OwnerFacts,
-    OwnerWake,
     PrincipalNotAuthorizedError,
-    StaleOwnerRouteError,
-    UnprovenFutureRouteError,
+    StaleHostRouteError,
+    UnprovenFutureHostError,
     decide_inbound,
     machine_schedule_principal,
     require_inbound_authority,
@@ -92,7 +92,7 @@ class OwnerLocalNode:
 class OwnerLocalWrites:
     node: OwnerLocalNode
     admit_inbound: Callable[[OriginPrincipal, UUID], bool]
-    waker: OwnerWake
+    waker: HostWake
     admit_attention: Callable[[OriginPrincipal, UUID], bool] | None = None
 
     def append_membership(self, document: MembershipDocument) -> None:
@@ -110,11 +110,11 @@ class OwnerLocalWrites:
     ) -> tuple[PlacementPrefix, tuple[PlacementLink, ...]]:
         database = self._agent_database(target)
         if not database.is_file():
-            raise NotCurrentOwnerError(f"no known placement for agent {target}")
+            raise NotCurrentHostError(f"no known placement for agent {target}")
         with read_transaction(database, timeout_s=self.node.timeout_s) as conn:
             state, chain = self._authority(target).read_placement_evidence(conn)
         if state.placement.host_node is None:
-            raise NotCurrentOwnerError(f"no known placement for agent {target}")
+            raise NotCurrentHostError(f"no known placement for agent {target}")
         return state.placement, chain
 
     def read_roster_placements(self, agents: Sequence[UUID]) -> Generator[PlacementPrefix]:
@@ -141,7 +141,7 @@ class OwnerLocalWrites:
                     if state.placement.host_node != self.node.local_node:
                         continue
                     row = project(agent, conn, state)
-            except (NotCurrentOwnerError, OSError, SQLiteError, ValueError) as error:
+            except (NotCurrentHostError, OSError, SQLiteError, ValueError) as error:
                 _log.debug(
                     "Roster snapshot unavailable for agent %s: %s", agent, type(error).__name__
                 )
@@ -168,15 +168,15 @@ class OwnerLocalWrites:
             raise ValueError("expected publication generation must be a nonnegative integer")
         database = self._agent_database(target)
         if not database.is_file():
-            raise NotCurrentOwnerError(f"no committed local placement for agent {target}")
+            raise NotCurrentHostError(f"no committed local placement for agent {target}")
         with read_transaction(database, timeout_s=self.node.timeout_s) as conn:
             state = self._authority(target).read(conn)
             self._require_local_head(state)
             committed = state.placement.generation
             if expected_generation < committed:
-                raise StaleOwnerRouteError(expected_generation, committed)
+                raise StaleHostRouteError(expected_generation, committed)
             if expected_generation > committed:
-                raise UnprovenFutureRouteError(expected_generation, committed)
+                raise UnprovenFutureHostError(expected_generation, committed)
             yield conn
 
     def activate(self, agent: UUID, chain: Sequence[PlacementLink]) -> None:
@@ -242,7 +242,7 @@ class OwnerLocalWrites:
             principal = self._require_schedule_sender(owner, slot, generation, trust)
             database = self._agent_database(target)
             if not database.is_file():
-                raise NotCurrentOwnerError("approved schedule target has no local Agent database")
+                raise NotCurrentHostError("approved schedule target has no local Agent database")
             with self._transaction(database) as conn:
                 state = self._authority(target).read(conn)
                 self._require_local_head(state)
@@ -263,16 +263,16 @@ class OwnerLocalWrites:
                 state = self._authority(owner).read(conn)
                 self._require_local_head(state)
                 if not state.writable or state.placement.generation != generation:
-                    raise NotCurrentOwnerError("schedule caller has lost local Agent authority")
+                    raise NotCurrentHostError("schedule caller has lost local Agent authority")
                 principal = OriginPrincipal(f"agent:{owner}")
             else:
                 if owner != node.local_node or generation != 0:
-                    raise NotCurrentOwnerError("schedule caller is outside its original machine")
+                    raise NotCurrentHostError("schedule caller is outside its original machine")
                 MachineScheduleScope(trust.cluster_id, owner).require(conn)
                 principal = machine_schedule_principal(owner)
             claim = read_occurrence(conn, slot)
             if claim != OccurrenceRecord(slot, OccurrenceState.CLAIMED, generation):
-                raise NotCurrentOwnerError("schedule caller no longer has its claimed slot")
+                raise NotCurrentHostError("schedule caller no longer has its claimed slot")
         return principal
 
     @contextmanager
@@ -283,7 +283,7 @@ class OwnerLocalWrites:
         with self.node.commit_gate:
             trust = self.read_membership_snapshot()
             if not database.is_file():
-                raise NotCurrentOwnerError(f"no committed local placement for agent {agent}")
+                raise NotCurrentHostError(f"no committed local placement for agent {agent}")
             transaction = (
                 self._transaction(database)
                 if write
@@ -304,7 +304,7 @@ class OwnerLocalWrites:
         with self.node.commit_gate:
             _ = self.read_membership_snapshot()
             if not database.is_file():
-                raise NotCurrentOwnerError(f"no committed placement for agent {agent}")
+                raise NotCurrentHostError(f"no committed placement for agent {agent}")
             with read_transaction(database, timeout_s=self.node.timeout_s) as conn:
                 state, chain = self._authority(agent).read_placement_evidence(conn)
                 if (
@@ -312,7 +312,7 @@ class OwnerLocalWrites:
                     or not chain
                     or state.placement.host_node != self.node.local_node
                 ):
-                    raise NotCurrentOwnerError(f"agent {agent} is owned by another node")
+                    raise NotCurrentHostError(f"agent {agent} is owned by another node")
                 yield conn, database.parent, chain
 
     def accept_peer(self, target: UUID, envelope: PeerRequest, body: bytes) -> DeliveryResult:
@@ -362,7 +362,7 @@ class OwnerLocalWrites:
         with self._local_agent_transaction(agent) as (conn, state):
             custody = self._custody(state)
             if not custody.is_host:
-                raise NotCurrentOwnerError(f"agent {agent} has no active owner here; re-route")
+                raise NotCurrentHostError(f"agent {agent} has no active owner here; re-route")
             if custody.frozen:
                 raise AgentFrozenError(f"agent {agent} is frozen for transfer; retry later")
             return read_occurrence(conn, key)
@@ -429,7 +429,7 @@ class OwnerLocalWrites:
     ) -> DeliveryResult:
         state = self._authority(target).read(conn)
         self._require_local_head(state)
-        facts = OwnerFacts(
+        facts = HostFacts(
             target,
             state.placement.generation,
             state.status,
@@ -437,7 +437,7 @@ class OwnerLocalWrites:
         )
         generation = require_inbound_authority(request, facts=facts)
         receipt = sqlite_store.read_receipt(conn, target, request.principal, request.operation_key)
-        decision = decide_inbound(receipt, request, owner_generation=generation)
+        decision = decide_inbound(receipt, request, host_generation=generation)
         if not isinstance(decision, Insert):
             return DeliveryResult(decision.receipt, inserted=False)
         return DeliveryResult(
@@ -461,7 +461,7 @@ class OwnerLocalWrites:
             state.status not in {AuthorityStatus.ACTIVE, AuthorityStatus.FROZEN}
             or state.placement.host_node != self.node.local_node
         ):
-            raise NotCurrentOwnerError(
+            raise NotCurrentHostError(
                 f"agent {state.placement.agent} has no active owner here; re-route"
             )
 
@@ -483,7 +483,7 @@ class OwnerLocalWrites:
     def _committed_trust(self, conn: Connection) -> ClusterTrust:
         trust = self.node.membership.read(conn)
         if trust is None:
-            raise NotCurrentOwnerError("signed node membership has not been installed")
+            raise NotCurrentHostError("signed node membership has not been installed")
         _ = trust.require_active(self.node.local_node)
         return trust
 

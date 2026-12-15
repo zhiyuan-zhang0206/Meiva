@@ -3,7 +3,7 @@ from uuid import UUID
 
 import pytest
 
-from base.agents.inbox.owner_write import NotCurrentOwnerError
+from base.agents.inbox.host_write import NotCurrentHostError
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import LinkKind
 from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
@@ -95,7 +95,7 @@ def test_roster_requires_local_membership(tmp_path: Path) -> None:
     with write_transaction(writes.node.node_database, darwin=False, timeout_s=0) as conn:
         _ = conn.execute("DELETE FROM membership_head")
         _ = conn.execute("DELETE FROM membership_log")
-    with pytest.raises(NotCurrentOwnerError, match="signed node membership"):
+    with pytest.raises(NotCurrentHostError, match="signed node membership"):
         _ = list(writes.read_roster_placements([_agent(0)]))
 
 

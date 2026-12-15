@@ -14,8 +14,8 @@ from uuid import UUID
 
 import pytest
 
-from base.agents.inbox.owner_write import InboundRequest, OperationKey, OriginPrincipal
-from base.agents.incarnation.owner_sdk import AllocateShellSession
+from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
+from base.agents.incarnation.host_sdk import AllocateShellSession
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.tests.signing import (
@@ -28,7 +28,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_origin,
     verify_document,
 )
-from base.host.env.agent_env import OWNER_SDK_SOCKET_ENV
+from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
 from base.paths import repo_root, run_dir
 from base.sessions.backend import PtySessionBackend
 from base.sessions.pty.client import PtyClientConfig
@@ -171,7 +171,7 @@ async def _run_codeact_in_turn(
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": os.environ.get("HOME", str(workspace)),
         "PYTHONPATH": f"{repo_root()}:{os.environ.get('PYTHONPATH', '')}",
-        OWNER_SDK_SOCKET_ENV: str(sdk.path),
+        HOST_SDK_SOCKET_ENV: str(sdk.path),
     }
     proc = await asyncio.create_subprocess_exec(
         sys.executable,

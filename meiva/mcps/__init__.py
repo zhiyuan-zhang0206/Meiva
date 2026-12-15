@@ -23,7 +23,7 @@ from base.host.env.agent_env import (
     CHROME_MCP_SOCKET_ENV,
     COMPUTER_MCP_SOCKET_ENV,
     MEIVA_HOME_ENV,
-    OWNER_SDK_SOCKET_ENV,
+    host_sdk_socket_from,
 )
 from meiva.mcps import _tools
 from meiva.mcps._clients import McpClients
@@ -89,7 +89,7 @@ def _direct_node_home(environ: Mapping[str, str] | None = None) -> Path | None:
     raw_home = env.get(MEIVA_HOME_ENV)
     if raw_home:
         return Path(raw_home)
-    raw_owner = env.get(OWNER_SDK_SOCKET_ENV)
+    raw_owner = host_sdk_socket_from(env)
     if not raw_owner:
         return None
     owner_sock = Path(raw_owner)
@@ -103,7 +103,7 @@ def _direct_desktop_socket(name: str, environ: Mapping[str, str] | None = None) 
     if name == "chrome":
         if explicit := env.get(CHROME_MCP_SOCKET_ENV):
             return Path(explicit)
-        if env.get(OWNER_SDK_SOCKET_ENV) and (home := _direct_node_home(env)) is not None:
+        if host_sdk_socket_from(env) and (home := _direct_node_home(env)) is not None:
             matches = chrome_mcp_socket_candidates(home)
             if matches:
                 return matches[0]
@@ -111,7 +111,7 @@ def _direct_desktop_socket(name: str, environ: Mapping[str, str] | None = None) 
     if name == "computer_use":
         if explicit := env.get(COMPUTER_MCP_SOCKET_ENV):
             return Path(explicit)
-        if env.get(OWNER_SDK_SOCKET_ENV) and (home := _direct_node_home(env)) is not None:
+        if host_sdk_socket_from(env) and (home := _direct_node_home(env)) is not None:
             candidate = computer_mcp_socket(home)
             if candidate.exists():
                 return candidate
@@ -202,7 +202,7 @@ def __getattr__(name: str) -> _tools.ServerProxy:
     direct_sock = _direct_desktop_socket(name)
     if direct_sock is not None and (
         process_context.ambient_context() is None
-        or bool(os.environ.get(OWNER_SDK_SOCKET_ENV))
+        or bool(host_sdk_socket_from(os.environ))
         or bool(
             os.environ.get(CHROME_MCP_SOCKET_ENV if name == "chrome" else COMPUTER_MCP_SOCKET_ENV)
         )

@@ -16,10 +16,10 @@ from uuid import UUID
 
 __all__ = [
     "DEFAULT_OTEL_ENDPOINT",
-    "OwnerOtlpExporter",
-    "default_owner_exporter",
+    "HostOtlpExporter",
+    "default_host_exporter",
     "emit_turn",
-    "record_owner_turn",
+    "record_host_turn",
     "record_peer_rpc",
     "record_roster_fanout",
     "record_turn_telemetry",
@@ -253,7 +253,7 @@ class _Envelope:
     payload: dict[str, object]
 
 
-class OwnerOtlpExporter:
+class HostOtlpExporter:
     def __init__(
         self,
         endpoint: str | None,
@@ -295,7 +295,7 @@ class OwnerOtlpExporter:
             if self._pool is None:
                 self._pool = concurrent.futures.ThreadPoolExecutor(
                     max_workers=1,
-                    thread_name_prefix="owner-otlp-telemetry",
+                    thread_name_prefix="host-otlp-telemetry",
                 )
             future = self._pool.submit(self._deliver, _Envelope(signal, payload))
             self._futures.add(future)
@@ -344,11 +344,11 @@ class OwnerOtlpExporter:
 _DEFAULT_LOCAL = threading.local()
 
 
-def default_owner_exporter() -> OwnerOtlpExporter:
+def default_host_exporter() -> HostOtlpExporter:
     existing = getattr(_DEFAULT_LOCAL, "exporter", None)
-    if isinstance(existing, OwnerOtlpExporter):
+    if isinstance(existing, HostOtlpExporter):
         return existing
-    exporter = OwnerOtlpExporter(resolve_otel_endpoint())
+    exporter = HostOtlpExporter(resolve_otel_endpoint())
     _DEFAULT_LOCAL.exporter = exporter
     return exporter
 
@@ -364,7 +364,7 @@ def _timestamps(
 
 
 def _emit_bundle(
-    exporter: OwnerOtlpExporter,
+    exporter: HostOtlpExporter,
     *,
     node: str,
     name: str,
@@ -418,9 +418,9 @@ def record_turn_telemetry(
     steered_count: int,
     started_ns: int | None = None,
     ended_ns: int | None = None,
-    exporter: OwnerOtlpExporter | None = None,
+    exporter: HostOtlpExporter | None = None,
 ) -> None:
-    target = default_owner_exporter() if exporter is None else exporter
+    target = default_host_exporter() if exporter is None else exporter
     if not target.enabled:
         return
     start_ns, end_ns = _timestamps(started_ns, ended_ns, turn_duration_ms)
@@ -476,7 +476,7 @@ def record_turn_telemetry(
     )
 
 
-def record_owner_turn(
+def record_host_turn(
     node: str,
     agent: UUID,
     turn_input: _TurnInputLike,
@@ -485,7 +485,7 @@ def record_owner_turn(
     finished: datetime,
     *,
     queue_wait_ms: float = 0.0,
-    exporter: OwnerOtlpExporter | None = None,
+    exporter: HostOtlpExporter | None = None,
 ) -> None:
     result = settled.result or turn_input.previous
     harness = result.harness if result is not None else "unknown"
@@ -507,7 +507,7 @@ def record_owner_turn(
     )
 
 
-emit_turn = record_owner_turn
+emit_turn = record_host_turn
 
 
 def record_roster_fanout(
@@ -519,9 +519,9 @@ def record_roster_fanout(
     outcome: str = "ok",
     started_ns: int | None = None,
     ended_ns: int | None = None,
-    exporter: OwnerOtlpExporter | None = None,
+    exporter: HostOtlpExporter | None = None,
 ) -> None:
-    target = default_owner_exporter() if exporter is None else exporter
+    target = default_host_exporter() if exporter is None else exporter
     if not target.enabled:
         return
     start_ns, end_ns = _timestamps(started_ns, ended_ns, duration_ms)
@@ -572,9 +572,9 @@ def record_peer_rpc(
     latency_ms: float,
     started_ns: int | None = None,
     ended_ns: int | None = None,
-    exporter: OwnerOtlpExporter | None = None,
+    exporter: HostOtlpExporter | None = None,
 ) -> None:
-    target = default_owner_exporter() if exporter is None else exporter
+    target = default_host_exporter() if exporter is None else exporter
     if not target.enabled:
         return
     start_ns, end_ns = _timestamps(started_ns, ended_ns, latency_ms)

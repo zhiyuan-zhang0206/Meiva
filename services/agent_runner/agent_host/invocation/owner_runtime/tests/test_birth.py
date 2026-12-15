@@ -8,8 +8,8 @@ import pytest
 from pydantic import ValidationError
 
 from base.agents.history.runtime_locators import RecordBodyLocator, anchor_digest, source_key
-from base.agents.inbox.owner_write import OperationKey
-from base.agents.runtime_events.owner_resume import record_claude_resume, record_provider_resume
+from base.agents.inbox.host_write import OperationKey
+from base.agents.runtime_events.host_resume import record_claude_resume, record_provider_resume
 from base.agents.runtime_events.provider_binding import (
     RecordBindingRange,
     ensure_binding_schema,
