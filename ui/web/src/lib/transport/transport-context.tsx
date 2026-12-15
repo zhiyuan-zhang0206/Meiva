@@ -111,7 +111,6 @@ export interface LiveContinuationView {
     readonly harness: string;
     readonly host: string;
     readonly status: LiveAgentStatus;
-    readonly unreadCount: number;
     readonly clientName?: string | null;
   };
 }

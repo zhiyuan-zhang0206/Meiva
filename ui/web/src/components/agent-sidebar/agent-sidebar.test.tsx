@@ -208,7 +208,7 @@ it("renders External badge, unread count, and hover metadata only for external a
     const clusterRow = container.querySelector<HTMLElement>('li[data-live-agent-alias="405"]')!;
 
     expect(within(extRow).getByTestId("external-agent-badge").textContent).toBe("External");
-    expect(within(extRow).getByTestId("unread-count-badge").textContent).toBe("3");
+    expect(within(extRow).queryByTestId("unread-count-badge")).toBeNull();
     expect(within(extRow).getByRole("img", { name: "3 unread" })).toBeTruthy();
 
     expect(within(clusterRow).queryByTestId("external-agent-badge")).toBeNull();
