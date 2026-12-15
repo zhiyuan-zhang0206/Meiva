@@ -174,6 +174,63 @@ it("shows live unread state and can unhide a parent without losing its visible c
   expect(updateView).toHaveBeenCalledWith(parent, { action: "set_chat_visibility", hidden: false });
 });
 
+it("renders External badge, unread count, and hover metadata only for external agents", async () => {
+  vi.useFakeTimers();
+  try {
+    const externalUuid = "0190a000-0000-7000-8000-000000009001";
+    const clusterUuid = "0190a000-0000-7000-8000-000000000305";
+    const roster = [
+      {
+        agent: externalUuid,
+        alias: "9001",
+        label: "Duet Lead",
+        kind: "external",
+        harness: "claude_duet",
+        node: "mac-mini",
+        status: "online",
+        client_name: "Claude Duet",
+        last_seen_at: "2026-12-15T08:00:00Z",
+        unread_count: 3,
+      },
+      {
+        agent: clusterUuid,
+        alias: "405",
+        label: "Cluster Agy",
+        kind: "cluster",
+        harness: "antigravity",
+        node: "mac-mini",
+        status: "idling",
+      },
+    ] as const;
+
+    const { container } = wrap(<AgentSidebar {...handlers} agents={[]} liveAgents={roster} />);
+    const extRow = container.querySelector<HTMLElement>('li[data-live-agent-alias="9001"]')!;
+    const clusterRow = container.querySelector<HTMLElement>('li[data-live-agent-alias="405"]')!;
+
+    expect(within(extRow).getByTestId("external-agent-badge").textContent).toBe("External");
+    expect(within(extRow).getByTestId("unread-count-badge").textContent).toBe("3");
+    expect(within(extRow).getByRole("img", { name: "3 unread" })).toBeTruthy();
+
+    expect(within(clusterRow).queryByTestId("external-agent-badge")).toBeNull();
+    expect(within(clusterRow).queryByTestId("unread-count-badge")).toBeNull();
+
+    fireEvent.mouseEnter(within(extRow).getByRole("button", { name: "#9001 · Duet Lead" }));
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    const card = screen.getByTestId("agent-hover-card");
+    expect(card.textContent).toContain("External");
+    expect(card.textContent).toContain("Online");
+    expect(card.textContent).toContain("Claude Duet");
+    expect(card.textContent).toContain("mac-mini");
+    expect(card.textContent).toContain("3 unread");
+
+    fireEvent.click(screen.getByRole("button", { name: "Search agents" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Search agents" }));
+    expect(dialog.getAllByTestId("external-agent-badge")).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 describe("DesktopSidebar collapse/expand", () => {
   it("collapsed=true → the sidebar renders nothing at all", () => {
     state.sidebarCollapsed = true;

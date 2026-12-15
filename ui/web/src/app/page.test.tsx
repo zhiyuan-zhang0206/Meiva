@@ -689,3 +689,63 @@ describe("V2 active turn requires running agent status (spec section 4)", () => 
     expect(screen.getByTestId("composer").getAttribute("data-mode")).toBe(composer);
   });
 });
+
+it("shows external agent badge, host, status, unread count, and display_to_user suggestions in HomePageView", () => {
+  const externalUuid = "0190a000-0000-7000-8000-000000009001";
+  const api = liveRosterApi(() => Promise.resolve(Response.json({ agents: [] })));
+  const props = homePageProps();
+  const continuation: LiveContinuationView = {
+    address: 9001,
+    agent: externalUuid,
+    generation: 0,
+    label: "an agent · Architect",
+    available: true,
+    loading: false,
+    items: [makeItem({ item_id: "1", kind: "agent_chat", payload: "Ready for review", user_facing: true })],
+    status: null,
+    hasActiveWork: false,
+    canSend: true,
+    canStop: false,
+    hasMoreOlder: false,
+    loadingOlder: false,
+    readerLoadingOlder: false,
+    loadOlder: vi.fn(),
+    submit: vi.fn().mockResolvedValue(true),
+    stop: vi.fn(),
+    readDocument: vi.fn(),
+    suggestions: ["Approve", "Request changes"],
+    external: {
+      harness: "claude_duet",
+      host: "mac-mini",
+      status: "online",
+      unreadCount: 2,
+      clientName: "Claude Duet",
+    },
+  };
+  wrap(
+    <ApiProvider api={api} frozenChat>
+      <HomePageView
+        {...props}
+        selectedAddress={9001}
+        continuation={continuation}
+        HeaderBar={({ label, external }) => (
+          <header data-testid="header-bar" data-label={label}>
+            {external && (
+              <>
+                <span data-testid="header-external-badge">External · {external.harness}</span>
+                <span data-testid="header-external-host">{external.host}</span>
+                <span data-testid="header-external-status">{external.status}</span>
+                <span data-testid="header-unread-count">{external.unreadCount} unread</span>
+              </>
+            )}
+          </header>
+        )}
+      />
+    </ApiProvider>,
+  );
+  expect(screen.getByTestId("header-external-badge").textContent).toBe("External · claude_duet");
+  expect(screen.getByTestId("header-external-host").textContent).toBe("mac-mini");
+  expect(screen.getByTestId("header-external-status").textContent).toBe("online");
+  expect(screen.getByTestId("header-unread-count").textContent).toBe("2 unread");
+  expect(screen.getByTestId("composer").getAttribute("data-suggestion")).toBe("Approve|Request changes");
+});

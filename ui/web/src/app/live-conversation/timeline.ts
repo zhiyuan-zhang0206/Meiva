@@ -224,7 +224,9 @@ function renderSingleEntry(entry: LiveTurn, unavailable: string, agent: AgentUui
     startedAt: entry.started_at ?? null,
     endedAt: entry.ended_at ?? null,
   };
-  const input = makeInputItem(entry, agent, ownerWorkTurn);
+  const displayOnly = entry.entry_kind === "display_to_user" ||
+    (entry.input === "" && entry.reply !== null && entry.input_source !== "operator");
+  const input = displayOnly ? null : makeInputItem(entry, agent, ownerWorkTurn);
   const settled = entry.status === "completed" && entry.reply !== null;
   const work = (entry.work_items ?? [])
     .filter((item) => !settled || !isPublicWork(item))
@@ -235,7 +237,11 @@ function renderSingleEntry(entry: LiveTurn, unavailable: string, agent: AgentUui
     unavailable,
     agent,
   );
-  return tail ? [input, ...work, tail] : [input, ...work];
+  return [
+    ...(input ? [input] : []),
+    ...work,
+    ...(tail ? [tail] : []),
+  ];
 }
 
 function renderSteeredCohort(cohort: readonly LiveTurn[], unavailable: string, agent: AgentUuid): BackendTimelineItem[] {
@@ -372,11 +378,49 @@ function renderSteeredCohort(cohort: readonly LiveTurn[], unavailable: string, a
   return items;
 }
 
+function resolveCohortRoots(entries: readonly LiveTurn[]): Map<number, number> {
+  const roots = new Map<number, number>();
+  const activeRootByGen = new Map<number, { id: number; endedMs: number | null }>();
+  for (const entry of entries) {
+    let rootId = entry.foreground_inbox_id;
+    if (rootId === undefined) {
+      const prev = activeRootByGen.get(entry.generation);
+      const hasNoOwnWork = (entry.work_items?.length ?? 0) === 0;
+      if (entry.status === "running" && entry.reply === null) {
+        if (prev?.endedMs === null && hasNoOwnWork) {
+          rootId = prev.id;
+        } else {
+          activeRootByGen.set(entry.generation, { id: entry.inbox_id, endedMs: null });
+          rootId = entry.inbox_id;
+        }
+      } else {
+        const startMs = entryTimeMs(entry);
+        const endMs = parseIsoMs(entry.ended_at);
+        if (
+          prev?.endedMs != null
+          && hasNoOwnWork
+          && entry.reply === null
+          && startMs !== null
+          && startMs < prev.endedMs
+        ) {
+          rootId = prev.id;
+        } else {
+          activeRootByGen.set(entry.generation, { id: entry.inbox_id, endedMs: endMs });
+          rootId = entry.inbox_id;
+        }
+      }
+    }
+    roots.set(entry.inbox_id, rootId);
+  }
+  return roots;
+}
+
 function liveTimelineItems(entries: readonly LiveTurn[], unavailable: string, agent: AgentUuid): BackendTimelineItem[] {
   const visible = entries.filter((entry) => !pendingOperatorInput(entry));
+  const roots = resolveCohortRoots(visible);
   const cohorts = new Map<string, LiveTurn[]>();
   for (const entry of visible) {
-    const key = `${entry.generation}:${entry.foreground_inbox_id ?? entry.inbox_id}`;
+    const key = `${entry.generation}:${roots.get(entry.inbox_id) ?? entry.inbox_id}`;
     const group = cohorts.get(key);
     if (group) group.push(entry);
     else cohorts.set(key, [entry]);
@@ -390,17 +434,24 @@ function liveTimelineItems(entries: readonly LiveTurn[], unavailable: string, ag
   return items;
 }
 
-export function currentLiveTurn(entries: readonly LiveTurn[], row: LiveChatAgent): LiveTurn | null {
+export function latestEntrySuggestions(entries: readonly LiveTurn[]): readonly string[] | undefined {
+  const latest = entries.findLast((entry) => entry.status !== "received");
+  if (latest?.reply == null || !latest.suggestions?.length) return undefined;
+  return latest.suggestions;
+}
+
+export function currentLiveTurn(entries: readonly LiveTurn[], row: Pick<LiveChatAgent, "generation">): LiveTurn | null {
   const running = entries.filter((entry) => entry.status === "running" && entry.generation === row.generation);
   if (running.length === 0) return null;
+  const roots = resolveCohortRoots(running);
   const cohorts = new Map<number, LiveTurn[]>();
   for (const entry of running) {
-    const root = entry.foreground_inbox_id ?? entry.inbox_id;
+    const root = roots.get(entry.inbox_id) ?? entry.inbox_id;
     const group = cohorts.get(root);
     if (group) group.push(entry);
     else cohorts.set(root, [entry]);
   }
   if (cohorts.size !== 1) return null;
   const [group] = cohorts.values();
-  return group.find((entry) => entry.foreground_inbox_id === undefined) ?? group[0];
+  return group.find((entry) => roots.get(entry.inbox_id) === entry.inbox_id) ?? group[0];
 }

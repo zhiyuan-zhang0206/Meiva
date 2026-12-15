@@ -1,7 +1,7 @@
 import asyncio
 import logging
 from collections import defaultdict
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from sqlite3 import Error as SQLiteError
@@ -512,6 +512,8 @@ def _active_children(
 def visible_roster(
     entries: dict[UUID, LiveOperatorAgent],
     local_children: tuple[WorkerObservation, ...],
+    *,
+    external_agents: Sequence[Mapping[str, object]] = (),
 ) -> list[dict[str, object]]:
     children = _worker_children(entries, local_children)
     active = _active_children(children)
@@ -538,4 +540,6 @@ def visible_roster(
         if agent in children or row.harness_workers_count:
             value["active_workers_count"] = len(workers) + row.harness_workers_count
         visible.append(value)
+    for ext_row in external_agents:
+        visible.append(dict(ext_row))
     return visible

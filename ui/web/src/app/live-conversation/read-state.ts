@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { AgentUuid, LiveChatViewChange } from "@/lib/contracts/types";
+import { isExternalAgent, type AgentUuid, type LiveChatViewChange } from "@/lib/contracts/types";
 import { useDocumentVisible } from "@/lib/layout/use-document-visible";
 import type { LiveChatAgent } from "@/lib/transport/frozen-chat/live-wire";
 
@@ -8,6 +8,8 @@ export function useLiveReadState(
   row: LiveChatAgent | undefined,
   observedPublication: string | null,
   update: (agent: AgentUuid, change: LiveChatViewChange) => Promise<void>,
+  observedDisplayId?: number | null,
+  markDisplaysRead?: (agent: AgentUuid, upToDisplayId?: number) => Promise<void>,
 ) {
   const visible = useDocumentVisible();
   const scope = row && `${row.agent}:${row.node}:${row.generation}`;
@@ -18,13 +20,28 @@ export function useLiveReadState(
     entered: boolean;
     cursor: string;
   } | null>(null);
+  const displayReadAttempt = useRef<{ scope: string; key: string } | null>(null);
   const onReadingTail = useCallback((atTail: boolean) => {
     setReading((current) => atTail ? scope : current === scope ? undefined : current);
   }, [scope]);
 
   useEffect(() => {
     if (attempt.current?.scope !== scope) attempt.current = null;
-    if (!row?.chat_view || !scope) return;
+    if (displayReadAttempt.current?.scope !== scope) displayReadAttempt.current = null;
+    if (!row || !scope) return;
+    if (visible && reading === scope && markDisplaysRead &&
+        (isExternalAgent(row) || row.capabilities.mark_displays_read === true) &&
+        row.capabilities.mark_displays_read !== false && (row.unread_count ?? 0) > 0) {
+      const displayKey = `${row.unread_count}:${observedDisplayId ?? ""}`;
+      if (displayReadAttempt.current?.key !== displayKey) {
+        const nextAttempt = { scope, key: displayKey };
+        displayReadAttempt.current = nextAttempt;
+        void markDisplaysRead(row.agent, observedDisplayId ?? undefined).catch(() => {
+          if (displayReadAttempt.current === nextAttempt) displayReadAttempt.current = null;
+        });
+      }
+    }
+    if (!row.chat_view) return;
     const revision = row.chat_view.manual_unread_revision;
     const active = attempt.current ??= { scope, entryRevision: revision, entered: false, cursor: "0" };
     if (!visible || reading !== scope) return;
@@ -43,7 +60,7 @@ export function useLiveReadState(
         if (active.cursor === observedPublication) active.cursor = "0";
       });
     }
-  }, [observedPublication, reading, row, scope, update, visible]);
+  }, [markDisplaysRead, observedDisplayId, observedPublication, reading, row, scope, update, visible]);
 
   return onReadingTail;
 }

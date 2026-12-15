@@ -1,0 +1,2 @@
+[uses]
+"test_external_mcp.py" = ["_fakes.py"]

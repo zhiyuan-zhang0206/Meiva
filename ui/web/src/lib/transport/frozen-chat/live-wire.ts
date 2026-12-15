@@ -56,6 +56,10 @@ export interface LiveTurn {
   readonly started_at?: string | null;
   readonly ended_at?: string | null;
   readonly work_items?: readonly LiveWorkItem[];
+  readonly entry_kind?: "turn" | "display_to_user";
+  readonly display_id?: number;
+  readonly suggestions?: readonly string[];
+  readonly unread?: boolean;
 }
 
 export interface PriorChatMessage {
@@ -164,7 +168,11 @@ function agent(value: unknown): value is LiveRosterRow {
     typeof value.node === "string" && value.node.length > 0 &&
     typeof value.harness === "string" && value.harness.length > 0 &&
     (value.alias === null || positiveInt64(value.alias)) &&
-    (value.status === undefined || value.status === "running" || value.status === "idling") &&
+    (value.kind === undefined || value.kind === "cluster" || value.kind === "external") &&
+    (value.status === undefined || value.status === "online" || value.status === "running" || value.status === "idling") &&
+    (value.client_name === undefined || value.client_name === null || typeof value.client_name === "string") &&
+    (value.last_seen_at === undefined || value.last_seen_at === null || scheduleInstant(value.last_seen_at)) &&
+    (value.unread_count === undefined || integer(value.unread_count, 0)) &&
     (value.label === null || displayText(value.label)) && displayText(value.llm_model) &&
     displayText(value.reasoning_effort) &&
     (value.spawned_at === undefined || (typeof value.spawned_at === "string" &&
@@ -178,7 +186,8 @@ function agent(value: unknown): value is LiveRosterRow {
     (value.capabilities.attachments === undefined || value.capabilities.attachments === true) &&
     (value.capabilities.workspace_files === undefined || value.capabilities.workspace_files === true) &&
     [value.capabilities.set_chat_visibility, value.capabilities.advance_chat_seen,
-      value.capabilities.mark_chat_unread, value.capabilities.clear_chat_unread]
+      value.capabilities.mark_chat_unread, value.capabilities.clear_chat_unread,
+      value.capabilities.mark_displays_read]
       .every((permission) => permission === undefined || typeof permission === "boolean");
 }
 
@@ -264,7 +273,11 @@ function turn(value: unknown): value is LiveTurn {
     (value.started_at == null || utcMessageInstant(value.started_at)) &&
     (value.ended_at == null || utcMessageInstant(value.ended_at)) &&
     (value.work_items === undefined || workItems(value.work_items)) &&
-    (value.attachments === undefined || (Array.isArray(value.attachments) && value.attachments.every(isChatAttachment)));
+    (value.attachments === undefined || (Array.isArray(value.attachments) && value.attachments.every(isChatAttachment))) &&
+    (value.entry_kind === undefined || value.entry_kind === "turn" || value.entry_kind === "display_to_user") &&
+    (value.display_id === undefined || integer(value.display_id, 1)) &&
+    (value.suggestions === undefined || (Array.isArray(value.suggestions) && value.suggestions.every((s: unknown) => typeof s === "string"))) &&
+    (value.unread === undefined || typeof value.unread === "boolean");
 }
 
 function priorMessage(value: unknown): value is PriorChatMessage {

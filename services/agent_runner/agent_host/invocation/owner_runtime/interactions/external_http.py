@@ -1,0 +1,559 @@
+from __future__ import annotations
+
+import asyncio
+from collections import deque
+from collections.abc import Awaitable, Callable
+from contextlib import AbstractContextManager, suppress
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from sqlite3 import Connection
+from typing import Protocol
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+
+from base.agents.inbox.owner_write import OperationKey
+from base.api_contracts.live_chat import (
+    MAX_WATCH_EVENTS,
+    LiveChatEvent,
+    LiveWatchPage,
+    TimelineHead,
+)
+from base.api_contracts.runtime_event import MAX_SEQ
+from base.cluster.authority.peer_contract.trust import canonical_json
+from base.daemon.health import RouteHandler
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_sequence
+from services.agent_runner.external_mcp import EventHub, SubscriptionTarget
+
+from ..host_db import (
+    ExternalAgentRecord,
+    ExternalAgentStore,
+    ExternalInboxItem,
+    ExternalReplyItem,
+)
+from ..peer.operator_wire import ScopedOperatorCall
+from .operator_contracts import (
+    OperatorAnswerQuestions,
+    OperatorScopedWatch,
+    OperatorSubmit,
+    OperatorTimelinePage,
+    operator_json,
+)
+
+_WATCH_SECONDS = 3.0
+_RETAINED_EVENTS = 2 * MAX_WATCH_EVENTS
+_RAW_JSON = TypeAdapter(object)
+
+type JSONAnswer = tuple[int, bytes, str]
+
+
+def format_utc(now: datetime) -> str:
+    return now.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+class _MarkDisplaysReadPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore", strict=True)
+
+    agent: UUID
+    up_to_id: int | None = Field(default=None, ge=1, le=MAX_SEQ)
+
+
+@dataclass(slots=True)
+class _Mailbox:
+    revision: int = 0
+    events: deque[tuple[int, LiveChatEvent]] = field(
+        default_factory=lambda: deque(maxlen=_RETAINED_EVENTS)
+    )
+    changed: asyncio.Event = field(default_factory=asyncio.Event)
+    waiters: int = 0
+
+    def notify(self) -> None:
+        self.changed.set()
+        self.changed = asyncio.Event()
+
+
+class ExternalWatch:
+    def __init__(self, incarnation: str) -> None:
+        self._agents: dict[UUID, _Mailbox] = {}
+        self._incarnation = incarnation[:32]
+
+    def publish(self, agent: UUID) -> None:
+        box = self._agents.setdefault(agent, _Mailbox())
+        box.revision += 1
+        box.events.append((box.revision, TimelineHead()))
+        box.notify()
+
+    async def wait(self, agent: UUID, generation: int, cursor: str | None) -> LiveWatchPage:
+        if generation != 0:
+            raise ValueError("external agent generation is fixed at 0")
+        box = self._agents.setdefault(agent, _Mailbox())
+        prefix, _, raw_revision = (cursor or "").partition(":")
+        if prefix != self._incarnation:
+            return LiveWatchPage(cursor=f"{self._incarnation}:{box.revision}", reset=True)
+        revision = int(raw_revision)
+        if box.waiters >= 64:
+            raise ConnectionError("Live Chat watch is busy")
+        if box.revision == revision:
+            box.waiters += 1
+            try:
+                async with asyncio.timeout(_WATCH_SECONDS):
+                    _ = await box.changed.wait()
+            except TimeoutError:
+                return self._page(box, revision)
+            finally:
+                box.waiters -= 1
+        return self._page(box, revision)
+
+    def _page(self, box: _Mailbox, revision: int) -> LiveWatchPage:
+        floor = box.events[0][0] - 1 if box.events else box.revision
+        if not floor <= revision <= box.revision:
+            return LiveWatchPage(cursor=f"{self._incarnation}:{box.revision}", reset=True)
+        page = [(seq, event) for seq, event in box.events if seq > revision][:MAX_WATCH_EVENTS]
+        last = page[-1][0] if page else revision
+        return LiveWatchPage(
+            cursor=f"{self._incarnation}:{last}",
+            events=tuple(event for _, event in page),
+        )
+
+
+def external_roster_rows(
+    store: ExternalAgentStore, conn: Connection, *, live: bool
+) -> list[dict[str, object]]:
+    rows: list[dict[str, object]] = []
+    for ext in store.list_agents(conn):
+        trimmed_label = ext.label.strip()[:256]
+        status = ext.status if ext.status in {"online", "running", "idling"} else "online"
+        unread_count = store.unread_display_count(conn, ext.uuid)
+        rows.append(
+            {
+                "agent": ext.uuid,
+                "generation": 0,
+                "harness": ext.harness,
+                "node": ext.connected_host,
+                "alias": str(ext.alias) if live else ext.alias,
+                "kind": "external",
+                "status": status,
+                "client_name": ext.client_name,
+                "last_seen_at": ext.last_seen_at,
+                "unread_count": unread_count,
+                "label": trimmed_label if trimmed_label else None,
+                "capabilities": {
+                    "submit": True,
+                    "stop": False,
+                    "mark_displays_read": True,
+                },
+            }
+        )
+    return rows
+
+
+def external_timeline_entries(
+    conn: Connection, agent_uuid: str
+) -> tuple[list[dict[str, object]], dict[int, int]]:
+    inbox_rows = object_sequence(
+        conn.execute(
+            """
+            SELECT id, agent_uuid, from_principal, from_alias, content,
+                   operation_key, created_at, acked_at
+            FROM external_agent_inbox
+            WHERE agent_uuid = ?
+            ORDER BY id ASC
+            """,
+            (agent_uuid,),
+        ).fetchall()
+    )
+    reply_rows = object_sequence(
+        conn.execute(
+            """
+            SELECT id, agent_uuid, inbox_id, content, reply_key,
+                   created_at, suggestions_json, read_at
+            FROM external_agent_replies
+            WHERE agent_uuid = ?
+            ORDER BY id ASC
+            """,
+            (agent_uuid,),
+        ).fetchall()
+    )
+    events: list[tuple[str, int, int, ExternalInboxItem | ExternalReplyItem]] = []
+    for raw in inbox_rows:
+        item = ExternalInboxItem.from_row(raw)
+        events.append((item.created_at, 0, item.id, item))
+    for raw in reply_rows:
+        rep = ExternalReplyItem.from_row(raw)
+        events.append((rep.created_at, 1, rep.id, rep))
+    events.sort(key=lambda entry: (entry[0], entry[1], entry[2]))
+
+    entries: list[dict[str, object]] = []
+    inbox_id_to_seq: dict[int, int] = {}
+    for seq_id, (_, _, _, record) in enumerate(events, start=1):
+        if isinstance(record, ExternalInboxItem):
+            inbox_id_to_seq[record.id] = seq_id
+            is_operator = record.from_principal in {
+                "user",
+                "operator",
+            } or record.from_principal.startswith("operator:")
+            entry: dict[str, object] = {
+                "inbox_id": seq_id,
+                "inbox_id_decimal": str(seq_id),
+                "generation": 0,
+                "status": "completed" if record.acked_at is not None else "received",
+                "input": record.content,
+                "input_created_at": record.created_at,
+                "input_source": "operator" if is_operator else "other",
+                "reply": None,
+                "entry_kind": "turn",
+            }
+            if not is_operator:
+                entry["input_origin"] = record.from_principal
+                if record.from_alias is not None and record.from_alias > 0:
+                    entry["input_sender_alias"] = str(record.from_alias)
+            entries.append(entry)
+        else:
+            entries.append(
+                {
+                    "inbox_id": seq_id,
+                    "inbox_id_decimal": str(seq_id),
+                    "generation": 0,
+                    "status": "completed",
+                    "input": "",
+                    "input_source": "other",
+                    "reply": record.content,
+                    "reply_created_at": record.created_at,
+                    "entry_kind": "display_to_user",
+                    "display_id": record.id,
+                    "suggestions": list(record.suggestions),
+                    "unread": record.read_at is None,
+                }
+            )
+    return entries, inbox_id_to_seq
+
+
+class ExternalHttpBridge(Protocol):
+    store: ExternalAgentStore
+    hub: EventHub
+    external_watch: ExternalWatch
+
+    def open_db(self, *, read_only: bool = False) -> AbstractContextManager[Connection]: ...
+    def now_iso(self) -> str: ...
+    def resolve_external(self, target: int | str) -> ExternalAgentRecord | None: ...
+    def list_targets_for(self, agent_uuid: str) -> tuple[SubscriptionTarget, ...]: ...
+    def list_node_roster(self, *, live: bool) -> list[dict[str, object]]: ...
+
+
+def _publish_inbox_event(
+    bridge: ExternalHttpBridge,
+    ext: ExternalAgentRecord,
+    *,
+    db_inbox_id: int,
+    from_principal: str,
+    content: str,
+    operation_key: str,
+) -> None:
+    payload: dict[str, object] = {
+        "inbox_id": db_inbox_id,
+        "agent_alias": ext.alias,
+        "from_principal": from_principal,
+        "from_alias": None,
+        "content": content,
+        "operation_key": operation_key,
+    }
+    targets = bridge.list_targets_for(ext.uuid)
+    with suppress(RuntimeError):
+        loop = asyncio.get_running_loop()
+        if loop.is_running():
+            _ = loop.call_soon_threadsafe(
+                bridge.hub.queue_webhook_publish,
+                "inbox_message",
+                ext.uuid,
+                payload,
+                targets,
+            )
+            return
+    _ = bridge.hub.record_event("inbox_message", ext.uuid, payload)
+
+
+def _slice_desc_timeline(
+    entries_asc: list[dict[str, object]],
+    query: OperatorTimelinePage,
+    now_iso: Callable[[], str],
+) -> dict[str, object]:
+    ordered = list(reversed(entries_asc))
+    if query.before_id is not None:
+        before_id = query.before_id
+        ordered = [
+            row
+            for row in ordered
+            if isinstance(row["inbox_id"], int) and row["inbox_id"] < before_id
+        ]
+    sliced = ordered[: query.limit]
+    next_before = sliced[-1]["inbox_id"] if len(ordered) > query.limit and sliced else None
+    result: dict[str, object] = {"entries": sliced, "next_before_id": next_before}
+    if query.before_prior_id == "latest" and query.before_id is None:
+        result["server_now"] = now_iso()
+    return result
+
+
+def _slice_asc_timeline(
+    entries_asc: list[dict[str, object]], query: OperatorTimelinePage
+) -> dict[str, object]:
+    filtered = [
+        row
+        for row in entries_asc
+        if isinstance(row["inbox_id"], int) and row["inbox_id"] > query.after_id
+    ]
+    sliced = filtered[: query.limit]
+    next_after = sliced[-1]["inbox_id"] if len(filtered) > query.limit and sliced else None
+    return {"entries": sliced, "next_after_id": next_after}
+
+
+async def _handle_timeline(
+    bridge: ExternalHttpBridge, ext: ExternalAgentRecord, agent_uuid: UUID, raw: bytes
+) -> JSONAnswer:
+    decoded = _RAW_JSON.validate_json(raw)
+    if is_object_dict(decoded) and "watch" in decoded:
+        watch_req = OperatorScopedWatch.model_validate_json(raw)
+        if watch_req.agent != agent_uuid:
+            raise ValueError("operator watch targets a different Agent")
+        try:
+            page = await bridge.external_watch.wait(agent_uuid, 0, watch_req.watch.cursor)
+        except ConnectionError:
+            return operator_json(503, {"error": "live Chat watch is unavailable"})
+        return 200, page.model_dump_json().encode(), "application/json"
+
+    query = OperatorTimelinePage.model_validate_json(raw)
+    if query.agent != agent_uuid:
+        raise ValueError("operator timeline targets a different Agent")
+    if query.scope_generation is not None and query.scope_generation != 0:
+        return operator_json(409, {"error": "external agent timeline scope changed"})
+    if query.before_prior_id is not None and query.before_prior_id != "latest":
+        return operator_json(200, {"entries": [], "next_before_id": None})
+    descending = query.order == "desc"
+    if (descending and "after_id" in query.model_fields_set) or (
+        not descending and query.before_id is not None
+    ):
+        raise ValueError("timeline cursor must match its order")
+
+    def read_page() -> dict[str, object]:
+        with bridge.open_db(read_only=True) as conn:
+            entries_asc, _ = external_timeline_entries(conn, ext.uuid)
+        if descending:
+            return _slice_desc_timeline(entries_asc, query, bridge.now_iso)
+        return _slice_asc_timeline(entries_asc, query)
+
+    return operator_json(200, await asyncio.to_thread(read_page))
+
+
+async def _handle_question_action(
+    bridge: ExternalHttpBridge,
+    ext: ExternalAgentRecord,
+    agent_uuid: UUID,
+    action: str,
+    raw: bytes,
+) -> JSONAnswer:
+    if action == "questions":
+
+        def read_qs() -> list[dict[str, object]]:
+            with bridge.open_db(read_only=True) as conn:
+                open_qs = bridge.store.list_open_questions(conn, ext.uuid)
+            return [q.model_dump(mode="json") for q in open_qs]
+
+        return operator_json(200, {"open": await asyncio.to_thread(read_qs)})
+
+    if action == "answer_questions":
+        ans_req = OperatorAnswerQuestions.model_validate_json(raw)
+        if ans_req.agent != agent_uuid:
+            raise ValueError("operator questions target a different Agent")
+        now_iso = bridge.now_iso()
+
+        def apply_answers() -> tuple[int, int, bool, str] | list[dict[str, object]]:
+            with bridge.open_db() as conn:
+                res = bridge.store.answer_questions(
+                    conn,
+                    agent_uuid=ext.uuid,
+                    body=ans_req.answers,
+                    operation_key=ans_req.operation_key,
+                    from_principal="user",
+                    now=now_iso,
+                )
+                if isinstance(res, list):
+                    return [q.model_dump(mode="json") for q in res]
+                db_id, inserted = res
+                entries_asc, id_map = external_timeline_entries(conn, ext.uuid)
+                content = ""
+                seq_id = id_map.get(db_id, db_id)
+                for row in entries_asc:
+                    if row.get("inbox_id") == seq_id and isinstance(row.get("input"), str):
+                        content = str(row["input"])
+                        break
+                return db_id, seq_id, inserted, content
+
+        outcome = await asyncio.to_thread(apply_answers)
+        if isinstance(outcome, list):
+            return operator_json(409, {"code": "questions_changed", "open": outcome})
+        db_id, seq_id, inserted, content = outcome
+        if inserted:
+            _publish_inbox_event(
+                bridge,
+                ext,
+                db_inbox_id=db_id,
+                from_principal="user",
+                content=content,
+                operation_key=ans_req.operation_key,
+            )
+            bridge.external_watch.publish(agent_uuid)
+        return operator_json(
+            200,
+            {
+                "agent": ext.uuid,
+                "generation": 0,
+                "operation_key": ans_req.operation_key,
+                "inbox_id": seq_id,
+            },
+        )
+
+    req = _MarkDisplaysReadPayload.model_validate_json(raw)
+    if req.agent != agent_uuid:
+        raise ValueError("operator display read targets a different Agent")
+    now_iso = bridge.now_iso()
+
+    def mark_read() -> tuple[int, int]:
+        with bridge.open_db() as conn:
+            marked = bridge.store.mark_displays_read(
+                conn, ext.uuid, up_to_id=req.up_to_id, now=now_iso
+            )
+            unread = bridge.store.unread_display_count(conn, ext.uuid)
+        return marked, unread
+
+    marked, unread = await asyncio.to_thread(mark_read)
+    if marked > 0:
+        bridge.external_watch.publish(agent_uuid)
+    return operator_json(
+        200,
+        {
+            "ok": True,
+            "agent": ext.uuid,
+            "generation": 0,
+            "marked": marked,
+            "unread_count": unread,
+        },
+    )
+
+
+async def handle_external_http_action(
+    bridge: ExternalHttpBridge | None,
+    action: str,
+    agent_uuid: UUID,
+    raw: bytes,
+    *,
+    expected_generation: int | None = None,
+) -> JSONAnswer | None:
+    if bridge is None:
+        return None
+    ext = await asyncio.to_thread(bridge.resolve_external, str(agent_uuid))
+    if ext is None:
+        return None
+    if expected_generation is not None and expected_generation != 0:
+        return operator_json(409, {"error": "external agent placement generation changed"})
+
+    if action == "timeline":
+        return await _handle_timeline(bridge, ext, agent_uuid, raw)
+
+    if action == "send":
+        msg = OperatorSubmit.model_validate_json(raw)
+        if msg.agent != agent_uuid:
+            raise ValueError("operator input targets a different Agent")
+        op_key = OperationKey(msg.operation_key).value
+        now_iso = bridge.now_iso()
+
+        def enqueue() -> tuple[int, int, bool]:
+            with bridge.open_db() as conn:
+                item, inserted = bridge.store.enqueue_inbox(
+                    conn,
+                    agent_uuid=ext.uuid,
+                    from_principal="user",
+                    from_alias=None,
+                    content=msg.content,
+                    operation_key=op_key,
+                    now=now_iso,
+                )
+                _, id_map = external_timeline_entries(conn, ext.uuid)
+            return item.id, id_map.get(item.id, item.id), inserted
+
+        db_id, seq_id, inserted = await asyncio.to_thread(enqueue)
+        if inserted:
+            _publish_inbox_event(
+                bridge,
+                ext,
+                db_inbox_id=db_id,
+                from_principal="user",
+                content=msg.content,
+                operation_key=op_key,
+            )
+            bridge.external_watch.publish(agent_uuid)
+        return operator_json(
+            200,
+            {
+                "agent": ext.uuid,
+                "generation": 0,
+                "operation_key": op_key,
+                "inbox_id": seq_id,
+                "inserted": inserted,
+            },
+        )
+
+    if action in {"questions", "answer_questions", "displays_read"}:
+        return await _handle_question_action(bridge, ext, agent_uuid, action, raw)
+
+    return operator_json(404, {"error": f"action {action!r} is not supported for external agents"})
+
+
+def wrap_live_roster_handler(
+    bridge: ExternalHttpBridge | None, base_handler: RouteHandler
+) -> RouteHandler:
+    if bridge is None:
+        return base_handler
+
+    async def handle(body: bytes) -> JSONAnswer:
+        status, payload_bytes, content_type = await base_handler(body)
+        if status != 200:
+            return status, payload_bytes, content_type
+        parsed = _RAW_JSON.validate_json(payload_bytes)
+        if not is_object_dict(parsed):
+            return status, payload_bytes, content_type
+        raw_agents = parsed.get("agents")
+        agents_list = list(raw_agents) if is_object_list(raw_agents) else []
+        seen = {row.get("agent") for row in agents_list if is_object_dict(row) and row.get("agent")}
+        ext_rows = await asyncio.to_thread(bridge.list_node_roster, live=True)
+        for ext_row in ext_rows:
+            if ext_row.get("agent") not in seen:
+                agents_list.append(ext_row)
+        out = dict(parsed)
+        out["agents"] = agents_list
+        return 200, canonical_json(out), "application/json"
+
+    return handle
+
+
+def wrap_scoped_handler(
+    bridge: ExternalHttpBridge | None,
+    fallback: RouteHandler,
+    error_wrap: Callable[[Callable[[bytes], Awaitable[JSONAnswer]]], RouteHandler],
+) -> RouteHandler:
+    if bridge is None:
+        return fallback
+
+    async def handle(body: bytes) -> JSONAnswer:
+        call = ScopedOperatorCall.model_validate_json(body)
+        if call.values.get("agent") != str(call.agent):
+            raise ValueError("operator request targets a different Agent")
+        ext = await handle_external_http_action(
+            bridge,
+            call.action,
+            call.agent,
+            canonical_json(dict[str, object](call.values)),
+            expected_generation=call.generation,
+        )
+        return await fallback(body) if ext is None else ext
+
+    return error_wrap(handle)

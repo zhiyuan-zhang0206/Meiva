@@ -2,18 +2,26 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import os
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Lock
+from types import SimpleNamespace
+from typing import cast
 from uuid import UUID
 
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 from pydantic import TypeAdapter
 
 from base.agents.inbox.owner_write import OriginPrincipal
+from base.agents.incarnation.owner_sdk import (
+    AgentInterruptResult,
+    AgentLastMessageRead,
+    AgentStatusRead,
+)
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
@@ -28,7 +36,11 @@ from base.cluster.authority.peer_contract.tests.signing import (
 from base.cluster.authority.peer_contract.trust import OPERATOR, AgentNumbering, body_digest
 from base.db.sqlite.write import read_transaction
 from base.host.boundary.untyped import object_of
+from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
+from services.agent_runner.agent_host.invocation.owner_runtime.__main__ import (
+    apply_external_runtime_overrides,
+)
 from services.agent_runner.agent_host.invocation.owner_runtime.birth import (
     ManagedBirthService,
     prepare_managed_birth,
@@ -36,21 +48,40 @@ from services.agent_runner.agent_host.invocation.owner_runtime.birth import (
 from services.agent_runner.agent_host.invocation.owner_runtime.config import (
     AgentConfig,
     NodeConfig,
+    PeerConfig,
     SignedDocument,
 )
-from services.agent_runner.agent_host.invocation.owner_runtime.host_db import ensure_host_db
+from services.agent_runner.agent_host.invocation.owner_runtime.host_db import (
+    AgentSummaryInput,
+    ExternalScheduleStore,
+    ensure_host_db,
+    host_db_connection,
+    upsert_local_agent_summary,
+)
 from services.agent_runner.agent_host.invocation.owner_runtime.interactions.external_mcp_bridge import (
     HostExternalMcpBridge,
+    build_external_mcp_router,
+)
+from services.agent_runner.agent_host.invocation.owner_runtime.interactions.external_mcp_ops import (
+    run_schedule_loop_once,
+)
+from services.agent_runner.agent_host.invocation.owner_runtime.peer.agent_calls import (
+    AgentPeerCalls,
 )
 from services.agent_runner.agent_host.invocation.owner_runtime.provision import (
     ensure_placement_directory,
     provision,
+)
+from services.agent_runner.agent_host.invocation.owner_runtime.routes import (
+    LocalRoutes,
+    local_operator_routes,
 )
 from services.agent_runner.agent_host.invocation.owner_turn import OwnerTurnExecutor
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnInput,
     OwnerTurnResult,
 )
+from services.agent_runner.browser_http.app import create_browser_app
 from services.agent_runner.external_mcp import (
     AuthConfig,
     EventHub,
@@ -62,6 +93,7 @@ from services.agent_runner.external_mcp import (
 
 _OBJ = TypeAdapter(dict[str, object])
 _ROWS = TypeAdapter(list[dict[str, object]])
+_INTS = TypeAdapter(list[int])
 _TOKEN = hashlib.sha256(b"bridge-fixture-token").hexdigest()
 _TOKEN_DIGEST = hashlib.sha256(_TOKEN.encode("ascii")).hexdigest()
 
@@ -75,67 +107,68 @@ def _resolve_public_host(_host: str) -> tuple[str, ...]:
     return ("93.184.216.34",)
 
 
-def _build_config(home: Path, user_home: Path, tmp_path: Path) -> tuple[NodeConfig, str]:
-    (user_home / ".claude").mkdir()
-    (user_home / ".codex").mkdir()
-    ws_root = tmp_path / "child-workspaces"
-    ws_root.mkdir(mode=0o700)
-    parent_ws = tmp_path / "parent-workspace"
-    parent_ws.mkdir(mode=0o700)
+def _build_config(base: Path, *, with_peer: bool = False) -> tuple[Path, Path, NodeConfig, str]:
+    home, user_home, ws_root, parent_ws = (
+        base / "host",
+        base / "user",
+        base / "child",
+        base / "parent",
+    )
+    for d in (home, user_home / ".claude", user_home / ".codex", ws_root, parent_ws):
+        d.mkdir(parents=True, mode=0o700)
     key_file = home / "node-key"
     _ = key_file.write_text(KEYS["mini"].private_bytes_raw().hex())
     key_file.chmod(0o600)
-    unsigned = replace(
+    membership = replace(
         signed_membership(), agent_numbering=AgentNumbering("a" * 64, 100, (("mini", 0),))
+    ).signing_bytes()
+    genesis, origin, exe = (
+        body_digest(membership),
+        signed_origin("mini"),
+        Path("/usr/bin/false").resolve(),
     )
-    membership = unsigned.signing_bytes()
-    genesis = body_digest(membership)
-    origin = signed_origin("mini")
-    executable = Path("/usr/bin/false").resolve()
-    parent_entry = AgentConfig(
-        agent=AGENT,
-        workspace=parent_ws,
-        activate=True,
-        placement=[
-            SignedDocument(
-                payload=origin.signing_bytes().decode(), signature=origin.signature.hex()
-            )
+    parent_doc = SignedDocument(
+        payload=origin.signing_bytes().decode(), signature=origin.signature.hex()
+    )
+    member_doc = SignedDocument(
+        payload=membership.decode(), signature=KEYS[OPERATOR].sign(membership).hex()
+    )
+    peer = (
+        PeerConfig(port=18282, node_key_file=key_file, endpoints={"air": "http://127.0.0.1:18282"})
+        if with_peer
+        else None
+    )
+    cfg = NodeConfig(
+        node="mini",
+        cluster=CLUSTER,
+        operator_key=public_key(KEYS[OPERATOR]).hex(),
+        genesis_digest=genesis,
+        membership=[member_doc],
+        agents=[
+            AgentConfig(agent=AGENT, workspace=parent_ws, activate=True, placement=[parent_doc])
         ],
+        claude=exe,
+        codex=exe,
+        antigravity=exe,
+        workspace_root=ws_root,
+        node_key_file=key_file,
+        peer=peer,
+        enable_sdk=True,
+        port=18281,
+        local_token_file=home / "token",
     )
-    return (
-        NodeConfig(
-            node="mini",
-            cluster=CLUSTER,
-            operator_key=public_key(KEYS[OPERATOR]).hex(),
-            genesis_digest=genesis,
-            membership=[
-                SignedDocument(
-                    payload=membership.decode(), signature=KEYS[OPERATOR].sign(membership).hex()
-                )
-            ],
-            agents=[parent_entry],
-            claude=executable,
-            codex=executable,
-            antigravity=executable,
-            workspace_root=ws_root,
-            node_key_file=key_file,
-            enable_sdk=True,
-            port=18281,
-            local_token_file=home / "token",
-        ),
-        genesis,
-    )
+    return home, user_home, cfg, genesis
 
 
 def _setup_bridge_app(
     tmp_path: Path,
     *,
     webhook_transport: httpx.MockTransport | None = None,
+    memory_root: Path | None = None,
+    memory_http_client: httpx.AsyncClient | None = None,
+    with_peer: bool = False,
 ) -> tuple[FastAPI, HostExternalMcpBridge, list[AgentConfig]]:
-    home, user_home = tmp_path / "host", tmp_path / "user"
-    home.mkdir()
-    user_home.mkdir()
-    config, genesis = _build_config(home, user_home, tmp_path)
+    home, user_home, config, genesis = _build_config(tmp_path, with_peer=with_peer)
     now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
     state = prepare_managed_birth(config, home=home, uid=os.geteuid(), user_home=user_home)
     assert state is not None
@@ -153,9 +186,7 @@ def _setup_bridge_app(
             2,
             Lock(),
         ),
-        lambda principal, agent: (
-            agent in active and (principal in known or principal.value.startswith("external:"))
-        ),
+        lambda p, a: a in active and (p in known or p.value.startswith("external:")),
         _NoWake(),
     )
     provisioned = provision(writes, state.config, home=home, user_home=user_home)
@@ -171,8 +202,8 @@ def _setup_bridge_app(
         active.add(entry.agent)
         registered.append(entry)
 
-    uuids = iter(UUID(f"0190a000-0000-7000-8000-{i:012d}") for i in range(500, 560))
-    secrets_iter = iter(f"secret-{i:032d}" for i in range(1, 50))
+    uuids = iter(UUID(f"0190a000-0000-7000-8000-{i:012d}") for i in range(500, 580))
+    secrets_iter = iter(f"fixture-secret-{i:032d}" for i in range(1, 50))
     birth = ManagedBirthService(
         state,
         writes,
@@ -194,16 +225,17 @@ def _setup_bridge_app(
             reply_ref="rep",
         )
 
-    turns = OwnerTurnExecutor(writes, default_exec, lambda: now)
-    host_db_path = ensure_host_db(home / "state")
-    http_client = (
-        None
-        if webhook_transport is None
-        else httpx.AsyncClient(transport=webhook_transport, timeout=5.0)
+    hub = EventHub(
+        clock=lambda: now,
+        http_client=(
+            None
+            if webhook_transport is None
+            else httpx.AsyncClient(transport=webhook_transport, timeout=5.0)
+        ),
+        allow_loopback_webhooks=True,
     )
-    hub = EventHub(clock=lambda: now, http_client=http_client, allow_loopback_webhooks=True)
     bridge = HostExternalMcpBridge(
-        host_db_path=host_db_path,
+        host_db_path=ensure_host_db(home / "state"),
         local_node="mini",
         darwin=False,
         clock=lambda: now,
@@ -212,8 +244,10 @@ def _setup_bridge_app(
         writes=writes,
         provider_roster=roster,
         aliases=LegacyAgentAliases("a" * 64, {405: AGENT}, {AGENT: 405}),
-        turns=turns,
+        turns=OwnerTurnExecutor(writes, default_exec, lambda: now),
         birth_service=birth,
+        memory_root=memory_root,
+        memory_http_client=memory_http_client,
     )
     auth = McpAuthService(
         AuthConfig(
@@ -234,39 +268,137 @@ def _setup_bridge_app(
     return app, bridge, registered
 
 
-async def _tool_call(
-    client: httpx.AsyncClient, name: str, arguments: dict[str, object]
+async def _mcp_rpc(
+    client: httpx.AsyncClient, method: str, params: dict[str, object]
 ) -> dict[str, object]:
-    headers = {"Authorization": f"Bearer {_TOKEN}"}
     resp = await client.post(
         "/mcp",
-        json={
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": {"name": name, "arguments": arguments},
-        },
-        headers=headers,
+        json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
+        headers={"Authorization": f"Bearer {_TOKEN}"},
     )
     assert resp.status_code == 200, resp.text
-    result = _OBJ.validate_python(_OBJ.validate_python(resp.json())["result"])
+    return _OBJ.validate_python(_OBJ.validate_python(resp.json())["result"])
+
+
+async def _tool_call(
+    client: httpx.AsyncClient,
+    name: str,
+    arguments: dict[str, object],
+    *,
+    expect_error: bool = False,
+) -> dict[str, object]:
+    result = await _mcp_rpc(client, "tools/call", {"name": name, "arguments": arguments})
+    if expect_error:
+        assert result["isError"] is True
+        return result
     assert result["isError"] is False
     return _OBJ.validate_python(result["structuredContent"])
 
 
-async def test_bridge_claim_identity_and_spawn_gemini_hydrogen(tmp_path: Path) -> None:
-    app, _bridge, registered = _setup_bridge_app(tmp_path)
-    async with httpx.AsyncClient(
+async def _call_rows(
+    client: httpx.AsyncClient, name: str, arguments: dict[str, object], key: str
+) -> list[dict[str, object]]:
+    return _ROWS.validate_python((await _tool_call(client, name, arguments))[key])
+
+
+def _mcp_client(app: FastAPI) -> httpx.AsyncClient:
+    return httpx.AsyncClient(
         base_url="http://127.0.0.1:8280", transport=httpx.ASGITransport(app=app)
-    ) as client:
+    )
+
+
+def _browser_client(bridge: HostExternalMcpBridge) -> httpx.AsyncClient:
+    local_routes = LocalRoutes(
+        bridge.writes,
+        bridge.turns,
+        bridge.provider_roster,
+        OriginPrincipal(f"operator:{CLUSTER}"),
+        {},
+        os.geteuid(),
+        {},
+        {},
+        None,
+        aliases=bridge.aliases,
+        external_bridge=bridge,
+    )
+    route_map = local_operator_routes(local_routes, None, None)
+
+    async def call_owner(path: str, payload: dict[str, object]) -> Response:
+        handler = route_map[("POST", f"/owner-local/{path}")]
+        status, body_bytes, ctype = await handler(json.dumps(payload).encode())
+        return Response(content=body_bytes, status_code=status, media_type=ctype)
+
+    browser_app = create_browser_app(
+        call_owner,
+        gateway_token_digest=_TOKEN_DIGEST,
+        monotonic=lambda: 100.0,
+        wall_clock=lambda: 1_700_000_000.0,
+        mint_session=lambda: "session-token-1",
+    )
+    return httpx.AsyncClient(
+        base_url="http://127.0.0.1:8080", transport=httpx.ASGITransport(app=browser_app)
+    )
+
+
+async def _claim_alias(
+    client: httpx.AsyncClient,
+    client_name: str = "duet",
+    harness: str = "claude_duet",
+    label: str | None = None,
+) -> int:
+    args: dict[str, object] = {"client_name": client_name, "harness": harness}
+    if label is not None:
+        args["label"] = label
+    alias = (await _tool_call(client, "claim_identity", args))["alias"]
+    assert isinstance(alias, int)
+    return alias
+
+
+async def _ui_req(
+    ui: httpx.AsyncClient,
+    method: str,
+    path: str,
+    body: dict[str, object] | None = None,
+    *,
+    expected: int = 200,
+) -> dict[str, object]:
+    resp = await ui.request(method, path, json=body, headers={"Authorization": f"Bearer {_TOKEN}"})
+    assert resp.status_code == expected, resp.text
+    return _OBJ.validate_python(resp.json())
+
+
+async def _ask_single(
+    client: httpx.AsyncClient, alias: int, title: str, content: str, opt_id: str, opt_label: str
+) -> dict[str, object]:
+    return await _tool_call(
+        client,
+        "ask",
+        {
+            "agent_alias": alias,
+            "questions": [
+                {
+                    "title": title,
+                    "content": content,
+                    "type": "single_select",
+                    "options": [{"id": opt_id, "label": opt_label}],
+                }
+            ],
+        },
+    )
+
+
+async def test_bridge_claim_and_label_directory(tmp_path: Path) -> None:
+    app, _bridge, registered = _setup_bridge_app(tmp_path)
+    async with _mcp_client(app) as client:
         c1 = await _tool_call(
             client, "claim_identity", {"client_name": "antigravity-local", "harness": "antigravity"}
         )
         c2 = await _tool_call(
             client, "claim_identity", {"client_name": "antigravity-local", "harness": "antigravity"}
         )
-        assert isinstance(c1["alias"], int) and c1["alias"] >= 9000
-        assert c1["uuid"] == c2["uuid"] and c1["alias"] == c2["alias"]
+        assert isinstance(c1["alias"], int)
+        assert c1["alias"] >= 9000
+        assert (c1["uuid"], c1["alias"]) == (c2["uuid"], c2["alias"])
 
         spawned = await _tool_call(
             client,
@@ -278,19 +410,40 @@ async def test_bridge_claim_identity_and_spawn_gemini_hydrogen(tmp_path: Path) -
             },
         )
         assert spawned["harness"] == "antigravity"
-        assert len(registered) == 1 and registered[0].harness is Harness.ANTIGRAVITY
+        assert len(registered) == 1
+        assert registered[0].harness is Harness.ANTIGRAVITY
+
+        duet = await _claim_alias(client, label="Duet")
+        _ = await _tool_call(client, "set_label", {"agent_alias": duet, "label": "Pair Copilot"})
+        asked = await _ask_single(client, duet, "Mode", "Pick mode?", "fast", "Fast")
+        qids = _INTS.validate_python(asked["question_ids"])
+        assert len(qids) == 1
+        assert (
+            len(await _call_rows(client, "list_open_questions", {"agent_alias": duet}, "questions"))
+            == 1
+        )
+        assert (
+            await _tool_call(
+                client, "close_question", {"agent_alias": duet, "question_id": qids[0]}
+            )
+        )["closed"] is True
+        assert (
+            await _call_rows(client, "list_open_questions", {"agent_alias": duet}, "questions")
+            == []
+        )
+        page = await _tool_call(
+            client, "list_agents", {"kind": "external", "query": "copilot", "limit": 10}
+        )
+        assert page["total"] == 1
+        assert len(_ROWS.validate_python(page["agents"])) == 1
+        machines = await _call_rows(client, "list_machines", {}, "machines")
+        assert any(m["name"] == "mini" for m in machines)
 
 
 async def test_bridge_bidirectional_messaging_and_cluster_status(tmp_path: Path) -> None:
     app, bridge, _reg = _setup_bridge_app(tmp_path)
-    async with httpx.AsyncClient(
-        base_url="http://127.0.0.1:8280", transport=httpx.ASGITransport(app=app)
-    ) as client:
-        claimed = await _tool_call(
-            client, "claim_identity", {"client_name": "antigravity-local", "harness": "antigravity"}
-        )
-        alias = claimed["alias"]
-        assert isinstance(alias, int)
+    async with _mcp_client(app) as client:
+        alias = await _claim_alias(client, "antigravity-local", "antigravity")
         assert bridge.send_from_internal(
             from_agent=AGENT,
             from_alias=405,
@@ -298,10 +451,9 @@ async def test_bridge_bidirectional_messaging_and_cluster_status(tmp_path: Path)
             content="Check mini logs",
             operation_key="i2e-1",
         )
-        msgs = _ROWS.validate_python(
-            (await _tool_call(client, "get_inbox", {"agent_alias": alias}))["messages"]
-        )
-        assert len(msgs) == 1 and msgs[0]["content"] == "Check mini logs"
+        msgs = await _call_rows(client, "get_inbox", {"agent_alias": alias}, "messages")
+        assert len(msgs) == 1
+        assert msgs[0]["content"] == "Check mini logs"
         inbox_id = msgs[0]["id"]
         assert isinstance(inbox_id, int)
         assert (
@@ -309,7 +461,7 @@ async def test_bridge_bidirectional_messaging_and_cluster_status(tmp_path: Path)
         )["acked"] == 1
         _ = await _tool_call(
             client,
-            "post_reply",
+            "display_to_user",
             {"agent_alias": alias, "content": "Checked cleanly", "inbox_id": inbox_id},
         )
         assert bridge.read_external_last_message(alias) == (True, "Checked cleanly")
@@ -320,18 +472,17 @@ async def test_bridge_bidirectional_messaging_and_cluster_status(tmp_path: Path)
         with read_transaction(
             bridge.writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
         ) as conn:
-            row = object_of(
+            assert object_of(
                 conn.execute(
                     "SELECT content FROM owner_inbox WHERE id = ?", (sent["inbox_id"],)
                 ).fetchone
-            )
-            assert row == ("Hello #1",)
+            ) == ("Hello #1",)
 
         assert (await _tool_call(client, "get_status", {"agent": alias}))["kind"] == "external"
         assert (await _tool_call(client, "get_status", {"agent": 405}))["kind"] == "cluster"
         assert (await _tool_call(client, "get_last_message", {"agent": 405}))["text"] is None
         assert (await _tool_call(client, "interrupt_agent", {"agent": 405}))["interrupted"] is False
-        listed = _ROWS.validate_python((await _tool_call(client, "list_agents", {}))["agents"])
+        listed = await _call_rows(client, "list_agents", {}, "agents")
         assert any(row.get("alias") == alias for row in listed)
 
 
@@ -343,36 +494,294 @@ async def test_bridge_webhook_dispatch_through_mcp_router(tmp_path: Path) -> Non
         return httpx.Response(202, json={"ok": True})
 
     app, _bridge, _reg = _setup_bridge_app(tmp_path, webhook_transport=httpx.MockTransport(handler))
-    secret = hashlib.sha256(b"hook-secret").hexdigest()
-    headers = {"Authorization": f"Bearer {_TOKEN}"}
+    secret = "fixture-" + hashlib.sha256(b"hook-secret").hexdigest()
     async with httpx.AsyncClient(
         base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
     ) as client:
-        claimed = await _tool_call(
-            client, "claim_identity", {"client_name": "duet", "harness": "claude_duet"}
-        )
-        alias = claimed["alias"]
-        assert isinstance(alias, int)
-        sub = await client.post(
-            "/mcp",
-            json={
-                "jsonrpc": "2.0",
-                "id": 2,
-                "method": "events/subscribe",
-                "params": {
-                    "agent_alias": alias,
-                    "event_types": ["agent_reply"],
-                    "delivery_mode": "webhook",
-                    "webhook_url": "https://hooks.example.com/meiva",
-                    "hmac_secret": secret,
-                },
+        alias = await _claim_alias(client)
+        _ = await _mcp_rpc(
+            client,
+            "events/subscribe",
+            {
+                "agent_alias": alias,
+                "event_types": ["agent_reply"],
+                "delivery_mode": "webhook",
+                "webhook_url": "https://hooks.example.com/meiva",
+                "hmac_secret": secret,
             },
-            headers=headers,
         )
-        assert sub.status_code == 200
-        _ = await _tool_call(client, "post_reply", {"agent_alias": alias, "content": "Webhook ok"})
+        _ = await _tool_call(
+            client, "display_to_user", {"agent_alias": alias, "content": "Webhook ok"}
+        )
         assert len(captured) == 1
         hdrs, body = captured[0]
         assert hdrs["x-meiva-signature"] == sign_webhook_payload(
             secret, hdrs["x-meiva-timestamp"], body
         )
+
+
+async def test_bridge_schedules_and_dispatch_loop(tmp_path: Path) -> None:
+    now_box = [datetime(2026, 12, 15, 12, 0, tzinfo=UTC)]
+    app, bridge, _reg = _setup_bridge_app(tmp_path)
+    bridge.clock = lambda: now_box[0]
+
+    async with _mcp_client(app) as client:
+        alias = await _claim_alias(client)
+        _ = await _tool_call(
+            client,
+            "create_schedule",
+            {
+                "name": "bad",
+                "trigger_kind": "every",
+                "interval_seconds": 60,
+                "script": "print(1)",
+                "target_agent": alias,
+            },
+            expect_error=True,
+        )
+        sched = await _tool_call(
+            client,
+            "create_schedule",
+            {
+                "name": "Ping",
+                "trigger_kind": "every",
+                "interval_seconds": 60,
+                "message": "Tick",
+                "target_agent": alias,
+                "owner_agent": 405,
+            },
+        )
+        sid = sched["id"]
+        assert isinstance(sid, int)
+        assert (await _tool_call(client, "get_schedule", {"schedule_id": sid}))["name"] == "Ping"
+        run_now = await _tool_call(
+            client, "manage_schedule", {"schedule_id": sid, "action": "run_now"}
+        )
+        assert run_now["action"] == "run_now"
+        assert len(await _call_rows(client, "get_inbox", {"agent_alias": alias}, "messages")) == 1
+        now_box[0] = now_box[0] + timedelta(seconds=61)
+        await run_schedule_loop_once(
+            open_db=bridge.open_db,
+            schedule_store=ExternalScheduleStore(),
+            clock=bridge.clock,
+            send_message=bridge.send_message,
+        )
+        assert len(await _call_rows(client, "get_inbox", {"agent_alias": alias}, "messages")) == 2
+        cancelled = await _tool_call(
+            client, "manage_schedule", {"schedule_id": sid, "action": "cancel"}
+        )
+        assert cancelled["status"] == "cancelled"
+
+
+async def test_bridge_memory_and_subscriptions(tmp_path: Path) -> None:
+    mem_dir = tmp_path / "memory"
+    (mem_dir / "notes").mkdir(parents=True)
+    _ = (mem_dir / "notes" / "alpha.md").write_text(
+        "# Alpha\nCluster parity note line\n", encoding="utf-8"
+    )
+
+    hit_json = {"results": [{"path": "notes/alpha.md", "score": 0.9, "snippet": "Cluster parity"}]}
+    mem_client = httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda req: httpx.Response(200 if req.url.path == "/search" else 404, json=hit_json)
+        )
+    )
+    app, bridge, _reg = _setup_bridge_app(
+        tmp_path, memory_root=mem_dir, memory_http_client=mem_client
+    )
+
+    async with _mcp_client(app) as client:
+        alias = await _claim_alias(client)
+        local_hits = await _call_rows(client, "memory_search", {"query": "parity"}, "results")
+        assert local_hits and local_hits[0]["path"] == "notes/alpha.md"
+        bridge.memory_search_uri = "http://mem.local:8290"
+        http_hits = await _call_rows(client, "memory_search", {"query": "parity"}, "results")
+        assert http_hits and http_hits[0]["score"] == 0.9
+        read_res = await _tool_call(client, "memory_read", {"path": "notes/alpha.md"})
+        assert "Cluster parity" in str(read_res["content"])
+        _ = await _tool_call(client, "memory_read", {"path": "../secret.txt"}, expect_error=True)
+        sub_res = await _tool_call(
+            client,
+            "subscribe_events",
+            {"agent_alias": alias, "event_types": ["inbox_message"], "delivery_mode": "poll"},
+        )
+        sub_id = _OBJ.validate_python(sub_res["subscription"])["id"]
+        subs = await _call_rows(
+            client, "list_subscriptions", {"agent_alias": alias}, "subscriptions"
+        )
+        assert len(subs) == 1
+        unsub = await _tool_call(client, "unsubscribe_events", {"subscription_id": sub_id})
+        assert unsub["deleted"] is True
+
+
+async def test_bridge_cross_host_routing(tmp_path: Path) -> None:
+    _app, bridge, _reg = _setup_bridge_app(tmp_path, with_peer=True)
+    remote_uuid = UUID("0190a000-0000-7000-8000-000000000999")
+    calls: list[tuple[str, object]] = []
+    replies: dict[str, object] = {
+        "ReadAgentStatus": AgentStatusRead(status="running"),
+        "ReadAgentLastMessage": AgentLastMessageRead(text="Remote reply"),
+    }
+
+    class _FakeDelivery:
+        def enqueue(
+            self, source: UUID, target: UUID, op_key: object, content: str, *, kind: str = "chat"
+        ) -> object:
+            calls.append(("enqueue", (source, target, content, kind)))
+            return SimpleNamespace(source=source, target=target, operation_key=op_key, receipt=None)
+
+    class _FakePeerCalls:
+        async def call(
+            self, _caller: UUID, target: UUID, request: object, _authorize: object
+        ) -> object:
+            name = type(request).__name__
+            calls.append(("peer_call", (target, name)))
+            return replies.get(name, AgentInterruptResult(interrupted=True))
+
+        async def spawn_remote(
+            self, _c: UUID, _ca: int | None, target_machine: str, request: object, _auth: object
+        ) -> int:
+            calls.append(("spawn_remote", (target_machine, getattr(request, "model", None))))
+            return 501
+
+    with host_db_connection(bridge.host_db_path, darwin=False) as conn:
+        _ = upsert_local_agent_summary(
+            conn,
+            AgentSummaryInput(
+                499,
+                str(remote_uuid),
+                "air",
+                bridge.now_iso(),
+                name="RemoteWorker",
+                harness="claude_code",
+                status="running",
+            ),
+        )
+    bridge.delivery = cast(AgentMessageDelivery, _FakeDelivery())
+    bridge.agent_calls = cast(AgentPeerCalls, _FakePeerCalls())
+
+    assert (await bridge.get_status(499))["host"] == "air"
+    assert (await bridge.get_last_message(499))["text"] == "Remote reply"
+    assert (await bridge.interrupt_agent(499, message="Stop remote"))["interrupted"] is True
+    assert (
+        await bridge.send_message(499, "Ping remote", from_alias=None, operation_key="fixture-k1")
+    )["queued"] is True
+    assert (
+        await bridge.spawn_agent(
+            {"machine": "air", "model": "sonnet", "prompt": "Work", "operation_key": "fixture-sp1"}
+        )
+    )["machine"] == "air"
+    assert [tag for tag, _ in calls] == [
+        "peer_call",
+        "peer_call",
+        "peer_call",
+        "enqueue",
+        "spawn_remote",
+    ]
+
+
+async def _assert_ui_roster_and_inbox(ui: httpx.AsyncClient, ext_uuid: str, ext_alias: int) -> None:
+    live = await _ui_req(ui, "GET", "/api/node/chat/live/agents")
+    ext_row = next(r for r in _ROWS.validate_python(live["agents"]) if r["agent"] == ext_uuid)
+    assert ext_row["alias"] == str(ext_alias)
+    assert ext_row["unread_count"] == 1
+    assert _OBJ.validate_python(ext_row["capabilities"])["mark_displays_read"] is True
+    tl = await _ui_req(
+        ui, "GET", f"/api/node/agents/{ext_uuid}/timeline?order=desc&limit=32&generation=0"
+    )
+    tl_entries = _ROWS.validate_python(tl["entries"])
+    assert tl_entries[0]["entry_kind"] == "display_to_user"
+    assert tl_entries[0]["unread"] is True
+    inbox_res = await _ui_req(
+        ui,
+        "POST",
+        f"/api/node/agents/{ext_uuid}/inbox?generation=0",
+        {"operation_key": "ui-send-1", "content": "Hi duet"},
+    )
+    assert inbox_res["inserted"] is True
+
+
+async def _assert_ui_questions_and_displays(ui: httpx.AsyncClient, ext_uuid: str) -> None:
+    qs = await _ui_req(ui, "GET", f"/api/node/agents/{ext_uuid}/questions?generation=0")
+    qid = _ROWS.validate_python(qs["open"])[0]["id"]
+    assert isinstance(qid, int)
+    ans_path = f"/api/node/agents/{ext_uuid}/questions/answers?generation=0"
+    for op_key, target_id, status in (("ans-1", qid, 200), ("ans-2", 999999, 409)):
+        res = await _ui_req(
+            ui,
+            "POST",
+            ans_path,
+            {
+                "operation_key": op_key,
+                "answers": {
+                    "expected_ids": [target_id],
+                    "results": [{"id": target_id, "answer": {"option_ids": ["prod"]}}],
+                },
+            },
+            expected=status,
+        )
+        if status == 409:
+            assert res["code"] == "questions_changed"
+    tl2 = await _ui_req(
+        ui, "GET", f"/api/node/agents/{ext_uuid}/timeline?order=desc&limit=32&generation=0"
+    )
+    ids = _INTS.validate_python([e["inbox_id"] for e in _ROWS.validate_python(tl2["entries"])])
+    assert ids == sorted(ids, reverse=True)
+    assert len(set(ids)) == len(ids)
+    mark = await _ui_req(ui, "POST", f"/api/node/agents/{ext_uuid}/displays/read?generation=0", {})
+    assert mark["unread_count"] == 0
+
+
+async def test_bridge_node_http_routes(tmp_path: Path) -> None:
+    app, bridge, _reg = _setup_bridge_app(tmp_path)
+    async with _mcp_client(app) as mcp_client:
+        claimed = await _tool_call(
+            mcp_client,
+            "claim_identity",
+            {"client_name": "cl", "label": "Duet", "harness": "claude_duet"},
+        )
+        ext_uuid, ext_alias = str(claimed["uuid"]), claimed["alias"]
+        assert isinstance(ext_alias, int)
+        _ = await _tool_call(
+            mcp_client,
+            "display_to_user",
+            {"agent_alias": ext_alias, "content": "Hello UI", "suggestions": ["Ship"]},
+        )
+        _ = await _ask_single(mcp_client, ext_alias, "Env", "Target?", "prod", "Prod")
+    async with _browser_client(bridge) as ui:
+        await _assert_ui_roster_and_inbox(ui, ext_uuid, ext_alias)
+        await _assert_ui_questions_and_displays(ui, ext_uuid)
+
+
+async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
+    _, _, cfg, _ = _build_config(tmp_path / "cfg")
+    over = apply_external_runtime_overrides(
+        cfg,
+        issuer_url="https://mini.example.ts.net/",
+        environ={"MEIVA_MEMORY_SEARCH_URI": "http://127.0.0.1:8290/"},
+    )
+    assert (over.external_mcp_issuer_url, over.memory_search_uri) == (
+        "https://mini.example.ts.net",
+        "http://127.0.0.1:8290",
+    )
+    sub_tmp = tmp_path / "b"
+    _app, bridge, _reg = _setup_bridge_app(sub_tmp)
+    _b2, router = build_external_mcp_router(
+        state_dir=sub_tmp / "host" / "state",
+        local_node="mini",
+        darwin=False,
+        gateway_token_digest=_TOKEN_DIGEST,
+        clock=bridge.clock,
+        allocate_uuid=bridge.allocate_uuid,
+        mint_secret=lambda: "fixture-router-secret-000000000000001",
+        writes=bridge.writes,
+        provider_roster=bridge.provider_roster,
+        aliases=bridge.aliases,
+        turns=bridge.turns,
+        issuer_url=over.external_mcp_issuer_url,
+    )
+    oauth_app = FastAPI()
+    oauth_app.include_router(router)
+    async with _mcp_client(oauth_app) as client:
+        resp = await client.get("/.well-known/oauth-authorization-server")
+        assert _OBJ.validate_python(resp.json())["issuer"] == "https://mini.example.ts.net"

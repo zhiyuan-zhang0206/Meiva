@@ -1,6 +1,10 @@
 exports = [
     "__init__.py",
     "external_agents.py",
+    "external_displays.py",
+    "external_questions.py",
+    "external_schedules.py",
+    "external_subscriptions.py",
     "migrate.py",
     "outbox.py",
     "schema.py",
@@ -10,10 +14,12 @@ exports = [
 ]
 
 [uses]
-"__init__.py" = ["external_agents.py", "migrate.py", "outbox.py", "schema.py", "summaries.py", "sync_client.py", "sync_route.py"]
-"external_agents.py" = ["outbox.py"]
+"__init__.py" = ["external_agents.py", "external_schedules.py", "migrate.py", "outbox.py", "schema.py", "summaries.py", "sync_client.py", "sync_route.py"]
+"external_agents.py" = ["external_displays.py", "external_questions.py", "external_subscriptions.py", "oauth_store.py", "outbox.py"]
+"external_displays.py" = ["outbox.py"]
+"external_subscriptions.py" = ["outbox.py"]
 "migrate.py" = ["schema.py"]
 "summaries.py" = ["outbox.py"]
 "sync_client.py" = ["migrate.py", "outbox.py", "summaries.py", "sync_route.py"]
 "sync_route.py" = ["migrate.py", "outbox.py"]
-"tests" = ["external_agents.py", "migrate.py", "outbox.py", "schema.py", "summaries.py", "sync_client.py", "sync_route.py"]
+"tests" = ["external_agents.py", "external_schedules.py", "migrate.py", "outbox.py", "schema.py", "summaries.py", "sync_client.py", "sync_route.py"]

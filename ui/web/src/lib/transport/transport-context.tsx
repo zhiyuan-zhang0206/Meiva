@@ -2,7 +2,7 @@
 
 import { createContext, useContext, type ReactNode } from "react";
 
-import type { AgentInspectStatistics, AgentUuid, AnswerQuestions, BackendTimelineItem, ChatQuote, ConversationAddress, LiveChatViewChange, QuestionDisplay, PendingChatMessage, LiveConversationLink, LiveInspectorMetadata, LiveWorkspaceDocument, LiveWorkspaceDocumentKind } from "../contracts/types";
+import type { AgentInspectStatistics, AgentUuid, AnswerQuestions, BackendTimelineItem, ChatQuote, ConversationAddress, LiveAgentStatus, LiveChatViewChange, QuestionDisplay, PendingChatMessage, LiveConversationLink, LiveInspectorMetadata, LiveWorkspaceDocument, LiveWorkspaceDocumentKind } from "../contracts/types";
 
 import type { OwnerAttachmentUpload, OwnerWorkspace } from "./frozen-chat/live";
 import type { Api } from "./gateway/api-factory";
@@ -105,6 +105,14 @@ export interface LiveContinuationView {
   readonly stop: () => void;
   readonly onReadingTail?: (reading: boolean) => void;
   readonly unhide?: () => void;
+  readonly suggestions?: readonly string[];
+  readonly external?: {
+    readonly harness: string;
+    readonly host: string;
+    readonly status: LiveAgentStatus;
+    readonly unreadCount: number;
+    readonly clientName?: string | null;
+  };
 }
 
 export interface LiveRosterState {

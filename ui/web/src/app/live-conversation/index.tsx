@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { liveConversationLabel, type AgentUuid, type LiveChatViewChange, type LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
+import { isExternalAgent, liveConversationLabel, type AgentUuid, type LiveChatViewChange, type LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
 import { useStore } from "@/lib/state/store";
 import { isRetryableLiveRosterError, type LiveChatClient } from "@/lib/transport/frozen-chat/live";
 import type { LiveChatAgent } from "@/lib/transport/frozen-chat/live-wire";
@@ -62,13 +62,20 @@ export function LiveChat({ children, client, getJournal }: {
   const loading = isPending || awaitingIncomplete;
   const failed = (isError || failureReason !== null) &&
     (roster.data === undefined || (selected !== null && continuing === undefined));
-  const { agent, node, generation, harness, alias } = continuing ?? {};
-  const { submit, stop, attachments, workspace_files: workspaceFiles } = continuing?.capabilities ?? {};
+  const { agent, node, generation, harness, alias, kind, unread_count: unreadCount } = continuing ?? {};
+  const { submit, stop, attachments, workspace_files: workspaceFiles, mark_displays_read: markDisplaysReadCap } = continuing?.capabilities ?? {};
   const grant = useMemo<LiveChatAgent | undefined>(() => {
     if (agent === undefined || node === undefined || generation === undefined || harness === undefined ||
         alias === undefined || submit === undefined || stop === undefined) return undefined;
-    return { agent, node, generation, harness, alias, capabilities: { submit, stop, attachments, workspace_files: workspaceFiles } };
-  }, [agent, alias, attachments, generation, harness, node, stop, submit, workspaceFiles]);
+    return {
+      agent, node, generation, harness, alias,
+      ...(kind !== undefined ? { kind } : {}),
+      capabilities: {
+        submit, stop, attachments, workspace_files: workspaceFiles,
+        ...(markDisplaysReadCap !== undefined ? { mark_displays_read: markDisplaysReadCap } : {}),
+      },
+    };
+  }, [agent, alias, attachments, generation, harness, kind, markDisplaysReadCap, node, stop, submit, workspaceFiles]);
   const fileScope = grant && `${grant.agent}:${grant.node}:${grant.generation}`;
   const workspace = useMemo(() => grant?.capabilities.workspace_files ? client.workspace(grant) : undefined, [client, grant]);
   const files = useLiveWorkspaceTabs(workspace ? fileScope : undefined);
@@ -94,7 +101,10 @@ export function LiveChat({ children, client, getJournal }: {
   const readAttachment = useMemo(() => grant?.capabilities.attachments
     ? (id: string, signal: AbortSignal) => client.readAttachment(grant, id, signal)
     : undefined, [client, grant]);
-  const continuation = useLiveConversation(grant, client, journal);
+  const invalidateRoster = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: rosterKey }, { cancelRefetch: false });
+  }, [queryClient, rosterKey]);
+  const continuation = useLiveConversation(grant, client, journal, unreadCount, invalidateRoster);
   const updateView = useCallback(async (agent: AgentUuid, change: LiveChatViewChange) => {
     const row = agents.find((candidate) => candidate.agent === agent);
     if (!row) throw new Error("The Chat view is unavailable.");
@@ -105,25 +115,50 @@ export function LiveChat({ children, client, getJournal }: {
     viewAttempts.current.set(target, current);
     await client.changeChatView(row, change, current.key);
     if (viewAttempts.current.get(target) === current) viewAttempts.current.delete(target);
-    void queryClient.invalidateQueries({ queryKey: rosterKey }, { cancelRefetch: false });
-  }, [agents, client, newOperationKey, queryClient, rosterKey]);
-  const onReadingTail = useLiveReadState(continuing, continuation.observedPublication, updateView);
+    invalidateRoster();
+  }, [agents, client, invalidateRoster, newOperationKey]);
+  const markDisplaysRead = useCallback(async (targetAgent: AgentUuid, upToDisplayId?: number) => {
+    const row = agents.find((candidate) => candidate.agent === targetAgent);
+    if (!row) return;
+    await client.markDisplaysRead(row, upToDisplayId);
+    invalidateRoster();
+  }, [agents, client, invalidateRoster]);
+  const onReadingTail = useLiveReadState(
+    continuing,
+    continuation.observedPublication,
+    updateView,
+    continuation.observedDisplayId,
+    markDisplaysRead,
+  );
   const liveAgents = useMemo<readonly LiveChatAgent[]>(() => {
     if (continuing === undefined || continuation.loading || !continuation.available) return agents;
-    const liveStatus: "running" | "idling" = continuation.hasActiveWork ? "running" : "idling";
+    const liveStatus = continuation.hasActiveWork
+      ? "running"
+      : isExternalAgent(continuing) && continuing.status === "online"
+        ? "online"
+        : "idling";
     if (continuing.status === liveStatus) return agents;
     return agents.map((row) => row.agent === continuing.agent ? { ...row, status: liveStatus } : row);
   }, [agents, continuing, continuation.available, continuation.hasActiveWork, continuation.loading]);
+  const liveContinuing = continuing === undefined ? undefined : (liveAgents.find((row) => row.agent === continuing.agent) ?? continuing);
+  const externalInfo = useMemo(() => (liveContinuing && isExternalAgent(liveContinuing) ? {
+    harness: liveContinuing.harness,
+    host: liveContinuing.node,
+    status: liveContinuing.status ?? "online",
+    unreadCount: liveContinuing.unread_count ?? 0,
+    clientName: liveContinuing.client_name,
+  } : undefined), [liveContinuing]);
   const value = useMemo(() => ({
     agents: liveAgents, updateView, loading,
     failure: failed ? { retry: () => { void refetch({ cancelRefetch: false }); }, retrying: isFetching } : undefined,
-    continuation: selected === null || continuing === undefined || readDocument === undefined ? undefined : {
-      ...continuation, address: selected, agent: continuing.agent, generation: continuing.generation,
-      label: continuing.alias === null ? liveConversationLabel(continuing) : `Agent ${liveConversationLabel(continuing)}`,
-      inspector: continuing,
+    continuation: selected === null || liveContinuing === undefined || readDocument === undefined ? undefined : {
+      ...continuation, address: selected, agent: liveContinuing.agent, generation: liveContinuing.generation,
+      label: liveContinuing.alias === null ? liveConversationLabel(liveContinuing) : `Agent ${liveConversationLabel(liveContinuing)}`,
+      inspector: liveContinuing,
+      external: externalInfo,
       onReadingTail,
-      unhide: continuing.chat_view?.hidden && continuing.capabilities.set_chat_visibility
-        ? () => void updateView(continuing.agent, { action: "set_chat_visibility", hidden: false }).catch((error: unknown) => {
+      unhide: liveContinuing.chat_view?.hidden && liveContinuing.capabilities.set_chat_visibility
+        ? () => void updateView(liveContinuing.agent, { action: "set_chat_visibility", hidden: false }).catch((error: unknown) => {
           useStore.getState().showToast(t("visibilityFailed", { error: String(error) }));
         })
         : undefined,
@@ -136,7 +171,7 @@ export function LiveChat({ children, client, getJournal }: {
       readActivity,
     },
   }), [
-    attachmentUploads, closeWorkspaceTab, continuation, continuing, files.active, files.tabs, liveAgents, onReadingTail,
+    attachmentUploads, closeWorkspaceTab, continuation, externalInfo, files.active, files.tabs, liveAgents, liveContinuing, onReadingTail,
     openWorkspaceFile, readActivity, readAttachment, readDocument, failed, isFetching, loading, refetch, selected, t, updateView, workspace,
   ]);
   return (

@@ -8,7 +8,7 @@ from functools import partial
 from pathlib import Path
 from uuid import UUID
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from base.agents.inbox.owner_write import (
     AgentFrozenError,
@@ -26,7 +26,6 @@ from base.agents.inbox.owner_write import (
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.agents.incarnation.prior_messages import (
     PriorChatCursorStaleError,
-    PriorChatPage,
     PriorChatPageUnavailableError,
 )
 from base.agents.messages.quote import owner_chat_payload
@@ -40,9 +39,7 @@ from services.agent_runner.agent_host.invocation.agent_message_delivery import A
 from services.agent_runner.agent_host.invocation.external.owner_agy_background import (
     OwnerAgyBackground,
 )
-from services.agent_runner.agent_host.invocation.owner_local import (
-    OwnerLocalWrites,
-)
+from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_turn import (
     OwnerTurnExecutor,
     OwnerTurnGenerationMismatchError,
@@ -56,12 +53,16 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
 
 from .config import ManagedBirthFacts, NodeConfig, StrictJSON
 from .history import HistoryEvidenceUnavailableError, read_history, read_verified_directory_facts
+from .interactions.external_http import (
+    ExternalHttpBridge,
+    handle_external_http_action,
+    wrap_live_roster_handler,
+    wrap_scoped_handler,
+)
 from .interactions.file_routes import OperatorFiles
 from .interactions.operator_contracts import (
     AgentSend,
     OperatorActivityQuery,
-    OperatorAgentTarget,
-    OperatorAnswerQuestions,
     OperatorCancelTurn,
     OperatorHistory,
     OperatorReadTurn,
@@ -75,8 +76,12 @@ from .interactions.operator_contracts import (
     operator_json,
     operator_receipt,
 )
-from .interactions.prior_timeline import read_prior_messages, read_prior_window
-from .interactions.questions import OwnerQuestions, ResolvedQuestions
+from .interactions.prior_timeline import (
+    prior_timeline_fields,
+    prior_window_page,
+    verify_prior_request,
+)
+from .interactions.questions import OwnerQuestions, apply_operator_questions
 from .interactions.quote_admission import valid_owner_quote
 from .interactions.timeline_turn import SenderLookup, render_timeline_entries, render_turn
 from .interactions.usage_ledger import ActivityReader, dispatch_activity_query
@@ -88,52 +93,57 @@ from .peer.operator_wire import LiveOwnerModel, OperatorAction
 
 _log = logging.getLogger(__name__)
 _json, _receipt = operator_json, operator_receipt
+
+
+class _AgentEnvelope(BaseModel):
+    model_config = ConfigDict(extra="ignore", strict=True)
+    agent: UUID
+
+
 type JSONAnswer = tuple[int, bytes, str]
 type RouteMap = dict[tuple[str, str], RouteHandler]
 type OperatorForward = Callable[[OperatorAction, UUID, bytes], Awaitable[JSONAnswer | None]]
+
+
+_ERROR_RESPONSES: tuple[tuple[type[Exception], int, dict[str, object]], ...] = (
+    (ValidationError, 400, {"error": "invalid request payload"}),
+    (PrincipalNotAuthorizedError, 404, {"error": "agent is not registered on this owner"}),
+    (AgentFrozenError, 503, {"error": "local owner is unavailable"}),
+    (NotCurrentOwnerError, 503, {"error": "local owner is unavailable"}),
+    (StaleOwnerRouteError, 503, {"error": "local owner is unavailable"}),
+    (UnprovenFutureRouteError, 503, {"error": "local owner is unavailable"}),
+    (
+        PriorChatCursorStaleError,
+        409,
+        {"code": "prior_cursor_stale", "error": "prior message cursor is stale"},
+    ),
+    (PriorChatPageUnavailableError, 503, {"error": "prior message page is unavailable"}),
+    (HistoryEvidenceUnavailableError, 503, {"error": "migration history evidence is unavailable"}),
+    (OwnerTurnNotFoundError, 404, {"error": "turn has not been claimed"}),
+    (OwnerTurnGenerationMismatchError, 409, {"error": "turn placement generation has changed"}),
+    (
+        LegacyOperatorRetryError,
+        409,
+        {
+            "error": "legacy operator operation is fenced for reconciliation",
+            "code": "legacy_operation_fenced",
+        },
+    ),
+    (AttachmentConflictError, 409, {"error": "attachment operation identifies different content"}),
+    (OperationKeyConflictError, 409, {"error": "operation key identifies another message"}),
+    (ValueError, 400, {"error": "invalid request values"}),
+)
 
 
 def _errors(route: Callable[[bytes], Awaitable[JSONAnswer]]) -> RouteHandler:
     async def handle(body: bytes) -> JSONAnswer:
         try:
             return await route(body)
-        except ValidationError:
-            return _json(400, {"error": "invalid request payload"})
-        except PrincipalNotAuthorizedError:
-            return _json(404, {"error": "agent is not registered on this owner"})
-        except (
-            AgentFrozenError,
-            NotCurrentOwnerError,
-            StaleOwnerRouteError,
-            UnprovenFutureRouteError,
-        ):
-            return _json(503, {"error": "local owner is unavailable"})
-        except PriorChatCursorStaleError:
-            return _json(
-                409, {"code": "prior_cursor_stale", "error": "prior message cursor is stale"}
-            )
-        except PriorChatPageUnavailableError:
-            return _json(503, {"error": "prior message page is unavailable"})
-        except HistoryEvidenceUnavailableError:
-            return _json(503, {"error": "migration history evidence is unavailable"})
-        except OwnerTurnNotFoundError:
-            return _json(404, {"error": "turn has not been claimed"})
-        except OwnerTurnGenerationMismatchError:
-            return _json(409, {"error": "turn placement generation has changed"})
-        except LegacyOperatorRetryError:
-            return _json(
-                409,
-                {
-                    "error": "legacy operator operation is fenced for reconciliation",
-                    "code": "legacy_operation_fenced",
-                },
-            )
-        except AttachmentConflictError:
-            return _json(409, {"error": "attachment operation identifies different content"})
-        except OperationKeyConflictError:
-            return _json(409, {"error": "operation key identifies another message"})
-        except ValueError:
-            return _json(400, {"error": "invalid request values"})
+        except Exception as exc:
+            for exc_type, status, payload in _ERROR_RESPONSES:
+                if isinstance(exc, exc_type):
+                    return _json(status, payload)
+            raise
 
     return handle
 
@@ -159,11 +169,10 @@ class LocalRoutes:
     linked_files: LinkedFilePolicy | None = None
     questions: OwnerQuestions | None = None
     models: Mapping[UUID, LiveOwnerModel] = field(default_factory=dict[UUID, LiveOwnerModel])
-
     sender_lookup: SenderLookup | None = None
-
     prove_reconciliation: Callable[[UUID, str, str | None, str], OwnerTurnResult] | None = None
     usage_activity: ActivityReader | None = None
+    external_bridge: ExternalHttpBridge | None = None
 
     def build(
         self,
@@ -191,8 +200,18 @@ class LocalRoutes:
             ("POST", "/owner-local/history"): _errors(self.read_history),
             ("POST", "/owner-local/background"): _errors(self.read_background),
             ("POST", "/owner-local/resolve-alias"): _errors(self.resolve_alias),
-            ("POST", "/owner-local/operator-live-agents"): operator_roster
-            or self.empty_operator_roster,
+            ("POST", "/owner-local/questions"): _errors(
+                partial(self._external_or_404, "questions")
+            ),
+            ("POST", "/owner-local/answer_questions"): _errors(
+                partial(self._external_or_404, "answer_questions")
+            ),
+            ("POST", "/owner-local/displays_read"): _errors(
+                partial(self._external_or_404, "displays_read")
+            ),
+            ("POST", "/owner-local/operator-live-agents"): wrap_live_roster_handler(
+                self.external_bridge, operator_roster or self.empty_operator_roster
+            ),
         }
         if self.prove_reconciliation is not None:
             routes["POST", "/owner-local/reconcile"] = _errors(self.reconcile_turn)
@@ -228,6 +247,21 @@ class LocalRoutes:
     async def refuse_scoped_operator(self, _body: bytes) -> JSONAnswer:
         return _json(404, {"error": "operator relay is not granted for this Agent"})
 
+    async def _external_or_404(self, action: str, body: bytes) -> JSONAnswer:
+        agent = parse_agent_uuid(_AgentEnvelope.model_validate_json(body).agent)
+        ext = await handle_external_http_action(self.external_bridge, action, agent, body)
+        if ext is not None:
+            return ext
+        _ = self.require_agent(agent)
+        return _json(404, {"error": f"{action} requires a placement generation"})
+
+    def scoped_handler(self, relay: OperatorRelay | None) -> RouteHandler:
+        return wrap_scoped_handler(
+            self.external_bridge,
+            self.refuse_scoped_operator if relay is None else relay.scoped,
+            _errors,
+        )
+
     async def apply_operator(
         self,
         action: OperatorAction,
@@ -261,7 +295,17 @@ class LocalRoutes:
 
         async def call(raw: bytes) -> JSONAnswer:
             if action in {"questions", "answer_questions"}:
-                return await self._apply_questions(action, agent, generation, raw, authorize)
+                return await apply_operator_questions(
+                    self.questions,
+                    self.local_principal,
+                    self.require_agent,
+                    self._timeline_changed,
+                    action=action,
+                    agent=agent,
+                    generation=generation,
+                    body=raw,
+                    authorize=authorize,
+                )
             if action in ("workspace_document", "workspace_files", "attachment"):
                 _ = self.require_agent(agent)
                 alias = None if self.aliases is None else self.aliases.by_agent.get(agent)
@@ -323,56 +367,6 @@ class LocalRoutes:
             },
         )
 
-    async def _apply_questions(
-        self,
-        action: OperatorAction,
-        agent: UUID,
-        generation: int,
-        body: bytes,
-        authorize: OwnerScopeCheck,
-    ) -> JSONAnswer:
-        query = (
-            OperatorAgentTarget.model_validate_json(body)
-            if action == "questions"
-            else OperatorAnswerQuestions.model_validate_json(body)
-        )
-        if query.agent != agent:
-            raise ValueError("operator questions target a different Agent")
-        questions = self.questions
-        if questions is None:
-            return _json(404, {"error": "questions are unavailable"})
-        _ = self.require_agent(agent)
-        if isinstance(query, OperatorAnswerQuestions):
-            answer = await asyncio.to_thread(
-                questions.answer,
-                agent,
-                query.answers,
-                OperationKey(query.operation_key),
-                self.local_principal,
-                authorize,
-            )
-            if isinstance(answer, ResolvedQuestions):
-                if answer.inserted:
-                    self._timeline_changed(agent, generation)
-                return _json(
-                    200,
-                    {
-                        "agent": str(agent),
-                        "generation": generation,
-                        "operation_key": query.operation_key,
-                        "inbox_id": answer.inbox_id,
-                    },
-                )
-            return _json(
-                409,
-                {
-                    "code": "questions_changed",
-                    "open": [item.model_dump(mode="json") for item in answer],
-                },
-            )
-        open_questions = await asyncio.to_thread(questions.read, agent, authorize)
-        return _json(200, {"open": [item.model_dump(mode="json") for item in open_questions]})
-
     async def _watch_timeline(
         self, request: OperatorScopedWatch, generation: int, authorize: OwnerScopeCheck
     ) -> JSONAnswer:
@@ -409,6 +403,15 @@ class LocalRoutes:
         generation: int | None = None,
         authorize: OwnerScopeCheck | None = None,
     ) -> JSONAnswer:
+        ext = await handle_external_http_action(
+            self.external_bridge,
+            "send",
+            parse_agent_uuid(message.agent),
+            message.model_dump_json().encode(),
+            expected_generation=generation,
+        )
+        if ext is not None:
+            return ext
         agent = self.require_agent(message.agent)
         operation_key = OperationKey(message.operation_key)
         if (quote := message.quote) is not None:
@@ -584,6 +587,8 @@ class LocalRoutes:
                             **({"alias": alias} if alias is not None else {}),
                         }
                     )
+            if self.external_bridge is not None:
+                agents.extend(self.external_bridge.list_node_roster(live=False))
             return {"agents": agents, **({"archived_agents": archived} if archived else {})}
 
         return _json(200, await asyncio.to_thread(snapshot))
@@ -593,6 +598,10 @@ class LocalRoutes:
         agent = None if self.aliases is None else self.aliases.by_alias.get(query.alias)
         if agent is None and self.lookup_number is not None:
             agent = await asyncio.to_thread(self.lookup_number, query.alias)
+        if agent is None and self.external_bridge is not None:
+            ext = await asyncio.to_thread(self.external_bridge.resolve_external, query.alias)
+            if ext is not None:
+                return _json(200, {"agent": ext.uuid})
         if agent is None or (
             agent in self.managed_births and not self.managed_births[agent].display_to_user
         ):
@@ -605,11 +614,20 @@ class LocalRoutes:
     async def _query_timeline(
         self, query: OperatorTimelinePage, *, authorize: OwnerScopeCheck | None = None
     ) -> JSONAnswer:
+        ext = await handle_external_http_action(
+            self.external_bridge,
+            "timeline",
+            parse_agent_uuid(query.agent),
+            query.model_dump_json(exclude_unset=True).encode(),
+            expected_generation=query.scope_generation,
+        )
+        if ext is not None:
+            return ext
         agent = self.require_agent(query.agent)
         if query.before_prior_id is not None:
-            self._verify_prior_request(query, authorize)
+            verify_prior_request(query, authorize)
             if query.before_prior_id != "latest":
-                prior = await self._prior_window(agent, query, authorize)
+                prior = await prior_window_page(self.writes, agent, query, authorize)
                 return _json(200, {"entries": [], "next_before_id": None, **prior})
         return await self._live_timeline(agent, query, authorize)
 
@@ -642,49 +660,11 @@ class LocalRoutes:
         )
         next_id = page[len(entries) - 1].fact.receipt.inbox_id if len(page) > len(entries) else None
         cursor = "next_before_id" if descending else "next_after_id"
-        prior = await self._prior_page(agent, query, next_id, authorize)
+        prior = await prior_timeline_fields(self.writes, agent, query, next_id, authorize)
         payload: dict[str, object] = {"entries": entries, cursor: next_id, **prior}
         if query.before_prior_id == "latest" and query.before_id is None:
             payload["server_now"] = self.turns.now().astimezone(UTC).isoformat()
         return _json(200, payload)
-
-    async def _prior_page(
-        self,
-        agent: UUID,
-        query: OperatorTimelinePage,
-        next_id: int | None,
-        authorize: OwnerScopeCheck | None,
-    ) -> dict[str, object]:
-        earliest = next_id is None if query.order == "desc" else query.after_id == 0
-        if not earliest or authorize is None or query.scope_generation is None:
-            return {}
-        if query.before_prior_id is not None:
-            return dict(await self._prior_window(agent, query, authorize))
-        messages = await asyncio.to_thread(
-            read_prior_messages, self.writes, agent, query.scope_generation, authorize
-        )
-        return {"prior_messages": messages} if messages else {}
-
-    @staticmethod
-    def _verify_prior_request(
-        query: OperatorTimelinePage, authorize: OwnerScopeCheck | None
-    ) -> None:
-        if query.order != "desc" or query.scope_generation is None or authorize is None:
-            raise ValueError("prior message pages require a descending scoped timeline")
-        if query.before_prior_id != "latest" and (
-            query.before_id is not None or "after_id" in query.model_fields_set
-        ):
-            raise ValueError("prior and live cursors must be separate")
-
-    async def _prior_window(
-        self, agent: UUID, query: OperatorTimelinePage, authorize: OwnerScopeCheck | None
-    ) -> PriorChatPage:
-        generation, cursor = query.scope_generation, query.before_prior_id
-        if generation is None or cursor is None or authorize is None:
-            raise ValueError("prior message page requires an authorized cursor scope")
-        return await asyncio.to_thread(
-            read_prior_window, self.writes, agent, generation, authorize, cursor
-        )
 
     async def read_history(self, body: bytes) -> JSONAnswer:
         query = OperatorHistory.model_validate_json(body)
@@ -752,11 +732,11 @@ def local_operator_routes(
     if relay is None:
         return {
             **routes.build(delivery),
-            ("POST", "/owner-local/operator-scoped"): routes.refuse_scoped_operator,
+            ("POST", "/owner-local/operator-scoped"): routes.scoped_handler(None),
         }
     return {
         **routes.build(delivery, operator=relay.forward, operator_roster=relay.live_roster),
-        ("POST", "/owner-local/operator-scoped"): relay.scoped,
+        ("POST", "/owner-local/operator-scoped"): routes.scoped_handler(relay),
     }
 
 

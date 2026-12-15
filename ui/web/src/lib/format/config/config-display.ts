@@ -12,6 +12,8 @@ const HARNESS_DISPLAY_NAMES: Record<string, string | undefined> = {
   claude_code: "Claude Code",
   codex: "Codex",
   antigravity: "Antigravity",
+  external_mcp: "External MCP",
+  claude_duet: "Claude Duet",
 };
 
 const EFFORT_DISPLAY_NAMES: Record<string, string | undefined> = {

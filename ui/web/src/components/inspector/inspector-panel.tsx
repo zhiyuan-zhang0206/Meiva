@@ -271,7 +271,7 @@ export function CurrentInspector({ metadata, focusSection, onSectionFocused }: C
         <SubagentsSection workers={metadata.subagents} />
         <ConfigurationSection
           machine={metadata.node}
-          harness={harness}
+          harness={harness ?? metadata.harness}
           inspect={{ config_overlay: {
             llm_model: metadata.llm_model,
             ...(metadata.reasoning_effort === undefined ? {} : { reasoning_effort: metadata.reasoning_effort }),

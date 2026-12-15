@@ -12,6 +12,7 @@ import { RowActivity } from "@/components/agents/row-activity";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { useSyncedShimmer } from "@/components/ui/use-synced-shimmer";
 import {
+  isExternalAgent,
   liveConversationAddress,
   liveConversationLabel,
   type AgentUuid,
@@ -19,6 +20,7 @@ import {
   type LiveChatViewChange,
   type LiveConversationLink,
 } from "@/lib/contracts/types";
+import { harnessDisplayName } from "@/lib/harness/harness";
 import { cn } from "@/lib/format/utils";
 import { MIN_W_0 } from "@/lib/layout/layout";
 import { useStore } from "@/lib/state/store";
@@ -114,11 +116,21 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
   const label = link ? liveConversationLabel(link) : node.label ? `#${node.alias} · ${node.label}` : `#${node.alias}`;
   const { hoverOpen, onMouseEnter, onMouseLeave, dismissHover } = useAgentRowHover(node.key, !link);
   const view = link?.chat_view;
+  const external = link ? isExternalAgent(link) : false;
+  const unreadCount = link?.unread_count ?? 0;
   const working = link?.status === "running";
   const titleRef = useSyncedShimmer(working);
   const mayHide = view && link.capabilities?.set_chat_visibility;
   const mayMark = view && link.capabilities?.mark_chat_unread;
-  const unreadLabel = view?.manual_unread_revision ? t("statusManualUnread") : t("statusUnread");
+  const hasUnread = (view?.unread ?? false) || unreadCount > 0;
+  const unreadLabel = view?.manual_unread_revision
+    ? t("statusManualUnread")
+    : unreadCount > 0
+      ? t("unreadCount", { count: unreadCount })
+      : t("statusUnread");
+  const externalTitle = link?.harness
+    ? t("externalAgentLabel", { harness: harnessDisplayName(link.harness) })
+    : t("externalBadge");
   async function change(change: LiveChatViewChange) {
     if (!link || !updateView) return;
     setUpdating(true);
@@ -160,6 +172,24 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
                       {working ? <span className="sr-only">{t("statusWorking")}</span> : null}
                     </button>
                   )}
+                  {external && (
+                    <span
+                      data-testid="external-agent-badge"
+                      title={externalTitle}
+                      className="ml-1 shrink-0 rounded bg-sidebar-accent px-1 py-0.5 text-[9.5px] font-medium leading-none text-muted-foreground"
+                    >
+                      {t("externalBadge")}
+                    </span>
+                  )}
+                  {unreadCount > 0 && (
+                    <span
+                      data-testid="unread-count-badge"
+                      aria-label={t("unreadCount", { count: unreadCount })}
+                      className="ml-1 shrink-0 rounded-full bg-meiva-sunset-orange px-1.5 py-0.5 text-[9.5px] font-semibold tabular-nums leading-none text-white"
+                    >
+                      {unreadCount > 99 ? "99+" : unreadCount}
+                    </span>
+                  )}
                   {link && address !== null && onInspectActivity && (
                     <RowActivity agent={{
                       active_schedules_count: link.active_schedules?.length,
@@ -169,7 +199,7 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
                       onInspectActivity(address, link.agent, section);
                     }} />
                   )}
-                  {view?.unread && (
+                  {hasUnread && (
                     <span
                       role="img"
                       aria-label={unreadLabel}
