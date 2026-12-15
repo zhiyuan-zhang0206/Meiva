@@ -719,6 +719,7 @@ def build_external_mcp_router(
     birth_service: ManagedBirthService | None = None,
     loop: asyncio.AbstractEventLoop | None = None,
     issuer_url: str | None = None,
+    allow_fake_ip_webhooks: bool = False,
     delivery: AgentMessageDelivery | None = None,
     host_deliver: HostDeliverFn | None = None,
     agent_calls: AgentPeerCalls | None = None,
@@ -730,7 +731,11 @@ def build_external_mcp_router(
     memory_search_uri: str | None = None,
 ) -> tuple[HostExternalMcpBridge, APIRouter]:
     host_db_path = ensure_host_db(state_dir, darwin=darwin, applied_at=format_utc(clock()))
-    hub = EventHub(clock=clock, mint_secret=mint_secret)
+    hub = EventHub(
+        clock=clock,
+        allow_fake_ip_webhooks=allow_fake_ip_webhooks,
+        mint_secret=mint_secret,
+    )
     bridge = HostExternalMcpBridge(
         host_db_path=host_db_path,
         local_node=local_node,
@@ -765,5 +770,9 @@ def build_external_mcp_router(
         bridge,
     )
     hub.on_gone = bridge.delete_subscription
-    mcp_service = McpService(bridge, hub=hub)
+    mcp_service = McpService(
+        bridge,
+        hub=hub,
+        allow_fake_ip_webhooks=allow_fake_ip_webhooks,
+    )
     return bridge, create_external_mcp_router(auth, mcp_service, hub)

@@ -53,12 +53,14 @@ class _OwnerArguments(argparse.Namespace):
     browser_tls_key_file: Path | None
     live_chat_labels_file: Path | None
     external_mcp_issuer_url: str | None
+    external_mcp_allow_fake_ip_webhooks: bool
 
 
 def apply_external_runtime_overrides(
     config: NodeConfig,
     *,
     issuer_url: str | None,
+    allow_fake_ip_webhooks: bool = False,
     environ: Mapping[str, str],
 ) -> NodeConfig:
     updates: dict[str, object] = {}
@@ -67,6 +69,8 @@ def apply_external_runtime_overrides(
     )
     if raw_issuer is not None and (issuer_url is not None or raw_issuer.strip()):
         updates["external_mcp_issuer_url"] = validate_http_url(raw_issuer)
+    if allow_fake_ip_webhooks:
+        updates["external_mcp_allow_fake_ip_webhooks"] = True
     raw_mem = environ.get("MEIVA_MEMORY_SEARCH_URI")
     if raw_mem is not None and raw_mem.strip():
         updates["memory_search_uri"] = validate_http_url(raw_mem)
@@ -249,6 +253,11 @@ def main() -> None:
     _ = parser.add_argument("--browser-tls-key-file", type=Path, default=None)
     _ = parser.add_argument("--live-chat-labels-file", type=Path, default=None)
     _ = parser.add_argument("--external-mcp-issuer-url", default=None)
+    _ = parser.add_argument(
+        "--external-mcp-allow-fake-ip-webhooks",
+        action="store_true",
+        help="Allow DNS-resolved 198.18.0.0/15 TUN fake-IP targets for external MCP webhooks",
+    )
     args = _OwnerArguments()
     _ = parser.parse_args(namespace=args)
     logging.basicConfig(level=logging.INFO)
@@ -257,6 +266,7 @@ def main() -> None:
     config = apply_external_runtime_overrides(
         read_config(args.config, home=home),
         issuer_url=args.external_mcp_issuer_url,
+        allow_fake_ip_webhooks=args.external_mcp_allow_fake_ip_webhooks,
         environ=os.environ,
     )
     managed = args.managed_provider_credentials or args.check_managed_provider_credentials

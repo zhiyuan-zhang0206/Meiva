@@ -588,6 +588,8 @@ def make_unit_app(
     *,
     webhook_transport: httpx.MockTransport | None = None,
     sleep: Callable[[float], Awaitable[None]] = _instant_sleep,
+    allow_fake_ip_webhooks: bool = False,
+    resolve_host: Callable[[str], tuple[str, ...]] = resolve_public,
 ) -> tuple[FastAPI, list[datetime], MemoryBackend]:
     now_box = [datetime(2026, 12, 15, 12, 0, tzinfo=UTC)]
     secrets_iter = iter(f"fixture-tok-{i:024d}" for i in range(1, 50))
@@ -601,7 +603,8 @@ def make_unit_app(
         clock=lambda: now_box[0],
         http_client=http_client,
         allow_loopback_webhooks=True,
-        resolve_host=resolve_public,
+        allow_fake_ip_webhooks=allow_fake_ip_webhooks,
+        resolve_host=resolve_host,
         sleep=sleep,
         retry_base_s=0.01,
         mint_secret=lambda: next(hub_tokens),
@@ -616,7 +619,13 @@ def make_unit_app(
     app.include_router(
         create_external_mcp_router(
             auth,
-            McpService(backend, hub=hub, allow_loopback_webhooks=True, resolve_host=resolve_public),
+            McpService(
+                backend,
+                hub=hub,
+                allow_loopback_webhooks=True,
+                allow_fake_ip_webhooks=allow_fake_ip_webhooks,
+                resolve_host=resolve_host,
+            ),
             hub,
         )
     )

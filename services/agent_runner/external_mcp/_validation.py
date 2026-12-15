@@ -234,8 +234,9 @@ class McpEventParams:
         if not secret.startswith("whsec_"):
             raise ValueError("Webhook delivery.secret must start with 'whsec_'")
         encoded = secret.removeprefix("whsec_")
+        padded = encoded + ("=" * ((-len(encoded)) % 4))
         try:
-            raw = base64.b64decode(encoded, validate=True)
+            raw = base64.b64decode(padded, validate=True)
         except (ValueError, binascii.Error) as exc:
             raise ValueError("Webhook delivery.secret must have valid base64 payload") from exc
         if not 24 <= len(raw) <= 64:
@@ -254,9 +255,10 @@ class McpEventParams:
         raw_uuid = raw_args.get("agent_uuid")
         if raw_uuid is None:
             return None
-        if not isinstance(raw_uuid, str) or not raw_uuid.strip():
-            raise ValueError("arguments.agent_uuid must be a non-empty string")
-        return raw_uuid.strip()
+        if not isinstance(raw_uuid, str):
+            raise TypeError("arguments.agent_uuid must be a string")
+        stripped = raw_uuid.strip()
+        return stripped if stripped else None
 
     @classmethod
     def parse_delivery(
