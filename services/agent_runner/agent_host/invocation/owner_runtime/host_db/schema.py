@@ -264,7 +264,10 @@ _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
         webhook_url TEXT,
         hmac_secret TEXT,
         created_at TEXT NOT NULL,
-        last_cursor INTEGER NOT NULL DEFAULT 0
+        last_cursor INTEGER NOT NULL DEFAULT 0,
+        expires_at TEXT,
+        prev_hmac_secret TEXT,
+        prev_secret_until TEXT
     ) STRICT
     """,
     """
@@ -431,6 +434,10 @@ def ensure_host_schema(
         )
     if "read_at" not in reply_cols:
         _ = conn.execute("ALTER TABLE external_agent_replies ADD COLUMN read_at TEXT")
+    sub_cols = _table_columns(conn, "external_event_subscriptions")
+    for col_name in ("expires_at", "prev_hmac_secret", "prev_secret_until"):
+        if col_name not in sub_cols:
+            _ = conn.execute(f"ALTER TABLE external_event_subscriptions ADD COLUMN {col_name} TEXT")
     _ = conn.execute(
         "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)",
         (HOST_SCHEMA_VERSION, applied_at),

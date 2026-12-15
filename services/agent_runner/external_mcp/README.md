@@ -42,7 +42,7 @@ Note: `post_reply` has been superseded by `display_to_user` and is not exposed i
 ### Human-Facing Output & Structured Questions
 
 - `display_to_user(content, suggestions?, inbox_id?, operation_key?)`
-  - Persists a user-visible message from the calling agent and publishes an `agent_reply` event.
+  - Persists a user-visible message from the calling agent.
   - `suggestions`: optional list of short quick-reply candidate strings offered in the Meiva UI composer.
   - `inbox_id`: optional inbox message ID being answered.
   - `operation_key`: optional idempotency key to prevent duplicate deliveries on retries.
@@ -102,19 +102,20 @@ Note: `post_reply` has been superseded by `display_to_user` and is not exposed i
 
 ## Event Subscriptions & Streaming Transport
 
-External clients can receive real-time events (`inbox_message`, `agent_reply`, `agent_status`) without tight polling:
+External clients can receive real-time `inbox_message` / `inbox.message_received` notifications without tight polling:
 
-- **MCP Tools**:
-  - `subscribe_events(event_types?, delivery_mode?, webhook_url?, hmac_secret?)`
-    - `delivery_mode`: `"sse"` (default), `"webhook"`, or `"poll"`.
-    - Webhook URLs must use `https://` (loopback only if explicitly enabled in dev/test) and pass SSRF IP-resolution checks blocking private/link-local/reserved addresses.
-    - When `hmac_secret` is set, webhook POSTs include `X-Meiva-Event-Id`, `X-Meiva-Event-Type`, `X-Meiva-Timestamp`, and `X-Meiva-Signature: sha256=<hex>` computed over `f"{timestamp}.{body}"`.
-  - `list_subscriptions()`
-  - `unsubscribe_events(subscription_id)`
-- **JSON-RPC Event Methods**: `events/list`, `events/subscribe`, `events/unsubscribe`, `events/poll` (`after_id`, `limit`).
-- **Streamable HTTP Endpoints (`/mcp`)**:
-  - `POST /mcp`: JSON-RPC 2.0 (`initialize`, `ping`, `tools/list`, `tools/call`, `events/*`), returning `Mcp-Session-Id`.
-  - `GET /mcp`: SSE event stream (optional `?agent_uuid=...`, defaulting to the bound caller identity; optional `Last-Event-ID` resume, `?once=1` snapshot drain).
+- **Streamable HTTP SSE Transport (`GET /mcp`)**:
+  - Local Bridges (`services/external_bridge`) connect directly to `GET /mcp` SSE (`X-Meiva-Client-Name` / `Mcp-Session-Id`) without needing any subscribe tool or RPC.
+  - `GET /mcp` streams `inbox_message` wake events directly for the bound caller identity (optional `?agent_uuid=...`, `Last-Event-ID` resume, and `?once=1` snapshot drain).
+  - Agents wanting periodic monitoring of peers should use `create_schedule` + `get_status`.
+- **ChatGPT MCP Events Protocol (JSON-RPC, `2026-07-28`)**:
+  - `server/discover`: advertises `supportedVersions: ["2026-07-28"]` and `capabilities: {"tools": {}, "events": {}}` (`initialize` also advertises `capabilities.events = {}`).
+  - `events/list`: lists `inbox.message_received` with its `delivery: ["webhook"]`, `inputSchema`, and `payloadSchema`.
+  - `events/subscribe`: idempotently creates or refreshes a deterministic `sub_<hash>` webhook subscription (`delivery.mode == "webhook"`, public `https://` URL passing SSRF checks without userinfo/fragment/redirects, `whsec_`-prefixed base64 secret decoding to `24..64` bytes, optional `ttlMs`). Performs a Standard Webhooks verification challenge (`{"type": "verification", "challenge": "..."}`), returning `-32015` (`CallbackEndpointError`) on failure, and supports a 5-minute dual-signature secret rotation window.
+  - `events/unsubscribe`: idempotently removes a deterministic subscription and returns `{}`.
+  - Webhook deliveries follow Standard Webhooks (`webhook-id`, `webhook-timestamp`, `webhook-signature: v1,<b64>`, `X-MCP-Subscription-Id`), capping payloads at `256 KiB`, retrying transient `5xx`/network failures with backoff, and auto-deleting on `410` (no retry on `410`/`413`).
+- **Streamable HTTP Lifecycle (`/mcp`)**:
+  - `POST /mcp`: JSON-RPC 2.0 (`initialize`, `server/discover`, `ping`, `tools/list`, `tools/call`, `events/list`, `events/subscribe`, `events/unsubscribe`), returning `Mcp-Session-Id`.
   - `DELETE /mcp`: closes an MCP session and drops its in-memory identity binding (`204 No Content`).
   - `OPTIONS /mcp`: CORS preflight allowing `X-Meiva-Client-Name` and exposing `Mcp-Session-Id` (`Allow: POST, GET, DELETE, OPTIONS`).
 

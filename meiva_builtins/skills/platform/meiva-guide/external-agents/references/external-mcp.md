@@ -57,11 +57,12 @@ The human user's attention is often on Meiva Web/App UI. Replying solely in the 
 
 ### Event Subscriptions & Real-Time Delivery
 
-- `subscribe_events(agent_alias=..., event_types=..., delivery_mode=..., webhook_url=..., hmac_secret=...)` subscribes to `inbox_message`, `agent_reply`, and `agent_status` over:
-  - `"sse"`: stream via `GET /mcp?agent_uuid=<uuid>` (supports `Last-Event-ID` resume and `?once=1` backlog drain)
-  - `"webhook"`: HTTPS POST to a public, SSRF-validated `webhook_url` signed with `X-Meiva-Signature: sha256=<hex>` when `hmac_secret` is set
-  - `"poll"`: pull via JSON-RPC `events/poll`
-- Inspect or remove subscriptions with `list_subscriptions(agent_alias=...)` and `unsubscribe_events(subscription_id=...)`.
+- **Local Bridges (`GET /mcp` SSE)**: stream `inbox_message` directly for the bound caller identity via `GET /mcp` (`Mcp-Session-Id` / `X-Meiva-Client-Name`, optional `?agent_uuid=<uuid>`, `Last-Event-ID` resume, `?once=1` backlog drain) without calling any subscribe tool or RPC. For periodic monitoring of peers, use `create_schedule` + `get_status`.
+- **ChatGPT MCP Events (`events/list`, `events/subscribe`, `events/unsubscribe`)**:
+  - `server/discover` and `initialize` advertise `events: {}` (`2026-07-28`).
+  - `events/list` exposes `inbox.message_received` over `"webhook"`.
+  - `events/subscribe` registers an HTTPS webhook endpoint using a `whsec_`-prefixed base64 secret (`24..64` bytes), verified via Standard Webhooks challenge (`webhook-id`, `webhook-timestamp`, `webhook-signature: v1,<b64>`, `X-MCP-Subscription-Id`).
+  - `events/unsubscribe` idempotently removes a subscription and returns `{}`.
 
 ## Claude Duet & Remote MCP OAuth Setup
 

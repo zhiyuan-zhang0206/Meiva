@@ -2,15 +2,20 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from services.agent_runner.external_mcp import sign_webhook_payload, validate_webhook_url
 
 from ._fakes import OBJ, ROWS, TEST_TOKEN, call_tool, init_session, make_unit_app, resolve_public
+
+_TEST_WHSEC = "whsec_" + base64.b64encode(b"0123456789abcdef0123456789abcdef").decode("ascii")
 
 
 async def _init_session(client: httpx.AsyncClient, hdrs: dict[str, str]) -> dict[str, str]:
@@ -83,6 +88,45 @@ async def test_claim_identity_label_validation_unit() -> None:
         assert OBJ.validate_python(claimed["structuredContent"])["alias"] == 1
 
 
+async def _assert_tools_catalog_and_removed_tools(
+    client: httpx.AsyncClient,
+    session_hdrs: dict[str, str],
+    by_name: dict[str, dict[str, object]],
+) -> None:
+    expected_tools = {
+        "claim_identity",
+        "set_label",
+        "get_inbox",
+        "ack_inbox",
+        "display_to_user",
+        "ask",
+        "close_question",
+        "list_open_questions",
+        "list_agents",
+        "get_status",
+        "get_last_message",
+        "send_message",
+        "spawn_agent",
+        "interrupt_agent",
+        "list_machines",
+        "list_schedules",
+        "get_schedule",
+        "create_schedule",
+        "manage_schedule",
+        "memory_search",
+        "memory_read",
+        "report_work_steps",
+    }
+    assert expected_tools == set(by_name)
+    assert len(by_name) == 22
+    assert "human user" in str(by_name["display_to_user"]["description"]).lower()
+    assert "agent-to-agent" in str(by_name["send_message"]["description"]).lower()
+    for removed_tool in ("subscribe_events", "unsubscribe_events", "list_subscriptions"):
+        assert removed_tool not in by_name
+        unknown = await call_tool(client, 30, removed_tool, {}, session_hdrs)
+        assert unknown["isError"] is True
+
+
 async def test_mcp_tools_list_and_spawn_unit() -> None:
     app, _now, backend = make_unit_app()
     hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
@@ -101,37 +145,7 @@ async def test_mcp_tools_list_and_spawn_unit() -> None:
             str(t["name"]): t for t in ROWS.validate_python(tools_resp.json()["result"]["tools"])
         }
         assert "post_reply" not in by_name
-        expected_tools = {
-            "claim_identity",
-            "set_label",
-            "get_inbox",
-            "ack_inbox",
-            "display_to_user",
-            "ask",
-            "close_question",
-            "list_open_questions",
-            "list_agents",
-            "get_status",
-            "get_last_message",
-            "send_message",
-            "spawn_agent",
-            "interrupt_agent",
-            "list_machines",
-            "list_schedules",
-            "get_schedule",
-            "create_schedule",
-            "manage_schedule",
-            "memory_search",
-            "memory_read",
-            "subscribe_events",
-            "unsubscribe_events",
-            "list_subscriptions",
-            "report_work_steps",
-        }
-        assert expected_tools <= set(by_name)
-        assert len(by_name) == 25
-        assert "human user" in str(by_name["display_to_user"]["description"]).lower()
-        assert "agent-to-agent" in str(by_name["send_message"]["description"]).lower()
+        await _assert_tools_catalog_and_removed_tools(client, session_hdrs, by_name)
         for self_tool in (
             "set_label",
             "get_inbox",
@@ -140,8 +154,6 @@ async def test_mcp_tools_list_and_spawn_unit() -> None:
             "ask",
             "close_question",
             "list_open_questions",
-            "subscribe_events",
-            "list_subscriptions",
             "report_work_steps",
         ):
             props = OBJ.validate_python(
@@ -170,12 +182,14 @@ async def test_mcp_webhook_subscription_delivery_and_sse_unit() -> None:
     captured: list[tuple[dict[str, str], bytes]] = []
 
     def handler(req: httpx.Request) -> httpx.Response:
+        parsed = object_of(json.loads, req.content.decode("utf-8"))
+        if is_object_dict(parsed) and parsed.get("type") == "verification":
+            return httpx.Response(200, json={"challenge": parsed["challenge"]})
         captured.append((dict(req.headers), req.content))
         return httpx.Response(202)
 
-    app, _now, _backend = make_unit_app(webhook_transport=httpx.MockTransport(handler))
+    app, _now, backend = make_unit_app(webhook_transport=httpx.MockTransport(handler))
     hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
-    secret = "fixture-" + hashlib.sha256(b"unit-hmac").hexdigest()
     async with httpx.AsyncClient(
         base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
     ) as client:
@@ -189,43 +203,45 @@ async def test_mcp_webhook_subscription_delivery_and_sse_unit() -> None:
             session_hdrs,
         )
         assert claimed["isError"] is False
-        sub_res = await call_tool(
-            client,
-            5,
-            "subscribe_events",
-            {
-                "event_types": ["agent_reply"],
-                "delivery_mode": "webhook",
-                "webhook_url": "https://hooks.example.com/cb",
-                "hmac_secret": secret,
-            },
-            session_hdrs,
-        )
-        assert sub_res["isError"] is False
+        agent_uuid = str(OBJ.validate_python(claimed["structuredContent"])["uuid"])
 
-        disp_res = await call_tool(
-            client,
-            6,
-            "display_to_user",
-            {
-                "content": "Deployment ready",
-                "suggestions": ["Ship it"],
-                "inbox_id": 1,
-                "operation_key": "op-disp-1",
+        sub_resp = await client.post(
+            "/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "events/subscribe",
+                "params": {
+                    "name": "inbox.message_received",
+                    "delivery": {
+                        "mode": "webhook",
+                        "url": "https://hooks.example.com/cb",
+                        "secret": _TEST_WHSEC,
+                    },
+                },
             },
-            session_hdrs,
+            headers=session_hdrs,
         )
-        assert disp_res["isError"] is False
+        sub_res = OBJ.validate_python(sub_resp.json()["result"])
+        assert str(sub_res["id"]).startswith("sub_")
+        assert sub_res["truncated"] is False
+
+        _ = await backend.deliver_inbox(agent_uuid, "Deployment ready", inbox_id=1)
         assert len(captured) == 1
         req_hdrs, body = captured[0]
-        assert req_hdrs["x-meiva-signature"] == sign_webhook_payload(
-            secret, req_hdrs["x-meiva-timestamp"], body
+        assert req_hdrs["x-mcp-subscription-id"] == sub_res["id"]
+        assert req_hdrs["webhook-signature"] == sign_webhook_payload(
+            _TEST_WHSEC,
+            req_hdrs["webhook-id"],
+            req_hdrs["webhook-timestamp"],
+            body,
         )
 
         sse = await client.get("/mcp?once=1", headers=session_hdrs)
         assert sse.status_code == 200
         assert sse.headers["mcp-session-id"] == session_id
         assert "event: message" in sse.text
+        assert "inbox_message" in sse.text
 
 
 async def test_mcp_identity_and_inbox_tools_unit() -> None:
@@ -509,25 +525,12 @@ async def test_mcp_machines_schedules_memory_and_events_tools_unit() -> None:
         bad_mem = await call_tool(client, 24, "memory_read", {"path": "../secret.md"}, hdrs)
         assert bad_mem["isError"] is True
 
-        sub = await call_tool(
-            client, 25, "subscribe_events", {"delivery_mode": "poll"}, session_hdrs
+        poll_resp = await client.post(
+            "/mcp",
+            json={"jsonrpc": "2.0", "id": 25, "method": "events/poll", "params": {}},
+            headers=session_hdrs,
         )
-        sub_id = str(
-            OBJ.validate_python(OBJ.validate_python(sub["structuredContent"])["subscription"])["id"]
-        )
-        listed_subs = await call_tool(client, 26, "list_subscriptions", {}, session_hdrs)
-        assert (
-            len(
-                ROWS.validate_python(
-                    OBJ.validate_python(listed_subs["structuredContent"])["subscriptions"]
-                )
-            )
-            == 1
-        )
-        unsub = await call_tool(
-            client, 27, "unsubscribe_events", {"subscription_id": sub_id}, session_hdrs
-        )
-        assert OBJ.validate_python(unsub["structuredContent"])["deleted"] is True
+        assert OBJ.validate_python(poll_resp.json()["error"])["code"] == -32601
 
 
 async def test_oauth_protected_resource_metadata_unit() -> None:
@@ -683,8 +686,10 @@ def test_webhook_ssrf_validation() -> None:
         "https://10.0.0.1/h",
         "https://169.254.169.254/h",
         "https://[::1]/h",
+        "https://hooks.example.com/h#frag",
+        "https://user:pass@hooks.example.com/h",
     ):
-        with pytest.raises(ValueError, match=r"forbidden|https"):
+        with pytest.raises(ValueError, match=r"forbidden|https|fragment|credentials"):
             _ = validate_webhook_url(url)
     with pytest.raises(ValueError, match="forbidden"):
         _ = validate_webhook_url(

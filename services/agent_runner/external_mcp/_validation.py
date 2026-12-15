@@ -1,10 +1,21 @@
 from __future__ import annotations
 
+import base64
+import binascii
+import hashlib
+import json
 from collections.abc import Mapping
+from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
 from typing import Final
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
+
+MCP_INBOX_EVENT_NAME: Final[str] = "inbox.message_received"
+DEFAULT_SUBSCRIPTION_TTL_MS: Final[int] = 24 * 60 * 60 * 1000
+MIN_SUBSCRIPTION_TTL_MS: Final[int] = 60_000
+MAX_SUBSCRIPTION_TTL_MS: Final[int] = 30 * 24 * 60 * 60 * 1000
+MAX_WEBHOOK_EVENT_BYTES: Final[int] = 256 * 1024
 
 _ASK_ALLOWED_KEYS: Final[frozenset[str]] = frozenset(
     {"title", "content", "type", "options", "note_suggestion"}
@@ -215,3 +226,159 @@ def validate_relative_memory_path(raw_path: str) -> str:
     if posix.is_absolute() or ".." in posix.parts:
         raise ValueError("memory_read path must not traverse outside the shared memory vault")
     return cleaned
+
+
+class McpEventParams:
+    @staticmethod
+    def decode_secret(secret: str) -> bytes:
+        if not secret.startswith("whsec_"):
+            raise ValueError("Webhook delivery.secret must start with 'whsec_'")
+        encoded = secret.removeprefix("whsec_")
+        try:
+            raw = base64.b64decode(encoded, validate=True)
+        except (ValueError, binascii.Error) as exc:
+            raise ValueError("Webhook delivery.secret must have valid base64 payload") from exc
+        if not 24 <= len(raw) <= 64:
+            raise ValueError("Webhook delivery.secret must decode to 24..64 bytes")
+        return raw
+
+    @staticmethod
+    def parse_arguments(raw_args: object) -> str | None:
+        if raw_args is None:
+            return None
+        if not is_object_dict(raw_args):
+            raise TypeError("events arguments must be an object")
+        unknown = set(raw_args) - {"agent_uuid"}
+        if unknown:
+            raise ValueError(f"Unknown event argument keys: {sorted(unknown)}")
+        raw_uuid = raw_args.get("agent_uuid")
+        if raw_uuid is None:
+            return None
+        if not isinstance(raw_uuid, str) or not raw_uuid.strip():
+            raise ValueError("arguments.agent_uuid must be a non-empty string")
+        return raw_uuid.strip()
+
+    @classmethod
+    def parse_delivery(
+        cls, raw_delivery: object, *, require_secret: bool
+    ) -> tuple[str, str | None]:
+        if not is_object_dict(raw_delivery):
+            raise TypeError("delivery must be an object")
+        mode = raw_delivery.get("mode")
+        if mode != "webhook":
+            raise ValueError("delivery.mode must be 'webhook'")
+        raw_url = raw_delivery.get("url")
+        if not isinstance(raw_url, str) or not raw_url.strip():
+            raise ValueError("delivery.url must be a non-empty string")
+        if not require_secret:
+            return raw_url.strip(), None
+        raw_secret = raw_delivery.get("secret")
+        if not isinstance(raw_secret, str):
+            raise TypeError("delivery.secret must be a string")
+        _ = cls.decode_secret(raw_secret)
+        return raw_url.strip(), raw_secret
+
+    @staticmethod
+    def parse_ttl(params: Mapping[str, object], now: datetime) -> str | None:
+        if "ttlMs" not in params:
+            granted_ms = DEFAULT_SUBSCRIPTION_TTL_MS
+        else:
+            raw_ttl = params["ttlMs"]
+            if raw_ttl is None:
+                return None
+            if isinstance(raw_ttl, bool) or not isinstance(raw_ttl, int):
+                raise TypeError("ttlMs must be a positive integer or null")
+            if raw_ttl <= 0:
+                raise ValueError("ttlMs must be a positive integer")
+            granted_ms = min(max(raw_ttl, MIN_SUBSCRIPTION_TTL_MS), MAX_SUBSCRIPTION_TTL_MS)
+        expires_dt = now.astimezone(UTC) + timedelta(milliseconds=granted_ms)
+        return expires_dt.isoformat().replace("+00:00", "Z")
+
+    @staticmethod
+    def subscription_id(
+        principal: str, url: str, name: str, arguments: Mapping[str, object]
+    ) -> str:
+        canonical = json.dumps(
+            {
+                "principal": principal,
+                "url": url,
+                "name": name,
+                "arguments": dict(arguments),
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        ).encode("utf-8")
+        return f"sub_{hashlib.sha256(canonical).hexdigest()[:24]}"
+
+    @classmethod
+    def build_webhook_body(
+        cls,
+        event_id: str,
+        timestamp: str,
+        agent_uuid: str,
+        payload: Mapping[str, object],
+        *,
+        max_bytes: int = MAX_WEBHOOK_EVENT_BYTES,
+    ) -> bytes:
+        raw_content = payload.get("content")
+        content = raw_content if isinstance(raw_content, str) else str(raw_content or "")
+        encoded = _encode_envelope(event_id, timestamp, agent_uuid, payload, content)
+        if len(encoded) <= max_bytes:
+            return encoded
+        suffix = "... [truncated]"
+        low, high = 0, len(content)
+        best = _encode_envelope(event_id, timestamp, agent_uuid, payload, "")
+        while low <= high:
+            mid = (low + high) // 2
+            candidate_text = content[:mid] + suffix if mid > 0 else ""
+            candidate = _encode_envelope(event_id, timestamp, agent_uuid, payload, candidate_text)
+            if len(candidate) <= max_bytes:
+                best = candidate
+                low = mid + 1
+            else:
+                high = mid - 1
+        return best
+
+
+def _encode_envelope(
+    event_id: str,
+    timestamp: str,
+    agent_uuid: str,
+    payload: Mapping[str, object],
+    content: str,
+) -> bytes:
+    raw_inbox_id = payload.get("inbox_id")
+    inbox_id = (
+        raw_inbox_id if isinstance(raw_inbox_id, int) and not isinstance(raw_inbox_id, bool) else 0
+    )
+    raw_agent_alias = payload.get("agent_alias")
+    agent_alias = (
+        raw_agent_alias
+        if isinstance(raw_agent_alias, int) and not isinstance(raw_agent_alias, bool)
+        else None
+    )
+    raw_from_alias = payload.get("from_alias")
+    from_alias = (
+        raw_from_alias
+        if isinstance(raw_from_alias, int) and not isinstance(raw_from_alias, bool)
+        else None
+    )
+    raw_created_at = payload.get("created_at")
+    created_at = raw_created_at if isinstance(raw_created_at, str) and raw_created_at else timestamp
+    envelope: dict[str, object] = {
+        "eventId": event_id,
+        "name": MCP_INBOX_EVENT_NAME,
+        "timestamp": timestamp,
+        "data": {
+            "inbox_id": inbox_id,
+            "agent_uuid": agent_uuid,
+            "agent_alias": agent_alias,
+            "from_principal": str(payload.get("from_principal") or ""),
+            "from_alias": from_alias,
+            "content": content,
+            "created_at": created_at,
+        },
+        "cursor": None,
+    }
+    return json.dumps(envelope, separators=(",", ":"), sort_keys=True).encode("utf-8")

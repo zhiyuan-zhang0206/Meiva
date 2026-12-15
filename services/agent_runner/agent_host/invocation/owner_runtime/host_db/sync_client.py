@@ -4,7 +4,7 @@ import asyncio
 import inspect
 import json
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -20,6 +20,7 @@ from base.host.net.peer_exchange import post_peer_bytes
 from .migrate import host_db_connection
 from .outbox import (
     DEFAULT_OUTBOX_BATCH_LIMIT,
+    AppliedExternalInbox,
     OutboxEvent,
     apply_peer_sync_batch,
     mark_peer_unreachable,
@@ -77,6 +78,9 @@ class HostSyncClient:
     batch_limit: int = DEFAULT_OUTBOX_BATCH_LIMIT
     db_timeout_s: float = 5.0
     on_change: Callable[[str, int], Awaitable[None] | None] | None = None
+    on_external_inbox: Callable[[Sequence[AppliedExternalInbox]], Awaitable[None] | None] | None = (
+        None
+    )
     hub: RosterRevisionHub | None = None
     _last_reachable: dict[str, bool] = field(default_factory=dict, init=False, repr=False)
 
@@ -91,15 +95,18 @@ class HostSyncClient:
         events: tuple[OutboxEvent, ...],
         latest_seq: int,
         observed_at: str,
-    ) -> int:
+    ) -> tuple[int, tuple[AppliedExternalInbox, ...]]:
+        inbox_items: list[AppliedExternalInbox] = []
         with host_db_connection(self.db_path, timeout_s=self.db_timeout_s) as conn:
-            return apply_peer_sync_batch(
+            applied = apply_peer_sync_batch(
                 conn,
                 peer_host=peer_host,
                 events=events,
                 latest_seq=latest_seq,
                 observed_at=observed_at,
+                applied_inbox=inbox_items,
             )
+        return applied, tuple(inbox_items)
 
     def _mark_unreachable(self, *, peer_host: str, observed_at: str) -> None:
         with host_db_connection(self.db_path, timeout_s=self.db_timeout_s) as conn:
@@ -115,8 +122,15 @@ class HostSyncClient:
         elif not reachable and previous is not False:
             _log.debug("Host sync peer %s unreachable", peer_host)
 
+    async def _emit_synced_inbox(self, items: Sequence[AppliedExternalInbox]) -> None:
+        if items and self.on_external_inbox is not None:
+            result = self.on_external_inbox(items)
+            if inspect.isawaitable(result):
+                await result
+
     async def sync_peer_once(self, target: PeerSyncTarget) -> int:
         total_applied = 0
+        synced_inbox: list[AppliedExternalInbox] = []
         since_seq = await asyncio.to_thread(self._read_cursor_seq, target.host)
         try:
             endpoint = target.endpoint
@@ -144,7 +158,7 @@ class HostSyncClient:
                 _, events, head_seq = _parse_sync_response(reply_bytes)
                 next_seq = events[-1].seq if events else max(since_seq, head_seq)
                 observed_at = _format_utc(self.clock())
-                applied = await asyncio.to_thread(
+                applied, page_inbox = await asyncio.to_thread(
                     self._apply_batch,
                     peer_host=target.host,
                     events=events,
@@ -152,6 +166,7 @@ class HostSyncClient:
                     observed_at=observed_at,
                 )
                 total_applied += applied
+                synced_inbox.extend(page_inbox)
                 since_seq = next_seq
                 if len(events) < self.batch_limit or since_seq >= head_seq or not events:
                     break
@@ -161,9 +176,11 @@ class HostSyncClient:
                 self._mark_unreachable, peer_host=target.host, observed_at=observed_at
             )
             self._record_reachability_transition(target.host, reachable=False)
+            await self._emit_synced_inbox(synced_inbox)
             return total_applied
 
         self._record_reachability_transition(target.host, reachable=True)
+        await self._emit_synced_inbox(synced_inbox)
         if total_applied > 0:
             if self.hub is not None:
                 _ = self.hub.publish()

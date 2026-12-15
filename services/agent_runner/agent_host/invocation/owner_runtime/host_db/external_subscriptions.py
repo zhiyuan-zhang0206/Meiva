@@ -32,6 +32,9 @@ class ExternalSubscription:
     hmac_secret: str | None
     created_at: str
     last_cursor: int
+    expires_at: str | None = None
+    prev_hmac_secret: str | None = None
+    prev_secret_until: str | None = None
 
     @classmethod
     def from_row(cls, raw_row: object) -> ExternalSubscription:
@@ -45,6 +48,9 @@ class ExternalSubscription:
                 str() | None as hmac_secret,
                 str() as created_at,
                 int() as last_cursor,
+                str() | None as expires_at,
+                str() | None as prev_hmac_secret,
+                str() | None as prev_secret_until,
             ) if not isinstance(last_cursor, bool):
                 return cls(
                     id=sub_id,
@@ -55,9 +61,56 @@ class ExternalSubscription:
                     hmac_secret=hmac_secret,
                     created_at=created_at,
                     last_cursor=last_cursor,
+                    expires_at=expires_at,
+                    prev_hmac_secret=prev_hmac_secret,
+                    prev_secret_until=prev_secret_until,
                 )
             case _:
                 raise TypeError("expected external_event_subscriptions row tuple")
+
+
+def _resolve_secret_rotation(
+    conn: sqlite3.Connection,
+    subscription_id: str,
+    new_secret: str | None,
+    *,
+    now: str,
+    prev_secret_until: str | None,
+) -> tuple[str | None, str | None]:
+    existing = object_of(
+        conn.execute(
+            """
+            SELECT hmac_secret, prev_hmac_secret, prev_secret_until
+            FROM external_event_subscriptions
+            WHERE id = ?
+            """,
+            (subscription_id,),
+        ).fetchone
+    )
+    match existing:
+        case None:
+            return None, None
+        case (
+            str() | None as old_secret,
+            str() | None as old_prev,
+            str() | None as old_prev_until,
+        ):
+            if (
+                old_secret is not None
+                and old_secret != new_secret
+                and prev_secret_until is not None
+            ):
+                return old_secret, prev_secret_until
+            if (
+                old_secret == new_secret
+                and old_prev is not None
+                and old_prev_until is not None
+                and old_prev_until > now
+            ):
+                return old_prev, old_prev_until
+            return None, None
+        case _:
+            raise TypeError("expected existing subscription secret columns")
 
 
 def create_subscription(
@@ -70,15 +123,36 @@ def create_subscription(
     webhook_url: str | None,
     hmac_secret: str | None,
     now: str,
+    expires_at: str | None = None,
+    prev_secret_until: str | None = None,
 ) -> ExternalSubscription:
     types_json = json.dumps(list(event_types), separators=(",", ":"))
+    prev_hmac_secret, effective_prev_until = _resolve_secret_rotation(
+        conn,
+        subscription_id,
+        hmac_secret,
+        now=now,
+        prev_secret_until=prev_secret_until,
+    )
     _ = conn.execute(
         """
         INSERT OR REPLACE INTO external_event_subscriptions (
-            id, agent_uuid, event_types_json, delivery_mode, webhook_url, hmac_secret, created_at, last_cursor
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+            id, agent_uuid, event_types_json, delivery_mode, webhook_url, hmac_secret,
+            created_at, last_cursor, expires_at, prev_hmac_secret, prev_secret_until
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
         """,
-        (subscription_id, agent_uuid, types_json, delivery_mode, webhook_url, hmac_secret, now),
+        (
+            subscription_id,
+            agent_uuid,
+            types_json,
+            delivery_mode,
+            webhook_url,
+            hmac_secret,
+            now,
+            expires_at,
+            prev_hmac_secret,
+            effective_prev_until,
+        ),
     )
     _ = append_sync_event(
         conn,
@@ -93,6 +167,9 @@ def create_subscription(
             "hmac_secret": hmac_secret,
             "created_at": now,
             "last_cursor": 0,
+            "expires_at": expires_at,
+            "prev_hmac_secret": prev_hmac_secret,
+            "prev_secret_until": effective_prev_until,
         },
         updated_at=now,
         compact_entity=True,
@@ -106,6 +183,9 @@ def create_subscription(
         hmac_secret=hmac_secret,
         created_at=now,
         last_cursor=0,
+        expires_at=expires_at,
+        prev_hmac_secret=prev_hmac_secret,
+        prev_secret_until=effective_prev_until,
     )
 
 
@@ -117,7 +197,8 @@ def list_subscriptions(
             conn.execute(
                 """
                 SELECT id, agent_uuid, event_types_json, delivery_mode,
-                       webhook_url, hmac_secret, created_at, last_cursor
+                       webhook_url, hmac_secret, created_at, last_cursor,
+                       expires_at, prev_hmac_secret, prev_secret_until
                 FROM external_event_subscriptions ORDER BY created_at ASC
                 """
             ).fetchall()
@@ -127,7 +208,8 @@ def list_subscriptions(
             conn.execute(
                 """
                 SELECT id, agent_uuid, event_types_json, delivery_mode,
-                       webhook_url, hmac_secret, created_at, last_cursor
+                       webhook_url, hmac_secret, created_at, last_cursor,
+                       expires_at, prev_hmac_secret, prev_secret_until
                 FROM external_event_subscriptions WHERE agent_uuid = ? ORDER BY created_at ASC
                 """,
                 (agent_uuid,),

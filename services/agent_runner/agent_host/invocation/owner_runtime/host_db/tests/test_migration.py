@@ -16,6 +16,7 @@ from services.agent_runner.agent_host.invocation.owner_runtime.host_db.migrate i
 )
 from services.agent_runner.agent_host.invocation.owner_runtime.host_db.schema import (
     HOST_SCHEMA_VERSION,
+    ensure_host_schema,
 )
 
 EXPECTED_WAVE6_TABLES = frozenset(
@@ -137,3 +138,35 @@ def test_fresh_host_db_without_node_db_sets_permissions_and_wal(tmp_path: Path) 
 
     with host_db_connection(host_db) as conn:
         _assert_wal_and_busy_timeout(conn)
+
+
+def test_ensure_host_schema_migrates_subscription_rotation_columns(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy_host.db"
+    with closing(sqlite3.connect(db_path)) as conn:
+        _ = conn.execute(
+            """
+            CREATE TABLE external_event_subscriptions (
+                id TEXT PRIMARY KEY,
+                agent_uuid TEXT NOT NULL,
+                event_types_json TEXT NOT NULL,
+                delivery_mode TEXT NOT NULL,
+                webhook_url TEXT,
+                hmac_secret TEXT,
+                created_at TEXT NOT NULL,
+                last_cursor INTEGER NOT NULL DEFAULT 0
+            ) STRICT
+            """
+        )
+        _ = ensure_host_schema(conn, applied_at="2026-12-15T01:00:00Z")
+        cols: set[str] = set()
+        for row in object_sequence(
+            conn.execute(
+                "SELECT name FROM pragma_table_info('external_event_subscriptions')"
+            ).fetchall()
+        ):
+            match row:
+                case (str() as col_name,):
+                    cols.add(col_name)
+                case _:
+                    raise AssertionError(f"unexpected PRAGMA row: {row!r}")
+        assert {"expires_at", "prev_hmac_secret", "prev_secret_until"} <= cols
