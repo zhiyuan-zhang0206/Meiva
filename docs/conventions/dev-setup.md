@@ -124,13 +124,6 @@ Smoke before trusting local results: `uv sync --frozen --dry-run` prints "Would 
 changes", and `.venv/bin/pytest --collect-only -q <affected suite>` collects without
 errors.
 
-**Comment ratchet and links.** `meizel check` (and `meizel check --changed` in
-pre-commit) enforces the `[comments]` ratchet in `meizel.policy.toml`: new free
-comments, non-exempt docstrings, and broken `meiva:link` targets fail immediately;
-removing legacy comments requires tightening `meizel.comments_baseline.json` via
-`uv run python -m meizel comments prune`. Only pytest fixture help and agent-visible
-SDK docstrings stay as docstrings.
-
 **Which home a worktree reads.** With `MEIVA_HOME` unset the home is `~/.meiva`; on a
 development machine that also runs production, that is the production cluster. A
 home that carries its own `<home>/source` checkout is operated only by that

@@ -83,7 +83,6 @@ _MANIFEST_FILES = frozenset(
         "meizel.toml",
         "meizel.policy.toml",
         "meizel.timing_baseline.json",
-        "meizel.comments_baseline.json",
     }
 )
 # Repository-level configuration and tree-wide inputs: only the tree-scan tests

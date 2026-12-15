@@ -14,7 +14,7 @@ lints: [scripts/lint/ — Code and AST Safety Lints](../../lint/docs/lint.md).
 - `lint_audit_record.py` — every `category=audit` emit site must record the event to Postgres (`record_audit` / `record_audit_standalone`, `base/telemetry/audit_events.py`) before emitting it; sites that predate the primitives are an exact `path::function -> count` map in the script (growth and shrinkage both fail).
 - `check_cross_branch_migrations.py` — tripwire: fails if the single-branch premise this repo's migrations rest on breaks. Its required host runs non-interactive Git with a 60-second query budget; an expired budget leaves the premise unverified and exits with failure.
 - `lint_core_content_manifests.py` — every builtin plugin ships a manifest, and core-content manifest ranges + `requires_commit` hold against the derived host version.
-- `lint_skill_descriptions.py` (rules and contracts: [SKILL.md description gates — scan, length and identity](lint-skill-descriptions.md)), `lint_skill_md_size.py` — skill guards. The agent-visible docstring and `AGENTS.md`-size guards (`agent_docstrings.py`, `agents_md_size.py`) live in [scripts/lint/](../../lint/docs/lint.md) instead — code-convention lints, not content ones.
+- `lint_skill_descriptions.py` (rules and contracts: [SKILL.md description gates — scan, length and identity](lint-skill-descriptions.md)) — skill frontmatter guard. The agent-visible docstring guard (`agent_docstrings.py`) lives in [scripts/lint/](../../lint/docs/lint.md) instead — a code-convention lint, not a content one.
 - `check_doc_references.py` — validates every CLI flag in the docs against the argparse tree and `scripts/*.sh` case branches, plus relative markdown links and wikilink targets; runs on pre-commit commits that touch docs or its inputs (`pass_filenames: false`, the whole doc set), again at pre-push via `lint-prepush-artifact-freshness` when the branch only deleted such inputs (a purely deleted doc/link target never reaches a `files:`-filtered hook, on any range), and in the always-on `doc-lints` CI job (the classify-independent doc-lint family, so docs-only PRs are covered). `docs/decisions/` is exempt entirely; `future/` only skips flag checks.
 
 The `check_doc_references.main(repo=...)` entry uses the selected checkout for
@@ -26,19 +26,6 @@ universe so another checkout or an updated Git index cannot reuse stale nodes.
 Document scans retain the selected checkout's lexical path when making it absolute.
 Resolving symlinks would detach explicit documents from an aliased checkout and
 would erase the `.agents` path that identifies skill reference checks.
-
-## `lint_skill_md_size.py`
-
-SKILL.md files are loaded into agent context; a file that grows too large spends
-that budget on content the current task may not need. The remedy is the same
-progressive disclosure as AGENTS.md's: a root SKILL.md serves as an index and
-sub-skills carry the depth. The ceiling applies per file — a skill directory
-with sub-skills each under the ceiling is correctly structured — and the scan
-reaches the built-in, plugin and project skill trees at both the root and
-sub-skill level, reporting a path that is reachable through a linked tree once,
-at its real location.
-
-Every repo-shipped SKILL.md is measured in lines against one hard ceiling, per file: below it the lint prints nothing, past it the lint prints one error per file and exits 1. No band below the line is reported — a "room left" note invites filling the last lines instead of moving a section into the skill's `references/` — and the message names that repair. A path reachable through a linked tree is reported once at its real location, and the constant moves only as a deliberate change in the same PR, justified in the commit message.
 
 ## CLI contract
 

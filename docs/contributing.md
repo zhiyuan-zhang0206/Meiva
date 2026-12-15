@@ -102,10 +102,6 @@ and several pytest workers together, and exhausted the memory of a shared host w
 ran it at once. A merge now rests on the green CI checks the gate reads from GitHub (see the
 [merge gate](../scripts/ci/pull_requests/docs/merge-gate.md)).
 
-The comment ratchet and `meiva:link` checks run inside `meizel check` and `meizel check --changed`;
-after removing legacy comments, run `uv run python -m meizel comments prune` to tighten
-`meizel.comments_baseline.json`.
-
 A `Co-authored-by: Meiva #<id>` line in the description lands as written. GitHub also
 appends the `Co-Authored-By:` trailers whose value parses as `Name <email>`, taken from
 the branch's commits; a trailer with no email, like the `Meiva #<id>` convention, is

@@ -37,7 +37,6 @@ from scripts.lint.diagnostics import (
     hermetic_transactions,
     logger_add_diagnose,
     loguru_format,
-    no_emoji,
     time_bomb,
 )
 from scripts.lint.plugins import no_plugin_wrap
@@ -134,12 +133,10 @@ class Case:
         )
 
 
-_EMOJI = chr(0x1F600)
 _CJK = chr(0x4E2D)
 _TAILNET_IP = ".".join(["100", "64", "1", "2"])  # spelled in pieces: the lint scans this file too
 
 CASES = [
-    Case(no_emoji, "base/x.py", f"x = '{_EMOJI}'\n"),
     Case(
         logger_add_diagnose,
         "base/x.py",
