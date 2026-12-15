@@ -274,19 +274,6 @@ EVENTS: dict[str, EventSpec] = {
         payload=PrFlowDaily,
         site="scripts/ci/pull_requests/pr_flow_export.py:emit_events (positional emit)",
     ),
-    "label_generated": telemetry_event("label_generated", "label auto-generated", tier="noise"),
-    "label_generate_failed": telemetry_event(
-        "label_generate_failed", "label generation failed", tier="anomaly"
-    ),
-    "label_generate_skipped": telemetry_event(
-        "label_generate_skipped", "label generation skipped", tier="noise"
-    ),
-    "label_generate_empty": telemetry_event(
-        "label_generate_empty", "label generation empty", tier="noise"
-    ),
-    "label_generate_rejected": telemetry_event(
-        "label_generate_rejected", "label generation rejected as not a label", tier="noise"
-    ),
     "understanding_enqueue_failed": telemetry_event(
         "understanding_enqueue_failed",
         "a chunk-triggered understanding job could not be enqueued (best-effort; the next trigger covers the same stretch)",

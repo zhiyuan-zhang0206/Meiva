@@ -327,11 +327,6 @@
       "comparison": "remaining > N"
     },
     {
-      "path": "services/redis_bridge/tests/test_relay_lifecycle.py",
-      "function": "test_one_stop_budget_retains_blocked_dns_then_reaps_late_backend",
-      "comparison": "time.monotonic() - before < N"
-    },
-    {
       "path": "services/supervision/meiva_root/tests/test_meiva_root_stop_window.py",
       "function": "test_force_kills_without_waiting_the_declared_window",
       "comparison": "monotonic() - began < N"
@@ -355,11 +350,6 @@
       "path": "services/tests/test_daemon_shutdown_bound.py",
       "function": "wait_bounded_exit",
       "comparison": "elapsed < _EXIT_BOUND_S"
-    },
-    {
-      "path": "services/upkeep/events_maintenance/tests/test_events_maintenance_failure_budget.py",
-      "function": "test_a_wedged_pass_parks_the_loop_without_waiting_out_the_interval",
-      "comparison": "time.monotonic() - started < N"
     },
     {
       "path": "tests/integration/test_schedule_runner_cleanup.py",

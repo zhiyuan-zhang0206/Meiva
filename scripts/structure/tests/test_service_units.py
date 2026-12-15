@@ -13,7 +13,7 @@ def test_module_in_a_group_belongs_to_its_service_package() -> None:
 
 
 def test_module_beside_the_groups_belongs_to_its_package() -> None:
-    assert placement.unit_of("services.redis_bridge.relay") == "services.redis_bridge"
+    assert placement.unit_of("services.external_bridge.cli") == "services.external_bridge"
     assert placement.unit_of("services.pidfile") == "services.pidfile"
 
 
@@ -24,7 +24,7 @@ def test_units_are_service_packages_not_groups(tmp_path: Path) -> None:
         "wake/tests/test_x.py",
         "wake/docs/wake.md",
         "backup/dump.py",
-        "redis_bridge/relay.py",
+        "external_bridge/cli.py",
         "docs/services.md",
         "pidfile.py",
     ):
@@ -33,6 +33,6 @@ def test_units_are_service_packages_not_groups(tmp_path: Path) -> None:
     assert service_units.build(services) == {
         "services.wake.heartbeat",
         "services.backup.dump",
-        "services.redis_bridge",
+        "services.external_bridge",
         "services.pidfile",
     }

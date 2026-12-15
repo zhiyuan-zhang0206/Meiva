@@ -266,7 +266,7 @@ def _runtime_state_decisions(policy: allowances.Policy) -> dict[str, Decision]:
         "usage-ledger-reprice": Decision(
             owners=_state_owners(policy, "usage-ledger-reprice-owners"),
             find=runtime_boundaries.ledger_updates,
-            fix="reprice through services/upkeep/events_maintenance/ledger_repricing.py",
+            fix="do not mutate historical llm_usage_ledger rows directly (events_maintenance repricing is retired)",
             why="historical price repair owns in-place ledger changes",
         ),
         "usage-ledger-writer": Decision(

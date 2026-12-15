@@ -1053,9 +1053,6 @@ root = "services/backup/artifact/tests"
 root = "services/derived/embeddinggemma/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "services/derived/labeler/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "services/derived/memory_indexer/backends/tests"
 
 [[tool.pyright.executionEnvironments]]
@@ -1111,15 +1108,6 @@ root = "services/supervision/meiva_root_glue/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "services/supervision/roster/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/upkeep/events_maintenance/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/upkeep/ttl_reaper/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/wake/delivery_watchdog/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "services/wake/heartbeat/tests"
@@ -1368,22 +1356,12 @@ reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "services/redis_bridge"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
 root = "services/supervision"
 reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
 root = "services/wake"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/upkeep"
 reportAny = "error"
 reportExplicitAny = "error"
 

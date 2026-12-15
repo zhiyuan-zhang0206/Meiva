@@ -1,4 +1,0 @@
-[uses]
-"test_blob_vacuum.py" = ["slices.py"]
-"test_events_maintenance_daemon.py" = ["db_faults.py", "service_probe.py", "slices.py"]
-"test_registry_gauge.py" = ["db_faults.py"]

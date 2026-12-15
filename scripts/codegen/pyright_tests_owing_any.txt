@@ -51,5 +51,4 @@ services/derived
 services/desktop
 services/entrypoints
 services/supervision
-services/upkeep
 services/wake

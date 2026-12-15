@@ -82,29 +82,13 @@ class _DaemonCase:
 
 
 _CASES: dict[str, _DaemonCase] = {
-    "labeler": _DaemonCase(
-        module="services.derived.labeler.daemon",
-        interrupt_line="[labeler] interrupted, shutting down",
-    ),
-    "delivery_watchdog": _DaemonCase(
-        module="services.wake.delivery_watchdog.daemon",
-        interrupt_line="[delivery] interrupted, shutting down",
-    ),
     "memory_indexer": _DaemonCase(
         module="services.derived.memory_indexer.daemon",
         interrupt_line="[indexer] received interrupt, shutting down",
     ),
-    "events_maintenance": _DaemonCase(
-        module="services.upkeep.events_maintenance.daemon",
-        interrupt_line="[events-maintenance] interrupted, shutting down",
-    ),
     "memory_search": _DaemonCase(
         module="services.derived.memory_search.daemon",
         interrupt_line="[memory-search] interrupted, shutting down",
-    ),
-    "ttl_reaper": _DaemonCase(
-        module="services.upkeep.ttl_reaper.daemon",
-        interrupt_line="[ttl-reaper] interrupted, shutting down",
     ),
 }
 
@@ -117,30 +101,14 @@ def _mark(name: str) -> None:
 
 def _daemon_module(slug: str) -> ModuleType:
     """The daemon module of one case; every branch is a static import."""
-    if slug == "labeler":
-        from services.derived.labeler import daemon as labeler
-
-        return labeler
-    if slug == "delivery_watchdog":
-        from services.wake.delivery_watchdog import daemon as delivery_watchdog
-
-        return delivery_watchdog
     if slug == "memory_indexer":
         from services.derived.memory_indexer import daemon as memory_indexer
 
         return memory_indexer
-    if slug == "events_maintenance":
-        from services.upkeep.events_maintenance import daemon as events_maintenance
-
-        return events_maintenance
     if slug == "memory_search":
         from services.derived.memory_search import daemon as memory_search
 
         return memory_search
-    if slug == "ttl_reaper":
-        from services.upkeep.ttl_reaper import daemon as ttl_reaper
-
-        return ttl_reaper
     raise ValueError(f"unknown daemon case {slug!r}")
 
 
@@ -281,9 +249,7 @@ def _spawn_child(
     return child
 
 
-@pytest.mark.parametrize(
-    "slug", sorted(_CASES.keys() - {"pg_backup", "labeler", "delivery_watchdog"})
-)
+@pytest.mark.parametrize("slug", sorted(_CASES))
 def test_sigterm_bounded_exit_with_wedged_executor(db_url: str, tmp_path: Path, slug: str) -> None:
     """SIGTERM exits within the bound while a wedged executor job is in flight."""
     # meiva:note

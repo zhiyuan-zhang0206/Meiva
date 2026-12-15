@@ -24,7 +24,6 @@ from base.deploy.tests.pgbouncer import (
     pgbouncer_available,
     pgbouncer_in_front,
 )
-from base.events.live.bus import EventBus
 from base.host.exit_codes import hard_exit
 from base.sessions.tests.poll_until import poll_until_async
 from cli.database import OperatorDatabaseFactory
@@ -149,15 +148,14 @@ def test_schedule_provision_overrides_a_read_only_default(
 
 
 def test_write_transaction_overrides_a_read_only_default_on_pool_borrow(
-    database: Database,
-    event_bus: EventBus,
     *,
+    postgres_access: None,
     database_gate: ProcessDbGate,
     machine_identity: MachineIdentityReader,
     throwaway_config: ThrowawayConfig,
 ) -> None:
     from base.db import pool
-    from services.upkeep.ttl_reaper.shells import delete_shell_row
+    from base.db.transaction import write_transaction
 
     with (
         postgres(config=throwaway_config, machine_name=machine_identity.name) as pg_url,
@@ -177,7 +175,11 @@ def test_write_transaction_overrides_a_read_only_default_on_pool_borrow(
             gate=database_gate,
         )
         try:
-            delete_shell_row(db_pool, database, event_bus, agent_id, 7, notice=None)
+            with write_transaction(db_pool) as conn:
+                conn.execute(
+                    "DELETE FROM agent_shell_ttls WHERE agent_id = %s AND session_id = %s",
+                    (agent_id, 7),
+                )
         finally:
             db_pool.close()
 
