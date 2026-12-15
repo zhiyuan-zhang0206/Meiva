@@ -22,23 +22,23 @@ class HeldInstanceLock:
         if runtime.resolve() != runtime:
             raise ValueError("agent-host run directory must belong to the canonical home")
         self._fd: int | None = acquire_instance_lock(runtime, _INSTANCE_LOCK)
-        self._owner_mounted = False
+        self._host_mounted = False
 
     @property
     def home(self) -> Path:
         return self._home
 
-    def claim_owner_home(self) -> Path:
+    def claim_host_home(self) -> Path:
         if self._fd is None:
-            raise RuntimeError("owner-local mount requires a held instance lock")
-        if self._owner_mounted:
-            raise RuntimeError("owner-local writer already mounted")
+            raise RuntimeError("host-local mount requires a held instance lock")
+        if self._host_mounted:
+            raise RuntimeError("host-local writer already mounted")
         lock_path = run_dir(self._home) / _INSTANCE_LOCK
         held = os.fstat(self._fd)
         current = lock_path.stat(follow_symlinks=False)
         if not os.path.samestat(held, current):
             raise RuntimeError("agent-host instance lock no longer matches the canonical home")
-        self._owner_mounted = True
+        self._host_mounted = True
         return self._home
 
     def close(self) -> None:

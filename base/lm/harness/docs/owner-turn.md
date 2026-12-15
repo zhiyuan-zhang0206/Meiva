@@ -34,7 +34,7 @@ or daemon restart.
 
 ## Claude Code
 
-`OwnerHarnessConfig.provider_home` is the Claude configuration directory, separate
+`HostHarnessConfig.provider_home` is the Claude configuration directory, separate
 from the workspace. An existing agent supplies its migrated provider session UUID
 for the first local turn. Later turns resume the last confirmed session in that
 same workspace. A fresh launch gets a deterministic provider UUID in the input
@@ -217,7 +217,7 @@ allowing the new owner to load that conversation.
 
 ## Process verification
 
-`services/agent_runner/agent_host/invocation/provider/tests/test_owner_turn.py` invokes the configured executable as a
+`services/agent_runner/agent_host/invocation/provider/tests/test_host_turn.py` invokes the configured executable as a
 child of the actual Claude Agent SDK. Its local fixture speaks the stdio protocol,
 writes the configured workspace's transcript, and records process launches.
 It verifies fresh and resumed argument selection, separate child processes,

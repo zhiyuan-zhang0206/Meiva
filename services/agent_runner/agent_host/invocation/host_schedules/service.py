@@ -29,8 +29,8 @@ from base.daemon.schedules.host_read_store import (
 )
 from base.daemon.schedules.occurrence import CustodyGate
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
-from services.agent_runner.agent_host.invocation.owner_boot import with_host_local_aliases
-from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
+from services.agent_runner.agent_host.invocation.host_boot import with_host_local_aliases
+from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.wake.schedule_manager.host_local import (
     HostScheduleConfigurationError,
     HostScheduleRunner,
@@ -89,7 +89,7 @@ class HostSchedulesService:
     node: str
     read_trust: Callable[[], ClusterTrust]
     clock: Callable[[], datetime]
-    writes: OwnerLocalWrites
+    writes: HostLocalWrites
     agents: Callable[[], Sequence[UUID]]
     agent_alias: Callable[[UUID], int | None]
     machine_host: ScheduleHostPort[str] | None = None

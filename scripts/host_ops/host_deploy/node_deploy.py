@@ -45,7 +45,7 @@ _log = logging.getLogger(__name__)
 _DEFAULT_LABEL: Final[str] = "com.meiva.agent-host"
 _PREFLIGHT_SCRIPT: Final[str] = (
     "import pathlib, sys; "
-    "from services.agent_runner.agent_host.invocation.owner_runtime.config import read_config; "
+    "from services.agent_runner.agent_host.invocation.host_runtime.config import read_config; "
     "read_config(pathlib.Path(sys.argv[2]), home=pathlib.Path(sys.argv[1]))"
 )
 
@@ -188,7 +188,7 @@ class NodeDeployer:
     ) -> DeployResult:
         src = source.resolve()
         if not (
-            src / "services" / "agent_runner" / "agent_host" / "invocation" / "owner_runtime"
+            src / "services" / "agent_runner" / "agent_host" / "invocation" / "host_runtime"
         ).is_dir():
             raise FileNotFoundError(f"Invalid Meiva source root: {src}")
         resolved_venv = (src / ".venv") if venv_path is None else venv_path.resolve()

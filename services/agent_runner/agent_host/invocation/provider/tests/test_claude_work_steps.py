@@ -7,8 +7,8 @@ import pytest
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
 from services.agent_runner.agent_host.invocation.provider.claude_record import (
-    ClaudeOwnerRecordError,
-    prove_owner_turn,
+    ClaudeHostRecordError,
+    prove_host_turn,
     read_claude_reply_with_work,
 )
 
@@ -107,7 +107,7 @@ def test_sealed_claude_projects_root_tools_and_hidden_notes(tmp_path: Path) -> N
         latch,
     )
     _ = path.write_bytes(b"".join(json.dumps(row).encode() + b"\n" for row in rows))
-    evidence = prove_owner_turn(home, workspace, _SESSION, _KEY)
+    evidence = prove_host_turn(home, workspace, _SESSION, _KEY)
     outcome = read_claude_reply_with_work(
         home, workspace, evidence, _KEY, public_text=lambda body: body
     )
@@ -142,7 +142,7 @@ def test_sealed_claude_projects_root_tools_and_hidden_notes(tmp_path: Path) -> N
         home, workspace, evidence, _KEY, public_text=lambda _: None
     ) == (None, steps)
     _ = path.write_bytes(path.read_bytes().replace(b"private output", b"different data"))
-    with pytest.raises(ClaudeOwnerRecordError, match="sealed span"):
+    with pytest.raises(ClaudeHostRecordError, match="sealed span"):
         _ = read_claude_reply_with_work(
             home, workspace, evidence, _KEY, public_text=lambda body: body
         )

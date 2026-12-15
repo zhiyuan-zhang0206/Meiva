@@ -203,7 +203,7 @@ Supply the subscription token through the service's credential delivery.
 
 ```bash
 MEIVA_HOME="$NODE_HOME" uv run --frozen --no-sync python \
-  -m services.agent_runner.agent_host.invocation.owner_runtime \
+  -m services.agent_runner.agent_host.invocation.host_runtime \
   --home "$NODE_HOME" --config "$NODE_HOME/node.json"
 ```
 
@@ -220,7 +220,7 @@ Before starting the selected candidate, check the configured credentials:
 
 ```bash
 MEIVA_HOME="$HOME/.meiva" MEIVA_CONFIG_FETCH=skip "$REPO/.venv/bin/python" \
-  -m services.agent_runner.agent_host.invocation.owner_runtime \
+  -m services.agent_runner.agent_host.invocation.host_runtime \
   --home "$NODE_HOME" --config "$NODE_HOME/node.json" \
   --check-managed-provider-credentials
 ```
@@ -247,7 +247,7 @@ parent directory outside the node's authority and run directories.
 
 ```bash
 MEIVA_HOME="$NODE_HOME" uv run --frozen --no-sync python \
-  -m services.agent_runner.agent_host.invocation.owner_runtime.birth \
+  -m services.agent_runner.agent_host.invocation.host_runtime.birth \
   --home "$NODE_HOME" --config "$NODE_HOME/node.json" \
   --node-key-file "$NODE_HOME/node-key" --workspace-root "$WORKSPACE_ROOT" \
   --operation-key first-new-agent
@@ -826,7 +826,7 @@ Configure the target `harness`, explicit `model`, and applicable
   the source harness.
 - `generation`, `inbox_id`, `session_id`, and `provider_turn_id` from the
   committed source turn and its receipt.
-- `result_sha256`, the SHA-256 of that turn's `OwnerTurnResult.model_dump_json()`
+- `result_sha256`, the SHA-256 of that turn's `HostTurnResult.model_dump_json()`
   encoded as UTF-8.
 - `alias`, when available, matched against the verified legacy alias document.
 

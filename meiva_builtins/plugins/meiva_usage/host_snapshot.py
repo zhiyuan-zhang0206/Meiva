@@ -35,7 +35,7 @@ from meiva_builtins.plugins.meiva_usage.types import (
     WindowPair,
     parse_timestamp_opt,
 )
-from services.agent_runner.agent_host.invocation.owner_runtime.host_db import (
+from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
     ensure_host_db,
     host_db_connection,
     upsert_subscription_balance,

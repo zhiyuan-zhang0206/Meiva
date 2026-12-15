@@ -20,9 +20,9 @@ from gateway.http.tests.node_fixture import (
     get_when,
     serve_fixture,
     start_gateway,
-    start_owner,
+    start_host,
 )
-from services.agent_runner.agent_host.invocation.owner_runtime.host_db import (
+from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
     UsageHourlyInput,
     ensure_host_db,
     format_utc_us,
@@ -84,7 +84,7 @@ async def test_node_status_reads_the_live_fleet_without_archive_or_agents(
     remote_config = _owner_profile(remote, "air", remote_port, remote_peer, {})
     route = "/api/node/status/live"
     async with (
-        serve_fixture(local, "owner.log", partial(start_owner, local, local_config)),
+        serve_fixture(local, "owner.log", partial(start_host, local, local_config)),
         serve_fixture(
             local, "gateway.log", partial(start_gateway, local, gateway_port, owner_port)
         ),
@@ -92,7 +92,7 @@ async def test_node_status_reads_the_live_fleet_without_archive_or_agents(
     ):
         _ = await get_when(client, route, lambda r: r.status_code == 401)
         client.headers["Authorization"] = f"Bearer {GATEWAY_TOKEN}"
-        async with serve_fixture(remote, "owner.log", partial(start_owner, remote, remote_config)):
+        async with serve_fixture(remote, "owner.log", partial(start_host, remote, remote_config)):
             response = await get_when(
                 client,
                 route,
@@ -182,8 +182,8 @@ async def test_subscription_balances_follow_signed_owners_without_agent_history(
     )
     route = "/api/node/status/balances"
     async with (
-        serve_fixture(mini, "owner.log", partial(start_owner, mini, mc)),
-        serve_fixture(air, "owner.log", partial(start_owner, air, ac)),
+        serve_fixture(mini, "owner.log", partial(start_host, mini, mc)),
+        serve_fixture(air, "owner.log", partial(start_host, air, ac)),
         serve_fixture(mini, "gateway.log", partial(start_gateway, mini, mini_gateway, mini_port)),
         serve_fixture(air, "gateway.log", partial(start_gateway, air, air_gateway, air_port)),
         httpx.AsyncClient(trust_env=False) as client,
@@ -216,7 +216,7 @@ async def test_cluster_usage_and_replicated_balances_sync_via_host_db(
     _quota_config(ac, (("antigravity-388", "antigravity"),))
 
     async with (
-        serve_fixture(air, "owner.log", partial(start_owner, air, ac)),
+        serve_fixture(air, "owner.log", partial(start_host, air, ac)),
         serve_fixture(air, "gateway.log", partial(start_gateway, air, air_gateway, air_port)),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{air_gateway}",
@@ -269,7 +269,7 @@ async def test_cluster_usage_and_replicated_balances_sync_via_host_db(
             synthetic.model_dump_json().encode(),
         )
 
-        async with serve_fixture(mini, "owner.log", partial(start_owner, mini, mc)):
+        async with serve_fixture(mini, "owner.log", partial(start_host, mini, mc)):
             usage_reply = await get_when(
                 client,
                 "/api/node/status/usage?hours=1",

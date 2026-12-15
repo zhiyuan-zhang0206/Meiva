@@ -18,10 +18,10 @@ from gateway.http.tests.node_fixture import (
     operator_key,
     serve_fixture,
     start_gateway,
-    start_owner,
+    start_host,
 )
-from services.agent_runner.agent_host.invocation.owner_turn_types import OwnerTurnResult
-from services.agent_runner.agent_host.invocation.provider.codex_record import prove_codex_owner_turn
+from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnResult
+from services.agent_runner.agent_host.invocation.provider.codex_record import prove_codex_host_turn
 
 from .node_operator_fixture import configure_operator_relay
 from .test_node_operator_relay_process import (
@@ -66,7 +66,7 @@ async def _relay_fixture(
         config["agents"] = [agent]
     _ = owner.write_text(json.dumps(config))
     async with (
-        serve_fixture(source, "ingress.log", partial(start_owner, source, origin)),
+        serve_fixture(source, "ingress.log", partial(start_host, source, origin)),
         serve_fixture(source, "gateway.log", partial(start_gateway, source, gateway, ingress)),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway}",
@@ -83,7 +83,7 @@ async def _fixture(
 ) -> AsyncGenerator[tuple[httpx.AsyncClient, Path]]:
     async with (
         _relay_fixture(home, port) as (client, target, owner),
-        serve_fixture(target, "owner.log", partial(start_owner, target, owner)),
+        serve_fixture(target, "owner.log", partial(start_host, target, owner)),
     ):
         _ = await get_when(
             client, f"{_TARGET}/questions?generation=0", lambda response: response.is_success
@@ -272,7 +272,7 @@ def _codex_fixture_row(kind: str, **payload: object) -> bytes:
     )
 
 
-def _codex_fixture_head(home: Path, key: str) -> OwnerTurnResult:
+def _codex_fixture_head(home: Path, key: str) -> HostTurnResult:
     session, turn = str(UUID(int=1)), str(UUID(int=2))
     record = home / "sessions" / "2026" / "12" / "12" / f"rollout-quote-test-{session}.jsonl"
     record.parent.mkdir(parents=True)
@@ -330,8 +330,8 @@ def _codex_fixture_head(home: Path, key: str) -> OwnerTurnResult:
             )
         )
     )
-    proof = prove_codex_owner_turn(home, session, turn, key)
-    return OwnerTurnResult(
+    proof = prove_codex_host_turn(home, session, turn, key)
+    return HostTurnResult(
         harness="codex",
         session_id=session,
         provider_turn_id=turn,
@@ -392,7 +392,7 @@ async def test_public_quote_survives_losing_its_original_body(
         target,
         owner,
     ):
-        async with serve_fixture(target, "first.log", partial(start_owner, target, owner)):
+        async with serve_fixture(target, "first.log", partial(start_host, target, owner)):
             _ = await get_when(client, _TIMELINE, lambda reply: reply.is_success)
             published, hidden = await _completed_quote_pair(client)
         if interrupt == "compact":
@@ -401,7 +401,7 @@ async def test_public_quote_survives_losing_its_original_body(
             assert type(hidden) is int
             _switch_to_codex(target, owner, hidden)
 
-        async with serve_fixture(target, "cold.log", partial(start_owner, target, owner)):
+        async with serve_fixture(target, "cold.log", partial(start_host, target, owner)):
             await _assert_quote_with_unavailable_body(client, published, hidden, interrupt)
 
 

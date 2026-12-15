@@ -122,7 +122,7 @@ from .host_beat import (
     ownership_beat_completion,
     report_event_loop_delay,
 )
-from .invocation.owner_boot import OwnerLocalBoot
+from .invocation.host_boot import HostLocalBoot
 from .lifecycle.configuration import (
     boot_process,
     handoff_source,
@@ -456,7 +456,7 @@ async def run(
     disabled_entries: tuple[str, ...],
     clients: ClientSet | None = None,
     on_clients_owned: Callable[[], None] | None = None,
-    owner_local: OwnerLocalBoot | None = None,
+    host_local: HostLocalBoot | None = None,
 ) -> None:
     """Boot the host and serve wakes in the order documented by this module."""
     assert_clock_lattice(
@@ -505,11 +505,11 @@ async def run(
         )
         land_cluster_extensions(db, home=home)
         local_machine = machine.name()
-        owner_routes = (
-            owner_local.mount(
+        host_routes = (
+            host_local.mount(
                 instance_lock, local_node=local_machine, darwin=sys.platform == "darwin"
             )
-            if owner_local is not None
+            if host_local is not None
             else {}
         )
         await open_host_pools(workload_pool, control_pool)
@@ -618,7 +618,7 @@ async def run(
                         home=home,
                     ),
                     ("POST", "/release-agent"): release_agent_route(scheduler, host.release),
-                    **owner_routes,
+                    **host_routes,
                 },
             ),
             serve_dispatch=run_dispatcher_group(

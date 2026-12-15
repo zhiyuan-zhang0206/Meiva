@@ -21,7 +21,7 @@ def resolve_entry_target(
     source_link = release_root / "source"
     source_root = source_link.resolve() if source_link.exists() else release_root
     if not (
-        source_root / "services" / "agent_runner" / "agent_host" / "invocation" / "owner_runtime"
+        source_root / "services" / "agent_runner" / "agent_host" / "invocation" / "host_runtime"
     ).is_dir():
         raise FileNotFoundError(f"Release source directory is invalid: {source_root}")
     venv_python = release_root / ".venv" / "bin" / "python"
@@ -33,7 +33,7 @@ def resolve_entry_target(
     cmd = [
         str(venv_python),
         "-m",
-        "services.agent_runner.agent_host.invocation.owner_runtime",
+        "services.agent_runner.agent_host.invocation.host_runtime",
         "--home",
         str(resolved_home),
         "--config",

@@ -50,7 +50,7 @@ _ALLOWED_HOST_KEYS: Final[frozenset[str]] = frozenset(
     }
 )
 _SMOKE_IMPORT_CODE: Final[str] = (
-    "import base.config, services.agent_runner.agent_host.invocation.owner_runtime"
+    "import base.config, services.agent_runner.agent_host.invocation.host_runtime"
 )
 
 

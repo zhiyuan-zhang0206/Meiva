@@ -18,7 +18,7 @@ from gateway.http.tests.node_fixture import (
     operator_key,
     serve_fixture,
     start_gateway,
-    start_owner,
+    start_host,
 )
 from gateway.http.tests.node_operator_fixture import configure_operator_relay
 from gateway.http.tests.test_node_operator_relay_process import seed_prior_chat
@@ -68,8 +68,8 @@ async def _relay(
     cfg["agents"] = [profile]
     _ = target.write_text(json.dumps(cfg))
     async with (
-        serve_fixture(ingress, "ingress.log", partial(start_owner, ingress, origin)),
-        serve_fixture(owner, "owner.log", partial(start_owner, owner, target)),
+        serve_fixture(ingress, "ingress.log", partial(start_host, ingress, origin)),
+        serve_fixture(owner, "owner.log", partial(start_host, owner, target)),
         serve_fixture(
             ingress, "gateway.log", partial(start_gateway, ingress, gateway_port, ingress_port)
         ),
