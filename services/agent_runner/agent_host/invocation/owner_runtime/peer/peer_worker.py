@@ -27,6 +27,7 @@ from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWr
 from ..config import PeerConfig, read_local_token
 from .agent_calls import AgentPeerCalls
 from .endpoint import peer_endpoint, resolve_peer_endpoint
+from .host_deliver import HostDeliverClient, host_deliver_peer_route
 from .listener import PeerRoute, serve_peer_listener
 from .machine_peer import MachineSchedulePeer
 from .machine_peer_wire import MACHINE_LOOKUP, MACHINE_SUBMIT, MachineScheduleGrant
@@ -45,6 +46,7 @@ class PeerWorker:
     machine: MachineSchedulePeer | None
     status: LiveOwnerStatusPeer | None = None
     agent_calls: AgentPeerCalls | None = None
+    host_deliver: HostDeliverClient | None = None
 
 
 def digest_local_token(token: str) -> str:
@@ -83,6 +85,25 @@ async def start_peer_worker(
         client, endpoints.__getitem__, partial(resolve_peer_endpoint, peer)
     )
     machine = None if not grants else MachineSchedulePeer(writes, signer.sign, grants)
+    bearer_token = (
+        None
+        if peer.cluster_token_file is None
+        else read_local_token(peer.cluster_token_file, home=home)
+    )
+    host_deliver = (
+        None
+        if clock is None
+        else HostDeliverClient(
+            client=client,
+            endpoints=endpoints,
+            resolve_endpoint=partial(resolve_peer_endpoint, peer),
+            sign=signer.sign,
+            clock=clock,
+            cluster_id=trust.cluster_id,
+            local_node=writes.node.local_node,
+            bearer_token=bearer_token,
+        )
+    )
     status = None
     if nonce is not None and clock is not None:
         status = LiveOwnerStatusPeer(
@@ -94,7 +115,9 @@ async def start_peer_worker(
             nonce,
             clock,
         )
-    return PeerWorker(delivery, exchange, peer, signer.sign, machine, status)
+    return PeerWorker(
+        delivery, exchange, peer, signer.sign, machine, status, host_deliver=host_deliver
+    )
 
 
 async def serve_peer_worker(
@@ -106,6 +129,7 @@ async def serve_peer_worker(
     poll_s: float,
     operator: OperatorRelay | None,
     workers: OperatorWorkersPeer | None = None,
+    clock: Callable[[], datetime] | None = None,
 ) -> None:
     calls = peer.agent_calls
     handler = agent_message_peer_route(
@@ -114,8 +138,26 @@ async def serve_peer_worker(
         additional_actions=frozenset({MACHINE_SUBMIT, MACHINE_LOOKUP}),
         agent_call=None if calls is None else calls.peer_handler(),
     )
+    route_clock = (
+        clock
+        if clock is not None
+        else (None if peer.host_deliver is None else peer.host_deliver.clock)
+    )
+    cluster_id = (
+        peer.host_deliver.cluster_id
+        if peer.host_deliver is not None
+        else peer.delivery.writes.node.membership.cluster_id
+    )
     routes = (
         PeerRoute(AGENT_MESSAGE_PEER_PATH, handler, MAX_AGENT_MESSAGE_PACKET_BYTES),
+        None
+        if route_clock is None
+        else host_deliver_peer_route(
+            peer.delivery.writes,
+            route_clock,
+            cluster_id=cluster_id,
+            local_node=peer.delivery.writes.node.local_node,
+        ),
         None
         if operator is None
         else PeerRoute(OPERATOR_PEER_PATH, operator.receive, MAX_OPERATOR_REQUEST),

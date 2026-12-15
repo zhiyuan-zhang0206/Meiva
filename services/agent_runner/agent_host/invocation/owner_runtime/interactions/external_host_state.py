@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager, suppress
 from datetime import datetime
 from sqlite3 import Connection, OperationalError
@@ -25,6 +25,7 @@ from ..host_db import (
     ExternalAgentStore,
     ExternalScheduleRecord,
     ExternalScheduleStore,
+    WorkStepInput,
     append_sync_event,
     read_cluster_agent_summaries,
 )
@@ -135,6 +136,48 @@ class HostOAuthMixin:
     def revoke_token(self, *, token_hash: str) -> None:
         with self.open_db() as conn:
             self.store.revoke_token(conn, token_hash=token_hash)
+
+
+def parse_work_step_inputs(steps: Sequence[Mapping[str, object]]) -> list[WorkStepInput]:
+    out: list[WorkStepInput] = []
+    for raw in steps:
+        pending = raw.get("activity_pending")
+        out.append(
+            WorkStepInput(
+                item_id=str(raw["item_id"]),
+                kind=str(raw["kind"]),
+                payload=str(raw["payload"]),
+                source=str(raw["source"]) if isinstance(raw.get("source"), str) else None,
+                created_at=(
+                    str(raw["created_at"]) if isinstance(raw.get("created_at"), str) else None
+                ),
+                started_at=(
+                    str(raw["started_at"]) if isinstance(raw.get("started_at"), str) else None
+                ),
+                ended_at=str(raw["ended_at"]) if isinstance(raw.get("ended_at"), str) else None,
+                activity_pending=pending if isinstance(pending, bool) else None,
+            )
+        )
+    return out
+
+
+def external_sender_context(
+    ext: ExternalAgentRecord | None, from_alias: int | None
+) -> tuple[str, str | None]:
+    if ext is not None:
+        return (
+            f"external:{ext.uuid}",
+            json.dumps(
+                {"external_sender": {"alias": ext.alias, "label": ext.label, "uuid": ext.uuid}},
+                separators=(",", ":"),
+            ),
+        )
+    if from_alias is not None:
+        return (
+            f"external:{from_alias}",
+            json.dumps({"external_sender": {"alias": from_alias}}, separators=(",", ":")),
+        )
+    return "external:mcp", None
 
 
 def sync_update_external_label(
