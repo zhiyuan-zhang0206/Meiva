@@ -57,6 +57,7 @@ class _ParsedBridgeArgs(BaseModel):
     ack_timing: Literal["before", "after"] = "after"
     poll_interval: float = 0.5
     no_auto_display: bool = False
+    from_end: bool = False
     install_launchd: bool = False
     launch_agents_dir: Path | None = None
     working_directory: Path | None = None
@@ -113,6 +114,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-auto-display",
         action="store_true",
         help="Disable automatic display_to_user fallback when the agent ends a turn without calling it.",
+    )
+    _ = parser.add_argument(
+        "--from-end",
+        action="store_true",
+        help="Start tailing the transcript from the current end of file when no prior cursor is saved.",
     )
     _ = parser.add_argument(
         "--install-launchd",
@@ -182,6 +188,7 @@ def _install_launchd(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> Path:
         transcript_path=args.transcript_path,
         endpoint=args.ls_address,
         working_directory=args.working_directory,
+        start_from_end=args.from_end,
     )
     return install_launchd_plist(options, launch_agents_dir=launch_dir)
 
@@ -198,6 +205,7 @@ async def _run_service_async(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> 
                 csrf_token=args.csrf_token,
                 environ=ctx.environ,
                 http_client=http_client,
+                home_dir=ctx.home_dir,
             )
         )
         client_name = _resolve_client_name(args)
@@ -211,6 +219,7 @@ async def _run_service_async(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> 
             poll_interval_s=args.poll_interval,
             ack_timing=args.ack_timing,
             auto_display_final=not args.no_auto_display,
+            start_from_end=args.from_end,
         )
         mcp = McpStreamableClient(
             mcp_url=args.mcp_url,

@@ -31,7 +31,7 @@ machine running the external runtime.
 
 ## Usage
 
-Run directly for a local Antigravity conversation:
+Run directly for a local Antigravity conversation (pass `--from-end` when attaching to an active conversation to skip historical transcript lines):
 
 ```bash
 python -m services.external_bridge \
@@ -39,7 +39,8 @@ python -m services.external_bridge \
   --mcp-url https://meiva.example.com/mcp \
   --token-file ~/.config/meiva/mcp-token \
   --session-id <antigravity-conversation-id> \
-  --state-dir ~/.local/state/meiva-bridge/agy-1
+  --state-dir ~/.local/state/meiva-bridge/agy-1 \
+  --from-end
 ```
 
 Install a macOS LaunchAgent (`io.meiva.bridge.<provider>.<agent_id>.plist`):
