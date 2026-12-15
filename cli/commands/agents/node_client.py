@@ -6,7 +6,7 @@ import os
 import re
 import stat
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
@@ -17,7 +17,7 @@ import httpx
 from pydantic import UUID7, BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
-from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
+from base.api_contracts.runtime_event import LegacyAgentAlias
 from base.host.boundary.options import options, raw
 from base.host.net.auth import bearer_header
 from base.paths.home import home_from_env
@@ -283,27 +283,6 @@ def _send(client: httpx.Client, config: _Config, opts: _SendOptions) -> None:
     if receipt["agent"] != str(agent) or receipt["operation_key"] != key:
         raise ValueError("Node gateway returned a receipt for another operation")
     print(_RECEIPT.dump_json(receipt).decode())
-
-
-def add_runtime_parser(
-    sub: argparse._SubParsersAction[argparse.ArgumentParser], target: Callable[[str], int | UUID]
-) -> None:
-    parser = sub.add_parser(
-        "configure", help="change the local Agent Host runtime for subsequent turns"
-    )
-    _ = parser.add_argument("agent_id", type=target)
-    _ = parser.add_argument(
-        "--owner-config",
-        type=Path,
-        default=Path("~/.meiva-node/node.json"),
-        help="local Agent Host node.json used to find its loopback port and credential",
-    )
-    action = parser.add_mutually_exclusive_group(required=True)
-    _ = action.add_argument("--model", help="explicit provider model")
-    _ = action.add_argument("--clear", action="store_true", help="restore the birth configuration")
-    _ = parser.add_argument("--harness", choices=["codex", "claude_code", "antigravity"])
-    _ = parser.add_argument("--reasoning-effort")
-    parser.set_defaults(func=run_runtime_command)
 
 
 def runtime_arguments(argv: list[str], env: Mapping[str, str], *, user_home: Path) -> list[str]:

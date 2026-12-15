@@ -75,23 +75,28 @@ def test_forward_readiness_requires_a_registered_home_for_legacy_machines(
 def test_local_unit_probe_binds_gateway_sha_to_live_home(
     short_tmp: Path, db_url: str, redis_url: str, report_home: str
 ) -> None:
-    home = short_tmp / "gateway"
+    resolved_tmp = short_tmp.resolve()
+    home = resolved_tmp / "gateway"
     home.mkdir()
+    pidfile = home / "run" / "memory_indexer.pid"
+    pidfile.parent.mkdir()
+    _ = pidfile.write_text("1234")
     sha = "a" * 40
     with (
         serve_json(
             {
-                "name": "gateway",
+                "name": "memory_indexer",
+                "pid": 1234,
                 "home": str(
-                    short_tmp / ("gateway" if report_home == "registered" else report_home)
+                    resolved_tmp / ("gateway" if report_home == "registered" else report_home)
                 ),
                 "sha": sha,
             }
-        ) as gateway,
+        ) as indexer,
         serve(home=home) as supervisor,
     ):
         supervisor["root"]["source_sha"] = "b" * 40
-        supervisor["units"] = [{"id": "gateway", "state": "running", "attach": "root"}]
+        supervisor["units"] = [{"id": "memory-indexer", "state": "running", "attach": "root"}]
         _ = (home / ".env").write_text(
             "MEIVA_MACHINE_NAME=joint-host\n"
             "MEIVA_MACHINE_HOST=127.0.0.1\n"
@@ -99,7 +104,7 @@ def test_local_unit_probe_binds_gateway_sha_to_live_home(
             "MEIVA_TIMEZONE=UTC\n"
             f"MEIVA_DB_URL={db_url}\n"
             f"MEIVA_REDIS_URL={redis_url}\n"
-            f"MEIVA_GATEWAY_HEALTH_URL={gateway.url}\n"
+            f"MEIVA_MEMORY_INDEXER_HEALTH_PORT={indexer.url.rsplit(':', 1)[1]}\n"
         )
         result = run_host_shell(
             [sys.executable, "-m", "cli.fleet_update.probes.forward_unit"],
@@ -122,4 +127,4 @@ def test_local_unit_probe_binds_gateway_sha_to_live_home(
     assert len(facts) == 1
     assert facts[0].unit == UnitIdentity(machine="joint-host", home=str(home))
     assert facts[0].writers["meiva-root"] == "b" * 40
-    assert facts[0].writers["gateway"] == (sha if report_home == "registered" else None)
+    assert facts[0].writers["memory-indexer"] == (sha if report_home == "registered" else None)

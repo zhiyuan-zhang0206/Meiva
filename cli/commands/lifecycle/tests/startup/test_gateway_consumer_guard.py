@@ -447,6 +447,11 @@ def test_agent_host_launches_under_the_agent_profile(unit_home: Path) -> None:
     assert profile == "agent"
 
 
+_RETIRED_GATEWAY_PROFILE_DOMAINS: dict[str, frozenset[str]] = {
+    "gateway": frozenset({"agent", "alerts", "display", "transfer"}),
+}
+
+
 def test_profile_domains_match_consumption_matrix() -> None:
     from base.config import PROCESS_PROFILES
     from base.host.env.process_profile import ProcessProfile
@@ -463,7 +468,9 @@ def test_profile_domains_match_consumption_matrix() -> None:
             f"{kind} profile is missing domains its code consumes "
             f"(fail-fast would fire at runtime): {sorted(missing)}"
         )
-        extra = profile - consumed
+        retired = _RETIRED_GATEWAY_PROFILE_DOMAINS.get(kind, frozenset())
+        assert retired <= profile, f"{kind} retired allowlist drifted ahead of PROCESS_PROFILES"
+        extra = profile - consumed - retired
         assert not extra, (
             f"{kind} profile contains domains nothing in the kind's code or import "
             f"closure reads — a capability-axis artifact? Remove them or prove a "

@@ -16,7 +16,7 @@ from pydantic import (
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.ask import AskBatch
-from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
+from base.api_contracts.runtime_event import LegacyAgentAlias
 
 OWNER_SDK_FRAME_LIMIT = 64 * 1024
 OWNER_SDK_READ_LIMIT = 4 * 1024 * 1024

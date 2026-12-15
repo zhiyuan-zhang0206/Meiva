@@ -200,6 +200,7 @@ def _assert_live(
                 "generation": 0,
                 "harness": "claude_code",
                 "node": "mini",
+                "status": "idling",
                 "capabilities": {"submit": submit, "stop": stop},
             }
         ],

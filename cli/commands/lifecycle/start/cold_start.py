@@ -141,7 +141,7 @@ def running_db_units(
     return tuple(
         spec.session
         for spec in roster
-        if spec.requires_db
+        if (spec.requires_db or spec.db_access is not None)
         and (unit := units.get(spec.session)) is not None
         and unit["state"] == UnitState.RUNNING.value
     )

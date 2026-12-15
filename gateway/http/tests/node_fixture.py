@@ -40,8 +40,8 @@ from base.cluster.authority.peer_contract.tests.signing import (
 from base.cluster.authority.peer_contract.trust import OPERATOR, body_digest
 from base.db.sqlite.write import write_transaction
 
-OWNER_TOKEN = "owner-fixture-token-owner-fixture-token"  # noqa: S105
-GATEWAY_TOKEN = "gateway-fixture-token-gateway-fixture-token"  # noqa: S105
+OWNER_TOKEN = "fixture-owner-token-owner-fixture-token"  # noqa: S105
+GATEWAY_TOKEN = "fixture-gateway-token-gateway-fixture-token"  # noqa: S105
 _RECEIPT = TypeAdapter(dict[str, object])
 _ALIAS_CUT = "1" * 64
 

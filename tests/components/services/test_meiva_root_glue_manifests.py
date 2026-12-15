@@ -78,7 +78,8 @@ def test_agent_runner_subset_and_otel() -> None:
         u["id"]
         for u in gen.build_units(capabilities=["agent-runner"], repo_root=_REPO, home=meiva_home())
     }
-    assert {"agent-host", "ops"} <= runner
+    assert {"agent-host", "browser", "browser-mcp", "computer-mcp", "mcp-daemon"} <= runner
+    assert "ops" not in runner
     assert "gateway" not in runner
     assert "otel-collector" in runner  # intersects on either side of the pair
     assert {
@@ -101,8 +102,10 @@ def test_key_units_exec_restart_attach() -> None:
         "-c",
         "cd /checkout/repo && exec .venv/bin/python -m services.agent_runner.agent_host.daemon",
     ]
-    assert units["ops"]["restart"] == "always"
-    assert units["ops"]["attach"] == "root"
+    assert units["agent-host"]["restart"] == "always"
+    assert units["agent-host"]["attach"] == "root"
+    assert units["gate"]["restart"] == "always"
+    assert units["gate"]["attach"] == "root"
     assert units["tempo"]["stop_tier"] == units["loki"]["stop_tier"]
     assert units["tempo"]["stop_tier"] == units["prometheus"]["stop_tier"]
     assert units["otel-collector"]["stop_tier"] == 3

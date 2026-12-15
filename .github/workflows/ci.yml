@@ -2790,6 +2790,7 @@ jobs:
           junit-patterns: '["tmp/junit-node-gateway.xml"]'
 
       - name: Install frontend dependencies
+        timeout-minutes: 5
         uses: ./.github/actions/pnpm-install
       - name: Install Playwright Chromium
         run: uv run --frozen playwright install chromium

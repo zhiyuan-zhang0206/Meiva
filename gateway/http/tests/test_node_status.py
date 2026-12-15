@@ -112,6 +112,31 @@ def _quota_config(config: Path, entries: tuple[tuple[str, str], ...]) -> None:
     _ = config.write_bytes(_PARAMETERS.dump_json(data))
 
 
+def _balances_ready(response: httpx.Response) -> bool:
+    if response.status_code != 200:
+        return False
+    parsed = LiveSubscriptionBalances.model_validate_json(response.content)
+    return len(parsed.entries) == 4 and "mba" in parsed.unavailable_nodes
+
+
+def _assert_balances_payload(result: httpx.Response, fixture: SubscriptionBalance) -> None:
+    assert result.headers["cache-control"] == "no-store"
+    data = LiveSubscriptionBalances.model_validate_json(result.content)
+    by_account = {row.account: row for row in data.entries}
+    assert {(row.provider, row.account) for row in data.entries} == {
+        ("codex", "one"),
+        ("claude", "duplicate"),
+        ("antigravity", "two"),
+        ("claude", "three"),
+    }
+    assert by_account["one"] == fixture
+    assert by_account["two"].node == "air"
+    assert by_account["three"].node == "air"
+    assert by_account["duplicate"].node in {"mini", "air"}
+    assert all(not row.windows for row in data.entries if row.account != "one")
+    assert set(data.unavailable_nodes) == {"mba"}
+
+
 async def test_subscription_balances_follow_signed_owners_without_agent_history(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
@@ -154,24 +179,9 @@ async def test_subscription_balances_follow_signed_owners_without_agent_history(
         for url in urls:
             _ = await get_when(client, url, lambda r: r.status_code == 401)
         client.headers["Authorization"] = f"Bearer {GATEWAY_TOKEN}"
-
-        def ready(response: httpx.Response) -> bool:
-            return response.status_code == 200 and (
-                len(LiveSubscriptionBalances.model_validate_json(response.content).entries) == 3
-            )
-
         for url in urls:
-            result = await get_when(client, url, ready)
-            assert result.headers["cache-control"] == "no-store"
-            data = LiveSubscriptionBalances.model_validate_json(result.content)
-            assert {(x.node, x.account) for x in data.entries} == {
-                ("mini", "one"),
-                ("air", "two"),
-                ("air", "three"),
-            }
-            assert next(x for x in data.entries if x.account == "one") == fixture
-            assert all(not row.windows for row in data.entries if row.account != "one")
-            assert set(data.unavailable_nodes) == {"mba", "air", "mini"}
+            result = await get_when(client, url, _balances_ready)
+            _assert_balances_payload(result, fixture)
             assert (await client.get(url + "?node=air")).status_code == 400
         refused = await client.post(
             f"http://127.0.0.1:{air_peer}/owner-local/balances-peer", json={}

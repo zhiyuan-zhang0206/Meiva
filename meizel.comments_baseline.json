@@ -3432,7 +3432,7 @@
   "tests/components/base/test_no_secrets_on_argv.py": 4,
   "tests/components/base/test_recovery_breaker.py": 1,
   "tests/components/base/test_shutdown.py": 3,
-  "tests/components/base/test_uvicorn_stdlib_intercept.py": 10,
+  "tests/components/base/test_uvicorn_stdlib_intercept.py": 9,
   "tests/components/cli/test_converge_lgtm_contract.py": 11,
   "tests/components/cli/test_pgbouncer_config.py": 13,
   "tests/components/lifecycle/db_authority/test_api_tokens.py": 18,

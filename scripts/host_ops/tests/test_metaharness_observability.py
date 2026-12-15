@@ -35,7 +35,7 @@ def _render_station(tmp_path: Path) -> tuple[Path, Path, str]:
     legacy_home = tmp_path / "legacy-meiva"
     legacy_home.mkdir()
     (legacy_home / ".env").write_text(
-        "MEIVA_CLUSTER_SECRET=test-cluster-secret-01\n", encoding="utf-8"
+        "MEIVA_CLUSTER_SECRET=fixture-cluster-secret-01\n", encoding="utf-8"
     )
     active_path, rendered = render_pg_free_config(
         RenderSpec(
@@ -99,7 +99,7 @@ def test_render_pg_free_peer_config_relays_to_station_with_bearer_auth(tmp_path:
     legacy_home = tmp_path / "legacy-meiva"
     legacy_home.mkdir()
     (legacy_home / ".env").write_text(
-        "MEIVA_CLUSTER_SECRET=peer-secret-99\nMEIVA_OBSERVABILITY_URL=http://10.0.0.10\n",
+        "MEIVA_CLUSTER_SECRET=fixture-peer-secret-99\nMEIVA_OBSERVABILITY_URL=http://10.0.0.10\n",
         encoding="utf-8",
     )
 
@@ -121,7 +121,7 @@ def test_render_pg_free_peer_config_relays_to_station_with_bearer_auth(tmp_path:
     for exporter_id in ("otlphttp/tempo", "otlphttp/loki", "otlphttp/prometheus"):
         exporter = parsed["exporters"][exporter_id]
         assert exporter["endpoint"] == "http://10.0.0.10:4319"
-        assert exporter["headers"] == {"Authorization": "Bearer peer-secret-99"}
+        assert exporter["headers"] == {"Authorization": "Bearer fixture-peer-secret-99"}
 
 
 def test_build_and_write_launchd_plists_for_peer_and_station(tmp_path: Path) -> None:

@@ -16,7 +16,6 @@ _INVENTORY: dict[str, str] = {
     "services/agent_runner/agent_host/lifecycle/release.py::release_resources": "local",
     "meiva/self/__init__.py::compact": "local",
     "meiva/skills/__init__.py::_record_skill_invoked": "local",
-    "gateway/agents/router.py::_patch_label_blocking": "local",
     "base/agents/birth/transaction.py::record_birth_event": "local",
     "ops/lifecycle/delivery.py::_InterruptRows.audit": "local",
     "services/desktop/computer/session.py::emit_audit_event": "local",
@@ -27,7 +26,6 @@ _INVENTORY: dict[str, str] = {
     "services/agent_runner/agent_host/scheduling/record_recovery/store.py::RecordStore.audit_ambiguous_digest": "ineligible",
     "services/agent_runner/agent_host/scheduling/record_recovery/store.py::_stage_repair": "ineligible",
     "cli/database/lifecycle_audit.py::_record": "local",
-    "gateway/agents/transfer/router.py::commit_cutover_blocking": "ineligible",
 }
 
 

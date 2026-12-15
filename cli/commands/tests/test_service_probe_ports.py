@@ -2,9 +2,9 @@
 # The service roster derives its probe URLs, ports and launch commands from the unit's settings.
 #
 # The roster reads process settings when it is built, so each case builds it in a child process
-# (`roster_probe_child.py`) whose environment carries the settings under test: the watchdog probe
-# URLs follow the endpoint table, and memory-search's tcp_port, the frontend's curl URL and
-# launch command and the gateway's probe URL are derived from settings rather than hardcoded.
+# (`roster_probe_child.py`) whose environment carries the settings under test: the healthz
+# probe URLs follow the endpoint table, and memory-search's tcp_port, the gate's healthz URL,
+# and the frontend's curl URL and launch command are derived from settings rather than hardcoded.
 
 
 from __future__ import annotations
@@ -22,28 +22,17 @@ _REPO = Path(__file__).resolve().parents[3]
 
 _EXPECTED_SESSIONS = {
     "gate",
-    "gateway",
-    "labeler",
-    "heartbeat",
-    "delivery-watchdog",
-    "events-maintenance",
     "memory-search",
     "memory-indexer",
     "embeddinggemma",
     "frontend",
-    "ops",
     "browser",
     "browser-mcp",
     "mcp-daemon",
     "pty-sessions",
     "computer-mcp",
-    "pg-backup",
-    "redis-bridge",
-    "ttl-reaper",
-    "schedule-manager",
     "otel-collector",
     "agent-host",
-    "exec-host",
     "loki",
     "prometheus",
     "tempo",
@@ -78,11 +67,10 @@ def entry_port_roster(tmp_path_factory: pytest.TempPathFactory) -> dict[str, obj
     return _roster_in_child(
         tmp_path_factory.mktemp("entry-port"),
         {
-            "MEIVA_LABELER_HEALTH_PORT": "18003",
-            "MEIVA_OPS_HEALTH_PORT": "18106",
+            "MEIVA_MEMORY_INDEXER_HEALTH_PORT": "18003",
+            "MEIVA_AGENT_HOST_HEALTH_PORT": "18106",
             "MEIVA_MEMORY_SEARCH_PORT": "29531",
             "MEIVA_FRONTEND_HEALTHCHECK_URL": "http://localhost:4000",
-            "MEIVA_GATEWAY_HEALTH_URL": "http://localhost:9999/api/agents",
             "MEIVA_BROWSER_ENABLED": "true",
         },
     )
@@ -101,17 +89,17 @@ def explicit_port_roster(tmp_path_factory: pytest.TempPathFactory) -> dict[str, 
 
 
 # meiva:note
-# Pinning the 'labeler' port must be reflected in the roster.
+# Pinning the 'memory-indexer' port must be reflected in the roster.
 def test_daemon_probe_url_follows_health_port(entry_port_roster: dict[str, object]) -> None:
-    labeler = entry_port_roster["labeler_curl_url"]
-    assert isinstance(labeler, str)
-    assert "18003" in labeler
+    indexer = entry_port_roster["memory_indexer_curl_url"]
+    assert isinstance(indexer, str)
+    assert "18003" in indexer
 
 
-def test_ops_probe_follows_health_port(entry_port_roster: dict[str, object]) -> None:
-    ops = entry_port_roster["ops_curl_url"]
-    assert isinstance(ops, str)
-    assert "18106" in ops
+def test_agent_host_probe_follows_health_port(entry_port_roster: dict[str, object]) -> None:
+    agent_host = entry_port_roster["agent_host_curl_url"]
+    assert isinstance(agent_host, str)
+    assert "18106" in agent_host
 
 
 def test_memory_search_tcp_port_follows_settings(entry_port_roster: dict[str, object]) -> None:
@@ -158,9 +146,9 @@ def test_frontend_build_injects_gateway_port(explicit_port_roster: dict[str, obj
 
 
 # meiva:note
-# Gateway probe URL must follow settings.services.gateway_health_url.
-def test_gateway_curl_url_follows_settings(entry_port_roster: dict[str, object]) -> None:
-    assert entry_port_roster["gateway_curl_url"] == "http://localhost:9999/api/agents"
+# Gate probe URL must follow the entry port derived from settings.services.frontend_healthcheck_url.
+def test_gate_curl_url_follows_settings(entry_port_roster: dict[str, object]) -> None:
+    assert entry_port_roster["gate_curl_url"] == "http://127.0.0.1:4000/__meiva/healthz"
 
 
 # meiva:note

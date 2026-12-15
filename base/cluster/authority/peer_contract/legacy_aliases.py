@@ -8,11 +8,10 @@ from uuid import UUID
 
 from pydantic import UUID7, BaseModel, ConfigDict, Field, ValidationError
 
-from base.api_contracts.runtime_event import MAX_SEQ
+from base.api_contracts.runtime_event import LegacyAgentAlias as LegacyAgentAlias
 
 from .trust import ClusterTrust, PeerContractError, body_digest, canonical_json, check_signature
 
-type LegacyAgentAlias = Annotated[int, Field(gt=0, le=MAX_SEQ)]
 type _SHA256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 _DOMAIN = "meiva.legacy-agent-aliases.v1"

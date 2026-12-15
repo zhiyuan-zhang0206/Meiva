@@ -135,6 +135,11 @@ def test_the_start_leg_waits_only_as_long_as_the_operators_start_timeout(
         run.declare(gateway=True, agent_runner=False)
         run.command.config.set_field("redis_url", f"redis://127.0.0.1:{port}")
         run.command.config.set_field("redis_admin_password", REDIS_ADMIN_AUTH)
+        _ = (run.home / ".env").write_text(
+            "MEIVA_MACHINE_SERVE_GATEWAY=true\n"
+            f"MEIVA_DB_URL={run.database_factory.db_url()}\n"
+            f"MEIVA_REDIS_URL=redis://127.0.0.1:{port}\n"
+        )
         selection = (PTY, "gate")
         generation = run.generation(GATEWAY, run.roster(GATEWAY, only=selection))
         rows = [
@@ -404,7 +409,7 @@ def test_a_narrow_restart_cannot_drop_the_live_gateway(
         run.command.config.set_field("redis_url", f"redis://127.0.0.1:{port}")
         run.command.config.set_field("redis_admin_password", REDIS_ADMIN_AUTH)
         (run.home / "lgtm-host").touch()
-        selection = (PTY, "gateway", "otel-collector")
+        selection = (PTY, "gate", "otel-collector")
         generation = run.generation(GATEWAY, run.roster(GATEWAY, only=selection))
         rows = [UnitRow(name, manifest_digest=generation.units[name]) for name in selection]
 
@@ -416,7 +421,7 @@ def test_a_narrow_restart_cannot_drop_the_live_gateway(
     assert all(row.state == "running" for row in rows)
     assert all(phase.name == "preflight" for phase in _journal(run.home).phases)
     err = capsys.readouterr().err
-    assert "would stop units it will not bring back: gateway" in err
+    assert "would stop units it will not bring back: gate" in err
     assert "`meiva stop` followed by `meiva start`" in err
 
 
@@ -429,7 +434,7 @@ def test_restart_loads_the_gateways_disk_configuration_before_stop(
     gateway_port = free_port()
     run.command.config.set_field("gateway_port", gateway_port)
     port = str(gateway_port) if valid else "not-a-port"
-    selection = (PTY, "gateway")
+    selection = (PTY, "frontend")
     generation = run.generation(GATEWAY, run.roster(GATEWAY, only=selection))
     rows = [UnitRow(name, manifest_digest=generation.units[name]) for name in selection]
     _ = (run.home / ".env").write_text(
@@ -459,7 +464,7 @@ def test_restart_rejects_disk_role_change_without_bootstrap_delivery(
     with gateway_listener() as gateway:
         run.declare(gateway=True, agent_runner=False, gateway_url=gateway.url, remote_plane=True)
         run.command.config.set_field("gateway_port", free_port())
-        selection = (PTY, "gateway")
+        selection = (PTY, "gate")
         generation = run.generation(GATEWAY, run.roster(GATEWAY, only=selection))
         rows = [UnitRow(name, manifest_digest=generation.units[name]) for name in selection]
 

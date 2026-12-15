@@ -153,15 +153,17 @@ async def test_chat_view_preferences_use_the_current_owner_and_survive_restart(
         _chat_gateway_client(target_gateway) as local,
     ):
         async with serve_fixture(target, "owner.log", receiver):
-            _ = await get_when(
-                local, "/api/node/agents", lambda response: response.status_code == 200
-            )
+            for client in (local, remote):
+                _ = await get_when(
+                    client, "/api/node/agents", lambda response: response.status_code == 200
+                )
             marked = await _exercise_chat_view(local, remote)
 
         async with serve_fixture(target, "restarted.log", receiver):
-            _ = await get_when(
-                local, "/api/node/agents", lambda response: response.status_code == 200
-            )
+            for client in (local, remote):
+                _ = await get_when(
+                    client, "/api/node/agents", lambda response: response.status_code == 200
+                )
             await _assert_chat_view_after_restart(local, remote, marked)
 
 

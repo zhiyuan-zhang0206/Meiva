@@ -26,9 +26,7 @@ from base.host.env.agent_env import (
     OWNER_SDK_SOCKET_ENV,
 )
 from meiva.mcps import _tools
-from meiva.mcps._browser import DirectBrowserClient
 from meiva.mcps._clients import McpClients
-from meiva.mcps._computer import DirectComputerClient
 from meiva.mcps.config import (
     MCPCallError as MCPCallError,
 )
@@ -139,6 +137,9 @@ def _codeact_agent_id(environ: Mapping[str, str] | None = None) -> int | None:
 def _direct_desktop_source(
     name: str, sock: Path, *, environ: Mapping[str, str] | None = None
 ) -> _tools.ToolSource:
+    from meiva.mcps._browser import DirectBrowserClient
+    from meiva.mcps._computer import DirectComputerClient
+
     env = os.environ if environ is None else environ
     timeout_s = 60.0
     if raw_timeout := env.get("MEIVA_MCP_CONNECT_TIMEOUT_SECONDS"):

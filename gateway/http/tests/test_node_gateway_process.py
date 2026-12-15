@@ -654,7 +654,6 @@ async def test_stopping_a_claimed_turn_over_http_survives_cold_boot(
         async with serve_fixture(home, "owner.log", owner):
             _ = await get_when(web, roster, lambda reply: reply.status_code == 200)
             first = await _submit(web, "active-for-cancel", "wait")
-            _ = await _submit(web, "queued-after-cancel", "next")
             stop = f"{_AGENT_ROUTE}/turns/{first['inbox_id']}/cancel"
             _ = await get_when(
                 web,
@@ -688,6 +687,7 @@ async def test_stopping_a_claimed_turn_over_http_survives_cold_boot(
                 "status": "running",
                 "cancel_requested": True,
             }
+            _ = await _submit(web, "queued-after-cancel", "next")
             _ = await get_when(web, timeline, _turn_fenced)
             _ = await get_when(web, _USAGE, _usage_reconciling)
 
