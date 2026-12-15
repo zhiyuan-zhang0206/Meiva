@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import TypeGuard
 
 from base.api_contracts.ask import AnswerQuestions, AskBatch, AskResult
+from base.api_contracts.live_chat import ChatViewState, ChatViewWrite
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of, object_sequence
 
@@ -517,18 +518,13 @@ class ExternalAgentStore:
     ) -> list[ExternalReplyItem]:
         return external_displays.list_displays(conn, agent_uuid, limit=limit)
 
-    def mark_displays_read(
-        self,
-        conn: sqlite3.Connection,
-        agent_uuid: str,
-        *,
-        up_to_id: int | None = None,
-        now: str,
-    ) -> int:
-        return external_displays.mark_displays_read(conn, agent_uuid, up_to_id=up_to_id, now=now)
+    def read_chat_view(self, conn: sqlite3.Connection, agent_uuid: str) -> ChatViewState:
+        return external_displays.read_external_chat_view(conn, agent_uuid)
 
-    def unread_display_count(self, conn: sqlite3.Connection, agent_uuid: str) -> int:
-        return external_displays.unread_display_count(conn, agent_uuid)
+    def write_chat_view(
+        self, conn: sqlite3.Connection, agent_uuid: str, command: ChatViewWrite, *, now: str
+    ) -> ChatViewState:
+        return external_displays.write_external_chat_view(conn, agent_uuid, command, now=now)
 
     def read_latest_reply(
         self, conn: sqlite3.Connection, agent_uuid: str

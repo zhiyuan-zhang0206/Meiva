@@ -36,8 +36,7 @@ type OperatorPermission = (
     | ChatViewAction
 )
 type OperatorAction = (
-    OperatorPermission
-    | Literal["questions", "answer_questions", "steps", "activity", "displays_read"]
+    OperatorPermission | Literal["questions", "answer_questions", "steps", "activity"]
 )
 type OperatorQuery = OperatorAction | Literal["capabilities"]
 
@@ -46,7 +45,7 @@ def operator_permission(action: OperatorQuery) -> OperatorPermission:
     match action:
         case "capabilities" | "questions" | "steps" | "activity":
             return "timeline"
-        case "answer_questions" | "displays_read":
+        case "answer_questions":
             return "send"
         case _:
             return action
@@ -126,7 +125,6 @@ class LiveOperations(_Wire):
     clear_chat_unread: Literal[True] | None = Field(default=None, exclude_if=_unset)
     attachments: Literal[True] | None = Field(default=None, exclude_if=_unset)
     workspace_files: Literal[True] | None = Field(default=None, exclude_if=_unset)
-    mark_displays_read: Literal[True] | None = Field(default=None, exclude_if=_unset)
 
 
 class ScopedOperatorCall(_Wire):
@@ -194,7 +192,6 @@ class LiveOperatorAgent(_Wire):
     kind: Literal["cluster", "external"] | None = Field(default=None, exclude_if=_unset)
     client_name: str | None = Field(default=None, exclude_if=_unset)
     last_seen_at: AwareDatetime | None = Field(default=None, exclude_if=_unset)
-    unread_count: int | None = Field(default=None, ge=0, exclude_if=_unset)
 
 
 def live_operations(grant: OperatorPeerGrant) -> LiveOperations:

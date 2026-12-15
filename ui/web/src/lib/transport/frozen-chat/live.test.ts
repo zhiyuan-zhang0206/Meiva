@@ -541,7 +541,7 @@ it("authenticates when the live roster is empty", async () => {
   expect(await api.liveChat.roster(signalled)).toEqual([]);
 });
 
-it("parses external MCP roster metadata, display_to_user timeline entries, and marks displays read", async () => {
+it("parses external MCP roster metadata, display_to_user timeline entries, and unified chat_view updates", async () => {
   const external: LiveChatAgent = {
     agent: "0190a000-0000-7000-8000-000000009001",
     alias: "9001",
@@ -553,8 +553,15 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and m
     status: "online",
     client_name: "Claude Duet",
     last_seen_at: "2026-12-15T08:00:00Z",
-    unread_count: 2,
-    capabilities: { submit: true, stop: false, mark_displays_read: true },
+    chat_view: { hidden: false, unread: true, seen_id: "0", manual_unread_revision: null },
+    capabilities: {
+      submit: true,
+      stop: false,
+      set_chat_visibility: true,
+      advance_chat_seen: true,
+      mark_chat_unread: true,
+      clear_chat_unread: true,
+    },
   };
   const displayEntry: LiveTurn = {
     inbox_id: 50,
@@ -564,16 +571,23 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and m
     input_source: "other",
     reply: "Rollout is ready.",
     reply_created_at: "2026-12-15T08:01:00Z",
+    publication_id_decimal: "12",
     entry_kind: "display_to_user",
     display_id: 12,
     suggestions: ["Approve rollout", "Hold"],
-    unread: true,
   };
   const base = `/api/node/agents/${external.agent}`;
   const { client, fetch } = await connected((path) => {
     if (path === rosterPath) return Promise.resolve(Response.json({ agents: [external] }));
     if (path.startsWith(`${base}/timeline`)) return Promise.resolve(Response.json({ entries: [displayEntry], next_before_id: null }));
-    if (path === `${base}/displays/read?generation=0`) return Promise.resolve(Response.json({ ok: true, unread_count: 0 }));
+    if (path === `${base}/view?generation=0`) {
+      return Promise.resolve(Response.json({
+        agent: external.agent,
+        generation: 0,
+        operation_key: "view-op-1",
+        chat_view: { hidden: false, unread: false, seen_id: "12", manual_unread_revision: null },
+      }));
+    }
     return Promise.resolve(new Response(null, { status: 404 }));
   });
 
@@ -581,11 +595,14 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and m
   expect(row).toEqual(external);
   const page = await client.timeline(row.agent, null, signalled);
   expect(page.entries).toEqual([displayEntry]);
-  await client.markDisplaysRead(row, 12);
-  expect(fetch.mock.calls.at(-1)?.[0]).toBe(`${base}/displays/read?generation=0`);
-  expect(fetch.mock.calls.at(-1)?.[1].body).toBe(JSON.stringify({ up_to_id: 12 }));
+  await client.changeChatView(row, { action: "advance_chat_seen", up_to_id: "12" }, "view-op-1");
+  expect(fetch.mock.calls.at(-1)?.[0]).toBe(`${base}/view?generation=0`);
+  expect(fetch.mock.calls.at(-1)?.[1].body).toBe(JSON.stringify({
+    action: "advance_chat_seen",
+    up_to_id: "12",
+    operation_key: "view-op-1",
+  }));
 
-  expect(() => readLiveRoster({ agents: [{ ...external, unread_count: -1 }] })).toThrow("Invalid live Chat roster");
   expect(() => readLiveRoster({ agents: [{ ...external, kind: "unknown" }] })).toThrow("Invalid live Chat roster");
 });
 

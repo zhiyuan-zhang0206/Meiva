@@ -208,9 +208,6 @@ class LocalRoutes:
             ("POST", "/owner-local/answer_questions"): _errors(
                 partial(self._external_or_404, "answer_questions")
             ),
-            ("POST", "/owner-local/displays_read"): _errors(
-                partial(self._external_or_404, "displays_read")
-            ),
             ("POST", "/owner-local/steps"): _errors(partial(self._external_or_404, "steps")),
             ("POST", "/owner-local/operator-live-agents"): wrap_live_roster_handler(
                 self.external_bridge, operator_roster or self.empty_operator_roster
