@@ -11,16 +11,16 @@ from pydantic import JsonValue, TypeAdapter
 from base.cluster.authority.peer_contract.placement import LinkKind
 from base.cluster.authority.peer_contract.tests.signing import AGENT, OTHER_AGENT, signed_link
 from base.cluster.authority.peer_contract.trust import OPERATOR
-from base.daemon.schedules.owner_definition import (
-    OwnerScheduleDefinition,
+from base.daemon.schedules.host_definition import (
+    HostScheduleDefinition,
     ScheduleWake,
-    import_owner_schedule,
-    install_owner_schedule_schema,
+    import_host_schedule,
+    install_host_schedule_schema,
 )
-from base.daemon.schedules.owner_read import (
+from base.daemon.schedules.host_read import (
     ScheduleReadSeed,
     ScheduleStatus,
-    seed_owner_schedule_reads,
+    seed_host_schedule_reads,
 )
 from base.db.sqlite.write import write_transaction
 
@@ -50,12 +50,12 @@ def _seed_rows(database: Path, *, alias: int, machine: str = "mini") -> None:
     )
     rows: list[ScheduleReadSeed] = []
     with write_transaction(database, darwin=False, timeout_s=3) as conn:
-        install_owner_schedule_schema(conn)
+        install_host_schedule_schema(conn)
         for schedule_id, enabled, status in definitions:
             next_launch = _DUE if enabled else None
-            import_owner_schedule(
+            import_host_schedule(
                 conn,
-                OwnerScheduleDefinition(
+                HostScheduleDefinition(
                     schedule_id=schedule_id,
                     trigger_kind="at",
                     script="raise AssertionError('PRIVATE_SCRIPT')",
@@ -84,8 +84,8 @@ def _seed_rows(database: Path, *, alias: int, machine: str = "mini") -> None:
                     next_launch_at=next_launch,
                 )
             )
-        seed_owner_schedule_reads(
-            conn, machine=machine, owner_agent_id=alias, generation=0, rows=tuple(rows)
+        seed_host_schedule_reads(
+            conn, machine=machine, host_agent_id=alias, generation=0, rows=tuple(rows)
         )
 
 

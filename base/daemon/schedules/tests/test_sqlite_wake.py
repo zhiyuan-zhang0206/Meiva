@@ -19,8 +19,8 @@ from base.daemon.schedules.sqlite_wake import prepare_wake_intent
 def test_wake_retries_require_a_matching_intent_and_never_adopt_legacy_claims() -> None:
     when = datetime(2026, 1, 2, 3, 4, tzinfo=UTC)
     known, legacy = OccurrenceKey("1", when), OccurrenceKey("2", when)
-    original = CustodyGate(is_owner=True, frozen=False, owner_generation=0)
-    successor = CustodyGate(is_owner=True, frozen=False, owner_generation=1)
+    original = CustodyGate(is_host=True, frozen=False, host_generation=0)
+    successor = CustodyGate(is_host=True, frozen=False, host_generation=1)
     with closing(sqlite3.connect(":memory:", autocommit=True)) as conn:
         _ = conn.execute("BEGIN")
         install_occurrence_schema(conn)
@@ -39,7 +39,7 @@ def test_wake_retries_require_a_matching_intent_and_never_adopt_legacy_claims() 
 
 def test_wake_claim_and_intent_roll_back_together() -> None:
     key = OccurrenceKey("4", datetime(2026, 1, 2, 3, 4, tzinfo=UTC))
-    custody = CustodyGate(is_owner=True, frozen=False, owner_generation=0)
+    custody = CustodyGate(is_host=True, frozen=False, host_generation=0)
     with closing(sqlite3.connect(":memory:", autocommit=True)) as conn:
         _ = conn.execute("BEGIN")
         install_occurrence_schema(conn)

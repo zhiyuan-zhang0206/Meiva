@@ -999,6 +999,9 @@ root = "scripts/structure/tests"
 root = "scripts/verify/tests"
 
 [[tool.pyright.executionEnvironments]]
+root = "services/agent_runner/agent_host/invocation/host_schedules/tests"
+
+[[tool.pyright.executionEnvironments]]
 root = "services/agent_runner/agent_host/invocation/owner_runtime/host_db/tests"
 
 [[tool.pyright.executionEnvironments]]

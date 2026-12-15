@@ -189,7 +189,7 @@ def admit_and_run_occurrence(
             transition=None,
         )
 
-    claimed_gen = claim_res.record.owner_generation
+    claimed_gen = claim_res.record.host_generation
     admission = launch_admission.acquire_launch(key, claimed_gen)
     if not admission.admitted or admission.lease is None:
         _log.warning(

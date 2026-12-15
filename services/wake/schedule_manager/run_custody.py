@@ -201,13 +201,13 @@ class OutcomeStatus(StrEnum):
 
 
 def schedule_run_location(
-    state_dir: Path, owner: UUID | str, key: OccurrenceKey, generation: int
+    state_dir: Path, host: UUID | str, key: OccurrenceKey, generation: int
 ) -> tuple[Path, int]:
-    identity = f"{owner}:{key.schedule_id}:{key.nominal_fire_at_iso}:{generation}"
+    identity = f"{host}:{key.schedule_id}:{key.nominal_fire_at_iso}:{generation}"
     run_key = sha256(identity.encode("ascii")).hexdigest()
     directory = state_dir / run_key
     if directory.resolve() != directory:
-        raise ValueError("schedule evidence path must belong to the owner")
+        raise ValueError("schedule evidence path must belong to the host")
     return directory, int(run_key[:15], 16) + 1
 
 

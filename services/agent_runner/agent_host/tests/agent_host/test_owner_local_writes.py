@@ -51,7 +51,7 @@ from base.cluster.authority.peer_contract.trust import (
     PeerContractError,
     RevokedNodeError,
 )
-from base.daemon.schedules import owner_definition, sqlite_store
+from base.daemon.schedules import host_definition, sqlite_store
 from base.daemon.schedules.occurrence import (
     ClaimRejectionReason,
     OccurrenceKey,
@@ -72,7 +72,7 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnResult,
     OwnerTurnStatus,
 )
-from services.wake.schedule_manager.owner_local import OwnerScheduleRunner
+from services.wake.schedule_manager.host_local import HostScheduleRunner
 
 
 @dataclass
@@ -185,8 +185,8 @@ def _datapath(state: Path) -> Path:
 
 def _seed_owner_schedules(
     path: Path, nominal: datetime, script: str
-) -> owner_definition.OwnerScheduleDefinition:
-    definition = owner_definition.OwnerScheduleDefinition(
+) -> host_definition.HostScheduleDefinition:
+    definition = host_definition.HostScheduleDefinition(
         schedule_id=10,
         trigger_kind="at",
         script=script,
@@ -200,14 +200,14 @@ def _seed_owner_schedules(
         secret_env_vars=(),
     )
     with write_transaction(_datapath(path), darwin=False, timeout_s=0) as conn:
-        owner_definition.install_owner_schedule_schema(conn)
-        owner_definition.import_owner_schedule(conn, definition)
+        host_definition.install_host_schedule_schema(conn)
+        host_definition.import_host_schedule(conn, definition)
         for schedule_id, state in (
             (1, OccurrenceState.COMPLETED),
             (2, OccurrenceState.EXECUTION_UNKNOWN),
             (3, OccurrenceState.CLAIMED),
         ):
-            owner_definition.import_owner_schedule(
+            host_definition.import_host_schedule(
                 conn, definition.model_copy(update={"schedule_id": schedule_id})
             )
             sqlite_store.insert_occurrence(
@@ -229,7 +229,7 @@ def test_owner_schedule_child_runs_offline_once_through_restart_and_handoff(tmp_
         f"from pathlib import Path\nwith Path({str(observed)!r}).open('a') as out:\n    out.write('ran\\n')\n",
     )
     home = tmp_path / "child-home"
-    runner = OwnerScheduleRunner(
+    runner = HostScheduleRunner(
         host=source,
         interpreter=Path(sys.executable),
         launch_env={"MEIVA_HOME": str(home), "MEIVA_GATEWAY_URL": "http://127.0.0.1:9"},
@@ -253,9 +253,9 @@ def test_owner_schedule_child_runs_offline_once_through_restart_and_handoff(tmp_
     assert started.settlement is not None and started.settlement.known_completed
     assert replace(runner).run_due(AGENT, tmp_path) == ()
     with write_transaction(_datapath(source_path), darwin=False, timeout_s=0) as conn:
-        advanced = owner_definition.read_owner_schedule(conn, 10)
+        advanced = host_definition.read_host_schedule(conn, 10)
         assert advanced is not None and advanced.next_launch_at is None and not advanced.enabled
-        assert owner_definition.read_owner_schedule(conn, 1) == definition.model_copy(
+        assert host_definition.read_host_schedule(conn, 1) == definition.model_copy(
             update={"schedule_id": 1}
         )
 
@@ -608,12 +608,12 @@ def test_handoff_replays_on_new_local_head_and_keeps_terminal_occurrence(tmp_pat
     _ = copyfile(_datapath(old_path), _datapath(new_path))
     with pytest.raises(NotCurrentOwnerError):
         _ = _accept(new)
-    assert new.claim_occurrence(AGENT, key).decision.reason is ClaimRejectionReason.NOT_OWNER
-    not_owner = new.occurrence_store(AGENT).transition_occurrence(
+    assert new.claim_occurrence(AGENT, key).decision.reason is ClaimRejectionReason.NOT_HOST
+    not_host = new.occurrence_store(AGENT).transition_occurrence(
         key, OccurrenceTransition.MARK_COMPLETED, expected_generation=1
     )
-    assert not_owner.decision.reason is TransitionRejectionReason.NOT_OWNER
-    assert not_owner.record is None
+    assert not_host.decision.reason is TransitionRejectionReason.NOT_HOST
+    assert not_host.record is None
 
     chain = (origin, signed_handoff(origin, "air"))
     old.observe(AGENT, chain)
@@ -735,12 +735,12 @@ def test_settlement_checks_the_handle_generation_against_the_committed_claim(
     store = current.occurrence_store(AGENT)
     current_claim = store.claim_occurrence(key)
     assert current_claim.record is not None
-    assert current_claim.record.owner_generation == stale_claim.record.owner_generation + 1
+    assert current_claim.record.host_generation == stale_claim.record.host_generation + 1
 
     stale = store.transition_occurrence(
         key,
         OccurrenceTransition.MARK_COMPLETED,
-        expected_generation=stale_claim.record.owner_generation,
+        expected_generation=stale_claim.record.host_generation,
     )
     assert stale.decision.reason is TransitionRejectionReason.GENERATION_MISMATCH
     assert not stale.transitioned
@@ -750,7 +750,7 @@ def test_settlement_checks_the_handle_generation_against_the_committed_claim(
     settled = store.transition_occurrence(
         key,
         OccurrenceTransition.MARK_COMPLETED,
-        expected_generation=current_claim.record.owner_generation,
+        expected_generation=current_claim.record.host_generation,
     )
     assert settled.transitioned and settled.record is not None
     assert settled.record.state is OccurrenceState.COMPLETED

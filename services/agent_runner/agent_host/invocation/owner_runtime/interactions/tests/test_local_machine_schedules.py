@@ -22,13 +22,13 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_origin,
 )
 from base.cluster.authority.peer_contract.trust import body_digest
-from base.daemon.schedules.owner_definition import (
-    OwnerScheduleDefinition,
+from base.daemon.schedules.host_definition import (
+    HostScheduleDefinition,
     ScheduleWake,
-    import_owner_schedule,
-    install_owner_schedule_schema,
+    import_host_schedule,
+    install_host_schedule_schema,
 )
-from base.daemon.schedules.owner_read import ScheduleReadSeed, seed_owner_schedule_reads
+from base.daemon.schedules.host_read import ScheduleReadSeed, seed_host_schedule_reads
 from base.db.sqlite.write import write_transaction
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_runtime.host_db import ensure_host_db
@@ -95,8 +95,8 @@ def _make_bridge(root: Path, *, now: datetime = _SLOT) -> HostExternalMcpBridge:
     )
 
 
-def _sample_definitions() -> tuple[OwnerScheduleDefinition, OwnerScheduleDefinition]:
-    script_sched = OwnerScheduleDefinition(
+def _sample_definitions() -> tuple[HostScheduleDefinition, HostScheduleDefinition]:
+    script_sched = HostScheduleDefinition(
         schedule_id=52,
         trigger_kind="every",
         script="print('usage')\n",
@@ -109,7 +109,7 @@ def _sample_definitions() -> tuple[OwnerScheduleDefinition, OwnerScheduleDefinit
         timezone="UTC",
         secret_env_vars=(),
     )
-    wake_sched = OwnerScheduleDefinition(
+    wake_sched = HostScheduleDefinition(
         schedule_id=103,
         trigger_kind="cron",
         script="print('wake')\n",
@@ -129,9 +129,9 @@ def _sample_definitions() -> tuple[OwnerScheduleDefinition, OwnerScheduleDefinit
 def _install_definitions(node_db: Path) -> None:
     script_sched, wake_sched = _sample_definitions()
     with write_transaction(node_db, darwin=False, timeout_s=2) as conn:
-        install_owner_schedule_schema(conn)
-        import_owner_schedule(conn, script_sched)
-        import_owner_schedule(conn, wake_sched)
+        install_host_schedule_schema(conn)
+        import_host_schedule(conn, script_sched)
+        import_host_schedule(conn, wake_sched)
 
 
 async def test_bridge_machine_schedules_missing_tables_and_db(tmp_path: Path) -> None:
@@ -169,10 +169,10 @@ async def test_bridge_machine_schedules_with_seeded_metadata_and_read_only_guard
     node_db = bridge.writes.node.node_database
     _install_definitions(node_db)
     with write_transaction(node_db, darwin=False, timeout_s=2) as conn:
-        seed_owner_schedule_reads(
+        seed_host_schedule_reads(
             conn,
             machine="mini",
-            owner_agent_id=None,
+            host_agent_id=None,
             generation=0,
             rows=(
                 ScheduleReadSeed(

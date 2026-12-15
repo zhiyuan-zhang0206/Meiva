@@ -16,9 +16,9 @@ import httpx
 from base.agents.inbox.owner_write import NotCurrentOwnerError
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
-from base.daemon.schedules.owner_definition import OwnerScheduleDefinition, read_owner_schedules
-from base.daemon.schedules.owner_read import ScheduleReadRow, read_local_schedule_rows
-from base.daemon.schedules.owner_read_store import ScheduleReadUnavailableError
+from base.daemon.schedules.host_definition import HostScheduleDefinition, read_host_schedules
+from base.daemon.schedules.host_read import ScheduleReadRow, read_local_schedule_rows
+from base.daemon.schedules.host_read_store import ScheduleReadUnavailableError
 from base.db.sqlite.write import read_transaction
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
@@ -263,7 +263,7 @@ def _opt_utc(value: datetime | None) -> str | None:
 
 
 def _local_schedule_parties(
-    defn: OwnerScheduleDefinition,
+    defn: HostScheduleDefinition,
     read_row: ScheduleReadRow | None,
     *,
     agent_uuid: UUID | None,
@@ -282,7 +282,7 @@ def _local_schedule_parties(
 
 
 def _format_local_schedule_row(
-    defn: OwnerScheduleDefinition,
+    defn: HostScheduleDefinition,
     read_row: ScheduleReadRow | None,
     *,
     agent_uuid: UUID | None,
@@ -335,14 +335,14 @@ def _read_schedules_from_conn(
     local_node: str,
     source: str,
 ) -> list[dict[str, object]]:
-    definitions = read_owner_schedules(conn)
+    definitions = read_host_schedules(conn)
     if not definitions:
         return []
     try:
         facts = read_local_schedule_rows(
             conn,
             machine=local_node,
-            owner_agent_id=alias,
+            host_agent_id=alias,
             generation=generation,
             paused=False,
         )

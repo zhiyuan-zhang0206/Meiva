@@ -16,7 +16,7 @@ def prepare_wake_intent(
 ) -> int | None:
     if not conn.in_transaction:
         raise ValueError("schedule wake intent must share the occurrence transaction")
-    if not custody.is_owner or custody.frozen:
+    if not custody.is_host or custody.frozen:
         return None
     _ = conn.execute("""
         CREATE TABLE IF NOT EXISTS schedule_wake_intents (
@@ -31,7 +31,7 @@ def prepare_wake_intent(
     if current is not None:
         if (
             current.state is OccurrenceState.COMPLETED
-            or current.owner_generation != custody.owner_generation
+            or current.host_generation != custody.host_generation
         ):
             return None
         held = conn.execute(
@@ -39,8 +39,8 @@ def prepare_wake_intent(
             "WHERE schedule_id = ? AND nominal_fire_at = ?",
             key.as_tuple(),
         )
-        if object_of(held.fetchone) == (current.owner_generation, approval_digest):
-            return current.owner_generation
+        if object_of(held.fetchone) == (current.host_generation, approval_digest):
+            return current.host_generation
         return None
     claim = claim_occurrence(conn, key, custody, admitted_at=admitted_at)
     if not claim.inserted or claim.record is None:
@@ -48,6 +48,6 @@ def prepare_wake_intent(
     _ = conn.execute(
         "INSERT INTO schedule_wake_intents "
         "(schedule_id, nominal_fire_at, owner_generation, approval_digest) VALUES (?, ?, ?, ?)",
-        (*key.as_tuple(), claim.record.owner_generation, approval_digest),
+        (*key.as_tuple(), claim.record.host_generation, approval_digest),
     )
-    return claim.record.owner_generation
+    return claim.record.host_generation

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Protocol, TypeGuard
 from uuid import UUID
 
+from base.daemon.schedules.host_read_store import ScheduleOutcome
 from base.daemon.schedules.occurrence import (
     ClaimStoreResult,
     OccurrenceKey,
@@ -17,7 +18,6 @@ from base.daemon.schedules.occurrence import (
     OccurrenceStorePort,
     TransitionStoreResult,
 )
-from base.daemon.schedules.owner_read_store import ScheduleOutcome
 from base.native_process.process_control import ProcessControl
 from services.wake.schedule_manager.occurrence_consumer import settle_occurrence
 from services.wake.schedule_manager.run_custody import (
@@ -52,8 +52,8 @@ def _is_int(value: object) -> TypeGuard[int]:
 
 
 @dataclass(frozen=True)
-class FixedScheduleLaunchRequest[Owner: UUID | str]:
-    owner: Owner
+class FixedScheduleLaunchRequest[Host: UUID | str]:
+    host: Host
     occurrence_key: OccurrenceKey
     schedule_id: int
     run_id: int
@@ -76,7 +76,7 @@ class FixedScheduleLaunchRequest[Owner: UUID | str]:
             raise ValueError("deadline must be timezone-aware")
         generation = self.expected_generation
         if generation is not None and (type(generation) is not int or generation < 0):
-            raise ValueError("expected owner generation must be a nonnegative integer")
+            raise ValueError("expected host generation must be a nonnegative integer")
 
 
 @dataclass(frozen=True)
@@ -105,14 +105,14 @@ class GatedOccurrenceDispatchResult:
     settlement: GatedChildSettlement | None
 
 
-class OccurrenceHostPort[Owner: UUID | str](Protocol):
+class OccurrenceHostPort[Host: UUID | str](Protocol):
     def occurrence_store(
-        self, owner: Owner, /, *, settle_while_frozen: bool = False
+        self, host_key: Host, /, *, settle_while_frozen: bool = False
     ) -> OccurrenceStorePort: ...
 
     def start_occurrence[Run](
         self,
-        owner: Owner,
+        host_key: Host,
         /,
         key: OccurrenceKey,
         *,
@@ -151,8 +151,8 @@ def _close_fd(fd: int) -> None:
         os.close(fd)
 
 
-def _start_and_register_gated_child[Owner: UUID | str](
-    request: FixedScheduleLaunchRequest[Owner],
+def _start_and_register_gated_child[Host: UUID | str](
+    request: FixedScheduleLaunchRequest[Host],
     claim_record: OccurrenceRecord,
     *,
     process_control: ProcessControl,
@@ -160,9 +160,9 @@ def _start_and_register_gated_child[Owner: UUID | str](
 ) -> GatedChildHandle:
     if (
         request.expected_generation is not None
-        and request.expected_generation != claim_record.owner_generation
+        and request.expected_generation != claim_record.host_generation
     ):
-        raise ValueError("schedule launch request belongs to another owner generation")
+        raise ValueError("schedule launch request belongs to another host generation")
     request.work_dir.mkdir(parents=True, exist_ok=True)
     custody_dir = request.outcome_path.parent
     custody_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
@@ -279,7 +279,7 @@ def _await_gated_child_and_settle(
     trans_res = settle_occurrence(
         store,
         handle.claim_record.key,
-        expected_generation=handle.claim_record.owner_generation,
+        expected_generation=handle.claim_record.host_generation,
         known_completed=known_completed,
     )
     return GatedChildSettlement(
@@ -291,9 +291,9 @@ def _await_gated_child_and_settle(
     )
 
 
-def dispatch_gated_occurrence[Owner: UUID | str](
-    host: OccurrenceHostPort[Owner],
-    request: FixedScheduleLaunchRequest[Owner],
+def dispatch_gated_occurrence[Host: UUID | str](
+    host: OccurrenceHostPort[Host],
+    request: FixedScheduleLaunchRequest[Host],
     *,
     process_control: ProcessControl,
     wait_timeout_s: float,
@@ -303,7 +303,7 @@ def dispatch_gated_occurrence[Owner: UUID | str](
     before_settlement: Callable[[ScheduleOutcome], None] | None = None,
 ) -> GatedOccurrenceDispatchResult:
     claim_res, handle = host.start_occurrence(
-        request.owner,
+        request.host,
         request.occurrence_key,
         admitted_at=request.admitted_at,
         start=lambda record: _start_and_register_gated_child(
@@ -321,7 +321,7 @@ def dispatch_gated_occurrence[Owner: UUID | str](
             settlement=None,
         )
     settlement = _await_gated_child_and_settle(
-        host.occurrence_store(request.owner, settle_while_frozen=True),
+        host.occurrence_store(request.host, settle_while_frozen=True),
         handle,
         timeout_s=wait_timeout_s,
         process_control=process_control,

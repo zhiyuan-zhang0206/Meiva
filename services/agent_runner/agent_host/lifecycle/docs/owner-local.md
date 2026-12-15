@@ -723,7 +723,7 @@ before checking or reconciling occurrences. Other definitions and their read
 status remain as staged, including past cursors and old completed claims.
 
 Seed each Agent or machine schedule read scope in its owner staging transaction
-with `seed_owner_schedule_reads` and the verified legacy metadata. The seed
+with `seed_host_schedule_reads` and the verified legacy metadata. The seed
 covers every definition and can attest an empty scope. Keep the verified
 numeric aliases and frozen cursor. Import an existing error as the fixed
 `ScheduleError.IMPORTED` category when source diagnostics were withheld. An

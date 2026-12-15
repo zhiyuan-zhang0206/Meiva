@@ -22,14 +22,14 @@ from pydantic import (
 
 from base.api_contracts.web.placement import PlacementStatus
 from base.api_contracts.web.schedules import ScheduleRunView, TriggerKind
-from base.daemon.schedules.occurrence import CustodyGate, OccurrenceKey
-from base.daemon.schedules.owner_definition import OwnerScheduleDefinition, read_owner_schedules
-from base.daemon.schedules.owner_read import ScheduleReadRow, read_local_schedule_rows
-from base.daemon.schedules.owner_read_store import (
+from base.daemon.schedules.host_definition import HostScheduleDefinition, read_host_schedules
+from base.daemon.schedules.host_read import ScheduleReadRow, read_local_schedule_rows
+from base.daemon.schedules.host_read_store import (
     ScheduleOutcome,
     ScheduleReadUnavailableError,
     ScheduleRuntimeRun,
 )
+from base.daemon.schedules.occurrence import CustodyGate, OccurrenceKey
 
 HOST_SCHEDULES_LIST_PATH = "/owner-local/host-schedules"
 HOST_SCHEDULES_ITEM_PATH = "/owner-local/host-schedules/item"
@@ -172,7 +172,7 @@ def dump_runs_json(runs: tuple[ScheduleRunView, ...]) -> bytes:
 
 
 def _read_row_meta(
-    read_row: ScheduleReadRow | None, definition: OwnerScheduleDefinition, prefix: str
+    read_row: ScheduleReadRow | None, definition: HostScheduleDefinition, prefix: str
 ) -> tuple[str, str | None, str, str | None, datetime | None, datetime | None, int | None]:
     if read_row is None:
         fallback_status = "scheduled" if definition.enabled else "stopped"
@@ -198,7 +198,7 @@ def _read_row_meta(
 
 
 def format_local_entry(
-    definition: OwnerScheduleDefinition,
+    definition: HostScheduleDefinition,
     read_row: ScheduleReadRow | None,
     *,
     host: str,
@@ -252,14 +252,14 @@ def read_entries_from_conn(
     generation: int,
     paused: bool,
 ) -> tuple[HostScheduleEntry, ...]:
-    definitions = read_owner_schedules(conn)
+    definitions = read_host_schedules(conn)
     if not definitions:
         return ()
     try:
         facts = read_local_schedule_rows(
             conn,
             machine=host,
-            owner_agent_id=alias,
+            host_agent_id=alias,
             generation=generation,
             paused=paused,
         )
