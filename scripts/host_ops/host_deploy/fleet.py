@@ -15,7 +15,7 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 
 from .contracts import Clock
-from .launchd import LAUNCHD_GRACEFUL_RESTART_SH
+from .launchd import LAUNCHD_SIGTERM_RESTART_SH
 
 _HEX_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 _SAFE_TOKEN_RE = re.compile(r"^[A-Za-z0-9._:/@-]+$")
@@ -365,7 +365,7 @@ def _render_rollout_script(
         label_var=label_var,
         probe_url=probe_url,
         build_block=build_block,
-        restart_funcs=LAUNCHD_GRACEFUL_RESTART_SH,
+        restart_funcs=LAUNCHD_SIGTERM_RESTART_SH,
     )
 
 

@@ -7,14 +7,14 @@ from typing import Final
 from .contracts import Monotonic, Sleep, SubprocessRunner
 
 _log = logging.getLogger(__name__)
-_DEFAULT_GRACEFUL_TIMEOUT_S: Final[float] = 30.0
+_DEFAULT_SIGTERM_TIMEOUT_S: Final[float] = 30.0
 _DEFAULT_POLL_S: Final[float] = 0.25
 _PID_RE: Final[re.Pattern[str]] = re.compile(r"^\s*pid\s*=\s*(\d+)\b", re.MULTILINE)
 _NOT_RUNNING_RE: Final[re.Pattern[str]] = re.compile(
     r"^\s*state\s*=\s*not running(?:\s|$)", re.MULTILINE
 )
 
-LAUNCHD_GRACEFUL_RESTART_SH: Final[str] = """\
+LAUNCHD_SIGTERM_RESTART_SH: Final[str] = """\
 _launchctl_pid() {
   local svc="$1" out=""
   if ! out="$(launchctl print "$svc" 2>/dev/null)"; then
@@ -90,7 +90,7 @@ def graceful_restart_launchd_service(
     run_subprocess: SubprocessRunner,
     sleep: Sleep,
     monotonic: Monotonic,
-    graceful_timeout_s: float = _DEFAULT_GRACEFUL_TIMEOUT_S,
+    graceful_timeout_s: float = _DEFAULT_SIGTERM_TIMEOUT_S,
     poll_s: float = _DEFAULT_POLL_S,
 ) -> None:
     old_pid = query_launchctl_pid(target, run_subprocess)
