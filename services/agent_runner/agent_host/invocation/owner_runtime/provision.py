@@ -73,7 +73,7 @@ def provision(
     )
     for placement in placements:
         head = placement.chain[-1]
-        if head.agent != placement.agent or (head.owner_node == config.node) != placement.local:
+        if head.agent != placement.agent or (head.host_node == config.node) != placement.local:
             raise PeerContractError("placement head does not match its configured agent and role")
 
     trust = _install_membership(writes, documents)
@@ -144,7 +144,7 @@ def _seal_directory_only(
         current, chain = authority.read_placement_evidence(conn)
         if (
             not chain
-            or current.placement.owner_node != node.local_node
+            or current.placement.host_node != node.local_node
             or tuple(entry.chain()) != chain
         ):
             raise PeerContractError("directory-only Agent placement differs from staged custody")

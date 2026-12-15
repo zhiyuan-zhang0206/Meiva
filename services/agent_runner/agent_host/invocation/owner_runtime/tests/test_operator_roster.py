@@ -64,7 +64,7 @@ def _roster_fixture(home: Path) -> tuple[OwnerLocalWrites, tuple[OperatorPeerGra
         (home / str(agent)).mkdir()
         origin = signed_link(
             index=0,
-            owner=audience,
+            host=audience,
             kind=LinkKind.ORIGIN,
             previous=None,
             signer=OPERATOR,
@@ -274,7 +274,7 @@ async def test_route_and_roster_read_committed_snapshots_while_writers_hold_lock
         async with asyncio.timeout(1):
             _, placement, _ = await asyncio.to_thread(writes.read_route_snapshot, grant.agent)
             status, body, _ = await relay.live_roster(b"{}")
-        assert placement.owner_node == node.local_node
+        assert placement.host_node == node.local_node
         assert status == 200
         payload = TypeAdapter(_Roster).validate_json(body)
         assert [row["agent"] for row in payload["agents"]] == [grant.agent]

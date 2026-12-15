@@ -145,7 +145,7 @@ class AgentPeerCalls:
     ) -> _Reply:
         def prepare() -> tuple[str, AgentCall, AgentMessagePacket | None]:
             trust, placement, _ = self.writes.read_route_snapshot(target)
-            node = placement.owner_node
+            node = placement.host_node
             if node is None:
                 raise NotCurrentOwnerError("Agent operation requires a known target owner")
             query = AgentCall(
@@ -183,7 +183,7 @@ class AgentPeerCalls:
         reply = await self.exchange(packet)
         trust, current, _ = await asyncio.to_thread(self.writes.read_route_snapshot, target)
         if (
-            (current.owner_node, current.generation) != (node, query.generation)
+            (current.host_node, current.generation) != (node, query.generation)
             or (reply.envelope.agent, reply.envelope.sender_node, reply.envelope.generation)
             != (target, node, query.generation)
             or reply.placement
@@ -284,7 +284,7 @@ class AgentPeerCalls:
             held = _known_placement(self.writes, verified.agent)
             offered = verify_placement_chain(trust, held=held, chain=reply.placement)
             if reply.placement[0].kind is not LinkKind.BIRTH or (
-                offered.owner_node,
+                offered.host_node,
                 offered.generation,
             ) != (target_node, 0):
                 raise PeerContractError("Remote spawn reply does not prove a valid child birth")
@@ -353,7 +353,7 @@ class AgentPeerCalls:
             offered = verify_placement_chain(trust, held=held, chain=packet.placement)
             if offered.generation < held.generation or (
                 offered.generation,
-                offered.owner_node,
+                offered.host_node,
             ) != (packet.envelope.generation, packet.envelope.sender_node):
                 raise PeerContractError("Signed remote parent does not hold the current generation")
             if offered.generation > held.generation:

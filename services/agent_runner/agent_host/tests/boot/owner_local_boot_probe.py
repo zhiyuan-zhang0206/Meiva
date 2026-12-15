@@ -64,7 +64,7 @@ def _mount_test_ports(writes: OwnerLocalWrites) -> dict[tuple[str, str], RouteHa
                 (
                     signed_link(
                         index=0,
-                        owner="mba",
+                        host="mba",
                         kind=LinkKind.ORIGIN,
                         previous=None,
                         signer=OPERATOR,

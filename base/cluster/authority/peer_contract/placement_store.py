@@ -36,6 +36,7 @@ class AgentAuthorityStore:
     def create_schema(self, connection: Connection) -> None:
         self._require_transaction(connection)
         _ = connection.execute("""
+            -- domain-owner-ok: SQLite table/column names (placement_link.owner_node, owner_authority) are preserved until Wave 2B migration
             CREATE TABLE IF NOT EXISTS placement_link (
                 generation INTEGER PRIMARY KEY CHECK (generation >= 0),
                 digest TEXT NOT NULL,
@@ -78,8 +79,8 @@ class AgentAuthorityStore:
             case _:
                 raise PeerContractError("agent authority scope is missing or malformed")
 
-        owner_node, digests = self._read_prefix(connection)
-        prefix = PlacementPrefix(self.cluster_id, self.agent, owner_node, digests)
+        host_node, digests = self._read_prefix(connection)
+        prefix = PlacementPrefix(self.cluster_id, self.agent, host_node, digests)
         if generation is None and status is None and not digests:
             return AuthorityState(prefix, local_node=self.local_node)
         if (
@@ -119,8 +120,8 @@ class AgentAuthorityStore:
             chain.append(link)
         if tuple(link.digest() for link in chain) != state.placement.digests:
             raise PeerContractError("signed placement evidence does not match the committed prefix")
-        if chain and chain[-1].owner_node != state.placement.owner_node:
-            raise PeerContractError("signed placement evidence does not match the committed owner")
+        if chain and chain[-1].host_node != state.placement.host_node:
+            raise PeerContractError("signed placement evidence does not match the committed host")
         return state, tuple(chain)
 
     def activate(
@@ -150,7 +151,7 @@ class AgentAuthorityStore:
     def seal_directory_only(self, connection: Connection, *, trust: ClusterTrust) -> None:
         current, chain = self.read_placement_evidence(connection)
         if (
-            current.placement.owner_node != self.local_node
+            current.placement.host_node != self.local_node
             or len(chain) != 1
             or chain[0].kind is not LinkKind.ORIGIN
         ):
@@ -174,19 +175,19 @@ class AgentAuthorityStore:
             "SELECT generation, digest, owner_node FROM placement_link ORDER BY generation"
         )
         digests: list[str] = []
-        head_owner: str | None = None
+        head_host: str | None = None
         for expected, row in enumerate(object_sequence(rows.fetchall())):
             match row:
-                case (int() as generation, str() as digest, str() as owner) if (
+                case (int() as generation, str() as digest, str() as host) if (
                     generation == expected
                 ):
                     digests.append(digest)
-                    head_owner = owner
+                    head_host = host
                 case _:
                     raise PeerContractError(
                         "accepted placement is missing a generation or is malformed"
                     )
-        return head_owner, tuple(digests)
+        return head_host, tuple(digests)
 
     def _write_update(
         self,
@@ -207,7 +208,7 @@ class AgentAuthorityStore:
                     (
                         link.generation,
                         link.digest(),
-                        link.owner_node,
+                        link.host_node,
                         payload,
                         link.signature,
                         body_digest(payload + link.signature),

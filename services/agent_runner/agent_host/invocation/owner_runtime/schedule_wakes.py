@@ -66,7 +66,7 @@ class ScheduleWakeDelivery:
             raise HostScheduleConfigurationError("machine wake requires the original node")
         try:
             _, route, _ = self.writes.read_route_snapshot(wake.agent)
-            if route.owner_node != owner:
+            if route.host_node != owner:
                 raise NotCurrentOwnerError("machine wake target must be on the same node")
             _ = self.writes.accept(
                 InboundRequest(

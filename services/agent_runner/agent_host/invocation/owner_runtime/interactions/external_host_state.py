@@ -249,7 +249,7 @@ def cluster_host_node(
 ) -> str | None:
     try:
         _, place, _ = writes.read_route_snapshot(cluster_uuid)
-        return place.owner_node
+        return place.host_node
     except NotCurrentOwnerError:
         with open_db() as conn:
             for summary in read_cluster_agent_summaries(conn):

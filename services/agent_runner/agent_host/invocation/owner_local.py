@@ -113,7 +113,7 @@ class OwnerLocalWrites:
             raise NotCurrentOwnerError(f"no known placement for agent {target}")
         with read_transaction(database, timeout_s=self.node.timeout_s) as conn:
             state, chain = self._authority(target).read_placement_evidence(conn)
-        if state.placement.owner_node is None:
+        if state.placement.host_node is None:
             raise NotCurrentOwnerError(f"no known placement for agent {target}")
         return state.placement, chain
 
@@ -138,7 +138,7 @@ class OwnerLocalWrites:
                     continue
                 with read_transaction(database, timeout_s=self.node.timeout_s) as conn:
                     state = self._authority(agent).read(conn)
-                    if state.placement.owner_node != self.node.local_node:
+                    if state.placement.host_node != self.node.local_node:
                         continue
                     row = project(agent, conn, state)
             except (NotCurrentOwnerError, OSError, SQLiteError, ValueError) as error:
@@ -310,7 +310,7 @@ class OwnerLocalWrites:
                 if (
                     state.status is AuthorityStatus.DIRECTORY_ONLY
                     or not chain
-                    or state.placement.owner_node != self.node.local_node
+                    or state.placement.host_node != self.node.local_node
                 ):
                     raise NotCurrentOwnerError(f"agent {agent} is owned by another node")
                 yield conn, database.parent, chain
@@ -448,7 +448,7 @@ class OwnerLocalWrites:
         )
 
     def _custody(self, state: AuthorityState) -> CustodyGate:
-        is_owner = state.placement.owner_node == self.node.local_node and state.status in {
+        is_owner = state.placement.host_node == self.node.local_node and state.status in {
             AuthorityStatus.ACTIVE,
             AuthorityStatus.FROZEN,
         }
@@ -459,7 +459,7 @@ class OwnerLocalWrites:
     def _require_local_head(self, state: AuthorityState) -> None:
         if (
             state.status not in {AuthorityStatus.ACTIVE, AuthorityStatus.FROZEN}
-            or state.placement.owner_node != self.node.local_node
+            or state.placement.host_node != self.node.local_node
         ):
             raise NotCurrentOwnerError(
                 f"agent {state.placement.agent} has no active owner here; re-route"

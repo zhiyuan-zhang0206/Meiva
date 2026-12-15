@@ -277,7 +277,7 @@ def _seed_sqlite_schedule(
 def _setup_agent_db(writes: OwnerLocalWrites, node: str, *, schedule_id: int) -> str:
     agent_db = writes.node.agent_state_dir / str(AGENT) / "agent.db"
     agent_db.parent.mkdir(parents=True, exist_ok=True)
-    link = signed_link(index=0, owner=node, kind=LinkKind.BIRTH, previous=None, signer=node)
+    link = signed_link(index=0, host=node, kind=LinkKind.BIRTH, previous=None, signer=node)
     with write_transaction(agent_db, darwin=False, timeout_s=5.0) as conn:
         install_inbox_schema(conn)
     writes.activate(AGENT, (link,))

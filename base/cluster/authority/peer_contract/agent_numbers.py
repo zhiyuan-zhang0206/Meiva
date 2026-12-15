@@ -41,6 +41,7 @@ class AgentNumberStore:
         _ = self.source.alias(self.node, 0)
 
     def initialize(self, conn: Connection) -> None:
+        # domain-owner-ok: SQLite table names (owner_agent_number_head, owner_agent_numbers, owner_remote_agent_numbers) are preserved until Wave 2B migration
         _ = conn.execute("""
             CREATE TABLE IF NOT EXISTS owner_agent_number_head (
                 singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
