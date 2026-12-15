@@ -217,8 +217,13 @@ def test_activate_drains_backs_up_flips_and_auto_rollbacks(tmp_path: Path) -> No
         _ = unhealthy.activate("v3", force=True, health_timeout_s=0.5, poll_s=0.25)
 
     assert (home / "current").resolve() == (home / "releases" / "v2").resolve()
-    assert len(restarts) == 2
-    assert restarts[0].startswith(f"launchctl kickstart -k gui/{os.geteuid()}/")
+    target = f"gui/{os.geteuid()}/com.meiva.agent-host"
+    assert restarts == [
+        f"launchctl print {target}",
+        f"launchctl kickstart {target}",
+        f"launchctl print {target}",
+        f"launchctl kickstart {target}",
+    ]
     status_doc = _OBJ.validate_json((home / "state" / "deploy-runs" / "v3.json").read_bytes())
     assert status_doc["status"] == "rolled_back"
 
@@ -298,6 +303,65 @@ def test_backups_and_drain_scope_to_active_configured_agents(tmp_path: Path) -> 
     backup_agents = home / "state" / "backups" / "scoped" / "agents"
     assert (backup_agents / "0190a000-0000-7000-8000-000000000001" / "agent.db").is_file()
     assert not (backup_agents / "0190a000-0000-7000-8000-000000000099").exists()
+
+
+def test_node_deploy_graceful_restart_on_activate_and_rollback(tmp_path: Path) -> None:
+    home = tmp_path / "host"
+    user_home = tmp_path / "user"
+    user_home.mkdir()
+    home.mkdir()
+    config = home / "node.json"
+    _ = config.write_text('{"node":"mini"}', encoding="utf-8")
+
+    src1 = _make_source(tmp_path, "repo-v1")
+    src2 = _make_source(tmp_path, "repo-v2")
+    calls: list[list[str]] = []
+    running_pid: list[int | None] = [8801]
+    mono = [0.0]
+
+    def fake_run(args: Sequence[str], _env: dict[str, str] | None) -> tuple[int, str]:
+        if "-c" in args:
+            return 0, ""
+        calls.append(list(args))
+        if args[:2] == ["launchctl", "print"]:
+            pid = running_pid[0]
+            return (
+                (0, f"\tstate = running\n\tpid = {pid}\n")
+                if pid
+                else (0, "\tstate = not running\n")
+            )
+        if args[:3] == ["launchctl", "kill", "SIGTERM"]:
+            running_pid[0] = None
+        elif args[:2] == ["launchctl", "kickstart"]:
+            running_pid[0] = (running_pid[0] or 8801) + 1
+        return 0, ""
+
+    deployer = NodeDeployer(
+        home=home,
+        config_path=config,
+        user_home=user_home,
+        port=18281,
+        uid=501,
+        monotonic=lambda: mono[0],
+        sleep=lambda secs: mono.__setitem__(0, mono[0] + secs),
+        run_subprocess=fake_run,
+        probe_url=lambda _url, _t: True,
+    )
+    _ = deployer.stage(src1, release_id="v1")
+    _ = deployer.activate("v1", force=True)
+    _ = deployer.stage(src2, release_id="v2")
+    _ = deployer.activate("v2", force=True)
+    calls.clear()
+    running_pid[0] = 9901
+    _ = deployer.rollback()
+
+    assert calls == [
+        ["launchctl", "print", "gui/501/com.meiva.agent-host"],
+        ["launchctl", "kill", "SIGTERM", "gui/501/com.meiva.agent-host"],
+        ["launchctl", "print", "gui/501/com.meiva.agent-host"],
+        ["launchctl", "kickstart", "gui/501/com.meiva.agent-host"],
+    ]
+    assert not any("-k" in cmd for cmd in calls)
 
 
 def test_stage_sha_and_prune_preserves_current_and_previous(tmp_path: Path) -> None:
