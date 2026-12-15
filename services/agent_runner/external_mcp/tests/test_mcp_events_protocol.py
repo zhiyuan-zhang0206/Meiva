@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 from datetime import timedelta
 
 import httpx
+import pytest
 from pydantic import TypeAdapter
 
 from base.host.boundary.json_values import is_object_dict
@@ -44,6 +46,8 @@ async def test_mcp_events_discovery_and_list_unit() -> None:
         init_resp = await _rpc(client, 1, "initialize", {"protocolVersion": "2026-07-28"}, hdrs)
         init_result = OBJ.validate_python(init_resp["result"])
         assert init_result["protocolVersion"] == "2026-07-28"
+        init_nov = await _rpc(client, 11, "initialize", {"protocolVersion": "2025-11-25"}, hdrs)
+        assert OBJ.validate_python(init_nov["result"])["protocolVersion"] == "2025-11-25"
         caps = OBJ.validate_python(init_result["capabilities"])
         assert caps["events"] == {}
         assert "experimental" not in caps
@@ -85,7 +89,14 @@ async def test_mcp_events_rejects_invalid_secret_ttl_and_agent_unit() -> None:
         _ = await call_tool(
             client, 10, "claim_identity", {"client_name": "a1", "label": "Agent 1"}, session_hdrs
         )
-        for bad_secret in ("not-whsec", "whsec_***", _whsec(23), _whsec(65)):
+        for bad_secret in (
+            "not-whsec",
+            "whsec_***",
+            "whsec_" + ("A" * 33),
+            _whsec(23),
+            _whsec(23).rstrip("="),
+            _whsec(65),
+        ):
             bad_resp = await _rpc(
                 client,
                 11,
@@ -394,3 +405,98 @@ async def test_mcp_events_rotation_truncation_expiry_and_retry_unit() -> None:
         now_box[0] = now_box[0] + timedelta(seconds=61)
         _ = await backend.deliver_inbox(agent_uuid, "after expiry", inbox_id=11)
         assert delivered == []
+
+
+async def test_mcp_events_fake_ip_ergonomics_and_sanitized_logs_unit(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def handler(req: httpx.Request) -> httpx.Response:
+        body = OBJ.validate_python(json.loads(req.content.decode("utf-8")))
+        if is_object_dict(body) and body.get("type") == "verification":
+            return httpx.Response(200, json={"challenge": body["challenge"]})
+        return httpx.Response(202)
+
+    caplog.set_level(logging.WARNING)
+    hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
+
+    app_default, _now, _backend = make_unit_app(
+        webhook_transport=httpx.MockTransport(handler),
+        resolve_host=lambda _h: ("198.18.0.48",),
+    )
+    async with httpx.AsyncClient(
+        base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app_default)
+    ) as client:
+        session_hdrs = await init_session(client, hdrs)
+        _ = await call_tool(
+            client, 1, "claim_identity", {"client_name": "dot", "label": "Dot"}, session_hdrs
+        )
+        rejected = await _rpc(
+            client,
+            2,
+            "events/subscribe",
+            {
+                "name": "inbox.message_received",
+                "delivery": {
+                    "mode": "webhook",
+                    "url": "https://chatgpt.com/secret-path?tok=secret-q",
+                    "secret": _whsec(32),
+                },
+            },
+            session_hdrs,
+        )
+        assert OBJ.validate_python(rejected["error"])["code"] == -32602
+
+    caplog.clear()
+    unpadded_secret = _whsec(25).rstrip("=")
+    app_optin, _now2, backend2 = make_unit_app(
+        webhook_transport=httpx.MockTransport(handler),
+        allow_fake_ip_webhooks=True,
+        resolve_host=lambda _h: ("198.18.0.48",),
+    )
+    async with httpx.AsyncClient(
+        base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app_optin)
+    ) as client:
+        session_hdrs = await init_session(client, hdrs)
+        claimed = await call_tool(
+            client, 1, "claim_identity", {"client_name": "dot2", "label": "Dot2"}, session_hdrs
+        )
+        agent_uuid = str(OBJ.validate_python(claimed["structuredContent"])["uuid"])
+        sub = await _rpc(
+            client,
+            3,
+            "events/subscribe",
+            {
+                "name": "inbox.message_received",
+                "arguments": {"agent_uuid": "   "},
+                "delivery": {
+                    "mode": "webhook",
+                    "url": "https://chatgpt.com/secret-path?tok=secret-q",
+                    "secret": unpadded_secret,
+                },
+            },
+            session_hdrs,
+        )
+        assert str(OBJ.validate_python(sub["result"])["id"]).startswith("sub_")
+        _ = await backend2.deliver_inbox(agent_uuid, "hello", inbox_id=1)
+
+        literal_rejected = await _rpc(
+            client,
+            4,
+            "events/subscribe",
+            {
+                "name": "inbox.message_received",
+                "delivery": {
+                    "mode": "webhook",
+                    "url": "https://198.18.0.48/cb",
+                    "secret": unpadded_secret,
+                },
+            },
+            session_hdrs,
+        )
+        assert OBJ.validate_python(literal_rejected["error"])["code"] == -32602
+
+    joined_logs = "\n".join(rec.getMessage() for rec in caplog.records)
+    assert "host=chatgpt.com" in joined_logs
+    assert "Webhook delivery ok" in joined_logs
+    for sensitive in ("secret-path", "secret-q", "whsec_", unpadded_secret):
+        assert sensitive not in joined_logs

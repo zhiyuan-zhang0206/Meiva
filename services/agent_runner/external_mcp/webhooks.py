@@ -27,6 +27,17 @@ from ._validation import McpEventParams
 _log = logging.getLogger(__name__)
 _MAX_BUFFER_SIZE = 500
 _VERIFY_CACHE_TTL = timedelta(seconds=300)
+_FAKE_IP_NET = ipaddress.ip_network("198.18.0.0/15")
+_CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
+
+
+def safe_url_host(raw_url: object) -> str:
+    if not isinstance(raw_url, str) or not raw_url.strip():
+        return "<unknown>"
+    try:
+        return urlparse(raw_url.strip()).hostname or "<unknown>"
+    except ValueError:
+        return "<invalid>"
 
 
 class CallbackEndpointError(RuntimeError):
@@ -37,16 +48,22 @@ class CallbackEndpointError(RuntimeError):
         super().__init__(message)
 
 
-def _is_disallowed_ip(raw_ip: str, *, allow_loopback: bool) -> bool:
+def _is_disallowed_ip(raw_ip: str, *, allow_loopback: bool, allow_fake_ip: bool = False) -> bool:
     addr = ipaddress.ip_address(raw_ip)
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
     if addr.is_loopback:
         return not allow_loopback
+    if allow_fake_ip and isinstance(addr, ipaddress.IPv4Address) and addr in _FAKE_IP_NET:
+        return False
     return (
         addr.is_private
         or addr.is_link_local
         or addr.is_multicast
         or addr.is_reserved
         or addr.is_unspecified
+        or (isinstance(addr, ipaddress.IPv4Address) and addr in _CGNAT_NET)
+        or not addr.is_global
     )
 
 
@@ -69,6 +86,7 @@ def validate_webhook_url(
     url: str,
     *,
     allow_loopback: bool = False,
+    allow_fake_ip: bool = False,
     resolve_host: Callable[[str], Sequence[str]] | None = None,
 ) -> str:
     cleaned = url.strip()
@@ -91,7 +109,7 @@ def validate_webhook_url(
         ip_literal = None
 
     if ip_literal is not None:
-        if _is_disallowed_ip(str(ip_literal), allow_loopback=allow_loopback):
+        if _is_disallowed_ip(str(ip_literal), allow_loopback=allow_loopback, allow_fake_ip=False):
             raise ValueError(f"Webhook IP address is forbidden: {hostname}")
         return cleaned
 
@@ -103,7 +121,7 @@ def validate_webhook_url(
     if not resolved:
         raise ValueError(f"Webhook host resolved to no addresses: {hostname!r}")
     for candidate in resolved:
-        if _is_disallowed_ip(candidate, allow_loopback=allow_loopback):
+        if _is_disallowed_ip(candidate, allow_loopback=allow_loopback, allow_fake_ip=allow_fake_ip):
             raise ValueError(f"Webhook host {hostname!r} resolved to forbidden IP {candidate}")
     return cleaned
 
@@ -186,6 +204,7 @@ class EventHub:
     clock: Callable[[], datetime]
     http_client: httpx.AsyncClient | None = None
     allow_loopback_webhooks: bool = False
+    allow_fake_ip_webhooks: bool = False
     resolve_host: Callable[[str], Sequence[str]] | None = None
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     retry_base_s: float = 0.5
@@ -288,27 +307,15 @@ class EventHub:
             raise RuntimeError("EventHub.mint_secret must be injected for webhook operations")
         return self.mint_secret()
 
-    async def verify_webhook_endpoint(
+    async def _post_verification(
         self,
         *,
-        principal: str,
-        url: str,
+        validated_url: str,
         secret: str,
         subscription_id: str,
-        resolve_host: Callable[[str], Sequence[str]] | None = None,
+        now: datetime,
     ) -> None:
-        now = self.clock().astimezone(UTC)
-        cache_key = (principal, url)
-        cached_until = self._verified_cache.get(cache_key)
-        if cached_until is not None and cached_until > now:
-            return
-        effective_resolver = resolve_host or self.resolve_host
-        try:
-            validated_url = validate_webhook_url(
-                url, allow_loopback=self.allow_loopback_webhooks, resolve_host=effective_resolver
-            )
-        except ValueError as exc:
-            raise CallbackEndpointError("http_error", str(exc)) from exc
+        host = safe_url_host(validated_url)
         challenge = self._require_mint_secret()
         msg_id = f"msg_verification_{self._require_mint_secret()}"
         timestamp = str(int(now.timestamp()))
@@ -322,6 +329,7 @@ class EventHub:
             "webhook-signature": sign_webhook_payload(secret, msg_id, timestamp, body),
             "X-MCP-Subscription-Id": subscription_id,
         }
+        _log.warning("Webhook verification start sub_id=%s host=%s", subscription_id, host)
         try:
             async with self._client_session() as client:
                 response = await client.post(
@@ -332,13 +340,31 @@ class EventHub:
                     timeout=10.0,
                 )
         except httpx.TimeoutException as exc:
+            _log.warning(
+                "Webhook verification timeout sub_id=%s host=%s error_type=%s",
+                subscription_id,
+                host,
+                type(exc).__name__,
+            )
             raise CallbackEndpointError(
-                "timeout", f"Webhook verification timed out: {exc}"
+                "timeout", f"Webhook verification timed out: {type(exc).__name__}"
             ) from exc
         except (httpx.HTTPError, OSError) as exc:
+            _log.warning(
+                "Webhook verification error sub_id=%s host=%s error_type=%s",
+                subscription_id,
+                host,
+                type(exc).__name__,
+            )
             raise CallbackEndpointError(
-                "http_error", f"Webhook verification failed: {exc}"
+                "http_error", f"Webhook verification failed: {type(exc).__name__}"
             ) from exc
+        _log.warning(
+            "Webhook verification response sub_id=%s host=%s status=%d",
+            subscription_id,
+            host,
+            response.status_code,
+        )
         if not 200 <= response.status_code < 300:
             raise CallbackEndpointError(
                 "http_error", f"Webhook verification returned HTTP {response.status_code}"
@@ -346,14 +372,67 @@ class EventHub:
         try:
             parsed = object_of(response.json)
         except (ValueError, TypeError) as exc:
+            _log.warning(
+                "Webhook verification invalid JSON sub_id=%s host=%s",
+                subscription_id,
+                host,
+            )
             raise CallbackEndpointError(
                 "challenge_failed", "Webhook verification response was not valid JSON"
             ) from exc
         echoed = parsed.get("challenge") if is_object_dict(parsed) else None
         if not isinstance(echoed, str) or not hmac.compare_digest(echoed, challenge):
+            _log.warning(
+                "Webhook verification challenge mismatch sub_id=%s host=%s",
+                subscription_id,
+                host,
+            )
             raise CallbackEndpointError(
                 "challenge_failed", "Webhook verification challenge did not match"
             )
+        _log.warning("Webhook verification ok sub_id=%s host=%s", subscription_id, host)
+
+    async def verify_webhook_endpoint(
+        self,
+        *,
+        principal: str,
+        url: str,
+        secret: str,
+        subscription_id: str,
+        resolve_host: Callable[[str], Sequence[str]] | None = None,
+    ) -> None:
+        now = self.clock().astimezone(UTC)
+        cache_key = (principal, url)
+        cached_until = self._verified_cache.get(cache_key)
+        if cached_until is not None and cached_until > now:
+            _log.warning(
+                "Webhook verification cache hit sub_id=%s host=%s",
+                subscription_id,
+                safe_url_host(url),
+            )
+            return
+        effective_resolver = resolve_host or self.resolve_host
+        try:
+            validated_url = validate_webhook_url(
+                url,
+                allow_loopback=self.allow_loopback_webhooks,
+                allow_fake_ip=self.allow_fake_ip_webhooks,
+                resolve_host=effective_resolver,
+            )
+        except ValueError as exc:
+            _log.warning(
+                "Webhook verification SSRF rejected sub_id=%s host=%s reason=%s",
+                subscription_id,
+                safe_url_host(url),
+                exc,
+            )
+            raise CallbackEndpointError("http_error", str(exc)) from exc
+        await self._post_verification(
+            validated_url=validated_url,
+            secret=secret,
+            subscription_id=subscription_id,
+            now=now,
+        )
         self._verified_cache[cache_key] = now + _VERIFY_CACHE_TTL
 
     async def _handle_gone(self, subscription_id: str) -> None:
@@ -372,15 +451,25 @@ class EventHub:
             return None
         if not target.hmac_secret or not target.webhook_url:
             return None
-        if not self.allow_loopback_webhooks or self.resolve_host is not None:
+        if (
+            not self.allow_loopback_webhooks
+            or self.resolve_host is not None
+            or self.allow_fake_ip_webhooks
+        ):
             try:
                 _ = validate_webhook_url(
                     target.webhook_url,
                     allow_loopback=self.allow_loopback_webhooks,
+                    allow_fake_ip=self.allow_fake_ip_webhooks,
                     resolve_host=self.resolve_host,
                 )
             except ValueError as exc:
-                _log.warning("Skipping webhook %s due to SSRF check: %s", target.id, exc)
+                _log.warning(
+                    "Skipping webhook sub_id=%s host=%s due to SSRF check: %s",
+                    target.id,
+                    safe_url_host(target.webhook_url),
+                    exc,
+                )
                 return None
         event_id = f"evt_{self._require_mint_secret()}"
         body = McpEventParams.build_webhook_body(
@@ -415,22 +504,56 @@ class EventHub:
             ),
             "X-MCP-Subscription-Id": target_id,
         }
+        host = safe_url_host(url)
         try:
             response = await client.post(
                 url, content=body, headers=headers, follow_redirects=False, timeout=10.0
             )
         except httpx.HTTPError as exc:
-            _log.warning("Webhook delivery failed for %s: %s", target_id, exc)
+            _log.warning(
+                "Webhook delivery failed sub_id=%s host=%s event_id=%s error_type=%s",
+                target_id,
+                host,
+                event_id,
+                type(exc).__name__,
+            )
             return "retry"
         if 200 <= response.status_code < 300:
+            _log.warning(
+                "Webhook delivery ok sub_id=%s host=%s event_id=%s status=%d",
+                target_id,
+                host,
+                event_id,
+                response.status_code,
+            )
             return "ok"
         if response.status_code == 410:
+            _log.warning(
+                "Webhook delivery gone sub_id=%s host=%s event_id=%s status=410",
+                target_id,
+                host,
+                event_id,
+            )
             await self._handle_gone(target_id)
             return "stop"
         if response.status_code == 413 or (
             400 <= response.status_code < 500 and response.status_code not in {408, 429}
         ):
+            _log.warning(
+                "Webhook delivery stopped sub_id=%s host=%s event_id=%s status=%d",
+                target_id,
+                host,
+                event_id,
+                response.status_code,
+            )
             return "stop"
+        _log.warning(
+            "Webhook delivery retry sub_id=%s host=%s event_id=%s status=%d",
+            target_id,
+            host,
+            event_id,
+            response.status_code,
+        )
         return "retry"
 
     async def _deliver_one_target(

@@ -758,15 +758,21 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
     over = apply_external_runtime_overrides(
         cfg,
         issuer_url="https://mini.example.ts.net/",
+        allow_fake_ip_webhooks=True,
         environ={"MEIVA_MEMORY_SEARCH_URI": "http://127.0.0.1:8290/"},
     )
-    assert (over.external_mcp_issuer_url, over.memory_search_uri) == (
+    assert (
+        over.external_mcp_issuer_url,
+        over.external_mcp_allow_fake_ip_webhooks,
+        over.memory_search_uri,
+    ) == (
         "https://mini.example.ts.net",
+        True,
         "http://127.0.0.1:8290",
     )
     sub_tmp = tmp_path / "b"
     _app, bridge, _reg = _setup_bridge_app(sub_tmp)
-    _b2, router = build_external_mcp_router(
+    b2, router = build_external_mcp_router(
         state_dir=sub_tmp / "host" / "state",
         local_node="mini",
         darwin=False,
@@ -779,7 +785,9 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
         aliases=bridge.aliases,
         turns=bridge.turns,
         issuer_url=over.external_mcp_issuer_url,
+        allow_fake_ip_webhooks=over.external_mcp_allow_fake_ip_webhooks,
     )
+    assert b2.hub.allow_fake_ip_webhooks is True
     oauth_app = FastAPI()
     oauth_app.include_router(router)
     async with _mcp_client(oauth_app) as client:
