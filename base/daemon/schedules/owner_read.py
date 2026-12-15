@@ -297,6 +297,41 @@ def clear_schedule_configuration_error(
     return True
 
 
+def set_schedule_read_enabled(
+    conn: Connection,
+    previous: OwnerScheduleDefinition,
+    next_definition: OwnerScheduleDefinition,
+    generation: int,
+    *,
+    now: datetime,
+) -> None:
+    if now.utcoffset() is None:
+        raise ValueError("schedule update requires an aware timestamp")
+    scope = read_scope(conn)
+    if scope is None:
+        return
+    row = _read_entry(conn, previous.schedule_id)
+    if row is None or row.source_digest != _digest(previous) or scope[2] != generation:
+        raise ScheduleReadUnavailableError("schedule update lacks verified read metadata")
+    if row.status in {"completed", "cancelled"}:
+        raise ValueError(f"cannot change enabled state of a {row.status} schedule")
+    status: ScheduleStatus = "scheduled" if next_definition.enabled else "stopped"
+    changed = row.model_copy(
+        update={
+            "source_digest": _digest(next_definition),
+            "enabled": next_definition.enabled,
+            "next_launch_at": next_definition.next_launch_at,
+            "status": status,
+            "last_error": None if next_definition.enabled else row.last_error,
+            "updated_at": max(row.updated_at, now),
+        }
+    )
+    _ = conn.execute(
+        "UPDATE owner_schedule_read_entries SET payload=? WHERE schedule_id=?",
+        (changed.model_dump_json(), row.id),
+    )
+
+
 def record_schedule_configuration_error(
     conn: Connection,
     definition: OwnerScheduleDefinition,

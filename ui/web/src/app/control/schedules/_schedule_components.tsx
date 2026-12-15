@@ -10,7 +10,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Switch } from "@/components/ui/switch";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { useBrowser } from "@/lib/browser/browser-provider";
-import type { ScheduleSummary } from "@/lib/contracts/types";
+import type { NodeScheduleTarget, ScheduleSummary } from "@/lib/contracts/types";
 import { useWallDate } from "@/lib/format/now/use-wall-date";
 import { formatRelative } from "@/lib/format/time";
 import { cn } from "@/lib/format/utils";
@@ -18,6 +18,26 @@ import { FLEX } from "@/lib/layout/layout";
 import { useApi } from "@/lib/transport/transport-context";
 
 import { useSectionVisible } from "../visibility";
+
+export function scheduleRowKey(
+  schedule: Pick<ScheduleSummary, "id" | "schedule_key" | "host" | "scope" | "scope_agent">,
+): string {
+  if (schedule.schedule_key !== undefined) return schedule.schedule_key;
+  if (schedule.host !== undefined && schedule.scope !== undefined) {
+    return `${schedule.host}:${schedule.scope}:${schedule.scope_agent ?? ""}:${schedule.id}`;
+  }
+  return String(schedule.id);
+}
+
+export function nodeScheduleTarget(schedule: ScheduleSummary): NodeScheduleTarget | null {
+  if (schedule.host === undefined || schedule.scope === undefined) return null;
+  return {
+    host: schedule.host,
+    scope: schedule.scope,
+    id: schedule.id,
+    scope_agent: schedule.scope_agent ?? null,
+  };
+}
 
 function schedulePresentation(schedule: ScheduleSummary) {
   if (!schedule.enabled) {
@@ -111,6 +131,11 @@ export function ScheduleRow({
             <span className="inline-flex whitespace-nowrap rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
               {scopeLabel}
             </span>
+            {schedule.host !== undefined && (
+              <span className="inline-flex whitespace-nowrap rounded border border-border px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground">
+                {schedule.host}
+              </span>
+            )}
           </div>
         </TableCell>
         <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
@@ -171,16 +196,24 @@ function ScheduleDetail({ schedule }: { schedule: ScheduleSummary }) {
   const t = useTranslations("schedules");
   const now = useWallDate();
   const visible = useSectionVisible();
+  const rowKey = scheduleRowKey(schedule);
+  const target = nodeScheduleTarget(schedule);
   const logs = useQuery({
-    queryKey: ["schedule-logs", schedule.id],
-    queryFn: () => client.scheduleLogs(schedule.id),
+    queryKey: ["schedule-logs", rowKey],
+    queryFn: ({ signal }) =>
+      client.nodeSchedules && target !== null
+        ? client.nodeSchedules.logs(target, 200, signal)
+        : client.scheduleLogs(schedule.id),
     refetchInterval: 15_000,
     enabled: visible,
     staleTime: 0,
   });
   const runs = useQuery({
-    queryKey: ["schedule-runs", schedule.id],
-    queryFn: () => client.scheduleRuns(schedule.id),
+    queryKey: ["schedule-runs", rowKey],
+    queryFn: ({ signal }) =>
+      client.nodeSchedules && target !== null
+        ? client.nodeSchedules.runs(target, 50, signal)
+        : client.scheduleRuns(schedule.id),
     enabled: visible,
     staleTime: 0,
   });

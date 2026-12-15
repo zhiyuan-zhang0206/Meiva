@@ -6,7 +6,7 @@ import { systemHttpTransport } from "./system-transport";
 export { ApiError } from "./gateway/plans";
 export { MessageDeliveryUnknownError } from "./gateway/plans";
 export { API_BASE } from "./api-base";
-export type { Api } from "./gateway/api-factory";
+export type { Api, NodeSchedulesClient } from "./gateway/api-factory";
 
 export const assetUrl = (path: string): string => `${API_BASE}${path}`;
 

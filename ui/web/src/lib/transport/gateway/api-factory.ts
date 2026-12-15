@@ -25,7 +25,7 @@ import type {
   ReplySuggestionResponse,
 } from "../../contracts/types";
 import type { RuntimeTimelinePage } from "../../contracts/types";
-import type { LiveHostUsage, LiveSubscriptionBalances, NodeSystemStatus } from "../../contracts/types";
+import type { LiveHostUsage, LiveSubscriptionBalances, NodeSchedulesSnapshot, NodeScheduleTarget, NodeSystemStatus, ScheduleLogsView, ScheduleRunView, ScheduleSummary } from "../../contracts/types";
 import { isAgentStatus, projectAgentStatus } from "../../contracts/types";
 import { agentShellPath, backgroundTaskPath, commandsPath, inspectStatisticsPath, listAgentsPath } from "./routes/agent-routes";
 import { createControlApi } from "./api-control";
@@ -53,6 +53,17 @@ export interface FrozenInspectorReader {
   read(agentId: number, signal?: AbortSignal): Promise<FrozenInspectorFacts>;
 }
 
+export interface NodeSchedulesClient {
+  list(signal?: AbortSignal): Promise<NodeSchedulesSnapshot>;
+  get(target: NodeScheduleTarget, signal?: AbortSignal): Promise<ScheduleSummary>;
+  start(target: NodeScheduleTarget): Promise<ScheduleSummary>;
+  stop(target: NodeScheduleTarget): Promise<ScheduleSummary>;
+  runNow(target: NodeScheduleTarget): Promise<ScheduleSummary>;
+  delete(target: NodeScheduleTarget): Promise<{ status: string }>;
+  runs(target: NodeScheduleTarget, limit?: number, signal?: AbortSignal): Promise<ScheduleRunView[]>;
+  logs(target: NodeScheduleTarget, lines?: number, signal?: AbortSignal): Promise<ScheduleLogsView>;
+}
+
 export type Api = ReturnType<typeof createApi> & {
   readonly frozenInspector?: FrozenInspectorReader;
   readonly nodeStatus?: {
@@ -60,6 +71,7 @@ export type Api = ReturnType<typeof createApi> & {
     usage(hours: LiveHostUsage["window_hours"], signal?: AbortSignal): Promise<LiveHostUsage>;
     balances?(signal?: AbortSignal): Promise<LiveSubscriptionBalances>;
   };
+  readonly nodeSchedules?: NodeSchedulesClient;
 };
 
 // meiva:note

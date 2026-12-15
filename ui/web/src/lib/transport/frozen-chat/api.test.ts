@@ -116,3 +116,102 @@ describe("Node Status adapter", () => {
     await expect(api.nodeStatus.usage(0)).resolves.toEqual(populated);
   });
 });
+
+describe("Node Schedules adapter", () => {
+  const entry = {
+    schedule_key: "laptop-air:machine::1",
+    host: "laptop-air",
+    scope: "machine",
+    scope_agent: null,
+    id: 1,
+    name: "air-cleanup",
+    description: "cleanup",
+    command: "python schedule.py",
+    enabled: true,
+    status: "scheduled",
+    last_error: null,
+    created_at: null,
+    updated_at: null,
+    machine: "laptop-air",
+    agent_id: null,
+    created_by_agent_id: null,
+    plugin_name: null,
+    managed: true,
+    trigger_kind: "cron",
+    run_at: null,
+    cron_expr: "0 * * * *",
+    interval_seconds: null,
+    timezone: "UTC",
+    timeout_seconds: 600,
+    next_launch_at: "2099-01-01T00:00:00Z",
+    placement_status: "ok",
+    placement_reason: null,
+  };
+  const snapshot = {
+    observed_at: observedAt,
+    schedules: [entry],
+    unavailable_nodes: ["main-mini"],
+  };
+  const target = { host: "laptop-air", scope: "machine" as const, id: 1, scope_agent: null };
+
+  it("uses signed Node schedule routes and normalizes optional fields", async () => {
+    const { api, fetch } = setup((path) => {
+      if (path === "/api/node/schedules") return Promise.resolve(Response.json(snapshot));
+      if (path.startsWith("/api/node/schedules/runs")) {
+        return Promise.resolve(Response.json([
+          { id: 10, ran_at: observedAt, ok: true, agent_id: null, note: null, scheduled_for: observedAt },
+        ]));
+      }
+      if (path.startsWith("/api/node/schedules/logs")) {
+        return Promise.resolve(Response.json({ source: "latest", lines: ["ok"] }));
+      }
+      if (path.endsWith("/delete")) return Promise.resolve(Response.json({ status: "deleted" }));
+      if (path.endsWith("/stop")) return Promise.resolve(Response.json({ ...entry, enabled: false, status: "stopped" }));
+      return Promise.resolve(Response.json(entry));
+    });
+    await expect(api.nodeSchedules.list()).rejects.toMatchObject({ status: 401 });
+    await api.login("operator", "fixture");
+
+    const listed = await api.nodeSchedules.list();
+    expect(listed.unavailable_nodes).toEqual(["main-mini"]);
+    expect(listed.schedules[0]?.created_at).toBe(observedAt);
+    expect(listed.schedules[0]?.schedule_key).toBe("laptop-air:machine::1");
+
+    await expect(api.listSchedules()).resolves.toHaveLength(1);
+    await expect(api.nodeSchedules.get(target)).resolves.toMatchObject({
+      id: 1,
+      created_at: "1970-01-01T00:00:00Z",
+    });
+    const stopped = await api.nodeSchedules.stop(target);
+    expect(stopped.enabled).toBe(false);
+    await expect(api.nodeSchedules.start(target)).resolves.toMatchObject({ id: 1 });
+    await expect(api.nodeSchedules.runNow(target)).resolves.toMatchObject({ id: 1 });
+    await expect(api.nodeSchedules.delete({ ...target, scope: "external" })).resolves.toEqual({ status: "deleted" });
+    await expect(api.nodeSchedules.runs(target)).resolves.toHaveLength(1);
+    await expect(api.nodeSchedules.logs(target)).resolves.toEqual({ source: "latest", lines: ["ok"] });
+
+    expect(fetch.mock.calls.map(([path, init]) => [path, init.method])).toEqual([
+      ["/api/node/schedules", "GET"],
+      ["/api/node/schedules", "GET"],
+      ["/api/node/schedules/item?host=laptop-air&scope=machine&id=1", "GET"],
+      ["/api/node/schedules/stop", "POST"],
+      ["/api/node/schedules/start", "POST"],
+      ["/api/node/schedules/run-now", "POST"],
+      ["/api/node/schedules/delete", "POST"],
+      ["/api/node/schedules/runs?host=laptop-air&scope=machine&id=1&limit=50", "GET"],
+      ["/api/node/schedules/logs?host=laptop-air&scope=machine&id=1&lines=200", "GET"],
+    ]);
+  });
+
+  it("rejects duplicate schedule_key entries and invalid timestamps with 502", async () => {
+    const { api } = setup((path) => {
+      if (path.includes("/item?")) {
+        return Promise.resolve(Response.json({ ...entry, created_at: "not-a-timestamp" }));
+      }
+      return Promise.resolve(Response.json({ ...snapshot, schedules: [entry, entry] }));
+    });
+    await api.login("operator", "fixture");
+    await expect(api.nodeSchedules.list()).rejects.toMatchObject({ status: 502 });
+    await expect(api.nodeSchedules.get(target)).rejects.toMatchObject({ status: 502 });
+  });
+});

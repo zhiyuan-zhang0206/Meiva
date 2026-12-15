@@ -11,17 +11,21 @@ from base.daemon.schedules.owner_definition import (
     advance_owner_schedule,
     import_owner_schedule,
     install_owner_schedule_schema,
+    set_owner_schedule_enabled,
 )
 from base.daemon.schedules.owner_read import (
     ScheduleReadSeed,
     advance_schedule_read,
     read_local_schedule_rows,
     seed_owner_schedule_reads,
+    set_schedule_read_enabled,
 )
 from base.daemon.schedules.owner_read_store import (
     ScheduleError,
     ScheduleOutcome,
     ScheduleReadUnavailableError,
+    read_recent_schedule_runs,
+    record_schedule_admission,
     record_schedule_outcome,
 )
 from base.daemon.schedules.sqlite_store import (
@@ -172,3 +176,53 @@ def test_old_claim_without_admission_time_and_wrong_generation_refuse_read(tmp_p
         assert old.inserted
         with pytest.raises(ScheduleReadUnavailableError, match="no current run"):
             _ = _read(conn)
+
+
+def test_toggle_enabled_preserves_approval_digest_and_reads_recent_runs(tmp_path: Path) -> None:
+    path = tmp_path / "toggle.db"
+    definition = _definition()
+    original_approval = definition.approval_digest
+    with closing(sqlite3.connect(path)) as conn:
+        _ = conn.execute("BEGIN")
+        install_owner_schedule_schema(conn)
+        import_owner_schedule(conn, definition)
+        seed_owner_schedule_reads(
+            conn, machine="mini", owner_agent_id=None, generation=0, rows=(_seed(),)
+        )
+        toggled_at = _START + timedelta(minutes=5)
+        disabled = set_owner_schedule_enabled(conn, definition, enabled=False, now=toggled_at)
+        assert not disabled.enabled and disabled.next_launch_at is None
+        assert disabled.approval_digest == original_approval
+        set_schedule_read_enabled(conn, definition, disabled, 0, now=toggled_at)
+        stopped_view = _read(conn)
+        assert len(stopped_view.rows) == 1
+        assert not stopped_view.rows[0].enabled and stopped_view.rows[0].status == "stopped"
+        assert stopped_view.rows[0].next_launch_at is None
+
+        reenabled_at = toggled_at + timedelta(minutes=5)
+        enabled = set_owner_schedule_enabled(conn, disabled, enabled=True, now=reenabled_at)
+        assert enabled.enabled and enabled.next_launch_at == reenabled_at + timedelta(hours=1)
+        assert enabled.approval_digest == original_approval
+        set_schedule_read_enabled(conn, disabled, enabled, 0, now=reenabled_at)
+        scheduled_view = _read(conn)
+        assert scheduled_view.rows[0].enabled and scheduled_view.rows[0].status == "scheduled"
+        assert scheduled_view.rows[0].last_error is None
+        assert scheduled_view.rows[0].next_launch_at == reenabled_at + timedelta(hours=1)
+
+        k1 = OccurrenceKey("11", toggled_at)
+        k2 = OccurrenceKey("11", reenabled_at)
+        record_schedule_admission(conn, k1, 0, admitted_at=toggled_at)
+        record_schedule_outcome(
+            conn,
+            k1,
+            0,
+            finished_at=toggled_at + timedelta(seconds=2),
+            outcome=ScheduleOutcome.SUCCEEDED,
+        )
+        record_schedule_admission(conn, k2, 0, admitted_at=reenabled_at)
+        runs = read_recent_schedule_runs(conn, 11, limit=10)
+        assert [(r.nominal_fire_at, r.outcome) for r in runs] == [
+            (reenabled_at, None),
+            (toggled_at, ScheduleOutcome.SUCCEEDED),
+        ]
+        conn.commit()

@@ -3,8 +3,9 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { fakeBrowser, type FakeBrowser } from "@/lib/browser/testing";
-import type { ScheduleSummary, ScheduleView } from "@/lib/contracts/types";
-import { WallClockProvider } from "@/lib/transport/transport-context";
+import type { NodeScheduleTarget, ScheduleSummary, ScheduleView } from "@/lib/contracts/types";
+import type { NodeSchedulesClient } from "@/lib/transport/api";
+import { ApiProvider, WallClockProvider } from "@/lib/transport/transport-context";
 import { resetTransport, transport } from "@/test-support/fake-api";
 import { renderWithBrowser } from "@/test-support/render";
 
@@ -388,5 +389,131 @@ describe("Schedule 3-state status", () => {
 
     fireEvent.click(within(offlineRow).getByRole("button", { name: "Expand" }));
     expect(await screen.findByText("machine 'main-mini' is offline (3 failed probes)")).toBeTruthy();
+  });
+});
+
+describe("Node mode multi-host schedules", () => {
+  it("disambiguates colliding numeric IDs across hosts, routes controls by target, and shows unavailable_nodes", async () => {
+    const airMachine: ScheduleSummary = {
+      ...SCHEDULE,
+      id: 1,
+      schedule_key: "laptop-air:machine::1",
+      host: "laptop-air",
+      scope: "machine",
+      scope_agent: null,
+      name: "air-machine-job",
+      machine: "laptop-air",
+      managed: true,
+    };
+    const miniMachine: ScheduleSummary = {
+      ...SCHEDULE,
+      id: 1,
+      schedule_key: "main-mini:machine::1",
+      host: "main-mini",
+      scope: "machine",
+      scope_agent: null,
+      name: "mini-machine-job",
+      machine: "main-mini",
+      managed: true,
+    };
+    const miniExternal: ScheduleSummary = {
+      ...SCHEDULE,
+      id: 1,
+      schedule_key: "main-mini:external::1",
+      host: "main-mini",
+      scope: "external",
+      scope_agent: null,
+      name: "mini-external-job",
+      machine: "main-mini",
+      managed: false,
+    };
+    const stopMock = vi.fn().mockResolvedValue({ ...miniMachine, enabled: false, status: "stopped" });
+    const runNowMock = vi.fn().mockResolvedValue(airMachine);
+    const deleteMock = vi.fn().mockResolvedValue({ status: "deleted" });
+    const logsMock = vi.fn(({ host }: NodeScheduleTarget) =>
+      Promise.resolve({ source: "latest", lines: [`log-from-${host}`] }),
+    );
+    const nodeSchedules: NodeSchedulesClient = {
+      list: vi.fn().mockResolvedValue({
+        observed_at: "2026-12-15T10:00:00Z",
+        schedules: [airMachine, miniMachine, miniExternal],
+        unavailable_nodes: ["orphan-node"],
+      }),
+      get: vi.fn(),
+      start: vi.fn().mockResolvedValue(airMachine),
+      stop: stopMock,
+      runNow: runNowMock,
+      delete: deleteMock,
+      runs: vi.fn().mockResolvedValue([]),
+      logs: logsMock,
+    };
+    window.confirm = vi.fn(() => true);
+
+    renderWithBrowser(
+      <ApiProvider api={{ ...transport, nodeSchedules }}>
+        <WallClockProvider wallNow={() => Date.now()}>
+          <QueryClientProvider client={makeQc()}>
+            <SchedulesPanel />
+          </QueryClientProvider>
+        </WallClockProvider>
+      </ApiProvider>,
+    );
+
+    await screen.findByText("air-machine-job");
+    expect(screen.getByText("mini-machine-job")).toBeTruthy();
+    expect(screen.getByText("mini-external-job")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain("orphan-node");
+
+    const airRow = screen.getByText("air-machine-job").closest("tr")!;
+    const miniRow = screen.getByText("mini-machine-job").closest("tr")!;
+    const extRow = screen.getByText("mini-external-job").closest("tr")!;
+
+    expect(within(airRow).getByText("laptop-air")).toBeTruthy();
+    expect(within(miniRow).getByText("main-mini")).toBeTruthy();
+    expect(within(airRow).queryByRole("button", { name: "Delete" })).toBeNull();
+    expect(within(extRow).getByRole("button", { name: "Delete" })).toBeTruthy();
+
+    // Expanding airRow only loads and displays air logs, never colliding with miniRow id=1
+    fireEvent.click(within(airRow).getByRole("button", { name: "Expand" }));
+    await waitFor(() => expect(screen.getByText("log-from-laptop-air")).toBeTruthy());
+    expect(screen.queryByText("log-from-main-mini")).toBeNull();
+    expect(logsMock).toHaveBeenCalledWith(
+      { host: "laptop-air", scope: "machine", id: 1, scope_agent: null },
+      200,
+      expect.any(AbortSignal),
+    );
+
+    // Stop miniMachine routes to main-mini target
+    fireEvent.click(within(miniRow).getByRole("switch", { name: "Disable mini-machine-job" }));
+    await waitFor(() =>
+      expect(stopMock).toHaveBeenCalledWith({
+        host: "main-mini",
+        scope: "machine",
+        id: 1,
+        scope_agent: null,
+      }),
+    );
+
+    // Run now airMachine routes to laptop-air target
+    fireEvent.click(within(airRow).getByRole("button", { name: "Run now" }));
+    await waitFor(() =>
+      expect(runNowMock).toHaveBeenCalledWith({
+        host: "laptop-air",
+        scope: "machine",
+        id: 1,
+        scope_agent: null,
+      }),
+    );
+
+    // Delete external routes to main-mini external target
+    fireEvent.click(within(extRow).getByRole("button", { name: "Delete" }));
+    await waitFor(() =>
+      expect(deleteMock).toHaveBeenCalledWith({
+        host: "main-mini",
+        scope: "external",
+        id: 1,
+        scope_agent: null,
+      }),
+    );
   });
 });

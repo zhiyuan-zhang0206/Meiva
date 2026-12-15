@@ -33,6 +33,16 @@ class RuntimeEvidence:
     outcome: ScheduleOutcome | None
 
 
+@dataclass(frozen=True, slots=True)
+class ScheduleRuntimeRun:
+    schedule_id: str
+    nominal_fire_at: datetime
+    generation: int
+    admitted_at: datetime
+    finished_at: datetime | None
+    outcome: ScheduleOutcome | None
+
+
 _TABLES = (
     """
     CREATE TABLE IF NOT EXISTS owner_schedule_read_scope (
@@ -239,3 +249,69 @@ def record_schedule_outcome(
         "WHERE schedule_id=? AND nominal_fire_at=? AND generation=?",
         (finished.isoformat(), outcome.value, *key.as_tuple(), generation),
     )
+
+
+def read_recent_schedule_runs(
+    conn: Connection, schedule_id: int, *, limit: int = 50
+) -> tuple[ScheduleRuntimeRun, ...]:
+    if limit < 1:
+        raise ValueError("schedule run limit must be positive")
+    table = object_of(
+        conn.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='owner_schedule_read_runtime'"
+        ).fetchone
+    )
+    if table is None:
+        return ()
+    rows = object_sequence(
+        conn.execute(
+            "SELECT schedule_id, nominal_fire_at, generation, admitted_at, finished_at, outcome "
+            "FROM owner_schedule_read_runtime "
+            "WHERE schedule_id = ? "
+            "ORDER BY admitted_at DESC, nominal_fire_at DESC, generation DESC "
+            "LIMIT ?",
+            (str(schedule_id), limit),
+        ).fetchall()
+    )
+    runs: list[ScheduleRuntimeRun] = []
+    for row in rows:
+        match row:
+            case (
+                str() as sid,
+                str() as nominal,
+                int() as generation,
+                str() as admitted,
+                None,
+                None,
+            ):
+                runs.append(
+                    ScheduleRuntimeRun(
+                        schedule_id=sid,
+                        nominal_fire_at=datetime.fromisoformat(nominal),
+                        generation=generation,
+                        admitted_at=datetime.fromisoformat(admitted),
+                        finished_at=None,
+                        outcome=None,
+                    )
+                )
+            case (
+                str() as sid,
+                str() as nominal,
+                int() as generation,
+                str() as admitted,
+                str() as finished,
+                str() as outcome,
+            ):
+                runs.append(
+                    ScheduleRuntimeRun(
+                        schedule_id=sid,
+                        nominal_fire_at=datetime.fromisoformat(nominal),
+                        generation=generation,
+                        admitted_at=datetime.fromisoformat(admitted),
+                        finished_at=datetime.fromisoformat(finished),
+                        outcome=ScheduleOutcome(outcome),
+                    )
+                )
+            case _:
+                raise ScheduleReadUnavailableError("invalid schedule run evidence")
+    return tuple(runs)

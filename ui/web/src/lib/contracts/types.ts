@@ -364,9 +364,30 @@ export type DeliveredUploadAcceptance = Schemas["Acceptance"];
 export type DeliveredUploadStatus = Schemas["DeliveryStatus"];
 export type TimelineUploadFile = Schemas["TimelineUploadFile"];
 
-// --- Schedules (GET /api/schedules) ---
+// --- Schedules (GET /api/schedules & /api/node/schedules) ---
 
-export type ScheduleSummary = Schemas["ScheduleSummary"];
+export type NodeScheduleScope = "machine" | "local_agent" | "external";
+
+export interface NodeScheduleTarget {
+  readonly host: string;
+  readonly scope: NodeScheduleScope;
+  readonly id: number;
+  readonly scope_agent: string | null;
+}
+
+export type ScheduleSummary = Schemas["ScheduleSummary"] & {
+  readonly schedule_key?: string;
+  readonly host?: string;
+  readonly scope?: NodeScheduleScope;
+  readonly scope_agent?: string | null;
+};
+
+export interface NodeSchedulesSnapshot {
+  readonly observed_at: string;
+  readonly schedules: readonly ScheduleSummary[];
+  readonly unavailable_nodes: readonly string[];
+}
+
 export type ScheduleView = Schemas["ScheduleView"];
 export type ScheduleCreate = Schemas["ScheduleCreate"];
 export type ScheduleUpdate = Schemas["ScheduleUpdate"];

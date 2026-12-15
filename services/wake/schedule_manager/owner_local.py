@@ -2,7 +2,7 @@ import logging
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager, ExitStack
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from sqlite3 import Connection
 from threading import Lock
@@ -20,6 +20,7 @@ from base.daemon.schedules.owner_definition import (
     OwnerScheduleDefinition,
     ScheduleWake,
     advance_owner_schedule,
+    read_owner_schedule,
     read_owner_schedules,
 )
 from base.daemon.schedules.owner_read import (
@@ -176,7 +177,77 @@ class OwnerScheduleRunner[Owner: UUID | str]:
                 f"schedule {definition.schedule_id} lacks approval for its script digest"
             )
         request = self._request(owner, workspace, definition, key, now, generation=generation)
+        return self._dispatch_prepared_script(owner, definition, key, request, advance_cursor=True)
 
+    def prepare_run_now(
+        self,
+        owner: Owner,
+        workspace: Path,
+        schedule_id: int,
+        *,
+        trigger_at: datetime | None = None,
+    ) -> tuple[OwnerScheduleDefinition, OccurrenceKey, FixedScheduleLaunchRequest[Owner] | None]:
+        with self.host.schedule_transaction(owner, write=False) as (conn, authority):
+            if not authority.is_owner or authority.frozen:
+                raise OwnerScheduleConfigurationError("schedule host is not writable")
+            definition = read_owner_schedule(conn, schedule_id)
+            if definition is None:
+                raise LookupError(f"Unknown schedule_id: {schedule_id}")
+            generation = authority.owner_generation
+        if not self.permit_script(owner, definition.schedule_id, definition.approval_digest):
+            raise OwnerScheduleConfigurationError(
+                f"schedule {definition.schedule_id} lacks approval for its script digest"
+            )
+        now = self.now()
+        nominal = (trigger_at or now).astimezone(UTC)
+        if definition.next_launch_at is not None and nominal == definition.next_launch_at:
+            nominal = nominal + timedelta(microseconds=1)
+        key = OccurrenceKey(str(definition.schedule_id), nominal)
+        if definition.wake is not None:
+            if self.send_wake is None or definition.secret_env_vars:
+                raise OwnerScheduleConfigurationError("schedule wake delivery is unavailable")
+            return definition, key, None
+        if generated_wake(definition.script) is not None:
+            raise OwnerScheduleConfigurationError(
+                "legacy generated wake needs a verified UUID target"
+            )
+        request = self._request(owner, workspace, definition, key, now, generation=generation)
+        return definition, key, request
+
+    def execute_run_now(
+        self,
+        owner: Owner,
+        definition: OwnerScheduleDefinition,
+        key: OccurrenceKey,
+        request: FixedScheduleLaunchRequest[Owner] | None,
+    ) -> GatedOccurrenceDispatchResult | None:
+        if request is None:
+            self._deliver_wake(owner, definition, key, advance_cursor=False)
+            return None
+        return self._dispatch_prepared_script(owner, definition, key, request, advance_cursor=False)
+
+    def run_now(
+        self,
+        owner: Owner,
+        workspace: Path,
+        schedule_id: int,
+        *,
+        trigger_at: datetime | None = None,
+    ) -> GatedOccurrenceDispatchResult | None:
+        definition, key, request = self.prepare_run_now(
+            owner, workspace, schedule_id, trigger_at=trigger_at
+        )
+        return self.execute_run_now(owner, definition, key, request)
+
+    def _dispatch_prepared_script(
+        self,
+        owner: Owner,
+        definition: OwnerScheduleDefinition,
+        key: OccurrenceKey,
+        request: FixedScheduleLaunchRequest[Owner],
+        *,
+        advance_cursor: bool,
+    ) -> GatedOccurrenceDispatchResult:
         with ExitStack() as lifetime:
 
             def materialize(handle: GatedChildHandle) -> None:
@@ -198,14 +269,23 @@ class OwnerScheduleRunner[Owner: UUID | str]:
                 if self.effects_resolved is None
                 else lambda: self._effects_clear(key),
                 before_settlement=lambda outcome: self._record_outcome(
-                    owner, key, generation, outcome
+                    owner,
+                    key,
+                    0 if request.expected_generation is None else request.expected_generation,
+                    outcome,
                 ),
             )
-        _ = self._admit_or_advance(owner, definition, key, self.now())
+        if advance_cursor:
+            _ = self._admit_or_advance(owner, definition, key, self.now())
         return dispatched
 
     def _deliver_wake(
-        self, owner: Owner, definition: OwnerScheduleDefinition, key: OccurrenceKey
+        self,
+        owner: Owner,
+        definition: OwnerScheduleDefinition,
+        key: OccurrenceKey,
+        *,
+        advance_cursor: bool = True,
     ) -> None:
         wake, send = definition.wake, self.send_wake
         if wake is None or send is None or definition.secret_env_vars:
@@ -228,7 +308,8 @@ class OwnerScheduleRunner[Owner: UUID | str]:
             expected_generation=generation,
             known_completed=True,
         )
-        _ = self._admit_or_advance(owner, definition, key, self.now())
+        if advance_cursor:
+            _ = self._admit_or_advance(owner, definition, key, self.now())
 
     def _admit_or_advance(
         self,
@@ -246,8 +327,15 @@ class OwnerScheduleRunner[Owner: UUID | str]:
                 if existing.owner_generation > generation:
                     raise ValueError("schedule occurrence is from an uncommitted owner generation")
                 if existing.state is OccurrenceState.COMPLETED:
-                    advanced = advance_owner_schedule(conn, definition, finished_at=now)
-                    advance_schedule_read(conn, definition, advanced, key, generation)
+                    current = read_owner_schedule(conn, definition.schedule_id)
+                    if (
+                        current is None
+                        or not current.enabled
+                        or current.next_launch_at != key.nominal_fire_at
+                    ):
+                        return None
+                    advanced = advance_owner_schedule(conn, current, finished_at=now)
+                    advance_schedule_read(conn, current, advanced, key, generation)
                     return None
             return generation, existing
 

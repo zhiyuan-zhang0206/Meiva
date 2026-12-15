@@ -1,0 +1,7 @@
+exports = ["__init__.py", "contracts.py", "peer.py", "service.py"]
+
+[uses]
+"__init__.py" = ["contracts.py", "peer.py", "service.py"]
+"peer.py" = ["contracts.py"]
+"service.py" = ["contracts.py", "peer.py"]
+"tests" = ["contracts.py", "peer.py", "service.py"]

@@ -40,6 +40,15 @@ def _open(response: httpx.Response) -> list[dict[str, JsonValue]]:
     return _ROWS.validate_python(_OBJECT.validate_json(response.content)["open"])
 
 
+def _timeline_completed(response: httpx.Response, *, input_contains: str | None = None) -> bool:
+    if not response.is_success:
+        return False
+    entries = _ROWS.validate_python(_OBJECT.validate_json(response.content)["entries"])
+    if not entries or entries[0]["status"] != "completed":
+        return False
+    return input_contains is None or input_contains in str(entries[0]["input"])
+
+
 @asynccontextmanager
 async def _relay_fixture(
     home: Path, port: Callable[[], int], *, prefix: bool = False
@@ -102,6 +111,9 @@ async def test_sdk_questions_answer_once_via_a_different_signed_ingress(
 ) -> None:
     async with _fixture(tmp_path.resolve(), unused_tcp_port_factory) as (client, database):
         assert (await _send(client, "ask", "fixture ask user")).is_success
+        _ = await get_when(
+            client, f"{_TARGET}/timeline?generation=0&order=desc", _timeline_completed
+        )
         response = await get_when(
             client,
             f"{_TARGET}/questions?generation=0",
@@ -140,9 +152,7 @@ async def test_sdk_questions_answer_once_via_a_different_signed_ingress(
         receipt = await get_when(
             client,
             f"{_TARGET}/timeline?generation=0&order=desc",
-            lambda response: (
-                response.is_success and response.json()["entries"][0]["status"] == "completed"
-            ),
+            lambda r: _timeline_completed(r, input_contains="Skipped by the user."),
         )
         assert "Skipped by the user." in receipt.json()["entries"][0]["input"]
         assert "Test note" in receipt.json()["entries"][0]["input"]
