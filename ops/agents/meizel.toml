@@ -1,4 +1,0 @@
-exports = ["launch_retry.py", "tests"]
-
-[uses]
-"tests" = ["launch_retry.py"]

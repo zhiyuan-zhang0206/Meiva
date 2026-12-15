@@ -8,17 +8,7 @@ from uuid import UUID
 
 from pydantic import JsonValue, TypeAdapter
 
-from base.agents.inbox.owner_write import (
-    InboundRequest,
-    NotCurrentOwnerError,
-    OperationKey,
-    OriginPrincipal,
-    inbox_operation_id,
-    request_digest,
-)
-from base.agents.messages.quote import OwnerChatQuote, owner_chat_payload
-from base.agents.upload_delivery.owner_attachments import inbound_attachments
-from base.api_contracts.live_chat import ChatViewState, is_chat_view_action
+from base.agents.inbox.owner_write import NotCurrentOwnerError
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.placement import PlacementPrefix
 from base.cluster.authority.peer_contract.trust import (
@@ -29,13 +19,7 @@ from base.cluster.authority.peer_contract.trust import (
 from base.host.net.peer_exchange import PeerHTTPStatusError
 from base.telemetry.owner_telemetry import record_peer_rpc, record_roster_fanout
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
-from services.agent_runner.agent_host.invocation.agent_message_wire import (
-    AgentMessageScope,
-    signed_message_packet,
-)
-from services.agent_runner.agent_host.invocation.owner_local import (
-    OwnerLocalWrites,
-)
+from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_turn_types import OwnerScopeCheck
 
 from ..config import NodeConfig
@@ -52,7 +36,6 @@ from .operator_wire import (
     MAX_OPERATOR_REPLY,
     MAX_OPERATOR_REQUEST,
     OPERATOR_PEER_PATH,
-    OPERATOR_REPLY,
     LiveOperations,
     LiveOperatorAgent,
     OperatorAction,
@@ -61,11 +44,7 @@ from .operator_wire import (
     OperatorQuery,
     OperatorReply,
     ScopedOperatorCall,
-    accept_operator_call,
-    decode_operator_packet,
-    encode_operator_packet,
     live_operations,
-    operator_attempt,
     operator_permission,
     permits_operator_payload,
     require_operator_scope,
@@ -124,138 +103,12 @@ def load_operator_grants(
     return grants
 
 
-def _verify_effect(
-    grant: OperatorPeerGrant,
-    action: OperatorAction,
-    request: dict[str, JsonValue],
-    reply: OperatorReply,
-) -> None:
-    if reply.status != 200 or action in {
-        "timeline",
-        "workspace_document",
-        "workspace_files",
-        "questions",
-        "steps",
-        "activity",
-    }:
-        return
-    if action == "attachment" and request.get("mode") != "send":
-        return
-    if reply.values.get("agent") != str(grant.agent):
-        raise PeerContractError("operator effect confirms a different Agent")
-    generation = reply.values.get("generation")
-    if type(generation) is not int or not 0 <= generation <= grant.generation:
-        raise PeerContractError("operator effect confirms an invalid generation")
-    if action == "cancel":
-        _verify_cancel_receipt(grant, request, reply.values, generation)
-    elif action == "answer_questions":
-        _verify_question_receipt(grant, request, reply.values, generation)
-    elif action in {"send", "attachment"}:
-        _verify_send_receipt(grant, request, reply.values, generation)
-    elif is_chat_view_action(action):
-        _verify_view_receipt(grant, request, reply.values, generation)
-
-
-def _verify_view_receipt(
-    grant: OperatorPeerGrant,
-    request: dict[str, JsonValue],
-    values: dict[str, JsonValue],
-    generation: int,
-) -> None:
-    command = request.get("command")
-    if (
-        generation != grant.generation
-        or not isinstance(command, dict)
-        or values.get("operation_key") != command.get("operation_key")
-    ):
-        raise PeerContractError("operator effect confirms a different Chat view change")
-    _ = ChatViewState.model_validate(values.get("chat_view"))
-
-
-def _verify_question_receipt(
-    grant: OperatorPeerGrant,
-    request: dict[str, JsonValue],
-    values: dict[str, JsonValue],
-    generation: int,
-) -> None:
-    inbox_id = values.get("inbox_id")
-    if (
-        generation != grant.generation
-        or type(inbox_id) is not int
-        or inbox_id <= 0
-        or values.get("operation_key") != request.get("operation_key")
-    ):
-        raise PeerContractError("Operator question response has a different receipt")
-
-
-def _verify_cancel_receipt(
-    grant: OperatorPeerGrant,
-    request: dict[str, JsonValue],
-    values: dict[str, JsonValue],
-    generation: int,
-) -> None:
-    if (
-        generation != grant.generation
-        or values.get("inbox_id_decimal") != request.get("inbox_id")
-        or type(values.get("cancel_requested")) is not bool
-    ):
-        raise PeerContractError("operator cancellation confirms a different turn")
-
-
-def _verified_attachment_payload(
-    request: dict[str, JsonValue], values: dict[str, JsonValue], quote: OwnerChatQuote | None
-) -> str | None:
-    if request.get("mode") != "send":
-        return owner_chat_payload(quote)
-    payload = values.get("attachment_payload")
-    if not isinstance(payload, str):
-        raise PeerContractError("operator attachment receipt does not include its payload")
-    files = inbound_attachments(payload)
-    if not files or [str(file.id) for file in files] != request.get("attachment_ids"):
-        raise PeerContractError("operator attachment receipt differs from the requested files")
-    if payload != owner_chat_payload(quote, [file.model_dump(mode="json") for file in files]):
-        raise PeerContractError("operator attachment receipt differs from the requested quote")
-    return payload
-
-
-def _verify_send_receipt(
-    grant: OperatorPeerGrant,
-    request: dict[str, JsonValue],
-    values: dict[str, JsonValue],
-    generation: int,
-) -> None:
-    raw_key, content = request.get("operation_key"), request.get("content")
-    if not isinstance(raw_key, str) or not isinstance(content, str):
-        raise PeerContractError("operator send is missing its content or operation key")
-    key = OperationKey(raw_key)
-    principal = OriginPrincipal(f"operator:{grant.cluster}")
-    raw_quote = request.get("quote")
-    quote = None if raw_quote is None else OwnerChatQuote.model_validate(raw_quote)
-    payload = _verified_attachment_payload(request, values, quote)
-    expected = InboundRequest(
-        grant.agent, grant.generation, principal, key, "chat", content, payload
-    )
-    inbox_id, inserted = values.get("inbox_id"), values.get("inserted")
-    if (
-        values.get("operation_key") != raw_key
-        or values.get("digest") != request_digest(expected)
-        or values.get("inbox_operation_id") != inbox_operation_id(grant.agent, principal, key)
-        or type(inbox_id) is not int
-        or inbox_id <= 0
-        or type(inserted) is not bool
-        or (inserted and generation != grant.generation)
-    ):
-        raise PeerContractError("operator send receipt does not match the operation")
-
-
 @dataclass(frozen=True, slots=True)
 class OperatorRelay:
     writes: OwnerLocalWrites
     apply: ApplyOperator
     grants: tuple[OperatorPeerGrant, ...]
     exchange: AgentMessagePeerExchange | None
-    sign: Callable[[bytes], bytes] | None
-    nonce: Callable[[], str] | None
     now: Callable[[], datetime]
     activity: ReadActivity
     local_children: ReadWorkerObservations
@@ -278,7 +131,7 @@ class OperatorRelay:
     async def _remote(
         self,
         grant: OperatorPeerGrant,
-        trust: ClusterTrust,
+        _trust: ClusterTrust,
         target: PlacementPrefix,
         action: OperatorQuery,
         values: dict[str, JsonValue],
@@ -288,9 +141,7 @@ class OperatorRelay:
         started = self.now()
         rpc_status: int | str = "error"
         try:
-            answer = await self._remote_exchange(
-                grant, trust, target, action, values, roster=roster
-            )
+            answer = await self._remote_exchange(grant, target, action, values, roster=roster)
             rpc_status = answer.status
             return answer
         except PeerHTTPStatusError as error:
@@ -312,19 +163,24 @@ class OperatorRelay:
     async def _remote_exchange(
         self,
         grant: OperatorPeerGrant,
-        trust: ClusterTrust,
         target: PlacementPrefix,
         action: OperatorQuery,
         values: dict[str, JsonValue],
         *,
         roster: bool = False,
     ) -> OperatorReply:
-        if self.exchange is None or self.sign is None or self.nonce is None:
+        if self.exchange is None:
             raise ConnectionError("operator relay has no enrolled peer exchange")
-        attempt = operator_attempt(
-            grant, target, trust, action, values, self.nonce(), self.now(), self.sign
-        )
-        outgoing = encode_operator_packet(attempt.packet)
+        require_operator_scope(grant, target, action)
+        if action != "capabilities" and not permits_operator_payload(grant, action, values):
+            raise PeerContractError("This operator request requires the timeline scope")
+        outgoing = OperatorCall(
+            ingress=grant.ingress,
+            agent=grant.agent,
+            generation=grant.generation,
+            action=action,
+            values=values,
+        ).wire()
         if len(outgoing) > MAX_OPERATOR_REQUEST:
             raise ValueError("operator relay request exceeds its limit")
         async with asyncio.timeout(_EXCHANGE_TIMEOUT):
@@ -335,15 +191,14 @@ class OperatorRelay:
             current_target, _ = await asyncio.to_thread(
                 self.writes.read_route_evidence, grant.agent
             )
-            current_trust = trust
         else:
-            current_trust, current_target, _ = await asyncio.to_thread(
+            _, current_target, _ = await asyncio.to_thread(
                 self.writes.read_route_snapshot, grant.agent
             )
         if target != current_target:
             raise NotCurrentOwnerError("operator relay placement changed while awaiting the reply")
         try:
-            return attempt.answer(current_trust, decode_operator_packet(reply))
+            return OperatorReply.model_validate_json(reply)
         except ValueError as error:
             raise OperatorReplyVerificationError(
                 "operator reply proof could not be verified"
@@ -429,7 +284,6 @@ class OperatorRelay:
                 action, grant.agent, grant.generation, raw, self._bound_scope(grant, target, action)
             )
         answer = await self._remote(grant, trust, target, action, values)
-        _verify_effect(grant, action, values, answer)
         return answer.status, canonical_json(dict[str, object](answer.values)), _JSON_CONTENT
 
     @staticmethod
@@ -529,61 +383,46 @@ class OperatorRelay:
             return None
 
     async def receive(self, raw: bytes) -> JSONAnswer:
-        node, sign = self.writes.node.local_node, self.sign
-        if sign is None:
-            return _PEER_REFUSED
+        node = self.writes.node.local_node
         try:
             if len(raw) > MAX_OPERATOR_REQUEST:
                 return 413, b'{"error":"operator relay request exceeds its limit"}', _JSON_CONTENT
-            packet = decode_operator_packet(raw)
-            envelope = packet.envelope
+            call = OperatorCall.model_validate_json(raw)
             grant = next(
                 (
                     grant
                     for grant in self.grants
                     if (grant.ingress, grant.audience, grant.agent, grant.generation)
-                    == (envelope.sender_node, node, envelope.agent, envelope.generation)
+                    == (call.ingress, node, call.agent, call.generation)
                 ),
                 None,
             )
             if grant is None or grant.ingress == node:
                 return _PEER_REFUSED
-            trust, target, _ = await asyncio.to_thread(self.writes.read_route_snapshot, grant.agent)
-            call = accept_operator_call(trust, grant, target, packet, node=node, now=self.now())
+            _, target, _ = await asyncio.to_thread(self.writes.read_route_snapshot, grant.agent)
+            require_operator_scope(grant, target, call.action)
+            if call.action != "capabilities" and not permits_operator_payload(
+                grant, call.action, call.values
+            ):
+                return _PEER_REFUSED
         except (NotCurrentOwnerError, OSError, SQLiteError, ValueError):
             return _PEER_REFUSED
 
         def authorize(current: ClusterTrust, state: AuthorityState) -> None:
+            _ = current.require_active(grant.ingress)
+            _ = current.require_active(grant.audience)
             if not state.writable:
                 raise NotCurrentOwnerError("operator relay requires the active owner")
             try:
-                _ = accept_operator_call(
-                    current, grant, state.placement, packet, node=node, now=self.now()
-                )
+                require_operator_scope(grant, state.placement, call.action)
             except ValueError as error:
                 raise NotCurrentOwnerError("operator relay authority changed") from error
 
         status, body, _ = await self._execute_call(grant, call, authorize)
         try:
-            trust, current, _ = await asyncio.to_thread(
-                self.writes.read_route_snapshot, grant.agent
-            )
-            _ = accept_operator_call(trust, grant, current, packet, node=node, now=self.now())
             values = _JSON_OBJECT.validate_json(body)
-            answer = OperatorReply.model_validate(
-                {"attempt": packet.attempt_digest, "status": status, "values": values}
-            )
-            response = encode_operator_packet(
-                signed_message_packet(
-                    sign,
-                    AgentMessageScope(
-                        grant.cluster, node, grant.ingress, grant.agent, grant.generation
-                    ),
-                    action=OPERATOR_REPLY,
-                    body=answer.wire(),
-                )
-            )
-        except (NotCurrentOwnerError, OSError, SQLiteError, ValueError):
+            response = OperatorReply.model_validate({"status": status, "values": values}).wire()
+        except ValueError:
             return _UNAVAILABLE
         if len(response) > MAX_OPERATOR_REPLY:
             return _UNAVAILABLE
@@ -655,8 +494,7 @@ def configure_operator_relay(
     apply: ApplyOperator,
     activity: OperatorActivity,
     *,
-    transport: tuple[AgentMessagePeerExchange, Callable[[bytes], bytes]] | None,
-    nonce: Callable[[], str] | None,
+    exchange: AgentMessagePeerExchange | None,
     now: Callable[[], datetime],
     remote_children: ReadRemoteWorkerObservations | None = None,
 ) -> OperatorRelay | None:
@@ -665,10 +503,8 @@ def configure_operator_relay(
     grants = load_operator_grants(
         tuple(grant.evidence() for grant in config.operator_peer_grants), trust, node=config.node
     )
-    if (transport is None or nonce is None) and any(
-        grant.ingress != grant.audience for grant in grants
-    ):
-        raise ValueError("Remote operator relay needs an enrolled peer listener and request nonce")
+    if exchange is None and any(grant.ingress != grant.audience for grant in grants):
+        raise ValueError("Remote operator relay needs an enrolled peer listener")
     if config.peer is not None and any(
         grant.ingress == config.node
         and grant.audience != config.node
@@ -676,7 +512,6 @@ def configure_operator_relay(
         for grant in grants
     ):
         raise ValueError("operator relay grant has no enrolled peer endpoint")
-    exchange, sign = transport if transport is not None else (None, None)
     peer_nodes: frozenset[str] = (
         frozenset(config.peer.endpoints) if config.peer is not None else frozenset()
     )
@@ -685,8 +520,6 @@ def configure_operator_relay(
         apply,
         grants,
         exchange,
-        sign,
-        nonce,
         now,
         activity.read,
         activity.children,
@@ -702,19 +535,17 @@ def configure_operator_peers(
     apply: ApplyOperator,
     activity: OperatorActivity,
     *,
-    transport: tuple[AgentMessagePeerExchange, Callable[[bytes], bytes]] | None,
-    nonce: Callable[[], str] | None,
+    exchange: AgentMessagePeerExchange | None,
     now: Callable[[], datetime],
 ) -> tuple[OperatorWorkersPeer | None, OperatorRelay | None]:
-    workers = build_operator_workers(config.node, writes, activity, transport, nonce, now)
+    workers = build_operator_workers(config.node, activity, exchange)
     relay = configure_operator_relay(
         config,
         writes,
         trust,
         apply,
         activity,
-        transport=transport,
-        nonce=nonce,
+        exchange=exchange,
         now=now,
         remote_children=None if workers is None else workers.query,
     )

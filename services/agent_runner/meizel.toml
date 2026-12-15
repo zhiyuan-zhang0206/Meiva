@@ -2,5 +2,6 @@ exports = ["agent_host", "browser_http", "exec_host", "external_mcp", "pty_sessi
 
 [uses]
 "agent_host" = ["browser_http", "external_mcp", "understanding"]
+"agent_host/tests" = ["tests"]
 "agent_host/invocation/owner_runtime/tests/test_owner_shells.py" = ["pty_sessions/daemon.py"]
 "exec_host/tests/test_startup_preserves_exec.py" = ["agent_host/daemon.py"]

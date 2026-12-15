@@ -469,8 +469,6 @@ async def test_cross_machine_operator_relay_rolls_up_remote_hidden_worker(
             unused,
             (grant,),
             None,
-            None,
-            None,
             lambda: mini.now_box[0],
             mini.activity.read,
             mini.activity.children,

@@ -89,8 +89,6 @@ REPO_BLOCKING_HELPERS = {
     "insert_inbound_message_in_transaction",
     "publish_agent_updated_sync",
     "agent_exists",
-    "get_agent_status",
-    "get_agent_machine",
     "latest_checkpoint_id",
     "lookup_role",
     "process_provider_keys",
@@ -101,7 +99,6 @@ REPO_BLOCKING_HELPERS = {
     # sync ops (subprocess / .env)
     "config_read_op",
     "config_write_op",
-    "cluster_stopping_op",
     # process / session backends
     "kill_session",
     "has_session",

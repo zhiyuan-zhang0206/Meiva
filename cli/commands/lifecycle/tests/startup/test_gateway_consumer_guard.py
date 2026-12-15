@@ -443,7 +443,7 @@ def test_agent_host_launches_under_the_agent_profile(unit_home: Path) -> None:
 
 _RETIRED_GATEWAY_PROFILE_DOMAINS: dict[str, frozenset[str]] = {
     "gateway": frozenset({"agent", "alerts", "daemon", "display", "services", "transfer"}),
-    "runner": frozenset({"transfer"}),
+    "runner": frozenset({"lm", "transfer"}),
 }
 
 
