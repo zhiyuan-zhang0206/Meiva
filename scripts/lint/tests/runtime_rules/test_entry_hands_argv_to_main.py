@@ -69,7 +69,6 @@ _ENTRIES = [
     ("scripts/lint/diagnostics/logger_add_diagnose.py", None),
     ("scripts/lint/diagnostics/loguru_format.py", None),
     ("scripts/lint/diagnostics/no_ambient_fallback.py", None),
-    ("scripts/lint/diagnostics/no_emoji.py", None),
     ("scripts/lint/diagnostics/no_silent_failures.py", None),
     (
         "scripts/lint/diagnostics/time_bomb.py",

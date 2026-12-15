@@ -48,8 +48,8 @@ tests are the proof that the names stay at the edge, so they name them.
 
 A line that genuinely must carry one of these names opts out inline with
 `# meiva-root-scope-ok: <reason>` (same convention as the other repo lints).
-The marker is matched against real comment tokens only (the token semantics
-of `no_emoji.py`), so the same text inside a string literal does not
+The marker is matched against real comment tokens only (via Python's tokenizer),
+so the same text inside a string literal does not
 exempt. The marker exempts only its own line.
 
 Error format `file:line: <symbol> | <line content>` + non-zero exit.
@@ -169,7 +169,7 @@ def _exempt_lines(text: str) -> set[int]:
     """Line numbers whose *comment* carries the opt-out marker.
 
     Tokenizing distinguishes a real comment from the same characters appearing
-    inside a string literal (no_emoji.py's semantics). Unparseable text
+    inside a string literal. Unparseable text
     falls back to a permissive per-line substring match.
     """
     try:
