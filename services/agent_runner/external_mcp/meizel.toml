@@ -2,6 +2,9 @@ exports = ["__init__.py", "auth.py", "protocol.py", "router.py", "webhooks.py"]
 
 [uses]
 "__init__.py" = ["auth.py", "protocol.py", "router.py", "webhooks.py"]
-"protocol.py" = ["_tool_schemas.py", "webhooks.py"]
+"protocol.py" = ["_tool_schemas.py", "_validation.py", "webhooks.py"]
 "router.py" = ["auth.py", "protocol.py", "webhooks.py"]
 "tests" = ["__init__.py"]
+
+[purity]
+"_validation.py" = "strict"

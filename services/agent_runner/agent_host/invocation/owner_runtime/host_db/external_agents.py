@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TypeGuard
@@ -11,68 +11,22 @@ from base.api_contracts.ask import AnswerQuestions, AskBatch, AskResult
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of, object_sequence
 
-from .external_displays import (
-    ExternalReplyItem,
+from . import (
+    external_displays,
+    external_questions,
+    external_subscriptions,
+    external_work_steps,
 )
-from .external_displays import (
-    display_to_user as display_external_to_user,
-)
-from .external_displays import (
-    list_displays as list_external_displays,
-)
-from .external_displays import (
-    mark_displays_read as mark_external_displays_read,
-)
-from .external_displays import (
-    read_latest_reply as read_latest_external_reply,
-)
-from .external_displays import (
-    unread_display_count as count_unread_external_displays,
-)
-from .external_questions import (
-    ExternalPendingQuestion,
-)
-from .external_questions import (
-    answer_questions as answer_external_questions,
-)
-from .external_questions import (
-    ask_questions as ask_external_questions,
-)
-from .external_questions import (
-    close_question as close_external_question,
-)
-from .external_questions import (
-    list_open_questions as list_open_external_questions,
-)
-from .external_subscriptions import (
-    ExternalSubscription,
-)
-from .external_subscriptions import (
-    advance_subscription_cursor as advance_external_subscription_cursor,
-)
-from .external_subscriptions import (
-    create_subscription as create_external_subscription,
-)
-from .external_subscriptions import (
-    delete_subscription as delete_external_subscription,
-)
-from .external_subscriptions import (
-    list_subscriptions as list_external_subscriptions,
-)
-from .external_work_steps import (
-    ExternalWorkStepItem,
-    WorkStepInput,
-)
-from .external_work_steps import (
-    list_work_steps as list_external_work_steps,
-)
-from .external_work_steps import (
-    upsert_work_steps as upsert_external_work_steps,
-)
+from .external_displays import ExternalReplyItem
+from .external_questions import ExternalPendingQuestion
+from .external_subscriptions import ExternalSubscription
+from .external_work_steps import ExternalWorkStepItem, WorkStepInput
 from .oauth_store import (
     OAuthClientRecord,
+    bind_principal_identity,
     consume_auth_code,
     get_oauth_client,
+    get_principal_identity,
     issue_auth_code,
     register_oauth_client,
     revoke_token,
@@ -179,6 +133,44 @@ class ExternalInboxItem:
         )
 
 
+def _taken_aliases(conn: sqlite3.Connection, used_aliases: Collection[int]) -> set[int]:
+    taken = {a for a in used_aliases if not isinstance(a, bool) and a >= 1}
+    rows = object_sequence(
+        conn.execute(
+            """
+            SELECT alias FROM external_agents
+            UNION ALL
+            SELECT agent_id FROM local_agent_summary
+            UNION ALL
+            SELECT agent_id FROM peer_agent_summary_cache
+            UNION ALL
+            SELECT agent_id FROM host_agents
+            """
+        ).fetchall()
+    )
+    for raw_row in rows:
+        val = _cell_int(_row(raw_row)[0])
+        if val >= 1:
+            taken.add(val)
+    return taken
+
+
+class AmbiguousAgentAliasError(ValueError):
+    alias: int
+    candidates: tuple[ExternalAgentRecord, ...]
+
+    def __init__(self, alias: int, candidates: Sequence[ExternalAgentRecord]) -> None:
+        self.alias = alias
+        self.candidates = tuple(candidates)
+        choices = ", ".join(
+            f"(uuid={item.uuid}, label={item.label!r}, connected_host={item.connected_host!r})"
+            for item in self.candidates
+        )
+        super().__init__(
+            f"Alias {alias} is ambiguous across multiple agents: {choices}; address by UUID."
+        )
+
+
 class ExternalAgentStore:
     def claim_identity(
         self,
@@ -190,10 +182,12 @@ class ExternalAgentStore:
         connected_host: str,
         now: str,
         allocate_uuid: Callable[[], str],
-        min_alias: int = 9000,
+        used_aliases: Collection[int] = (),
     ) -> ExternalAgentRecord:
         existing = self.get_by_client_name(conn, client_name)
-        chosen_label = (label or client_name).strip() or client_name
+        chosen_label = "" if label is None else label.strip()
+        if not chosen_label:
+            raise ValueError("claim_identity requires a non-empty label")
         if existing is not None:
             _ = conn.execute(
                 """
@@ -209,15 +203,10 @@ class ExternalAgentStore:
             self._emit_agent_outbox(conn, updated, now=now)
             return updated
 
-        max_ext_raw = object_of(
-            conn.execute("SELECT COALESCE(MAX(alias), 0) FROM external_agents").fetchone
-        )
-        max_host_raw = object_of(
-            conn.execute("SELECT COALESCE(MAX(agent_id), 0) FROM host_agents").fetchone
-        )
-        max_ext = _cell_int(_row(max_ext_raw)[0]) if max_ext_raw is not None else 0
-        max_host = _cell_int(_row(max_host_raw)[0]) if max_host_raw is not None else 0
-        next_alias = max(min_alias, max_ext + 1, max_host + 1)
+        taken = _taken_aliases(conn, used_aliases)
+        next_alias = 1
+        while next_alias in taken:
+            next_alias += 1
         agent_uuid = allocate_uuid()
         _ = conn.execute(
             """
@@ -256,18 +245,26 @@ class ExternalAgentStore:
             compact_entity=True,
         )
 
-    def get_by_alias(self, conn: sqlite3.Connection, alias: int) -> ExternalAgentRecord | None:
-        raw = object_of(
+    def list_by_alias(self, conn: sqlite3.Connection, alias: int) -> list[ExternalAgentRecord]:
+        rows = object_sequence(
             conn.execute(
                 """
                 SELECT alias, uuid, client_name, label, harness, connected_host,
                        status, last_seen_at, created_at, metadata_json
-                FROM external_agents WHERE alias = ?
+                FROM external_agents WHERE alias = ? ORDER BY uuid ASC
                 """,
                 (alias,),
-            ).fetchone
+            ).fetchall()
         )
-        return None if raw is None else ExternalAgentRecord.from_row(raw)
+        return [ExternalAgentRecord.from_row(row) for row in rows]
+
+    def get_by_alias(self, conn: sqlite3.Connection, alias: int) -> ExternalAgentRecord | None:
+        matches = self.list_by_alias(conn, alias)
+        if not matches:
+            return None
+        if len(matches) > 1:
+            raise AmbiguousAgentAliasError(alias, matches)
+        return matches[0]
 
     def get_by_uuid(self, conn: sqlite3.Connection, agent_uuid: str) -> ExternalAgentRecord | None:
         raw = object_of(
@@ -485,7 +482,7 @@ class ExternalAgentStore:
         reply_key: str,
         now: str,
     ) -> ExternalReplyItem:
-        return display_external_to_user(
+        return external_displays.display_to_user(
             conn,
             agent_uuid=agent_uuid,
             content=content,
@@ -518,7 +515,7 @@ class ExternalAgentStore:
     def list_displays(
         self, conn: sqlite3.Connection, agent_uuid: str, *, limit: int = 50
     ) -> list[ExternalReplyItem]:
-        return list_external_displays(conn, agent_uuid, limit=limit)
+        return external_displays.list_displays(conn, agent_uuid, limit=limit)
 
     def mark_displays_read(
         self,
@@ -528,15 +525,15 @@ class ExternalAgentStore:
         up_to_id: int | None = None,
         now: str,
     ) -> int:
-        return mark_external_displays_read(conn, agent_uuid, up_to_id=up_to_id, now=now)
+        return external_displays.mark_displays_read(conn, agent_uuid, up_to_id=up_to_id, now=now)
 
     def unread_display_count(self, conn: sqlite3.Connection, agent_uuid: str) -> int:
-        return count_unread_external_displays(conn, agent_uuid)
+        return external_displays.unread_display_count(conn, agent_uuid)
 
     def read_latest_reply(
         self, conn: sqlite3.Connection, agent_uuid: str
     ) -> ExternalReplyItem | None:
-        return read_latest_external_reply(conn, agent_uuid)
+        return external_displays.read_latest_reply(conn, agent_uuid)
 
     def ask_questions(
         self,
@@ -547,7 +544,7 @@ class ExternalAgentStore:
         operation_key: str,
         now: datetime,
     ) -> AskResult:
-        return ask_external_questions(
+        return external_questions.ask_questions(
             conn, agent_uuid=agent_uuid, body=body, operation_key=operation_key, now=now
         )
 
@@ -559,12 +556,14 @@ class ExternalAgentStore:
         question_id: int,
         now: str,
     ) -> None:
-        close_external_question(conn, agent_uuid=agent_uuid, question_id=question_id, now=now)
+        external_questions.close_question(
+            conn, agent_uuid=agent_uuid, question_id=question_id, now=now
+        )
 
     def list_open_questions(
         self, conn: sqlite3.Connection, agent_uuid: str
     ) -> list[ExternalPendingQuestion]:
-        return list_open_external_questions(conn, agent_uuid)
+        return external_questions.list_open_questions(conn, agent_uuid)
 
     def answer_questions(
         self,
@@ -588,7 +587,7 @@ class ExternalAgentStore:
             )
             return item.id, inserted
 
-        return answer_external_questions(
+        return external_questions.answer_questions(
             conn,
             agent_uuid=agent_uuid,
             body=body,
@@ -609,7 +608,7 @@ class ExternalAgentStore:
         hmac_secret: str | None,
         now: str,
     ) -> ExternalSubscription:
-        return create_external_subscription(
+        return external_subscriptions.create_subscription(
             conn,
             subscription_id=subscription_id,
             agent_uuid=agent_uuid,
@@ -623,17 +622,17 @@ class ExternalAgentStore:
     def list_subscriptions(
         self, conn: sqlite3.Connection, *, agent_uuid: str | None = None
     ) -> tuple[ExternalSubscription, ...]:
-        return list_external_subscriptions(conn, agent_uuid=agent_uuid)
+        return external_subscriptions.list_subscriptions(conn, agent_uuid=agent_uuid)
 
     def delete_subscription(
         self, conn: sqlite3.Connection, subscription_id: str, *, now: str
     ) -> bool:
-        return delete_external_subscription(conn, subscription_id, now=now)
+        return external_subscriptions.delete_subscription(conn, subscription_id, now=now)
 
     def advance_subscription_cursor(
         self, conn: sqlite3.Connection, subscription_id: str, cursor_val: int
     ) -> None:
-        advance_external_subscription_cursor(conn, subscription_id, cursor_val)
+        external_subscriptions.advance_subscription_cursor(conn, subscription_id, cursor_val)
 
     def register_oauth_client(
         self,
@@ -723,6 +722,14 @@ class ExternalAgentStore:
     def revoke_token(self, conn: sqlite3.Connection, *, token_hash: str) -> None:
         revoke_token(conn, token_hash=token_hash)
 
+    def bind_principal_identity(
+        self, conn: sqlite3.Connection, *, principal: str, agent_uuid: str, now: str
+    ) -> None:
+        bind_principal_identity(conn, principal=principal, agent_uuid=agent_uuid, now=now)
+
+    def get_principal_identity(self, conn: sqlite3.Connection, principal: str) -> str | None:
+        return get_principal_identity(conn, principal)
+
     def upsert_work_steps(
         self,
         conn: sqlite3.Connection,
@@ -734,7 +741,7 @@ class ExternalAgentStore:
         display_id: int | None = None,
         now: str,
     ) -> list[ExternalWorkStepItem]:
-        return upsert_external_work_steps(
+        return external_work_steps.upsert_work_steps(
             conn,
             agent_uuid=agent_uuid,
             turn_key=turn_key,
@@ -747,4 +754,4 @@ class ExternalAgentStore:
     def list_work_steps(
         self, conn: sqlite3.Connection, agent_uuid: str, *, turn_key: str | None = None
     ) -> list[ExternalWorkStepItem]:
-        return list_external_work_steps(conn, agent_uuid, turn_key=turn_key)
+        return external_work_steps.list_work_steps(conn, agent_uuid, turn_key=turn_key)

@@ -6,8 +6,12 @@ import logging
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager, suppress
 from datetime import datetime
+from functools import partial
+from pathlib import Path
 from sqlite3 import Connection, OperationalError
 from uuid import UUID
+
+import httpx
 
 from base.agents.inbox.owner_write import NotCurrentOwnerError
 from base.api_contracts.agent_contract import Harness
@@ -20,16 +24,27 @@ from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWr
 from services.agent_runner.external_mcp import EventHub, OAuthClientInfo
 
 from ..birth import ManagedBirthService
+from ..config import AgentConfig, ManagedBirthFacts
 from ..host_db import (
+    AgentSummaryInput,
+    AmbiguousAgentAliasError,
+    ClusterAgentSummary,
     ExternalAgentRecord,
     ExternalAgentStore,
     ExternalScheduleRecord,
     ExternalScheduleStore,
-    WorkStepInput,
+    HostSyncClient,
+    PeerSyncTarget,
     append_sync_event,
+    ensure_external_agent_outbox_seeded,
+    host_sync_peer_route,
     read_cluster_agent_summaries,
+    sync_local_agent_summaries,
 )
-from .external_http import format_utc
+from ..peer.endpoint import resolve_peer_endpoint
+from ..peer.listener import PeerRoute
+from ..peer.peer_worker import PeerWorker
+from .external_http import format_subscription_wire, format_utc
 from .external_mcp_ops import run_schedule_loop_once
 
 _log = logging.getLogger(__name__)
@@ -52,21 +67,15 @@ class HostOAuthMixin:
                 redirect_uris=redirect_uris,
                 now=now,
             )
-            return OAuthClientInfo(
-                client_id=rec.client_id,
-                client_name=rec.client_name,
-                redirect_uris=rec.redirect_uris,
-            )
+            return OAuthClientInfo(rec.client_id, rec.client_name, rec.redirect_uris)
 
     def get_client(self, client_id: str) -> OAuthClientInfo | None:
         with self.open_db(read_only=True) as conn:
             rec = self.store.get_oauth_client(conn, client_id)
-            if rec is None:
-                return None
-            return OAuthClientInfo(
-                client_id=rec.client_id,
-                client_name=rec.client_name,
-                redirect_uris=rec.redirect_uris,
+            return (
+                None
+                if rec is None
+                else OAuthClientInfo(rec.client_id, rec.client_name, rec.redirect_uris)
             )
 
     def issue_auth_code(
@@ -137,45 +146,32 @@ class HostOAuthMixin:
         with self.open_db() as conn:
             self.store.revoke_token(conn, token_hash=token_hash)
 
+    def _resolve_principal_sync(self, principal: str) -> str | None:
+        with self.open_db(read_only=True) as conn:
+            uid = self.store.get_principal_identity(conn, principal)
+            return None if uid is None or self.store.get_by_uuid(conn, uid) is None else uid
 
-def parse_work_step_inputs(steps: Sequence[Mapping[str, object]]) -> list[WorkStepInput]:
-    out: list[WorkStepInput] = []
-    for raw in steps:
-        pending = raw.get("activity_pending")
-        out.append(
-            WorkStepInput(
-                item_id=str(raw["item_id"]),
-                kind=str(raw["kind"]),
-                payload=str(raw["payload"]),
-                source=str(raw["source"]) if isinstance(raw.get("source"), str) else None,
-                created_at=(
-                    str(raw["created_at"]) if isinstance(raw.get("created_at"), str) else None
-                ),
-                started_at=(
-                    str(raw["started_at"]) if isinstance(raw.get("started_at"), str) else None
-                ),
-                ended_at=str(raw["ended_at"]) if isinstance(raw.get("ended_at"), str) else None,
-                activity_pending=pending if isinstance(pending, bool) else None,
-            )
-        )
-    return out
+    def _resolve_client_name_sync(self, client_name: str) -> str | None:
+        with self.open_db(read_only=True) as conn:
+            rec = self.store.get_by_client_name(conn, client_name)
+            return None if rec is None else rec.uuid
+
+    async def resolve_principal_identity(self, principal: str) -> str | None:
+        return await asyncio.to_thread(self._resolve_principal_sync, principal)
+
+    async def resolve_client_name_identity(self, client_name: str) -> str | None:
+        return await asyncio.to_thread(self._resolve_client_name_sync, client_name)
 
 
 def external_sender_context(
     ext: ExternalAgentRecord | None, from_alias: int | None
 ) -> tuple[str, str | None]:
     if ext is not None:
-        return (
-            f"external:{ext.uuid}",
-            json.dumps(
-                {"external_sender": {"alias": ext.alias, "label": ext.label, "uuid": ext.uuid}},
-                separators=(",", ":"),
-            ),
-        )
+        meta = {"external_sender": {"alias": ext.alias, "label": ext.label, "uuid": ext.uuid}}
+        return f"external:{ext.uuid}", json.dumps(meta, separators=(",", ":"))
     if from_alias is not None:
-        return (
-            f"external:{from_alias}",
-            json.dumps({"external_sender": {"alias": from_alias}}, separators=(",", ":")),
+        return f"external:{from_alias}", json.dumps(
+            {"external_sender": {"alias": from_alias}}, separators=(",", ":")
         )
     return "external:mcp", None
 
@@ -231,95 +227,106 @@ def sync_manage_external_schedule(
     return updated, action == "run_now"
 
 
-def format_subscription_wire(
-    sub_id: str,
-    agent_uuid: str,
-    event_types: tuple[str, ...],
-    delivery_mode: str,
-    webhook_url: str | None,
-    created_at: str,
+def _collect_cluster_alias_candidates(
+    target: int,
+    summaries: Sequence[ClusterAgentSummary],
     *,
-    agent_alias: int | None = None,
-) -> dict[str, object]:
-    payload: dict[str, object] = {
-        "id": sub_id,
-        "agent_uuid": agent_uuid,
-        "event_types": list(event_types),
-        "delivery_mode": delivery_mode,
-        "webhook_url": webhook_url,
-        "created_at": created_at,
-    }
-    if agent_alias is not None:
-        payload["agent_alias"] = agent_alias
-    return payload
+    aliases: LegacyAgentAliases | None,
+    birth_service: ManagedBirthService | None,
+    managed_births: Mapping[UUID, ManagedBirthFacts],
+    local_node: str,
+) -> dict[str, tuple[str | None, str]]:
+    cluster: dict[str, tuple[str | None, str]] = {}
+    if aliases is not None and (found := aliases.by_alias.get(target)) is not None:
+        cluster[str(found)] = (None, local_node)
+    if birth_service is not None and (found := birth_service.lookup(target)) is not None:
+        _ = cluster.setdefault(str(found), (None, local_node))
+    for uid, birth in managed_births.items():
+        if birth.alias == target:
+            cluster[str(uid)] = (birth.label, local_node)
+    for summary in summaries:
+        if summary.agent_id == target:
+            with suppress(ValueError):
+                _ = UUID(summary.agent_uuid)
+                cluster[summary.agent_uuid] = (summary.name, summary.host)
+    return cluster
 
 
-def _resolve_cluster_uuid_str(
-    target: str,
+def _resolve_target_int(
+    target: int,
     *,
+    store: ExternalAgentStore,
+    aliases: LegacyAgentAliases | None,
+    birth_service: ManagedBirthService | None,
+    managed_births: Mapping[UUID, ManagedBirthFacts],
+    local_node: str,
+    open_db: Callable[[], AbstractContextManager[Connection]],
+) -> ExternalAgentRecord | UUID | None:
+    with open_db() as conn:
+        ext_matches = store.list_by_alias(conn, target)
+        summaries = read_cluster_agent_summaries(conn)
+    cluster = _collect_cluster_alias_candidates(
+        target,
+        summaries,
+        aliases=aliases,
+        birth_service=birth_service,
+        managed_births=managed_births,
+        local_node=local_node,
+    )
+    if not ext_matches and not cluster:
+        return None
+    if len(ext_matches) + len(cluster) == 1:
+        return ext_matches[0] if ext_matches else UUID(next(iter(cluster)))
+    if not cluster:
+        raise AmbiguousAgentAliasError(target, ext_matches)
+    choices = [
+        *(f"(uuid={e.uuid}, label={e.label!r}, host={e.connected_host!r})" for e in ext_matches),
+        *(f"(uuid={u}, label={lbl!r}, host={h!r})" for u, (lbl, h) in sorted(cluster.items())),
+    ]
+    raise ValueError(
+        f"Alias {target} is ambiguous across multiple agents: {', '.join(choices)}; address by UUID."
+    )
+
+
+def resolve_agent_target(
+    target: int | str,
+    *,
+    store: ExternalAgentStore,
     provider_roster: Mapping[UUID, Harness],
     aliases: LegacyAgentAliases | None,
+    birth_service: ManagedBirthService | None,
+    managed_births: Mapping[UUID, ManagedBirthFacts],
+    local_node: str,
     writes: OwnerLocalWrites,
     open_db: Callable[[], AbstractContextManager[Connection]],
-) -> UUID | None:
+) -> ExternalAgentRecord | UUID | None:
+    if not isinstance(target, str):
+        return _resolve_target_int(
+            target,
+            store=store,
+            aliases=aliases,
+            birth_service=birth_service,
+            managed_births=managed_births,
+            local_node=local_node,
+            open_db=open_db,
+        )
+    with open_db() as conn:
+        if (ext := store.get_by_uuid(conn, target)) is not None:
+            return ext
+        summaries = read_cluster_agent_summaries(conn)
     try:
         parsed = UUID(target)
     except ValueError:
         return None
     if parsed in provider_roster or (aliases is not None and parsed in aliases.by_agent):
         return parsed
-    with open_db() as conn:
-        if any(s.agent_uuid == str(parsed) for s in read_cluster_agent_summaries(conn)):
-            return parsed
+    if any(s.agent_uuid == str(parsed) for s in summaries):
+        return parsed
     try:
         _ = writes.read_route_evidence(parsed)
         return parsed
     except NotCurrentOwnerError:
         return None
-
-
-def _resolve_cluster_uuid_int(
-    target: int,
-    *,
-    aliases: LegacyAgentAliases | None,
-    birth_service: ManagedBirthService | None,
-    open_db: Callable[[], AbstractContextManager[Connection]],
-) -> UUID | None:
-    if aliases is not None and (found := aliases.by_alias.get(target)) is not None:
-        return found
-    if birth_service is not None and (found := birth_service.lookup(target)) is not None:
-        return found
-    with open_db() as conn:
-        for summary in read_cluster_agent_summaries(conn):
-            if summary.agent_id == target:
-                with suppress(ValueError):
-                    return UUID(summary.agent_uuid)
-    return None
-
-
-def resolve_cluster_uuid(
-    target: int | str,
-    *,
-    provider_roster: Mapping[UUID, Harness],
-    aliases: LegacyAgentAliases | None,
-    birth_service: ManagedBirthService | None,
-    writes: OwnerLocalWrites,
-    open_db: Callable[[], AbstractContextManager[Connection]],
-) -> UUID | None:
-    if isinstance(target, str):
-        return _resolve_cluster_uuid_str(
-            target,
-            provider_roster=provider_roster,
-            aliases=aliases,
-            writes=writes,
-            open_db=open_db,
-        )
-    return _resolve_cluster_uuid_int(
-        target,
-        aliases=aliases,
-        birth_service=birth_service,
-        open_db=open_db,
-    )
 
 
 def read_cluster_running_inbox(writes: OwnerLocalWrites, agent: UUID) -> tuple[int, int] | None:
@@ -465,22 +472,25 @@ class HostScheduleSubscriptionMixin:
 
     def open_db(self, *, read_only: bool = False) -> AbstractContextManager[Connection]: ...
     def now_iso(self) -> str: ...
-    def resolve_external(self, target: int | str) -> ExternalAgentRecord | None: ...
-    def _require_external(self, agent_alias: int) -> ExternalAgentRecord: ...
-    def _resolve_cluster_uuid(self, target: int | str) -> UUID | None: ...
+    def resolve_target(self, target: int | str) -> ExternalAgentRecord | UUID | None: ...
+    def _get_ext(self, conn: Connection, agent_uuid: str) -> ExternalAgentRecord: ...
     def _cluster_alias_for(self, agent: UUID) -> int | None: ...
 
     async def send_message(
-        self, to: int | str, content: str, *, from_alias: int | None, operation_key: str | None
+        self,
+        to: int | str,
+        content: str,
+        *,
+        from_agent_uuid: str | None = None,
+        operation_key: str | None = None,
     ) -> dict[str, object]: ...
 
     def _resolve_agent_pair(self, target: int | str) -> tuple[str, int | None]:
-        ext = self.resolve_external(target)
-        if ext is not None:
-            return ext.uuid, ext.alias
-        cuuid = self._resolve_cluster_uuid(target)
-        if cuuid is not None:
-            return str(cuuid), self._cluster_alias_for(cuuid)
+        resolved = self.resolve_target(target)
+        if isinstance(resolved, ExternalAgentRecord):
+            return resolved.uuid, resolved.alias
+        if isinstance(resolved, UUID):
+            return str(resolved), self._cluster_alias_for(resolved)
         raise LookupError(f"Unknown target agent: {target}")
 
     async def list_schedules(self) -> list[dict[str, object]]:
@@ -581,14 +591,11 @@ class HostScheduleSubscriptionMixin:
         rec, run_now = await asyncio.to_thread(run_update)
         if not run_now:
             return {**rec.to_wire(), "action": action}
-        target: int | str = (
-            rec.target_alias if rec.target_alias is not None else rec.target_agent_uuid
-        )
         try:
             delivery = await self.send_message(
-                target,
+                rec.target_agent_uuid,
                 rec.message,
-                from_alias=rec.owner_alias,
+                from_agent_uuid=rec.owner_agent_uuid,
                 operation_key=f"ext-sched-now:{rec.id}:{self.now_iso()}",
             )
         except Exception as exc:
@@ -620,15 +627,15 @@ class HostScheduleSubscriptionMixin:
 
     async def create_subscription(
         self,
-        agent_alias: int,
+        agent_uuid: str,
         event_types: tuple[str, ...],
         delivery_mode: str,
         webhook_url: str | None,
         hmac_secret: str | None,
     ) -> dict[str, object]:
         def run() -> dict[str, object]:
-            ext = self._require_external(agent_alias)
             with self.open_db() as conn:
+                ext = self._get_ext(conn, agent_uuid)
                 sub = self.store.create_subscription(
                     conn,
                     subscription_id=str(self.allocate_uuid()),
@@ -651,11 +658,12 @@ class HostScheduleSubscriptionMixin:
 
         return await asyncio.to_thread(run)
 
-    async def list_subscriptions(self, agent_alias: int | None) -> list[dict[str, object]]:
+    async def list_subscriptions(self, agent_uuid: str | None) -> list[dict[str, object]]:
         def run() -> list[dict[str, object]]:
-            target_uuid = None if agent_alias is None else self._require_external(agent_alias).uuid
             with self.open_db(read_only=True) as conn:
-                subs = self.store.list_subscriptions(conn, agent_uuid=target_uuid)
+                if agent_uuid is not None:
+                    _ = self._get_ext(conn, agent_uuid)
+                subs = self.store.list_subscriptions(conn, agent_uuid=agent_uuid)
             return [
                 format_subscription_wire(
                     s.id, s.agent_uuid, s.event_types, s.delivery_mode, s.webhook_url, s.created_at
@@ -673,14 +681,116 @@ class HostScheduleSubscriptionMixin:
         return await asyncio.to_thread(run)
 
     async def poll_events(
-        self, agent_alias: int | None, *, after_id: int, limit: int
+        self, agent_uuid: str | None, *, after_id: int, limit: int
     ) -> list[dict[str, object]]:
-        agent_uuid = (
-            None
-            if agent_alias is None
-            else (await asyncio.to_thread(self._require_external, agent_alias)).uuid
-        )
+        if agent_uuid is not None:
+
+            def _check() -> None:
+                with self.open_db(read_only=True) as conn:
+                    _ = self._get_ext(conn, agent_uuid)
+
+            await asyncio.to_thread(_check)
         return [
             event.to_wire()
             for event in self.hub.poll_since(agent_uuid, after_id=after_id, limit=limit)
         ]
+
+
+def configured_agent_maps(
+    configs: Sequence[AgentConfig],
+) -> tuple[dict[UUID, str | None], dict[UUID, bool], dict[UUID, str | None]]:
+    labels: dict[UUID, str | None] = {}
+    display: dict[UUID, bool] = {}
+    models: dict[UUID, str | None] = {}
+    for entry in configs:
+        label = (
+            entry.directory_facts.label
+            if entry.directory_facts is not None and entry.directory_facts.label
+            else (None if entry.native is None else entry.native.label)
+        )
+        labels[entry.agent] = label
+        display[entry.agent] = (
+            True if entry.directory_facts is None else entry.directory_facts.display_to_user
+        )
+        models[entry.agent] = entry.model
+    return labels, display, models
+
+
+class HostSyncMixin:
+    __slots__ = ()
+    host_db_path: Path
+    local_node: str
+    clock: Callable[[], datetime]
+    store: ExternalAgentStore
+    provider_roster: Mapping[UUID, Harness]
+    managed_births: Mapping[UUID, ManagedBirthFacts]
+    configured_agents: Sequence[AgentConfig]
+
+    def open_db(self, *, read_only: bool = False) -> AbstractContextManager[Connection]: ...
+    def now_iso(self) -> str: ...
+    def _cluster_alias_for(self, agent: UUID) -> int | None: ...
+    def _read_cluster_running_inbox(self, agent: UUID) -> tuple[int, int] | None: ...
+
+    def lookup_external_sender(self, agent: UUID) -> tuple[str | None, int | None]:
+        with self.open_db(read_only=True) as conn:
+            ext = self.store.get_by_uuid(conn, str(agent))
+        return (None, None) if ext is None else (ext.label, ext.alias)
+
+    def sync_route(self) -> PeerRoute:
+        return host_sync_peer_route(self.host_db_path, local_host=self.local_node)
+
+    def seed_sync_state(self) -> None:
+        cfg_labels, cfg_display, cfg_models = configured_agent_maps(self.configured_agents)
+        now = self.now_iso()
+        items: list[AgentSummaryInput] = []
+        for agent_uuid, harness in self.provider_roster.items():
+            alias = self._cluster_alias_for(agent_uuid)
+            if alias is None:
+                continue
+            birth = self.managed_births.get(agent_uuid)
+            name = (
+                birth.label if (birth is not None and birth.label) else cfg_labels.get(agent_uuid)
+            )
+            disp = cfg_display.get(agent_uuid, True) if birth is None else birth.display_to_user
+            status = (
+                "running" if self._read_cluster_running_inbox(agent_uuid) is not None else "idle"
+            )
+            items.append(
+                AgentSummaryInput(
+                    agent_id=alias,
+                    agent_uuid=str(agent_uuid),
+                    host=self.local_node,
+                    updated_at=now,
+                    name=name,
+                    status=status,
+                    model=cfg_models.get(agent_uuid),
+                    harness=harness.value,
+                    parent_agent_id=None,
+                    meta_json=json.dumps({"display_to_user": disp}, separators=(",", ":")),
+                )
+            )
+        with self.open_db() as conn:
+            if items:
+                _ = sync_local_agent_summaries(conn, items)
+            _ = ensure_external_agent_outbox_seeded(conn, connected_host=self.local_node, now=now)
+
+    async def run_host_sync(self, peer: PeerWorker, stop: asyncio.Event) -> None:
+        if peer.http_client is None or not peer.endpoints:
+            return
+        targets = tuple(
+            PeerSyncTarget(host=host, endpoint=httpx.URL(url))
+            for host, url in peer.endpoints.items()
+            if host != self.local_node
+        )
+        if not targets:
+            return
+        client = HostSyncClient(
+            db_path=self.host_db_path,
+            local_host=self.local_node,
+            peers=targets,
+            client=peer.http_client,
+            clock=self.clock,
+            bearer_token=peer.bearer_token,
+            resolve_endpoint=partial(resolve_peer_endpoint, peer.config),
+        )
+        await client.run(stop)

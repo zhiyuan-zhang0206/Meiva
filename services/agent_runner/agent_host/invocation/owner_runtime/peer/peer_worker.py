@@ -47,6 +47,9 @@ class PeerWorker:
     status: LiveOwnerStatusPeer | None = None
     agent_calls: AgentPeerCalls | None = None
     host_deliver: HostDeliverClient | None = None
+    http_client: httpx.AsyncClient | None = None
+    endpoints: Mapping[str, httpx.URL] | None = None
+    bearer_token: str | None = None
 
 
 def digest_local_token(token: str) -> str:
@@ -116,7 +119,16 @@ async def start_peer_worker(
             clock,
         )
     return PeerWorker(
-        delivery, exchange, peer, signer.sign, machine, status, host_deliver=host_deliver
+        delivery,
+        exchange,
+        peer,
+        signer.sign,
+        machine,
+        status,
+        host_deliver=host_deliver,
+        http_client=client,
+        endpoints=endpoints,
+        bearer_token=bearer_token,
     )
 
 
@@ -130,6 +142,7 @@ async def serve_peer_worker(
     operator: OperatorRelay | None,
     workers: OperatorWorkersPeer | None = None,
     clock: Callable[[], datetime] | None = None,
+    extra_routes: tuple[PeerRoute, ...] = (),
 ) -> None:
     calls = peer.agent_calls
     handler = agent_message_peer_route(
@@ -163,6 +176,7 @@ async def serve_peer_worker(
         else PeerRoute(OPERATOR_PEER_PATH, operator.receive, MAX_OPERATOR_REQUEST),
         None if workers is None else workers.route(),
         *(() if peer.status is None else peer.status.routes()),
+        *extra_routes,
     )
     cluster_token_digest = (
         None

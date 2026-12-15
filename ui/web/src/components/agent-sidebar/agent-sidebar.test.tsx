@@ -231,6 +231,40 @@ it("renders External badge, unread count, and hover metadata only for external a
   }
 });
 
+it("renders distinct agents sharing an alias side by side and avoids ambiguous parent attachments", () => {
+  const firstUuid = "0190a000-0000-7000-8000-000000000101";
+  const secondUuid = "0190a000-0000-7000-8000-000000000102";
+  const childUuid = "0190a000-0000-7000-8000-000000000103";
+  const grandparentUuid = "0190a000-0000-7000-8000-000000000199";
+  const fallbackChildUuid = "0190a000-0000-7000-8000-000000000104";
+  const roster = [
+    { agent: firstUuid, alias: "1", label: "Cluster Lead" },
+    { agent: secondUuid, alias: "1", label: "External Duet", kind: "external", harness: "claude_duet" },
+    { agent: childUuid, alias: "2", label: "Child of ambiguous", parent_alias: "1" },
+    { agent: grandparentUuid, alias: "99", label: "Grandparent" },
+    {
+      agent: fallbackChildUuid,
+      alias: "3",
+      label: "Child via ancestor",
+      parent_alias: "1",
+      ancestors: [{ alias: "1" }, { alias: "99", label: "Grandparent" }],
+    },
+  ] as const;
+
+  const { container } = wrap(<AgentSidebar {...handlers} agents={[]} liveAgents={roster} />);
+  const rows = container.querySelectorAll('li[data-live-agent-alias="1"]');
+  expect(rows).toHaveLength(2);
+  expect(screen.getByRole("button", { name: "#1 · Cluster Lead" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "#1 · External Duet" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "#2 · Child of ambiguous" })).toBeTruthy();
+  for (const row of rows) {
+    expect(within(row as HTMLElement).queryByRole("button", { name: "#2 · Child of ambiguous" })).toBeNull();
+    expect(within(row as HTMLElement).queryByRole("button", { name: "#3 · Child via ancestor" })).toBeNull();
+  }
+  const grandparentRow = container.querySelector('li[data-live-agent-alias="99"]');
+  expect(within(grandparentRow as HTMLElement).getByRole("button", { name: "#3 · Child via ancestor" })).toBeTruthy();
+});
+
 describe("DesktopSidebar collapse/expand", () => {
   it("collapsed=true → the sidebar renders nothing at all", () => {
     state.sidebarCollapsed = true;

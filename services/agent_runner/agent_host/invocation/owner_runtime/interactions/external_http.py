@@ -33,6 +33,7 @@ from ..host_db import (
     ExternalInboxItem,
     ExternalReplyItem,
     ExternalWorkStepItem,
+    WorkStepInput,
 )
 from ..host_db.external_work_steps import utc_iso_or_none
 from ..peer.operator_wire import ScopedOperatorCall
@@ -53,6 +54,52 @@ type JSONAnswer = tuple[int, bytes, str]
 
 def format_utc(now: datetime) -> str:
     return now.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def parse_work_step_inputs(steps: Sequence[Mapping[str, object]]) -> list[WorkStepInput]:
+    out: list[WorkStepInput] = []
+    for raw in steps:
+        pending = raw.get("activity_pending")
+        out.append(
+            WorkStepInput(
+                item_id=str(raw["item_id"]),
+                kind=str(raw["kind"]),
+                payload=str(raw["payload"]),
+                source=str(raw["source"]) if isinstance(raw.get("source"), str) else None,
+                created_at=(
+                    str(raw["created_at"]) if isinstance(raw.get("created_at"), str) else None
+                ),
+                started_at=(
+                    str(raw["started_at"]) if isinstance(raw.get("started_at"), str) else None
+                ),
+                ended_at=str(raw["ended_at"]) if isinstance(raw.get("ended_at"), str) else None,
+                activity_pending=pending if isinstance(pending, bool) else None,
+            )
+        )
+    return out
+
+
+def format_subscription_wire(
+    sub_id: str,
+    agent_uuid: str,
+    event_types: tuple[str, ...],
+    delivery_mode: str,
+    webhook_url: str | None,
+    created_at: str,
+    *,
+    agent_alias: int | None = None,
+) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "id": sub_id,
+        "agent_uuid": agent_uuid,
+        "event_types": list(event_types),
+        "delivery_mode": delivery_mode,
+        "webhook_url": webhook_url,
+        "created_at": created_at,
+    }
+    if agent_alias is not None:
+        payload["agent_alias"] = agent_alias
+    return payload
 
 
 class _MarkDisplaysReadPayload(BaseModel):

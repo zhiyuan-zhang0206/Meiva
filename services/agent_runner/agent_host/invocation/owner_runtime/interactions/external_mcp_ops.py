@@ -133,6 +133,8 @@ def collect_agents_page(
     local_node: str,
     cluster_alias_for: Callable[[UUID], int | None],
     is_cluster_running: Callable[[UUID], bool],
+    configured_labels: Mapping[UUID, str | None] | None = None,
+    configured_display: Mapping[UUID, bool] | None = None,
     display_to_user: bool | None = None,
     query: str | None = None,
     kind: str | None = None,
@@ -150,16 +152,19 @@ def collect_agents_page(
         uid_str = str(agent_uuid)
         seen_uuids.add(uid_str)
         birth = managed_births.get(agent_uuid)
+        cfg_label = None if configured_labels is None else configured_labels.get(agent_uuid)
+        label = birth.label if (birth is not None and birth.label) else cfg_label
+        cfg_disp = True if configured_display is None else configured_display.get(agent_uuid, True)
         rows.append(
             {
                 "kind": "cluster",
                 "alias": alias,
                 "uuid": uid_str,
-                "label": None if birth is None else birth.label,
+                "label": label,
                 "harness": agent_harness.value,
                 "host": local_node,
                 "status": "running" if running else "idling",
-                "display_to_user": True if birth is None else birth.display_to_user,
+                "display_to_user": cfg_disp if birth is None else birth.display_to_user,
             }
         )
     with open_db() as conn:
@@ -178,7 +183,7 @@ def collect_agents_page(
                     "model": summary.model,
                     "host": summary.host,
                     "status": norm_status,
-                    "display_to_user": True,
+                    "display_to_user": summary.display_to_user,
                 }
             )
         for ext in store.list_agents(conn):
@@ -761,14 +766,11 @@ async def run_schedule_loop_once(
 
     due = await asyncio.to_thread(_claim)
     for rec, fired_slot in due:
-        target: int | str = (
-            rec.target_alias if rec.target_alias is not None else rec.target_agent_uuid
-        )
         try:
             _ = await send_message(
-                target,
+                rec.target_agent_uuid,
                 rec.message,
-                from_alias=rec.owner_alias,
+                from_agent_uuid=rec.owner_agent_uuid,
                 operation_key=f"ext-sched:{rec.id}:{fired_slot}",
             )
         except Exception as exc:

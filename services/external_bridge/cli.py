@@ -200,10 +200,11 @@ async def _run_service_async(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> 
                 http_client=http_client,
             )
         )
+        client_name = _resolve_client_name(args)
         config = ExternalBridgeConfig(
             mcp_url=args.mcp_url,
             agent_alias=args.agent_alias,
-            client_name=_resolve_client_name(args),
+            client_name=client_name,
             label=args.label,
             session_id=args.session_id,
             transcript_path=transcript_path,
@@ -215,6 +216,7 @@ async def _run_service_async(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> 
             mcp_url=args.mcp_url,
             token_provider=token_provider,
             http_client=http_client,
+            client_name=client_name,
         )
         state_store = BridgeStateStore(args.state_dir / "bridge_state.json")
         service = ExternalBridgeService(

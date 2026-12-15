@@ -30,7 +30,7 @@ from services.agent_runner.external_mcp import (
 )
 
 from ..birth import ManagedBirthService
-from ..config import ManagedBirthFacts
+from ..config import AgentConfig, ManagedBirthFacts
 from ..host_db import (
     ExternalAgentRecord,
     ExternalAgentStore,
@@ -43,17 +43,19 @@ from ..peer.owner_status import LiveOwnerStatusPeer
 from .external_host_state import (
     HostOAuthMixin,
     HostScheduleSubscriptionMixin,
+    HostSyncMixin,
     cluster_owner_node,
+    configured_agent_maps,
     external_sender_context,
-    parse_work_step_inputs,
     read_cluster_running_inbox,
-    resolve_cluster_uuid,
+    resolve_agent_target,
     sync_update_external_label,
 )
 from .external_http import (
     ExternalWatch,
     external_roster_rows,
     format_utc,
+    parse_work_step_inputs,
 )
 from .external_mcp_ops import (
     HostDeliverFn,
@@ -76,7 +78,7 @@ def _spawn_op_key(allocate_uuid: Callable[[], UUID], prefix: str) -> str:
 
 
 @dataclass(slots=True)
-class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
+class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostSyncMixin):
     host_db_path: Path
     local_node: str
     darwin: bool
@@ -96,6 +98,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
     managed_births: Mapping[UUID, ManagedBirthFacts] = field(
         default_factory=dict[UUID, ManagedBirthFacts]
     )
+    configured_agents: Sequence[AgentConfig] = ()
     available_harnesses: tuple[str, ...] = ("meiva", "claude_code", "codex", "antigravity")
     memory_root: Path | None = None
     memory_search_uri: str | None = None
@@ -110,36 +113,35 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
     def open_db(self, *, read_only: bool = False) -> AbstractContextManager[Connection]:
         return host_db_connection(self.host_db_path, read_only=read_only, darwin=self.darwin)
 
-    def _open(self, *, read_only: bool = False) -> AbstractContextManager[Connection]:
-        return self.open_db(read_only=read_only)
+    def _notify_watch(self, agent_uuid: str) -> None:
+        with suppress(ValueError):
+            self.external_watch.publish(UUID(agent_uuid))
 
-    def lookup_external_sender(self, agent: UUID) -> tuple[str | None, int | None]:
-        with self._open(read_only=True) as conn:
-            ext = self.store.get_by_uuid(conn, str(agent))
+    def _get_ext(self, conn: Connection, agent_uuid: str) -> ExternalAgentRecord:
+        ext = self.store.get_by_uuid(conn, agent_uuid)
         if ext is None:
-            return None, None
-        return ext.label, ext.alias
-
-    def resolve_external(self, target: int | str) -> ExternalAgentRecord | None:
-        with self._open(read_only=True) as conn:
-            if isinstance(target, int):
-                return self.store.get_by_alias(conn, target)
-            return self.store.get_by_uuid(conn, target)
-
-    def _require_external(self, agent_alias: int) -> ExternalAgentRecord:
-        ext = self.resolve_external(agent_alias)
-        if ext is None:
-            raise LookupError(f"Unknown external agent alias: {agent_alias}")
+            raise LookupError(f"Unknown external agent UUID: {agent_uuid}")
         return ext
 
-    def _resolve_cluster_uuid(self, target: int | str) -> UUID | None:
-        return resolve_cluster_uuid(
+    def resolve_external(self, target: int | str) -> ExternalAgentRecord | None:
+        with self.open_db(read_only=True) as conn:
+            return (
+                self.store.get_by_alias(conn, target)
+                if isinstance(target, int)
+                else self.store.get_by_uuid(conn, target)
+            )
+
+    def resolve_target(self, target: int | str) -> ExternalAgentRecord | UUID | None:
+        return resolve_agent_target(
             target,
+            store=self.store,
             provider_roster=self.provider_roster,
             aliases=self.aliases,
             birth_service=self.birth_service,
+            managed_births=self.managed_births,
+            local_node=self.local_node,
             writes=self.writes,
-            open_db=lambda: self._open(read_only=True),
+            open_db=lambda: self.open_db(read_only=True),
         )
 
     def _cluster_alias_for(self, agent: UUID) -> int | None:
@@ -153,17 +155,14 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
         birth = self.managed_births.get(agent)
         return None if birth is None else birth.alias
 
-    def _local_cluster_anchor(self) -> UUID | None:
-        return next(iter(self.provider_roster), None)
-
     def _read_cluster_running_inbox(self, agent: UUID) -> tuple[int, int] | None:
         return read_cluster_running_inbox(self.writes, agent)
 
     def _cluster_owner_node(self, cluster_uuid: UUID) -> str | None:
-        return cluster_owner_node(self.writes, lambda: self._open(read_only=True), cluster_uuid)
+        return cluster_owner_node(self.writes, lambda: self.open_db(read_only=True), cluster_uuid)
 
     def list_targets_for(self, agent_uuid: str) -> tuple[SubscriptionTarget, ...]:
-        with self._open(read_only=True) as conn:
+        with self.open_db(read_only=True) as conn:
             subs = (
                 *self.store.list_subscriptions(conn, agent_uuid=agent_uuid),
                 *self.store.list_subscriptions(conn, agent_uuid="*"),
@@ -189,19 +188,16 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
         else:
             _ = self.hub.record_event(event_type, agent_uuid, payload)
 
-    def _deliver_external_sync(
+    def _deliver_external_record(
         self,
-        target: int | str,
+        ext: ExternalAgentRecord,
         *,
         from_principal: str,
         from_alias: int | None,
         content: str,
         operation_key: str,
-    ) -> dict[str, object] | None:
-        ext = self.resolve_external(target)
-        if ext is None:
-            return None
-        with self._open() as conn:
+    ) -> dict[str, object]:
+        with self.open_db() as conn:
             item, created = self.store.enqueue_inbox(
                 conn,
                 agent_uuid=ext.uuid,
@@ -224,8 +220,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
                     "operation_key": operation_key,
                 },
             )
-            with suppress(ValueError):
-                self.external_watch.publish(UUID(ext.uuid))
+            self._notify_watch(ext.uuid)
         return {
             "delivered": True,
             "kind": "external",
@@ -244,16 +239,17 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
         content: str,
         operation_key: str,
     ) -> bool:
-        return (
-            self._deliver_external_sync(
-                target_alias,
-                from_principal=f"agent:{from_agent}",
-                from_alias=from_alias,
-                content=content,
-                operation_key=operation_key,
-            )
-            is not None
+        ext = self.resolve_external(target_alias)
+        if ext is None:
+            return False
+        _ = self._deliver_external_record(
+            ext,
+            from_principal=f"agent:{from_agent}",
+            from_alias=from_alias,
+            content=content,
+            operation_key=operation_key,
         )
+        return True
 
     def read_external_status(self, target_alias: int) -> Literal["running", "idling"] | None:
         ext = self.resolve_external(target_alias)
@@ -263,13 +259,13 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
         ext = self.resolve_external(target_alias)
         if ext is None:
             return False, None
-        with self._open(read_only=True) as conn:
+        with self.open_db(read_only=True) as conn:
             reply = self.store.read_latest_reply(conn, ext.uuid)
         return True, None if reply is None else reply.content
 
     def list_external_directory_rows(self) -> tuple[AgentDirectoryRow, ...]:
         now = self.clock()
-        with self._open(read_only=True) as conn:
+        with self.open_db(read_only=True) as conn:
             ext_list = self.store.list_agents(conn)
         rows: list[AgentDirectoryRow] = []
         for ext in ext_list:
@@ -291,23 +287,50 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
         return tuple(rows)
 
     def list_node_roster(self, *, live: bool) -> list[dict[str, object]]:
-        with self._open(read_only=True) as conn:
+        with self.open_db(read_only=True) as conn:
             return external_roster_rows(self.store, conn, live=live)
 
+    def _active_used_aliases(self) -> set[int]:
+        dir_only = {e.agent for e in self.configured_agents if e.directory_only}
+        agents = (
+            {e.agent for e in self.configured_agents}
+            | set(self.managed_births)
+            | set(self.provider_roster)
+        )
+        if self.aliases is not None:
+            agents.update(self.aliases.by_agent)
+        return {
+            alias
+            for uid in agents - dir_only
+            if (alias := self._cluster_alias_for(uid)) is not None
+        }
+
     async def claim_identity(
-        self, client_name: str, label: str | None, harness: str
+        self, client_name: str, label: str, harness: str, *, principal: str | None = None
     ) -> dict[str, object]:
+        cleaned_label = label.strip()
+        if not cleaned_label:
+            raise ValueError("claim_identity requires a non-empty label")
+        used_aliases = self._active_used_aliases()
+
         def run() -> ExternalAgentRecord:
-            with self._open() as conn:
-                return self.store.claim_identity(
+            now = self.now_iso()
+            with self.open_db() as conn:
+                rec = self.store.claim_identity(
                     conn,
                     client_name=client_name,
-                    label=label,
+                    label=cleaned_label,
                     harness=harness,
                     connected_host=self.local_node,
-                    now=self.now_iso(),
+                    now=now,
                     allocate_uuid=lambda: str(self.allocate_uuid()),
+                    used_aliases=used_aliases,
                 )
+                if principal and principal.startswith("oauth:"):
+                    self.store.bind_principal_identity(
+                        conn, principal=principal, agent_uuid=rec.uuid, now=now
+                    )
+                return rec
 
         rec = await asyncio.to_thread(run)
         return {
@@ -321,21 +344,21 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
             "last_seen_at": rec.last_seen_at,
         }
 
-    async def set_label(self, agent_alias: int, label: str) -> dict[str, object]:
+    async def set_label(self, agent_uuid: str, label: str) -> dict[str, object]:
         def run() -> ExternalAgentRecord:
-            ext = self._require_external(agent_alias)
-            with self._open() as conn:
+            with self.open_db() as conn:
+                ext = self._get_ext(conn, agent_uuid)
                 return sync_update_external_label(conn, self.store, ext.uuid, label, self.now_iso())
 
         updated = await asyncio.to_thread(run)
         return {"agent_alias": updated.alias, "agent_uuid": updated.uuid, "label": updated.label}
 
     async def get_inbox(
-        self, agent_alias: int, *, unread_only: bool, after_id: int, limit: int
+        self, agent_uuid: str, *, unread_only: bool, after_id: int, limit: int
     ) -> list[dict[str, object]]:
         def run() -> list[dict[str, object]]:
-            ext = self._require_external(agent_alias)
-            with self._open(read_only=True) as conn:
+            with self.open_db(read_only=True) as conn:
+                ext = self._get_ext(conn, agent_uuid)
                 items = self.store.read_inbox(
                     conn, ext.uuid, unread_only=unread_only, after_id=after_id, limit=limit
                 )
@@ -354,31 +377,30 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
 
         return await asyncio.to_thread(run)
 
-    async def ack_inbox(self, agent_alias: int, inbox_ids: Sequence[int]) -> int:
-        def run() -> tuple[str, int]:
-            ext = self._require_external(agent_alias)
-            with self._open() as conn:
-                return ext.uuid, self.store.ack_inbox(conn, ext.uuid, inbox_ids, now=self.now_iso())
+    async def ack_inbox(self, agent_uuid: str, inbox_ids: Sequence[int]) -> int:
+        def run() -> int:
+            with self.open_db() as conn:
+                ext = self._get_ext(conn, agent_uuid)
+                return self.store.ack_inbox(conn, ext.uuid, inbox_ids, now=self.now_iso())
 
-        agent_uuid, acked = await asyncio.to_thread(run)
+        acked = await asyncio.to_thread(run)
         if acked > 0:
-            with suppress(ValueError):
-                self.external_watch.publish(UUID(agent_uuid))
+            self._notify_watch(agent_uuid)
         return acked
 
     async def display_to_user(
         self,
-        agent_alias: int,
+        agent_uuid: str,
         content: str,
         *,
         suggestions: Sequence[str] | None = None,
         inbox_id: int | None = None,
         operation_key: str | None = None,
     ) -> dict[str, object]:
-        def run() -> tuple[ExternalAgentRecord, dict[str, object]]:
-            ext = self._require_external(agent_alias)
+        def run() -> dict[str, object]:
             reply_key = operation_key or _spawn_op_key(self.allocate_uuid, "ext-display")
-            with self._open() as conn:
+            with self.open_db() as conn:
+                ext = self._get_ext(conn, agent_uuid)
                 reply = self.store.display_to_user(
                     conn,
                     agent_uuid=ext.uuid,
@@ -388,7 +410,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
                     reply_key=reply_key,
                     now=self.now_iso(),
                 )
-            return ext, {
+            return {
                 "id": reply.id,
                 "display_id": reply.id,
                 "agent_alias": ext.alias,
@@ -401,16 +423,15 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
                 "read_at": reply.read_at,
             }
 
-        ext, wire = await asyncio.to_thread(run)
-        targets = await asyncio.to_thread(self.list_targets_for, ext.uuid)
-        _ = await self.hub.publish("agent_reply", ext.uuid, wire, targets)
-        with suppress(ValueError):
-            self.external_watch.publish(UUID(ext.uuid))
+        wire = await asyncio.to_thread(run)
+        targets = await asyncio.to_thread(self.list_targets_for, agent_uuid)
+        _ = await self.hub.publish("agent_reply", agent_uuid, wire, targets)
+        self._notify_watch(agent_uuid)
         return wire
 
     async def ask(
         self,
-        agent_alias: int,
+        agent_uuid: str,
         questions: Sequence[Mapping[str, object]],
         *,
         operation_key: str | None = None,
@@ -418,17 +439,16 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
         batch = parse_ask_items(list(questions))
 
         def run() -> tuple[ExternalAgentRecord, list[int], str]:
-            ext = self._require_external(agent_alias)
             op_key = operation_key or _spawn_op_key(self.allocate_uuid, "ext-ask")
-            with self._open() as conn:
+            with self.open_db() as conn:
+                ext = self._get_ext(conn, agent_uuid)
                 res = self.store.ask_questions(
                     conn, agent_uuid=ext.uuid, body=batch, operation_key=op_key, now=self.clock()
                 )
             return ext, res.ids, op_key
 
         ext, ids, op_key = await asyncio.to_thread(run)
-        with suppress(ValueError):
-            self.external_watch.publish(UUID(ext.uuid))
+        self._notify_watch(ext.uuid)
         return {
             "agent_alias": ext.alias,
             "agent_uuid": ext.uuid,
@@ -436,18 +456,17 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
             "operation_key": op_key,
         }
 
-    async def close_question(self, agent_alias: int, question_id: int) -> dict[str, object]:
+    async def close_question(self, agent_uuid: str, question_id: int) -> dict[str, object]:
         def run() -> ExternalAgentRecord:
-            ext = self._require_external(agent_alias)
-            with self._open() as conn:
+            with self.open_db() as conn:
+                ext = self._get_ext(conn, agent_uuid)
                 self.store.close_question(
                     conn, agent_uuid=ext.uuid, question_id=question_id, now=self.now_iso()
                 )
             return ext
 
         ext = await asyncio.to_thread(run)
-        with suppress(ValueError):
-            self.external_watch.publish(UUID(ext.uuid))
+        self._notify_watch(ext.uuid)
         return {
             "agent_alias": ext.alias,
             "agent_uuid": ext.uuid,
@@ -455,10 +474,10 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
             "closed": True,
         }
 
-    async def list_open_questions(self, agent_alias: int) -> list[dict[str, object]]:
+    async def list_open_questions(self, agent_uuid: str) -> list[dict[str, object]]:
         def run() -> list[dict[str, object]]:
-            ext = self._require_external(agent_alias)
-            with self._open(read_only=True) as conn:
+            with self.open_db(read_only=True) as conn:
+                ext = self._get_ext(conn, agent_uuid)
                 return [
                     q.model_dump(mode="json")
                     for q in self.store.list_open_questions(conn, ext.uuid)
@@ -466,45 +485,27 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
 
         return await asyncio.to_thread(run)
 
-    def _resolve_self_or_target(self, agent: int | str | None) -> ExternalAgentRecord:
-        if agent is None or agent == "self":
-            with self._open(read_only=True) as conn:
-                agents = self.store.list_agents(conn)
-            if len(agents) == 1:
-                return agents[0]
-            raise LookupError(
-                "External agent identity is ambiguous or missing; pass agent_alias or agent_id"
-            )
-        ext = self.resolve_external(agent)
-        if ext is None:
-            raise LookupError(f"Unknown external agent: {agent}")
-        return ext
-
     async def report_work_steps(
         self,
-        agent: int | str | None,
+        agent_uuid: str,
         steps: Sequence[Mapping[str, object]],
         *,
         turn_key: str | None = None,
         inbox_id: int | None = None,
         display_id: int | None = None,
     ) -> dict[str, object]:
-        resolved_turn_key = (
-            turn_key.strip()
-            if turn_key and turn_key.strip()
-            else (
-                f"inbox:{inbox_id}"
-                if inbox_id is not None
-                else (f"display:{display_id}" if display_id is not None else None)
-            )
+        resolved_turn_key = (turn_key or "").strip() or (
+            f"inbox:{inbox_id}"
+            if inbox_id is not None
+            else (f"display:{display_id}" if display_id is not None else "")
         )
-        if resolved_turn_key is None:
+        if not resolved_turn_key:
             raise ValueError("report_work_steps requires turn_key, inbox_id, or display_id")
         parsed_steps = parse_work_step_inputs(steps)
 
         def run() -> tuple[ExternalAgentRecord, int]:
-            ext = self._resolve_self_or_target(agent)
-            with self._open() as conn:
+            with self.open_db() as conn:
+                ext = self._get_ext(conn, agent_uuid)
                 stored = self.store.upsert_work_steps(
                     conn,
                     agent_uuid=ext.uuid,
@@ -517,8 +518,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
             return ext, len(stored)
 
         ext, upserted = await asyncio.to_thread(run)
-        with suppress(ValueError):
-            self.external_watch.publish(UUID(ext.uuid))
+        self._notify_watch(ext.uuid)
         return {
             "agent_alias": ext.alias,
             "agent_uuid": ext.uuid,
@@ -540,15 +540,18 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
         before_alias: int | None = None,
         limit: int = 100,
     ) -> dict[str, object]:
+        cfg_labels, cfg_display, _ = configured_agent_maps(self.configured_agents)
         return await asyncio.to_thread(
             collect_agents_page,
-            open_db=lambda: self._open(read_only=True),
+            open_db=lambda: self.open_db(read_only=True),
             store=self.store,
             provider_roster=self.provider_roster,
             managed_births=self.managed_births,
             local_node=self.local_node,
             cluster_alias_for=self._cluster_alias_for,
             is_cluster_running=lambda uid: self._read_cluster_running_inbox(uid) is not None,
+            configured_labels=cfg_labels,
+            configured_display=cfg_display,
             display_to_user=display_to_user,
             query=query,
             kind=kind,
@@ -560,95 +563,101 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
         )
 
     async def get_status(self, target: int | str) -> dict[str, object]:
-        ext = await asyncio.to_thread(self.resolve_external, target)
-        if ext is not None:
+        resolved = await asyncio.to_thread(self.resolve_target, target)
+        if isinstance(resolved, ExternalAgentRecord):
             return {
                 "kind": "external",
-                "alias": ext.alias,
-                "uuid": ext.uuid,
-                "label": ext.label,
-                "harness": ext.harness,
-                "host": ext.connected_host,
-                "status": ext.status,
-                "last_seen_at": ext.last_seen_at,
+                "alias": resolved.alias,
+                "uuid": resolved.uuid,
+                "label": resolved.label,
+                "harness": resolved.harness,
+                "host": resolved.connected_host,
+                "status": resolved.status,
+                "last_seen_at": resolved.last_seen_at,
             }
-        cluster_uuid = await asyncio.to_thread(self._resolve_cluster_uuid, target)
-        if cluster_uuid is None:
+        if resolved is None:
             raise LookupError(f"Unknown target agent: {target}")
-        owner_node = await asyncio.to_thread(self._cluster_owner_node, cluster_uuid)
+        owner_node = await asyncio.to_thread(self._cluster_owner_node, resolved)
         return await cluster_get_status(
-            cluster_uuid=cluster_uuid,
+            cluster_uuid=resolved,
             owner_node=owner_node,
             local_node=self.local_node,
-            alias=self._cluster_alias_for(cluster_uuid),
+            alias=self._cluster_alias_for(resolved),
             read_running=self._read_cluster_running_inbox,
             agent_calls=self.agent_calls,
-            local_anchor=self._local_cluster_anchor(),
-            open_db=lambda: self._open(read_only=True),
+            local_anchor=next(iter(self.provider_roster), None),
+            open_db=lambda: self.open_db(read_only=True),
         )
 
     async def get_last_message(self, target: int | str) -> dict[str, object]:
-        ext = await asyncio.to_thread(self.resolve_external, target)
-        if ext is not None:
+        resolved = await asyncio.to_thread(self.resolve_target, target)
+        if isinstance(resolved, ExternalAgentRecord):
 
             def read_ext() -> str | None:
-                with self._open(read_only=True) as conn:
-                    rep = self.store.read_latest_reply(conn, ext.uuid)
+                with self.open_db(read_only=True) as conn:
+                    rep = self.store.read_latest_reply(conn, resolved.uuid)
                     return None if rep is None else rep.content
 
             return {
                 "kind": "external",
-                "alias": ext.alias,
-                "uuid": ext.uuid,
+                "alias": resolved.alias,
+                "uuid": resolved.uuid,
                 "text": await asyncio.to_thread(read_ext),
             }
-        cluster_uuid = await asyncio.to_thread(self._resolve_cluster_uuid, target)
-        if cluster_uuid is None:
+        if resolved is None:
             raise LookupError(f"Unknown target agent: {target}")
-        owner_node = await asyncio.to_thread(self._cluster_owner_node, cluster_uuid)
+        owner_node = await asyncio.to_thread(self._cluster_owner_node, resolved)
         return await cluster_get_last_message(
-            cluster_uuid=cluster_uuid,
+            cluster_uuid=resolved,
             owner_node=owner_node,
             local_node=self.local_node,
-            alias=self._cluster_alias_for(cluster_uuid),
+            alias=self._cluster_alias_for(resolved),
             turns=self.turns,
             agent_calls=self.agent_calls,
-            local_anchor=self._local_cluster_anchor(),
+            local_anchor=next(iter(self.provider_roster), None),
         )
 
     async def send_message(
-        self, to: int | str, content: str, *, from_alias: int | None, operation_key: str | None
+        self,
+        to: int | str,
+        content: str,
+        *,
+        from_agent_uuid: str | None = None,
+        operation_key: str | None = None,
     ) -> dict[str, object]:
         op_key = operation_key or _spawn_op_key(self.allocate_uuid, "ext-mcp")
-        ext = (
-            await asyncio.to_thread(self.resolve_external, from_alias)
-            if from_alias is not None
+        sender_ext = (
+            await asyncio.to_thread(self.resolve_external, from_agent_uuid)
+            if from_agent_uuid is not None
             else None
         )
-        principal, payload_json = external_sender_context(ext, from_alias)
-        ext_res = await asyncio.to_thread(
-            self._deliver_external_sync,
-            to,
-            from_principal=principal,
-            from_alias=from_alias,
-            content=content,
-            operation_key=op_key,
-        )
-        if ext_res is not None:
-            return ext_res
-        cluster_uuid = await asyncio.to_thread(self._resolve_cluster_uuid, to)
-        if cluster_uuid is None:
+        from_alias: int | None = None if sender_ext is None else sender_ext.alias
+        if from_alias is None and from_agent_uuid is not None:
+            with suppress(ValueError):
+                from_alias = self._cluster_alias_for(UUID(from_agent_uuid))
+        principal, payload_json = external_sender_context(sender_ext, from_alias)
+        resolved = await asyncio.to_thread(self.resolve_target, to)
+        if isinstance(resolved, ExternalAgentRecord):
+            return await asyncio.to_thread(
+                self._deliver_external_record,
+                resolved,
+                from_principal=principal,
+                from_alias=from_alias,
+                content=content,
+                operation_key=op_key,
+            )
+        if resolved is None:
             raise LookupError(f"Unknown target agent: {to}")
-        owner_node = await asyncio.to_thread(self._cluster_owner_node, cluster_uuid)
+        owner_node = await asyncio.to_thread(self._cluster_owner_node, resolved)
         return await cluster_send_message(
             writes=self.writes,
             host_deliver=self.host_deliver,
             delivery=self.delivery,
-            local_anchor=self._local_cluster_anchor(),
+            local_anchor=next(iter(self.provider_roster), None),
             local_node=self.local_node,
-            cluster_uuid=cluster_uuid,
+            cluster_uuid=resolved,
             owner_node=owner_node,
-            alias=self._cluster_alias_for(cluster_uuid),
+            alias=self._cluster_alias_for(resolved),
             principal=principal,
             op_key=op_key,
             content=content,
@@ -656,12 +665,12 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
         )
 
     def _resolve_fork_parent(self, fork_from: int | str) -> UUID:
-        if self.resolve_external(fork_from) is not None:
-            raise ValueError("Cannot fork from an external MCP agent")
-        parent_uuid = self._resolve_cluster_uuid(fork_from)
-        if parent_uuid is None:
+        resolved = self.resolve_target(fork_from)
+        if resolved is None:
             raise LookupError(f"Unknown fork_from agent: {fork_from}")
-        return parent_uuid
+        if isinstance(resolved, UUID):
+            return resolved
+        raise ValueError("Cannot fork from an external MCP agent")
 
     async def spawn_agent(self, params: Mapping[str, object]) -> dict[str, object]:
         if self.birth_service is None:
@@ -672,7 +681,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
             local_node=self.local_node,
             provider_roster=self.provider_roster,
             agent_calls=self.agent_calls,
-            local_anchor=self._local_cluster_anchor(),
+            local_anchor=next(iter(self.provider_roster), None),
             cluster_alias_for=self._cluster_alias_for,
             resolve_fork_parent=self._resolve_fork_parent,
         )
@@ -680,29 +689,29 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
     async def interrupt_agent(
         self, target: int | str, *, message: str | None = None, operation_key: str | None = None
     ) -> dict[str, object]:
-        cluster_uuid = await asyncio.to_thread(self._resolve_cluster_uuid, target)
-        if cluster_uuid is None:
-            raise LookupError(f"Unknown cluster agent: {target}")
-        owner_node = await asyncio.to_thread(self._cluster_owner_node, cluster_uuid)
-        return await cluster_interrupt_agent(
-            writes=self.writes,
-            turns=self.turns,
-            cluster_uuid=cluster_uuid,
-            owner_node=owner_node,
-            local_node=self.local_node,
-            alias=self._cluster_alias_for(cluster_uuid),
-            read_running=self._read_cluster_running_inbox,
-            allocate_op_key=lambda: _spawn_op_key(self.allocate_uuid, "ext-int"),
-            agent_calls=self.agent_calls,
-            local_anchor=self._local_cluster_anchor(),
-            message=message,
-            operation_key=operation_key,
-        )
+        resolved = await asyncio.to_thread(self.resolve_target, target)
+        if isinstance(resolved, UUID):
+            owner_node = await asyncio.to_thread(self._cluster_owner_node, resolved)
+            return await cluster_interrupt_agent(
+                writes=self.writes,
+                turns=self.turns,
+                cluster_uuid=resolved,
+                owner_node=owner_node,
+                local_node=self.local_node,
+                alias=self._cluster_alias_for(resolved),
+                read_running=self._read_cluster_running_inbox,
+                allocate_op_key=lambda: _spawn_op_key(self.allocate_uuid, "ext-int"),
+                agent_calls=self.agent_calls,
+                local_anchor=next(iter(self.provider_roster), None),
+                message=message,
+                operation_key=operation_key,
+            )
+        raise LookupError(f"Unknown cluster agent: {target}")
 
     async def list_machines(self) -> list[dict[str, object]]:
         return await list_machines_snapshot(
             writes=self.writes,
-            open_db=lambda: self._open(read_only=True),
+            open_db=lambda: self.open_db(read_only=True),
             local_node=self.local_node,
             available_harnesses=self.available_harnesses,
             peer_status=self.peer_status,
@@ -742,6 +751,7 @@ def build_external_mcp_router(
     agent_calls: AgentPeerCalls | None = None,
     peer_status: LiveOwnerStatusPeer | None = None,
     managed_births: Mapping[UUID, ManagedBirthFacts] | None = None,
+    configured_agents: Sequence[AgentConfig] = (),
     available_harnesses: tuple[str, ...] = ("meiva", "claude_code", "codex", "antigravity"),
     memory_root: Path | None = None,
     memory_search_uri: str | None = None,
@@ -766,6 +776,7 @@ def build_external_mcp_router(
         agent_calls=agent_calls,
         peer_status=peer_status,
         managed_births={} if managed_births is None else managed_births,
+        configured_agents=configured_agents,
         available_harnesses=available_harnesses,
         memory_root=memory_root,
         memory_search_uri=memory_search_uri,

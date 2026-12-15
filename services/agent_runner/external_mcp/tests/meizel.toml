@@ -1,2 +1,3 @@
 [uses]
 "test_external_mcp.py" = ["_fakes.py"]
+"test_identity_binding.py" = ["_fakes.py"]

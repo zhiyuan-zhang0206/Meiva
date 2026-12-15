@@ -20,6 +20,7 @@ from base.api_contracts.question import (
 )
 from base.host.boundary.untyped import object_sequence
 from services.agent_runner.agent_host.invocation.owner_runtime.host_db.external_agents import (
+    AmbiguousAgentAliasError,
     ExternalAgentStore,
 )
 from services.agent_runner.agent_host.invocation.owner_runtime.host_db.migrate import (
@@ -49,6 +50,16 @@ def test_external_agent_identity_inbox_replies_and_peer_sync(tmp_path: Path) -> 
     )
 
     with host_db_connection(db_a) as conn:
+        with pytest.raises(ValueError, match="non-empty label"):
+            _ = store.claim_identity(
+                conn,
+                client_name="claude-duet",
+                label="   ",
+                harness="claude_duet",
+                connected_host="mini",
+                now="2026-12-15T12:00:00Z",
+                allocate_uuid=lambda: next(ids),
+            )
         first = store.claim_identity(
             conn,
             client_name="claude-duet",
@@ -68,7 +79,7 @@ def test_external_agent_identity_inbox_replies_and_peer_sync(tmp_path: Path) -> 
             allocate_uuid=lambda: next(ids),
         )
         assert (reclaimed.alias, reclaimed.uuid) == (first.alias, first.uuid)
-        assert reclaimed.alias >= 9000
+        assert reclaimed.alias == 1
         assert reclaimed.connected_host == "air"
 
         item, created = store.enqueue_inbox(
@@ -260,13 +271,13 @@ def test_v2_to_v3_migration_adds_reply_columns_and_question_tables(tmp_path: Pat
     agent_uuid = str(UUID("0190a000-0000-7000-8000-000000009010"))
     _create_legacy_v2_db(db_path, agent_uuid)
 
-    assert HOST_SCHEMA_VERSION == 5
+    assert HOST_SCHEMA_VERSION == 6
     assert ensure_host_db(state_dir, applied_at="2026-12-15T12:00:00Z") == db_path
     assert ensure_host_db(state_dir, applied_at="2026-12-15T12:05:00Z") == db_path
 
     store = ExternalAgentStore()
     with host_db_connection(db_path) as conn:
-        assert _migration_versions(conn) == [2, 5]
+        assert _migration_versions(conn) == [2, 6]
         assert {
             "external_agent_questions",
             "external_question_operations",
@@ -641,3 +652,139 @@ def test_external_questions_conflicts_and_open_cap(tmp_path: Path) -> None:
                 operation_key="ask-33",
                 now=asked_at,
             )
+
+
+def test_claim_identity_allocates_smallest_unused_alias(tmp_path: Path) -> None:
+    db_path = ensure_host_db(tmp_path / "state")
+    store = ExternalAgentStore()
+    uuids = iter(
+        (
+            str(UUID("0190a000-0000-7000-8000-000000009101")),
+            str(UUID("0190a000-0000-7000-8000-000000009102")),
+        )
+    )
+    with host_db_connection(db_path) as conn:
+        _ = conn.execute(
+            "INSERT INTO local_agent_summary (agent_id, agent_uuid, host, updated_at) "
+            "VALUES (1, 'local-1', 'mini', '2026-12-15T12:00:00Z')"
+        )
+        _ = conn.execute(
+            "INSERT INTO peer_agent_summary_cache (agent_id, agent_uuid, host, updated_at, synced_at) "
+            "VALUES (2, 'peer-2', 'air', '2026-12-15T12:00:00Z', '2026-12-15T12:00:00Z')"
+        )
+        _ = conn.execute(
+            "INSERT INTO host_agents (agent_id, agent_uuid, host, created_at, updated_at) "
+            "VALUES (4, 'host-4', 'mini', '2026-12-15T12:00:00Z', '2026-12-15T12:00:00Z')"
+        )
+        first = store.claim_identity(
+            conn,
+            client_name="client-one",
+            label="One",
+            harness="claude",
+            connected_host="mini",
+            now="2026-12-15T12:01:00Z",
+            allocate_uuid=lambda: next(uuids),
+        )
+        assert first.alias == 3
+
+        second = store.claim_identity(
+            conn,
+            client_name="client-two",
+            label="Two",
+            harness="codex",
+            connected_host="mini",
+            now="2026-12-15T12:02:00Z",
+            allocate_uuid=lambda: next(uuids),
+            used_aliases=(5,),
+        )
+        assert second.alias == 6
+
+        reclaimed = store.claim_identity(
+            conn,
+            client_name="client-one",
+            label="One Updated",
+            harness="claude",
+            connected_host="air",
+            now="2026-12-15T12:03:00Z",
+            allocate_uuid=lambda: next(uuids),
+        )
+        assert (reclaimed.uuid, reclaimed.alias) == (first.uuid, 3)
+        assert reclaimed.label == "One Updated"
+        assert reclaimed.connected_host == "air"
+
+
+def _seed_legacy_v5_db(db_path: Path) -> None:
+    with closing(sqlite3.connect(db_path)) as legacy:
+        _ = legacy.execute(
+            "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL) STRICT"
+        )
+        _ = legacy.execute(
+            "CREATE TABLE external_agents (alias INTEGER PRIMARY KEY, uuid TEXT NOT NULL UNIQUE, "
+            "client_name TEXT NOT NULL UNIQUE, label TEXT NOT NULL, harness TEXT NOT NULL, "
+            "connected_host TEXT NOT NULL, status TEXT NOT NULL, last_seen_at TEXT NOT NULL, "
+            "created_at TEXT NOT NULL, metadata_json TEXT NOT NULL DEFAULT '{}') STRICT"
+        )
+        _ = legacy.execute(
+            "CREATE INDEX idx_external_agents_host ON external_agents(connected_host)"
+        )
+        _ = legacy.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (5, '2026-12-14T00:00:00Z')"
+        )
+        _ = legacy.execute(
+            "INSERT INTO external_agents (alias, uuid, client_name, label, harness, connected_host, "
+            "status, last_seen_at, created_at, metadata_json) VALUES (1, 'uuid-v5-1', 'legacy-client-1', "
+            "'Legacy One', 'claude', 'mini', 'online', '2026-12-14T00:01:00Z', '2026-12-14T00:00:00Z', '{}')"
+        )
+        legacy.commit()
+
+
+def test_v5_to_v6_migration_preserves_rows_and_allows_shared_alias(tmp_path: Path) -> None:
+    state_dir = tmp_path / "v5_state"
+    state_dir.mkdir()
+    db_path = state_dir / "host.db"
+    _seed_legacy_v5_db(db_path)
+    _ = ensure_host_db(state_dir, applied_at="2026-12-15T12:00:00Z")
+    _ = ensure_host_db(state_dir, applied_at="2026-12-15T12:05:00Z")
+
+    store = ExternalAgentStore()
+    with host_db_connection(db_path) as conn:
+        assert _migration_versions(conn) == [5, 6]
+        info: dict[str, int] = {}
+        for row in object_sequence(conn.execute("PRAGMA table_info(external_agents)").fetchall()):
+            match row:
+                case (object(), str() as col_name, object(), object(), object(), int() as pk) if (
+                    not isinstance(pk, bool)
+                ):
+                    info[col_name] = pk
+                case _:
+                    pass
+        assert (info["uuid"], info["alias"]) == (1, 0)
+        preserved = store.get_by_uuid(conn, "uuid-v5-1")
+        assert preserved is not None and preserved.alias == 1
+
+        _ = conn.execute(
+            "INSERT INTO external_agents (uuid, alias, client_name, label, harness, connected_host, "
+            "status, last_seen_at, created_at, metadata_json) VALUES ('uuid-v6-2', 1, 'peer-client-2', "
+            "'Peer Two', 'codex', 'air', 'online', '2026-12-15T12:06:00Z', '2026-12-15T12:06:00Z', '{}')"
+        )
+        assert [m.uuid for m in store.list_by_alias(conn, 1)] == ["uuid-v5-1", "uuid-v6-2"]
+        with pytest.raises(AmbiguousAgentAliasError) as exc_info:
+            _ = store.get_by_alias(conn, 1)
+        err = exc_info.value
+        assert err.alias == 1 and len(err.candidates) == 2
+        assert "uuid-v5-1" in str(err) and "uuid-v6-2" in str(err) and "UUID" in str(err)
+
+
+def test_principal_identity_binding_upsert_and_lookup(tmp_path: Path) -> None:
+    db_path = ensure_host_db(tmp_path / "state")
+    store = ExternalAgentStore()
+    with host_db_connection(db_path) as conn:
+        assert store.get_principal_identity(conn, "oauth:client-1") is None
+        store.bind_principal_identity(
+            conn, principal="oauth:client-1", agent_uuid="uuid-1", now="2026-12-15T12:00:00Z"
+        )
+        assert store.get_principal_identity(conn, "oauth:client-1") == "uuid-1"
+        store.bind_principal_identity(
+            conn, principal="oauth:client-1", agent_uuid="uuid-2", now="2026-12-15T12:05:00Z"
+        )
+        assert store.get_principal_identity(conn, "oauth:client-1") == "uuid-2"

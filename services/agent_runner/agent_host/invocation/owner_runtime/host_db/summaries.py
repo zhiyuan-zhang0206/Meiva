@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sqlite3
 import threading
+from collections.abc import Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import TypeGuard
 
-from base.host.boundary.untyped import object_sequence
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of, object_sequence
 
 from .outbox import append_sync_event
 
@@ -112,6 +115,16 @@ class ClusterAgentSummary:
     is_local: bool
     host_reachable: bool
     synced_at: str | None
+
+    @property
+    def display_to_user(self) -> bool:
+        try:
+            parsed = object_of(json.loads, self.meta_json)
+        except ValueError:
+            return True
+        if is_object_dict(parsed) and isinstance(parsed.get("display_to_user"), bool):
+            return bool(parsed["display_to_user"])
+        return True
 
 
 def upsert_local_agent_summary(
@@ -327,3 +340,63 @@ def read_cluster_agent_summaries(
             )
         )
     return tuple(summaries)
+
+
+def sync_local_agent_summaries(
+    conn: sqlite3.Connection,
+    summaries: Sequence[AgentSummaryInput],
+    *,
+    hub: RosterRevisionHub | None = None,
+) -> int:
+    last_seq = 0
+    for item in summaries:
+        last_seq = upsert_local_agent_summary(conn, item, hub=hub, compact_outbox_entity=True)
+    return last_seq
+
+
+def ensure_external_agent_outbox_seeded(
+    conn: sqlite3.Connection,
+    *,
+    connected_host: str,
+    now: str,
+) -> int:
+    rows = object_sequence(
+        conn.execute(
+            """
+            SELECT e.alias, e.uuid, e.client_name, e.label, e.harness,
+                   e.connected_host, e.status, e.last_seen_at, e.created_at, e.metadata_json
+            FROM external_agents AS e
+            WHERE e.connected_host = ?
+              AND NOT EXISTS (
+                  SELECT 1 FROM host_sync_outbox AS o
+                  WHERE o.kind = 'external_agent' AND o.entity_key = e.uuid
+              )
+            """,
+            (connected_host,),
+        ).fetchall()
+    )
+    seeded = 0
+    for raw_row in rows:
+        if not _is_object_tuple(raw_row):
+            continue
+        _ = append_sync_event(
+            conn,
+            kind="external_agent",
+            entity_key=_cell_str(raw_row[1]),
+            payload={
+                "alias": _cell_int(raw_row[0]),
+                "uuid": _cell_str(raw_row[1]),
+                "client_name": _cell_str(raw_row[2]),
+                "label": _cell_str(raw_row[3]),
+                "harness": _cell_str(raw_row[4]),
+                "connected_host": _cell_str(raw_row[5]),
+                "status": _cell_str(raw_row[6]),
+                "last_seen_at": _cell_str(raw_row[7]),
+                "created_at": _cell_str(raw_row[8]),
+                "metadata_json": _cell_str(raw_row[9]),
+            },
+            updated_at=now,
+            compact_entity=True,
+        )
+        seeded += 1
+    return seeded

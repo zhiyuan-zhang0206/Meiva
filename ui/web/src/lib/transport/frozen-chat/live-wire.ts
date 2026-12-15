@@ -217,8 +217,6 @@ export function readLiveRosterResult(value: unknown): {
       new Set(value.agents.map(({ agent }) => agent)).size !== value.agents.length) {
     throw new Error("Invalid live Chat roster.");
   }
-  const aliases = value.agents.flatMap(({ alias }) => alias === null ? [] : [alias]);
-  if (new Set(aliases).size !== aliases.length) throw new Error("Invalid live Chat aliases.");
   const nodes: unknown = value.incomplete_nodes;
   if ("incomplete_nodes" in value && (!Array.isArray(nodes) ||
       !nodes.every((node: unknown) => typeof node === "string" && node.trim().length > 0))) {
