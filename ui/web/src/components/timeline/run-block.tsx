@@ -16,7 +16,7 @@
 
 import { Layers } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { memo, useState, type ReactNode } from "react";
+import { memo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { formatWholeSecondsDuration, type SdkCall } from "@/lib/format/item-summary";
 import { cn } from "@/lib/format/utils";
@@ -110,6 +110,8 @@ export const TurnBlock = memo(function TurnBlock({
   activeTurnStartedAtMs = null,
 }: TurnBlockProps) {
   const t = useTranslations("timeline");
+  const rootRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLDivElement>(null);
   const titleRef = useSyncedShimmer(Boolean(turnActive));
   // meiva:note
   // Pure server-timestamp work duration (spec section 6, definition A):
@@ -171,6 +173,30 @@ export const TurnBlock = memo(function TurnBlock({
     </span>
   ) : null;
 
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    const header = headerRef.current;
+    if (!root || !header || !expanded) {
+      root?.style.removeProperty("--turn-header-height");
+      return;
+    }
+    const sync = (measuredHeight?: number) => {
+      const height = measuredHeight ?? header.getBoundingClientRect().height;
+      const next = `${height}px`;
+      if (root.style.getPropertyValue("--turn-header-height") !== next) {
+        root.style.setProperty("--turn-header-height", next);
+      }
+    };
+    sync();
+    if (typeof globalThis.ResizeObserver !== "function") return;
+    const observer = new globalThis.ResizeObserver((entries) => {
+      const blockSize = entries[0]?.borderBoxSize?.[0]?.blockSize;
+      sync(typeof blockSize === "number" && blockSize > 0 ? blockSize : undefined);
+    });
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, [expanded, workedLabel, actionSummary, hasSdkCalls]);
+
 
   const titleContent = (
     <>
@@ -191,6 +217,7 @@ export const TurnBlock = memo(function TurnBlock({
 
   return (
     <div
+      ref={rootRef}
       data-item-id={id}
       data-timeline-source={timelineSource}
       data-display-rank={displayRank}
@@ -204,6 +231,7 @@ export const TurnBlock = memo(function TurnBlock({
       className="relative isolate"
     >
       <div
+        ref={headerRef}
         className={cn(
           "w-[calc(100%+0.5rem)] -ml-2 px-2 pt-0.5 items-start bg-background text-left text-muted-foreground select-none",
           expanded ? "gap-1" : "gap-0.5",
@@ -249,7 +277,7 @@ export const TurnBlock = memo(function TurnBlock({
           expanded ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
         )}
       >
-        <div className={cn(OVERFLOW_HIDDEN, MIN_H_0, MIN_W_0)}>
+        <div className={cn(expanded ? "overflow-x-clip" : OVERFLOW_HIDDEN, MIN_H_0, MIN_W_0)}>
           {expanded ? (
             <div className="mt-1 ml-1.5 pl-2 pr-2 space-y-1">
               {children}

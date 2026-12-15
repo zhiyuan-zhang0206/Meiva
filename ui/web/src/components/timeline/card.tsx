@@ -33,7 +33,12 @@ import { classifyMarker, isSilentMarker } from "./model/marker-classify";
 import { inboundKind } from "./model/runs";
 import { externalAgentName, inboundAgentSender } from "@/lib/format/inbound-source";
 import { isLiveCode, isLiveExecution, isLiveReasoning, LiveClockGate, useNow } from "./model/reasoning-clock";
-import { FLEX, MIN_W_0 } from "@/lib/layout/layout";
+import {
+  CARD_STICKY_TOP_CLASS,
+  CARD_STICKY_TOP_MASK_CLASS,
+  FLEX,
+  MIN_W_0,
+} from "@/lib/layout/layout";
 import { agentChatTitle, DisclosureChevron, DISCLOSURE_TITLE_CLS, Summary, toolCallIcon } from "./view/card-summary/card-summary";
 
 export type SummaryKind = "reasoning" | "code" | "output";
@@ -294,25 +299,37 @@ export const CardHeader = memo(function CardHeader({
   const highlighter = usePythonCodeHighlighter();
 
   return (
-    <button
-      type="button"
-      onClick={onToggle}
-      onPointerEnter={() => void highlighter.preload()}
-      onFocus={() => void highlighter.preload()}
-      className={cn("group/disclosure w-fit max-w-full cursor-pointer flex-wrap items-center gap-1.5 rounded-md px-1 py-1 text-left font-mono text-[11px] text-muted-foreground select-none", FLEX)}
-      aria-expanded={expanded}
-      data-testid="card-toggle"
+    <div
+      data-card-header
       data-expanded={expanded}
+      className={cn(
+        expanded && cn(
+          "sticky z-10 bg-background rounded-none pb-0.5",
+          CARD_STICKY_TOP_CLASS,
+          CARD_STICKY_TOP_MASK_CLASS,
+        ),
+      )}
     >
-      <span className={cn("items-center gap-1.5", FLEX, MIN_W_0)}>
-        {config.rich ? <Summary item={item} now={now} live={live} /> : (
-          <>
-            {Icon ? <Icon className="size-3.5 shrink-0 opacity-80" /> : null}
-            <span className={DISCLOSURE_TITLE_CLS}>{cardTitle(config, t)}</span>
-          </>
-        )}
-        <DisclosureChevron expanded={expanded} />
-      </span>
-    </button>
+      <button
+        type="button"
+        onClick={onToggle}
+        onPointerEnter={() => void highlighter.preload()}
+        onFocus={() => void highlighter.preload()}
+        className={cn("group/disclosure w-fit max-w-full cursor-pointer flex-wrap items-center gap-1.5 rounded-md px-1 py-1 text-left font-mono text-[11px] text-muted-foreground select-none", FLEX)}
+        aria-expanded={expanded}
+        data-testid="card-toggle"
+        data-expanded={expanded}
+      >
+        <span className={cn("items-center gap-1.5", FLEX, MIN_W_0)}>
+          {config.rich ? <Summary item={item} now={now} live={live} /> : (
+            <>
+              {Icon ? <Icon className="size-3.5 shrink-0 opacity-80" /> : null}
+              <span className={DISCLOSURE_TITLE_CLS}>{cardTitle(config, t)}</span>
+            </>
+          )}
+          <DisclosureChevron expanded={expanded} />
+        </span>
+      </button>
+    </div>
   );
 });

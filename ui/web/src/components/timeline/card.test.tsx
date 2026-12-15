@@ -17,6 +17,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { createLazyChunk } from "@/components/content/lazy-chunk";
 import { PythonCodeHighlighterProvider } from "@/components/content/python-code";
+import { CARD_STICKY_TOP_CLASS, CARD_STICKY_TOP_MASK_CLASS } from "@/lib/layout/layout";
 import { CardHeader, MessageCard, messageCardConfig, type CardConfig } from "./card";
 import { TimelineRow } from "./row";
 import { formatItemTime } from "./timestamp";
@@ -447,5 +448,51 @@ describe("CardHeader", () => {
     );
     expect(container.textContent).toContain("System prompt");
     expect(container.textContent).not.toContain("lines");
+  });
+
+  it.each([
+    ["agent_code", { source: "shell:run", payload: "echo hi" }],
+    ["code_output", { payload: "line 1\nline 2" }],
+    ["agent_reasoning", { payload: "thinking" }],
+    ["agent_chat", { user_facing: false, payload: "internal note" }],
+  ] as const)("makes expanded %s CardHeader sticky below TurnBlock header and non-sticky when collapsed", (kind, overrides) => {
+    const workItem = item(kind, overrides);
+    const cfg = messageCardConfig(workItem)!;
+    const onToggle = vi.fn();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(["user-settings"], { "display.show_timestamp_weekday": true });
+    const { container, getByTestId, rerender } = render(
+      <QueryClientProvider client={qc}>
+        <CardHeader item={workItem} config={cfg} expanded={false} onToggle={onToggle} />
+      </QueryClientProvider>,
+    );
+
+    const header = container.querySelector<HTMLElement>("[data-card-header]")!;
+    const toggle = getByTestId("card-toggle");
+    expect(header.getAttribute("data-expanded")).toBe("false");
+    expect(header.classList.contains("sticky")).toBe(false);
+    expect(header.classList.contains("z-10")).toBe(false);
+    expect(header.classList.contains("bg-background")).toBe(false);
+    expect(header.classList.contains(CARD_STICKY_TOP_CLASS)).toBe(false);
+    expect(toggle.classList.contains("sticky")).toBe(false);
+
+    rerender(
+      <QueryClientProvider client={qc}>
+        <CardHeader item={workItem} config={cfg} expanded={true} onToggle={onToggle} />
+      </QueryClientProvider>,
+    );
+    expect(header.getAttribute("data-expanded")).toBe("true");
+    expect(header.classList.contains("sticky")).toBe(true);
+    expect(header.classList.contains("z-10")).toBe(true);
+    expect(header.classList.contains("bg-background")).toBe(true);
+    expect(header.classList.contains(CARD_STICKY_TOP_CLASS)).toBe(true);
+    for (const cls of CARD_STICKY_TOP_MASK_CLASS.split(" ")) {
+      expect(header.classList.contains(cls)).toBe(true);
+    }
+    expect(toggle.classList.contains("sticky")).toBe(false);
+    expect(toggle.classList.contains("w-fit")).toBe(true);
+
+    fireEvent.click(toggle);
+    expect(onToggle).toHaveBeenCalledTimes(1);
   });
 });

@@ -412,8 +412,8 @@ describe("TurnBlock component", () => {
     expect(onToggle).toHaveBeenCalledWith("turn-8", true, button);
   });
 
-  it("locks the collapse wrapper shrinkable on the inline axis", () => {
-    const { container } = render(
+  it("locks the collapse wrapper shrinkable on the inline axis without blocking sticky descendants", () => {
+    const { container, rerender } = render(
       <TurnBlock
         id="turn-1"
         memberIds={["1.0"]}
@@ -427,8 +427,106 @@ describe("TurnBlock component", () => {
     const grid = container.querySelector('[class*="grid-rows-"]');
     const clip = grid?.firstElementChild;
     expect(grid).not.toBeNull();
+    expect(clip?.className).toContain("overflow-x-clip");
+    expect(clip?.className).not.toContain("overflow-hidden");
+    expect(clip?.className).toContain("min-w-0");
+
+    rerender(
+      <TurnBlock
+        id="turn-1"
+        memberIds={["1.0"]}
+        summary={sampleSummary}
+        expanded={false}
+        onToggle={vi.fn()}
+      >
+        <div>detail rows</div>
+      </TurnBlock>,
+    );
     expect(clip?.className).toContain("overflow-hidden");
     expect(clip?.className).toContain("min-w-0");
+  });
+
+  it("measures the pinned turn header height into --turn-header-height and updates on resize", () => {
+    let headerHeight = 54;
+    let roCallback: ResizeObserverCallback | null = null;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: ResizeObserverCallback) {
+          roCallback = cb;
+        }
+        observe = vi.fn();
+        disconnect = vi.fn();
+      },
+    );
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute("data-turn-header")) {
+        return DOMRect.fromRect({ width: 320, height: headerHeight });
+      }
+      return DOMRect.fromRect();
+    });
+
+    try {
+      const { container, rerender } = render(
+        <TurnBlock
+          id="turn-height"
+          memberIds={["1.0"]}
+          summary={sampleSummary}
+          expanded={true}
+          onToggle={vi.fn()}
+        >
+          <div>detail rows</div>
+        </TurnBlock>,
+      );
+      const root = container.firstElementChild as HTMLElement;
+      expect(root.style.getPropertyValue("--turn-header-height")).toBe("54px");
+
+      headerHeight = 72;
+      act(() => {
+        roCallback?.(
+          [{ borderBoxSize: [{ blockSize: 72, inlineSize: 320 }] } as unknown as ResizeObserverEntry],
+          {} as ResizeObserver,
+        );
+      });
+      expect(root.style.getPropertyValue("--turn-header-height")).toBe("72px");
+
+      rerender(
+        <TurnBlock
+          id="turn-height"
+          memberIds={["1.0"]}
+          summary={sampleSummary}
+          expanded={false}
+          onToggle={vi.fn()}
+        >
+          <div>detail rows</div>
+        </TurnBlock>,
+      );
+      expect(root.style.getPropertyValue("--turn-header-height")).toBe("");
+    } finally {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("does not crash when ResizeObserver is unavailable", () => {
+    vi.stubGlobal("ResizeObserver", undefined);
+    try {
+      const { container } = render(
+        <TurnBlock
+          id="turn-no-ro"
+          memberIds={["1.0"]}
+          summary={sampleSummary}
+          expanded={true}
+          onToggle={vi.fn()}
+        >
+          <div>detail rows</div>
+        </TurnBlock>,
+      );
+      const root = container.firstElementChild as HTMLElement;
+      expect(root.style.getPropertyValue("--turn-header-height")).toBe("0px");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

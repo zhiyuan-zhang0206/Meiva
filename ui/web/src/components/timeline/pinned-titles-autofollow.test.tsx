@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createLazyChunk } from "@/components/content/lazy-chunk";
 import { PythonCodeHighlighterProvider } from "@/components/content/python-code";
 import { USER_SETTING_DEFAULTS, type BackendTimelineItem } from "@/lib/contracts/types";
+import { CARD_STICKY_TOP_CLASS } from "@/lib/layout/layout";
 
 import { TimelineView } from ".";
 
@@ -101,5 +102,30 @@ describe("TimelineView bounded work blocks during scroll", () => {
 
     expect(header.classList).toContain("sticky");
     expect(container.querySelector("[data-fast-scrolling]")).toBeNull();
+  });
+
+  it("pins expanded work-item card headers right beneath the sticky TurnBlock header without overflow-hidden blocking sticky", () => {
+    const { container } = setupExpandedBlock();
+    const turn = container.querySelector<HTMLElement>("[data-turn-id]")!;
+    const grid = turn.querySelector('[class*="grid-rows-"]')!;
+    const wrapper = grid.firstElementChild as HTMLElement;
+    expect(wrapper.className).toContain("overflow-x-clip");
+    expect(wrapper.className).not.toContain("overflow-hidden");
+
+    const cardHeaders = Array.from(turn.querySelectorAll<HTMLElement>("[data-card-header]"));
+    expect(cardHeaders).toHaveLength(3);
+    for (const cardHeader of cardHeaders) {
+      expect(cardHeader.classList).toContain("sticky");
+      expect(cardHeader.classList).toContain("z-10");
+      expect(cardHeader.classList).toContain("bg-background");
+      expect(cardHeader.classList).toContain(CARD_STICKY_TOP_CLASS);
+      const btn = cardHeader.querySelector<HTMLElement>('[data-testid="card-toggle"]')!;
+      expect(btn.classList).not.toContain("sticky");
+    }
+
+    const firstToggle = cardHeaders[0].querySelector<HTMLElement>('[data-testid="card-toggle"]')!;
+    fireEvent.click(firstToggle);
+    expect(firstToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(cardHeaders[0].classList).not.toContain("sticky");
   });
 });
