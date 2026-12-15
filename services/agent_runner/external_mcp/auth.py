@@ -168,6 +168,25 @@ button{{flex:1;padding:10px 14px;border-radius:8px;font-size:14px;font-weight:60
 </html>"""
 
 
+def _form_action_source(redirect_uri: str) -> str | None:
+    parsed = urlparse(redirect_uri)
+    if not parsed.scheme:
+        return None
+    source = f"{parsed.scheme}://{parsed.netloc}" if parsed.netloc else f"{parsed.scheme}:"
+    if any(ch.isspace() or ch in ";" or ch == "," for ch in source):
+        return None
+    return source
+
+
+def _consent_headers(redirect_uri: str) -> dict[str, str]:
+    target = _form_action_source(redirect_uri)
+    form_action = f"'self' {target}" if target else "'self'"
+    return {
+        "Cache-Control": "no-store",
+        "Content-Security-Policy": f"default-src 'none'; style-src 'unsafe-inline'; form-action {form_action}",
+    }
+
+
 @dataclass(frozen=True, slots=True)
 class AuthConfig:
     gateway_token_digest: str
@@ -375,10 +394,7 @@ class McpAuthService:
             )
             return HTMLResponse(
                 page,
-                headers={
-                    "Cache-Control": "no-store",
-                    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'",
-                },
+                headers=_consent_headers(redirect_uri),
             )
 
         @router.post("/oauth/authorize")
@@ -415,7 +431,7 @@ class McpAuthService:
                     resource=resource,
                     error_message="Invalid gateway token",
                 )
-                return HTMLResponse(page, status_code=401)
+                return HTMLResponse(page, status_code=401, headers=_consent_headers(redirect_uri))
             raw_code = self.config.mint_secret()
             self.store.issue_auth_code(
                 code_hash=_sha256_hex(raw_code),

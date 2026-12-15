@@ -486,6 +486,10 @@ async def test_oauth_pkce_dcr_claude_duet_resource_and_rotation_unit() -> None:
         )
         assert consent.status_code == 200 and "Claude Duet" in consent.text
         assert f'name="resource" value="{resource_uri}"' in consent.text
+        assert (
+            consent.headers["content-security-policy"]
+            == "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://claude.ai"
+        )
 
         bad = await client.post(
             "/oauth/authorize",
@@ -503,6 +507,11 @@ async def test_oauth_pkce_dcr_claude_duet_resource_and_rotation_unit() -> None:
             follow_redirects=False,
         )
         assert bad.status_code == 401 and f'name="resource" value="{resource_uri}"' in bad.text
+        assert bad.headers["cache-control"] == "no-store"
+        assert (
+            bad.headers["content-security-policy"]
+            == "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://claude.ai"
+        )
 
         ok = await client.post(
             "/oauth/authorize",
