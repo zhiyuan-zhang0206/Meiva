@@ -4,15 +4,20 @@ import base64
 import hashlib
 import hmac
 import html
+import json
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Final, Protocol
-from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+from urllib.parse import parse_qsl, unquote_plus, urlencode, urlparse, urlunparse
 
 from fastapi import APIRouter, Form, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
+
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 
 _CODE_TTL_S: Final[float] = 300.0
 _ACCESS_TTL_S: Final[float] = 3600.0
@@ -20,6 +25,7 @@ _REFRESH_TTL_S: Final[float] = 30 * 86400.0
 _DEFAULT_SCOPE: Final[str] = "mcp:cluster"
 _KIND_ACCESS: Final[str] = "access"
 _KIND_REFRESH: Final[str] = "refresh"
+_log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,7 +140,7 @@ body{{font-family:system-ui,-apple-system,sans-serif;max-width:460px;margin:48px
 .card{{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:24px;box-shadow:0 4px 12px rgba(15,23,42,.06)}}
 label{{display:block;font-size:13px;font-weight:600;margin-top:16px;margin-bottom:6px}}
 input[type=password]{{width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #cbd5e1;border-radius:8px;font-size:14px}}
-.actions{{display:flex;gap:10px;margin-top:20px}}
+.actions{{display:flex;flex-direction:row-reverse;gap:10px;margin-top:20px}}
 button{{flex:1;padding:10px 14px;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer;border:0}}
 .approve{{background:#0f172a;color:#fff}}
 .deny{{background:#e2e8f0;color:#334155}}
@@ -159,8 +165,8 @@ button{{flex:1;padding:10px 14px;border-radius:8px;font-size:14px;font-weight:60
 <label for="token">Meiva Operator / Gateway Token</label>
 <input id="token" name="gateway_token" type="password" autocomplete="current-password" required />
 <div class="actions">
-<button class="deny" type="submit" name="decision" value="deny" formnovalidate>Deny</button>
 <button class="approve" type="submit" name="decision" value="approve">Approve Access</button>
+<button class="deny" type="submit" name="decision" value="deny" formnovalidate>Deny</button>
 </div>
 </form>
 </div>
@@ -185,6 +191,47 @@ def _consent_headers(redirect_uri: str) -> dict[str, str]:
         "Cache-Control": "no-store",
         "Content-Security-Policy": f"default-src 'none'; style-src 'unsafe-inline'; form-action {form_action}",
     }
+
+
+def _oauth_cors_headers(*, no_store: bool = False) -> dict[str, str]:
+    headers = {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Authorization, Content-Type",
+    }
+    if no_store:
+        headers["Cache-Control"] = "no-store"
+        headers["Pragma"] = "no-cache"
+    return headers
+
+
+def _basic_client_id(authorization: str | None) -> str:
+    if not authorization:
+        return ""
+    scheme, _, encoded = authorization.partition(" ")
+    if scheme.casefold() != "basic" or not encoded.strip():
+        return ""
+    try:
+        decoded = base64.b64decode(encoded.strip(), validate=True).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return ""
+    raw_id, _, _ = decoded.partition(":")
+    return unquote_plus(raw_id)
+
+
+async def _read_token_params(request: Request) -> dict[str, str] | None:
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().casefold()
+    if content_type == "application/json":
+        try:
+            raw = await request.body()
+            parsed = object_of(json.loads, raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return None
+        if not is_object_dict(parsed):
+            return None
+        return {key: "" if val is None else str(val) for key, val in parsed.items()}
+    form = await request.form()
+    return {key: val if isinstance(val, str) else "" for key, val in form.items()}
 
 
 @dataclass(frozen=True, slots=True)
@@ -267,47 +314,101 @@ class McpAuthService:
             "scope": scope,
         }
 
+    def _exchange_authorization_code(
+        self, params: dict[str, str], client_id: str, headers: dict[str, str]
+    ) -> JSONResponse:
+        code = params.get("code", "")
+        redirect_uri = params.get("redirect_uri", "")
+        code_verifier = params.get("code_verifier", "")
+        if not code or not redirect_uri or not code_verifier:
+            _log.warning(
+                "External MCP OAuth exchange rejected (invalid_request, authorization_code) for client %s",
+                client_id or "<missing>",
+            )
+            return JSONResponse({"error": "invalid_request"}, status_code=400, headers=headers)
+        consumed = self.store.consume_auth_code(
+            code_hash=_sha256_hex(code),
+            client_id=client_id,
+            redirect_uri=redirect_uri,
+            now_ts=self._now_ts(),
+        )
+        if consumed is None:
+            _log.warning(
+                "External MCP OAuth exchange rejected (invalid_grant) for client %s redirect_uri %s",
+                client_id or "<missing>",
+                redirect_uri,
+            )
+            return JSONResponse({"error": "invalid_grant"}, status_code=400, headers=headers)
+        challenge, method, scope = consumed
+        if method != "S256" or not hmac.compare_digest(_pkce_s256(code_verifier), challenge):
+            _log.warning(
+                "External MCP OAuth exchange rejected (pkce_mismatch) for client %s",
+                client_id or "<missing>",
+            )
+            return JSONResponse({"error": "invalid_grant"}, status_code=400, headers=headers)
+        _log.warning(
+            "External MCP OAuth grant issued (authorization_code) for client %s scope %s",
+            client_id,
+            scope,
+        )
+        return JSONResponse(self._issue_token_pair(client_id, scope), headers=headers)
+
+    def _exchange_refresh_token(
+        self, params: dict[str, str], client_id: str, headers: dict[str, str]
+    ) -> JSONResponse:
+        refresh_token = params.get("refresh_token", "")
+        if not refresh_token:
+            _log.warning(
+                "External MCP OAuth exchange rejected (invalid_request, refresh_token) for client %s",
+                client_id or "<missing>",
+            )
+            return JSONResponse({"error": "invalid_request"}, status_code=400, headers=headers)
+        refresh_hash = _sha256_hex(refresh_token)
+        verified = self.store.verify_token(
+            token_hash=refresh_hash, token_kind=_KIND_REFRESH, now_ts=self._now_ts()
+        )
+        if verified is None:
+            _log.warning(
+                "External MCP OAuth exchange rejected (invalid_refresh_grant) for client %s",
+                client_id or "<missing>",
+            )
+            return JSONResponse({"error": "invalid_grant"}, status_code=400, headers=headers)
+        token_client_id, scope = verified
+        if client_id and client_id != token_client_id:
+            _log.warning(
+                "External MCP OAuth exchange rejected (client_mismatch) for client %s expected %s",
+                client_id,
+                token_client_id,
+            )
+            return JSONResponse({"error": "invalid_grant"}, status_code=400, headers=headers)
+        self.store.revoke_token(token_hash=refresh_hash)
+        _log.warning(
+            "External MCP OAuth grant issued (refresh_token) for client %s scope %s",
+            token_client_id,
+            scope,
+        )
+        return JSONResponse(self._issue_token_pair(token_client_id, scope), headers=headers)
+
     async def _exchange_token_request(self, request: Request) -> JSONResponse:
-        form = await request.form()
-        grant_type = str(form.get("grant_type", ""))
-        client_id = str(form.get("client_id", ""))
-        _ = str(form.get("resource", ""))
+        headers = _oauth_cors_headers(no_store=True)
+        params = await _read_token_params(request)
+        if params is None:
+            _log.warning("External MCP OAuth exchange rejected (malformed_body)")
+            return JSONResponse({"error": "invalid_request"}, status_code=400, headers=headers)
+        grant_type = params.get("grant_type", "")
+        client_id = params.get("client_id", "") or _basic_client_id(
+            request.headers.get("authorization")
+        )
         if grant_type == "authorization_code":
-            code = str(form.get("code", ""))
-            redirect_uri = str(form.get("redirect_uri", ""))
-            code_verifier = str(form.get("code_verifier", ""))
-            if not code or not redirect_uri or not code_verifier:
-                return JSONResponse({"error": "invalid_request"}, status_code=400)
-            consumed = self.store.consume_auth_code(
-                code_hash=_sha256_hex(code),
-                client_id=client_id,
-                redirect_uri=redirect_uri,
-                now_ts=self._now_ts(),
-            )
-            if consumed is None:
-                return JSONResponse({"error": "invalid_grant"}, status_code=400)
-            challenge, method, scope = consumed
-            if method != "S256" or not hmac.compare_digest(_pkce_s256(code_verifier), challenge):
-                return JSONResponse({"error": "invalid_grant"}, status_code=400)
-            return JSONResponse(self._issue_token_pair(client_id, scope))
-
+            return self._exchange_authorization_code(params, client_id, headers)
         if grant_type == "refresh_token":
-            refresh_token = str(form.get("refresh_token", ""))
-            if not refresh_token:
-                return JSONResponse({"error": "invalid_request"}, status_code=400)
-            refresh_hash = _sha256_hex(refresh_token)
-            verified = self.store.verify_token(
-                token_hash=refresh_hash, token_kind=_KIND_REFRESH, now_ts=self._now_ts()
-            )
-            if verified is None:
-                return JSONResponse({"error": "invalid_grant"}, status_code=400)
-            token_client_id, scope = verified
-            if client_id and client_id != token_client_id:
-                return JSONResponse({"error": "invalid_grant"}, status_code=400)
-            self.store.revoke_token(token_hash=refresh_hash)
-            return JSONResponse(self._issue_token_pair(token_client_id, scope))
-
-        return JSONResponse({"error": "unsupported_grant_type"}, status_code=400)
+            return self._exchange_refresh_token(params, client_id, headers)
+        _log.warning(
+            "External MCP OAuth exchange rejected (unsupported_grant_type=%s) for client %s",
+            grant_type or "<missing>",
+            client_id or "<missing>",
+        )
+        return JSONResponse({"error": "unsupported_grant_type"}, status_code=400, headers=headers)
 
     def _protected_resource_payload(self, request: Request) -> dict[str, object]:
         issuer = self._resolve_issuer(request)
@@ -323,14 +424,18 @@ class McpAuthService:
 
         @router.get("/.well-known/oauth-protected-resource")
         async def protected_resource_metadata(request: Request) -> JSONResponse:
-            return JSONResponse(self._protected_resource_payload(request))
+            return JSONResponse(
+                self._protected_resource_payload(request), headers=_oauth_cors_headers()
+            )
 
         @router.get("/.well-known/oauth-protected-resource/{resource_path:path}")
         async def protected_resource_metadata_scoped(
             request: Request, resource_path: str
         ) -> JSONResponse:
             del resource_path
-            return JSONResponse(self._protected_resource_payload(request))
+            return JSONResponse(
+                self._protected_resource_payload(request), headers=_oauth_cors_headers()
+            )
 
         @router.get("/.well-known/oauth-authorization-server")
         async def auth_server_metadata(request: Request) -> JSONResponse:
@@ -346,7 +451,8 @@ class McpAuthService:
                     "code_challenge_methods_supported": ["S256"],
                     "token_endpoint_auth_methods_supported": ["none"],
                     "scopes_supported": [_DEFAULT_SCOPE],
-                }
+                },
+                headers=_oauth_cors_headers(),
             )
 
         @router.post("/oauth/register", status_code=201)
@@ -356,14 +462,23 @@ class McpAuthService:
             client = self.store.register_client(
                 client_id, body.client_name.strip(), validated_uris, self._now_iso()
             )
+            _log.warning(
+                "External MCP OAuth register: client_id=%s client_name=%s redirect_uris=%s",
+                client.client_id,
+                client.client_name,
+                list(client.redirect_uris),
+            )
             return JSONResponse(
                 {
                     "client_id": client.client_id,
                     "client_name": client.client_name,
                     "redirect_uris": list(client.redirect_uris),
+                    "grant_types": ["authorization_code", "refresh_token"],
+                    "response_types": ["code"],
                     "token_endpoint_auth_method": "none",
                 },
                 status_code=201,
+                headers=_oauth_cors_headers(),
             )
 
         @router.get("/oauth/authorize")
@@ -379,9 +494,25 @@ class McpAuthService:
         ) -> Response:
             client = self.store.get_client(client_id)
             if client is None or redirect_uri not in client.redirect_uris:
+                _log.warning(
+                    "External MCP OAuth authorize GET rejected (unknown client or redirect) for client %s redirect_uri %s",
+                    client_id,
+                    redirect_uri,
+                )
                 raise HTTPException(400, "Unknown OAuth client or redirect_uri")
             if response_type != "code" or code_challenge_method != "S256":
+                _log.warning(
+                    "External MCP OAuth authorize GET rejected (unsupported pkce) for client %s response_type=%s method=%s",
+                    client_id,
+                    response_type,
+                    code_challenge_method,
+                )
                 raise HTTPException(400, "Only response_type=code with PKCE S256 is supported")
+            _log.warning(
+                "External MCP OAuth authorize GET rendered consent page for client %s scope %s",
+                client.client_id,
+                scope or _DEFAULT_SCOPE,
+            )
             page = _render_consent_html(
                 client_name=client.client_name,
                 client_id=client.client_id,
@@ -411,8 +542,18 @@ class McpAuthService:
         ) -> Response:
             client = self.store.get_client(client_id)
             if client is None or redirect_uri not in client.redirect_uris:
+                _log.warning(
+                    "External MCP OAuth authorize POST rejected (unknown client or redirect) for client %s redirect_uri %s",
+                    client_id,
+                    redirect_uri,
+                )
                 raise HTTPException(400, "Unknown OAuth client or redirect_uri")
             if decision != "approve":
+                _log.warning(
+                    "External MCP OAuth authorize POST denied (%s) for client %s",
+                    decision,
+                    client.client_id,
+                )
                 params = {"error": "access_denied"}
                 if state:
                     params["state"] = state
@@ -420,6 +561,10 @@ class McpAuthService:
             if not hmac.compare_digest(
                 _sha256_hex(gateway_token.strip()), self.config.gateway_token_digest
             ):
+                _log.warning(
+                    "External MCP OAuth authorize POST rejected (invalid gateway secret) for client %s",
+                    client.client_id,
+                )
                 page = _render_consent_html(
                     client_name=client.client_name,
                     client_id=client.client_id,
@@ -441,6 +586,11 @@ class McpAuthService:
                 code_challenge_method=code_challenge_method,
                 scope=scope or _DEFAULT_SCOPE,
                 expires_at=self._now_ts() + _CODE_TTL_S,
+            )
+            _log.warning(
+                "External MCP OAuth authorize POST issued authorization code for client %s scope %s",
+                client.client_id,
+                scope or _DEFAULT_SCOPE,
             )
             params = {"code": raw_code}
             if state:
