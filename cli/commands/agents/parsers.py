@@ -667,7 +667,7 @@ def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
     configure.add_argument(
         "--host-config",
         "--owner-config",
-        dest="owner_config",
+        dest="host_config",
         type=Path,
         default=Path("~/.meiva-node/node.json"),
         help="local Agent Host node.json used to find its loopback port and credential",

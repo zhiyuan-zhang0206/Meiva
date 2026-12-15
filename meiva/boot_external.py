@@ -95,11 +95,11 @@ def node_home_from_environ(environ: Mapping[str, str]) -> Path | None:
     raw_home = environ.get(MEIVA_HOME_ENV)
     if raw_home:
         return Path(raw_home).expanduser()
-    raw_owner = host_sdk_socket_from(environ)
-    if not raw_owner:
+    raw_host = host_sdk_socket_from(environ)
+    if not raw_host:
         return None
-    owner_sock = Path(raw_owner).expanduser()
-    return owner_sock.parent.parent if owner_sock.parent.name == "run" else owner_sock.parent
+    host_sock = Path(raw_host).expanduser()
+    return host_sock.parent.parent if host_sock.parent.name == "run" else host_sock.parent
 
 
 def desktop_mcp_socket_from_environ(server: str, environ: Mapping[str, str]) -> Path | None:

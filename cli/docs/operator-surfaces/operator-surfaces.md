@@ -48,8 +48,8 @@
 ## Node gateway operator commands
 
 Set `--node-config` for a single invocation or `MEIVA_NODE_CLIENT_CONFIG` for
-your shell. Each connection file addresses one owner endpoint. Choose the
-connection for the agent's current owner.
+your shell. Each connection file addresses one host endpoint. Choose the
+connection for the agent's current host.
 
 ```json
 {
@@ -60,7 +60,7 @@ connection for the agent's current owner.
 
 The client reads the Node gateway bearer from the specified regular file with
 mode `0600`. Off-host gateways require HTTPS with a certificate the client
-trusts. The gateway resolves an imported Agent number using the Owner's
+trusts. The gateway resolves an imported Agent number using the Host's
 verified conversion manifest. Existing connection files may retain an optional
 `aliases` map as a consistency check. A disagreement with the gateway fails
 before the request reaches the Agent. Use a UUID to address an Agent whose
@@ -72,14 +72,14 @@ meiva agents --node-config /absolute/path/to/connection.json timeline 42 --limit
 meiva agents --node-config /absolute/path/to/connection.json send 42 "Check in" --source user --client-message-id check-in-01
 ```
 
-- `ls` lists active agents on this owner and prints both identities where
+- `ls` lists active agents on this host and prints both identities where
   configured. Use `--query` to match a displayed column or `--limit` to cap rows.
 - `timeline` accepts a configured numeric alias or a UUIDv7. It prints the
   Node timeline JSON page, ordered by inbox ID. Use its `next_after_id` as
   `--after-id` for the next page. The page size is 1 to 64 entries.
 - `send` accepts the same targets and publishes operator chat with `--source user`.
   Choose and keep a `--client-message-id` before sending. After an ambiguous
-  result, repeat the same message and key using the agent's current owner;
+  result, repeat the same message and key using the agent's current host;
   the JSON receipt reports the original inbox entry on replay.
 
 Without a connection file, these three commands look for
