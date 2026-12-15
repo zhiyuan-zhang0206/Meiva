@@ -4,13 +4,21 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { isExternalAgent, liveConversationLabel, type AgentUuid, type LiveChatViewChange, type LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
+import { isExternalAgent, liveConversationLabel, type AgentUuid, type LiveChatViewChange, type LiveChatViewState, type LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
 import { useStore } from "@/lib/state/store";
 import { isRetryableLiveRosterError, type LiveChatClient } from "@/lib/transport/frozen-chat/live";
 import type { LiveChatAgent } from "@/lib/transport/frozen-chat/live-wire";
 import type { PendingSendIO } from "@/lib/transport/api";
 import { LiveChatViewProvider, useApi, type LiveContinuationView } from "@/lib/transport/transport-context";
 
+import {
+  chatViewScope,
+  chatViewsEqual,
+  pruneSettledOverrides,
+  resolveOptimisticChatView,
+  type PendingChatViewOp,
+  type SettledChatViewOverride,
+} from "./optimistic-view";
 import { useLiveReadState } from "./read-state";
 import { useLiveConversation } from "./view";
 import { useLiveWorkspaceTabs } from "./workspace-tabs";
@@ -26,6 +34,11 @@ export function LiveChat({ children, client, getJournal }: {
   const queryClient = useQueryClient();
   const t = useTranslations("agentRow");
   const viewAttempts = useRef(new Map<string, { fingerprint: string; key: string }>());
+  const [pendingViewOps, setPendingViewOps] = useState<readonly PendingChatViewOp[]>([]);
+  const [settledViewOverrides, setSettledViewOverrides] = useState<ReadonlyMap<string, SettledChatViewOverride>>(
+    () => new Map(),
+  );
+  const nextViewOpId = useRef(1);
   const { newOperationKey } = useApi();
   const scope = useId();
   const selected = useStore((state) => state.activeId);
@@ -34,11 +47,17 @@ export function LiveChat({ children, client, getJournal }: {
     queryKey: rosterKey,
     queryFn: async ({ signal }) => {
       try {
-        return await client.roster(signal);
+        const rows = await client.roster(signal);
+        if (!signal.aborted) {
+          setSettledViewOverrides((current) =>
+            current.size === 0 ? current : pruneSettledOverrides(current, rows));
+        }
+        return rows;
       } catch (error: unknown) {
         if (!signal.aborted && !isRetryableLiveRosterError(error)) {
           queryClient.setQueryData<readonly LiveChatAgent[]>(rosterKey, (previous) =>
             previous === undefined ? undefined : EMPTY_ROSTER);
+          setSettledViewOverrides((current) => (current.size === 0 ? current : new Map()));
         }
         throw error;
       }
@@ -103,28 +122,85 @@ export function LiveChat({ children, client, getJournal }: {
   }, [queryClient, rosterKey]);
   const continuation = useLiveConversation(grant, client, journal);
   const updateView = useCallback(async (agent: AgentUuid, change: LiveChatViewChange) => {
-    const row = agents.find((candidate) => candidate.agent === agent);
+    const currentAgents = queryClient.getQueryData<readonly LiveChatAgent[]>(rosterKey) ?? EMPTY_ROSTER;
+    const row = currentAgents.find((candidate) => candidate.agent === agent);
     if (!row) throw new Error("The Chat view is unavailable.");
-    const target = `${agent}:${row.node}:${row.generation}:${change.action}`;
+    const viewScope = chatViewScope(row);
+    const baseline = row.chat_view;
+    const target = `${viewScope}:${change.action}`;
     const fingerprint = JSON.stringify(change);
     const pending = viewAttempts.current.get(target);
     const current = pending?.fingerprint === fingerprint ? pending : { fingerprint, key: newOperationKey() };
     viewAttempts.current.set(target, current);
-    await client.changeChatView(row, change, current.key);
-    if (viewAttempts.current.get(target) === current) viewAttempts.current.delete(target);
-    invalidateRoster();
-  }, [agents, client, invalidateRoster, newOperationKey]);
+    const opId = nextViewOpId.current++;
+    setPendingViewOps((prev) => [...prev, { id: opId, scope: viewScope, change }]);
+    try {
+      const confirmed = await client.changeChatView(row, change, current.key);
+      if (viewAttempts.current.get(target) === current) viewAttempts.current.delete(target);
+      void queryClient.cancelQueries({ queryKey: rosterKey });
+      queryClient.setQueryData<readonly LiveChatAgent[]>(rosterKey, (previous) =>
+        previous?.map((candidate) =>
+          chatViewScope(candidate) === viewScope ? { ...candidate, chat_view: confirmed } : candidate));
+      setPendingViewOps((prev) => prev.filter((op) => op.id !== opId));
+      if (baseline && !chatViewsEqual(baseline, confirmed)) {
+        setSettledViewOverrides((prev) => {
+          const next = new Map(prev);
+          next.set(viewScope, { baseline, confirmed, remainingPolls: 2 });
+          return next;
+        });
+      }
+      invalidateRoster();
+    } catch (error: unknown) {
+      setPendingViewOps((prev) => prev.filter((op) => op.id !== opId));
+      throw error;
+    }
+  }, [client, invalidateRoster, newOperationKey, queryClient, rosterKey]);
   const onReadingTail = useLiveReadState(continuing, continuation.observedPublication, updateView);
   const liveAgents = useMemo<readonly LiveChatAgent[]>(() => {
-    if (continuing === undefined || continuation.loading || !continuation.available) return agents;
-    const liveStatus = continuation.hasActiveWork
-      ? "running"
-      : isExternalAgent(continuing) && continuing.status === "online"
-        ? "online"
-        : "idling";
-    if (continuing.status === liveStatus) return agents;
-    return agents.map((row) => row.agent === continuing.agent ? { ...row, status: liveStatus } : row);
-  }, [agents, continuing, continuation.available, continuation.hasActiveWork, continuation.loading]);
+    let statusTarget: { readonly agent: AgentUuid; readonly status: LiveChatAgent["status"] } | undefined;
+    if (continuing !== undefined && !continuation.loading && continuation.available) {
+      const liveStatus = continuation.hasActiveWork
+        ? "running"
+        : isExternalAgent(continuing) && continuing.status === "online"
+          ? "online"
+          : "idling";
+      if (continuing.status !== liveStatus) {
+        statusTarget = { agent: continuing.agent, status: liveStatus };
+      }
+    }
+    if (statusTarget === undefined && pendingViewOps.length === 0 && settledViewOverrides.size === 0) {
+      return agents;
+    }
+    const mapped = agents.map((row) => {
+      const nextStatus = statusTarget?.agent === row.agent ? statusTarget.status : row.status;
+      const viewScope = chatViewScope(row);
+      const settled = settledViewOverrides.get(viewScope);
+      const pendingChanges = pendingViewOps
+        .filter((op) => op.scope === viewScope)
+        .map((op) => op.change);
+      let nextView: LiveChatViewState | undefined;
+      if (row.chat_view != null && (settled !== undefined || pendingChanges.length > 0)) {
+        const candidate = resolveOptimisticChatView(row.chat_view, settled, pendingChanges);
+        if (!chatViewsEqual(row.chat_view, candidate)) nextView = candidate;
+      }
+      const statusChanged = nextStatus !== row.status;
+      if (!statusChanged && nextView === undefined) return row;
+      return {
+        ...row,
+        ...(statusChanged ? { status: nextStatus } : {}),
+        ...(nextView !== undefined ? { chat_view: nextView } : {}),
+      };
+    });
+    return mapped.some((row, index) => row !== agents[index]) ? mapped : agents;
+  }, [
+    agents,
+    continuing,
+    continuation.available,
+    continuation.hasActiveWork,
+    continuation.loading,
+    pendingViewOps,
+    settledViewOverrides,
+  ]);
   const liveContinuing = continuing === undefined ? undefined : (liveAgents.find((row) => row.agent === continuing.agent) ?? continuing);
   const externalInfo = useMemo(() => (liveContinuing && isExternalAgent(liveContinuing) ? {
     harness: liveContinuing.harness,

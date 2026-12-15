@@ -271,7 +271,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
         ...change, operation_key: key,
       });
       requireScope(session, row);
-      checkChatViewReceipt(reply, row, key);
+      return checkChatViewReceipt(reply, row, key);
     },
     async stop(row: LiveChatAgent, turn: LiveTurn) {
       const current = requireGrant(row, "stop");

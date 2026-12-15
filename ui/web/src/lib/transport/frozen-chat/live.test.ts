@@ -595,7 +595,13 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
   expect(row).toEqual(external);
   const page = await client.timeline(row.agent, null, signalled);
   expect(page.entries).toEqual([displayEntry]);
-  await client.changeChatView(row, { action: "advance_chat_seen", up_to_id: "12" }, "view-op-1");
+  const updatedView = await client.changeChatView(row, { action: "advance_chat_seen", up_to_id: "12" }, "view-op-1");
+  expect(updatedView).toEqual({
+    hidden: false,
+    unread: false,
+    seen_id: "12",
+    manual_unread_revision: null,
+  });
   expect(fetch.mock.calls.at(-1)?.[0]).toBe(`${base}/view?generation=0`);
   expect(fetch.mock.calls.at(-1)?.[1].body).toBe(JSON.stringify({
     action: "advance_chat_seen",

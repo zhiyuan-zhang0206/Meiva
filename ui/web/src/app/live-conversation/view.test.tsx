@@ -1001,12 +1001,13 @@ it("renders external display_to_user entries, quick-reply suggestions, persisten
 
   function ExternalSurface() {
     const turn = useLiveConversation(externalAgent, client, { storage: window.sessionStorage, subtle: crypto.subtle });
-    const onReadingTail = useLiveReadState(externalAgent, turn.observedPublication, (target, change) =>
-      client.changeChatView(
+    const onReadingTail = useLiveReadState(externalAgent, turn.observedPublication, async (target, change) => {
+      await client.changeChatView(
         { ...externalAgent, agent: target },
         change,
         "test-view-op",
-      ));
+      );
+    });
     return (
       <>
         <TimelineView
