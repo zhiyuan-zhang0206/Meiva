@@ -263,9 +263,11 @@ def _assert_converged(db_a: Path, db_b: Path) -> None:
         bal_b = conn_b.execute(
             "SELECT source_host, observed_at, windows_json FROM subscription_balances"
         ).fetchall()
-        assert bal_a == bal_b == [
-            ("host-b", "2026-12-15T01:22:00Z", '[{"window":"session","pct":75}]')
-        ]
+        assert (
+            bal_a
+            == bal_b
+            == [("host-b", "2026-12-15T01:22:00Z", '[{"window":"session","pct":75}]')]
+        )
 
         spans_a = conn_a.execute(
             "SELECT span_id FROM operator_attention_spans ORDER BY span_id"
@@ -281,9 +283,7 @@ def _assert_converged(db_a: Path, db_b: Path) -> None:
         settings_b = conn_b.execute(
             "SELECT key, value_json, updated_at FROM operator_settings"
         ).fetchall()
-        assert settings_a == settings_b == [
-            ("sidebar_mode", '"expanded"', "2026-12-15T01:23:00Z")
-        ]
+        assert settings_a == settings_b == [("sidebar_mode", '"expanded"', "2026-12-15T01:23:00Z")]
 
 
 def test_post_peer_bytes_optional_bearer_and_peer_host_headers() -> None:
@@ -297,7 +297,7 @@ def test_post_peer_bytes_optional_bearer_and_peer_host_headers() -> None:
     async def _run() -> None:
         transport = httpx.MockTransport(handler)
         async with httpx.AsyncClient(transport=transport) as client:
-            url = httpx.URL("http://100.64.0.10:18282/owner-local/host-sync")
+            url = httpx.URL("http://10.0.0.10:18282/owner-local/host-sync")
             _ = await post_peer_bytes(client, url, b"{}", limit=1024)
             _ = await post_peer_bytes(
                 client,
@@ -349,7 +349,9 @@ async def test_two_host_partition_and_reconnect_convergence(tmp_path: Path) -> N
         client_a = HostSyncClient(
             db_path=db_a,
             local_host="host-a",
-            peers=(PeerSyncTarget(host="host-b", endpoint=httpx.URL("http://host-b.ts.net:18282")),),
+            peers=(
+                PeerSyncTarget(host="host-b", endpoint=httpx.URL("http://host-b.ts.net:18282")),
+            ),
             client=http_client,
             clock=lambda: now,
             bearer_token=sample_token,
@@ -359,7 +361,9 @@ async def test_two_host_partition_and_reconnect_convergence(tmp_path: Path) -> N
         client_b = HostSyncClient(
             db_path=db_b,
             local_host="host-b",
-            peers=(PeerSyncTarget(host="host-a", endpoint=httpx.URL("http://host-a.ts.net:18282")),),
+            peers=(
+                PeerSyncTarget(host="host-a", endpoint=httpx.URL("http://host-a.ts.net:18282")),
+            ),
             client=http_client,
             clock=lambda: now,
             bearer_token=sample_token,

@@ -27,14 +27,6 @@ def _cleanup_sqlite_sidecars(path: Path) -> None:
 def migrate_node_db_to_host_db(
     state_dir: Path, *, darwin: bool = False, timeout_s: float = 5.0
 ) -> Path:
-    """Ensure ``state_dir/host.db`` exists, migrating ``node.db`` via SQLite Backup API.
-
-    Idempotent: if ``host.db`` already exists, ``node.db`` is untouched and only
-    permissions, WAL mode, and ``busy_timeout`` are ensured. When ``host.db`` is
-    absent and ``node.db`` exists, an online backup copies ``node.db`` into a
-    temporary file in ``state_dir``, sets ``0600`` permissions, and atomically
-    replaces ``host.db``, leaving ``node.db`` intact for safe rollback.
-    """
     state_dir.mkdir(parents=True, exist_ok=True)
     host_db = state_dir / HOST_DB_FILENAME
     legacy_db = state_dir / LEGACY_NODE_DB_FILENAME
@@ -77,9 +69,7 @@ class OwnerLocalBoot:
         if any(path.resolve() != path for path in (state, agents, host_database)):
             raise ValueError("owner-local databases must belong to the locked daemon home")
         agents.mkdir(parents=True, exist_ok=True)
-        host_database = migrate_node_db_to_host_db(
-            state, darwin=darwin, timeout_s=self.timeout_s
-        )
+        host_database = migrate_node_db_to_host_db(state, darwin=darwin, timeout_s=self.timeout_s)
         node = OwnerLocalNode(
             agents,
             host_database,

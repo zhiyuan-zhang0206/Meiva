@@ -13,8 +13,6 @@ from .outbox import append_sync_event
 
 
 class RosterRevisionHub:
-    """Thread-safe in-memory asyncio revision pub/sub hub for Roster SSE streams."""
-
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._revision = 0
@@ -36,9 +34,7 @@ class RosterRevisionHub:
                     _ = loop.call_soon_threadsafe(event.set)
         return rev
 
-    async def wait_for_change(
-        self, after_revision: int, *, timeout_s: float | None = None
-    ) -> int:
+    async def wait_for_change(self, after_revision: int, *, timeout_s: float | None = None) -> int:
         loop = asyncio.get_running_loop()
         event = asyncio.Event()
         entry = (loop, event)
@@ -125,7 +121,6 @@ def upsert_local_agent_summary(
     hub: RosterRevisionHub | None = None,
     compact_outbox_entity: bool = False,
 ) -> int:
-    """Atomically upsert ``local_agent_summary`` and append to ``host_sync_outbox``."""
     def _write() -> int:
         _ = conn.execute(
             """
@@ -231,7 +226,6 @@ def _cell_opt_str(value: object) -> str | None:
 def read_cluster_agent_summaries(
     conn: sqlite3.Connection, *, include_archived: bool = False
 ) -> tuple[ClusterAgentSummary, ...]:
-    """Read local and cached peer agent summaries in a single local SQLite query."""
     raw_rows = object_sequence(
         conn.execute(
             """

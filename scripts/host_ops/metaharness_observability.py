@@ -16,6 +16,7 @@ from typing import Literal, TypeGuard
 import yaml
 
 from base.cluster.machine import MachineRoles
+from base.config.domains.observability.settings import ObservabilitySettings
 from base.deploy.release.collector import plan as collector_plan
 from base.host.atomic_io import write_bytes_atomic
 from base.host.boundary.json_values import is_object_dict
@@ -197,12 +198,13 @@ def _default_collector_settings(spec: RenderSpec, *, station_url: str) -> Collec
         lgtm_storage_dir=str(spec.lgtm_storage_dir) if spec.lgtm_storage_dir else "",
     )
     plane = DataPlaneInputs(db_url="", redis_url="", redis_admin_password="", is_remote=False)
+    defaults = ObservabilitySettings()
     download = collector_plan.DownloadLimits(
-        total_budget_s=60.0,
-        socket_timeout_s=15.0,
-        attempts=1,
-        retry_backoff_s=1.0,
-        progress_interval_s=5.0,
+        total_budget_s=defaults.otel_collector_download_budget_s,
+        socket_timeout_s=defaults.otel_collector_download_socket_timeout_s,
+        attempts=defaults.otel_collector_download_attempts,
+        retry_backoff_s=defaults.otel_collector_download_retry_backoff_s,
+        progress_interval_s=defaults.otel_collector_download_progress_interval_s,
     )
     return CollectorSettings(observability=obs, data_plane=plane, download=download)
 

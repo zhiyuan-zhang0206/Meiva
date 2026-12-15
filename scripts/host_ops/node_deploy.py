@@ -10,7 +10,7 @@ import sqlite3
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -18,6 +18,7 @@ from typing import Final
 
 import httpx
 
+from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 
 _log = logging.getLogger(__name__)
@@ -64,12 +65,46 @@ def _sqlite_backup(source: Path, destination: Path) -> None:
         src_conn.backup(dst_conn)
 
 
-def _count_running_turns(home: Path) -> int:
+def _read_active_agent_ids(config_path: Path) -> tuple[str, ...] | None:
+    if not config_path.is_file():
+        return None
+    try:
+        doc = object_of(json.loads, config_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        _log.warning("Unable to inspect %s for active agents: %s", config_path, exc)
+        return None
+    if not is_object_dict(doc):
+        return None
+    raw_agents = doc.get("agents")
+    if not is_object_list(raw_agents):
+        return None
+    ids: list[str] = []
+    for entry in raw_agents:
+        if is_object_dict(entry) and entry.get("activate", True):
+            agent_id = entry.get("agent")
+            if isinstance(agent_id, str) and agent_id:
+                ids.append(agent_id)
+    return tuple(ids)
+
+
+def _active_agent_dbs(home: Path, config_path: Path) -> list[Path]:
     agents_dir = home / "state" / "agents"
     if not agents_dir.is_dir():
-        return 0
+        return []
+    active_ids = _read_active_agent_ids(config_path)
+    if active_ids is None:
+        return sorted(agents_dir.glob("*/agent.db"))
+    return sorted(
+        candidate
+        for agent_id in active_ids
+        if (candidate := agents_dir / agent_id / "agent.db").is_file()
+    )
+
+
+def _count_running_turns(home: Path, config_path: Path | None = None) -> int:
+    resolved_config = (home / "node.json") if config_path is None else config_path
     total = 0
-    for db in sorted(agents_dir.glob("*/agent.db")):
+    for db in _active_agent_dbs(home, resolved_config):
         uri = f"file:{db}?mode=ro"
         try:
             with sqlite3.connect(uri, uri=True, timeout=2.0) as conn:
@@ -179,10 +214,21 @@ class NodeDeployer:
         *,
         entry_script: Path,
         python_bin: Path | None = None,
+        meiva_home: Path | None = None,
         extra_path: str = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+        extra_env: Mapping[str, str] | None = None,
+        extra_args: Sequence[str] = (),
     ) -> bytes:
         interpreter = str((python_bin or Path(sys.executable)).resolve())
         logs_dir = self.home.resolve() / "logs"
+        env_vars: dict[str, str] = {
+            "HOME": str(self.user_home.resolve()),
+            "PATH": extra_path,
+            "MEIVA_HOME": str((meiva_home or self.home).resolve()),
+            "MEIVA_CONFIG_FETCH": "skip",
+        }
+        if extra_env:
+            env_vars.update(extra_env)
         payload: dict[str, object] = {
             "Label": self.label,
             "ProgramArguments": [
@@ -192,6 +238,7 @@ class NodeDeployer:
                 str(self.home.resolve()),
                 "--config",
                 str(self.config_path.resolve()),
+                *extra_args,
             ],
             "KeepAlive": True,
             "RunAtLoad": True,
@@ -200,12 +247,7 @@ class NodeDeployer:
             "WorkingDirectory": str(self.home.resolve()),
             "StandardOutPath": str(logs_dir / "agent-host.out.log"),
             "StandardErrorPath": str(logs_dir / "agent-host.err.log"),
-            "EnvironmentVariables": {
-                "HOME": str(self.user_home.resolve()),
-                "PATH": extra_path,
-                "MEIVA_HOME": str(self.home.resolve()),
-                "MEIVA_CONFIG_FETCH": "skip",
-            },
+            "EnvironmentVariables": env_vars,
         }
         return plistlib.dumps(payload, fmt=plistlib.FMT_XML, sort_keys=False)
 
@@ -295,7 +337,7 @@ class NodeDeployer:
     def _wait_for_drain(self, timeout_s: float, *, poll_s: float = 0.5) -> None:
         deadline = self.monotonic() + max(0.0, timeout_s)
         while True:
-            running = _count_running_turns(self.home)
+            running = _count_running_turns(self.home, self.config_path)
             if running == 0:
                 return
             if self.monotonic() >= deadline:
@@ -308,15 +350,17 @@ class NodeDeployer:
         if self.config_path.is_file():
             _ = shutil.copy2(self.config_path, backup_dir / "node.json")
         state_dir = self.home / "state"
-        for name in ("host.db", "node.db"):
+        managed_births = state_dir / "managed-chat-births.json"
+        if managed_births.is_file():
+            (backup_dir / "managed-chat-births.json").parent.mkdir(parents=True, exist_ok=True)
+            _ = shutil.copy2(managed_births, backup_dir / "managed-chat-births.json")
+        for name in ("host.db", "node.db", "runtime-overrides.sqlite3"):
             db = state_dir / name
             if db.is_file():
                 _sqlite_backup(db, backup_dir / name)
-        agents_dir = state_dir / "agents"
-        if agents_dir.is_dir():
-            for agent_db in sorted(agents_dir.glob("*/agent.db")):
-                rel = agent_db.relative_to(state_dir)
-                _sqlite_backup(agent_db, backup_dir / rel)
+        for agent_db in _active_agent_dbs(self.home, self.config_path):
+            rel = agent_db.relative_to(state_dir)
+            _sqlite_backup(agent_db, backup_dir / rel)
         return backup_dir
 
     def _wait_healthy(self, timeout_s: float, *, poll_s: float = 0.25) -> bool:
@@ -527,6 +571,10 @@ class _DeployArgs(argparse.Namespace):
     label: str
     entry_script: Path
     python_bin: Path | None
+    meiva_home: Path | None
+    extra_path: str
+    env_items: list[str]
+    extra_args: list[str]
     source: Path
     release: str | None
     venv: Path | None
@@ -535,6 +583,16 @@ class _DeployArgs(argparse.Namespace):
     health_timeout_s: float
     force: bool
     detached: bool
+
+
+def _parse_env_items(items: Sequence[str]) -> dict[str, str]:
+    parsed: dict[str, str] = {}
+    for item in items:
+        key, sep, value = item.partition("=")
+        if not sep or not key:
+            raise ValueError(f"Expected KEY=VALUE for --env, got: {item!r}")
+        parsed[key] = value
+    return parsed
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -549,6 +607,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--entry-script", type=Path, default=Path(__file__).with_name("node_entry.py")
     )
     _ = render.add_argument("--python-bin", type=Path, default=None)
+    _ = render.add_argument("--meiva-home", type=Path, default=None)
+    _ = render.add_argument(
+        "--extra-path",
+        default="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+    )
+    _ = render.add_argument("--env", dest="env_items", action="append", default=[])
+    _ = render.add_argument("--extra-arg", dest="extra_args", action="append", default=[])
 
     stage = subparsers.add_parser("stage")
     _add_common_flags(stage)
@@ -581,7 +646,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     if args.command == "render-plist":
         _ = sys.stdout.buffer.write(
-            deployer.render_plist(entry_script=args.entry_script, python_bin=args.python_bin)
+            deployer.render_plist(
+                entry_script=args.entry_script,
+                python_bin=args.python_bin,
+                meiva_home=args.meiva_home,
+                extra_path=args.extra_path,
+                extra_env=_parse_env_items(args.env_items),
+                extra_args=args.extra_args,
+            )
         )
         return 0
     if args.command == "stage":

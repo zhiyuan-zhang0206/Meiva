@@ -101,9 +101,9 @@ def test_node_db_to_host_db_backup_migration_preserves_legacy_tables_and_permiss
         tables = _table_names(conn)
         assert EXPECTED_WAVE6_TABLES.issubset(tables)
         assert {"owner_agent_numbers", "membership_log"}.issubset(tables)
-        assert conn.execute(
-            "SELECT agent_id, agent_uuid FROM owner_agent_numbers"
-        ).fetchall() == [(405, "uuid-405")]
+        assert conn.execute("SELECT agent_id, agent_uuid FROM owner_agent_numbers").fetchall() == [
+            (405, "uuid-405")
+        ]
         assert conn.execute("SELECT seq, node FROM membership_log").fetchall() == [(1, "macmini")]
         assert conn.execute("SELECT version FROM schema_migrations").fetchall() == [
             (HOST_SCHEMA_VERSION,)

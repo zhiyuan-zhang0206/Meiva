@@ -393,5 +393,9 @@ def create_browser_app(
             labeled, media_type="application/json", headers={"Cache-Control": "no-store"}
         )
 
+    @app.get("/healthz")
+    async def healthz() -> dict[str, bool]:
+        return {"ok": True}
+
     app.add_exception_handler(RequestValidationError, _invalid_request)
     return app

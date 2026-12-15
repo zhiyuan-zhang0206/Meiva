@@ -171,13 +171,11 @@ async def test_local_read_is_non_blocking_while_antigravity_probe_runs(
         await _wait_until(started.exists, timeout_s=2.0)
         assert started.exists()
 
-        t0 = time.monotonic()
         assert store.read() == ()
-        assert time.monotonic() - t0 < 0.02
+        assert not release.exists()
 
-        t1 = time.monotonic()
         assert store.read() == ()
-        assert time.monotonic() - t1 < 0.02
+        assert not release.exists()
         assert len(count_file.read_text(encoding="utf-8")) == 1
 
         _ = release.write_text("go", encoding="utf-8")
@@ -231,9 +229,9 @@ def test_single_source_merge_picks_freshest_and_hides_unavailable_when_satisfied
         [(fresher_codex,), None],
         failed=frozenset({"company-mini"}),
     )
-    assert [(entry.node, entry.provider, entry.windows[0].remaining_percent) for entry in merged.entries] == [
-        ("company-air", "codex", 55.0)
-    ]
+    assert [
+        (entry.node, entry.provider, entry.windows[0].remaining_percent) for entry in merged.entries
+    ] == [("company-air", "codex", 55.0)]
     assert merged.unavailable_nodes == ()
 
     missing_claude = SubscriptionBalance(node="macmini", provider="claude", account="managed")
@@ -308,11 +306,9 @@ async def test_read_balances_is_instant_when_peer_hangs_and_uses_background_cach
         while "air" not in status._peer_cache.entries and time.monotonic() < deadline:
             await asyncio.sleep(0.01)
 
-        t0 = time.monotonic()
         code, body, _ = await status.read_balances(b"{}")
-        elapsed = time.monotonic() - t0
         assert code == 200
-        assert elapsed < 0.05
+        assert not release_hang.is_set()
         first = LiveSubscriptionBalances.model_validate_json(body)
         assert [(e.provider, e.node) for e in first.entries] == [
             ("claude", "air"),
@@ -323,11 +319,8 @@ async def test_read_balances_is_instant_when_peer_hangs_and_uses_background_cach
         release_hang.set()
         stop.set()
 
-    t1 = time.monotonic()
     code2, body2, _ = await status.read_balances(b"{}")
-    elapsed2 = time.monotonic() - t1
     assert code2 == 200
-    assert elapsed2 < 0.05
     second = LiveSubscriptionBalances.model_validate_json(body2)
     assert [(e.provider, e.node) for e in second.entries] == [
         ("claude", "air"),

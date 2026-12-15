@@ -41,7 +41,7 @@ def _seed_sqlite_databases(home: Path) -> None:
         _ = conn.execute("INSERT INTO owner_turns VALUES (1, 'running')")
 
 
-def test_render_plist_and_node_entry_dynamic_symlink(tmp_path: Path) -> None:
+def test_render_plist_forwards_env_and_args(tmp_path: Path) -> None:
     home = tmp_path / "host"
     user_home = tmp_path / "user"
     user_home.mkdir()
@@ -51,18 +51,30 @@ def test_render_plist_and_node_entry_dynamic_symlink(tmp_path: Path) -> None:
     deployer = NodeDeployer(home=home, config_path=config, user_home=user_home, port=18281)
     entry_script = Path(__file__).resolve().parents[1] / "node_entry.py"
 
-    raw_plist = deployer.render_plist(entry_script=entry_script)
+    raw_plist = deployer.render_plist(
+        entry_script=entry_script,
+        meiva_home=user_home / ".meiva",
+        extra_env={"MEIVA_OTEL_ENDPOINT": "http://127.0.0.1:4319"},
+        extra_args=("--browser-port", "8280"),
+    )
     parsed = _OBJ.validate_python(plistlib.loads(raw_plist))
     assert parsed["Label"] == "com.meiva.agent-host"
-    assert parsed["KeepAlive"] is True
-    assert parsed["RunAtLoad"] is True
-    assert parsed["ThrottleInterval"] == 5
+    assert (parsed["KeepAlive"], parsed["RunAtLoad"], parsed["ThrottleInterval"]) == (True, True, 5)
     env_vars = parsed["EnvironmentVariables"]
     prog_args = parsed["ProgramArguments"]
-    assert isinstance(env_vars, dict)
-    assert isinstance(prog_args, list)
+    assert isinstance(env_vars, dict) and isinstance(prog_args, list)
     assert env_vars["HOME"] == str(user_home.resolve())
+    assert env_vars["MEIVA_HOME"] == str((user_home / ".meiva").resolve())
+    assert env_vars["MEIVA_OTEL_ENDPOINT"] == "http://127.0.0.1:4319"
+    assert prog_args[-2:] == ["--browser-port", "8280"]
     assert str(entry_script.resolve()) in prog_args
+
+
+def test_node_entry_dynamic_symlink(tmp_path: Path) -> None:
+    home = tmp_path / "host"
+    config = home / "node.json"
+    home.mkdir()
+    _ = config.write_text("{}", encoding="utf-8")
 
     src = _make_source(tmp_path, "src-v1")
     rel_dir = home / "releases" / "v1"
@@ -71,10 +83,13 @@ def test_render_plist_and_node_entry_dynamic_symlink(tmp_path: Path) -> None:
     (rel_dir / ".venv").symlink_to(src / ".venv")
     (home / "current").symlink_to(rel_dir)
 
-    py_bin, cmd, resolved_src = resolve_entry_target(home, config=config)
+    py_bin, cmd, resolved_src = resolve_entry_target(
+        home, config=config, extra_args=("--browser-port", "8280")
+    )
     assert py_bin.resolve() == (src / ".venv" / "bin" / "python").resolve()
     assert resolved_src == src.resolve()
     assert cmd[1:4] == ["-m", "services.agent_runner.agent_host.invocation.owner_runtime", "--home"]
+    assert cmd[-2:] == ["--browser-port", "8280"]
     env = build_entry_env({"PATH": "/usr/bin"}, source_root=resolved_src, home=home)
     assert env["PYTHONPATH"] == str(resolved_src)
 
@@ -247,3 +262,39 @@ def test_activate_detached_and_manual_rollback(tmp_path: Path) -> None:
     rolled = deployer.rollback()
     assert rolled.status == "rolled_back_manual"
     assert (home / "current").resolve() == (home / "releases" / "v1").resolve()
+
+
+def test_backups_and_drain_scope_to_active_configured_agents(tmp_path: Path) -> None:
+    home = tmp_path / "host"
+    user_home = tmp_path / "user"
+    user_home.mkdir()
+    _seed_sqlite_databases(home)
+    archived = home / "state" / "agents" / "0190a000-0000-7000-8000-000000000099"
+    archived.mkdir(parents=True)
+    with sqlite3.connect(str(archived / "agent.db")) as conn:
+        _ = conn.execute("CREATE TABLE owner_turns (inbox_id INTEGER PRIMARY KEY, status TEXT)")
+        _ = conn.execute("INSERT INTO owner_turns VALUES (1, 'running')")
+    config = home / "node.json"
+    _ = config.write_text(
+        '{"agents":[{"agent":"0190a000-0000-7000-8000-000000000001","activate":true}]}',
+        encoding="utf-8",
+    )
+    src = _make_source(tmp_path, "repo-scoped")
+    deployer = NodeDeployer(
+        home=home,
+        config_path=config,
+        user_home=user_home,
+        port=18281,
+        run_subprocess=lambda _args, _env: (0, ""),
+        probe_url=lambda _url, _t: True,
+    )
+    _ = deployer.stage(src, release_id="scoped")
+    with sqlite3.connect(
+        str(home / "state" / "agents" / "0190a000-0000-7000-8000-000000000001" / "agent.db")
+    ) as conn:
+        _ = conn.execute("UPDATE owner_turns SET status = 'completed'")
+    act = deployer.activate("scoped", drain_timeout_s=0.1, poll_s=0.05)
+    assert act.status == "active"
+    backup_agents = home / "state" / "backups" / "scoped" / "agents"
+    assert (backup_agents / "0190a000-0000-7000-8000-000000000001" / "agent.db").is_file()
+    assert not (backup_agents / "0190a000-0000-7000-8000-000000000099").exists()

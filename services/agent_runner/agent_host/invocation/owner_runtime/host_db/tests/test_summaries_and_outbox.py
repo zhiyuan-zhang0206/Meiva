@@ -120,9 +120,7 @@ def test_read_cluster_agent_summaries_annotates_reachability_and_runs_fast(
             latest_seq=1,
             observed_at="2026-12-15T01:18:30Z",
         )
-        mark_peer_unreachable(
-            conn, peer_host="macbook-air", observed_at="2026-12-15T01:20:05Z"
-        )
+        mark_peer_unreachable(conn, peer_host="macbook-air", observed_at="2026-12-15T01:20:05Z")
 
         start = time.perf_counter()
         rows = read_cluster_agent_summaries(conn)
@@ -158,7 +156,11 @@ def test_outbox_compaction_preserves_monotonic_seq(tmp_path: Path) -> None:
             conn,
             kind="operator_setting",
             entity_key="theme",
-            payload={"key": "theme", "value_json": '"system"', "updated_at": "2026-12-15T01:02:00Z"},
+            payload={
+                "key": "theme",
+                "value_json": '"system"',
+                "updated_at": "2026-12-15T01:02:00Z",
+            },
             updated_at="2026-12-15T01:02:00Z",
             compact_entity=True,
         )
@@ -174,7 +176,6 @@ def test_outbox_compaction_preserves_monotonic_seq(tmp_path: Path) -> None:
 def test_apply_peer_sync_batch_conflict_resolution_semantics(tmp_path: Path) -> None:
     host_db = ensure_host_db(tmp_path / "state")
     with host_db_connection(host_db) as conn:
-        # Newer balance arrives first
         _ = apply_peer_sync_batch(
             conn,
             peer_host="host-a",
@@ -215,7 +216,6 @@ def test_apply_peer_sync_batch_conflict_resolution_semantics(tmp_path: Path) -> 
             latest_seq=3,
             observed_at="2026-12-15T01:20:01Z",
         )
-        # Stale balance + stale setting + duplicate span + new span arrive from host-b
         _ = apply_peer_sync_batch(
             conn,
             peer_host="host-b",

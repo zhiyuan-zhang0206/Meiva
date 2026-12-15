@@ -49,11 +49,7 @@ def _read_outbox_page(
         return read_outbox_since(conn, since_seq=since_seq, limit=limit)
 
 
-def host_sync_peer_route(
-    db_path: Path, *, local_host: str, timeout_s: float = 5.0
-) -> PeerRoute:
-    """Create the ``POST /owner-local/host-sync`` peer route serving ``host_sync_outbox``."""
-
+def host_sync_peer_route(db_path: Path, *, local_host: str, timeout_s: float = 5.0) -> PeerRoute:
     async def handler(raw: bytes) -> tuple[int, bytes, str]:
         try:
             since_seq, limit = _parse_sync_request(raw)

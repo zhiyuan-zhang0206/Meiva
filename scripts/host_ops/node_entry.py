@@ -7,7 +7,12 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 
-def resolve_entry_target(home: Path, *, config: Path | None = None) -> tuple[Path, list[str], Path]:
+def resolve_entry_target(
+    home: Path,
+    *,
+    config: Path | None = None,
+    extra_args: Sequence[str] = (),
+) -> tuple[Path, list[str], Path]:
     resolved_home = home.resolve()
     current_dir = resolved_home / "current"
     if not current_dir.exists():
@@ -33,6 +38,7 @@ def resolve_entry_target(home: Path, *, config: Path | None = None) -> tuple[Pat
         str(resolved_home),
         "--config",
         str(config_path),
+        *extra_args,
     ]
     return venv_python, cmd, source_root
 
@@ -62,8 +68,14 @@ def main(argv: Sequence[str] | None = None) -> None:
     _ = parser.add_argument("--home", type=Path, default=Path.home() / ".meiva" / "host")
     _ = parser.add_argument("--config", type=Path, default=None)
     args = _EntryArgs()
-    _ = parser.parse_args(list(sys.argv[1:] if argv is None else argv), namespace=args)
-    python_bin, cmd, source_root = resolve_entry_target(args.home, config=args.config)
+    _namespace, remaining = parser.parse_known_args(
+        list(sys.argv[1:] if argv is None else argv), namespace=args
+    )
+    if remaining and remaining[0] == "--":
+        remaining = remaining[1:]
+    python_bin, cmd, source_root = resolve_entry_target(
+        args.home, config=args.config, extra_args=remaining
+    )
     env = build_entry_env(os.environ, source_root=source_root, home=args.home)
     os.execve(str(python_bin), cmd, env)  # noqa: S606 - explicit validated release venv python
 
