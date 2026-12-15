@@ -1,15 +1,10 @@
-exports = ["daemon.py", "declarative.py", "engine.py", "manager.py", "owner_local.py", "revisions.py", "run_custody.py", "runner.py", "tests"]
+exports = ["engine.py", "owner_local.py", "run_custody.py", "runner.py", "tests"]
 
 [uses]
-"daemon.py" = ["manager.py"]
-"engine.py" = []
-"declarative.py" = ["run_custody.py"]
-"manager.py" = ["declarative.py", "revisions.py", "run_custody.py"]
 "gated_launch.py" = ["occurrence_consumer.py", "run_custody.py"]
 "owner_local.py" = ["gated_launch.py", "occurrence_consumer.py", "run_custody.py"]
-"revisions.py" = []
 "runner.py" = ["engine.py", "run_custody.py"]
-"tests" = ["declarative.py", "engine.py", "gated_launch.py", "manager.py", "occurrence_consumer.py", "revisions.py", "run_custody.py", "runner.py"]
+"tests" = ["engine.py", "gated_launch.py", "occurrence_consumer.py", "run_custody.py", "runner.py"]
 
 [external]
 "engine.py" = "runs schedule scripts (the one materialized from the database under $MEIVA_HOME/schedules, and the built-in templates in schedules/); run content, not a dependency"
@@ -19,7 +14,6 @@ exports = ["daemon.py", "declarative.py", "engine.py", "manager.py", "owner_loca
 "occurrence_consumer.py" = "strict"
 
 [roots]
-"daemon.py" = { kinds = ["clock", "home", "pid", "random", "settings"], why = "Service process entry boots configuration and reads the home it runs under before composing its resources; builds the process clock from SYSTEM_TIMERS; it reads its own pid once to claim its pidfile; builds the random generator its event pipeline mints the process's `service.instance.id` from" }
 "runner.py" = { kinds = ["clock", "cwd", "environ", "home", "pid", "settings", "argv"], why = "Service or operator process entry boots configuration before composing its resources; the declarative single-round arm captures its fixed schedule workspace and inherited launch environment once before spawning run.py; it captures process identity, clock, configuration and payload argv once; it also reads its command line (argv) once, as the process entry" }
 
 [debt.ambient-read]

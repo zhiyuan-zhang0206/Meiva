@@ -56,15 +56,6 @@
   "services/agent_runner/agent_host/tests/runtime/test_host_pool_capacity.py": [
     "skipif(not pgbouncer_available())"
   ],
-  "services/agent_runner/agent_ops/tests/test_to_user_watch.py": [
-    "skip('Root can read mode-000 directories')"
-  ],
-  "services/backup/tests/test_backup.py": [
-    "skipif(not backup.has_pg_tool('pg_dump', home=meiva_home()))"
-  ],
-  "services/backup/tests/test_restore_drill.py": [
-    "skipif(not restore_drill.has_pg_tool('pg_dump', home=meiva_home()))"
-  ],
   "services/desktop/permissions_helper/tests/permissions_helper/test_grant_prompt_once.py": [
     "skip('swiftc is unavailable')"
   ],
@@ -108,9 +99,6 @@
   "tests/components/cli/test_pgbouncer_wire.py": [
     "skip('127.0.0.2 needs an lo0 alias on macOS')",
     "skipif(not pgbouncer_available())"
-  ],
-  "tests/components/lifecycle/db_authority/test_backup_owner.py": [
-    "skipif(not (Path(pooler.pgbouncer_bin()).exists() or shutil.which(pooler.pgbouncer_bin())))"
   ],
   "tests/components/services/test_meiva_root_custody_contract.py": [
     "skipif(sys.platform != 'darwin' or shutil.which('swift') is None)"

@@ -20,10 +20,8 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 # name -> MEIVA_PROCESS_PROFILE the roster sets; `child_httpx_probe.py` owns the modules each
 # entry imports.
 ENTRIES: dict[str, str] = {
-    "heartbeat": "gateway",
     "memory-indexer": "gateway",
     "memory-search": "gateway",
-    "ops": "runner",
     "browser-mcp": "runner",
     "agent-host": "agent",
 }

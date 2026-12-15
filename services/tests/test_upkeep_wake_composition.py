@@ -27,9 +27,8 @@ from base.paths import meiva_home
 from services.upkeep.events_maintenance import daemon as events_maintenance_daemon
 from services.upkeep.ttl_reaper import daemon as ttl_reaper_daemon
 from services.wake.delivery_watchdog import daemon as delivery_watchdog_daemon
-from services.wake.schedule_manager import daemon as schedule_manager_daemon
 
-_SERVICES = ("ttl_reaper", "events_maintenance", "delivery_watchdog", "schedule_manager")
+_SERVICES = ("ttl_reaper", "events_maintenance", "delivery_watchdog")
 
 
 def _config(db_url: str, *, service: str, port: int) -> ConfigBoot:
@@ -89,15 +88,11 @@ def _start_entry(
         return events_maintenance_daemon.run(
             process_config=config, runtime=runtime, database=database, image=image
         )
-    if service == "delivery_watchdog":
-        return delivery_watchdog_daemon.run(
-            process_config=config,
-            runtime=runtime,
-            database=database,
-            image=image,
-        )
-    return schedule_manager_daemon.run(
-        process_config=config, runtime=runtime, database=database, image=image
+    return delivery_watchdog_daemon.run(
+        process_config=config,
+        runtime=runtime,
+        database=database,
+        image=image,
     )
 
 

@@ -60,8 +60,3 @@ Schema checks, health-before-pool ordering and shutdown stay at their original
 boundaries. Business-specific configuration slices keep their existing readers.
 
 Station config, authenticated outcomes and fail-open policy: [Station probe](../../wake/heartbeat/docs/station-probe.md).
-
-Hourly receipt windows, required clock inputs and digest failures: [Completion digest rounds](../../wake/heartbeat/docs/completion-digest.md).
-
-Live probe configuration and committed edge announcements:
-[Liveness probe inputs](../../wake/heartbeat/docs/liveness-inputs.md).

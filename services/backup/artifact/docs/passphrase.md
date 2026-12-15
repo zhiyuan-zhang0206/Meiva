@@ -27,5 +27,3 @@ install -m 600 "$MEIVA_HOME/backups/logical-backup.passphrase" /secure/escrow/<h
 
 To restore on a rebuilt gateway, put the escrowed file back at the same path
 (0600, owned by the gateway's OS user) before the first backup or restore.
-
-Parent: [PG-Backup](backup.md).

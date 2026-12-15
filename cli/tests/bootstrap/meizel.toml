@@ -13,6 +13,3 @@ exports = [
 "test_python_install.py" = ["_python_install_fixture.py"]
 "test_redis_binary_selection.py" = ["child_redis_probe.py"]
 "test_start_identity.py" = ["child_admitted_home.py", "init_identity.py"]
-
-[loads]
-"_logging_entry_child.py" = ["services/agent_runner/agent_ops"]

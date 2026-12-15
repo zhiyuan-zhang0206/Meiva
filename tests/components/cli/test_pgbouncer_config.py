@@ -14,21 +14,16 @@ from pathlib import Path
 import pytest
 from psycopg.conninfo import conninfo_to_dict
 
-from base.cluster import provision_database
 from base.cluster.dataplane.direct_url import ClusterDirectUrl
-from base.cluster.dataplane.pg_admin import owner_conninfo, pg_admin_url
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
-from base.db import Database, DbConfig, connections
+from base.db import DbConfig
 from base.db.code_version_gate import ProcessDbGate
 from base.host.net.url_secret import url_with_port
 from base.paths import meiva_home
 from cli.commands.data_plane import pgbouncer
 from cli.commands.data_plane.tests.data_plane_records import data_plane_config as data_plane_config
-from cli.commands.lifecycle.tests.start_storage.owned_postgres import (
-    owned_pg as owned_pg,
-)
 from cli.database.tests.command_inputs import command_runtime as command_runtime
 from tests.path_scoped.cli_tests import operator_database as operator_database
 
@@ -156,43 +151,6 @@ def test_render_ini_binds_loopback_never_all_interfaces(
 
 
 # ── direct-connection exemptions (the admin plane must never route through PgBouncer) ──
-
-
-@pytest.mark.parametrize("remote", [False, True])
-def test_backup_defaults_to_a_direct_dump_source(
-    owned_pg: int, unit_home: Path, database_gate: ProcessDbGate, remote: bool
-) -> None:
-    """The explicit plane reader selects either provider or local owner authority."""
-    from services.backup import dump as backup
-
-    provision_database(
-        "meiva",
-        base_admin_url=pg_admin_url(owned_pg, home=meiva_home()),
-        expected_data_dir=unit_home / "pg",
-    )
-    plane_url = f"postgresql://meiva@127.0.0.1:{owned_pg}/meiva"
-    database = Database(
-        DbConfig(
-            db_url=plane_url,
-            db_sslmode="disable",
-            db_pool_min_size=1,
-            db_pool_max_size=2,
-            pgbouncer_enabled=True,
-        ),
-        gate=database_gate,
-        direct_url=lambda _cfg: connections.DirectResolution(
-            url="postgresql://provider:5432/meiva", is_direct=True
-        ),
-    )
-
-    result = backup.dump_source(database, is_remote=remote, plane_url=plane_url, home=meiva_home())
-
-    if remote:
-        assert result == "postgresql://provider:5432/meiva"
-    else:
-        assert result == owner_conninfo(
-            pg_admin_url(owned_pg, home=meiva_home()), database="meiva", owner="meiva"
-        )
 
 
 @pytest.mark.parametrize("direct", [False, True])

@@ -9,14 +9,10 @@ import sys
 
 
 def _import_entry(entry: str) -> None:
-    if entry == "heartbeat":
-        import services.wake.heartbeat.daemon  # pyright: ignore[reportUnusedImport]
-    elif entry == "memory-indexer":
+    if entry == "memory-indexer":
         import services.derived.memory_indexer.daemon  # pyright: ignore[reportUnusedImport]
     elif entry == "memory-search":
         import services.derived.memory_search.daemon  # pyright: ignore[reportUnusedImport]
-    elif entry == "ops":
-        import services.agent_runner.agent_ops.daemon  # pyright: ignore[reportUnusedImport]
     elif entry == "browser-mcp":
         import services.desktop.browser.mcp_daemon  # pyright: ignore[reportUnusedImport]
     elif entry == "agent-host":

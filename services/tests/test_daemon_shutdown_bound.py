@@ -82,10 +82,6 @@ class _DaemonCase:
 
 
 _CASES: dict[str, _DaemonCase] = {
-    "pg_backup": _DaemonCase(
-        module="services.backup.scheduler.daemon",
-        interrupt_line="[pg-backup] interrupted, shutting down",
-    ),
     "labeler": _DaemonCase(
         module="services.derived.labeler.daemon",
         interrupt_line="[labeler] interrupted, shutting down",
@@ -97,10 +93,6 @@ _CASES: dict[str, _DaemonCase] = {
     "memory_indexer": _DaemonCase(
         module="services.derived.memory_indexer.daemon",
         interrupt_line="[indexer] received interrupt, shutting down",
-    ),
-    "heartbeat": _DaemonCase(
-        module="services.wake.heartbeat.daemon",
-        interrupt_line="[heartbeat] interrupted, shutting down",
     ),
     "events_maintenance": _DaemonCase(
         module="services.upkeep.events_maintenance.daemon",
@@ -114,10 +106,6 @@ _CASES: dict[str, _DaemonCase] = {
         module="services.upkeep.ttl_reaper.daemon",
         interrupt_line="[ttl-reaper] interrupted, shutting down",
     ),
-    "schedule_manager": _DaemonCase(
-        module="services.wake.schedule_manager.daemon",
-        interrupt_line="[schedule-manager] interrupted, shutting down",
-    ),
 }
 
 
@@ -129,10 +117,6 @@ def _mark(name: str) -> None:
 
 def _daemon_module(slug: str) -> ModuleType:
     """The daemon module of one case; every branch is a static import."""
-    if slug == "pg_backup":
-        from services.backup.scheduler import daemon as pg_backup
-
-        return pg_backup
     if slug == "labeler":
         from services.derived.labeler import daemon as labeler
 
@@ -145,10 +129,6 @@ def _daemon_module(slug: str) -> ModuleType:
         from services.derived.memory_indexer import daemon as memory_indexer
 
         return memory_indexer
-    if slug == "heartbeat":
-        from services.wake.heartbeat import daemon as heartbeat
-
-        return heartbeat
     if slug == "events_maintenance":
         from services.upkeep.events_maintenance import daemon as events_maintenance
 
@@ -161,10 +141,6 @@ def _daemon_module(slug: str) -> ModuleType:
         from services.upkeep.ttl_reaper import daemon as ttl_reaper
 
         return ttl_reaper
-    if slug == "schedule_manager":
-        from services.wake.schedule_manager import daemon as schedule_manager
-
-        return schedule_manager
     raise ValueError(f"unknown daemon case {slug!r}")
 
 

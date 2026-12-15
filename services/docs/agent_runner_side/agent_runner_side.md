@@ -10,7 +10,6 @@ Source of truth = services in `services/supervision/roster/composition.py` `buil
 
 | Service | Responsibility | File |
 |------|------|------|
-| agent-ops | agent-runner inbound HTTP ops (authenticated) | [Agent Ops](agent_ops/agent_ops.md) |
 | browser | headed Chrome reuse + shared MCP upstream | [Browser — Headed Chrome Reuse Service](browser/browser/browser.md) |
 | permissions-helper | macOS permission ancestor and desktop automation | [Permissions Helper — macOS Desktop Automation Daemon](permissions-helper/permissions-helper.md) |
 | computer-mcp | computer-use executor: desktop actions through the signed permissions helper, screen-coordinated (lease + FIFO) + audited (task #1101) | [Computer-mcp — computer-use executor (task #1101)](computer-mcp/computer-mcp.md) |
