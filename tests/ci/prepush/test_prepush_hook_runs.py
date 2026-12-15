@@ -41,8 +41,20 @@ def test_git_push_refreshes_origin_once_for_all_branch_checks(tmp_path: Path) ->
     remote = tmp_path / "remote.git"
     subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
     dispatcher = hook_table()["prepush-branch-checks"]
-    checks = [hook for hook in hook_table().values() if hook.get("stages") == ["manual"]]
+    assert dispatcher["stages"] == ["manual"]
+    branch_check_ids = {
+        "pyright",
+        "meizel-check-full",
+        "frontend-tsc",
+        "frontend-eslint-full",
+        "frontend-vitest",
+        "lint-prepush-branch-diff",
+        "lint-prepush-artifact-freshness",
+    }
+    checks = [hook for hook in hook_table().values() if hook["id"] in branch_check_ids]
     assert len(checks) == 7
+    assert all(hook.get("stages") == ["manual"] for hook in checks)
+    assert all(hook.get("always_run") is True for hook in checks)
     base_script = "scripts/hooks/prepush-base.sh"
     (repo / base_script).parent.mkdir(parents=True)
     shutil.copy(ROOT / base_script, repo / base_script)
@@ -58,7 +70,7 @@ def test_git_push_refreshes_origin_once_for_all_branch_checks(tmp_path: Path) ->
                     {
                         "repo": "local",
                         "hooks": [
-                            dispatcher,
+                            {**dispatcher, "stages": ["pre-push"]},
                             *({**hook, "entry": f"bash probe.sh {hook['id']}"} for hook in checks),
                         ],
                     }
@@ -214,10 +226,10 @@ def test_branch_lint_skips_commit_meizel_and_preserves_caller_skip(
 
 def test_eslint_keeps_commit_hook_and_scopes_push_contribution() -> None:
     # meiva:note
-    # Keep the existing commit check and CI-compatible push hook ID.
+    # Keep the existing changed-files and CI-compatible push hook IDs in the manual stage.
     hooks = hook_table()
     changed, whole = hooks["frontend-eslint"], hooks["frontend-eslint-full"]
-    assert "stages" not in changed, "the changed-files run belongs to the commit stage"
+    assert changed["stages"] == ["manual"]
     assert changed["entry"] == "bash scripts/hooks/precommit-eslint.sh"
     assert "pass_filenames" not in changed, "it must be handed the changed files"
     assert whole["stages"] == ["manual"]
@@ -406,6 +418,7 @@ def test_a_branch_that_only_deletes_an_input_reruns_that_hook_over_the_repo(
     # The doc is gone and nothing added or changed a markdown path: check-doc-references
     # matches the deleted path, and no other path of the branch.
     assert sorted(_hooks_run(calls)) == ["check-doc-references"]
+    assert "--hook-stage manual" in calls.read_text()
     assert "--all-files" in calls.read_text()
 
 
