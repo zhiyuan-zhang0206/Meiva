@@ -11,11 +11,14 @@ import stat
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
+from hashlib import sha256
 from pathlib import Path
 from typing import Protocol, TypeGuard
+from uuid import UUID
 
 import psutil
 
+from base.daemon.schedules.occurrence import OccurrenceKey
 from base.host.atomic_io import write_text_atomic
 from base.host.boundary.untyped import object_of
 from base.native_process.ownership import LiveReading, OwnedProcess
@@ -187,6 +190,59 @@ def read_run_claim(work_dir: Path, schedule_id: int, run_id: int) -> ClaimReadin
             "run claim identity does not match its schedule run",
         )
     return ClaimReading(ClaimReadState.PRESENT, claim, "run claim loaded")
+
+
+class OutcomeStatus(StrEnum):
+    MISSING = "missing"
+    INVALID = "invalid"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    TIMED_OUT = "timed_out"
+
+
+def schedule_run_location(
+    state_dir: Path, owner: UUID | str, key: OccurrenceKey, generation: int
+) -> tuple[Path, int]:
+    identity = f"{owner}:{key.schedule_id}:{key.nominal_fire_at_iso}:{generation}"
+    run_key = sha256(identity.encode("ascii")).hexdigest()
+    directory = state_dir / run_key
+    if directory.resolve() != directory:
+        raise ValueError("schedule evidence path must belong to the owner")
+    return directory, int(run_key[:15], 16) + 1
+
+
+def parse_outcome_file(path: Path, *, expected_run_id: int) -> tuple[OutcomeStatus, int | None]:
+    try:
+        raw = read_run_state_json(path)
+    except FileNotFoundError:
+        return OutcomeStatus.MISSING, None
+    except (OSError, ValueError, RecursionError):
+        return OutcomeStatus.INVALID, None
+    if not _is_dict(raw):
+        return OutcomeStatus.INVALID, None
+    ok = raw.get("ok")
+    returncode = raw.get("returncode")
+    timed_out = raw.get("timed_out")
+    run_id = raw.get("run_id")
+    if (
+        not isinstance(ok, bool)
+        or not isinstance(timed_out, bool)
+        or not _is_int(returncode)
+        or not 0 <= returncode <= 255
+        or not _is_int(run_id)
+        or run_id != expected_run_id
+    ):
+        return OutcomeStatus.INVALID, None
+    if timed_out:
+        return (OutcomeStatus.INVALID, None) if ok else (OutcomeStatus.TIMED_OUT, returncode)
+    if ok != (returncode == 0):
+        return OutcomeStatus.INVALID, None
+    return (OutcomeStatus.SUCCEEDED if ok else OutcomeStatus.FAILED), returncode
+
+
+def inspect_outcome_file(path: Path, *, expected_run_id: int) -> OutcomeStatus:
+    status, _ = parse_outcome_file(path, expected_run_id=expected_run_id)
+    return status
 
 
 def read_run_state_json(path: Path) -> object:

@@ -3,7 +3,6 @@ from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager, ExitStack
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from hashlib import sha256
 from pathlib import Path
 from sqlite3 import Connection
 from threading import Lock
@@ -50,6 +49,7 @@ from services.wake.schedule_manager.run_custody import (
     GroupLiveness,
     observe_run_group,
     read_run_claim,
+    schedule_run_location,
 )
 
 _log = logging.getLogger(__name__)
@@ -292,12 +292,10 @@ class OwnerScheduleRunner[Owner: UUID | str]:
         return self.effects_resolved is None or self.effects_resolved(key)
 
     def _run_location(self, owner: Owner, key: OccurrenceKey, generation: int) -> tuple[Path, int]:
-        identity = f"{owner}:{key.schedule_id}:{key.nominal_fire_at_iso}:{generation}"
-        run_key = sha256(identity.encode("ascii")).hexdigest()
-        directory = self.host.schedule_state(owner) / run_key
-        if directory.resolve() != directory:
-            raise OwnerScheduleConfigurationError("schedule evidence path must belong to the owner")
-        return directory, int(run_key[:15], 16) + 1
+        try:
+            return schedule_run_location(self.host.schedule_state(owner), owner, key, generation)
+        except ValueError as exc:
+            raise OwnerScheduleConfigurationError(str(exc)) from exc
 
     def _request(
         self,

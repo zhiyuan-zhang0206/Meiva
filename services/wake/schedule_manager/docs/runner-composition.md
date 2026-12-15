@@ -39,3 +39,8 @@ committed schedule claim, Agent, owner generation, nominal slot and native run
 identity agree and the recorded process group has drained. A valid success can
 settle the SQLite claim and advance its cursor without invoking the payload
 again. Older claims with workspace-only outcomes require reconciliation.
+
+When an occurrence stalls in `execution_unknown` (for instance a pre-outcome
+startup crash or timeout), [operator_recover.py](../operator_recover.py) and
+`scripts/data_plane_ops/recover_schedule_occurrence.py` verify that the recorded
+process group is empty before settling the occurrence and advancing the cursor.

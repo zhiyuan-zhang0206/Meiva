@@ -23,12 +23,13 @@ from services.wake.schedule_manager.occurrence_consumer import settle_occurrence
 from services.wake.schedule_manager.run_custody import (
     SYSTEM_PROCESS_IDENTITY_CONTROL,
     GroupLiveness,
+    OutcomeStatus,
     ProcessIdentityControl,
     RunClaim,
     capture_run_leader,
     clear_run_claim,
     kill_run_group,
-    read_run_state_json,
+    parse_outcome_file,
     write_run_claim,
 )
 
@@ -215,25 +216,8 @@ def read_outcome_ok(path: Path, *, expected_run_id: int) -> bool:
 
 
 def _read_outcome_exit_code(path: Path, *, expected_run_id: int) -> int | None:
-    try:
-        raw = read_run_state_json(path)
-    except (OSError, ValueError, RecursionError):
-        return None
-    if not _is_dict(raw):
-        return None
-    ok = raw.get("ok")
-    returncode = raw.get("returncode")
-    timed_out = raw.get("timed_out")
-    run_id = raw.get("run_id")
-    if (
-        not isinstance(ok, bool)
-        or not _is_int(returncode)
-        or not 0 <= returncode <= 255
-        or timed_out is not False
-        or not _is_int(run_id)
-        or run_id != expected_run_id
-        or ok != (returncode == 0)
-    ):
+    status, returncode = parse_outcome_file(path, expected_run_id=expected_run_id)
+    if status not in {OutcomeStatus.SUCCEEDED, OutcomeStatus.FAILED}:
         return None
     return returncode
 
