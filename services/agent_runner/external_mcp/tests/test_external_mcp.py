@@ -465,7 +465,7 @@ async def test_mcp_machines_schedules_memory_and_events_tools_unit() -> None:
             client,
             15,
             "claim_identity",
-            {"client_name": "sched-owner", "label": "Scheduler"},
+            {"client_name": "sched-agent", "label": "Scheduler"},
             session_hdrs,
         )
         machines = await call_tool(client, 16, "list_machines", {}, session_hdrs)
@@ -493,7 +493,6 @@ async def test_mcp_machines_schedules_memory_and_events_tools_unit() -> None:
                 "interval_seconds": 60,
                 "message": "Check health",
                 "target_agent": 405,
-                "owner_agent": 9001,
                 "machine": "mac-mini",
             },
             hdrs,

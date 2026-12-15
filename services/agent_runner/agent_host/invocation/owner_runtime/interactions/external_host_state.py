@@ -109,7 +109,7 @@ def sync_manage_external_schedule(
     rec = schedule_store.get_schedule(conn, schedule_id)
     if rec is None:
         if any(row.get("id") == schedule_id for row in local_rows_fn()):
-            raise PermissionError(f"Schedule {schedule_id} is a read-only local owner schedule")
+            raise PermissionError(f"Schedule {schedule_id} is a read-only local agent schedule")
         raise LookupError(f"Unknown schedule_id: {schedule_id}")
     updated = schedule_store.manage_schedule(conn, schedule_id, action, now=now)
     return updated, action == "run_now"
@@ -239,7 +239,7 @@ def read_cluster_running_inbox(writes: OwnerLocalWrites, agent: UUID) -> tuple[i
         return None
 
 
-def cluster_owner_node(
+def cluster_host_node(
     writes: OwnerLocalWrites,
     open_db: Callable[[], AbstractContextManager[Connection]],
     cluster_uuid: UUID,
@@ -255,7 +255,7 @@ def cluster_owner_node(
         return None
 
 
-def _format_owner_schedule_row(
+def _format_local_schedule_row(
     defn: OwnerScheduleDefinition,
     read_row: ScheduleReadRow | None,
     *,
@@ -272,8 +272,8 @@ def _format_owner_schedule_row(
         "trigger_kind": defn.trigger_kind,
         "target_agent_uuid": str(defn.wake.agent) if defn.wake else str(agent_uuid),
         "target_alias": cluster_alias_for(defn.wake.agent) if defn.wake else alias,
-        "owner_agent_uuid": str(agent_uuid),
-        "owner_alias": alias,
+        "creator_agent_uuid": str(agent_uuid),
+        "creator_alias": alias,
         "message": None if defn.wake is None else defn.wake.content,
         "run_at": None if defn.run_at is None else format_utc(defn.run_at),
         "cron_expr": defn.cron_expr,
@@ -289,12 +289,12 @@ def _format_owner_schedule_row(
         "machine": local_node,
         "created_at": None if read_row is None else format_utc(read_row.created_at),
         "updated_at": None if read_row is None else format_utc(read_row.updated_at),
-        "source": "local_owner",
+        "source": "local_agent",
         "read_only": True,
     }
 
 
-def _read_agent_owner_schedules(
+def _read_agent_local_schedules(
     writes: OwnerLocalWrites,
     agent_uuid: UUID,
     alias: int | None,
@@ -317,7 +317,7 @@ def _read_agent_owner_schedules(
         except (ScheduleReadUnavailableError, OperationalError, ValueError):
             by_id = {}
     return [
-        _format_owner_schedule_row(
+        _format_local_schedule_row(
             defn,
             by_id.get(defn.schedule_id),
             agent_uuid=agent_uuid,
@@ -329,7 +329,7 @@ def _read_agent_owner_schedules(
     ]
 
 
-def read_local_owner_schedules(
+def read_local_agent_schedules(
     writes: OwnerLocalWrites,
     provider_roster: Mapping[UUID, object],
     cluster_alias_for: Callable[[UUID], int | None],
@@ -340,7 +340,7 @@ def read_local_owner_schedules(
         alias = cluster_alias_for(agent_uuid)
         with suppress(NotCurrentOwnerError, OperationalError, OSError):
             out.extend(
-                _read_agent_owner_schedules(
+                _read_agent_local_schedules(
                     writes, agent_uuid, alias, cluster_alias_for, local_node
                 )
             )
@@ -385,7 +385,7 @@ class HostScheduleSubscriptionMixin:
         def run() -> list[dict[str, object]]:
             with self.open_db(read_only=True) as conn:
                 ext_rows = [rec.to_wire() for rec in self.schedule_store.list_schedules(conn)]
-            local_rows = read_local_owner_schedules(
+            local_rows = read_local_agent_schedules(
                 self.writes, self.provider_roster, self._cluster_alias_for, self.local_node
             )
             return [*ext_rows, *local_rows]
@@ -398,7 +398,7 @@ class HostScheduleSubscriptionMixin:
                 rec = self.schedule_store.get_schedule(conn, schedule_id)
                 if rec is not None:
                     return rec.to_wire()
-            for row in read_local_owner_schedules(
+            for row in read_local_agent_schedules(
                 self.writes, self.provider_roster, self._cluster_alias_for, self.local_node
             ):
                 if row.get("id") == schedule_id:
@@ -423,7 +423,6 @@ class HostScheduleSubscriptionMixin:
         description: str | None = None,
         enabled: bool = True,
         machine: str | None = None,
-        owner_agent: int | str | None = None,
     ) -> dict[str, object]:
         if script is not None:
             raise ValueError(
@@ -431,13 +430,9 @@ class HostScheduleSubscriptionMixin:
             )
 
         def run() -> dict[str, object]:
-            effective_target = target_agent if target_agent is not None else owner_agent
-            if effective_target is None:
-                raise ValueError("target_agent or owner_agent is required")
-            target_uuid, target_alias = self._resolve_agent_pair(effective_target)
-            owner_uuid, owner_alias = (
-                (None, None) if owner_agent is None else self._resolve_agent_pair(owner_agent)
-            )
+            if target_agent is None:
+                raise ValueError("target_agent is required")
+            target_uuid, target_alias = self._resolve_agent_pair(target_agent)
             chosen_machine = machine.strip() if machine and machine.strip() else self.local_node
             with self.open_db() as conn:
                 rec = self.schedule_store.create_schedule(
@@ -447,8 +442,8 @@ class HostScheduleSubscriptionMixin:
                     trigger_kind=trigger_kind,
                     target_agent_uuid=target_uuid,
                     target_alias=target_alias,
-                    owner_agent_uuid=owner_uuid,
-                    owner_alias=owner_alias,
+                    creator_agent_uuid=None,
+                    creator_alias=None,
                     message=message,
                     script=script,
                     run_at=run_at,
@@ -467,7 +462,7 @@ class HostScheduleSubscriptionMixin:
     async def manage_schedule(self, schedule_id: int, action: str) -> dict[str, object]:
         def run_update() -> tuple[ExternalScheduleRecord, bool]:
             def local() -> list[dict[str, object]]:
-                return read_local_owner_schedules(
+                return read_local_agent_schedules(
                     self.writes, self.provider_roster, self._cluster_alias_for, self.local_node
                 )
 
@@ -483,7 +478,7 @@ class HostScheduleSubscriptionMixin:
             delivery = await self.send_message(
                 rec.target_agent_uuid,
                 rec.message,
-                from_agent_uuid=rec.owner_agent_uuid,
+                from_agent_uuid=rec.creator_agent_uuid,
                 operation_key=f"ext-sched-now:{rec.id}:{self.now_iso()}",
             )
         except Exception as exc:

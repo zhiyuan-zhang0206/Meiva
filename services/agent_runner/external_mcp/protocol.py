@@ -147,7 +147,6 @@ class ClusterMcpBackend(Protocol):
         description: str | None = None,
         enabled: bool = True,
         machine: str | None = None,
-        owner_agent: int | str | None = None,
     ) -> dict[str, object]: ...
 
     async def manage_schedule(self, schedule_id: int, action: str) -> dict[str, object]: ...
@@ -528,7 +527,6 @@ class McpService:
             description=McpArgs.opt_str(args, "description"),
             enabled=McpArgs.bool_val(args, "enabled", default=True),
             machine=McpArgs.opt_str(args, "machine"),
-            owner_agent=McpArgs.opt_target(args, "owner_agent"),
         )
 
     async def _dispatch_tool(
