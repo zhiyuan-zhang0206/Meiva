@@ -22,6 +22,7 @@ from base.agents.incarnation.owner_sdk import (
     ReadAgentDirectory,
 )
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.live_chat import TimelineHead
 from base.cluster.authority.peer_contract.legacy_aliases import (
     legacy_alias_payload,
     verify_legacy_aliases,
@@ -50,6 +51,9 @@ from services.agent_runner.agent_host.invocation.owner_runtime.config import (
     NodeConfig,
     SignedDocument,
 )
+from services.agent_runner.agent_host.invocation.owner_runtime.interactions.steps import (
+    OwnerSteps,
+)
 from services.agent_runner.agent_host.invocation.owner_runtime.owner_sdk import (
     OwnerSDKServer,
     owner_sdk_socket_path,
@@ -57,6 +61,9 @@ from services.agent_runner.agent_host.invocation.owner_runtime.owner_sdk import 
 )
 from services.agent_runner.agent_host.invocation.owner_runtime.peer.agent_calls import (
     AgentPeerCalls,
+)
+from services.agent_runner.agent_host.invocation.owner_runtime.peer.live_chat import (
+    LiveChatWatch,
 )
 from services.agent_runner.agent_host.invocation.owner_runtime.provision import provision
 from services.agent_runner.agent_host.invocation.owner_turn import OwnerTurnExecutor
@@ -466,6 +473,67 @@ async def test_ordinary_agent_sdk_reads_require_live_claim_and_respect_disabled_
                 assert await _request(caller, b"status") == "running"
                 await _reject_unauthorized(caller, b"last")
                 await _reject_unauthorized(caller, b"interrupt")
+    finally:
+        _ = processing.cancel()
+        with suppress(asyncio.CancelledError):
+            _ = await processing
+
+
+async def test_live_sdk_set_steps_persists_notifies_watch_and_enforces_disable_and_handoff(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    writes = _owner(home)
+    entered: asyncio.Queue[OwnerTurnInput] = asyncio.Queue()
+
+    async def execute(request: OwnerTurnInput) -> OwnerTurnResult:
+        entered.put_nowait(request)
+        _ = await asyncio.Event().wait()
+        raise AssertionError("fixture provider unexpectedly completed")
+
+    now = datetime(2026, 12, 15, 11, 0, tzinfo=UTC)
+    turns = OwnerTurnExecutor(writes, execute, lambda: now)
+    watch = LiveChatWatch([AGENT], "b" * 32)
+    processing = asyncio.create_task(turns.run_next(AGENT))
+    try:
+        claim = await asyncio.wait_for(entered.get(), 5)
+        configs = OwnerHarnessConfig(
+            Harness.CLAUDE_CODE, home, {"HOME": str(home)}, Path(sys.executable), home
+        )
+        steps = OwnerSteps(writes, lambda: now)
+        async with AsyncExitStack() as lifetime:
+            path = owner_sdk_socket_path(home, lifetime)
+            sdk = OwnerSDKServer(
+                path,
+                Path(sys.executable),
+                os.getpid(),
+                writes,
+                None,
+                question_changed=lambda a, g: watch.publish(a, g, TimelineHead()),
+                steps=steps,
+            )
+            _ = await lifetime.enter_async_context(serve_owner_sdk(sdk, euid=os.geteuid()))
+            caller = await lifetime.enter_async_context(_tool_process(path))
+            disabled = sdk.tools(claim, replace(configs, sdk_disable=("ui.set_steps",)))
+            assert not disabled.may_set_steps
+            with disabled.register(caller.pid):
+                await _reject_unauthorized(caller, b"set_steps")
+            enabled = sdk.tools(claim, configs)
+            assert enabled.may_set_steps
+            before = await watch.wait(AGENT, 0, None)
+            listening = asyncio.create_task(watch.wait(AGENT, 0, before.cursor))
+            await asyncio.sleep(0)
+            with enabled.register(caller.pid):
+                assert await _request(caller, b"set_steps") == "1"
+                page = await asyncio.wait_for(listening, timeout=1)
+                assert page.events == (TimelineHead(),)
+                snap = steps.read(AGENT)
+                assert len(snap.steps) == 1
+                assert snap.steps[0].title == "Phase 1"
+                assert snap.steps[0].status == "in_progress"
+                origin = signed_origin()
+                writes.observe(AGENT, (origin, signed_handoff(origin, "air")))
+                assert (await _request(caller, b"set_steps")).endswith("unavailable")
     finally:
         _ = processing.cancel()
         with suppress(asyncio.CancelledError):

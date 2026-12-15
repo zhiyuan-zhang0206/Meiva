@@ -1,7 +1,7 @@
 import { ApiError } from "../gateway/plans";
 
 export type LiveChatFrame =
-  | { readonly kind: "reset" | "timeline_head" }
+  | { readonly kind: "reset" | "timeline_head" | "steps_updated" }
   | { readonly kind: "runtime_draft"; readonly inbox_id: string; readonly block: number; readonly index: number; readonly text: string };
 
 function frameOf(raw: string): LiveChatFrame | null {
@@ -12,7 +12,7 @@ function frameOf(raw: string): LiveChatFrame | null {
     throw new Error("Invalid live Chat event.");
   }
   const eventName = event.slice(7);
-  if (eventName === "reset" || eventName === "timeline_head") return { kind: eventName };
+  if (eventName === "reset" || eventName === "timeline_head" || eventName === "steps_updated") return { kind: eventName };
   const value: unknown = JSON.parse(data.slice(6));
   if (eventName !== "runtime_draft" || typeof value !== "object" || value === null ||
       !("kind" in value) || value.kind !== eventName ||

@@ -6,6 +6,7 @@ __all_for_meiva__ = [
     "ask",
     "close_question",
     "publish",
+    "set_steps",
 ]
 
 from uuid import uuid4
@@ -106,3 +107,30 @@ def close_question(question_id: int) -> None:
     if result.status_code == 409:
         raise ValueError(f"question {question_id} is not open: the user already resolved it")
     _ = result.raise_for_status()
+
+
+def set_steps(
+    steps: list[dict[str, object]], *, operation_key: str | None = None
+) -> dict[str, object]:
+    """Replace the user-visible progress checklist shown beside your conversation.
+
+    Pass the full ordered list of high-level steps (pass [] to clear). Each item is a dict
+    with ``title`` (concise phrase), ``status`` (``pending``, ``in_progress``, ``done``,
+    ``blocked``, or ``skipped``), and ``blocked_reason`` (required when ``status == "blocked"``,
+    omitted otherwise). Update at stage transitions, replans, completion, or cross-turn waits —
+    not on every tool call. Returns the updated checklist snapshot.
+    """
+    from base.api_contracts.user_delivery import parse_steps_items
+
+    items = parse_steps_items(steps)
+    owner = attachment_transport.node_owner_client()
+    if owner is None:
+        raise RuntimeError("meiva.ui.set_steps requires an active node owner SDK socket")
+    context = process_context.bound_context()
+    key = (
+        context.sdk_operation_uid()
+        if operation_key is None and context is not None
+        else operation_key
+    )
+    snapshot = owner.set_steps(items, operation_key=key)
+    return snapshot.model_dump(mode="json")

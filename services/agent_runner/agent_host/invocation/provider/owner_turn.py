@@ -102,6 +102,7 @@ class OwnerToolLaunch:
     peer_tools: tuple[str, ...] = ()
     may_ask: bool = False
     may_close_question: bool = False
+    may_set_steps: bool = False
 
     @property
     def enabled(self) -> bool:
@@ -112,6 +113,7 @@ class OwnerToolLaunch:
                 self.may_spawn,
                 self.may_ask,
                 self.may_close_question,
+                self.may_set_steps,
                 self.peer_tools,
             )
         )
@@ -143,6 +145,7 @@ class OwnerHarnessConfig:
     observe_claude_rate_limit: ClaudeRateLimitObserver | None = None
     harness_skip_permissions: bool = False
     external_handoff: ExternalHarnessHandoff | None = None
+    display_to_user: bool = True
 
     def record_provider_home(self, harness: str) -> Path | None:
         if harness == self.harness.value:
@@ -208,6 +211,10 @@ def _provider_instructions(
             ),
             (tools.may_ask, 'meiva.ui.ask([{"title": "Which option?"}], operation_key=key)'),
             (tools.may_close_question, "meiva.ui.close_question(question_id)"),
+            (
+                tools.may_set_steps,
+                'meiva.ui.set_steps([{"title": "Phase 1", "status": "in_progress"}])',
+            ),
         )
         methods = "\n".join(f"- `{example}`" for enabled, example in examples if enabled)
         parts.append(

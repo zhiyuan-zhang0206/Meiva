@@ -19,6 +19,15 @@ def main() -> None:
                 reply = str(
                     client.spawn(SpawnAgent(model="gpt-6.3-astra", reasoning_effort="xhigh"))
                 )
+            elif action == "set_steps":
+                os.environ[OWNER_SDK_SOCKET_ENV] = str(client.path)
+                from pydantic import TypeAdapter
+
+                from meiva import ui
+
+                snapshot = ui.set_steps([{"title": "Phase 1", "status": "in_progress"}])
+                items = TypeAdapter(list[dict[str, object]]).validate_python(snapshot["steps"])
+                reply = str(len(items))
             elif action in {
                 "list",
                 "status",

@@ -73,6 +73,13 @@ def harness_config(
         observe_claude_rate_limit=_claude_observer(config, home, entry, clock)
         if managed_claude_credentials
         else None,
+        display_to_user=(
+            entry.managed_birth.display_to_user
+            if entry.managed_birth is not None
+            else (
+                entry.directory_facts.display_to_user if entry.directory_facts is not None else True
+            )
+        ),
     )
 
 

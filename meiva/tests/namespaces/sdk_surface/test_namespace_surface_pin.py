@@ -45,7 +45,7 @@ _SURFACE: dict[str, list[str]] = {
         "list",
         "run_now",
     ],
-    "ui": ["ask", "close_question", "publish"],
+    "ui": ["ask", "close_question", "publish", "set_steps"],
     "web": ["SearchResult", "fetch", "search"],
     "skills": [],
     "files": ["append", "delete", "edit", "glob", "read", "workspace", "write"],

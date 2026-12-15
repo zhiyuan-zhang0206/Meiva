@@ -83,6 +83,7 @@ from .interactions.prior_timeline import (
 )
 from .interactions.questions import OwnerQuestions, apply_operator_questions
 from .interactions.quote_admission import valid_owner_quote
+from .interactions.steps import OwnerSteps, apply_operator_steps
 from .interactions.timeline_turn import SenderLookup, render_timeline_entries, render_turn
 from .interactions.usage_ledger import ActivityReader, dispatch_activity_query
 from .peer.chat_view import ChatViewSubmission, write_chat_view
@@ -168,6 +169,7 @@ class LocalRoutes:
     workspaces: Mapping[UUID, Path] = field(default_factory=dict[UUID, Path])
     linked_files: LinkedFilePolicy | None = None
     questions: OwnerQuestions | None = None
+    steps: OwnerSteps | None = None
     models: Mapping[UUID, LiveOwnerModel] = field(default_factory=dict[UUID, LiveOwnerModel])
     sender_lookup: SenderLookup | None = None
     prove_reconciliation: Callable[[UUID, str, str | None, str], OwnerTurnResult] | None = None
@@ -209,6 +211,7 @@ class LocalRoutes:
             ("POST", "/owner-local/displays_read"): _errors(
                 partial(self._external_or_404, "displays_read")
             ),
+            ("POST", "/owner-local/steps"): _errors(partial(self._external_or_404, "steps")),
             ("POST", "/owner-local/operator-live-agents"): wrap_live_roster_handler(
                 self.external_bridge, operator_roster or self.empty_operator_roster
             ),
@@ -289,6 +292,18 @@ class LocalRoutes:
                     self.usage_activity,
                     self.require_agent,
                     expected_agent=agent,
+                    authorize=authorize,
+                )
+            )(body)
+
+        if action == "steps":
+            return await _errors(
+                lambda raw: asyncio.to_thread(
+                    apply_operator_steps,
+                    self.steps,
+                    self.require_agent,
+                    agent=agent,
+                    body=raw,
                     authorize=authorize,
                 )
             )(body)

@@ -135,6 +135,7 @@ def _verify_effect(
         "workspace_document",
         "workspace_files",
         "questions",
+        "steps",
         "activity",
     }:
         return
