@@ -6,8 +6,12 @@ import logging
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager, suppress
 from datetime import datetime
+from functools import partial
+from pathlib import Path
 from sqlite3 import Connection, OperationalError
 from uuid import UUID
+
+import httpx
 
 from base.agents.inbox.owner_write import NotCurrentOwnerError
 from base.api_contracts.agent_contract import Harness
@@ -20,15 +24,25 @@ from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWr
 from services.agent_runner.external_mcp import EventHub, OAuthClientInfo
 
 from ..birth import ManagedBirthService
+from ..config import AgentConfig, ManagedBirthFacts
 from ..host_db import (
+    AgentSummaryInput,
     ExternalAgentRecord,
     ExternalAgentStore,
     ExternalScheduleRecord,
     ExternalScheduleStore,
+    HostSyncClient,
+    PeerSyncTarget,
     WorkStepInput,
     append_sync_event,
+    ensure_external_agent_outbox_seeded,
+    host_sync_peer_route,
     read_cluster_agent_summaries,
+    sync_local_agent_summaries,
 )
+from ..peer.endpoint import resolve_peer_endpoint
+from ..peer.listener import PeerRoute
+from ..peer.peer_worker import PeerWorker
 from .external_http import format_utc
 from .external_mcp_ops import run_schedule_loop_once
 
@@ -684,3 +698,103 @@ class HostScheduleSubscriptionMixin:
             event.to_wire()
             for event in self.hub.poll_since(agent_uuid, after_id=after_id, limit=limit)
         ]
+
+
+def configured_agent_maps(
+    configs: Sequence[AgentConfig],
+) -> tuple[dict[UUID, str | None], dict[UUID, bool], dict[UUID, str | None]]:
+    labels: dict[UUID, str | None] = {}
+    display: dict[UUID, bool] = {}
+    models: dict[UUID, str | None] = {}
+    for entry in configs:
+        label = (
+            entry.directory_facts.label
+            if entry.directory_facts is not None and entry.directory_facts.label
+            else (None if entry.native is None else entry.native.label)
+        )
+        labels[entry.agent] = label
+        display[entry.agent] = (
+            True if entry.directory_facts is None else entry.directory_facts.display_to_user
+        )
+        models[entry.agent] = entry.model
+    return labels, display, models
+
+
+class HostSyncMixin:
+    __slots__ = ()
+    host_db_path: Path
+    local_node: str
+    clock: Callable[[], datetime]
+    store: ExternalAgentStore
+    provider_roster: Mapping[UUID, Harness]
+    managed_births: Mapping[UUID, ManagedBirthFacts]
+    configured_agents: Sequence[AgentConfig]
+
+    def open_db(self, *, read_only: bool = False) -> AbstractContextManager[Connection]: ...
+    def now_iso(self) -> str: ...
+    def _cluster_alias_for(self, agent: UUID) -> int | None: ...
+    def _read_cluster_running_inbox(self, agent: UUID) -> tuple[int, int] | None: ...
+
+    def lookup_external_sender(self, agent: UUID) -> tuple[str | None, int | None]:
+        with self.open_db(read_only=True) as conn:
+            ext = self.store.get_by_uuid(conn, str(agent))
+        return (None, None) if ext is None else (ext.label, ext.alias)
+
+    def sync_route(self) -> PeerRoute:
+        return host_sync_peer_route(self.host_db_path, local_host=self.local_node)
+
+    def seed_sync_state(self) -> None:
+        cfg_labels, cfg_display, cfg_models = configured_agent_maps(self.configured_agents)
+        now = self.now_iso()
+        items: list[AgentSummaryInput] = []
+        for agent_uuid, harness in self.provider_roster.items():
+            alias = self._cluster_alias_for(agent_uuid)
+            if alias is None:
+                continue
+            birth = self.managed_births.get(agent_uuid)
+            name = (
+                birth.label if (birth is not None and birth.label) else cfg_labels.get(agent_uuid)
+            )
+            disp = cfg_display.get(agent_uuid, True) if birth is None else birth.display_to_user
+            status = (
+                "running" if self._read_cluster_running_inbox(agent_uuid) is not None else "idle"
+            )
+            items.append(
+                AgentSummaryInput(
+                    agent_id=alias,
+                    agent_uuid=str(agent_uuid),
+                    host=self.local_node,
+                    updated_at=now,
+                    name=name,
+                    status=status,
+                    model=cfg_models.get(agent_uuid),
+                    harness=harness.value,
+                    parent_agent_id=None,
+                    meta_json=json.dumps({"display_to_user": disp}, separators=(",", ":")),
+                )
+            )
+        with self.open_db() as conn:
+            if items:
+                _ = sync_local_agent_summaries(conn, items)
+            _ = ensure_external_agent_outbox_seeded(conn, connected_host=self.local_node, now=now)
+
+    async def run_host_sync(self, peer: PeerWorker, stop: asyncio.Event) -> None:
+        if peer.http_client is None or not peer.endpoints:
+            return
+        targets = tuple(
+            PeerSyncTarget(host=host, endpoint=httpx.URL(url))
+            for host, url in peer.endpoints.items()
+            if host != self.local_node
+        )
+        if not targets:
+            return
+        client = HostSyncClient(
+            db_path=self.host_db_path,
+            local_host=self.local_node,
+            peers=targets,
+            client=peer.http_client,
+            clock=self.clock,
+            bearer_token=peer.bearer_token,
+            resolve_endpoint=partial(resolve_peer_endpoint, peer.config),
+        )
+        await client.run(stop)

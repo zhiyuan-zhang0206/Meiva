@@ -193,7 +193,9 @@ class ExternalAgentStore:
         min_alias: int = 9000,
     ) -> ExternalAgentRecord:
         existing = self.get_by_client_name(conn, client_name)
-        chosen_label = (label or client_name).strip() or client_name
+        chosen_label = "" if label is None else label.strip()
+        if not chosen_label:
+            raise ValueError("claim_identity requires a non-empty label")
         if existing is not None:
             _ = conn.execute(
                 """

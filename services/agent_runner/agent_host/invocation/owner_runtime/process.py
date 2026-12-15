@@ -34,7 +34,7 @@ from ..provider.owner_turn import OwnerHarnessConfig
 from .birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_managed_birth
 from .config import AgentConfig, ManagedBirthFacts, NodeConfig
 from .interactions.activity import OWNER_ACTIVITY_PATH, LocalOwnerActivity
-from .interactions.external_mcp_bridge import build_external_mcp_router
+from .interactions.external_mcp_bridge import HostExternalMcpBridge, build_external_mcp_router
 from .interactions.external_mcp_ops import HostDeliverFn
 from .interactions.owner_shells import OwnerShells
 from .interactions.questions import OwnerQuestions
@@ -534,10 +534,12 @@ async def _run_live_services(
             agent_calls=None if peer is None else peer.agent_calls,
             peer_status=live_status.peer,
             managed_births=births,
+            configured_agents=config.agents,
             available_harnesses=_available_harnesses(config),
             memory_root=_resolve_memory_root(home, process.user_home),
             memory_search_uri=config.memory_search_uri,
         )
+        await asyncio.to_thread(mcp_bridge.seed_sync_state)
         if sdk is not None:
             sdk.register_external_bridge(mcp_bridge)
         local_routes = LocalRoutes(
@@ -643,7 +645,9 @@ async def _run_live_services(
             sdk=sdk,
             machine_peer=None if peer is None else peer.machine,
         )
-        _start_peer_tasks(tasks, peer, home, process, stop, operator_relay, operator_workers)
+        _start_peer_tasks(
+            tasks, peer, home, process, stop, operator_relay, operator_workers, mcp_bridge
+        )
         _ = await stop.wait()
         await listeners.aclose()
         inbox.stop()
@@ -658,6 +662,7 @@ def _start_peer_tasks(
     stop: asyncio.Event,
     operator: OperatorRelay | None,
     workers: OperatorWorkersPeer | None,
+    mcp_bridge: HostExternalMcpBridge,
 ) -> None:
     if peer is None:
         return
@@ -672,8 +677,10 @@ def _start_peer_tasks(
             operator=operator,
             workers=workers,
             clock=process.clock.now,
+            extra_routes=(mcp_bridge.sync_route(),),
         )
     )
+    _ = tasks.create_task(mcp_bridge.run_host_sync(peer, stop))
     if peer.machine is not None and process.config.machine_schedules is not None:
         _ = tasks.create_task(peer.machine.reconcile_until_stop(peer.exchange, stop, poll_s=poll_s))
 

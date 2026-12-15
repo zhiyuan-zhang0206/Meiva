@@ -41,7 +41,7 @@ _WORK_STEP_ALLOWED_KEYS: Final[frozenset[str]] = frozenset(
 
 class ClusterMcpBackend(Protocol):
     async def claim_identity(
-        self, client_name: str, label: str | None, harness: str
+        self, client_name: str, label: str, harness: str
     ) -> dict[str, object]: ...
 
     async def set_label(self, agent_alias: int, label: str) -> dict[str, object]: ...
@@ -443,7 +443,7 @@ class McpService:
         if name == "claim_identity":
             return await self.backend.claim_identity(
                 _str_arg(args, "client_name"),
-                _opt_str_arg(args, "label"),
+                _str_arg(args, "label"),
                 _opt_str_arg(args, "harness") or "external_mcp",
             )
         if name == "set_label":

@@ -164,13 +164,13 @@ class McpStreamableClient:
         self,
         client_name: str,
         *,
-        label: str | None = None,
+        label: str,
         harness: str = "external_mcp",
     ) -> dict[str, object]:
-        args: dict[str, object] = {"client_name": client_name, "harness": harness}
-        if label is not None:
-            args["label"] = label
-        return await self.call_tool("claim_identity", args)
+        return await self.call_tool(
+            "claim_identity",
+            {"client_name": client_name, "label": label, "harness": harness},
+        )
 
     async def get_status(self, agent: int | str) -> dict[str, object]:
         return await self.call_tool("get_status", {"agent": agent})

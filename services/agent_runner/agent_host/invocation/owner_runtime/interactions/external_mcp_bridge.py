@@ -30,7 +30,7 @@ from services.agent_runner.external_mcp import (
 )
 
 from ..birth import ManagedBirthService
-from ..config import ManagedBirthFacts
+from ..config import AgentConfig, ManagedBirthFacts
 from ..host_db import (
     ExternalAgentRecord,
     ExternalAgentStore,
@@ -43,7 +43,9 @@ from ..peer.owner_status import LiveOwnerStatusPeer
 from .external_host_state import (
     HostOAuthMixin,
     HostScheduleSubscriptionMixin,
+    HostSyncMixin,
     cluster_owner_node,
+    configured_agent_maps,
     external_sender_context,
     parse_work_step_inputs,
     read_cluster_running_inbox,
@@ -76,7 +78,7 @@ def _spawn_op_key(allocate_uuid: Callable[[], UUID], prefix: str) -> str:
 
 
 @dataclass(slots=True)
-class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
+class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostSyncMixin):
     host_db_path: Path
     local_node: str
     darwin: bool
@@ -96,6 +98,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
     managed_births: Mapping[UUID, ManagedBirthFacts] = field(
         default_factory=dict[UUID, ManagedBirthFacts]
     )
+    configured_agents: Sequence[AgentConfig] = ()
     available_harnesses: tuple[str, ...] = ("meiva", "claude_code", "codex", "antigravity")
     memory_root: Path | None = None
     memory_search_uri: str | None = None
@@ -112,13 +115,6 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
 
     def _open(self, *, read_only: bool = False) -> AbstractContextManager[Connection]:
         return self.open_db(read_only=read_only)
-
-    def lookup_external_sender(self, agent: UUID) -> tuple[str | None, int | None]:
-        with self._open(read_only=True) as conn:
-            ext = self.store.get_by_uuid(conn, str(agent))
-        if ext is None:
-            return None, None
-        return ext.label, ext.alias
 
     def resolve_external(self, target: int | str) -> ExternalAgentRecord | None:
         with self._open(read_only=True) as conn:
@@ -294,15 +290,17 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
         with self._open(read_only=True) as conn:
             return external_roster_rows(self.store, conn, live=live)
 
-    async def claim_identity(
-        self, client_name: str, label: str | None, harness: str
-    ) -> dict[str, object]:
+    async def claim_identity(self, client_name: str, label: str, harness: str) -> dict[str, object]:
+        cleaned_label = label.strip()
+        if not cleaned_label:
+            raise ValueError("claim_identity requires a non-empty label")
+
         def run() -> ExternalAgentRecord:
             with self._open() as conn:
                 return self.store.claim_identity(
                     conn,
                     client_name=client_name,
-                    label=label,
+                    label=cleaned_label,
                     harness=harness,
                     connected_host=self.local_node,
                     now=self.now_iso(),
@@ -540,6 +538,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
         before_alias: int | None = None,
         limit: int = 100,
     ) -> dict[str, object]:
+        cfg_labels, cfg_display, _ = configured_agent_maps(self.configured_agents)
         return await asyncio.to_thread(
             collect_agents_page,
             open_db=lambda: self._open(read_only=True),
@@ -549,6 +548,8 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
             local_node=self.local_node,
             cluster_alias_for=self._cluster_alias_for,
             is_cluster_running=lambda uid: self._read_cluster_running_inbox(uid) is not None,
+            configured_labels=cfg_labels,
+            configured_display=cfg_display,
             display_to_user=display_to_user,
             query=query,
             kind=kind,
@@ -742,6 +743,7 @@ def build_external_mcp_router(
     agent_calls: AgentPeerCalls | None = None,
     peer_status: LiveOwnerStatusPeer | None = None,
     managed_births: Mapping[UUID, ManagedBirthFacts] | None = None,
+    configured_agents: Sequence[AgentConfig] = (),
     available_harnesses: tuple[str, ...] = ("meiva", "claude_code", "codex", "antigravity"),
     memory_root: Path | None = None,
     memory_search_uri: str | None = None,
@@ -766,6 +768,7 @@ def build_external_mcp_router(
         agent_calls=agent_calls,
         peer_status=peer_status,
         managed_births={} if managed_births is None else managed_births,
+        configured_agents=configured_agents,
         available_harnesses=available_harnesses,
         memory_root=memory_root,
         memory_search_uri=memory_search_uri,

@@ -30,7 +30,9 @@ from .summaries import (
     AgentSummaryInput,
     ClusterAgentSummary,
     RosterRevisionHub,
+    ensure_external_agent_outbox_seeded,
     read_cluster_agent_summaries,
+    sync_local_agent_summaries,
     upsert_local_agent_summary,
 )
 from .sync_client import HostSyncClient, PeerSyncTarget
@@ -70,6 +72,7 @@ __all__ = [
     "append_sync_event",
     "apply_peer_sync_batch",
     "compact_outbox",
+    "ensure_external_agent_outbox_seeded",
     "ensure_host_db",
     "ensure_host_schema",
     "host_db_connection",
@@ -79,5 +82,6 @@ __all__ = [
     "read_cluster_agent_summaries",
     "read_outbox_since",
     "read_peer_cursor",
+    "sync_local_agent_summaries",
     "upsert_local_agent_summary",
 ]

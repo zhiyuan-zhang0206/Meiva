@@ -49,6 +49,32 @@ async def test_mcp_rpc_options_unauth_and_session_lifecycle_unit() -> None:
         assert notif.status_code == 202
         assert notif.headers["mcp-session-id"] == session_id
 
+        missing_label = await call_tool(
+            client,
+            100,
+            "claim_identity",
+            {"client_name": "no-label-client", "harness": "external_mcp"},
+            hdrs,
+        )
+        assert missing_label["isError"] is True
+        blank_label = await call_tool(
+            client,
+            101,
+            "claim_identity",
+            {"client_name": "blank-label-client", "label": "   "},
+            hdrs,
+        )
+        assert blank_label["isError"] is True
+        claimed = await call_tool(
+            client,
+            102,
+            "claim_identity",
+            {"client_name": "labeled-client", "label": "PR Reviewer"},
+            hdrs,
+        )
+        assert claimed["isError"] is False
+        assert OBJ.validate_python(claimed["structuredContent"])["label"] == "PR Reviewer"
+
         init_2025_06 = await client.post(
             "/mcp",
             json={

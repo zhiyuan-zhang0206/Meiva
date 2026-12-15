@@ -38,9 +38,16 @@ from base.host.boundary.untyped import object_of
 from base.host.net.peer_exchange import PeerHTTPStatusError
 from base.native_process.loaded_commit import LoadedCommit
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
-from services.agent_runner.agent_host.invocation.owner_runtime.config import PeerConfig
+from services.agent_runner.agent_host.invocation.owner_runtime.config import (
+    AgentConfig,
+    DirectoryFacts,
+    PeerConfig,
+    SignedDocument,
+)
 from services.agent_runner.agent_host.invocation.owner_runtime.host_db import (
     AgentSummaryInput,
+    HostSyncClient,
+    PeerSyncTarget,
     ensure_host_db,
     host_db_connection,
     upsert_local_agent_summary,
@@ -69,6 +76,7 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
 from services.agent_runner.external_mcp import EventHub
 
 _OBJ = TypeAdapter(dict[str, object])
+_ROWS = TypeAdapter(list[dict[str, object]])
 _TOKEN = "cluster-bearer-token-host-deliver-0123456789"  # noqa: S105
 
 
@@ -558,3 +566,109 @@ async def test_bridge_cross_host_direct_host_deliver_and_external_lookup(tmp_pat
     assert _OBJ.validate_json(str(call["payload_json"])) == {
         "external_sender": {"alias": ext_alias, "label": "Local AGY", "uuid": ext_uuid}
     }
+
+
+async def test_bridge_configured_labels_sync_and_required_claim_label(tmp_path: Path) -> None:
+    writes, _ = _setup_owner(tmp_path)
+    now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
+    origin = signed_origin("mini")
+    placement_doc = SignedDocument(
+        payload=origin.signing_bytes().decode("utf-8"),
+        signature=origin.signature.hex(),
+    )
+    cfg = AgentConfig(
+        agent=AGENT,
+        placement=[placement_doc],
+        workspace=tmp_path / "ws",
+        activate=True,
+        harness=Harness.ANTIGRAVITY,
+        model="gemini-4-carbon",
+        directory_facts=DirectoryFacts(
+            label="Meiva Lead",
+            spawner="agent:228",
+            display_to_user=False,
+            last_active_at=now,
+        ),
+    )
+
+    async def execute(_turn: OwnerTurnInput) -> OwnerTurnResult:
+        raise AssertionError("sync fixture should not execute turns")
+
+    mini_bridge = HostExternalMcpBridge(
+        host_db_path=ensure_host_db(tmp_path / "mini" / "state"),
+        local_node="mini",
+        darwin=False,
+        clock=lambda: now,
+        allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000009001"),
+        hub=EventHub(clock=lambda: now),
+        writes=writes,
+        provider_roster={AGENT: Harness.ANTIGRAVITY},
+        aliases=LegacyAgentAliases("a" * 64, {405: AGENT}, {AGENT: 405}),
+        turns=OwnerTurnExecutor(writes, execute, lambda: now),
+        configured_agents=(cfg,),
+    )
+    with pytest.raises(ValueError, match="non-empty label"):
+        _ = await mini_bridge.claim_identity("bad-client", "   ", "antigravity")
+
+    _ = await mini_bridge.claim_identity("agy-mini", "Mini AGY", "antigravity")
+    with host_db_connection(mini_bridge.host_db_path, darwin=False) as conn:
+        _ = conn.execute("DELETE FROM host_sync_outbox")
+
+    mini_page = await mini_bridge.list_agents(kind="cluster", display_to_user=False)
+    assert mini_page["total"] == 1
+    assert mini_page["agents"] == [
+        {
+            "kind": "cluster",
+            "alias": 405,
+            "uuid": str(AGENT),
+            "label": "Meiva Lead",
+            "harness": "antigravity",
+            "host": "mini",
+            "status": "idling",
+            "display_to_user": False,
+        }
+    ]
+
+    mini_bridge.seed_sync_state()
+    mini_route = mini_bridge.sync_route()
+    air_db = ensure_host_db(tmp_path / "air" / "state")
+
+    async def sync_handler(request: httpx.Request) -> httpx.Response:
+        status, body, content_type = await mini_route.handler(request.content)
+        return httpx.Response(
+            status, stream=httpx.ByteStream(body), headers={"Content-Type": content_type}
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(sync_handler)) as http_client:
+        sync_client = HostSyncClient(
+            db_path=air_db,
+            local_host="air",
+            peers=(PeerSyncTarget("mini", httpx.URL("http://mini.ts.net:18282")),),
+            client=http_client,
+            clock=lambda: now,
+        )
+        assert await sync_client.sync_all_once() == {"mini": 2}
+
+    air_bridge = HostExternalMcpBridge(
+        host_db_path=air_db,
+        local_node="air",
+        darwin=False,
+        clock=lambda: now,
+        allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000009002"),
+        hub=EventHub(clock=lambda: now),
+        writes=writes,
+        provider_roster={},
+        aliases=None,
+        turns=OwnerTurnExecutor(writes, execute, lambda: now),
+    )
+    air_page = await air_bridge.list_agents()
+    assert air_page["total"] == 2
+    by_alias = {row["alias"]: row for row in _ROWS.validate_python(air_page["agents"])}
+    assert by_alias[405]["label"] == "Meiva Lead"
+    assert by_alias[405]["display_to_user"] is False
+    assert by_alias[405]["harness"] == "antigravity"
+    assert by_alias[9000]["label"] == "Mini AGY"
+    assert by_alias[9000]["host"] == "mini"
+    machines = await air_bridge.list_machines()
+    mini_machine = next(m for m in machines if m["name"] == "mini")
+    assert mini_machine["harnesses"] == ["antigravity"]

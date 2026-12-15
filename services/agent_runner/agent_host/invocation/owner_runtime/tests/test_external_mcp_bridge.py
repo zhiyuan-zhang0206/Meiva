@@ -344,11 +344,9 @@ async def _claim_alias(
     client: httpx.AsyncClient,
     client_name: str = "duet",
     harness: str = "claude_duet",
-    label: str | None = None,
+    label: str = "Test External Agent",
 ) -> int:
-    args: dict[str, object] = {"client_name": client_name, "harness": harness}
-    if label is not None:
-        args["label"] = label
+    args: dict[str, object] = {"client_name": client_name, "harness": harness, "label": label}
     alias = (await _tool_call(client, "claim_identity", args))["alias"]
     assert isinstance(alias, int)
     return alias
@@ -391,10 +389,14 @@ async def test_bridge_claim_and_label_directory(tmp_path: Path) -> None:
     app, _bridge, registered = _setup_bridge_app(tmp_path)
     async with _mcp_client(app) as client:
         c1 = await _tool_call(
-            client, "claim_identity", {"client_name": "antigravity-local", "harness": "antigravity"}
+            client,
+            "claim_identity",
+            {"client_name": "antigravity-local", "label": "Local AGY", "harness": "antigravity"},
         )
         c2 = await _tool_call(
-            client, "claim_identity", {"client_name": "antigravity-local", "harness": "antigravity"}
+            client,
+            "claim_identity",
+            {"client_name": "antigravity-local", "label": "Local AGY", "harness": "antigravity"},
         )
         assert isinstance(c1["alias"], int)
         assert c1["alias"] >= 9000

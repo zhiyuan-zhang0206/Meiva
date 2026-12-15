@@ -12,16 +12,17 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
     {
         "name": "claim_identity",
         "description": (
-            "Claim or refresh a stable cluster identity (alias >= 9000 + UUID) for this external agent."
+            "Claim or refresh a stable cluster identity (alias >= 9000 + UUID) for this external "
+            "agent. Requires a non-empty human-readable role label."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "client_name": {"type": "string"},
-                "label": {"type": "string"},
+                "label": {"type": "string", "minLength": 1},
                 "harness": {"type": "string"},
             },
-            "required": ["client_name"],
+            "required": ["client_name", "label"],
         },
     },
     {

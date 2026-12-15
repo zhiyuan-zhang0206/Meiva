@@ -90,7 +90,8 @@ class ExternalBridgeService:
         if alias is None or not agent_uuid:
             claimed = await self.mcp.claim_identity(
                 self.config.client_name,
-                label=self.config.label,
+                label=(self.config.label.strip() if self.config.label else "")
+                or self.config.client_name,
                 harness=self.adapter.provider,
             )
             claimed_alias = _as_int(claimed.get("alias"))

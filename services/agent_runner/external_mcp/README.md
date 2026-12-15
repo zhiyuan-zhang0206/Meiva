@@ -29,7 +29,7 @@ Note: `post_reply` has been superseded by `display_to_user` and is not exposed i
 
 ### Identity & Inbox
 
-- `claim_identity(client_name, label?, harness?)`
+- `claim_identity(client_name, label, harness?)`
   - Claims or refreshes a stable external agent identity (`alias >= 9000` + `uuid`) on the connected host.
   - `harness` defaults to `"external_mcp"` (set e.g. `"claude_duet"`, `"claude_code"`, `"codex"`, or `"antigravity"` when applicable).
 - `set_label(agent_alias, label)`

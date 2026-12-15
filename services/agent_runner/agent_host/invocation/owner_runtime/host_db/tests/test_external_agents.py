@@ -49,6 +49,16 @@ def test_external_agent_identity_inbox_replies_and_peer_sync(tmp_path: Path) -> 
     )
 
     with host_db_connection(db_a) as conn:
+        with pytest.raises(ValueError, match="non-empty label"):
+            _ = store.claim_identity(
+                conn,
+                client_name="claude-duet",
+                label="   ",
+                harness="claude_duet",
+                connected_host="mini",
+                now="2026-12-15T12:00:00Z",
+                allocate_uuid=lambda: next(ids),
+            )
         first = store.claim_identity(
             conn,
             client_name="claude-duet",

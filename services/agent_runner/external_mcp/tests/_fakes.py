@@ -141,14 +141,12 @@ class MemoryBackend:
         self.next_schedule_id = 2
         self.work_steps: list[dict[str, object]] = []
 
-    async def claim_identity(
-        self, client_name: str, label: str | None, harness: str
-    ) -> dict[str, object]:
+    async def claim_identity(self, client_name: str, label: str, harness: str) -> dict[str, object]:
         return {
             "alias": 9001,
             "uuid": "u-9001",
             "client_name": client_name,
-            "label": label or client_name,
+            "label": label,
             "harness": harness,
         }
 
