@@ -6,7 +6,7 @@ import { groupTimelineSegments } from "@/components/timeline/model/segments";
 
 import type { LiveTimelinePage, LiveTurn } from "@/lib/transport/frozen-chat/live-wire";
 
-import { currentTimelineItems, latestEntrySuggestions, livePendingMessages } from "./timeline";
+import { currentLiveTurn, currentTimelineItems, latestEntrySuggestions, livePendingMessages } from "./timeline";
 
 const agent = "0190a000-0000-7000-8000-000000000001";
 const prior = [
@@ -311,4 +311,80 @@ it("renders proactive external display_to_user entries without an empty user bub
   });
   expect(latestEntrySuggestions([display])).toEqual(["Ship to prod", "Wait"]);
   expect(latestEntrySuggestions([display, { ...fresh, inbox_id: 31, status: "running", reply: null }])).toBeUndefined();
+});
+
+it("infers steered cohorts when a legacy backend omits foreground_inbox_id on running turns", () => {
+  const root: LiveTurn = {
+    inbox_id: 51,
+    generation: 0,
+    input_source: "operator",
+    input: "Start legacy run",
+    input_created_at: "2026-12-15T07:15:58Z",
+    started_at: "2026-12-15T07:15:58Z",
+    ended_at: null,
+    status: "running",
+    reply: null,
+    work_items: [
+      {
+        item_id: "w1",
+        kind: "agent_reasoning",
+        payload: "First step",
+        started_at: "2026-12-15T07:20:00Z",
+      },
+      {
+        item_id: "r1",
+        kind: "agent_chat",
+        payload: "Reply after steer 52",
+        user_facing: true,
+        created_at: "2026-12-15T08:13:27Z",
+      },
+      {
+        item_id: "r2",
+        kind: "agent_chat",
+        payload: "Reply after steer 53",
+        user_facing: true,
+        created_at: "2026-12-15T09:21:12Z",
+      },
+    ],
+  };
+  const steer52: LiveTurn = {
+    inbox_id: 52,
+    generation: 0,
+    input_source: "operator",
+    input: "Follow up 52",
+    input_created_at: "2026-12-15T07:43:30Z",
+    started_at: "2026-12-15T07:43:30Z",
+    ended_at: null,
+    status: "running",
+    reply: null,
+    work_items: [],
+  };
+  const steer53: LiveTurn = {
+    inbox_id: 53,
+    generation: 0,
+    input_source: "operator",
+    input: "Follow up 53",
+    input_created_at: "2026-12-15T09:01:32Z",
+    started_at: "2026-12-15T09:01:32Z",
+    ended_at: null,
+    status: "running",
+    reply: null,
+    work_items: [],
+  };
+
+  const entries = [root, steer52, steer53];
+  const items = currentTimelineItems(undefined, entries, "Unavailable", agent);
+  expect(items.map(({ kind, payload }) => [kind, payload])).toEqual([
+    ["inbound_chat", "Start legacy run"],
+    ["agent_reasoning", "First step"],
+    ["inbound_chat", "Follow up 52"],
+    ["agent_chat", "Reply after steer 52"],
+    ["inbound_chat", "Follow up 53"],
+    ["agent_chat", "Reply after steer 53"],
+  ]);
+  const activeWorkIds = new Set(
+    items.filter((item) => item.ownerWorkTurn?.active === true).map((item) => item.ownerWorkTurn?.id),
+  );
+  expect(activeWorkIds.size).toBe(1);
+  expect(currentLiveTurn(entries, { generation: 0 })?.inbox_id).toBe(51);
 });
