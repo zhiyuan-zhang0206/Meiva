@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .adopt import AdoptionSpec, apply_adoption
 from .contracts import DeployResult, HostLayout, PruneResult
+from .fleet import default_runner, deploy_fleet, load_fleet_config
 from .fs_ops import read_symlink_target
 from .node_deploy import build_default_deployer
 from .web_deploy import build_default_web_deployer
@@ -180,6 +181,28 @@ def _register_adopt_and_status(
     _ = status.add_argument("--host-home", "--home", dest="home", type=Path, default=default_home)
 
 
+def _register_fleet_command(
+    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
+    user_home: Path,
+    default_repo: Path,
+) -> None:
+    fleet = subparsers.add_parser(
+        "fleet", help="Deploy backend and/or web across configured fleet hosts."
+    )
+    _ = fleet.add_argument(
+        "--config",
+        type=Path,
+        default=user_home / ".meiva" / "fleet-deploy.json",
+    )
+    _ = fleet.add_argument("--repo", type=Path, default=default_repo)
+    _ = fleet.add_argument("--ref", default="origin/main")
+    _ = fleet.add_argument("--targets", default=None)
+    scope = fleet.add_mutually_exclusive_group()
+    _ = scope.add_argument("--backend-only", action="store_true", default=False)
+    _ = scope.add_argument("--web-only", action="store_true", default=False)
+    _ = fleet.add_argument("--dry-run", action="store_true", default=False)
+
+
 class _CliArgs(argparse.Namespace):
     command: str
     subcommand: str
@@ -220,6 +243,12 @@ class _CliArgs(argparse.Namespace):
     legacy_web_dir: Path | None
     legacy_plists: list[Path]
     backup_dir: Path | None
+    repo: Path
+    ref: str
+    targets: str | None
+    backend_only: bool
+    web_only: bool
+    dry_run: bool
 
 
 def _run_host_command(args: _CliArgs, user_home: Path) -> int:
@@ -349,9 +378,38 @@ def _run_status_command(host_home: Path) -> int:
     return 0
 
 
+def _parse_targets_arg(raw: str | None) -> tuple[str, ...] | None:
+    if raw is None:
+        return None
+    parts = [item.strip() for item in raw.split(",")]
+    if not parts or any(not part for part in parts):
+        raise ValueError(f"Invalid --targets list: {raw!r}")
+    return tuple(parts)
+
+
+def _run_fleet_command(args: _CliArgs) -> int:
+    if args.config is None:
+        raise ValueError("--config is required")
+    cfg = load_fleet_config(args.config)
+    result = deploy_fleet(
+        cfg,
+        repo_path=args.repo,
+        ref=args.ref,
+        target_names=_parse_targets_arg(args.targets),
+        backend=not args.web_only,
+        web=not args.backend_only,
+        dry_run=args.dry_run,
+        runner=default_runner,
+        clock=lambda: datetime.now(UTC),
+    )
+    _ = sys.stdout.write(json.dumps(asdict(result), indent=2) + "\n")
+    return 0 if result.ok else 1
+
+
 def main(argv: Sequence[str]) -> int:
     user_home = Path.home().resolve()
     default_home = user_home / ".meiva" / "host"
+    default_repo = Path(__file__).resolve().parents[3]
     parser = argparse.ArgumentParser(
         description="Unified host layout, self-update, rollback, and LaunchAgent tooling."
     )
@@ -359,12 +417,15 @@ def main(argv: Sequence[str]) -> int:
     _register_host_commands(subparsers, default_home)
     _register_web_commands(subparsers, default_home)
     _register_adopt_and_status(subparsers, default_home)
+    _register_fleet_command(subparsers, user_home, default_repo)
 
     args = _CliArgs()
     _ = parser.parse_args(list(argv), namespace=args)
 
     if args.command == "status":
         return _run_status_command(args.home)
+    if args.command == "fleet":
+        return _run_fleet_command(args)
     if args.command == "host":
         return _run_host_command(args, user_home)
     if args.command == "web":
