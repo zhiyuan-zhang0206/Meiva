@@ -4,22 +4,41 @@ import argparse
 import json
 import logging
 import os
-import plistlib
 import shutil
 import sqlite3
-import subprocess
 import sys
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
-import httpx
-
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
+
+from .contracts import (
+    Clock,
+    DeployResult,
+    DetachedSpawner,
+    Monotonic,
+    PruneResult,
+    Sleep,
+    SubprocessRunner,
+    UrlProbe,
+    format_release_id,
+)
+from .fs_ops import (
+    atomic_symlink,
+    default_probe_url,
+    default_run_subprocess,
+    default_spawn_detached,
+    prune_releases,
+    read_symlink_target,
+    sqlite_backup,
+    write_deploy_status,
+)
+from .plist import host_plist_label, render_host_plist
 
 _log = logging.getLogger(__name__)
 _DEFAULT_LABEL: Final[str] = "com.meiva.agent-host"
@@ -28,41 +47,6 @@ _PREFLIGHT_SCRIPT: Final[str] = (
     "from services.agent_runner.agent_host.invocation.owner_runtime.config import read_config; "
     "read_config(pathlib.Path(sys.argv[2]), home=pathlib.Path(sys.argv[1]))"
 )
-
-
-@dataclass(frozen=True, slots=True)
-class DeployResult:
-    release_id: str
-    status: str
-    current_target: str | None
-    previous_target: str | None
-    backup_dir: str | None
-    message: str
-
-
-def _atomic_symlink(link: Path, target: Path) -> None:
-    link.parent.mkdir(parents=True, exist_ok=True)
-    tmp = link.parent / f".{link.name}.tmp.{os.getpid()}"
-    if tmp.exists() or tmp.is_symlink():
-        tmp.unlink()
-    tmp.symlink_to(target)
-    _ = tmp.replace(link)
-
-
-def _read_symlink_target(link: Path) -> Path | None:
-    if not link.is_symlink() and not link.exists():
-        return None
-    return link.resolve()
-
-
-def _sqlite_backup(source: Path, destination: Path) -> None:
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    src_uri = f"file:{source}?mode=ro"
-    with (
-        sqlite3.connect(src_uri, uri=True, timeout=5.0) as src_conn,
-        sqlite3.connect(str(destination), timeout=5.0) as dst_conn,
-    ):
-        src_conn.backup(dst_conn)
 
 
 def _read_active_agent_ids(config_path: Path) -> tuple[str, ...] | None:
@@ -101,10 +85,9 @@ def _active_agent_dbs(home: Path, config_path: Path) -> list[Path]:
     )
 
 
-def _count_running_turns(home: Path, config_path: Path | None = None) -> int:
-    resolved_config = (home / "node.json") if config_path is None else config_path
+def _count_running_turns(home: Path, config_path: Path) -> int:
     total = 0
-    for db in _active_agent_dbs(home, resolved_config):
+    for db in _active_agent_dbs(home, config_path):
         uri = f"file:{db}?mode=ro"
         try:
             with sqlite3.connect(uri, uri=True, timeout=2.0) as conn:
@@ -125,42 +108,6 @@ def _count_running_turns(home: Path, config_path: Path | None = None) -> int:
     return total
 
 
-def _default_run_subprocess(
-    args: Sequence[str], env: dict[str, str] | None = None
-) -> tuple[int, str]:
-    completed = subprocess.run(  # noqa: S603 - explicit deployer binary args
-        list(args),
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    output = (completed.stdout or "") + (completed.stderr or "")
-    return completed.returncode, output
-
-
-def _default_probe_url(url: str, timeout_s: float = 2.0) -> bool:
-    try:
-        response = httpx.get(url, timeout=timeout_s, trust_env=False)
-    except httpx.HTTPError:
-        return False
-    return 200 <= response.status_code < 300
-
-
-def _default_spawn_detached(args: Sequence[str], log_path: Path) -> int:
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    with log_path.open("ab") as log_file:
-        proc = subprocess.Popen(  # noqa: S603 - explicit self-invocation CLI args
-            list(args),
-            stdin=subprocess.DEVNULL,
-            stdout=log_file,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-            close_fds=True,
-        )
-    return int(proc.pid)
-
-
 @dataclass(slots=True)
 class NodeDeployer:
     home: Path
@@ -169,14 +116,13 @@ class NodeDeployer:
     port: int
     browser_port: int | None = None
     label: str = _DEFAULT_LABEL
-    clock: Callable[[], datetime] = lambda: datetime.now(UTC)
-    monotonic: Callable[[], float] = time.monotonic
-    sleep: Callable[[float], None] = time.sleep
-    run_subprocess: Callable[[Sequence[str], dict[str, str] | None], tuple[int, str]] = (
-        _default_run_subprocess
-    )
-    probe_url: Callable[[str, float], bool] = _default_probe_url
-    spawn_detached: Callable[[Sequence[str], Path], int] = _default_spawn_detached
+    uid: int | None = None
+    clock: Clock = lambda: datetime.now(UTC)
+    monotonic: Monotonic = time.monotonic
+    sleep: Sleep = time.sleep
+    run_subprocess: SubprocessRunner = default_run_subprocess
+    probe_url: UrlProbe = default_probe_url
+    spawn_detached: DetachedSpawner = default_spawn_detached
 
     @property
     def releases_dir(self) -> Path:
@@ -194,20 +140,7 @@ class NodeDeployer:
         return self.home / "state" / "deploy-runs" / f"{release_id}.json"
 
     def _write_status(self, result: DeployResult) -> None:
-        path = self._status_path(result.release_id)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
-            "release_id": result.release_id,
-            "status": result.status,
-            "current_target": result.current_target,
-            "previous_target": result.previous_target,
-            "backup_dir": result.backup_dir,
-            "message": result.message,
-            "updated_at": self.clock().astimezone(UTC).isoformat().replace("+00:00", "Z"),
-        }
-        tmp = path.with_suffix(".tmp")
-        _ = tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-        _ = tmp.replace(path)
+        write_deploy_status(self._status_path(result.release_id), result, now=self.clock())
 
     def render_plist(
         self,
@@ -219,43 +152,26 @@ class NodeDeployer:
         extra_env: Mapping[str, str] | None = None,
         extra_args: Sequence[str] = (),
     ) -> bytes:
-        interpreter = str((python_bin or Path(sys.executable)).resolve())
-        logs_dir = self.home.resolve() / "logs"
-        env_vars: dict[str, str] = {
-            "HOME": str(self.user_home.resolve()),
-            "PATH": extra_path,
-            "MEIVA_HOME": str((meiva_home or self.home).resolve()),
-            "MEIVA_CONFIG_FETCH": "skip",
-        }
-        if extra_env:
-            env_vars.update(extra_env)
-        payload: dict[str, object] = {
-            "Label": self.label,
-            "ProgramArguments": [
-                interpreter,
-                str(entry_script.resolve()),
-                "--home",
-                str(self.home.resolve()),
-                "--config",
-                str(self.config_path.resolve()),
-                *extra_args,
-            ],
-            "KeepAlive": True,
-            "RunAtLoad": True,
-            "ThrottleInterval": 5,
-            "ExitTimeOut": 30,
-            "WorkingDirectory": str(self.home.resolve()),
-            "StandardOutPath": str(logs_dir / "agent-host.out.log"),
-            "StandardErrorPath": str(logs_dir / "agent-host.err.log"),
-            "EnvironmentVariables": env_vars,
-        }
-        return plistlib.dumps(payload, fmt=plistlib.FMT_XML, sort_keys=False)
+        interpreter = Path(sys.executable) if python_bin is None else python_bin
+        return render_host_plist(
+            host_home=self.home,
+            config_path=self.config_path,
+            user_home=self.user_home,
+            entry_script=entry_script,
+            python_bin=interpreter,
+            label=self.label,
+            meiva_home=meiva_home,
+            extra_path=extra_path,
+            extra_env=extra_env,
+            extra_args=extra_args,
+        )
 
     def stage(
         self,
         source: Path,
         *,
         release_id: str | None = None,
+        sha: str | None = None,
         venv_path: Path | None = None,
         copy_source: bool = False,
     ) -> DeployResult:
@@ -269,7 +185,7 @@ class NodeDeployer:
         if not venv_python.exists():
             raise FileNotFoundError(f"Release virtualenv python not found: {venv_python}")
 
-        chosen_id = release_id or self.clock().astimezone(UTC).strftime("rel-%Y%m%d-%H%M%SZ")
+        chosen_id = format_release_id("rel-", release_id=release_id, sha=sha, now=self.clock())
         release_dir = self.releases_dir / chosen_id
         if release_dir.exists():
             raise FileExistsError(f"Release already exists: {release_dir}")
@@ -313,10 +229,10 @@ class NodeDeployer:
             release_id=chosen_id,
             status="staged",
             current_target=str(target)
-            if (target := _read_symlink_target(self.current_link))
+            if (target := read_symlink_target(self.current_link))
             else None,
             previous_target=str(prev)
-            if (prev := _read_symlink_target(self.previous_link))
+            if (prev := read_symlink_target(self.previous_link))
             else None,
             backup_dir=None,
             message=f"Staged release {chosen_id} and passed preflight",
@@ -329,7 +245,8 @@ class NodeDeployer:
         raise RuntimeError(f"Release preflight failed (exit={code}): {output.strip()}")
 
     def _restart_service(self) -> None:
-        target = f"gui/{os.geteuid()}/{self.label}"
+        resolved_uid = os.geteuid() if self.uid is None else self.uid
+        target = f"gui/{resolved_uid}/{self.label}"
         code, output = self.run_subprocess(["launchctl", "kickstart", "-k", target], None)
         if code != 0:
             raise RuntimeError(f"launchctl kickstart failed for {target}: {output.strip()}")
@@ -357,10 +274,10 @@ class NodeDeployer:
         for name in ("host.db", "node.db", "runtime-overrides.sqlite3"):
             db = state_dir / name
             if db.is_file():
-                _sqlite_backup(db, backup_dir / name)
+                sqlite_backup(db, backup_dir / name)
         for agent_db in _active_agent_dbs(self.home, self.config_path):
             rel = agent_db.relative_to(state_dir)
-            _sqlite_backup(agent_db, backup_dir / rel)
+            sqlite_backup(agent_db, backup_dir / rel)
         return backup_dir
 
     def _wait_healthy(self, timeout_s: float, *, poll_s: float = 0.25) -> bool:
@@ -381,7 +298,7 @@ class NodeDeployer:
         cmd = [
             sys.executable,
             "-m",
-            "scripts.host_ops.node_deploy",
+            "scripts.host_ops.host_deploy.node_deploy",
             "activate",
             "--home",
             str(self.home.resolve()),
@@ -408,9 +325,9 @@ class NodeDeployer:
         scheduled = DeployResult(
             release_id=release_id,
             status="scheduled_detached",
-            current_target=str(cur) if (cur := _read_symlink_target(self.current_link)) else None,
+            current_target=str(cur) if (cur := read_symlink_target(self.current_link)) else None,
             previous_target=str(prev)
-            if (prev := _read_symlink_target(self.previous_link))
+            if (prev := read_symlink_target(self.previous_link))
             else None,
             backup_dir=None,
             message=f"Spawned detached activation process pid={pid}",
@@ -428,7 +345,7 @@ class NodeDeployer:
         poll_s: float,
     ) -> None:
         if prior_target is not None:
-            _atomic_symlink(self.current_link, prior_target)
+            atomic_symlink(self.current_link, prior_target)
             try:
                 self._restart_service()
                 _ = self._wait_healthy(health_timeout_s, poll_s=poll_s)
@@ -475,10 +392,10 @@ class NodeDeployer:
             self._wait_for_drain(drain_timeout_s, poll_s=poll_s)
 
         backup_dir = self._create_backups(release_id)
-        prior_target = _read_symlink_target(self.current_link)
+        prior_target = read_symlink_target(self.current_link)
         if prior_target is not None:
-            _atomic_symlink(self.previous_link, prior_target)
-        _atomic_symlink(self.current_link, release_dir)
+            atomic_symlink(self.previous_link, prior_target)
+        atomic_symlink(self.current_link, release_dir)
 
         try:
             self._restart_service()
@@ -508,15 +425,15 @@ class NodeDeployer:
         return active
 
     def rollback(self, *, health_timeout_s: float = 30.0, poll_s: float = 0.25) -> DeployResult:
-        previous_target = _read_symlink_target(self.previous_link)
+        previous_target = read_symlink_target(self.previous_link)
         if previous_target is None or not previous_target.exists():
             raise FileNotFoundError(
                 f"Previous release link is missing or dangling: {self.previous_link}"
             )
-        prior_current = _read_symlink_target(self.current_link)
-        _atomic_symlink(self.current_link, previous_target)
+        prior_current = read_symlink_target(self.current_link)
+        atomic_symlink(self.current_link, previous_target)
         if prior_current is not None and prior_current != previous_target:
-            _atomic_symlink(self.previous_link, prior_current)
+            atomic_symlink(self.previous_link, prior_current)
         self._restart_service()
         if not self._wait_healthy(health_timeout_s, poll_s=poll_s):
             raise RuntimeError(f"Health probe failed after rolling back to {previous_target.name}")
@@ -531,6 +448,15 @@ class NodeDeployer:
         self._write_status(result)
         return result
 
+    def prune(self, *, keep: int = 5, dry_run: bool = False) -> PruneResult:
+        return prune_releases(
+            self.releases_dir,
+            current_link=self.current_link,
+            previous_link=self.previous_link,
+            keep=keep,
+            dry_run=dry_run,
+        )
+
 
 def build_default_deployer(
     *,
@@ -539,26 +465,36 @@ def build_default_deployer(
     user_home: Path | None = None,
     port: int = 18281,
     browser_port: int | None = None,
-    label: str = _DEFAULT_LABEL,
+    label: str | None = None,
+    node_name: str | None = None,
 ) -> NodeDeployer:
     resolved_home = home.resolve()
+    resolved_label = (
+        label
+        if label is not None
+        else (host_plist_label(node_name) if node_name is not None else _DEFAULT_LABEL)
+    )
     return NodeDeployer(
         home=resolved_home,
         config_path=(resolved_home / "node.json") if config is None else config.resolve(),
         user_home=(Path.home() if user_home is None else user_home).resolve(),
         port=port,
         browser_port=browser_port,
-        label=label,
+        label=resolved_label,
+        uid=os.geteuid(),
     )
 
 
 def _add_common_flags(sub: argparse.ArgumentParser) -> None:
-    _ = sub.add_argument("--home", type=Path, default=Path.home() / ".meiva" / "host")
+    _ = sub.add_argument(
+        "--home", "--host-home", dest="home", type=Path, default=Path.home() / ".meiva" / "host"
+    )
     _ = sub.add_argument("--config", type=Path, default=None)
     _ = sub.add_argument("--user-home", type=Path, default=None)
     _ = sub.add_argument("--port", type=int, default=18281)
-    _ = sub.add_argument("--browser-port", type=int, default=None)
-    _ = sub.add_argument("--label", default=_DEFAULT_LABEL)
+    _ = sub.add_argument("--browser-port", type=int, default=8280)
+    _ = sub.add_argument("--label", default=None)
+    _ = sub.add_argument("--node", dest="node_name", default=None)
 
 
 class _DeployArgs(argparse.Namespace):
@@ -568,7 +504,8 @@ class _DeployArgs(argparse.Namespace):
     user_home: Path | None
     port: int
     browser_port: int | None
-    label: str
+    label: str | None
+    node_name: str | None
     entry_script: Path
     python_bin: Path | None
     meiva_home: Path | None
@@ -577,12 +514,15 @@ class _DeployArgs(argparse.Namespace):
     extra_args: list[str]
     source: Path
     release: str | None
+    sha: str | None
     venv: Path | None
     copy_source: bool
     drain_timeout_s: float
     health_timeout_s: float
     force: bool
     detached: bool
+    keep: int
+    apply: bool
 
 
 def _parse_env_items(items: Sequence[str]) -> dict[str, str]:
@@ -595,7 +535,7 @@ def _parse_env_items(items: Sequence[str]) -> dict[str, str]:
     return parsed
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Safe self-updating deploy/rollback tool for agent-host."
     )
@@ -619,6 +559,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     _add_common_flags(stage)
     _ = stage.add_argument("--source", type=Path, required=True)
     _ = stage.add_argument("--release", default=None)
+    _ = stage.add_argument("--sha", default=None)
     _ = stage.add_argument("--venv", type=Path, default=None)
     _ = stage.add_argument("--copy-source", action="store_true")
 
@@ -634,8 +575,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     _add_common_flags(rollback)
     _ = rollback.add_argument("--health-timeout-s", type=float, default=30.0)
 
+    prune = subparsers.add_parser("prune")
+    _add_common_flags(prune)
+    _ = prune.add_argument("--keep", type=int, default=5)
+    mode = prune.add_mutually_exclusive_group()
+    _ = mode.add_argument("--apply", action="store_true", default=False)
+    _ = mode.add_argument("--dry-run", action="store_false", dest="apply")
+    return parser
+
+
+def main(argv: Sequence[str]) -> int:
     args = _DeployArgs()
-    _ = parser.parse_args(list(sys.argv[1:] if argv is None else argv), namespace=args)
+    _ = _build_parser().parse_args(list(argv), namespace=args)
     deployer = build_default_deployer(
         home=args.home,
         config=args.config,
@@ -643,6 +594,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         port=args.port,
         browser_port=args.browser_port,
         label=args.label,
+        node_name=args.node_name,
     )
     if args.command == "render-plist":
         _ = sys.stdout.buffer.write(
@@ -656,9 +608,29 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         )
         return 0
+    if args.command == "prune":
+        pruned = deployer.prune(keep=args.keep, dry_run=not args.apply)
+        _ = sys.stdout.write(
+            json.dumps(
+                {
+                    "releases_dir": pruned.releases_dir,
+                    "kept": list(pruned.kept),
+                    "removed": list(pruned.removed),
+                    "protected": list(pruned.protected),
+                    "dry_run": pruned.dry_run,
+                },
+                indent=2,
+            )
+            + "\n"
+        )
+        return 0
     if args.command == "stage":
         res = deployer.stage(
-            args.source, release_id=args.release, venv_path=args.venv, copy_source=args.copy_source
+            args.source,
+            release_id=args.release,
+            sha=args.sha,
+            venv_path=args.venv,
+            copy_source=args.copy_source,
         )
     elif args.command == "activate":
         if args.release is None:
@@ -690,4 +662,4 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

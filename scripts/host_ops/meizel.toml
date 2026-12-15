@@ -1,7 +1,7 @@
-exports = ["check_worktree_remove.py", "metaharness_cluster_deploy.py", "metaharness_observability.py", "node_deploy.py", "node_entry.py", "onboarding", "release"]
+exports = ["check_worktree_remove.py", "host_deploy", "metaharness_cluster_deploy.py", "metaharness_observability.py", "onboarding", "release"]
 
 [uses]
-"tests" = ["admission_run.py", "guard_editable_venv.py", "host_memory_sample.py", "import_external_preparation.py", "metaharness_cluster_deploy.py", "metaharness_observability.py", "node_deploy.py", "node_entry.py", "observability_keep.py", "run_with_token.py", "set_schedule_owner.py", "watchdog_sentinel.py"]
+"tests" = ["admission_run.py", "guard_editable_venv.py", "host_deploy", "host_memory_sample.py", "import_external_preparation.py", "metaharness_cluster_deploy.py", "metaharness_observability.py", "observability_keep.py", "run_with_token.py", "set_schedule_owner.py", "watchdog_sentinel.py"]
 
 [external]
 
@@ -17,6 +17,4 @@ exports = ["check_worktree_remove.py", "metaharness_cluster_deploy.py", "metahar
 "host_memory_sample.py" = { kinds = ["clock", "home", "pid", "argv"], why = "host memory sampler CLI reads the current user slice by UID, timestamps the sample, and appends to ~/.meiva/logs/host-memory.jsonl; the __main__ guard reads argv[1:] once and hands it to main" }
 "set_schedule_owner.py" = { kinds = ["argv", "clock", "home", "platform", "settings"], why = "Operator provisioning CLI entry for one schedule's owner: it types the reason, names the host that made the assignment for the audit row, resolves the home whose .env carries the database URL (and refuses before dialing when that file still holds the boot placeholder), opens that database to write the schedules row and its change row in one transaction, and stamps the change time; the __main__ guard reads argv[1:] once and hands it to main" }
 "run_with_token.py" = { kinds = ["environ", "home", "argv"], why = "Run-with-token CLI entry: it reads its own process environment to build the child's and resolves the home whose installed capability supplies the bearer, then execs the caller's command with that token in the child environment only; it also reads its command line (argv): the `__main__` guard reads argv[1:] once and hands it to main" }
-"node_entry.py" = { kinds = ["argv", "environ", "home"], why = "launchd host entrypoint parses its CLI arguments, resolves current release symlinks inside the host home, sets child PYTHONPATH, and execs the owner_runtime module cleanly" }
-"node_deploy.py" = { kinds = ["argv", "clock", "environ", "home", "pid"], why = "host self-deploy and rollback CLI parses subcommands, reads UTC timestamps for release IDs and timeouts, resolves default home paths, and runs detached activation/launchctl commands" }
 "watchdog_sentinel.py" = { kinds = ["argv", "clock", "environ", "home"], why = "Alert-path sentinel CLI: it resolves the home to observe (state, log, .env and the installed CLI under it) and reads the clock for the silence budget, the repeat window and the log stamp; it reads its own process environment only to build the child environment for the escalation it runs; the __main__ guard reads argv[1:] once and hands it to main" }
