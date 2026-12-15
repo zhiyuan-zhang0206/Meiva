@@ -627,7 +627,7 @@ def _placement_fixture(
     kind = LinkKind.BIRTH if fault == "kind" else LinkKind.ORIGIN
     origin = signed_link(
         index=0,
-        owner=owner,
+        host=owner,
         kind=kind,
         previous=None,
         signer=OPERATOR,

@@ -89,7 +89,7 @@ def configure_node(
         file.chmod(0o600)
     membership = signed_membership()
     placement = (
-        signed_link(index=0, owner="mini", kind=LinkKind.BIRTH, previous=None, signer="mini")
+        signed_link(index=0, host="mini", kind=LinkKind.BIRTH, previous=None, signer="mini")
         if birth
         else signed_origin()
     )
@@ -164,7 +164,7 @@ def _sdk_config(home: Path, port: int | None) -> tuple[dict[str, object], list[d
     key.chmod(0o600)
     proof = signed_link(
         index=0,
-        owner="mini",
+        host="mini",
         kind=LinkKind.ORIGIN,
         previous=None,
         signer=OPERATOR,

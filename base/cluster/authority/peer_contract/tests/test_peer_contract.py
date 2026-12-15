@@ -89,13 +89,13 @@ def test_signed_origin_and_handoff_chain_verifies() -> None:
     origin = _origin()
     handoff = _handoff(origin, "air")
     verified = _verified(origin, handoff)
-    assert (verified.generation, verified.owner_node) == (1, "air")
+    assert (verified.generation, verified.host_node) == (1, "air")
 
 
-def test_birth_is_attested_by_the_owning_runner() -> None:
-    birth = _link(index=0, owner="air", kind=LinkKind.BIRTH, previous=None, signer="air")
-    assert _verified(birth).owner_node == "air"
-    forged = _link(index=0, owner="air", kind=LinkKind.BIRTH, previous=None, signer="mini")
+def test_birth_is_attested_by_the_hosting_runner() -> None:
+    birth = _link(index=0, host="air", kind=LinkKind.BIRTH, previous=None, signer="air")
+    assert _verified(birth).host_node == "air"
+    forged = _link(index=0, host="air", kind=LinkKind.BIRTH, previous=None, signer="mini")
     with pytest.raises(BrokenPlacementChainError):
         _ = _verified(forged)
 
@@ -103,14 +103,14 @@ def test_birth_is_attested_by_the_owning_runner() -> None:
 def test_tampered_or_foreign_signature_is_rejected() -> None:
     origin = _origin()
     with pytest.raises(InvalidSignatureError):
-        _ = _verified(replace(origin, owner_node="air"))
+        _ = _verified(replace(origin, host_node="air"))
     with pytest.raises(InvalidSignatureError):
         _ = _verified(origin, replace(_handoff(origin, "air"), signature=b"\1" * 64))
     with pytest.raises(InvalidSignatureError):
         _ = _verified(replace(origin, signature=KEYS["evil"].sign(origin.signing_bytes())))
 
 
-def test_handoff_must_come_from_the_previous_owner() -> None:
+def test_handoff_must_come_from_the_previous_host() -> None:
     origin = _origin("mini")
     with pytest.raises(BrokenPlacementChainError):
         _ = _verified(origin, _handoff(origin, "air", signer="laptop-air"))
@@ -118,7 +118,7 @@ def test_handoff_must_come_from_the_previous_owner() -> None:
 
 def test_wrong_cluster_is_rejected_for_links_and_membership() -> None:
     foreign = _link(
-        index=0, owner="mini", kind=LinkKind.ORIGIN, previous=None, signer=OPERATOR, cluster="other"
+        index=0, host="mini", kind=LinkKind.ORIGIN, previous=None, signer=OPERATOR, cluster="other"
     )
     with pytest.raises(WrongClusterError):
         _ = _verified(foreign)
@@ -132,7 +132,7 @@ def test_chain_for_another_agent_or_with_a_gap_is_rejected() -> None:
         _ = verify_placement_chain(
             _trust(), held=PlacementPrefix(CLUSTER, OTHER_AGENT), chain=(origin,)
         )
-    gap = _link(index=2, owner="air", kind=LinkKind.HANDOFF, previous=origin, signer="mini")
+    gap = _link(index=2, host="air", kind=LinkKind.HANDOFF, previous=origin, signer="mini")
     with pytest.raises(BrokenPlacementChainError):
         _ = _verified(origin, gap)
     with pytest.raises(BrokenPlacementChainError):
@@ -262,11 +262,11 @@ def test_retired_key_cannot_reenroll_after_its_record_leaves_the_roster(node_id:
         _membership(version=4, previous=pruned.revision, nodes=(*remaining, replacement)),
         held=pruned.revision,
     )
-    historical = _link(index=0, owner="air", kind=LinkKind.BIRTH, previous=None, signer="air")
+    historical = _link(index=0, host="air", kind=LinkKind.BIRTH, previous=None, signer="air")
     assert (
         verify_placement_chain(
             reenrolled, held=_verified(historical), chain=(historical,)
-        ).owner_node
+        ).host_node
         == "air"
     )
 
@@ -287,7 +287,7 @@ def test_reassignment_cannot_skip_the_key_retirement_boundary() -> None:
         _ = _verify_membership(_membership(version=2, previous=held, nodes=renamed), held=held)
 
 
-def test_revoked_or_unknown_head_owner_cannot_be_first_accepted() -> None:
+def test_revoked_or_unknown_head_host_cannot_be_first_accepted() -> None:
     origin = _origin("air")
     with pytest.raises(RevokedNodeError):
         _ = verify_placement_chain(_trust(revoked=frozenset({"air"})), held=EMPTY, chain=(origin,))
@@ -309,7 +309,7 @@ def test_revoked_signature_is_grandfathered_only_in_the_durable_prefix() -> None
         _ = verify_placement_chain(revoked, held=_verified(origin), chain=chain)
 
     held = _verified(origin, handoff)
-    assert verify_placement_chain(revoked, held=held, chain=chain).owner_node == "laptop-air"
+    assert verify_placement_chain(revoked, held=held, chain=chain).host_node == "laptop-air"
     assert verify_placement_chain(revoked, held=held, chain=chain[:2]) == held
     with pytest.raises(RevokedNodeError):
         _ = verify_placement_chain(revoked, held=held, chain=(origin, _handoff(origin, "laptop-air")))
@@ -327,8 +327,8 @@ def test_accepted_revoked_head_can_be_loaded_and_recovered_by_operator() -> None
             current=AuthorityState(held, AuthorityStatus.ACTIVE),
             chain=(origin,),
         )
-    recovery = _link(index=1, owner="laptop-air", kind=LinkKind.RECOVERY, previous=origin, signer=OPERATOR)
-    assert verify_placement_chain(trust, held=held, chain=(origin, recovery)).owner_node == "laptop-air"
+    recovery = _link(index=1, host="laptop-air", kind=LinkKind.RECOVERY, previous=origin, signer=OPERATOR)
+    assert verify_placement_chain(trust, held=held, chain=(origin, recovery)).host_node == "laptop-air"
 
 
 def test_extension_prefix_and_equal_chains_reconcile() -> None:
@@ -342,12 +342,12 @@ def test_extension_prefix_and_equal_chains_reconcile() -> None:
 
 def _read_committed(update: AuthorityUpdate | None) -> AuthorityState:
     assert update is not None
-    return AuthorityState(update.placement, update.status, local_node=update.placement.owner_node)
+    return AuthorityState(update.placement, update.status, local_node=update.placement.host_node)
 
 
 def _active(*chain: PlacementLink) -> AuthorityState:
     return _read_committed(
-        activate_authority(_trust(), local_node=chain[-1].owner_node, current=ABSENT, chain=chain)
+        activate_authority(_trust(), local_node=chain[-1].host_node, current=ABSENT, chain=chain)
     )
 
 
@@ -361,9 +361,7 @@ def test_all_placement_transitions_reject_a_signed_fork(depth: int) -> None:
     assert reconcile_placement(current.placement, _verified(*fork)) is Reconciliation.CONFLICT
     assert reconcile_placement(_verified(*fork), current.placement) is Reconciliation.CONFLICT
     with pytest.raises(PlacementConflictError):
-        _ = activate_authority(
-            _trust(), local_node=fork[-1].owner_node, current=current, chain=fork
-        )
+        _ = activate_authority(_trust(), local_node=fork[-1].host_node, current=current, chain=fork)
     with pytest.raises(PlacementConflictError):
         _ = observe_supersession(_trust(), current=current, chain=fork)
     with pytest.raises(PlacementConflictError):
@@ -380,7 +378,7 @@ def test_placement_transitions_reject_wrong_scope_even_at_bootstrap(
 ) -> None:
     link = _link(
         index=0,
-        owner="mini",
+        host="mini",
         kind=LinkKind.ORIGIN,
         previous=None,
         signer=OPERATOR,
@@ -395,9 +393,9 @@ def test_placement_transitions_reject_wrong_scope_even_at_bootstrap(
         _ = accept_redirect(_trust(), held=EMPTY, routed_generation=-1, chain=(link,))
 
 
-def test_activation_requires_the_head_owner_and_cannot_unfreeze() -> None:
+def test_activation_requires_the_head_host_and_cannot_unfreeze() -> None:
     origin = _origin("mini")
-    with pytest.raises(PeerContractError, match="head owner"):
+    with pytest.raises(PeerContractError, match="head host"):
         _ = activate_authority(_trust(), local_node="air", current=ABSENT, chain=(origin,))
     current = _active(origin)
     assert activate_authority(_trust(), local_node="mini", current=current, chain=(origin,)) is None
@@ -414,7 +412,7 @@ def test_observing_a_handoff_relinquishes_the_old_generation() -> None:
         observe_supersession(_trust(), current=current, chain=(origin, handoff))
     )
     assert after.status is AuthorityStatus.RELINQUISHED and not after.writable
-    assert (after.placement.generation, after.placement.owner_node) == (1, "air")
+    assert (after.placement.generation, after.placement.host_node) == (1, "air")
     assert observe_supersession(_trust(), current=after, chain=(origin,)) is None
     assert observe_supersession(_trust(), current=after, chain=(origin, handoff)) is None
 
@@ -424,7 +422,7 @@ def test_handoff_back_to_local_requires_committing_the_new_activation() -> None:
     outbound = _handoff(origin, "air")
     chain = (origin, outbound, _handoff(outbound, "mini"))
     current = _read_committed(observe_supersession(_trust(), current=_active(origin), chain=chain))
-    assert (current.placement.generation, current.placement.owner_node) == (2, "mini")
+    assert (current.placement.generation, current.placement.host_node) == (2, "mini")
     assert current.status is AuthorityStatus.RELINQUISHED
     with pytest.raises(PeerContractError, match="stale"):
         _ = activate_authority(_trust(), local_node="mini", current=current, chain=(origin,))
@@ -443,7 +441,7 @@ def test_redirect_must_be_signed_and_advance_both_the_route_and_durable_prefix()
     chain = (origin, handoff)
     held = _verified(origin)
     accepted = accept_redirect(_trust(), held=held, routed_generation=0, chain=chain)
-    assert accepted.owner_node == "air"
+    assert accepted.host_node == "air"
     assert accept_redirect(_trust(), held=accepted, routed_generation=0, chain=chain) == accepted
     with pytest.raises(StaleRedirectError):
         _ = accept_redirect(_trust(), held=held, routed_generation=1, chain=chain)
@@ -454,7 +452,7 @@ def test_redirect_must_be_signed_and_advance_both_the_route_and_durable_prefix()
             _trust(),
             held=held,
             routed_generation=0,
-            chain=(origin, replace(handoff, owner_node="laptop-air")),
+            chain=(origin, replace(handoff, host_node="laptop-air")),
         )
 
 
@@ -515,7 +513,7 @@ def test_peer_evidence_cannot_be_reissued_by_dataclass_replace() -> None:
         _ = replace(peer, _verified=object())
 
 
-def test_authorized_origin_is_bound_to_agent_audience_and_verified_owner() -> None:
+def test_authorized_origin_is_bound_to_agent_audience_and_verified_host() -> None:
     held = _verified(_origin("laptop-air"))
     trust = _trust()
     peer = _peer(_request())
@@ -524,7 +522,7 @@ def test_authorized_origin_is_bound_to_agent_audience_and_verified_owner() -> No
 
     other_agent = _link(
         index=0,
-        owner="laptop-air",
+        host="laptop-air",
         kind=LinkKind.ORIGIN,
         previous=None,
         signer=OPERATOR,
@@ -537,7 +535,7 @@ def test_authorized_origin_is_bound_to_agent_audience_and_verified_owner() -> No
         _ = authorize_agent_origin(trust, peer, local_node="mini", held=other_held)
     with pytest.raises(PeerContractError, match="another node"):
         _ = authorize_agent_origin(trust, peer, local_node="air", held=held)
-    with pytest.raises(PeerContractError, match="owner node"):
+    with pytest.raises(PeerContractError, match="host node"):
         _ = authorize_agent_origin(
             trust, _peer(_request(sender="air")), local_node="mini", held=held
         )

@@ -201,7 +201,7 @@ def require_operator_scope(
     if required not in grant.actions or (
         target.cluster_id,
         target.agent,
-        target.owner_node,
+        target.host_node,
         target.generation,
     ) != (grant.cluster, grant.agent, grant.audience, grant.generation):
         raise PeerContractError("operator relay requires the granted current Agent placement")

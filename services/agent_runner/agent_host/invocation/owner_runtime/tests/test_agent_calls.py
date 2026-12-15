@@ -118,7 +118,7 @@ def _node(path: Path, name: str, source: PlacementLink, target: PlacementLink) -
     writes.append_membership(genesis)
     for placement in (source, target):
         (path / str(placement.agent)).mkdir()
-        change = writes.activate if placement.owner_node == name else writes.observe
+        change = writes.activate if placement.host_node == name else writes.observe
         change(placement.agent, (placement,))
     return writes
 
@@ -235,7 +235,7 @@ async def test_agent_peer_reads_and_interrupt_replay_leave_the_next_turn_running
     source = signed_origin("mini")
     target = signed_link(
         index=0,
-        owner="air" if remote else "mini",
+        host="air" if remote else "mini",
         kind=LinkKind.ORIGIN,
         previous=None,
         signer="operator",

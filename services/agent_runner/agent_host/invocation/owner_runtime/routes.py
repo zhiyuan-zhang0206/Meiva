@@ -594,7 +594,7 @@ class LocalRoutes:
                             "agent": str(agent),
                             "generation": placement.generation,
                             "harness": harness.value,
-                            "node": placement.owner_node,
+                            "node": placement.host_node,
                             **({"owner_model": model.model_dump()} if model else {}),
                             **({"alias": alias} if alias is not None else {}),
                         }

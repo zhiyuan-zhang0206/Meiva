@@ -484,7 +484,7 @@ def _verified_scope[Receipt: _ReceiptScope](
     origin = chain[0]
     if (
         receipt.agent_uuid != agent
-        or receipt.owner != origin.owner_node
+        or receipt.owner != origin.host_node
         or receipt.origin_sha256 != body_digest(origin.signing_bytes() + origin.signature)
         or object_of(conn.execute("SELECT scope FROM legacy_offline_scope").fetchall)
         != [(receipt.scope_sha256,)]

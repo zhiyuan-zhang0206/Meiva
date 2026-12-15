@@ -133,6 +133,25 @@ def test_numbering_slots_are_signed_disjoint_and_permanent() -> None:
 def test_placement_and_peer_codecs_preserve_existing_signed_payloads() -> None:
     link = signed_origin()
     assert decode_placement_link(link.signing_bytes(), link.signature) == link
+    v1_payload = canonical_json(
+        {
+            "domain": "meiva.placement.v1",
+            "cluster": CLUSTER,
+            "agent": str(AGENT),
+            "generation": 0,
+            "owner": "mini",
+            "kind": "ORIGIN",
+            "previous": None,
+            "signer": "operator",
+        }
+    )
+    v1_sig = KEYS["operator"].sign(v1_payload)
+    decoded_v1 = decode_placement_link(v1_payload, v1_sig)
+    assert decoded_v1.host_node == "mini"
+    assert decoded_v1.signing_bytes() == v1_payload
+    assert (
+        verify_placement_chain(cluster_trust(), held=EMPTY, chain=(decoded_v1,)).host_node == "mini"
+    )
     request = signed_request()
     decoded = decode_peer_request(request.signing_bytes(), request.signature)
     assert request == decoded
@@ -203,7 +222,7 @@ def test_committed_placement_evidence_is_consistent_with_the_bound_store(
         store.observe(conn, trust=trust, chain=(first, handoff))
     with write_transaction(database, darwin=False, timeout_s=0) as conn:
         state, chain = store.read_placement_evidence(conn)
-        assert state.placement.owner_node == "air" and state.placement.generation == 1
+        assert state.placement.host_node == "air" and state.placement.generation == 1
         assert state.placement.digests == (first.digest(), handoff.digest())
         assert chain == (first, handoff)
         assert verify_placement_chain(trust, held=EMPTY, chain=chain) == state.placement

@@ -81,7 +81,7 @@ def cluster_trust(*, revoked: frozenset[str] = frozenset()) -> ClusterTrust:
 def signed_link(
     *,
     index: int,
-    owner: str,
+    host: str,
     kind: LinkKind,
     previous: PlacementLink | None,
     signer: str,
@@ -92,7 +92,7 @@ def signed_link(
         cluster,
         agent,
         index,
-        owner,
+        host,
         kind,
         None if previous is None else previous.digest(),
         signer,
@@ -104,17 +104,17 @@ def signed_link(
     )
 
 
-def signed_origin(owner: str = "mini") -> PlacementLink:
-    return signed_link(index=0, owner=owner, kind=LinkKind.ORIGIN, previous=None, signer=OPERATOR)
+def signed_origin(host: str = "mini") -> PlacementLink:
+    return signed_link(index=0, host=host, kind=LinkKind.ORIGIN, previous=None, signer=OPERATOR)
 
 
 def signed_handoff(previous: PlacementLink, to: str, signer: str | None = None) -> PlacementLink:
     return signed_link(
         index=previous.generation + 1,
-        owner=to,
+        host=to,
         kind=LinkKind.HANDOFF,
         previous=previous,
-        signer=signer or previous.owner_node,
+        signer=signer or previous.host_node,
     )
 
 

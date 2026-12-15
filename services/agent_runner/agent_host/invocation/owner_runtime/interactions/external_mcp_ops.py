@@ -507,7 +507,7 @@ def _resolve_send_route(
     generation: int | None = None
     try:
         _, place, _ = writes.read_route_snapshot(cluster_uuid)
-        target_node = place.owner_node
+        target_node = place.host_node
         generation = place.generation
     except NotCurrentOwnerError:
         if target_node is None or target_node == local_node:

@@ -105,7 +105,7 @@ def _read_origin(
         link = decode_placement_link(
             (root / f"{agent}.json").read_bytes(), (root / f"{agent}.sig").read_bytes()
         )
-        if link.kind is not LinkKind.ORIGIN or link.owner_node != expected_owner:
+        if link.kind is not LinkKind.ORIGIN or link.host_node != expected_owner:
             raise CutError("signed ORIGIN does not match the frozen legacy owner")
         _ = verify_placement_chain(
             trust, held=PlacementPrefix(trust.cluster_id, agent), chain=(link,)

@@ -49,7 +49,7 @@ def _writes(home: Path) -> OwnerLocalWrites:
     writes.append_membership(membership)
     (home / str(_AGENT)).mkdir(parents=True, exist_ok=True)
     origin = signed_link(
-        index=0, owner="mini", kind=LinkKind.ORIGIN, previous=None, signer=OPERATOR, agent=_AGENT
+        index=0, host="mini", kind=LinkKind.ORIGIN, previous=None, signer=OPERATOR, agent=_AGENT
     )
     writes.activate(_AGENT, (origin,))
     return writes

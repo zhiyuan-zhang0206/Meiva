@@ -69,7 +69,7 @@ class AuthorityState:
         return (
             self.status is AuthorityStatus.ACTIVE
             and self.local_node is not None
-            and self.placement.owner_node == self.local_node
+            and self.placement.host_node == self.local_node
         )
 
 
@@ -89,8 +89,8 @@ def activate_authority(
     if current.status is AuthorityStatus.DIRECTORY_ONLY:
         raise PeerContractError("directory-only Agent authority cannot activate")
     offered = verify_placement_chain(trust, held=current.placement, chain=chain)
-    if offered.owner_node != local_node:
-        raise PeerContractError("this node is not the head owner of the placement")
+    if offered.host_node != local_node:
+        raise PeerContractError("this node is not the head host of the placement")
     _ = trust.require_active(local_node)
     if offered.generation < current.placement.generation:
         raise PeerContractError("cannot activate a stale placement")
@@ -162,8 +162,8 @@ def authorize_agent_origin(
         raise UnprovenOriginError(
             f"sender claims generation {peer.generation}; verified only {held.generation}"
         )
-    if peer.node_id != held.owner_node:
-        raise PeerContractError("an agent origin must arrive from its owner node")
+    if peer.node_id != held.host_node:
+        raise PeerContractError("an agent origin must arrive from its host node")
     return AuthorizedOrigin(peer, _verified=_VERIFIED)
 
 

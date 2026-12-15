@@ -101,7 +101,7 @@ def test_agent_authority_persists_scope_freeze_and_handoff_atomically(tmp_path: 
     store = AgentAuthorityStore(CLUSTER, AGENT, "mini")
     trust = cluster_trust()
     origin = signed_origin()
-    next_owner = signed_handoff(origin, "air")
+    next_host = signed_handoff(origin, "air")
     with write() as conn:
         store.create_schema(conn)
         with pytest.raises(PeerContractError, match="another scope"):
@@ -115,7 +115,7 @@ def test_agent_authority_persists_scope_freeze_and_handoff_atomically(tmp_path: 
         assert store.read(conn).writable
         store.freeze_for_transfer(conn)
     with pytest.raises(sqlite3.DatabaseError), write() as conn:
-        store.observe(conn, trust=trust, chain=(origin, next_owner))
+        store.observe(conn, trust=trust, chain=(origin, next_host))
         conn.set_authorizer(_deny_commit)
     with write() as conn:
         assert store.read(conn) == AuthorityState(
@@ -127,16 +127,16 @@ def test_agent_authority_persists_scope_freeze_and_handoff_atomically(tmp_path: 
             END
         """)
         with pytest.raises(sqlite3.IntegrityError, match="authority write failed"):
-            store.observe(conn, trust=trust, chain=(origin, next_owner))
+            store.observe(conn, trust=trust, chain=(origin, next_host))
     with write() as conn:
         assert store.read(conn) == AuthorityState(
             verified_placement(origin), AuthorityStatus.FROZEN, local_node="mini"
         )
-        store.observe(conn, trust=trust, chain=(origin, next_owner))
+        store.observe(conn, trust=trust, chain=(origin, next_host))
     with write() as conn:
         state = store.read(conn)
         assert state == AuthorityState(
-            verified_placement(origin, next_owner), AuthorityStatus.RELINQUISHED, local_node="mini"
+            verified_placement(origin, next_host), AuthorityStatus.RELINQUISHED, local_node="mini"
         )
         with pytest.raises(PeerContractError, match="requires active local"):
             store.freeze_for_transfer(conn)
@@ -191,7 +191,7 @@ def test_copied_active_authority_is_readable_without_foreign_write_rights(tmp_pa
     _ = shutil.copyfile(source, target)
     with write_transaction(target, darwin=False, timeout_s=0) as conn:
         copied = target_store.read(conn)
-        assert copied.status is AuthorityStatus.ACTIVE and copied.placement.owner_node == "mini"
+        assert copied.status is AuthorityStatus.ACTIVE and copied.placement.host_node == "mini"
         assert not copied.writable
         with pytest.raises(PeerContractError, match="requires active local authority"):
             target_store.freeze_for_transfer(conn)
@@ -219,7 +219,7 @@ def test_consumer_uses_committed_membership_and_the_route_bound_body(tmp_path: P
     destination = signed_link(
         index=0,
         agent=OTHER_AGENT,
-        owner="mini",
+        host="mini",
         kind=LinkKind.ORIGIN,
         previous=None,
         signer=OPERATOR,

@@ -262,7 +262,7 @@ class OperatorRelay:
         grant = self._matching_route(configured, target)
         if expected_generation is not None and target.generation != expected_generation:
             return 409, b'{"error":"operator placement has changed"}', _JSON_CONTENT
-        if grant is None and target.owner_node == self.writes.node.local_node:
+        if grant is None and target.host_node == self.writes.node.local_node:
             return None
         if grant is None or operator_permission(action) not in grant.actions:
             return _SCOPE_REFUSED
@@ -294,7 +294,7 @@ class OperatorRelay:
             (
                 grant
                 for grant in grants
-                if grant.audience == target.owner_node and grant.generation == target.generation
+                if grant.audience == target.host_node and grant.generation == target.generation
             ),
             None,
         )

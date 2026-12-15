@@ -159,7 +159,7 @@ def _seed_agent_db(
     db_path.parent.mkdir(parents=True, exist_ok=True)
     link = signed_link(
         index=0,
-        owner=_NODE,
+        host=_NODE,
         kind=LinkKind.ORIGIN,
         previous=None,
         signer=OPERATOR,

@@ -55,7 +55,7 @@ class PlacementLink:
     cluster_id: str
     agent: uuid.UUID
     generation: int
-    owner_node: str
+    host_node: str
     kind: LinkKind
     previous_digest: str | None
     signer: str
@@ -68,7 +68,8 @@ class PlacementLink:
                 "cluster": self.cluster_id,
                 "agent": str(self.agent),
                 "generation": self.generation,
-                "owner": self.owner_node,
+                # domain-owner-ok: v1 signed meiva.placement.v1 payloads on disk/wire commit to the "owner" key
+                "owner": self.host_node,
                 "kind": str(self.kind),
                 "previous": self.previous_digest,
                 "signer": self.signer,
@@ -83,12 +84,12 @@ class PlacementLink:
 class PlacementPrefix:
     cluster_id: str
     agent: uuid.UUID
-    owner_node: str | None = None
+    host_node: str | None = None
     digests: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        if bool(self.digests) != (self.owner_node is not None):
-            raise BrokenPlacementChainError("placement owner and digests must be present together")
+        if bool(self.digests) != (self.host_node is not None):
+            raise BrokenPlacementChainError("placement host and digests must be present together")
 
     @property
     def generation(self) -> int:
@@ -103,12 +104,12 @@ def _signer_key(trust: ClusterTrust, link: PlacementLink, previous: PlacementLin
                 raise BrokenPlacementChainError(f"{link.kind} must be signed by the operator")
             return trust.operator_key
         case LinkKind.BIRTH:
-            if link.signer != link.owner_node:
-                raise BrokenPlacementChainError("a birth is attested by the owning runner")
+            if link.signer != link.host_node:
+                raise BrokenPlacementChainError("a birth is attested by the hosting runner")
             return trust.require_active(link.signer)
         case LinkKind.HANDOFF:
-            if previous is None or link.signer != previous.owner_node:
-                raise BrokenPlacementChainError("a handoff is granted by the previous owner")
+            if previous is None or link.signer != previous.host_node:
+                raise BrokenPlacementChainError("a handoff is granted by the previous host")
             return trust.require_active(link.signer)
     assert_never(kind)
 
@@ -146,19 +147,19 @@ def verify_placement_chain(
         digests.append(digest)
         previous = link
     head = chain[-1]
-    offered = PlacementPrefix(held.cluster_id, held.agent, head.owner_node, tuple(digests))
+    offered = PlacementPrefix(held.cluster_id, held.agent, head.host_node, tuple(digests))
     relation = reconcile_placement(held, offered)
     if relation is Reconciliation.CONFLICT:
         raise PlacementConflictError("placement forks the durable prefix")
     if relation is Reconciliation.NEWER:
-        _ = trust.require_active(head.owner_node)
+        _ = trust.require_active(head.host_node)
     return offered
 
 
 def _verify_new_link(
     trust: ClusterTrust, link: PlacementLink, previous: PlacementLink | None
 ) -> None:
-    _ = trust.key_of(link.owner_node)
+    _ = trust.key_of(link.host_node)
     check_signature(
         trust.verify, _signer_key(trust, link, previous), link.signing_bytes(), link.signature
     )
@@ -197,5 +198,5 @@ def accept_redirect(
     if offered.generation < held.generation or offered.generation <= routed_generation:
         raise StaleRedirectError("redirect does not advance the route within the durable chain")
     if offered.generation == held.generation:
-        _ = trust.require_active(chain[-1].owner_node)
+        _ = trust.require_active(chain[-1].host_node)
     return offered

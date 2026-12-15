@@ -169,7 +169,7 @@ def _install_archived_directory(
             "version": 1,
             "alias": alias,
             "agent_uuid": str(link.agent),
-            "owner": link.owner_node,
+            "owner": link.host_node,
             "read_only_archive": True,
             "status": "inactive_blocked",
             "scope_sha256": scope,
@@ -211,10 +211,10 @@ def _configure(
     agent, other = (OTHER_AGENT, AGENT) if paused else (AGENT, OTHER_AGENT)
     peer = "mini" if paused else "air"
     own = signed_link(
-        index=0, owner=node, kind=LinkKind.ORIGIN, previous=None, signer="operator", agent=agent
+        index=0, host=node, kind=LinkKind.ORIGIN, previous=None, signer="operator", agent=agent
     )
     remote = signed_link(
-        index=0, owner=peer, kind=LinkKind.ORIGIN, previous=None, signer="operator", agent=other
+        index=0, host=peer, kind=LinkKind.ORIGIN, previous=None, signer="operator", agent=other
     )
     membership = signed_membership(
         nodes=tuple(NodeKey(key, public_key(KEYS[key])) for key in sorted(ports))

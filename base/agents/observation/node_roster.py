@@ -73,7 +73,7 @@ def _current_cards(
         placed.placement.agent: placed.card
         for node, retained in snapshot.nodes.items()
         for placed in retained.cards
-        if placed.placement.owner_node == node
+        if placed.placement.host_node == node
         and placed.card.agent_uuid == placed.placement.agent
         and snapshot.placements.get(placed.placement.agent) == placed.placement
     }
@@ -86,7 +86,7 @@ def project_roster(snapshot: AuthorizedRosterSnapshot) -> AgentRoster:
     for entry in snapshot.directory:
         identity = entry.identity
         placement = snapshot.placements.get(identity.agent_uuid)
-        if placement is None or (owner := placement.owner_node) is None:
+        if placement is None or (owner := placement.host_node) is None:
             continue
         if owner not in nodes:
             nodes[owner] = _node_state(snapshot, owner)

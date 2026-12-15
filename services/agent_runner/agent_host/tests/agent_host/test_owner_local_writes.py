@@ -150,7 +150,7 @@ def _host(
     host.append_membership(genesis)
     source = signed_link(
         index=0,
-        owner="laptop-air",
+        host="laptop-air",
         kind=LinkKind.ORIGIN,
         previous=None,
         signer=OPERATOR,

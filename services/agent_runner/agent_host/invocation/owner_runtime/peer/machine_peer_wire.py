@@ -147,7 +147,7 @@ def authenticate_machine_schedule(
         grant.generation,
     ):
         raise PeerContractError("machine schedule peer differs from the approved source or target")
-    if (target.cluster_id, target.agent, target.owner_node, target.generation) != (
+    if (target.cluster_id, target.agent, target.host_node, target.generation) != (
         grant.cluster,
         grant.target,
         node,

@@ -57,6 +57,7 @@ class _PlacementPayload(TypedDict):
     cluster: str
     agent: UUID
     generation: _Generation
+    # domain-owner-ok: wire key "owner" is frozen in v1 signed meiva.placement.v1 payloads
     owner: str
     kind: LinkKind
     previous: _Digest | None
@@ -136,7 +137,7 @@ def decode_placement_link(payload: bytes, signature: bytes) -> PlacementLink:
             cluster_id=raw["cluster"],
             agent=raw["agent"],
             generation=raw["generation"],
-            owner_node=raw["owner"],
+            host_node=raw["owner"],
             kind=raw["kind"],
             previous_digest=raw["previous"],
             signer=raw["signer"],
