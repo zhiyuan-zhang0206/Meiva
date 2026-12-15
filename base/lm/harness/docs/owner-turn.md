@@ -115,6 +115,9 @@ the app-server input key belonged to that exact native turn. Codex can write
 its model instructions, skills, permissions, collaboration instructions, tool
 definition updates and removals, and workspace context before the input. These
 records must match observed native row shapes and provenance for the same turn.
+The developer row that includes plugin recommendations must contain, in order,
+developer instructions, host skills, permissions, collaboration mode and
+recommendations. The final three entries must all originate from the harness.
 Tool calls and results remain
 part of the sealed turn, and the closing row supplies the final reply.
 The owner cold-reads the reply from the task completion row when its prefix

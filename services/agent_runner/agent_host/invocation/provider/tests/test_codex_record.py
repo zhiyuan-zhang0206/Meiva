@@ -458,13 +458,25 @@ def test_codex_proves_native_tool_context_before_the_bound_input(
 
 
 @pytest.mark.parametrize("additional_requirements", [False, True])
+@pytest.mark.parametrize("recommendations", ["absent", "present", "wrong_source", "missing_mode"])
 def test_codex_seal_checks_the_native_chat_developer_context(
-    tmp_path: Path, additional_requirements: bool
+    tmp_path: Path, additional_requirements: bool, recommendations: str
 ) -> None:
     home = tmp_path.resolve()
     path = home / "sessions" / "2026" / "12" / "12" / f"rollout-local-{_SESSION}.jsonl"
     path.parent.mkdir(parents=True)
     header, start, *turn = _messages()
+    harness = {"provenance": {"type": "harness", "hook": False}}
+    extra_kinds: list[str] = []
+    extra_sources: list[dict[str, dict[str, str | bool]]] = []
+    if recommendations != "absent":
+        if recommendations != "missing_mode":
+            extra_kinds.append("collaboration_mode.instructions")
+            extra_sources.append(harness)
+        extra_kinds.append("plugins.recommendations")
+        extra_sources.append(
+            {"provenance": {"type": "skills"}} if recommendations == "wrong_source" else harness
+        )
     context = _row(
         "response_item",
         type="message",
@@ -476,6 +488,7 @@ def test_codex_seal_checks_the_native_chat_developer_context(
                 "generic.developer_instructions",
                 "host_skills.instructions",
                 "permissions.instructions",
+                *extra_kinds,
             ],
             "content_item_metadata": [
                 {
@@ -485,12 +498,13 @@ def test_codex_seal_checks_the_native_chat_developer_context(
                     }
                 },
                 {"provenance": {"type": "skills"}},
-                {"provenance": {"type": "harness", "hook": False}},
+                harness,
+                *extra_sources,
             ],
         },
     )
     _ = path.write_text("".join(json.dumps(row) + "\n" for row in (header, start, context, *turn)))
-    if additional_requirements:
+    if additional_requirements or recommendations in ("wrong_source", "missing_mode"):
         with pytest.raises(CodexOwnerRecordError, match="submitted input"):
             _ = prove_codex_owner_turn(home, _SESSION, _TURN, _KEY)
     else:
