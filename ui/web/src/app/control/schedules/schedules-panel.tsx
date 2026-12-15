@@ -15,6 +15,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useBrowser } from "@/lib/browser/browser-provider";
+import type { NodeSchedulesSnapshot, ScheduleSummary } from "@/lib/contracts/types";
 import { errMsg } from "@/lib/contracts/errors";
 import { cn } from "@/lib/format/utils";
 import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
@@ -22,7 +23,7 @@ import { useStore } from "@/lib/state/store";
 import { useApi } from "@/lib/transport/transport-context";
 
 import { useSectionVisible } from "../visibility";
-import { ScheduleRow } from "./_schedule_components";
+import { nodeScheduleTarget, ScheduleRow, scheduleRowKey } from "./_schedule_components";
 
 const SCHEDULES_QUERY_KEY = ["schedules"] as const;
 type ScheduleFilter = "all" | "system" | "agent";
@@ -54,9 +55,13 @@ export function SchedulesPanel({
   const showToast = useStore((s) => s.showToast);
   const visible = useSectionVisible();
 
-  const { data: schedules, isLoading, error } = useQuery({
+  const { data: snapshot, isLoading, error } = useQuery({
     queryKey: SCHEDULES_QUERY_KEY,
-    queryFn: client.listSchedules,
+    queryFn: async ({ signal }): Promise<NodeSchedulesSnapshot> => {
+      if (client.nodeSchedules) return client.nodeSchedules.list(signal);
+      const list = await client.listSchedules();
+      return { observed_at: "", schedules: list, unavailable_nodes: [] };
+    },
     refetchInterval: 15_000,
     enabled: visible,
   });
@@ -67,22 +72,38 @@ export function SchedulesPanel({
   const onErr = (verb: string) => (err: unknown) => showToast(`${verb} failed: ${errMsg(err)}`);
 
   const deleteMutation = useMutation({
-    mutationFn: (id: number) => client.deleteSchedule(id),
+    mutationFn: (schedule: ScheduleSummary) => {
+      const target = nodeScheduleTarget(schedule);
+      if (client.nodeSchedules && target !== null) return client.nodeSchedules.delete(target);
+      return client.deleteSchedule(schedule.id);
+    },
     onSuccess: invalidate,
     onError: onErr("Delete"),
   });
   const startMutation = useMutation({
-    mutationFn: (id: number) => client.startSchedule(id),
+    mutationFn: (schedule: ScheduleSummary): Promise<ScheduleSummary> => {
+      const target = nodeScheduleTarget(schedule);
+      if (client.nodeSchedules && target !== null) return client.nodeSchedules.start(target);
+      return client.startSchedule(schedule.id);
+    },
     onSuccess: invalidate,
     onError: onErr("Start"),
   });
   const stopMutation = useMutation({
-    mutationFn: (id: number) => client.stopSchedule(id),
+    mutationFn: (schedule: ScheduleSummary): Promise<ScheduleSummary> => {
+      const target = nodeScheduleTarget(schedule);
+      if (client.nodeSchedules && target !== null) return client.nodeSchedules.stop(target);
+      return client.stopSchedule(schedule.id);
+    },
     onSuccess: invalidate,
     onError: onErr("Stop"),
   });
   const runNowMutation = useMutation({
-    mutationFn: (id: number) => client.restartSchedule(id),
+    mutationFn: (schedule: ScheduleSummary): Promise<ScheduleSummary> => {
+      const target = nodeScheduleTarget(schedule);
+      if (client.nodeSchedules && target !== null) return client.nodeSchedules.runNow(target);
+      return client.restartSchedule(schedule.id);
+    },
     onSuccess: () => {
       invalidate();
       showToast(t("triggered"));
@@ -102,12 +123,15 @@ export function SchedulesPanel({
   const deepLinkId = focusedScheduleId ?? urlDeepLinkId;
   const [userExpanded, setUserExpanded] = useState<{
     forTarget: number | null;
-    id: number | null;
+    key: string | null;
   } | null>(null);
-  const expandedId =
-    userExpanded !== null && userExpanded.forTarget === deepLinkId
-      ? userExpanded.id
-      : deepLinkId;
+  const isRowExpanded = (schedule: ScheduleSummary) => {
+    const key = scheduleRowKey(schedule);
+    if (userExpanded !== null && userExpanded.forTarget === deepLinkId) {
+      return userExpanded.key === key;
+    }
+    return deepLinkId !== null && schedule.id === deepLinkId;
+  };
   const highlightedId = deepLinkId;
   const [filter, setFilter] = useState<ScheduleFilter>("all");
 
@@ -118,7 +142,7 @@ export function SchedulesPanel({
       </div>
     );
   }
-  if (error && !schedules) {
+  if (error && !snapshot) {
     return (
       <div className={cn("p-8 justify-center", FLEX)}>
         <InlineError>{t("couldntLoad")}</InlineError>
@@ -126,6 +150,8 @@ export function SchedulesPanel({
     );
   }
 
+  const schedules = snapshot?.schedules;
+  const unavailableNodes = snapshot?.unavailable_nodes ?? [];
   const registered = (schedules ?? []).filter(
     (schedule) => schedule.status !== "completed" && schedule.status !== "cancelled",
   );
@@ -158,6 +184,15 @@ export function SchedulesPanel({
         </div>
       </div>
 
+      {unavailableNodes.length > 0 && (
+        <p
+          role="status"
+          className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+        >
+          {t("unavailableHosts", { hosts: unavailableNodes.join(", ") })}
+        </p>
+      )}
+
       {shown.length === 0 ? (
         <p className="text-xs text-muted-foreground py-4 text-center">{t("noSchedules")}</p>
       ) : (
@@ -176,36 +211,38 @@ export function SchedulesPanel({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {shown.map((s) => (
-                <ScheduleRow
-                  key={s.id}
-                  schedule={s}
-                  highlighted={highlightedId === s.id}
-                  pending={[startMutation, stopMutation, runNowMutation, deleteMutation].some(
-                    (mutation) => mutation.isPending && mutation.variables === s.id,
-                  )}
-                  expanded={expandedId === s.id}
-                  onExpand={() =>
-                    setUserExpanded((prev) => {
-                      const current =
-                        prev !== null && prev.forTarget === deepLinkId ? prev.id : deepLinkId;
-                      return {
+              {shown.map((s) => {
+                const rowKey = scheduleRowKey(s);
+                const expanded = isRowExpanded(s);
+                return (
+                  <ScheduleRow
+                    key={rowKey}
+                    schedule={s}
+                    highlighted={highlightedId === s.id}
+                    pending={[startMutation, stopMutation, runNowMutation, deleteMutation].some(
+                      (mutation) =>
+                        mutation.isPending &&
+                        scheduleRowKey(mutation.variables) === rowKey,
+                    )}
+                    expanded={expanded}
+                    onExpand={() =>
+                      setUserExpanded({
                         forTarget: deepLinkId,
-                        id: current === s.id ? null : s.id,
-                      };
-                    })
-                  }
-                  onToggle={() =>
-                    (s.enabled ? stopMutation : startMutation).mutate(s.id)
-                  }
-                  onRunNow={() => runNowMutation.mutate(s.id)}
-                  onDelete={() => {
-                    if (window.confirm(t("deleteConfirm", { name: s.name }))) {
-                      deleteMutation.mutate(s.id);
+                        key: expanded ? null : rowKey,
+                      })
                     }
-                  }}
-                />
-              ))}
+                    onToggle={() =>
+                      (s.enabled ? stopMutation : startMutation).mutate(s)
+                    }
+                    onRunNow={() => runNowMutation.mutate(s)}
+                    onDelete={() => {
+                      if (window.confirm(t("deleteConfirm", { name: s.name }))) {
+                        deleteMutation.mutate(s);
+                      }
+                    }}
+                  />
+                );
+              })}
             </TableBody>
           </Table>
         </div>

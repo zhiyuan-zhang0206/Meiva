@@ -178,6 +178,42 @@ def advance_owner_schedule(
     return updated
 
 
+def set_owner_schedule_enabled(
+    conn: Connection,
+    definition: OwnerScheduleDefinition,
+    *,
+    enabled: bool,
+    now: datetime,
+) -> OwnerScheduleDefinition:
+    if not conn.in_transaction:
+        raise RuntimeError("schedule update must share the owner transaction")
+    if now.utcoffset() is None:
+        raise ValueError("schedule update requires an aware timestamp")
+    if definition.enabled == enabled:
+        return definition
+    if not enabled:
+        next_launch = None
+    elif definition.trigger_kind == "at":
+        next_launch = definition.run_at
+    else:
+        next_launch = definition.recurring().next_launch(
+            now=now, cluster_timezone=definition.timezone
+        )
+    updated = definition.model_copy(update={"enabled": enabled, "next_launch_at": next_launch})
+    cursor = conn.execute(
+        "UPDATE owner_schedule_definitions SET definition_json = ? "
+        "WHERE schedule_id = ? AND definition_json = ?",
+        (
+            updated.model_dump_json(exclude_unset=True),
+            definition.schedule_id,
+            definition.model_dump_json(exclude_unset=True),
+        ),
+    )
+    if cursor.rowcount != 1:
+        raise RuntimeError("schedule definition changed before state update")
+    return updated
+
+
 def _has_schema(conn: Connection) -> bool:
     return object_of(
         conn.execute(

@@ -26,6 +26,7 @@ from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 from .chat_view import node_chat_view_router
 from .live_chat import stream_live_chat
 from .live_labels import LiveChatLabels
+from .schedules import node_schedules_router
 from .session import NodeSessions
 from .status import live_node_status_router
 
@@ -387,6 +388,7 @@ def create_browser_app(
     app.include_router(_agent_routes(sessions, call_owner))
     app.include_router(node_chat_view_router(sessions, call_owner))
     app.include_router(live_node_status_router(sessions.authenticate, call_owner))
+    app.include_router(node_schedules_router(sessions.authenticate, call_owner))
     for extra in extra_routers:
         app.include_router(extra)
 

@@ -406,6 +406,11 @@ class NodeConfig(StrictJSON):
             return self.claude
         return None
 
+    def available_harnesses(self) -> tuple[str, ...]:
+        return tuple(
+            h.value for h in Harness if h is Harness.MEIVA or self.executable_for(h) is not None
+        )
+
     def approved_schedule_targets(self) -> tuple[ScheduleMessageTarget, ...]:
         bindings = [entry.schedule_message_targets for entry in self.agents]
         if self.machine_schedules is not None:

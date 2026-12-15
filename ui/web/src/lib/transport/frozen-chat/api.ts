@@ -5,6 +5,7 @@ import { createApi, type Api } from "../gateway/api-factory";
 import { createHttp } from "../gateway/http";
 import { ApiError } from "../gateway/plans";
 import { readNodeBalances, readNodeUsage, readNodeStatus } from "./status";
+import { createNodeSchedulesClient } from "./schedules";
 import { createLiveChatClient, INBOX_REJECTED_BEFORE_ADMISSION, LIVE_ROSTER, type LiveChatClient } from "./live";
 import { readLiveChatStream, type LiveChatFrame } from "./live-stream";
 import type { LiveChatAgent } from "./live-wire";
@@ -58,6 +59,7 @@ async function readSigned(transport: HttpTransport, path: string, origin: string
     const details = typeof issue === "object" && issue !== null && !Array.isArray(issue) ? issue : undefined;
     const code = details && "code" in details ? details.code : undefined;
     const files = /\/files\/(?:list|content|raw)\?/.test(path);
+    const schedules = path.startsWith("/api/node/schedules");
     const message = code === "file_is_directory" ? "Directories cannot be opened as a file." :
       code === "file_outside_scope" ? "This file is outside the permitted access scope." :
       code === "file_source_unavailable" ? "The source of this file link is unavailable." :
@@ -65,10 +67,10 @@ async function readSigned(transport: HttpTransport, path: string, origin: string
       code === "request_verification_failed" ? "The node could not verify the Chat request." :
       response.status === 401 ? "Sign in to view these conversations." :
       response.status === 403 ? (files ? "This file is outside the permitted access scope." : "This Chat request is not permitted.") :
-      response.status === 404 ? (files ? "File not found." : "The requested Chat resource is unavailable.") :
-      response.status === 409 ? "The agent's placement changed. Refresh the conversation and try again." :
-      response.status === 503 ? "The agent's host is temporarily unreachable." :
-      response.status === 400 || response.status === 422 ? "The Chat request contains invalid data." :
+      response.status === 404 ? (files ? "File not found." : schedules ? "Schedule not found." : "The requested Chat resource is unavailable.") :
+      response.status === 409 ? (schedules ? "This schedule cannot be modified in its current state." : "The agent's placement changed. Refresh the conversation and try again.") :
+      response.status === 503 ? (schedules ? "The schedule's host is temporarily unreachable." : "The agent's host is temporarily unreachable.") :
+      response.status === 400 || response.status === 422 ? (schedules ? "The schedule request contains invalid data." : "The Chat request contains invalid data.") :
       "The node could not complete the Chat request.";
     const retryable = path === LIVE_ROSTER && details && "retryable" in details ? details.retryable : undefined;
     const errorCode = proven ? INBOX_REJECTED_BEFORE_ADMISSION : code;
@@ -80,7 +82,7 @@ async function readSigned(transport: HttpTransport, path: string, origin: string
   return response.json();
 }
 
-export function createFrozenChatApi(transport: HttpTransport, sessionInvalid: () => void, browserOrigin: () => string): Api & { readonly liveChat: LiveChatClient; readonly nodeStatus: NonNullable<Api["nodeStatus"]> } {
+export function createFrozenChatApi(transport: HttpTransport, sessionInvalid: () => void, browserOrigin: () => string): Api & { readonly liveChat: LiveChatClient; readonly nodeStatus: NonNullable<Api["nodeStatus"]>; readonly nodeSchedules: NonNullable<Api["nodeSchedules"]> } {
   let session: NodeSession | null = null;
   let sessionRevision = 0;
   const closedApi = createApi(createHttp({
@@ -123,6 +125,7 @@ export function createFrozenChatApi(transport: HttpTransport, sessionInvalid: ()
   }
 
   const liveChat = createLiveChatClient(authorized, requestLive, watchLive);
+  const nodeSchedules = createNodeSchedulesClient(requestLive);
 
   async function resumeSession(origin: string, revision: number): Promise<NodeSession | null> {
     const reply = await readSigned(transport, `${AUTH}/check`, origin);
@@ -142,6 +145,10 @@ export function createFrozenChatApi(transport: HttpTransport, sessionInvalid: ()
   return {
     ...closedApi,
     liveChat,
+    nodeSchedules,
+    async listSchedules() {
+      return [...(await nodeSchedules.list()).schedules];
+    },
     nodeStatus: {
       async read(signal) {
         return readNodeStatus(await requestLive(`${STATUS}/live`, signal));

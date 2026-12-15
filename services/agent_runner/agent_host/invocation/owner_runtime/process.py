@@ -17,7 +17,6 @@ from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.daemon.health import start_health_server, stop_health_server
 from base.native_process.loaded_commit import LoadedCommit
-from base.paths import memory_dir
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 from services.agent_runner.browser_http.server import (
     BrowserListenerConfig,
@@ -54,6 +53,7 @@ from .interactions.steps import OwnerSteps
 from .interactions.timeline_turn import timeline_sender_lookup
 from .owner_sdk import OwnerSDKServer, owner_sdk_socket_path, serve_owner_sdk
 from .peer.agent_calls import AgentPeerCalls
+from .peer.listener import PeerRoute
 from .peer.live_chat import LiveChatWatch
 from .peer.operator_activity import OperatorActivity, WorkerIdentity, managed_worker
 from .peer.operator_relay import OperatorRelay, configure_operator_peers
@@ -62,35 +62,19 @@ from .peer.owner_status import host_status
 from .peer.peer_worker import PeerWorker, serve_peer_worker, start_peer_worker
 from .peer.queue_workers import QueueWake, run_outbox, sweep_queues
 from .provider_settings import harness_config, harness_configs_for, initial_known_principals
-from .provision import ProvisionedNode, ensure_placement_directory, provision
+from .provision import ProvisionedNode, ensure_placement_directory, provision, vault_memory_root
 from .routes import LocalRoutes, local_operator_routes, operator_worker_identities
 from .schedules import (
     ScheduleLaunch,
     machine_grants,
     require_machine_routes,
     send_machine_schedule,
-    start_schedule_tasks,
+    start_host_schedules,
 )
 
 _log = logging.getLogger(__name__)
 _SQLITE_TIMEOUT_S = 5.0
 _PEER_TIMEOUT_S = 5.0
-
-
-def _available_harnesses(config: NodeConfig) -> tuple[str, ...]:
-    return tuple(
-        h.value for h in Harness if h is Harness.MEIVA or config.executable_for(h) is not None
-    )
-
-
-def _resolve_memory_root(home: Path, user_home: Path) -> Path:
-    local_mem = home / "vault" / "memory"
-    if local_mem.is_dir():
-        return local_mem
-    user_mem = user_home / ".meiva" / "vault" / "memory"
-    if user_mem.is_dir():
-        return user_mem
-    return memory_dir(home=home)
 
 
 class _NativeTurnGraph(Protocol):
@@ -532,13 +516,20 @@ async def _run_live_services(
             peer_status=live_status.peer,
             managed_births=usage.births,
             configured_agents=config.agents,
-            available_harnesses=_available_harnesses(config),
-            memory_root=_resolve_memory_root(home, process.user_home),
+            available_harnesses=config.available_harnesses(),
+            memory_root=vault_memory_root(home, process.user_home),
             memory_search_uri=config.memory_search_uri,
         )
         await asyncio.to_thread(mcp_bridge.seed_sync_state)
         if sdk is not None:
             sdk.register_external_bridge(mcp_bridge)
+        sender_lookup = timeline_sender_lookup(
+            config.agents,
+            usage.births,
+            provisioned.aliases,
+            birth_service,
+            external_lookup=mcp_bridge.lookup_external_sender,
+        )
         local_routes = LocalRoutes(
             writes,
             turns,
@@ -552,13 +543,7 @@ async def _run_live_services(
             aliases=provisioned.aliases,
             managed_births=usage.births,
             lookup_number=None if birth_service is None else birth_service.lookup,
-            sender_lookup=timeline_sender_lookup(
-                config.agents,
-                usage.births,
-                provisioned.aliases,
-                birth_service,
-                external_lookup=mcp_bridge.lookup_external_sender,
-            ),
+            sender_lookup=sender_lookup,
             watch=watch,
             workspaces={entry.agent: entry.workspace for entry in config.agents},
             linked_files=process.linked_files,
@@ -578,7 +563,7 @@ async def _run_live_services(
             worker_identities,
             shells.active_count,
         )
-        operator_workers, operator_relay = configure_operator_peers(
+        op_workers, op_relay = configure_operator_peers(
             config,
             writes,
             provisioned.trust,
@@ -591,13 +576,30 @@ async def _run_live_services(
         async def read_usage(raw: bytes) -> tuple[int, bytes, str]:
             return await usage.activity.read(raw, turns.running_count)
 
+        sched_http, sched_peer = start_host_schedules(
+            tasks,
+            writes,
+            config,
+            process.schedules,
+            process.clock.now,
+            {agent: entry.workspace for agent, entry in harness.settings.items()},
+            stop,
+            delivery=delivery,
+            sdk=sdk,
+            peer=peer,
+            agents=lambda: tuple(provider_roster),
+            agent_alias=lambda agent: sender_lookup(agent)[1],
+            external_bridge=mcp_bridge,
+        )
+
         extra_routes = {
-            **local_operator_routes(local_routes, delivery, operator_relay),
+            **local_operator_routes(local_routes, delivery, op_relay),
             ("POST", OWNER_ACTIVITY_PATH): read_usage,
             ("POST", RUNTIME_PATH): runtime_route(
                 harness, provider_roster, worker_identities, provisioned.aliases, birth_service
             ),
             **live_status.routes(),
+            **sched_http,
         }
         server = await start_health_server(
             "agent_host",
@@ -630,20 +632,8 @@ async def _run_live_services(
         )
         _ = tasks.create_task(mcp_bridge.hub.run_webhook_worker(stop))
         _ = tasks.create_task(mcp_bridge.run_schedule_loop(stop, poll_s=config.poll_s))
-        start_schedule_tasks(
-            tasks,
-            writes,
-            config,
-            process.schedules,
-            process.clock.now,
-            {agent: entry.workspace for agent, entry in harness.settings.items()},
-            stop,
-            delivery=delivery,
-            sdk=sdk,
-            machine_peer=None if peer is None else peer.machine,
-        )
         _start_peer_tasks(
-            tasks, peer, home, process, stop, operator_relay, operator_workers, mcp_bridge
+            tasks, peer, home, process, stop, op_relay, op_workers, mcp_bridge, sched_peer
         )
         _ = await stop.wait()
         await listeners.aclose()
@@ -660,10 +650,12 @@ def _start_peer_tasks(
     operator: OperatorRelay | None,
     workers: OperatorWorkersPeer | None,
     mcp_bridge: HostExternalMcpBridge,
+    schedule_peer_routes: tuple[PeerRoute, ...],
 ) -> None:
     if peer is None:
         return
     poll_s = process.config.poll_s
+    peer_extra_routes = (mcp_bridge.sync_route(), *schedule_peer_routes)
     _ = tasks.create_task(
         serve_peer_worker(
             peer,
@@ -674,7 +666,7 @@ def _start_peer_tasks(
             operator=operator,
             workers=workers,
             clock=process.clock.now,
-            extra_routes=(mcp_bridge.sync_route(),),
+            extra_routes=peer_extra_routes,
         )
     )
     _ = tasks.create_task(mcp_bridge.run_host_sync(peer, stop))
