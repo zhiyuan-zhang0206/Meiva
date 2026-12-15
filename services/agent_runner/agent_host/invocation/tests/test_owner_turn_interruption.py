@@ -68,8 +68,8 @@ from services.agent_runner.agent_host.invocation.provider.claude_record import (
 from services.agent_runner.agent_host.invocation.provider.owner_turn import OwnerHarnessConfig
 
 _LEGACY_TURNS = """
-CREATE TABLE owner_turns (
-    inbox_id INTEGER PRIMARY KEY REFERENCES owner_inbox (id),
+CREATE TABLE host_turns (
+    inbox_id INTEGER PRIMARY KEY REFERENCES host_inbox (id),
     inbox_operation_id TEXT NOT NULL UNIQUE CHECK (length(inbox_operation_id) = 64),
     receipt_digest TEXT NOT NULL CHECK (length(receipt_digest) = 64),
     generation INTEGER NOT NULL CHECK (generation >= 0),
@@ -327,22 +327,22 @@ async def test_offline_interruption_preserves_receipt_and_resumes_only_new_input
 ) -> None:
     writes, request, previous_receipt = await _seed(tmp_path, legacy=legacy)
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = conn.execute("CREATE INDEX turn_status_lookup ON owner_turns(status)")
+        _ = conn.execute("CREATE INDEX turn_status_lookup ON host_turns(status)")
         _ = conn.execute("""
-            CREATE TRIGGER preserve_completed_turn BEFORE UPDATE ON owner_turns
+            CREATE TRIGGER preserve_completed_turn BEFORE UPDATE ON host_turns
             WHEN OLD.status = 'completed' BEGIN SELECT RAISE(ABORT, 'completed turn is sealed'); END
         """)
         _ = conn.execute("""
-            CREATE TABLE owner_turn_cancel_requests (
-                inbox_id INTEGER PRIMARY KEY REFERENCES owner_turns(inbox_id)
+            CREATE TABLE host_turn_cancel_requests (
+                inbox_id INTEGER PRIMARY KEY REFERENCES host_turns(inbox_id)
             ) STRICT
         """)
-        _ = conn.execute("INSERT INTO owner_turn_cancel_requests VALUES (?)", (request.inbox_id,))
+        _ = conn.execute("INSERT INTO host_turn_cancel_requests VALUES (?)", (request.inbox_id,))
         if legacy:
             with pytest.raises(IntegrityError, match="CHECK"):
                 _ = conn.execute(
                     """
-                    UPDATE owner_turns SET status='failed', failure_reason='interrupted'
+                    UPDATE host_turns SET status='failed', failure_reason='interrupted'
                     WHERE inbox_id=?
                 """,
                     (request.inbox_id,),
@@ -387,7 +387,7 @@ async def test_automatic_interruption_preserves_legacy_work_and_timing(
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         _ = conn.execute(_LEGACY_TURNS)
         if upgrade_blocked:
-            _ = conn.execute("CREATE VIEW turn_view AS SELECT inbox_id FROM owner_turns")
+            _ = conn.execute("CREATE VIEW turn_view AS SELECT inbox_id FROM host_turns")
     first = writes.accept(_inbound("previous sealed input")).receipt
     interrupted = writes.accept(_inbound("stop without projection")).receipt
     successor = writes.accept(_inbound("next input")).receipt
@@ -485,14 +485,14 @@ def _assert_original(writes: OwnerLocalWrites, request: AgyTurnInterruption) -> 
         assert object_of(
             conn.execute(
                 """
-            SELECT status,failure_reason FROM owner_turns WHERE inbox_id=?
+            SELECT status,failure_reason FROM host_turns WHERE inbox_id=?
         """,
                 (request.inbox_id,),
             ).fetchone
         ) == ("reconciliation_required", "execution_uncertain")
         assert object_of(
             conn.execute("""
-            SELECT sql FROM sqlite_schema WHERE name='owner_turns'
+            SELECT sql FROM sqlite_schema WHERE name='host_turns'
         """).fetchone
         ) == (_LEGACY_TURNS.lstrip(),)
 
@@ -510,8 +510,8 @@ async def test_writer_isolation_and_background_are_required(tmp_path: Path) -> N
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         release_provider_writer(conn, writer=OTHER_AGENT, generation=0)
         acquire_provider_writer(conn, writer=request.writer, generation=0)
-        _ = conn.execute("CREATE TABLE owner_agy_background_uncertain (unconfirmed INTEGER)")
-        _ = conn.execute("INSERT INTO owner_agy_background_uncertain VALUES (1)")
+        _ = conn.execute("CREATE TABLE host_agy_background_uncertain (unconfirmed INTEGER)")
+        _ = conn.execute("INSERT INTO host_agy_background_uncertain VALUES (1)")
     with pytest.raises(ValueError, match="unconfirmed background"):
         _ = interrupt_unknown_agy_turn(writes, request, verify_isolation=_verify_isolation)
     _assert_original(writes, request)
@@ -523,7 +523,7 @@ async def test_interruption_rolls_back_settlement_and_schema_on_release_failure(
     writes, request, _ = await _seed(tmp_path)
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         _ = conn.execute("""
-            CREATE TRIGGER block_provider_release BEFORE DELETE ON owner_provider_writer
+            CREATE TRIGGER block_provider_release BEFORE DELETE ON host_provider_writer
             BEGIN SELECT RAISE(ABORT, 'fixture blocks release'); END
         """)
     with pytest.raises(IntegrityError, match="blocks release"):
@@ -546,3 +546,97 @@ async def test_concurrent_maintenance_settles_once(tmp_path: Path) -> None:
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert list(pool.map(interrupt, (writes, other))).count(OwnerTurnStatus.FAILED) == 1
+
+
+def test_pre_interruption_owner_turns_migrates_and_upgrades_cleanly(tmp_path: Path) -> None:
+    from base.db.sqlite.agent_migration import migrate_agent_db
+    from base.db.sqlite.write import read_transaction, write_transaction
+    from services.agent_runner.agent_host.invocation.owner_turn_store import (
+        upgrade_turn_schema_for_interruption,
+    )
+
+    db_path = tmp_path / "legacy-pre-interruption.db"
+    origin = signed_origin()
+    with write_transaction(db_path, darwin=False, timeout_s=5.0) as conn:
+        # domain-owner-ok: sqlite migration from legacy owner schema
+        _ = conn.executescript(
+            """
+            CREATE TABLE agent_publications (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                source_key TEXT NOT NULL UNIQUE,
+                runtime_source_key BLOB,
+                mode TEXT NOT NULL,
+                content TEXT,
+                suggestions TEXT NOT NULL DEFAULT '[]',
+                created_at TEXT NOT NULL
+            ) STRICT;
+            CREATE TABLE owner_inbox (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                inbox_operation_id TEXT NOT NULL UNIQUE,
+                principal TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                content TEXT NOT NULL,
+                payload_json TEXT
+            ) STRICT;
+            INSERT INTO owner_inbox (id, inbox_operation_id, principal, kind, content)
+            VALUES (1, '1111111111111111111111111111111111111111111111111111111111111111', 'operator:c', 'chat', 'hi');
+            """
+        )
+        # domain-owner-ok: sqlite migration from legacy owner schema
+        legacy_turns = _LEGACY_TURNS.replace("host_turns", "owner_turns").replace(
+            "host_inbox", "owner_inbox"
+        )
+        _ = conn.execute(legacy_turns)
+        # domain-owner-ok: sqlite migration from legacy owner schema
+        _ = conn.executescript(
+            """
+            INSERT INTO owner_turns (inbox_id, inbox_operation_id, receipt_digest, generation, status, failure_reason)
+            VALUES (
+                1,
+                '1111111111111111111111111111111111111111111111111111111111111111',
+                '2222222222222222222222222222222222222222222222222222222222222222',
+                0,
+                'reconciliation_required',
+                'execution_uncertain'
+            );
+            CREATE TABLE placement_link (
+                generation INTEGER PRIMARY KEY CHECK (generation >= 0),
+                digest TEXT NOT NULL,
+                owner_node TEXT NOT NULL,
+                payload BLOB NOT NULL,
+                signature BLOB NOT NULL,
+                evidence_digest TEXT NOT NULL
+            ) STRICT;
+            CREATE TABLE owner_authority (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                cluster_id TEXT NOT NULL,
+                agent TEXT NOT NULL,
+                generation INTEGER REFERENCES placement_link(generation),
+                status TEXT
+            ) STRICT;
+            """
+        )
+        _ = conn.execute(
+            "INSERT INTO placement_link VALUES (0, ?, 'mini', ?, ?, 'ev')",
+            (origin.digest(), origin.signing_bytes(), origin.signature),
+        )
+        # domain-owner-ok: sqlite migration from legacy owner schema
+        _ = conn.execute(
+            "INSERT INTO owner_authority VALUES (1, ?, ?, 0, 'active')",
+            (CLUSTER, str(AGENT)),
+        )
+
+    with write_transaction(db_path, darwin=False, timeout_s=5.0) as conn:
+        assert migrate_agent_db(conn)
+        upgrade_turn_schema_for_interruption(conn)
+        upgrade_turn_schema_for_interruption(conn)
+        _ = conn.execute(
+            "UPDATE host_turns SET status = 'failed', failure_reason = 'interrupted' WHERE inbox_id = 1"
+        )
+
+    with read_transaction(db_path, timeout_s=5.0) as conn:
+        assert conn.execute("SELECT status, failure_reason FROM host_turns").fetchall() == [
+            ("failed", "interrupted")
+        ]
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]

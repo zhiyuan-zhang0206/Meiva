@@ -1,4 +1,5 @@
-exports = ["write.py"]
+exports = ["agent_migration.py", "write.py"]
 
 [uses]
-"tests" = ["write.py"]
+"agent_migration.py" = ["write.py"]
+"tests" = ["agent_migration.py", "write.py"]

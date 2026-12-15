@@ -174,13 +174,13 @@ async def _assert_question_scope(client: httpx.AsyncClient, database: Path) -> N
     with read_transaction(database, timeout_s=3) as conn:
         outcomes = object_of(
             conn.execute(
-                "SELECT group_concat(resolution, ',') FROM owner_questions ORDER BY id"
+                "SELECT group_concat(resolution, ',') FROM host_questions ORDER BY id"
             ).fetchone
         )
         assert outcomes == ("skipped,answered,withdrawn",)
         inbox = object_of(
             conn.execute(
-                "SELECT COUNT(*) FROM owner_inbox WHERE content LIKE 'Re: question%'"
+                "SELECT COUNT(*) FROM host_inbox WHERE content LIKE 'Re: question%'"
             ).fetchone
         )
         assert inbox == (1,)
@@ -351,7 +351,7 @@ def _switch_to_codex(target: Path, owner: Path, newest: int) -> None:
     with read_transaction(database, timeout_s=3) as conn:
         key = object_of(
             conn.execute(
-                "SELECT inbox_operation_id FROM owner_turns WHERE inbox_id=?", (newest,)
+                "SELECT inbox_operation_id FROM host_turns WHERE inbox_id=?", (newest,)
             ).fetchone
         )
     assert isinstance(key, tuple)
@@ -359,7 +359,7 @@ def _switch_to_codex(target: Path, owner: Path, newest: int) -> None:
     result = _codex_fixture_head(directory, operation)
     with write_transaction(database, darwin=False, timeout_s=3) as conn:
         _ = conn.execute(
-            "UPDATE owner_turns SET result_json=? WHERE inbox_id=? AND publication_id IS NULL",
+            "UPDATE host_turns SET result_json=? WHERE inbox_id=? AND publication_id IS NULL",
             (result.model_dump_json(), newest),
         )
     _ = owner.write_text(json.dumps(config))

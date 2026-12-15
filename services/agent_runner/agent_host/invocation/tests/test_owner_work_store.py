@@ -40,8 +40,8 @@ def test_owner_work_steps_are_scoped_ordered_and_durable(tmp_path: Path) -> None
     with closing(sqlite3.connect(database)) as conn:
         assert read_work_steps(conn, 5, [11]) == {}
         with conn:
-            _ = conn.execute("CREATE TABLE owner_turns (inbox_id INTEGER PRIMARY KEY)")
-            _ = conn.execute("INSERT INTO owner_turns (inbox_id) VALUES (11), (12)")
+            _ = conn.execute("CREATE TABLE host_turns (inbox_id INTEGER PRIMARY KEY)")
+            _ = conn.execute("INSERT INTO host_turns (inbox_id) VALUES (11), (12)")
             assert write_work_step(conn, 5, 11, first)
             assert write_work_step(conn, 5, 11, second)
             assert not write_work_step(conn, 5, 11, first)
@@ -63,11 +63,11 @@ def test_owner_work_steps_sort_by_ordinal_and_migrate_legacy_table(tmp_path: Pat
     tool_done = tool.model_copy(update={"activity_pending": None})
     with closing(sqlite3.connect(database)) as conn:
         with conn:
-            _ = conn.execute("CREATE TABLE owner_turns (inbox_id INTEGER PRIMARY KEY)")
-            _ = conn.execute("INSERT INTO owner_turns (inbox_id) VALUES (1)")
+            _ = conn.execute("CREATE TABLE host_turns (inbox_id INTEGER PRIMARY KEY)")
+            _ = conn.execute("INSERT INTO host_turns (inbox_id) VALUES (1)")
             _ = conn.execute("""
-                CREATE TABLE owner_turn_work_items (
-                    inbox_id INTEGER NOT NULL REFERENCES owner_turns(inbox_id),
+                CREATE TABLE host_turn_work_items (
+                    inbox_id INTEGER NOT NULL REFERENCES host_turns(inbox_id),
                     generation INTEGER NOT NULL,
                     item_id TEXT NOT NULL,
                     item_json TEXT NOT NULL,
@@ -75,7 +75,7 @@ def test_owner_work_steps_sort_by_ordinal_and_migrate_legacy_table(tmp_path: Pat
                 ) STRICT
             """)
             _ = conn.execute(
-                "INSERT INTO owner_turn_work_items VALUES (1, 0, ?, ?)",
+                "INSERT INTO host_turn_work_items VALUES (1, 0, ?, ?)",
                 (tool.item_id, tool.model_dump_json(exclude_none=True)),
             )
         assert read_work_steps(conn, 0, [1]) == {1: (tool,)}

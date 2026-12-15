@@ -14,6 +14,7 @@ from uuid import UUID
 from langchain_core.messages import AIMessage, BaseMessage
 
 from base.api_contracts.web.statistics import AgentCost, StatsWindowHours
+from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.content import message_addl_kwargs
@@ -46,7 +47,7 @@ _log = logging.getLogger(__name__)
 _BACKFILL_BATCH_LIMIT = 256
 
 _LEDGER_SCHEMA = """
-CREATE TABLE IF NOT EXISTS owner_llm_usage_ledger (
+CREATE TABLE IF NOT EXISTS host_llm_usage_ledger (
     call_id TEXT PRIMARY KEY,
     turn_inbox_id INTEGER NOT NULL,
     occurred_at TEXT NOT NULL,
@@ -65,16 +66,16 @@ CREATE TABLE IF NOT EXISTS owner_llm_usage_ledger (
 ) STRICT
 """
 _LEDGER_INDEX = """
-CREATE INDEX IF NOT EXISTS idx_owner_llm_usage_ledger_occurred_at
-    ON owner_llm_usage_ledger (occurred_at)
+CREATE INDEX IF NOT EXISTS idx_host_llm_usage_ledger_occurred_at
+    ON host_llm_usage_ledger (occurred_at)
 """
 _INDEXED_SCHEMA = """
-CREATE TABLE IF NOT EXISTS owner_llm_usage_indexed_turns (
+CREATE TABLE IF NOT EXISTS host_llm_usage_indexed_turns (
     inbox_id INTEGER PRIMARY KEY
 ) STRICT
 """
 _UPSERT_SQL = """
-INSERT INTO owner_llm_usage_ledger (
+INSERT INTO host_llm_usage_ledger (
     call_id, turn_inbox_id, occurred_at, billing_mode, model, calls,
     tokens_in, tokens_out, tokens_reasoning, cache_read,
     cache_write_5m, cache_write_1h, cache_write_30m, cost_usd, priced
@@ -93,7 +94,7 @@ SELECT
     COALESCE(SUM(CASE WHEN priced = 1 AND billing_mode = 'api' THEN cost_usd ELSE 0.0 END), 0.0),
     COALESCE(SUM(CASE WHEN priced = 0 AND billing_mode = 'subscription' THEN calls ELSE 0 END), 0),
     COALESCE(SUM(CASE WHEN priced = 0 AND billing_mode = 'api' THEN calls ELSE 0 END), 0)
-FROM owner_llm_usage_ledger
+FROM host_llm_usage_ledger
 """
 
 
@@ -107,6 +108,7 @@ def _table_exists(conn: Connection, name: str) -> bool:
 
 
 def ensure_usage_schema(conn: Connection) -> None:
+    _ = migrate_agent_db(conn)
     _ = conn.execute(_LEDGER_SCHEMA)
     _ = conn.execute(_LEDGER_INDEX)
     _ = conn.execute(_INDEXED_SCHEMA)
@@ -151,7 +153,7 @@ def mark_turns_indexed(conn: Connection, inbox_ids: Sequence[int]) -> None:
         return
     ensure_usage_schema(conn)
     _ = conn.executemany(
-        "INSERT INTO owner_llm_usage_indexed_turns (inbox_id) VALUES (?) "
+        "INSERT INTO host_llm_usage_indexed_turns (inbox_id) VALUES (?) "
         "ON CONFLICT (inbox_id) DO NOTHING",
         [(inbox_id,) for inbox_id in inbox_ids],
     )
@@ -162,10 +164,10 @@ def unindexed_settled_turns(
 ) -> tuple[tuple[OwnerTurnRecord, str | None], ...]:
     if not has_turn_schema(conn):
         return ()
-    has_indexed = _table_exists(conn, "owner_llm_usage_indexed_turns")
+    has_indexed = _table_exists(conn, "host_llm_usage_indexed_turns")
     where = (
         "WHERE status IN ('completed', 'failed') "
-        "AND inbox_id NOT IN (SELECT inbox_id FROM owner_llm_usage_indexed_turns)"
+        "AND inbox_id NOT IN (SELECT inbox_id FROM host_llm_usage_indexed_turns)"
         if has_indexed
         else "WHERE status IN ('completed', 'failed')"
     )
@@ -174,7 +176,7 @@ def unindexed_settled_turns(
             f"""
             SELECT inbox_id, inbox_operation_id, receipt_digest, generation, status,
                    result_json, publication_id, failure_reason
-            FROM owner_turns
+            FROM host_turns
             {where}
             ORDER BY inbox_id ASC
             LIMIT ?
@@ -225,16 +227,16 @@ def _decode_turn(row: object) -> OwnerTurnRecord:
 
 def earliest_activity_time(conn: Connection) -> datetime | None:
     candidates: list[datetime] = []
-    if _table_exists(conn, "owner_llm_usage_ledger"):
+    if _table_exists(conn, "host_llm_usage_ledger"):
         match object_of(
-            conn.execute("SELECT MIN(occurred_at) FROM owner_llm_usage_ledger").fetchone
+            conn.execute("SELECT MIN(occurred_at) FROM host_llm_usage_ledger").fetchone
         ):
             case (str() as raw,) if (parsed := _parse_iso(raw)) is not None:
                 candidates.append(parsed)
             case _:
                 pass
-    if _table_exists(conn, "owner_turn_timing"):
-        match object_of(conn.execute("SELECT MIN(started_at) FROM owner_turn_timing").fetchone):
+    if _table_exists(conn, "host_turn_timing"):
+        match object_of(conn.execute("SELECT MIN(started_at) FROM host_turn_timing").fetchone):
             case (str() as raw,) if (parsed := _parse_iso(raw)) is not None:
                 candidates.append(parsed)
             case _:
@@ -251,7 +253,7 @@ def query_usage_window(
 ) -> tuple[AgentCost, int | None]:
     now_utc = now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
     applied = _applied_window_hours(hours, now=now_utc, created_at=created_at)
-    if not _table_exists(conn, "owner_llm_usage_ledger"):
+    if not _table_exists(conn, "host_llm_usage_ledger"):
         return _empty_cost(), applied
 
     if hours is None:

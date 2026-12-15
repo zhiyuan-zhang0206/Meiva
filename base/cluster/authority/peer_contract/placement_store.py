@@ -22,6 +22,7 @@ from base.cluster.authority.peer_contract.placement import (
 from base.cluster.authority.peer_contract.sqlite_write import atomic_authority_write
 from base.cluster.authority.peer_contract.trust import ClusterTrust, PeerContractError, body_digest
 from base.cluster.authority.peer_contract.wire import decode_placement_link
+from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of, object_sequence
 
 __all__ = ["AgentAuthorityStore"]
@@ -35,19 +36,19 @@ class AgentAuthorityStore:
 
     def create_schema(self, connection: Connection) -> None:
         self._require_transaction(connection)
+        _ = migrate_agent_db(connection)
         _ = connection.execute("""
-            -- domain-owner-ok: SQLite table/column names (placement_link.owner_node, owner_authority) are preserved until Wave 2B migration
             CREATE TABLE IF NOT EXISTS placement_link (
                 generation INTEGER PRIMARY KEY CHECK (generation >= 0),
                 digest TEXT NOT NULL,
-                owner_node TEXT NOT NULL,
+                host_node TEXT NOT NULL,
                 payload BLOB NOT NULL,
                 signature BLOB NOT NULL,
                 evidence_digest TEXT NOT NULL
             ) STRICT
         """)
         _ = connection.execute("""
-            CREATE TABLE IF NOT EXISTS owner_authority (
+            CREATE TABLE IF NOT EXISTS host_authority (
                 singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
                 cluster_id TEXT NOT NULL,
                 agent TEXT NOT NULL,
@@ -57,7 +58,7 @@ class AgentAuthorityStore:
             ) STRICT
         """)
         _ = connection.execute(
-            "INSERT OR IGNORE INTO owner_authority (singleton, cluster_id, agent) VALUES (1, ?, ?)",
+            "INSERT OR IGNORE INTO host_authority (singleton, cluster_id, agent) VALUES (1, ?, ?)",
             (self.cluster_id, str(self.agent)),
         )
         _ = self.read(connection)
@@ -65,7 +66,7 @@ class AgentAuthorityStore:
     def read(self, connection: Connection) -> AuthorityState:
         self._require_transaction(connection)
         row = connection.execute(
-            "SELECT cluster_id, agent, generation, status FROM owner_authority WHERE singleton = 1"
+            "SELECT cluster_id, agent, generation, status FROM host_authority WHERE singleton = 1"
         )
         match object_of(row.fetchone):
             case (
@@ -172,7 +173,7 @@ class AgentAuthorityStore:
 
     def _read_prefix(self, connection: Connection) -> tuple[str | None, tuple[str, ...]]:
         rows = connection.execute(
-            "SELECT generation, digest, owner_node FROM placement_link ORDER BY generation"
+            "SELECT generation, digest, host_node FROM placement_link ORDER BY generation"
         )
         digests: list[str] = []
         head_host: str | None = None
@@ -203,7 +204,7 @@ class AgentAuthorityStore:
                 payload = link.signing_bytes()
                 _ = connection.execute(
                     "INSERT INTO placement_link "
-                    "(generation, digest, owner_node, payload, signature, evidence_digest) "
+                    "(generation, digest, host_node, payload, signature, evidence_digest) "
                     "VALUES (?, ?, ?, ?, ?, ?)",
                     (
                         link.generation,
@@ -215,7 +216,7 @@ class AgentAuthorityStore:
                     ),
                 )
             _ = connection.execute(
-                "UPDATE owner_authority SET generation = ?, status = ? WHERE singleton = 1",
+                "UPDATE host_authority SET generation = ?, status = ? WHERE singleton = 1",
                 (update.placement.generation, update.status.value),
             )
 

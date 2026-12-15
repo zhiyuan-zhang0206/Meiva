@@ -23,11 +23,10 @@ from base.agents.inbox.sqlite_store import (
 from base.agents.incarnation.prior_messages import read_latest_prior_reply
 from base.agents.to_user.delivery.sqlite_store import append_publication_reference
 from base.api_contracts.runtime_event import MAX_SEQ
+from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of
 from base.telemetry.host_telemetry import emit_turn
-from services.agent_runner.agent_host.invocation.owner_local import (
-    OwnerLocalWrites,
-)
+from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_native_stop import has_native_admission
 from services.agent_runner.agent_host.invocation.owner_turn_store import (
     OwnerTimelineEntry as OwnerTimelineEntry,
@@ -164,7 +163,6 @@ class OwnerTurnExecutor:
     _executions: dict[UUID, _TurnExecution] = field(
         default_factory=dict[UUID, _TurnExecution], init=False, compare=False
     )
-
     _replay_cache: _SettledReplayCache = field(
         default_factory=_SettledReplayCache, init=False, compare=False, repr=False
     )
@@ -304,14 +302,15 @@ class OwnerTurnExecutor:
                         conn, request.agent, current, current_generation=request.routed_generation
                     )
                     stopped = record_cancel_request(conn, current)
+                _ = migrate_agent_db(conn)
                 _ = conn.execute("""
-                    CREATE TABLE IF NOT EXISTS owner_interrupt_results (
-                        reason_inbox_id INTEGER PRIMARY KEY REFERENCES owner_inbox(id),
-                        stopped_inbox_id INTEGER REFERENCES owner_turns(inbox_id)
+                    CREATE TABLE IF NOT EXISTS host_interrupt_results (
+                        reason_inbox_id INTEGER PRIMARY KEY REFERENCES host_inbox(id),
+                        stopped_inbox_id INTEGER REFERENCES host_turns(inbox_id)
                     ) STRICT
                     """)
                 _ = conn.execute(
-                    "INSERT INTO owner_interrupt_results (reason_inbox_id, stopped_inbox_id) "
+                    "INSERT INTO host_interrupt_results (reason_inbox_id, stopped_inbox_id) "
                     "VALUES (?, ?)",
                     (inbox_id, None if stopped is None else stopped.inbox_id),
                 )
@@ -319,7 +318,7 @@ class OwnerTurnExecutor:
             else:
                 prior = object_of(
                     conn.execute(
-                        "SELECT stopped_inbox_id FROM owner_interrupt_results WHERE reason_inbox_id = ?",
+                        "SELECT stopped_inbox_id FROM host_interrupt_results WHERE reason_inbox_id = ?",
                         (inbox_id,),
                     ).fetchone
                 )

@@ -35,7 +35,7 @@ def _latest_reply(conn: Connection, generation: int) -> int:
         return 0
     match object_of(
         conn.execute(
-            "SELECT max(publication_id) FROM owner_turns WHERE generation = ?",
+            "SELECT max(publication_id) FROM host_turns WHERE generation = ?",
             (generation,),
         ).fetchone
     ):

@@ -119,8 +119,7 @@ async def test_empty_owner_turn_scan_leaves_journal_uninitialized(tmp_path: Path
     assert await turns.run_next(AGENT) is None
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _state):
         assert (
-            conn.execute("SELECT 1 FROM sqlite_schema WHERE name = 'owner_turns'").fetchone()
-            is None
+            conn.execute("SELECT 1 FROM sqlite_schema WHERE name = 'host_turns'").fetchone() is None
         )
 
 
