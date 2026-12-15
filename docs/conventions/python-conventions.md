@@ -384,14 +384,6 @@ Passing it does not approve a fallback. Its existing `# silent-ok: <reason>`
 marker is restricted to a reporting channel's own failure path and does not
 permit recovery in the operation that channel reports on.
 
-## No decorative emoji in core Python
-
-Agent + backend code stays glyph-free. Enforced by
-`scripts/lint/diagnostics/no_emoji.py` (hook `lint-no-emoji`). Exempt: `cli/` and `ui/`
-(deliberate-UX surfaces), prose/content (`skills/`, the doc axes, `ui/web/`).
-Plain text marks (✓ ✗) are allowed. A line that genuinely needs the character
-uses inline `# emoji-ok: <reason>`.
-
 ## SDK and skill ownership
 
 The SDK owns reusable Meiva domain operations and their execution contracts, such

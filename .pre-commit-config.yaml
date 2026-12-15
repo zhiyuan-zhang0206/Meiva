@@ -384,17 +384,6 @@ repos:
         files: ^(services/supervision/meiva_root/(?!(?:.*/)?tests/)|scripts/lint/meiva_root_scope\.py$|scripts/lint/tests/test_lint_meiva_root_scope\.py$)
         pass_filenames: false
 
-      # Ban decorative emoji in core Python (agent + backend layers). UX surfaces
-      # (cli/, ui/) and prose/content (skills/, docs/, ui/web/) are exempt and
-      # not scanned. A line that genuinely needs the character uses an inline
-      # `# emoji-ok: <reason>`; see scripts/lint/diagnostics/no_emoji.py header for scope.
-      - id: lint-no-emoji
-        name: lint no emoji (core code stays glyph-free)
-        entry: .venv/bin/python scripts/lint/diagnostics/no_emoji.py --only
-        language: system
-        stages: [manual]
-        types: [python]
-
       # Ban bare `meiva.x.y = ...` / setattr monkey-patching in plugins — SDK wraps
       # go through `meiva.extend.wrap` so the stack stays introspectable + reversible.
       # Deliberate exceptions use an inline `# wrap-ok: <reason>`; see
@@ -445,16 +434,6 @@ repos:
         types: []
         require_serial: true
 
-      # AGENTS.md line-count ceiling (one hard line, constant in the script). Prevents
-      # progressive bloat — specialized rules go in docs/conventions/.
-      - id: lint-agents-md-size
-        name: lint AGENTS.md size (245-line ceiling)
-        entry: .venv/bin/python scripts/lint/agents_md_size.py
-        language: system
-        stages: [manual]
-        files: AGENTS.md
-        pass_filenames: false
-
       # SKILL.md frontmatter gate: (1) must load with the runtime parser +
       # carry name/description — a malformed repo skill would crash every agent
       # at system-prompt build, so it is caught at merge here (the runtime loader
@@ -482,16 +461,6 @@ repos:
         language: system
         stages: [manual]
         files: '(meiva-plugin\.json$|^meiva_builtins/plugins/[^/]+/plugin\.py$|^scripts/content_lint/lint_core_content_manifests\.py$|^base/packages/plugins/manifest\.py$|^base/deploy/git/host_version\.py$)'
-        pass_filenames: false
-
-      # SKILL.md line-count ceiling to prevent progressive bloat.
-      # Hard ceiling 300 lines; one hard line, no band below it.
-      - id: lint-skill-md-size
-        name: lint SKILL.md size (line-count ceiling)
-        entry: .venv/bin/python scripts/content_lint/lint_skill_md_size.py
-        language: system
-        stages: [manual]
-        files: '((\.meiva/)?skills|plugins)/.*/SKILL\.md$'
         pass_filenames: false
 
       # Every CLI flag written as a command invocation, and every relative

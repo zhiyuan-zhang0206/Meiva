@@ -61,9 +61,7 @@ is not permission to add a band to a contribution gate.
 
 ## Worked example
 
-The `AGENTS.md` size ceiling in
-[`scripts/lint/agents_md_size.py`](../../scripts/lint/agents_md_size.py)
-contributes all four:
+A gate message (for example, `AGENTS.md` size limits) contributes all four parts:
 
 ```
 AGENTS.md: 312 lines (max 300).
