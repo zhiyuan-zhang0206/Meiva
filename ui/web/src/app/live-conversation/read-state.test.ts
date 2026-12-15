@@ -61,8 +61,8 @@ it("preserves a marker set in the open conversation before its tail is visible",
   expect(write).toHaveBeenLastCalledWith(row.agent, { action: "advance_chat_seen", up_to_id: "11" });
 });
 
-it("marks external display_to_user updates read once when viewing the conversation tail", async () => {
-  const externalRow: LiveChatAgent = {
+it("clears unread on external agents via unified chat_view and when switching conversations", async () => {
+  const externalA: LiveChatAgent = {
     agent: "0190a000-0000-7000-8000-000000009001",
     node: "mac-mini",
     generation: 0,
@@ -70,22 +70,40 @@ it("marks external display_to_user updates read once when viewing the conversati
     kind: "external",
     status: "online",
     alias: "9001",
-    unread_count: 2,
-    capabilities: { submit: true, stop: false, mark_displays_read: true },
+    chat_view: { hidden: false, unread: true, seen_id: "0", manual_unread_revision: null },
+    capabilities: {
+      submit: true,
+      stop: false,
+      set_chat_visibility: true,
+      advance_chat_seen: true,
+      mark_chat_unread: true,
+      clear_chat_unread: true,
+    },
+  };
+  const externalB: LiveChatAgent = {
+    ...externalA,
+    agent: "0190a000-0000-7000-8000-000000009017",
+    alias: "17",
+    chat_view: { hidden: false, unread: true, seen_id: "2", manual_unread_revision: null },
   };
   const write = vi.fn().mockResolvedValue(undefined);
-  const markDisplaysRead = vi.fn().mockResolvedValue(undefined);
   const { result, rerender } = renderHook(
-    ({ agent, displayId }: { agent: LiveChatAgent; displayId: number | null }) =>
-      useLiveReadState(agent, null, write, displayId, markDisplaysRead),
-    { initialProps: { agent: externalRow, displayId: 15 } },
+    ({ agent, latest }: { agent: LiveChatAgent; latest: string | null }) =>
+      useLiveReadState(agent, latest, write),
+    { initialProps: { agent: externalA, latest: "15" } },
   );
-  expect(markDisplaysRead).not.toHaveBeenCalled();
-
-  act(() => result.current(true));
-  await waitFor(() => expect(markDisplaysRead).toHaveBeenCalledExactlyOnceWith(externalRow.agent, 15));
   expect(write).not.toHaveBeenCalled();
 
-  rerender({ agent: { ...externalRow }, displayId: 15 });
-  expect(markDisplaysRead).toHaveBeenCalledTimes(1);
+  act(() => result.current(true));
+  await waitFor(() => expect(write).toHaveBeenCalledExactlyOnceWith(externalA.agent, {
+    action: "advance_chat_seen", up_to_id: "15",
+  }));
+
+  act(() => result.current(false));
+  rerender({ agent: externalB, latest: "3" });
+  act(() => result.current(true));
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+  expect(write).toHaveBeenLastCalledWith(externalB.agent, {
+    action: "advance_chat_seen", up_to_id: "3",
+  });
 });

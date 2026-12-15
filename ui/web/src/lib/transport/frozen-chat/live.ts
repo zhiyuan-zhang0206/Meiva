@@ -273,20 +273,6 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       requireScope(session, row);
       checkChatViewReceipt(reply, row, key);
     },
-    async markDisplaysRead(row: LiveChatAgent, upToDisplayId?: number) {
-      const session = authorize();
-      const current = session.liveAgents.get(row.agent);
-      if (!current || !sameGrant(current, row) || current.capabilities.mark_displays_read === false) {
-        throw new ApiError(403, "The live Chat action is unavailable.");
-      }
-      const query = new URLSearchParams({ generation: String(current.generation) });
-      await request(
-        resource(current, "displays/read", query),
-        undefined,
-        upToDisplayId !== undefined ? { up_to_id: upToDisplayId } : {},
-      );
-      requireScope(session, row);
-    },
     async stop(row: LiveChatAgent, turn: LiveTurn) {
       const current = requireGrant(row, "stop");
       const inbox = turn.inbox_id_decimal;

@@ -657,16 +657,21 @@ async def test_bridge_cross_host_routing(tmp_path: Path) -> None:
     ]
 
 
-async def _assert_ui_roster_and_inbox(ui: httpx.AsyncClient, ext_uuid: str, ext_alias: int) -> None:
+async def _assert_ui_roster_and_inbox(ui: httpx.AsyncClient, ext_uuid: str, ext_alias: int) -> str:
     live = await _ui_req(ui, "GET", "/api/node/chat/live/agents")
     ext_row = next(r for r in _ROWS.validate_python(live["agents"]) if r["agent"] == ext_uuid)
-    assert (ext_row["alias"], ext_row["unread_count"]) == (str(ext_alias), 1)
-    assert _OBJ.validate_python(ext_row["capabilities"])["mark_displays_read"] is True
+    assert ext_row["alias"] == str(ext_alias) and "unread_count" not in ext_row
+    cv_init = _OBJ.validate_python(ext_row["chat_view"])
+    assert (cv_init["hidden"], cv_init["unread"], cv_init["seen_id"]) == (False, True, "0")
+    caps = _OBJ.validate_python(ext_row["capabilities"])
+    assert "mark_displays_read" not in caps and caps["advance_chat_seen"] is True
     tl = await _ui_req(
         ui, "GET", f"/api/node/agents/{ext_uuid}/timeline?order=desc&limit=32&generation=0"
     )
     tl_entries = _ROWS.validate_python(tl["entries"])
-    assert (tl_entries[0]["entry_kind"], tl_entries[0]["unread"]) == ("display_to_user", True)
+    pub_id = tl_entries[0]["publication_id_decimal"]
+    assert tl_entries[0]["entry_kind"] == "display_to_user" and "unread" not in tl_entries[0]
+    assert isinstance(pub_id, str) and int(pub_id) >= 1
     inbox_res = await _ui_req(
         ui,
         "POST",
@@ -674,9 +679,12 @@ async def _assert_ui_roster_and_inbox(ui: httpx.AsyncClient, ext_uuid: str, ext_
         {"operation_key": "ui-send-1", "content": "Hi duet"},
     )
     assert inbox_res["inserted"] is True
+    return pub_id
 
 
-async def _assert_ui_questions_and_displays(ui: httpx.AsyncClient, ext_uuid: str) -> None:
+async def _assert_ui_questions_and_displays(
+    ui: httpx.AsyncClient, ext_uuid: str, pub_id: str
+) -> None:
     qs = await _ui_req(ui, "GET", f"/api/node/agents/{ext_uuid}/questions?generation=0")
     qid = _ROWS.validate_python(qs["open"])[0]["id"]
     assert isinstance(qid, int)
@@ -702,9 +710,16 @@ async def _assert_ui_questions_and_displays(ui: httpx.AsyncClient, ext_uuid: str
     )
     ids = _INTS.validate_python([e["inbox_id"] for e in _ROWS.validate_python(tl2["entries"])])
     assert ids == sorted(ids, reverse=True) and len(set(ids)) == len(ids)
-    assert (
-        await _ui_req(ui, "POST", f"/api/node/agents/{ext_uuid}/displays/read?generation=0", {})
-    )["unread_count"] == 0
+    seen = await _ui_req(
+        ui,
+        "POST",
+        f"/api/node/agents/{ext_uuid}/view?generation=0",
+        {"action": "advance_chat_seen", "operation_key": "vs1", "up_to_id": pub_id},
+    )
+    cv = _OBJ.validate_python(seen["chat_view"])
+    assert (cv["hidden"], cv["unread"], cv["seen_id"]) == (False, False, pub_id)
+    legacy = await ui.post(f"/api/node/agents/{ext_uuid}/displays/read?generation=0", json={})
+    assert legacy.status_code in {404, 405}
     assert await _ui_req(ui, "GET", f"/api/node/agents/{ext_uuid}/steps?generation=0") == {
         "steps": [],
         "updated_at": None,
@@ -734,8 +749,8 @@ async def test_bridge_node_http_routes(tmp_path: Path) -> None:
             expect_error=True,
         )
     async with _browser_client(bridge) as ui:
-        await _assert_ui_roster_and_inbox(ui, ext_uuid, ext_alias)
-        await _assert_ui_questions_and_displays(ui, ext_uuid)
+        pub_id = await _assert_ui_roster_and_inbox(ui, ext_uuid, ext_alias)
+        await _assert_ui_questions_and_displays(ui, ext_uuid, pub_id)
 
 
 async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:

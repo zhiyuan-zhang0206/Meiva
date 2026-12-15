@@ -40,7 +40,6 @@ type InvokeAction = Literal[
     "questions",
     "answer_questions",
     "steps",
-    "displays_read",
     "workspace_files",
     "attachment",
 ]
@@ -78,12 +77,6 @@ class QuestionSubmission(BaseModel):
 
     operation_key: Annotated[str, Field(min_length=1)]
     answers: AnswerQuestions
-
-
-class MarkDisplaysReadSubmission(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    up_to_id: Annotated[int, Field(ge=1, le=MAX_SEQ)] | None = None
 
 
 class CancelSubmission(BaseModel):
@@ -139,17 +132,6 @@ def _register_question_and_display_routes(router: APIRouter, invoke: _InvokeFn) 
         return await invoke(
             "answer_questions", agent, generation, submission.model_dump(mode="json")
         )
-
-    @router.post("/{agent}/displays/read")
-    async def mark_displays_read(
-        agent: UUID7,
-        submission: MarkDisplaysReadSubmission | None = None,
-        generation: RequestedGeneration = None,
-    ) -> Response:
-        payload: dict[str, object] = {}
-        if submission is not None and submission.up_to_id is not None:
-            payload["up_to_id"] = submission.up_to_id
-        return await invoke("displays_read", agent, generation, payload)
 
 
 def _agent_routes(sessions: NodeSessions, call_owner: CallOwner) -> APIRouter:

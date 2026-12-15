@@ -15,6 +15,7 @@ import type { LiveChatAgent, LiveTimelinePage, LiveTurn } from "@/lib/transport/
 import { renderWithProviders } from "@/test-support/render";
 import { transport } from "@/test-support/fake-api";
 
+import { useLiveReadState } from "./read-state";
 import { useLiveConversation } from "./view";
 
 const agent: LiveChatAgent = {
@@ -908,32 +909,50 @@ it("keeps ticking the Working for Xs timer every second when a first tool call f
   }
 });
 
-it("renders external display_to_user entries, quick-reply suggestions, and persistent ask questions", async () => {
+it("renders external display_to_user entries, quick-reply suggestions, persistent ask questions, and clears short unread conversations via unified chat_view", async () => {
   const externalAgent: LiveChatAgent = {
-    agent: "0190a000-0000-7000-8000-000000009001",
-    alias: "9001",
+    agent: "0190a000-0000-7000-8000-000000009017",
+    alias: "17",
     label: "Claude Duet",
     kind: "external",
     generation: 0,
     node: "mac-mini",
     harness: "claude_duet",
     status: "online",
-    unread_count: 1,
-    capabilities: { submit: true, stop: false, mark_displays_read: true },
+    chat_view: { hidden: false, unread: true, seen_id: "0", manual_unread_revision: null },
+    capabilities: {
+      submit: true,
+      stop: false,
+      set_chat_visibility: true,
+      advance_chat_seen: true,
+      mark_chat_unread: true,
+      clear_chat_unread: true,
+    },
   };
-  const displayTurn: LiveTurn = {
+  const priorTurn: LiveTurn = {
     inbox_id: 1,
     inbox_id_decimal: "1",
+    generation: 0,
+    input: "Status check",
+    input_source: "operator",
+    status: "completed",
+    reply: "All checks nominal.",
+    reply_created_at: "2026-12-15T07:59:00Z",
+    publication_id_decimal: "8",
+  };
+  const displayTurn: LiveTurn = {
+    inbox_id: 2,
+    inbox_id_decimal: "2",
     generation: 0,
     input: "",
     input_source: "other",
     status: "completed",
     reply: "Ready for rollout approval.",
     reply_created_at: "2026-12-15T08:00:00Z",
+    publication_id_decimal: "9",
     entry_kind: "display_to_user",
     display_id: 9,
     suggestions: ["Approve rollout", "Abort"],
-    unread: true,
   };
   let openQuestions = [
     {
@@ -952,7 +971,7 @@ it("renders external display_to_user entries, quick-reply suggestions, and persi
     },
   ];
   const answeredRequests: unknown[] = [];
-  const readCalls: unknown[] = [];
+  const viewCalls: unknown[] = [];
   const scope = { roster: null, liveAgents: new Map([[externalAgent.agent, externalAgent]]) };
   const client = createLiveChatClient(
     () => scope,
@@ -960,15 +979,20 @@ it("renders external display_to_user entries, quick-reply suggestions, and persi
       if (path.includes("/questions/answers")) {
         answeredRequests.push(body);
         openQuestions = [];
-        return Promise.resolve({ agent: externalAgent.agent, generation: 0, operation_key: (body as { operation_key: string }).operation_key, inbox_id: 2 });
+        return Promise.resolve({ agent: externalAgent.agent, generation: 0, operation_key: (body as { operation_key: string }).operation_key, inbox_id: 3 });
       }
       if (path.includes("/questions?")) return Promise.resolve({ open: openQuestions });
       if (path.includes("/steps?")) return Promise.resolve({ steps: [], updated_at: null, max_visible_items: 6 });
-      if (path.includes("/displays/read")) {
-        readCalls.push(body);
-        return Promise.resolve({ ok: true });
+      if (path.includes("/view?")) {
+        viewCalls.push(body);
+        return Promise.resolve({
+          agent: externalAgent.agent,
+          generation: 0,
+          operation_key: (body as { operation_key: string }).operation_key,
+          chat_view: { hidden: false, unread: false, seen_id: "9", manual_unread_revision: null },
+        });
       }
-      return Promise.resolve({ entries: [displayTurn], next_before_id: null });
+      return Promise.resolve({ entries: [displayTurn, priorTurn], next_before_id: null });
     },
     (_path, signal) => new Promise<void>((resolve) => {
       signal.addEventListener("abort", () => resolve(), { once: true });
@@ -977,9 +1001,21 @@ it("renders external display_to_user entries, quick-reply suggestions, and persi
 
   function ExternalSurface() {
     const turn = useLiveConversation(externalAgent, client, { storage: window.sessionStorage, subtle: crypto.subtle });
+    const onReadingTail = useLiveReadState(externalAgent, turn.observedPublication, (target, change) =>
+      client.changeChatView(
+        { ...externalAgent, agent: target },
+        change,
+        "test-view-op",
+      ));
     return (
       <>
-        <TimelineView items={turn.items} />
+        <TimelineView
+          key={`node:${externalAgent.agent}:0`}
+          threadKey={`node:${externalAgent.agent}:0`}
+          items={turn.items}
+          loading={turn.loading}
+          onReadingTail={onReadingTail}
+        />
         <QuestionPanel
           agentId={`${externalAgent.agent}:${externalAgent.generation}`}
           questions={turn.pendingQuestions}
@@ -1004,16 +1040,21 @@ it("renders external display_to_user entries, quick-reply suggestions, and persi
 
   renderWithProviders(<ExternalSurface />, { wallNow: Date.now });
   expect(await screen.findByText("Ready for rollout approval.")).toBeTruthy();
-  expect(screen.queryByTestId("user-message-bubble")).toBeNull();
+  expect(screen.getByText("Status check")).toBeTruthy();
   const textarea = screen.getByRole("textbox", { name: "Message your agent" });
   expect(textarea.getAttribute("placeholder")).toBe("[1/2] Approve rollout");
+
+  await waitFor(() => expect(viewCalls).toEqual([{
+    action: "advance_chat_seen",
+    up_to_id: "9",
+    operation_key: "test-view-op",
+  }]));
 
   expect(await screen.findByRole("heading", { name: "Select target environment" })).toBeTruthy();
   fireEvent.click(screen.getByRole("radio", { name: /Staging/ }));
   fireEvent.click(screen.getByRole("button", { name: "Submit" }));
 
   await waitFor(() => expect(answeredRequests).toHaveLength(1));
-  await waitFor(() => expect(readCalls).toEqual([{ up_to_id: 9 }]));
 });
 
 it("loads live steps, refreshes them on SSE wakeups, and hides cleanly on 404/405 legacy hosts", async () => {

@@ -198,7 +198,7 @@ def collect_agents_page(
                     "host": ext.connected_host,
                     "status": ext.status,
                     "last_seen_at": ext.last_seen_at,
-                    "unread_count": store.unread_display_count(conn, ext.uuid),
+                    "chat_view": store.read_chat_view(conn, ext.uuid).model_dump(mode="json"),
                     "display_to_user": bool(ext.metadata.get("display_to_user", True)),
                 }
             )

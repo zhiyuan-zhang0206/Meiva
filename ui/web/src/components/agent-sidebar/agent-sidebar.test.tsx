@@ -190,7 +190,7 @@ it("omits External badge while rendering unread bar, search row, and hover metad
         status: "online",
         client_name: "Claude Duet",
         last_seen_at: "2026-12-15T08:00:00Z",
-        unread_count: 3,
+        chat_view: { hidden: false, unread: true, seen_id: "0", manual_unread_revision: null },
       },
       {
         agent: clusterUuid,
@@ -209,7 +209,7 @@ it("omits External badge while rendering unread bar, search row, and hover metad
 
     expect(within(extRow).queryByTestId("external-agent-badge")).toBeNull();
     expect(within(extRow).queryByTestId("unread-count-badge")).toBeNull();
-    expect(within(extRow).getByRole("img", { name: "3 unread" })).toBeTruthy();
+    expect(within(extRow).getByRole("img", { name: "Unread update from the agent" })).toBeTruthy();
     expect(within(extRow).getByTestId("attention-bar")).toBeTruthy();
 
     expect(within(clusterRow).queryByTestId("external-agent-badge")).toBeNull();
@@ -222,7 +222,7 @@ it("omits External badge while rendering unread bar, search row, and hover metad
     expect(card.textContent).toContain("Online");
     expect(card.textContent).toContain("Claude Duet");
     expect(card.textContent).toContain("mac-mini");
-    expect(card.textContent).toContain("3 unread");
+    expect(card.textContent).toContain("Unread update from the agent");
 
     fireEvent.click(screen.getByRole("button", { name: "Search agents" }));
     const dialog = within(screen.getByRole("dialog", { name: "Search agents" }));

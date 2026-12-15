@@ -22,6 +22,7 @@ SyncKind = Literal[
     "external_agent",
     "external_inbox",
     "external_reply",
+    "external_chat_view",
     "external_subscription",
     "external_work_step",
 ]

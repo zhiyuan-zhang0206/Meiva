@@ -271,17 +271,19 @@ def test_v2_to_v3_migration_adds_reply_columns_and_question_tables(tmp_path: Pat
     agent_uuid = str(UUID("0190a000-0000-7000-8000-000000009010"))
     _create_legacy_v2_db(db_path, agent_uuid)
 
-    assert HOST_SCHEMA_VERSION == 6
+    assert HOST_SCHEMA_VERSION == 7
     assert ensure_host_db(state_dir, applied_at="2026-12-15T12:00:00Z") == db_path
     assert ensure_host_db(state_dir, applied_at="2026-12-15T12:05:00Z") == db_path
 
     store = ExternalAgentStore()
     with host_db_connection(db_path) as conn:
-        assert _migration_versions(conn) == [2, 6]
+        assert _migration_versions(conn) == [2, 7]
         assert {
             "external_agent_questions",
             "external_question_operations",
             "external_agent_work_steps",
+            "external_chat_view",
+            "external_chat_view_ops",
         }.issubset(_table_names(conn))
         displays = store.list_displays(conn, agent_uuid)
         assert len(displays) == 1
@@ -336,87 +338,6 @@ def test_update_label_validation_and_peer_sync(tmp_path: Path) -> None:
         synced_agent = store.get_by_uuid(conn_b, agent_uuid)
         assert synced_agent is not None
         assert synced_agent.label == "Codex Renamed"
-
-
-def _assert_synced_displays(
-    conn_b: sqlite3.Connection, store: ExternalAgentStore, agent_uuid: str
-) -> None:
-    assert store.unread_display_count(conn_b, agent_uuid) == 0
-    synced_displays = store.list_displays(conn_b, agent_uuid)
-    assert len(synced_displays) == 2
-    assert synced_displays[0].content == "Follow-up note"
-    assert synced_displays[0].read_at == "2026-12-15T12:05:00Z"
-    assert synced_displays[1].suggestions == ("Approve", "Request changes")
-    assert synced_displays[1].read_at == "2026-12-15T12:04:00Z"
-
-
-def test_display_to_user_read_state_and_peer_sync(tmp_path: Path) -> None:
-    db_a = ensure_host_db(tmp_path / "mini" / "state")
-    db_b = ensure_host_db(tmp_path / "air" / "state")
-    store = ExternalAgentStore()
-    agent_uuid = str(UUID("0190a000-0000-7000-8000-000000009021"))
-
-    with host_db_connection(db_a) as conn:
-        first = store.display_to_user(
-            conn,
-            agent_uuid=agent_uuid,
-            content="Ready for review",
-            suggestions=("Approve", "Request changes"),
-            reply_key="disp-1",
-            now="2026-12-15T12:02:00Z",
-        )
-        dup = store.display_to_user(
-            conn,
-            agent_uuid=agent_uuid,
-            content="Ready for review",
-            suggestions=("Approve", "Request changes"),
-            reply_key="disp-1",
-            now="2026-12-15T12:02:00Z",
-        )
-        assert dup == first
-        assert first.suggestions == ("Approve", "Request changes")
-        assert first.read_at is None
-
-        second = store.display_to_user(
-            conn,
-            agent_uuid=agent_uuid,
-            content="Follow-up note",
-            reply_key="disp-2",
-            now="2026-12-15T12:03:00Z",
-        )
-        assert store.unread_display_count(conn, agent_uuid) == 2
-        assert [item.id for item in store.list_displays(conn, agent_uuid, limit=10)] == [
-            second.id,
-            first.id,
-        ]
-        with pytest.raises(ValueError):
-            _ = store.display_to_user(
-                conn,
-                agent_uuid=agent_uuid,
-                content=None,
-                suggestions=("Invalid",),
-                reply_key="disp-bad",
-                now="2026-12-15T12:03:30Z",
-            )
-        assert (
-            store.mark_displays_read(
-                conn, agent_uuid, up_to_id=first.id, now="2026-12-15T12:04:00Z"
-            )
-            == 1
-        )
-        assert store.unread_display_count(conn, agent_uuid) == 1
-        assert store.mark_displays_read(conn, agent_uuid, now="2026-12-15T12:05:00Z") == 1
-        events, _ = read_outbox_since(conn, since_seq=0)
-
-    with host_db_connection(db_b) as conn_b:
-        _ = apply_peer_sync_batch(
-            conn_b,
-            peer_host="mini",
-            events=events,
-            latest_seq=0,
-            observed_at="2026-12-15T12:06:00Z",
-        )
-        _assert_synced_displays(conn_b, store, agent_uuid)
 
 
 def _sample_ask_batch() -> AskBatch:
@@ -748,7 +669,7 @@ def test_v5_to_v6_migration_preserves_rows_and_allows_shared_alias(tmp_path: Pat
 
     store = ExternalAgentStore()
     with host_db_connection(db_path) as conn:
-        assert _migration_versions(conn) == [5, 6]
+        assert _migration_versions(conn) == [5, HOST_SCHEMA_VERSION]
         info: dict[str, int] = {}
         for row in object_sequence(conn.execute("PRAGMA table_info(external_agents)").fetchall()):
             match row:

@@ -282,6 +282,32 @@ def _apply_external_work_step(
     )
 
 
+def _apply_external_chat_view(
+    conn: sqlite3.Connection, *, payload: Mapping[str, object], updated_at: str
+) -> None:
+    agent_uuid = _req_str(payload, "agent_uuid")
+    hidden = 1 if _int_default(payload, "hidden", 0) else 0
+    seen_id = max(0, _int_default(payload, "seen_id", 0))
+    manual_rev = _opt_int(payload, "manual_unread_revision")
+    next_rev = max(1, _int_default(payload, "next_revision", 1))
+    row_updated = _opt_str(payload, "updated_at") or updated_at
+    _ = conn.execute(
+        """
+        INSERT INTO external_chat_view (
+            agent_uuid, hidden, seen_id, manual_unread_revision, next_revision, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(agent_uuid) DO UPDATE SET
+            hidden = excluded.hidden,
+            seen_id = MAX(external_chat_view.seen_id, excluded.seen_id),
+            manual_unread_revision = excluded.manual_unread_revision,
+            next_revision = MAX(external_chat_view.next_revision, excluded.next_revision),
+            updated_at = excluded.updated_at
+        WHERE excluded.updated_at >= external_chat_view.updated_at
+        """,
+        (agent_uuid, hidden, seen_id, manual_rev, next_rev, row_updated),
+    )
+
+
 def apply_external_sync_event(
     conn: sqlite3.Connection,
     *,
@@ -301,6 +327,9 @@ def apply_external_sync_event(
         return True
     if kind == "external_reply":
         _apply_external_reply(conn, payload=payload, updated_at=updated_at)
+        return True
+    if kind == "external_chat_view":
+        _apply_external_chat_view(conn, payload=payload, updated_at=updated_at)
         return True
     if kind == "external_subscription":
         _apply_external_subscription(conn, payload=payload, updated_at=updated_at)

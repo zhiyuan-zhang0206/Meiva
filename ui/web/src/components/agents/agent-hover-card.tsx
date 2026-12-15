@@ -321,7 +321,6 @@ const LIVE_STATUS_LABEL_KEY: Record<LiveAgentStatus, AgentRowKey> = {
 export function CurrentAgentHoverCard({ agent, displayLabel }: { agent: LiveConversationLink; displayLabel: string }) {
   const t = useTranslations("agentRow");
   const now = useWallDate();
-  const unreadCount = agent.unread_count ?? 0;
   const activeTime = agent.last_seen_at ? formatRelativeTime(agent.last_seen_at, now) : null;
   return (
     <AgentHoverContent>
@@ -349,10 +348,14 @@ export function CurrentAgentHoverCard({ agent, displayLabel }: { agent: LiveConv
           <p className="tabular-nums text-muted-foreground">{t("hoverActive", { time: activeTime })}</p>
         )}
         <AgentModelDetails model={agent.llm_model} effort={agent.reasoning_effort} />
-        {unreadCount > 0 && (
+        {agent.chat_view?.unread && (
           <p className={cn("items-center gap-1.5 text-[10.5px]", FLEX)}>
             <AttentionMark question={false} />
-            <span>{t("unreadCount", { count: unreadCount })}</span>
+            <span>
+              {agent.chat_view.manual_unread_revision !== null
+                ? t("statusManualUnread")
+                : t("statusUnread")}
+            </span>
           </p>
         )}
       </div>

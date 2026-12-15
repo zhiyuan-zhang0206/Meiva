@@ -23,7 +23,6 @@ export interface LiveChatCapabilities {
   readonly advance_chat_seen?: boolean;
   readonly mark_chat_unread?: boolean;
   readonly clear_chat_unread?: boolean;
-  readonly mark_displays_read?: boolean;
 }
 
 export interface LiveConversationLink extends Partial<LiveInspectorMetadata> {
@@ -34,7 +33,6 @@ export interface LiveConversationLink extends Partial<LiveInspectorMetadata> {
   readonly status?: LiveAgentStatus;
   readonly client_name?: string | null;
   readonly last_seen_at?: string | null;
-  readonly unread_count?: number;
   readonly parent_alias?: string;
   readonly chat_view?: LiveChatViewState | null;
   readonly capabilities?: LiveChatCapabilities;
