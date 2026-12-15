@@ -25,6 +25,13 @@ def _as_int(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+def _stat_inode(path: Path) -> int | None:
+    try:
+        return path.stat().st_ino
+    except OSError:
+        return None
+
+
 def _format_wake_prompt(item: Mapping[str, object]) -> str:
     content = str(item.get("content") or "")
     principal = str(item.get("from_principal") or "user")
@@ -100,6 +107,33 @@ class ExternalBridgeService:
             raise RuntimeError("claim_identity did not return valid alias and uuid")
         return claimed_alias, claimed_uuid
 
+    def _resolve_transcript_cursor(self, state: BridgeState) -> tuple[int, int | None]:
+        configured_path = str(self.config.transcript_path)
+        current_inode = _stat_inode(self.config.transcript_path)
+        path_changed = (
+            state.transcript_path is not None and state.transcript_path != configured_path
+        )
+        legacy_inode_changed = (
+            state.transcript_path is None
+            and state.transcript_inode is not None
+            and current_inode is not None
+            and current_inode != state.transcript_inode
+        )
+        fresh_cursor = state.transcript_inode is None and state.transcript_offset == 0
+        if self.config.start_from_end and (fresh_cursor or path_changed or legacy_inode_changed):
+            self._projector = None
+            if current_inode is not None:
+                eof_cursor = read_eof_cursor(self.config.transcript_path)
+                if eof_cursor is not None:
+                    return eof_cursor
+            if path_changed or legacy_inode_changed:
+                return 0, None
+            return state.transcript_offset, state.transcript_inode
+        if path_changed:
+            self._projector = None
+            return 0, None
+        return state.transcript_offset, state.transcript_inode
+
     async def bootstrap(self) -> BridgeState:
         state = self.state_store.load()
         if not self.mcp.client_name and self.config.client_name.strip():
@@ -107,17 +141,7 @@ class ExternalBridgeService:
         _ = await self.mcp.initialize()
         alias, agent_uuid = await self._resolve_identity(state)
         _ = await self.adapter.bind(self.config.session_id)
-        transcript_offset = state.transcript_offset
-        transcript_inode = state.transcript_inode
-        if (
-            self.config.start_from_end
-            and state.transcript_inode is None
-            and state.transcript_offset == 0
-            and self.config.transcript_path.exists()
-        ):
-            eof_cursor = read_eof_cursor(self.config.transcript_path)
-            if eof_cursor is not None:
-                transcript_offset, transcript_inode = eof_cursor
+        transcript_offset, transcript_inode = self._resolve_transcript_cursor(state)
         self._pending_prompts.update(dict(state.pending_inbox_prompts))
         self._state = replace(
             state,
@@ -125,6 +149,7 @@ class ExternalBridgeService:
             agent_alias=alias,
             agent_uuid=agent_uuid,
             session_id=self.config.session_id,
+            transcript_path=str(self.config.transcript_path),
             transcript_offset=transcript_offset,
             transcript_inode=transcript_inode,
         )

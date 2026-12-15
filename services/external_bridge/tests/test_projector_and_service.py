@@ -382,8 +382,10 @@ async def test_external_bridge_from_end_skips_history_only_on_fresh_state(tmp_pa
             start_from_end=True,
         )
         boot_state = await service.bootstrap()
+        assert boot_state.transcript_path == str(transcript_path)
         assert boot_state.transcript_offset == historical_size
         assert boot_state.transcript_inode == expected_ino
+        assert state_store.load().transcript_path == str(transcript_path)
         assert state_store.load().transcript_offset == historical_size
 
         assert await service.drain_inbox_once() == 0
@@ -490,3 +492,271 @@ async def test_external_bridge_from_end_no_newline_and_missing_file(tmp_path: Pa
         _ = await restarted.bootstrap()
         assert await restarted.project_once() == (0, 1)
         assert [r["content"] for r in backend.displayed_replies] == ["Completed after restart"]
+
+
+async def test_external_bridge_from_end_same_file_resumes_from_saved_offset(
+    tmp_path: Path,
+) -> None:
+    transcript_path = tmp_path / "transcript.jsonl"
+    state_store = BridgeStateStore(tmp_path / "bridge_state.json")
+    _append_jsonl(
+        transcript_path,
+        {
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "step_index": 1,
+            "created_at": "2026-12-15T09:00:00Z",
+            "content": "Initial reply",
+        },
+    )
+
+    backend = _FakeMcpBackend()
+    port = FakeAgyConversationPort()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(backend.handle)) as http:
+        service = _make_bridge_service(
+            transcript_path=transcript_path,
+            state_store=state_store,
+            backend=backend,
+            port=port,
+            http_client=http,
+            start_from_end=True,
+        )
+        first_state = await service.bootstrap()
+        saved_offset = first_state.transcript_offset
+        assert saved_offset == transcript_path.stat().st_size
+
+        _append_jsonl(
+            transcript_path,
+            {
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "step_index": 2,
+                "created_at": "2026-12-15T09:05:00Z",
+                "thinking": "Written while stopped",
+                "meiva_reasoning_ms": 120,
+                "content": "Unread tail reply",
+            },
+        )
+        restarted = _make_bridge_service(
+            transcript_path=transcript_path,
+            state_store=state_store,
+            backend=backend,
+            port=port,
+            http_client=http,
+            start_from_end=True,
+        )
+        resumed_state = await restarted.bootstrap()
+        assert resumed_state.transcript_path == str(transcript_path)
+        assert resumed_state.transcript_offset == saved_offset
+        assert resumed_state.transcript_inode == transcript_path.stat().st_ino
+        assert await restarted.project_once() == (1, 1)
+        assert [r["content"] for r in backend.displayed_replies] == ["Unread tail reply"]
+
+
+async def test_external_bridge_from_end_path_change_seeks_to_eof(tmp_path: Path) -> None:
+    old_transcript = tmp_path / "transcript.jsonl"
+    new_transcript = tmp_path / "transcript_full.jsonl"
+    state_store = BridgeStateStore(tmp_path / "bridge_state.json")
+
+    _append_jsonl(
+        old_transcript,
+        {
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "step_index": 1,
+            "created_at": "2026-12-15T09:00:00Z",
+            "content": "Old compact reply",
+        },
+    )
+    _append_jsonl(
+        new_transcript,
+        {
+            "type": "USER_INPUT",
+            "status": "DONE",
+            "created_at": "2026-12-15T08:00:00Z",
+            "content": "Historical user turn",
+        },
+    )
+    _append_jsonl(
+        new_transcript,
+        {
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "step_index": 1,
+            "created_at": "2026-12-15T08:00:02Z",
+            "thinking": "Historical reasoning",
+            "meiva_reasoning_ms": 250,
+            "content": "Historical reply that must not replay",
+        },
+    )
+    new_eof_size = new_transcript.stat().st_size
+    new_inode = new_transcript.stat().st_ino
+
+    backend = _FakeMcpBackend()
+    port = FakeAgyConversationPort()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(backend.handle)) as http:
+        old_service = _make_bridge_service(
+            transcript_path=old_transcript,
+            state_store=state_store,
+            backend=backend,
+            port=port,
+            http_client=http,
+            start_from_end=True,
+        )
+        old_boot = await old_service.bootstrap()
+        assert old_boot.transcript_path == str(old_transcript)
+        assert old_boot.transcript_offset == old_transcript.stat().st_size
+
+        switched_service = _make_bridge_service(
+            transcript_path=new_transcript,
+            state_store=state_store,
+            backend=backend,
+            port=port,
+            http_client=http,
+            start_from_end=True,
+        )
+        switched_boot = await switched_service.bootstrap()
+        assert switched_boot.transcript_path == str(new_transcript)
+        assert switched_boot.transcript_offset == new_eof_size
+        assert switched_boot.transcript_inode == new_inode
+        assert state_store.load().transcript_path == str(new_transcript)
+        assert await switched_service.project_once() == (0, 0)
+        assert backend.reported_batches == []
+        assert backend.displayed_replies == []
+
+        _append_jsonl(
+            new_transcript,
+            {
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "step_index": 2,
+                "created_at": "2026-12-15T10:00:00Z",
+                "thinking": "Live reasoning",
+                "meiva_reasoning_ms": 180,
+                "content": "Live reply on new transcript",
+            },
+        )
+        assert await switched_service.project_once() == (1, 1)
+        assert [r["content"] for r in backend.displayed_replies] == ["Live reply on new transcript"]
+
+
+async def test_external_bridge_from_end_legacy_state_without_transcript_path(
+    tmp_path: Path,
+) -> None:
+    old_transcript = tmp_path / "transcript.jsonl"
+    new_transcript = tmp_path / "transcript_full.jsonl"
+    _append_jsonl(
+        old_transcript,
+        {
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "step_index": 1,
+            "created_at": "2026-12-15T09:00:00Z",
+            "content": "Already processed",
+        },
+    )
+    old_size = old_transcript.stat().st_size
+    old_inode = old_transcript.stat().st_ino
+
+    _append_jsonl(
+        new_transcript,
+        {
+            "type": "USER_INPUT",
+            "status": "DONE",
+            "created_at": "2026-12-15T08:30:00Z",
+            "content": "Old full prompt",
+        },
+    )
+    _append_jsonl(
+        new_transcript,
+        {
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "step_index": 1,
+            "created_at": "2026-12-15T08:30:01Z",
+            "thinking": "Old full thinking",
+            "meiva_reasoning_ms": 300,
+            "content": "Old full reply",
+        },
+    )
+    new_eof_size = new_transcript.stat().st_size
+    new_inode = new_transcript.stat().st_ino
+    assert new_inode != old_inode
+
+    legacy_payload = {
+        "provider": "antigravity",
+        "agent_alias": 12,
+        "agent_uuid": "agent-uuid-12",
+        "session_id": "conv-eof",
+        "transcript_offset": old_size,
+        "transcript_inode": old_inode,
+    }
+
+    same_file_state_path = tmp_path / "legacy_same_state.json"
+    _ = same_file_state_path.write_text(json.dumps(legacy_payload), encoding="utf-8")
+    same_store = BridgeStateStore(same_file_state_path)
+    assert same_store.load().transcript_path is None
+
+    _append_jsonl(
+        old_transcript,
+        {
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "step_index": 2,
+            "created_at": "2026-12-15T09:05:00Z",
+            "content": "Tail reply before upgrade",
+        },
+    )
+
+    backend = _FakeMcpBackend()
+    port = FakeAgyConversationPort()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(backend.handle)) as http:
+        same_service = _make_bridge_service(
+            transcript_path=old_transcript,
+            state_store=same_store,
+            backend=backend,
+            port=port,
+            http_client=http,
+            start_from_end=True,
+        )
+        same_boot = await same_service.bootstrap()
+        assert same_boot.transcript_path == str(old_transcript)
+        assert same_boot.transcript_offset == old_size
+        assert same_boot.transcript_inode == old_inode
+        assert await same_service.project_once() == (0, 1)
+        assert [r["content"] for r in backend.displayed_replies] == ["Tail reply before upgrade"]
+
+        switched_state_path = tmp_path / "legacy_switched_state.json"
+        _ = switched_state_path.write_text(json.dumps(legacy_payload), encoding="utf-8")
+        switched_store = BridgeStateStore(switched_state_path)
+
+        backend.displayed_replies.clear()
+        backend.reported_batches.clear()
+        switched_service = _make_bridge_service(
+            transcript_path=new_transcript,
+            state_store=switched_store,
+            backend=backend,
+            port=port,
+            http_client=http,
+            start_from_end=True,
+        )
+        switched_boot = await switched_service.bootstrap()
+        assert switched_boot.transcript_path == str(new_transcript)
+        assert switched_boot.transcript_offset == new_eof_size
+        assert switched_boot.transcript_inode == new_inode
+        assert await switched_service.project_once() == (0, 0)
+        assert backend.reported_batches == []
+        assert backend.displayed_replies == []
+
+        _append_jsonl(
+            new_transcript,
+            {
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "step_index": 2,
+                "created_at": "2026-12-15T10:10:00Z",
+                "content": "Post-upgrade reply",
+            },
+        )
+        assert await switched_service.project_once() == (0, 1)
+        assert [r["content"] for r in backend.displayed_replies] == ["Post-upgrade reply"]
