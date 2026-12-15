@@ -239,7 +239,7 @@ describe("native macOS title bar hooks", () => {
         onToggleSidebar={vi.fn()}
       />,
     );
-    expect(screen.getByTestId("header-external-badge").textContent).toBe("External · Claude Duet");
+    expect(screen.getByTestId("header-external-badge").textContent).toBe("Claude Duet");
     expect(screen.getByTestId("header-external-host").textContent).toBe("mac-mini");
     expect(screen.getByTestId("header-external-status").textContent).toBe("Online");
     expect(screen.queryByTestId("header-unread-count")).toBeNull();
@@ -253,7 +253,7 @@ describe("native macOS title bar hooks", () => {
         onToggleSidebar={vi.fn()}
       />,
     );
-    expect(screen.getByTestId("header-external-badge").textContent).toBe("External · External MCP");
+    expect(screen.getByTestId("header-external-badge").textContent).toBe("External MCP");
     expect(screen.getByTestId("header-external-status").textContent).toBe("Working");
     expect(screen.queryByTestId("header-unread-count")).toBeNull();
   });

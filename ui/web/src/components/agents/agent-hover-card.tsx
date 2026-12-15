@@ -22,7 +22,7 @@ import {
 
 import { formatRelativeTime } from "@/lib/agents/sidebar";
 import { modelLabel, reasoningEffortLabel } from "@/lib/contracts/models";
-import { isExternalAgent, type AgentRow, type AgentStatus, type LiveAgentStatus, type LiveConversationLink } from "@/lib/contracts/types";
+import { type AgentRow, type AgentStatus, type LiveAgentStatus, type LiveConversationLink } from "@/lib/contracts/types";
 import { useWallDate } from "@/lib/format/now/use-wall-date";
 import { cn } from "@/lib/format/utils";
 import { harnessDisplayName, harnessLabel } from "@/lib/harness/harness";
@@ -321,18 +321,12 @@ const LIVE_STATUS_LABEL_KEY: Record<LiveAgentStatus, AgentRowKey> = {
 export function CurrentAgentHoverCard({ agent, displayLabel }: { agent: LiveConversationLink; displayLabel: string }) {
   const t = useTranslations("agentRow");
   const now = useWallDate();
-  const external = isExternalAgent(agent);
   const unreadCount = agent.unread_count ?? 0;
   const activeTime = agent.last_seen_at ? formatRelativeTime(agent.last_seen_at, now) : null;
   return (
     <AgentHoverContent>
-      <p className={cn("items-center gap-1.5 font-mono text-xs font-semibold leading-snug break-words", FLEX)}>
-        <span>{displayLabel}</span>
-        {external && (
-          <span className="shrink-0 rounded bg-sidebar-accent px-1 py-0.5 text-[10px] font-normal text-muted-foreground">
-            {t("externalBadge")}
-          </span>
-        )}
+      <p className="font-mono text-xs font-semibold leading-snug break-words">
+        {displayLabel}
       </p>
       <div className="mt-1.5 space-y-1 text-[11px]">
         {(agent.status != null || Boolean(agent.harness && agent.node)) && (

@@ -188,7 +188,7 @@ function ExternalHeaderBadges({ external }: { external: ExternalHeaderInfo }) {
         data-testid="header-external-badge"
         className="rounded bg-sidebar-accent px-1.5 py-0.5 font-medium text-foreground/80"
       >
-        {t("externalBadge")} · {harnessDisplayName(external.harness)}
+        {harnessDisplayName(external.harness)}
       </span>
       <span
         data-testid="header-external-host"

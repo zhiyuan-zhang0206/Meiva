@@ -27,8 +27,6 @@
   "statusIdling": "Idle",
   "statusOnline": "Online",
   "statusOffline": "Offline — machine unreachable",
-  "externalBadge": "External",
-  "externalAgentLabel": "External agent · {harness}",
   "unreadCount": "{count, plural, one {# unread} other {# unread}}",
   "launchFailed": "Launch failed",
   "launchFailedCreated": "Agent #{id} was created. Its launch failed.",
