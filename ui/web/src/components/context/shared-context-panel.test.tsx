@@ -491,7 +491,7 @@ it("opens Host document references, keeps tree folders and file tabs, and restor
   const node = "mini";
   const modified_at = "2026-12-13T08:00:00Z";
   const root = { kind: "workspace", path: "", agent_id: null } as const;
-  const source = `owner-doc:${agent}:${generation}:to-user`;
+  const source = `host-doc:${agent}:${generation}:to-user`;
   const report = { path: "reports/a.md", name: "a.md", kind: "file", size: 11, modified_at } as const;
   const loadImage = vi.fn(() => Promise.resolve(new Blob(["image"], { type: "image/png" })));
   const workspace: NonNullable<LiveContinuationView["workspace"]> = {

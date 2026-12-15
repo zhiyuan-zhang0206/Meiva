@@ -135,7 +135,7 @@ describe("AgentRow tree-guide rendering", () => {
     render(<AgentRow {...baseProps} agent={ag(1, { observation: {
       machine_probe_at: new Date(Date.now() - 180_000).toISOString(),
       machine_probe_valid_until: new Date(Date.now() - 60_000).toISOString(),
-      runtime_owner: "unknown",
+      runtime_host: "unknown",
     } })} depth={0} ancestorsIsLast={[]} />);
     expect(screen.queryByText("probe stale")).toBeNull();
   });

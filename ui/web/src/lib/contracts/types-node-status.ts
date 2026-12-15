@@ -1,5 +1,5 @@
 export type NodeObservationState = "responding" | "unavailable" | "unverified";
-export type NodeServiceKind = "entry_gateway" | "local_agent_owner" | "agent_owner_peer";
+export type NodeServiceKind = "entry_gateway" | "local_agent_host" | "agent_host_peer";
 
 export interface NodeStatusObservation {
   readonly node: string;
@@ -15,14 +15,14 @@ export interface NodeStatusObservation {
 }
 
 export interface NodeSystemStatus {
-  readonly scope: "live_node_owners";
+  readonly scope: "live_node_hosts";
   readonly observed_at: string;
   readonly nodes: readonly NodeStatusObservation[];
   readonly full_cluster_status: "unavailable";
 }
 
 export interface LiveHostUsage {
-  readonly scope: "live_owner_usage";
+  readonly scope: "live_host_usage";
   readonly node: string;
   readonly as_of: string;
   readonly window_hours: 0 | 1 | 6 | 24 | 72 | 168 | 720;

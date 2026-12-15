@@ -74,7 +74,7 @@ async def _assert_roster(
     reply = await client.post("/owner-local/roster", json={})
     assert reply.status_code == 200, reply.text
     assert reply.json()["agents"][0]["harness"] == harness.value
-    assert reply.json()["agents"][0]["owner_model"] == {"model": model, "reasoning_effort": effort}
+    assert reply.json()["agents"][0]["host_model"] == {"model": model, "reasoning_effort": effort}
 
 
 async def test_owner_runtime_changes_live_and_survives_restart(

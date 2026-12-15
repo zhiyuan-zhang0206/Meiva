@@ -147,7 +147,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
     viewport.scrollTop = readingPositions.current.get(documentKey) ?? 0;
     return () => { readingPositions.current.set(documentKey, viewport.scrollTop); };
   }, [documentKey]);
-  const sourceItemId = `owner-doc:${conversation.agent}:${conversation.generation}:${kind}`;
+  const sourceItemId = `host-doc:${conversation.agent}:${conversation.generation}:${kind}`;
   const choose: NonNullable<typeof openWorkspace> = (path, lines, source, via) => {
     setBrowsing(false);
     openWorkspace?.(path, lines, source, via);

@@ -10,10 +10,10 @@ from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.status import (
-    LiveOwnerUsage,
-    OwnerTurnActivity,
-    OwnerUsageRequest,
-    OwnerUsageWindow,
+    HostTurnActivity,
+    HostUsageRequest,
+    HostUsageWindow,
+    LiveHostUsage,
     SubscriptionBalance,
 )
 from base.api_contracts.web.statistics import StatsTokens
@@ -303,7 +303,7 @@ class LocalOwnerActivity:
         )
         return (agents, started, completed, failed, unknown), total_running, since_dt, metrics
 
-    def snapshot(self, hours: OwnerUsageWindow, running: int) -> LiveOwnerUsage:
+    def snapshot(self, hours: HostUsageWindow, running: int) -> LiveHostUsage:
         if not self._available:
             raise ValueError("Owner activity index is unavailable")
         now = self.clock()
@@ -349,7 +349,7 @@ class LocalOwnerActivity:
         agents, started, completed, failed, unknown = counts
         tokens, cost_usd, subscription_cost_usd, openai_cost, anthropic_cost, google_cost = metrics
         activity = (
-            OwnerTurnActivity(
+            HostTurnActivity(
                 agents=agents,
                 started=started,
                 completed=completed,
@@ -359,7 +359,7 @@ class LocalOwnerActivity:
             if agents or started or completed or failed or unknown
             else None
         )
-        return LiveOwnerUsage(
+        return LiveHostUsage(
             node=self.node,
             as_of=now,
             window_hours=hours,
@@ -376,7 +376,7 @@ class LocalOwnerActivity:
 
     async def read(self, raw: bytes, running: int) -> tuple[int, bytes, str]:
         try:
-            request = OwnerUsageRequest.model_validate_json(raw)
+            request = HostUsageRequest.model_validate_json(raw)
         except ValueError:
             return 400, b'{"error":"invalid Owner usage window"}', "application/json"
         try:

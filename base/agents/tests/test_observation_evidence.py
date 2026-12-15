@@ -55,7 +55,7 @@ def test_snapshot_retains_the_machine_probe_clock(
     full = select_one(db_conn, aid, catalog=model_catalog)
     assert full is not None and full.observation is not None
     evidence = full.observation
-    assert evidence.runtime_owner == "unknown"
+    assert evidence.runtime_host == "unknown"
     assert evidence.machine_probe_at == probe
     assert evidence.machine_probe_valid_until == (
         None

@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse
 from base.clock import SYSTEM_TIMERS, utc_now
 from base.host.net.auth import bearer_header, new_session_id
 from services.agent_runner.browser_http.app import (
-    CallOwner,
+    CallHost,
     CancelSubmission,
     InboxSubmission,
     QuestionSubmission,
@@ -26,7 +26,7 @@ from services.agent_runner.browser_http.app import (
 from services.agent_runner.browser_http.live_labels import LiveChatLabels
 
 __all__ = [
-    "CallOwner",
+    "CallHost",
     "CancelSubmission",
     "InboxSubmission",
     "NodeArguments",
@@ -75,7 +75,7 @@ def create_app(
         async with owner:
             yield
 
-    async def call_owner(path: str, payload: dict[str, object]) -> Response:
+    async def call_host(path: str, payload: dict[str, object]) -> Response:
         try:
             if path == "operator-live-agents":
                 reply = await owner.post(path, json=payload, timeout=httpx.Timeout(5.0, read=10.0))
@@ -102,7 +102,7 @@ def create_app(
         )
 
     return create_browser_app(
-        call_owner,
+        call_host,
         gateway_token_digest=digest,
         monotonic=SYSTEM_TIMERS.monotonic,
         wall_clock=lambda: utc_now().timestamp(),

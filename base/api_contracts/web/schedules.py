@@ -25,8 +25,8 @@ class ScheduleSummary(BaseModel):
     created_at: datetime
     updated_at: datetime
     machine: str
-    owner_plugin: str | None = None
-    owner_agent_id: int | None = None
+    host_plugin: str | None = None
+    host_agent_id: int | None = None
     created_by_agent_id: int | None = None
     managed: bool = False
     trigger_kind: TriggerKind
@@ -61,7 +61,7 @@ class ScheduleCreate(BaseModel):
     description: str | None = None
     enabled: bool = True
     machine: str | None = None
-    owner_agent_id: int | None = None
+    host_agent_id: int | None = None
     created_by_agent_id: int | None = None
 
     @model_validator(mode="after")
@@ -74,8 +74,8 @@ class ScheduleCreate(BaseModel):
 def _validate_payload(body: ScheduleCreate) -> None:
     if (body.script is None) == (body.message is None):
         raise ValueError("exactly one of script or message is required")
-    if body.message is not None and body.target_agent_id is None and body.owner_agent_id is None:
-        raise ValueError("message requires target_agent_id or owner_agent_id")
+    if body.message is not None and body.target_agent_id is None and body.host_agent_id is None:
+        raise ValueError("message requires target_agent_id or host_agent_id")
 
 
 def _validate_trigger_shape(body: ScheduleCreate) -> None:
@@ -100,7 +100,7 @@ class ScheduleUpdate(BaseModel):
     description: str | None = None
     enabled: bool | None = None
     machine: str | None = None
-    owner_agent_id: int | None = None
+    host_agent_id: int | None = None
     timeout_seconds: int | None = Field(default=None, gt=0)
 
 

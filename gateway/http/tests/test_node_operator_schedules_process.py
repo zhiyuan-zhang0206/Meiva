@@ -184,7 +184,7 @@ async def _assert_parent_schedule(
     assert old_row["active_workers_count"] == 0
     assert "subagents" not in old_row
     assert "active_schedules" not in old_row
-    assert "owner_model" not in old_row
+    assert "host_model" not in old_row
 
     database = target / "state" / "agents" / str(AGENT) / "agent.db"
     _seed_rows(database, alias=42)

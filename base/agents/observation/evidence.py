@@ -37,7 +37,7 @@ MACHINE_STOPPED_TOO_LONG_S = 20 * 60
 class AgentObservation(BaseModel):
     machine_probe_at: datetime | None = None
     machine_probe_valid_until: datetime | None = None
-    runtime_owner: Literal["unknown"] = "unknown"
+    runtime_host: Literal["unknown"] = "unknown"
 
 
 def observation(machine_probe_at: datetime | None) -> AgentObservation:

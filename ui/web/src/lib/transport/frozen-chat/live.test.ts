@@ -101,14 +101,17 @@ describe("live Chat transport", () => {
     const row = { ...live, llm_model: "archived-model", reasoning_effort: "high" };
     expect(readLiveRoster({ agents: [row] })).toEqual([row]);
     for (const effort of [null, "medium"]) {
-      const owner_model = { model: "current-model", reasoning_effort: effort };
-      const [current] = readLiveRoster({ agents: [{ ...row, owner_model }] });
+      const host_model = { model: "current-model", reasoning_effort: effort };
+      const [current] = readLiveRoster({ agents: [{ ...row, host_model }] });
       expect(current.agent).toBe(row.agent);
       expect(current.llm_model).toBe("current-model");
       expect(current.reasoning_effort).toBe(effort ?? undefined);
     }
-    for (const owner_model of [{ model: "" }, { model: "current-model" }, { model: 5, reasoning_effort: null }]) {
-      const [current] = readLiveRoster({ agents: [{ ...row, owner_model }] });
+    const [legacy] = readLiveRoster({ agents: [{ ...row, owner_model: { model: "legacy-model", reasoning_effort: "low" } }] });
+    expect(legacy.llm_model).toBe("legacy-model");
+    expect(legacy.reasoning_effort).toBe("low");
+    for (const host_model of [{ model: "" }, { model: "current-model" }, { model: 5, reasoning_effort: null }]) {
+      const [current] = readLiveRoster({ agents: [{ ...row, host_model }] });
       expect(current.llm_model).toBe(row.llm_model);
       expect(current.reasoning_effort).toBe(row.reasoning_effort);
     }
@@ -229,7 +232,7 @@ describe("live Chat transport", () => {
       },
     )));
     const [agent] = await client.roster(signalled);
-    const quote = { source_item_id: `owner-live:${agent.agent}:3:21:1`, role: "assistant", text: "Earlier report" } as const;
+    const quote = { source_item_id: `host-live:${agent.agent}:3:21:1`, role: "assistant", text: "Earlier report" } as const;
     const files = ["0190a000-0000-4000-9000-00000000f007"];
     await client.prepareSubmit(agent)("node-send-v2:combined", "Read this file", quote, files);
     expect(fetch.mock.calls.at(-1)?.[1].body).toBe(JSON.stringify({
@@ -240,7 +243,7 @@ describe("live Chat transport", () => {
   it("carries the reply and original href on every file window for only the current Agent", async () => {
     const scoped = { ...live, capabilities: { ...live.capabilities, workspace_files: true } };
     const other = { ...scoped, agent: "0190a000-0000-7000-8000-00000045a122", alias: "43", node: "node-y" };
-    const source = `owner-prior:${live.agent}:${"b".repeat(64)}`;
+    const source = `host-prior:${live.agent}:${"b".repeat(64)}`;
     const href = "file:///tmp/%E6%8A%A5%E5%91%8A%20draft.md#L2";
     const forbidden = "/Users/other/.meiva/workspaces/43/report.md";
     const version = "a".repeat(64);

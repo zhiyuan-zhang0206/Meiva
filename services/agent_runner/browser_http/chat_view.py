@@ -12,7 +12,7 @@ from .session import NodeSessions
 
 def node_chat_view_router(
     sessions: NodeSessions,
-    call_owner: Callable[[str, dict[str, object]], Awaitable[Response]],
+    call_host: Callable[[str, dict[str, object]], Awaitable[Response]],
 ) -> APIRouter:
     router = APIRouter(prefix="/api/node/agents", dependencies=[Depends(sessions.authenticate)])
 
@@ -20,7 +20,7 @@ def node_chat_view_router(
     async def write_view(
         agent: UUID7, command: ChatViewWrite, generation: Annotated[int, Query(ge=0, le=MAX_SEQ)]
     ) -> Response:
-        return await call_owner(
+        return await call_host(
             "operator-scoped",
             {
                 "action": command.action,

@@ -41,7 +41,7 @@ from services.agent_runner.agent_host.invocation.provider.owner_turn import (
 
 from ..config import AgentConfig, NodeConfig, StrictJSON
 from ..peer.operator_activity import WorkerIdentity
-from ..peer.operator_wire import LiveOwnerModel
+from ..peer.operator_wire import LiveHostModel
 from .operator_contracts import operator_json as json_response
 
 RUNTIME_PATH = "/owner-local/agents/runtime"
@@ -393,7 +393,7 @@ class RuntimeHarnesses:
                 {
                     "agent": str(agent),
                     "harness": profile.harness.value,
-                    "owner_model": None if model is None else model.model_dump(),
+                    "host_model": None if model is None else model.model_dump(),
                 },
             )
         except RuntimeConflictError as exc:
@@ -406,10 +406,10 @@ class RuntimeHarnesses:
             return json_response(400, {"error": str(exc)})
 
 
-def _model(profile: OwnerHarnessConfig) -> LiveOwnerModel | None:
+def _model(profile: OwnerHarnessConfig) -> LiveHostModel | None:
     if profile.model is None or not profile.model.strip() or len(profile.model) > 256:
         return None
-    return LiveOwnerModel(model=profile.model, reasoning_effort=profile.reasoning_effort)
+    return LiveHostModel(model=profile.model, reasoning_effort=profile.reasoning_effort)
 
 
 async def open_runtime_harnesses(

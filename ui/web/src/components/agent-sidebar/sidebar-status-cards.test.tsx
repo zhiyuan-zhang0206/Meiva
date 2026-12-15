@@ -507,7 +507,7 @@ describe("current Host Usage popover", () => {
     const usage = vi.fn((hours: LiveHostUsage["window_hours"]): Promise<LiveHostUsage> => {
       if ([1, 4].includes(usage.mock.calls.length)) return Promise.reject(new Error("usage snapshot unavailable"));
       return Promise.resolve({
-        scope: "live_owner_usage", node: "mini", window_hours: hours,
+        scope: "live_host_usage", node: "mini", window_hours: hours,
         as_of: "2026-12-13T08:25:14Z", recording_since: "2026-12-13T07:10:12Z",
         activity: { agents: 2, started: 6, completed: hours === 24 ? 4 : 2,
           failed: 1, reconciliation_required: 1 },
@@ -568,7 +568,7 @@ describe("current Host Usage popover", () => {
     });
     const usage = vi.fn<(hours: LiveHostUsage["window_hours"]) => Promise<LiveHostUsage>>()
       .mockImplementation((hours) => Promise.resolve({
-        scope: "live_owner_usage", node: "mini", window_hours: hours, as_of: stamp(0),
+        scope: "live_host_usage", node: "mini", window_hours: hours, as_of: stamp(0),
         recording_since: stamp(-120), activity: null, running: 0,
         tokens: null, cost_usd: null, subscription_cost_usd: null,
       }));
@@ -613,7 +613,7 @@ describe("current Host Usage popover", () => {
     });
     const usage = vi.fn<(hours: LiveHostUsage["window_hours"]) => Promise<LiveHostUsage>>()
       .mockImplementation((hours) => Promise.resolve({
-        scope: "live_owner_usage", node: "main-mini", window_hours: hours, as_of: stamp(0),
+        scope: "live_host_usage", node: "main-mini", window_hours: hours, as_of: stamp(0),
         recording_since: stamp(-120), activity: null, running: 0,
         tokens: null, cost_usd: null, subscription_cost_usd: null,
       }));
@@ -662,7 +662,7 @@ describe("current Host Usage popover", () => {
     });
     const usage = vi.fn<(hours: LiveHostUsage["window_hours"]) => Promise<LiveHostUsage>>()
       .mockImplementation((hours) => Promise.resolve({
-        scope: "live_owner_usage", node: "main-mini", window_hours: hours, as_of: stamp(0),
+        scope: "live_host_usage", node: "main-mini", window_hours: hours, as_of: stamp(0),
         recording_since: stamp(-120), activity: null, running: 0,
         tokens: null, cost_usd: null, subscription_cost_usd: null,
       }));
@@ -686,7 +686,7 @@ describe("current Host Usage popover", () => {
   it("renders cluster tokens and costs in LiveHostUsage when populated", async () => {
     const usage = vi.fn((hours: LiveHostUsage["window_hours"]): Promise<LiveHostUsage> =>
       Promise.resolve({
-        scope: "live_owner_usage",
+        scope: "live_host_usage",
         node: "laptop-air",
         window_hours: hours,
         as_of: "2026-12-15T18:25:14Z",

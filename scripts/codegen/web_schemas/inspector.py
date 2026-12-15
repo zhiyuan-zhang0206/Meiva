@@ -27,7 +27,7 @@ class InspectorScheduleInfo(BaseModel):
     interval_seconds: int | None = None
     run_at: datetime | None = None
     next_launch_at: datetime | None = None
-    owner_agent_id: int | None = None
+    host_agent_id: int | None = None
     created_by_agent_id: int | None = None
     machine: str
     placement_status: PlacementStatus = "ok"

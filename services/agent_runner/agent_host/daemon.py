@@ -523,7 +523,7 @@ async def run(
             disabled_entries=disabled_entries,
             validate_native_state=_validate_native_state,
         )
-        runtime_owner = new_uuid(secure_rng)
+        runtime_host = new_uuid(secure_rng)
         policy = host_policy(
             config,
             keys=installation.require_provider_keys(),
@@ -544,7 +544,7 @@ async def run(
                 workload_pool,
                 extensions,
                 config=config,
-                owner=runtime_owner,
+                owner=runtime_host,
                 machine=local_machine,
                 parent=replace(read_parent_facts(), browser_authority=browser_authority),
                 rng=secure_rng,
@@ -572,7 +572,7 @@ async def run(
             ),
             plugin_configs=installation.configs,
             home=home,
-            runtime_owner=runtime_owner,
+            runtime_owner=runtime_host,
         )
         scheduler = TurnScheduler(
             host.run_turn,

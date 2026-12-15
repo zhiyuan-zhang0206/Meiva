@@ -233,7 +233,7 @@ describe("StatusPanel Node observations", () => {
   it("keeps the Machines table and reports only measured services", async () => {
     const observed = "";
     const status: NodeSystemStatus = {
-      scope: "live_node_owners",
+      scope: "live_node_hosts",
       observed_at: observed,
       full_cluster_status: "unavailable",
       nodes: [
@@ -241,12 +241,12 @@ describe("StatusPanel Node observations", () => {
           node: "entry", state: "responding", observed_at: observed, agent_count: null, up_since_at: null,
           services: [
             { service: "entry_gateway", state: "responding", observed_at: observed },
-            { service: "local_agent_owner", state: "degraded", observed_at: observed },
+            { service: "local_agent_host", state: "degraded", observed_at: observed },
           ],
         },
         {
           node: "peer", state: "unavailable", observed_at: observed, agent_count: null, up_since_at: null,
-          services: [{ service: "agent_owner_peer", state: "unavailable", observed_at: observed }],
+          services: [{ service: "agent_host_peer", state: "unavailable", observed_at: observed }],
         },
       ],
     };

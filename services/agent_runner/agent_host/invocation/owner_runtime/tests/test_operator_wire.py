@@ -191,7 +191,7 @@ def _build_remote_owner_relay(tmp_path: Path, grant: OperatorPeerGrant) -> Opera
     )
 
 
-def test_owner_model_is_optional_and_preserves_explicit_default_effort() -> None:
+def test_host_model_is_optional_and_preserves_explicit_default_effort() -> None:
     row: dict[str, object] = {
         "agent": str(AGENT),
         "generation": 0,
@@ -200,11 +200,11 @@ def test_owner_model_is_optional_and_preserves_explicit_default_effort() -> None
         "capabilities": {"submit": True, "stop": True},
     }
     current = LiveOperatorAgent.model_validate_json(canonical_json(row))
-    assert "owner_model" not in current.model_dump(mode="json")
+    assert "host_model" not in current.model_dump(mode="json")
 
     facts = {"model": "gpt-5.6", "reasoning_effort": None}
-    current = LiveOperatorAgent.model_validate_json(canonical_json({**row, "owner_model": facts}))
-    assert current.model_dump(mode="json")["owner_model"] == facts
+    current = LiveOperatorAgent.model_validate_json(canonical_json({**row, "host_model": facts}))
+    assert current.model_dump(mode="json")["host_model"] == facts
     for invalid in (
         {"model": "gpt-5.6"},
         {"model": " ", "reasoning_effort": None},
@@ -212,7 +212,7 @@ def test_owner_model_is_optional_and_preserves_explicit_default_effort() -> None
     ):
         with pytest.raises(ValidationError):
             _ = LiveOperatorAgent.model_validate_json(
-                canonical_json({**row, "owner_model": invalid})
+                canonical_json({**row, "host_model": invalid})
             )
 
 

@@ -33,10 +33,10 @@ it("keeps unsupported actions off the network and closes the Node session on log
 });
 
 describe("Node Status adapter", () => {
-  const observation = { scope: "live_node_owners", full_cluster_status: "unavailable", observed_at: observedAt,
+  const observation = { scope: "live_node_hosts", full_cluster_status: "unavailable", observed_at: observedAt,
     nodes: [{ node: "node-a", state: "responding", observed_at: observedAt, agent_count: null, up_since_at: null,
       services: [{ service: "entry_gateway", state: "responding", observed_at: observedAt }] }] };
-  const usage = { scope: "live_owner_usage", node: "node-a", as_of: observedAt,
+  const usage = { scope: "live_host_usage", node: "node-a", as_of: observedAt,
     recording_since: observedAt, window_hours: 0,
     activity: { agents: 2, started: 3, completed: 1, failed: 0, reconciliation_required: 1 },
     running: 1, tokens: null, cost_usd: null, subscription_cost_usd: null };
@@ -83,10 +83,10 @@ describe("Node Status adapter", () => {
   });
 
   it("reads live host status with no frozen roster or manifest", async () => {
-    const live = { ...observation, scope: "live_node_owners",
+    const live = { ...observation, scope: "live_node_hosts",
       nodes: [...observation.nodes, { node: "node-b", state: "unavailable",
         observed_at: observedAt, agent_count: null, up_since_at: null,
-        services: [{ service: "agent_owner_peer", state: "unavailable", observed_at: observedAt }] }] };
+        services: [{ service: "agent_host_peer", state: "unavailable", observed_at: observedAt }] }] };
     const { api, fetch } = setup(() => Promise.resolve(Response.json(live)));
     await api.login("operator", "fixture");
     await expect(api.nodeStatus.read()).resolves.toEqual(live);

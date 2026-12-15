@@ -27,7 +27,7 @@ from .config import (
     require_executable,
     require_external_directory,
 )
-from .peer.operator_wire import LiveOwnerModel
+from .peer.operator_wire import LiveHostModel
 from .peer.subscription_balances import LocalSubscriptionBalances
 
 
@@ -130,9 +130,9 @@ def harness_configs_for(
     }
 
 
-def live_handoff_models(profiles: Mapping[UUID, OwnerHarnessConfig]) -> dict[UUID, LiveOwnerModel]:
+def live_handoff_models(profiles: Mapping[UUID, OwnerHarnessConfig]) -> dict[UUID, LiveHostModel]:
     return {
-        agent: LiveOwnerModel(model=profile.model, reasoning_effort=profile.reasoning_effort)
+        agent: LiveHostModel(model=profile.model, reasoning_effort=profile.reasoning_effort)
         for agent, profile in profiles.items()
         if profile.external_handoff is not None and profile.model is not None
     }

@@ -7,7 +7,7 @@ import { useLiveWorkspaceTabs } from "./workspace-tabs";
 it("keeps open files across document selection and restores the scoped source and lines from history", () => {
   const start = "https://meiva.test/?agent_id=405";
   const scope = "agent:node:3";
-  const source = "owner-doc:agent:3:to-user";
+  const source = "host-doc:agent:3:to-user";
   const page = fakeBrowser({ href: start });
   const mount = () => renderHook(() => useLiveWorkspaceTabs(scope), { wrapper: pageWrapper(page) });
   const view = mount();

@@ -47,4 +47,4 @@ async def test_reports_the_home_pid_and_owner_the_root_handed_in(tmp_path: Path)
     assert status == 200
     assert payload["home"] == str(tmp_path)
     assert payload["pid"] == 4321
-    assert payload["runtime_owner"] == str(owner)
+    assert payload["runtime_host"] == str(owner)

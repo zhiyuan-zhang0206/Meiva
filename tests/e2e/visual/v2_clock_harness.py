@@ -193,7 +193,7 @@ def _agent_row(agent_id: int, label: str, status: str) -> dict[str, object]:
         "observation": {
             "machine_probe_at": None,
             "machine_probe_valid_until": None,
-            "runtime_owner": "host",
+            "runtime_host": "host",
         },
     }
 

@@ -28,7 +28,7 @@ StatusChange = TypedDict(
         # the corpse reaper writes ``"corpse_reaper"``.
         "reason": NotRequired[str],
         "admission_attempt_id": NotRequired[str],
-        "runtime_owner": NotRequired[str],
+        "runtime_host": NotRequired[str],
         "runtime_generation": NotRequired[str],
         "write_lease_id": NotRequired[str],
         "write_lease_machine": NotRequired[str],

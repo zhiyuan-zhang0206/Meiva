@@ -265,7 +265,7 @@ describe("InspectorPanel section layout", () => {
             interval_seconds: 300,
             run_at: null,
             next_launch_at: "2026-06-14T13:00:00Z",
-            owner_agent_id: 1,
+            host_agent_id: 1,
             created_by_agent_id: 1,
             machine: "test-host",
             placement_status: "ok",

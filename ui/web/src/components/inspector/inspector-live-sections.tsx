@@ -134,7 +134,7 @@ function ScheduleItemRow({
     !currentHost && !isHarness && schedule.id != null && Number.isFinite(schedule.id) && schedule.id > 0
       ? schedule.id
       : null;
-  const isCluster = !currentHost && !isHarness && schedule.owner_agent_id == null;
+  const isCluster = !currentHost && !isHarness && schedule.host_agent_id == null;
   const running = schedule.status === "running";
   const titleRef = useSyncedShimmer(running);
   const harnessName = schedule.harness ? harnessLabel(schedule.harness) : t("sourceHarness");
