@@ -33,6 +33,7 @@ from .fs_ops import (
     read_symlink_target,
     write_deploy_status,
 )
+from .launchd import graceful_restart_launchd_service
 from .plist import render_web_plist, web_plist_label
 
 _log = logging.getLogger(__name__)
@@ -78,6 +79,7 @@ class WebDeployer:
     run_subprocess: SubprocessRunner = default_run_subprocess
     probe_url: UrlProbe = default_probe_url
     spawn_detached: DetachedSpawner = default_spawn_detached
+    graceful_timeout_s: float = 30.0
 
     @property
     def web_dir(self) -> Path:
@@ -177,9 +179,13 @@ class WebDeployer:
     def _restart_service(self) -> None:
         resolved_uid = os.geteuid() if self.uid is None else self.uid
         target = f"gui/{resolved_uid}/{self.label}"
-        code, output = self.run_subprocess(["launchctl", "kickstart", "-k", target], None)
-        if code != 0:
-            raise RuntimeError(f"launchctl kickstart failed for {target}: {output.strip()}")
+        graceful_restart_launchd_service(
+            target,
+            run_subprocess=self.run_subprocess,
+            sleep=self.sleep,
+            monotonic=self.monotonic,
+            graceful_timeout_s=self.graceful_timeout_s,
+        )
 
     def _wait_healthy(self, timeout_s: float, *, poll_s: float = 0.25) -> bool:
         url = f"http://127.0.0.1:{self.port}/login"

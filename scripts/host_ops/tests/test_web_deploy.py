@@ -156,7 +156,10 @@ def test_web_stage_and_activate_probes_login(tmp_path: Path) -> None:
         home / "web" / "releases" / "web-aaaa111"
     ).resolve()
     assert probed_urls[-1] == "http://127.0.0.1:8290/login"
-    assert restarts[-1] == ["launchctl", "kickstart", "-k", "gui/501/io.meiva.web.laptop-air"]
+    assert restarts == [
+        ["launchctl", "print", "gui/501/io.meiva.web.laptop-air"],
+        ["launchctl", "kickstart", "gui/501/io.meiva.web.laptop-air"],
+    ]
 
     s2 = deployer.stage(src2, sha="bbbb222", copy_source=False)
     assert s2.release_id == "web-bbbb222"
@@ -227,7 +230,12 @@ def test_web_auto_rollback_preserves_previous_and_manual_rollback(tmp_path: Path
     assert (home / "web" / "previous").resolve() == (
         home / "web" / "releases" / "web-aaaa111"
     ).resolve()
-    assert len(restarts) == 2
+    assert restarts == [
+        ["launchctl", "print", "gui/501/io.meiva.web.laptop-air"],
+        ["launchctl", "kickstart", "gui/501/io.meiva.web.laptop-air"],
+        ["launchctl", "print", "gui/501/io.meiva.web.laptop-air"],
+        ["launchctl", "kickstart", "gui/501/io.meiva.web.laptop-air"],
+    ]
     status_doc = _OBJ.validate_json(
         (home / "state" / "deploy-runs" / "web-cccc333.json").read_bytes()
     )
@@ -274,3 +282,65 @@ def test_web_prune_keeps_newest_and_never_deletes_current_or_previous(tmp_path: 
 
     with pytest.raises(ValueError, match="keep must be >= 1"):
         _ = deployer.prune(keep=0)
+
+
+def test_web_deploy_graceful_restart_on_activate_and_rollback(tmp_path: Path) -> None:
+    home = tmp_path / "host"
+    user_home = tmp_path / "user"
+    home.mkdir()
+    user_home.mkdir()
+    src1 = _make_web_bundle(tmp_path, "web-v1", build_id="b1")
+    src2 = _make_web_bundle(tmp_path, "web-v2", build_id="b2")
+
+    calls: list[list[str]] = []
+    running_pid: list[int | None] = [7701]
+    mono = [0.0]
+
+    def fake_run(args: Sequence[str], _env: dict[str, str] | None) -> tuple[int, str]:
+        calls.append(list(args))
+        if args[:2] == ["launchctl", "print"]:
+            pid = running_pid[0]
+            return (
+                (0, f"\tstate = running\n\tpid = {pid}\n")
+                if pid
+                else (0, "\tstate = not running\n")
+            )
+        if args[:3] == ["launchctl", "kill", "SIGTERM"]:
+            running_pid[0] = None
+        elif args[:2] == ["launchctl", "kickstart"]:
+            running_pid[0] = (running_pid[0] or 7701) + 1
+        return 0, ""
+
+    deployer = WebDeployer(
+        home=home,
+        user_home=user_home,
+        port=8290,
+        label="io.meiva.web.laptop-air",
+        uid=501,
+        monotonic=lambda: mono[0],
+        sleep=lambda secs: mono.__setitem__(0, mono[0] + secs),
+        run_subprocess=fake_run,
+        probe_url=lambda _url, _t: True,
+    )
+    _ = deployer.stage(src1, sha="aaaa111")
+    _ = deployer.activate("web-aaaa111")
+    _ = deployer.stage(src2, sha="bbbb222")
+    calls.clear()
+    running_pid[0] = 7702
+    _ = deployer.activate("web-bbbb222")
+    assert calls == [
+        ["launchctl", "print", "gui/501/io.meiva.web.laptop-air"],
+        ["launchctl", "kill", "SIGTERM", "gui/501/io.meiva.web.laptop-air"],
+        ["launchctl", "print", "gui/501/io.meiva.web.laptop-air"],
+        ["launchctl", "kickstart", "gui/501/io.meiva.web.laptop-air"],
+    ]
+
+    calls.clear()
+    running_pid[0] = 7703
+    _ = deployer.rollback()
+    assert calls == [
+        ["launchctl", "print", "gui/501/io.meiva.web.laptop-air"],
+        ["launchctl", "kill", "SIGTERM", "gui/501/io.meiva.web.laptop-air"],
+        ["launchctl", "print", "gui/501/io.meiva.web.laptop-air"],
+        ["launchctl", "kickstart", "gui/501/io.meiva.web.laptop-air"],
+    ]

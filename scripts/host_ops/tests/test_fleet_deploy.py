@@ -20,7 +20,7 @@ from scripts.host_ops.host_deploy import (
     deploy_fleet,
     load_fleet_config,
 )
-from scripts.host_ops.host_deploy.fleet import default_runner
+from scripts.host_ops.host_deploy.fleet import ArchiveBuilder, Runner, default_runner
 
 _OBJ = TypeAdapter(dict[str, object])
 _SAMPLE_SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
@@ -180,12 +180,11 @@ def test_deploy_fleet_dry_run_and_validation(tmp_path: Path) -> None:
     assert result.hosts[1].web is not None and result.hosts[1].web.status == "skipped"
 
 
-def test_deploy_fleet_parallel_backend_and_web(tmp_path: Path) -> None:
-    cfg = _sample_config()
-    lock = threading.Lock()
-    archive_calls: list[tuple[str, str | None]] = []
-    commands: list[tuple[list[str], bytes | None]] = []
-
+def _make_parallel_hooks(
+    lock: threading.Lock,
+    archive_calls: list[tuple[str, str | None]],
+    commands: list[tuple[list[str], bytes | None]],
+) -> tuple[ArchiveBuilder, Runner]:
     def fake_archive(_repo: Path, sha: str, subpath: str | None) -> bytes:
         with lock:
             archive_calls.append((sha, subpath))
@@ -200,6 +199,37 @@ def test_deploy_fleet_parallel_backend_and_web(tmp_path: Path) -> None:
             return 0, "MEIVA_DEPLOY_OK:/Users/test/.meiva/host/releases/rel-prev\n", ""
         return 0, "", ""
 
+    return fake_archive, fake_runner
+
+
+def _assert_parallel_scripts(bash_scripts: list[tuple[list[str], bytes | None]]) -> None:
+    script_texts = [(c[1] or b"").decode("utf-8") for c in bash_scripts]
+    assert any("uv" in text and "MEIVA_CONFIG_FETCH=skip" in text for text in script_texts)
+    assert any("PNPM_BIN" in text and ".next/BUILD_ID" in text for text in script_texts)
+
+
+def _assert_parallel_fleet_commands(commands: list[tuple[list[str], bytes | None]]) -> None:
+    local_extracts = [c for c in commands if c[0][:2] == ["bash", "-c"]]
+    ssh_extracts = [c for c in commands if c[0][0] == "ssh" and "bash" in c[0] and "-c" in c[0]]
+    bash_scripts = [c for c in commands if c[0][-2:] == ["bash", "-s"]]
+    assert len(local_extracts) == 2
+    assert len(ssh_extracts) == 3
+    assert len(bash_scripts) == 5
+    _assert_parallel_scripts(bash_scripts)
+    assert any(
+        f"tar -xf - -C /Users/mini/.meiva/host/releases/rel-{_SAMPLE_SHA[:10]}/source" in c[0][-1]
+        for c in ssh_extracts
+    )
+    assert any("--strip-components=2" in c[0][-1] for c in ssh_extracts)
+
+
+def test_deploy_fleet_parallel_backend_and_web(tmp_path: Path) -> None:
+    cfg = _sample_config()
+    lock = threading.Lock()
+    archive_calls: list[tuple[str, str | None]] = []
+    commands: list[tuple[list[str], bytes | None]] = []
+    fake_archive, fake_runner = _make_parallel_hooks(lock, archive_calls, commands)
+
     result = deploy_fleet(
         cfg,
         repo_path=tmp_path,
@@ -210,22 +240,7 @@ def test_deploy_fleet_parallel_backend_and_web(tmp_path: Path) -> None:
     assert archive_calls == [(_SAMPLE_SHA, None), (_SAMPLE_SHA, "ui/web")]
     assert [h.name for h in result.hosts] == ["local-air", "main-mini", "headless"]
     assert result.hosts[2].web is not None and result.hosts[2].web.status == "skipped"
-
-    local_extracts = [c for c in commands if c[0][:2] == ["bash", "-c"]]
-    ssh_extracts = [c for c in commands if c[0][0] == "ssh" and "bash" in c[0] and "-c" in c[0]]
-    bash_scripts = [c for c in commands if c[0][-2:] == ["bash", "-s"]]
-    assert len(local_extracts) == 2
-    assert len(ssh_extracts) == 3
-    assert len(bash_scripts) == 5
-
-    script_texts = [(c[1] or b"").decode("utf-8") for c in bash_scripts]
-    assert any("uv" in text and "MEIVA_CONFIG_FETCH=skip" in text for text in script_texts)
-    assert any("PNPM_BIN" in text and ".next/BUILD_ID" in text for text in script_texts)
-    assert any(
-        f"tar -xf - -C /Users/mini/.meiva/host/releases/rel-{_SAMPLE_SHA[:10]}/source" in c[0][-1]
-        for c in ssh_extracts
-    )
-    assert any("--strip-components=2" in c[0][-1] for c in ssh_extracts)
+    _assert_parallel_fleet_commands(commands)
 
 
 def test_deploy_fleet_auto_rollback_and_backend_web_only(tmp_path: Path) -> None:
@@ -417,3 +432,134 @@ def test_cli_fleet_subcommand_exit_codes_and_flags(
 
     with pytest.raises(SystemExit):
         _ = cli.main(["fleet", "--backend-only", "--web-only"])
+
+
+def test_backend_rollout_graceful_restart_real_bash(tmp_path: Path) -> None:
+    host_home = tmp_path / "host"
+    prev_rel = host_home / "releases" / "rel-0000000000"
+    (prev_rel / "source").mkdir(parents=True)
+    (host_home / "current").symlink_to(prev_rel)
+
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    for tool in ("python3", "sqlite3"):
+        p = fake_bin / tool
+        _ = p.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        p.chmod(0o755)
+
+    state_file = tmp_path / "svc.state"
+    _ = state_file.write_text("5555\n", encoding="utf-8")
+    call_log = tmp_path / "launchctl.log"
+    launchctl_bin = fake_bin / "launchctl"
+    _ = launchctl_bin.write_text(
+        "#!/bin/sh\n"
+        f'echo "$*" >> "{call_log}"\n'
+        'case "$1" in\n'
+        "  print)\n"
+        f'    pid="$(cat "{state_file}" 2>/dev/null || true)"\n'
+        '    if [ -n "$pid" ]; then\n'
+        '      printf "\\tstate = running\\n\\tpid = %s\\n" "$pid"\n'
+        "    else\n"
+        '      printf "\\tstate = not running\\n"\n'
+        "    fi\n"
+        "    ;;\n"
+        "  kill)\n"
+        f'    : > "{state_file}"\n'
+        "    ;;\n"
+        "  kickstart)\n"
+        f'    echo "6666" > "{state_file}"\n'
+        "    ;;\n"
+        "esac\n",
+        encoding="utf-8",
+    )
+    launchctl_bin.chmod(0o755)
+
+    curl_bin = fake_bin / "curl"
+    _ = curl_bin.write_text("#!/bin/sh\nprintf '200'\nexit 0\n", encoding="utf-8")
+    curl_bin.chmod(0o755)
+
+    rel_id = f"rel-{_SAMPLE_SHA[:10]}"
+    new_source = host_home / "releases" / rel_id / "source"
+    uv_script = fake_bin / "uv"
+    _ = uv_script.write_text(
+        f"#!/bin/sh\nmkdir -p {new_source}/.venv/bin\n"
+        f"cp {fake_bin}/python3 {new_source}/.venv/bin/python\n"
+        f"chmod +x {new_source}/.venv/bin/python\n",
+        encoding="utf-8",
+    )
+    uv_script.chmod(0o755)
+
+    target = FleetHostTarget(
+        name="local",
+        ssh_target=None,
+        host_home=str(host_home),
+        python_bin=str(fake_bin / "python3"),
+        uv_bin=str(uv_script),
+        node_bin=str(fake_bin / "node"),
+        pnpm_bin=str(fake_bin / "pnpm"),
+        host_label="io.meiva.host.test",
+        web_label=None,
+        health_timeout_s=1.0,
+        backup_host_db=False,
+        extra_path=f"{fake_bin}:/usr/bin:/bin",
+    )
+    cfg = FleetConfig(hosts={"local": target})
+    tar_bytes = _make_tar_bytes("README.md", b"release\n")
+
+    def runner(argv: Sequence[str], stdin: bytes | None = None) -> tuple[int, str, str]:
+        if len(argv) >= 4 and argv[0] == "git" and argv[3] == "rev-parse":
+            return 0, _SAMPLE_SHA, ""
+        return default_runner(argv, stdin)
+
+    res = deploy_fleet(
+        cfg,
+        repo_path=tmp_path,
+        backend=True,
+        web=False,
+        runner=runner,
+        archive_builder=lambda _repo, _sha, _sub=None: tar_bytes,
+    )
+    assert res.ok is True
+    lines = call_log.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 4
+    assert lines[0].startswith("print gui/")
+    assert lines[1].startswith("kill SIGTERM gui/")
+    assert lines[2].startswith("print gui/")
+    assert lines[3].startswith("kickstart gui/")
+    assert not any(" -k " in line for line in lines)
+
+
+def test_fleet_rollout_script_uses_graceful_sigterm_before_kickstart(tmp_path: Path) -> None:
+    cfg = FleetConfig(
+        hosts={
+            "main-mini": _sample_config().hosts["main-mini"],
+        }
+    )
+    scripts: list[str] = []
+
+    def capture_runner(argv: Sequence[str], stdin: bytes | None = None) -> tuple[int, str, str]:
+        if len(argv) >= 4 and argv[0] == "git" and argv[3] == "rev-parse":
+            return 0, _SAMPLE_SHA, ""
+        if argv[-2:] == ["bash", "-s"]:
+            scripts.append((stdin or b"").decode("utf-8"))
+            return 0, "MEIVA_DEPLOY_OK:\n", ""
+        return 0, "", ""
+
+    res = deploy_fleet(
+        cfg,
+        repo_path=tmp_path,
+        runner=capture_runner,
+        archive_builder=lambda _repo, _sha, _sub=None: b"tar",
+    )
+    assert res.ok is True
+    assert len(scripts) == 2
+    for text in scripts:
+        assert 'launchctl print "$svc"' in text
+        assert 'launchctl kill SIGTERM "$svc"' in text
+        assert 'launchctl kickstart "$svc"' in text
+        assert 'if graceful_restart_service "$TARGET_SVC"' in text
+        assert '&& graceful_restart_service "$TARGET_SVC"' in text
+        assert 'launchctl kickstart -k "$TARGET_SVC"' not in text
+        assert text.index('launchctl kill SIGTERM "$svc"') < text.index(
+            'launchctl kickstart -k "$svc"'
+        )

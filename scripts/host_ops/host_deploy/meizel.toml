@@ -1,15 +1,16 @@
-exports = ["__init__.py", "adopt.py", "cli.py", "contracts.py", "fleet.py", "node_deploy.py", "node_entry.py", "plist.py", "web_deploy.py", "web_entry.py"]
+exports = ["__init__.py", "adopt.py", "cli.py", "contracts.py", "fleet.py", "launchd.py", "node_deploy.py", "node_entry.py", "plist.py", "web_deploy.py", "web_entry.py"]
 
 [uses]
 "__init__.py" = ["adopt.py", "contracts.py", "fleet.py", "node_deploy.py", "plist.py", "web_deploy.py"]
 "__main__.py" = ["cli.py"]
 "adopt.py" = ["contracts.py", "fs_ops.py", "plist.py", "web_deploy.py"]
 "cli.py" = ["adopt.py", "contracts.py", "fleet.py", "fs_ops.py", "node_deploy.py", "web_deploy.py"]
-"fleet.py" = ["contracts.py"]
+"fleet.py" = ["contracts.py", "launchd.py"]
 "fs_ops.py" = ["contracts.py"]
-"node_deploy.py" = ["contracts.py", "fs_ops.py", "plist.py"]
+"launchd.py" = ["contracts.py"]
+"node_deploy.py" = ["contracts.py", "fs_ops.py", "launchd.py", "plist.py"]
 "plist.py" = ["contracts.py"]
-"web_deploy.py" = ["contracts.py", "fs_ops.py", "plist.py"]
+"web_deploy.py" = ["contracts.py", "fs_ops.py", "launchd.py", "plist.py"]
 
 [roots]
 "__main__.py" = { kinds = ["argv"], why = "the `__main__` guard reads argv[1:] once and hands it to main" }

@@ -15,6 +15,7 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 
 from .contracts import Clock
+from .launchd import LAUNCHD_SIGTERM_RESTART_SH
 
 _HEX_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 _SAFE_TOKEN_RE = re.compile(r"^[A-Za-z0-9._:/@-]+$")
@@ -273,8 +274,9 @@ if [ -n "$PREV_TARGET" ] && [ "$PREV_TARGET" != "{release_var}" ]; then ln -sfn 
 ln -sfn "{release_var}" "{link_dir}/current"
 UID_NUM="$(id -u)"
 TARGET_SVC="gui/${{UID_NUM}}/{label_var}"
+{restart_funcs}
 healthy=0
-if launchctl kickstart -k "$TARGET_SVC"; then
+if graceful_restart_service "$TARGET_SVC" "${{GRACEFUL_TIMEOUT_S:-30}}"; then
   deadline=$(( $(date +%s) + HEALTH_TIMEOUT_S ))
   while :; do
     code="$(curl -sS -o /dev/null -w "%{{http_code}}" --max-time 2 "{probe_url}" || true)"
@@ -285,7 +287,7 @@ if launchctl kickstart -k "$TARGET_SVC"; then
 fi
 if [ "$healthy" != "1" ]; then
   if [ -n "$PREV_TARGET" ]; then
-    ln -sfn "$PREV_TARGET" "{link_dir}/current" && launchctl kickstart -k "$TARGET_SVC" || true
+    ln -sfn "$PREV_TARGET" "{link_dir}/current" && graceful_restart_service "$TARGET_SVC" "${{GRACEFUL_TIMEOUT_S:-30}}" || true
     echo "MEIVA_DEPLOY_ROLLED_BACK:$PREV_TARGET" >&2
   else
     echo "MEIVA_DEPLOY_FAILED_NO_PREVIOUS" >&2
@@ -363,6 +365,7 @@ def _render_rollout_script(
         label_var=label_var,
         probe_url=probe_url,
         build_block=build_block,
+        restart_funcs=LAUNCHD_SIGTERM_RESTART_SH,
     )
 
 
