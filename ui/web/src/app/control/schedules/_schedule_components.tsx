@@ -34,7 +34,7 @@ function scheduleScopeLabel(
   t: ReturnType<typeof useTranslations<"schedules">>,
 ): string {
   if (schedule.owner_agent_id != null) {
-    return t("scopeAgentOwner", { id: schedule.owner_agent_id });
+    return t("scopeAgentId", { id: schedule.owner_agent_id });
   }
   if (schedule.owner_plugin != null) {
     return t("scopePlugin", { plugin: schedule.owner_plugin });

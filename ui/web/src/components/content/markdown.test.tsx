@@ -63,7 +63,7 @@ describe("ChatMarkdown", () => {
       useWorkspaceFileStore.setState({ activeFile: null, tabs: {}, recent: [] });
     }
   });
-  it("keeps an owner image mounted across renders and reuses its URL on remount", async () => {
+  it("keeps a host image mounted across renders and reuses its URL on remount", async () => {
     const workspace = { list: vi.fn(), content: vi.fn(), file: vi.fn(() => Promise.resolve(new Blob(["plot"]))) };
     const markdown = () => (
       <ChatMarkdown

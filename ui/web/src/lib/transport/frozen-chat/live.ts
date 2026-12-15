@@ -1,11 +1,11 @@
-import type { AgentInspectStatistics, AgentStepsSnapshot, AgentUuid, AnswerQuestions, LiveChatViewChange, LiveWorkspaceDocumentKind, OwnerQuoteInput } from "@/lib/contracts/types";
+import type { AgentInspectStatistics, AgentStepsSnapshot, AgentUuid, AnswerQuestions, HostQuoteInput, LiveChatViewChange, LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
 
 import { ApiError } from "../gateway/plans";
 import { record } from "./wire-values";
 import { readLiveQuestions } from "./live-question-wire";
 import { parseAgentStepsSnapshot } from "./live-steps-wire";
 import type { LiveChatFrame } from "./live-stream";
-import { ownerFileBlob, readWorkspaceFile, readWorkspaceList, stageOwnerAttachment, type OwnerAttachmentUpload, type OwnerWorkspace } from "./owner-files";
+import { hostFileBlob, readWorkspaceFile, readWorkspaceList, stageHostAttachment, type HostAttachmentUpload, type HostWorkspace } from "./host-files";
 import {
   checkLiveSubmission,
   readLiveCancellation,
@@ -19,7 +19,7 @@ import {
 
 import { checkChatViewReceipt } from "./view-wire";
 
-export type { OwnerAttachmentUpload, OwnerWorkspace } from "./owner-files";
+export type { HostAttachmentUpload, HostWorkspace } from "./host-files";
 export type { LiveChatFrame } from "./live-stream";
 
 export const LIVE_ROSTER = "/api/node/chat/live/agents";
@@ -85,7 +85,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
   }
 
   return {
-    workspace(row: LiveChatAgent): OwnerWorkspace {
+    workspace(row: LiveChatAgent): HostWorkspace {
       return {
         list: async (path, signal) => readWorkspaceList(await scopedFileRequest(row, "workspace_files")(
           "files/list", signal, undefined, new URLSearchParams(path ? { path } : {}),
@@ -95,7 +95,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
         ), sourceItemId !== undefined),
         file: (path, signal, sourceItemId, via) => {
           const scoped = scopedFileRequest(row, "workspace_files");
-          return ownerFileBlob((offset, version) => {
+          return hostFileBlob((offset, version) => {
             const query = fileQuery(path, sourceItemId, via);
             query.set("offset", String(offset));
             if (version !== undefined) query.set("version", version);
@@ -104,15 +104,15 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
         },
       };
     },
-    attachmentUploads(row: LiveChatAgent, digest: Pick<SubtleCrypto, "digest">): OwnerAttachmentUpload {
+    attachmentUploads(row: LiveChatAgent, digest: Pick<SubtleCrypto, "digest">): HostAttachmentUpload {
       return {
-        stage: (file, progress, signal) => stageOwnerAttachment(scopedFileRequest(row, "attachments"), digest, file, progress, signal),
+        stage: (file, progress, signal) => stageHostAttachment(scopedFileRequest(row, "attachments"), digest, file, progress, signal),
         discard: async (id) => { await scopedFileRequest(row, "attachments")(`attachments/${encodeURIComponent(id)}/discard`, undefined, {}); },
       };
     },
     readAttachment(row: LiveChatAgent, id: string, signal: AbortSignal) {
       const scoped = scopedFileRequest(row, "attachments");
-      return ownerFileBlob((offset) => scoped(`attachments/${encodeURIComponent(id)}`, signal, undefined,
+      return hostFileBlob((offset) => scoped(`attachments/${encodeURIComponent(id)}`, signal, undefined,
         new URLSearchParams({ offset: String(offset) })));
     },
     hasIncompleteNodes(): boolean {
@@ -253,7 +253,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
     prepareSubmit(row: LiveChatAgent) {
       const session = authorize();
       requireGrant(row, "submit");
-      return async (operationKey: string, content: string, quote?: OwnerQuoteInput, attachments: readonly string[] = []) => {
+      return async (operationKey: string, content: string, quote?: HostQuoteInput, attachments: readonly string[] = []) => {
         if (authorize() !== session) throw new ApiError(403, "The live Chat session changed.");
         const current = requireGrant(row, "submit");
         if (attachments.length > 0) requireGrant(row, "attachments");

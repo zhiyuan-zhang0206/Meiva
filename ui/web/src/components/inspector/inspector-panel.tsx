@@ -98,7 +98,7 @@ function FrozenInspectorPanel({ agentId }: Pick<InspectorPanelProps, "agentId">)
         <div className="space-y-3.5 px-4 py-3">
           <ConfigurationSection
             frozen
-            machine={agent?.original_machine ?? agent?.owner}
+            machine={agent?.original_machine ?? agent?.host}
             harness={agent?.harness}
             inspect={{
               config_overlay: {
@@ -267,7 +267,7 @@ export function CurrentInspector({ metadata, focusSection, onSectionFocused }: C
   return (
     <ScrollArea viewportRef={scrollRef} data-testid="shared-inspector" className={cn("text-[11.5px]", MIN_H_0, FLEX_1)}>
       <div className="space-y-3.5 px-4 py-3">
-        <SchedulesSection schedules={schedules} currentOwner />
+        <SchedulesSection schedules={schedules} currentHost />
         <SubagentsSection workers={metadata.subagents} />
         <ConfigurationSection
           machine={metadata.node}

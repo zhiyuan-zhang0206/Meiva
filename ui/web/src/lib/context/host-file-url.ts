@@ -66,10 +66,10 @@ function retainObjectUrl(objectUrls: BrowserObjectUrls, cacheKey: string, entry:
   };
 }
 
-export function useOwnerFileUrl(scope: string, key: string, download?: (signal: AbortSignal) => Promise<Blob>) {
+export function useHostFileUrl(scope: string, key: string, download?: (signal: AbortSignal) => Promise<Blob>) {
   const { objectUrls } = useBrowser();
   const query = useQuery({
-    queryKey: ["owner-file", scope, key],
+    queryKey: ["host-file", scope, key],
     queryFn: ({ signal }) => {
       if (!download) throw new Error("File action is unavailable.");
       return download(signal);
@@ -91,7 +91,7 @@ export function useOwnerFileUrl(scope: string, key: string, download?: (signal: 
   };
 }
 
-export function useOwnerFileSave(url: string | null) {
+export function useHostFileSave(url: string | null) {
   const [link, setLink] = useState<HTMLAnchorElement | null>(null);
   const waiting = useRef(false);
   const wait = useCallback(() => { waiting.current = true; }, []);

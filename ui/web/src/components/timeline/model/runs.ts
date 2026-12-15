@@ -153,7 +153,7 @@ export interface TurnSummary {
   // meiva:note
   // Server wall-clock span of this work block (epoch ms) under definition A:
   // `startedAtMs` is the first non-standing item's `started_at`; `endedAtMs`
-  // is the last non-standing item's `ended_at`. Owner blocks span their earliest
+  // is the last non-standing item's `ended_at`. Host blocks span their earliest
   // known turn start and latest known end, with the end open while any turn is active.
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
   readonly startedAtMs: number | null;
@@ -178,16 +178,16 @@ interface BlockTiming {
   readonly endedAtMs: number | null;
 }
 
-function itemTiming(items: readonly BackendTimelineItem[], owner?: NonNullable<BackendTimelineItem["ownerWorkTurn"]>): BlockTiming {
-  let startedAtMs = parseServerTimestampMs(owner?.startedAt);
-  let endedAtMs = parseServerTimestampMs(owner?.endedAt);
+function itemTiming(items: readonly BackendTimelineItem[], hostTurn?: NonNullable<BackendTimelineItem["hostWorkTurn"]>): BlockTiming {
+  let startedAtMs = parseServerTimestampMs(hostTurn?.startedAt);
+  let endedAtMs = parseServerTimestampMs(hostTurn?.endedAt);
   const deriveEnd = endedAtMs === null;
   for (const it of items) {
     if (!isBlockTimedItem(it)) continue;
-    const start = parseServerTimestampMs(it.started_at ?? (owner ? it.created_at : null));
+    const start = parseServerTimestampMs(it.started_at ?? (hostTurn ? it.created_at : null));
     startedAtMs ??= it.runtimeDisplayOpenedAt ?? start;
     if (!deriveEnd) continue;
-    const latest = parseServerTimestampMs(it.ended_at ?? (owner ? it.created_at ?? it.started_at : it.started_at));
+    const latest = parseServerTimestampMs(it.ended_at ?? (hostTurn ? it.created_at ?? it.started_at : it.started_at));
     if (latest !== null && (endedAtMs === null || latest > endedAtMs)) endedAtMs = latest;
   }
   if (startedAtMs !== null && endedAtMs !== null && endedAtMs < startedAtMs) endedAtMs = null;
@@ -196,26 +196,26 @@ function itemTiming(items: readonly BackendTimelineItem[], owner?: NonNullable<B
 
 function summarizeBlockTiming(items: readonly BackendTimelineItem[], prompt?: BackendTimelineItem): BlockTiming {
   const turns = new Map<string, {
-    owner: NonNullable<BackendTimelineItem["ownerWorkTurn"]>;
+    hostTurn: NonNullable<BackendTimelineItem["hostWorkTurn"]>;
     steps: BackendTimelineItem[];
   }>();
   for (const item of prompt ? [prompt, ...items] : items) {
-    const owner = item.ownerWorkTurn;
-    if (!owner) continue;
-    const turn = turns.get(owner.id) ?? { owner, steps: [] };
+    const hostTurn = item.hostWorkTurn;
+    if (!hostTurn) continue;
+    const turn = turns.get(hostTurn.id) ?? { hostTurn, steps: [] };
     if (item.kind !== "inbound_chat") turn.steps.push(item);
-    turns.set(owner.id, turn);
+    turns.set(hostTurn.id, turn);
   }
   if (!turns.size) return itemTiming(items);
 
   let startedAtMs: number | null = null;
   let endedAtMs: number | null = null;
   let active = false;
-  for (const { owner, steps } of turns.values()) {
-    const timing = itemTiming(steps, owner);
+  for (const { hostTurn, steps } of turns.values()) {
+    const timing = itemTiming(steps, hostTurn);
     if (timing.startedAtMs !== null) startedAtMs = Math.min(startedAtMs ?? Infinity, timing.startedAtMs);
     if (timing.endedAtMs !== null) endedAtMs = Math.max(endedAtMs ?? -Infinity, timing.endedAtMs);
-    active ||= owner.active;
+    active ||= hostTurn.active;
   }
   return { startedAtMs, endedAtMs: active ? null : endedAtMs };
 }
@@ -255,7 +255,7 @@ export function summarizeTurn(items: readonly BackendTimelineItem[], prompt?: Ba
       const sender = inboundKind(it.source);
       if (sender === "agent" || sender === "external_agent") agentMessages += 1;
       else systemNotes += 1;
-    } else if (it.kind === "agent_chat" && it.ownerWorkTurn) {
+    } else if (it.kind === "agent_chat" && it.hostWorkTurn) {
       agentMessages += 1;
     } else if (it.kind === "system_marker") {
       if (classifyMarker(it.source, it.payload).kind === "memory") memories += 1;

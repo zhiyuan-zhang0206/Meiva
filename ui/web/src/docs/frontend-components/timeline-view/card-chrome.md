@@ -9,9 +9,9 @@ Delivered upload rows (`system:upload`) display the original message body.
 Structured files appear below it as image thumbnails or file links. A
 thumbnail opens the image viewer. Images whose preview fails show a file link.
 
-Current Chat uses the Owner's recorded input time and reply publication time
+Current Chat uses the Host's recorded input time and reply publication time
 in these same footers. A missing time leaves the corresponding message
-unstamped. Current reply drafts and Owner Work steps have no message timestamp.
+unstamped. Current reply drafts and Host Work steps have no message timestamp.
 
 Copy is **decided per block kind**, in `messageCardConfig`'s `copy` field — a
 whitelist, not "everything except …", so a kind added later has to opt in rather

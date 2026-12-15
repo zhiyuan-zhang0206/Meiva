@@ -485,7 +485,7 @@ it("attaches the overlay sheet header to the native title bar and reserves leadi
   }
 });
 
-it("opens Owner document references, keeps tree folders and file tabs, and restores document scroll", async () => {
+it("opens Host document references, keeps tree folders and file tabs, and restores document scroll", async () => {
   const agent = "0190a000-0000-7000-8000-000000000001";
   const generation = 3;
   const node = "mini";

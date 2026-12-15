@@ -1,7 +1,7 @@
 import { keepPreviousData, type QueryClient, type UseQueryResult, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
 
-import type { LiveOwnerUsage, StatsDashboard } from "../contracts/types";
+import type { LiveHostUsage, StatsDashboard } from "../contracts/types";
 import { useUserSettings } from "../state/use-user-settings";
 import type { Api } from "../transport/api";
 import { useApi, useFrozenChat } from "../transport/transport-context";
@@ -116,15 +116,15 @@ function subscribeStatsPoll(
 }
 
 export function useStatsDashboard(windowHours: StatsWindowHours, open = true): {
-  stats: StatsDashboard | LiveOwnerUsage | undefined;
+  stats: StatsDashboard | LiveHostUsage | undefined;
   error: unknown;
   isFetching: boolean;
-  refetch: UseQueryResult<StatsDashboard | LiveOwnerUsage>["refetch"];
+  refetch: UseQueryResult<StatsDashboard | LiveHostUsage>["refetch"];
 } {
   const client = useApi();
   const frozen = useFrozenChat();
   const queryClient = useQueryClient();
-  const { data, error, isFetching, refetch } = useQuery<StatsDashboard | LiveOwnerUsage>({
+  const { data, error, isFetching, refetch } = useQuery<StatsDashboard | LiveHostUsage>({
     queryKey: frozen ? ["node", "status", "usage", windowHours] : ["stats", "dashboard", windowHours],
     queryFn: ({ signal }) => {
       if (!frozen) return client.getStatsDashboard(windowHours, signal);

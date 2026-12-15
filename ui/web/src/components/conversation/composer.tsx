@@ -1,7 +1,7 @@
 "use client";
 
-import { isOwnerQuote, type AgentUuid, type ChatQuote } from "@/lib/contracts/types";
-import type { OwnerAttachmentUpload } from "@/lib/transport/frozen-chat/live";
+import { isHostQuote, type AgentUuid, type ChatQuote } from "@/lib/contracts/types";
+import type { HostAttachmentUpload } from "@/lib/transport/frozen-chat/live";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
@@ -80,7 +80,7 @@ interface Props {
   mode: ComposerMode;
   canSend?: boolean;
   supportsRichDelivery?: boolean;
-  ownerUploads?: OwnerAttachmentUpload;
+  hostUploads?: HostAttachmentUpload;
   emptyConversation?: boolean;
   children?: React.ReactNode;
   onSend: (content: string, fileIds: string[], clientMessageId: string, quote?: ChatQuote) => Promise<boolean>;
@@ -105,7 +105,7 @@ export function Composer({
   mode,
   canSend = true,
   supportsRichDelivery = true,
-  ownerUploads,
+  hostUploads,
   emptyConversation = false,
   onSend,
   onStop,
@@ -191,7 +191,7 @@ export function Composer({
     sendingRef,
     stageQueue,
     onUploadFiles,
-    ownerUploads,
+    hostUploads,
     onDeliveringBatchChange,
     onUploadError,
   });
@@ -321,16 +321,16 @@ export function Composer({
         markMessageSent(sendingAgentId, wallNow());
       }
       let ok = false;
-      if (!ownerUploads && fileIds.length > 0 && sendingAgentId != null) {
+      if (!hostUploads && fileIds.length > 0 && sendingAgentId != null) {
         try {
           const acceptedBatch = await client.submitUploadedFiles(
             sendingAgentId,
             fileIds,
             content,
             attempt.clientMessageId,
-            attempt.quote && !isOwnerQuote(attempt.quote) ? attempt.quote : undefined,
+            attempt.quote && !isHostQuote(attempt.quote) ? attempt.quote : undefined,
           );
-          recordBatchAccepted(acceptedBatch, content, attempt.quote && !isOwnerQuote(attempt.quote) ? attempt.quote : undefined);
+          recordBatchAccepted(acceptedBatch, content, attempt.quote && !isHostQuote(attempt.quote) ? attempt.quote : undefined);
           void queryClient.invalidateQueries({ queryKey: ["pending", sendingAgentId] });
           void queryClient.invalidateQueries({ queryKey: ["timeline", sendingAgentId] });
           ok = true;
@@ -424,7 +424,7 @@ export function Composer({
     setValue(text);
   };
 
-  const canReceiveFiles = (supportsRichDelivery || ownerUploads !== undefined) && canSend && !composerLocked && mode !== "disabled";
+  const canReceiveFiles = (supportsRichDelivery || hostUploads !== undefined) && canSend && !composerLocked && mode !== "disabled";
   const handleDrop = (e: React.DragEvent) => {
     if (!canReceiveFiles) return;
     e.preventDefault();

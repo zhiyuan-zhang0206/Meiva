@@ -1,6 +1,6 @@
 import { record } from "./wire-values";
 
-export const OWNER_FILE_LIMIT = 50 * 1024 * 1024;
+export const HOST_FILE_LIMIT = 50 * 1024 * 1024;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 export interface ChatAttachment {
@@ -14,7 +14,7 @@ export function isChatAttachment(value: unknown): value is ChatAttachment {
   return record(value) && typeof value.id === "string" && UUID.test(value.id) &&
     typeof value.name === "string" && value.name.length > 0 &&
     typeof value.size === "number" && Number.isSafeInteger(value.size) && value.size > 0 &&
-    value.size <= OWNER_FILE_LIMIT && typeof value.content_type === "string";
+    value.size <= HOST_FILE_LIMIT && typeof value.content_type === "string";
 }
 
 export function isBrowserSendId(value: unknown): value is string {

@@ -24,7 +24,7 @@
   "harnessSessionScope": "{harness} session",
   "taskRunning": "Running",
   "taskExpired": "This task’s output has expired",
-  "taskOffline": "The task owner is offline",
+  "taskOffline": "The task host is offline",
   "taskForbidden": "You don’t have access to this task",
   "loadingTaskOutput": "Loading output…",
   "noTaskOutput": "No output",

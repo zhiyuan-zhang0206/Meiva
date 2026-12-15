@@ -4,7 +4,7 @@ import { createContext, useContext, type ReactNode } from "react";
 
 import type { AgentInspectStatistics, AgentStepsSnapshot, AgentUuid, AnswerQuestions, BackendTimelineItem, ChatQuote, ConversationAddress, LiveAgentStatus, LiveChatViewChange, QuestionDisplay, PendingChatMessage, LiveConversationLink, LiveInspectorMetadata, LiveWorkspaceDocument, LiveWorkspaceDocumentKind } from "../contracts/types";
 
-import type { OwnerAttachmentUpload, OwnerWorkspace } from "./frozen-chat/live";
+import type { HostAttachmentUpload, HostWorkspace } from "./frozen-chat/live";
 import type { Api } from "./gateway/api-factory";
 import type { StreamHub } from "./stream/stream-hub";
 
@@ -71,8 +71,8 @@ export interface LiveContinuationView {
   readonly generation: number;
   readonly label: string;
   readonly inspector?: LiveInspectorMetadata;
-  readonly workspace?: OwnerWorkspace;
-  readonly attachmentUploads?: OwnerAttachmentUpload;
+  readonly workspace?: HostWorkspace;
+  readonly attachmentUploads?: HostAttachmentUpload;
   readonly readAttachment?: (id: string, signal: AbortSignal) => Promise<Blob>;
   readonly workspaceFile?: LiveWorkspaceFile;
   readonly workspaceTabs?: readonly LiveWorkspaceFile[];

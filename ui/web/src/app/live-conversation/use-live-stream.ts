@@ -130,7 +130,7 @@ export function draftTimelineItems(
   }
   return Array.from(drafts.values(), ({ key, inbox, text }): BackendTimelineItem | null =>
     inbox === activeInbox && !overlaps(text) ? {
-      item_id: `owner-live-draft:${key}`,
+      item_id: `host-live-draft:${key}`,
       kind: "agent_chat",
       payload: text,
       source: null,

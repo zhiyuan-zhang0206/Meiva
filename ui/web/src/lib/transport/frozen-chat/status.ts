@@ -1,5 +1,5 @@
 import type {
-  LiveOwnerUsage, LiveSubscriptionBalances, NodeObservationState, NodeStatusObservation,
+  LiveHostUsage, LiveSubscriptionBalances, NodeObservationState, NodeStatusObservation,
   NodeSystemStatus, SubscriptionBalance, SubscriptionWindow,
 } from "../../contracts/types";
 import { ApiError } from "../gateway/plans";
@@ -72,7 +72,7 @@ function count(value: unknown): number {
   return Number.isSafeInteger(number) ? number : invalid();
 }
 
-export function readNodeUsage(value: unknown, hours: LiveOwnerUsage["window_hours"]): LiveOwnerUsage {
+export function readNodeUsage(value: unknown, hours: LiveHostUsage["window_hours"]): LiveHostUsage {
   const data = object(value);
   if (data.scope !== "live_owner_usage" || data.window_hours !== hours ||
       typeof data.node !== "string" || data.node.trim() === "" || data.tokens !== null ||
