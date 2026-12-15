@@ -187,7 +187,10 @@ def _enrolled_signer(
     log = MembershipLog(config.cluster, bytes.fromhex(config.operator_key), config.genesis_digest)
     documents = tuple(decode_membership_document(*item.evidence()) for item in config.membership)
     trust = verify_configured_membership(log, documents)
-    database = home / "state" / "node.db"
+    state_dir = home / "state"
+    database = state_dir / "host.db"
+    if not database.is_file():
+        database = state_dir / "node.db"
     if database.resolve() != database:
         raise ValueError("node membership database must belong to the locked home")
     if database.is_file():

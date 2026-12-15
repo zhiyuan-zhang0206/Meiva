@@ -160,7 +160,7 @@ def _create_node(
         },
     }
     _ = (home / "node.json").write_text(json.dumps(config))
-    with write_transaction(home / "state" / "node.db", darwin=False, timeout_s=2) as conn:
+    with write_transaction(home / "state" / "host.db", darwin=False, timeout_s=2) as conn:
         log = MembershipLog(CLUSTER, trust.operator_key, trust.revision.digest)
         log.create_schema(conn)
         log.append(conn, genesis)
@@ -260,7 +260,7 @@ def test_original_machine_cold_boot_preserves_due_slots_without_agent_identity(
         OccurrenceRecord(keys[4], OccurrenceState.CLAIMED, 0),
     )
     port = _create_node(home, work, definitions, prior)
-    db = home / "state" / "node.db"
+    db = home / "state" / "host.db"
     for _ in range(2):
         with _start(home) as process:
             _ready(port, process, home)
@@ -292,7 +292,7 @@ def test_machine_allowlist_holds_other_old_slots_and_read_metadata(tmp_path: Pat
         (terminal,),
         script_digests={listed.schedule_id: listed.approval_digest, changed.schedule_id: "0" * 64},
     )
-    db = home / "state" / "node.db"
+    db = home / "state" / "host.db"
     seeds = tuple(
         ScheduleReadSeed(
             id=entry.schedule_id,
@@ -355,7 +355,7 @@ def test_schedule_read_recovery_preserves_sanitized_status_through_cold_boot(
     )
     definition = template.model_copy(update={"script": fixture})
     port = _create_node(home, workspace, (definition,), ())
-    db = home / "state" / "node.db"
+    db = home / "state" / "host.db"
     with write_transaction(db, darwin=False, timeout_s=2) as conn:
         seed_owner_schedule_reads(
             conn,
@@ -489,7 +489,7 @@ def test_machine_schedule_adopts_genuine_completion_after_owner_exit(tmp_path: P
         f"with Path({str(effects)!r}).open('a') as output:\n    output.write('once\\n')\n"
     )
     port = _create_node(home, workspace, (item.model_copy(update={"script": script}),), ())
-    db = home / "state" / "node.db"
+    db = home / "state" / "host.db"
     with _start(home) as process:
         _ready(port, process, home)
         for _ in range(120):
@@ -526,7 +526,7 @@ def test_supervised_machine_failure_advances_recurrence(tmp_path: Path) -> None:
     failed = base.model_copy(update={"script": base.script + "raise RuntimeError('fixture')\n"})
     port = _create_node(home, work, (failed,), ())
     key = OccurrenceKey("9", slot)
-    db = home / "state" / "node.db"
+    db = home / "state" / "host.db"
     with _start(home) as process:
         _ready(port, process, home)
         for _ in range(160):
@@ -579,7 +579,7 @@ def test_machine_wake_delivers_once_and_holds_unproved_legacy_claim(tmp_path: Pa
     prior = (OccurrenceRecord(held, OccurrenceState.CLAIMED, 0),)
     port = _create_node(home, work, (*definitions, untyped), prior)
     _configure_wake_target(home)
-    node_db = home / "state" / "node.db"
+    node_db = home / "state" / "host.db"
     agent_db = home / "state" / "agents" / str(AGENT) / "agent.db"
     for _ in range(2):
         with _start(home) as process:
@@ -622,7 +622,7 @@ def test_machine_round_injects_only_approved_private_secret_file(tmp_path: Path)
     good.chmod(0o600)
     extra.chmod(0o600)
     symlink.symlink_to(good)
-    db = home / "state" / "node.db"
+    db = home / "state" / "host.db"
     with _start(home) as process:
         _ready(port, process, home)
         for _ in range(160):
@@ -725,7 +725,7 @@ def test_raw_sdk_round_uses_registered_machine_and_agent_without_gateway(tmp_pat
     port = _create_node(home, work, (machine,), ())
     source = _configure_schedule_sdk(home, agent)
     target = home / "state" / "agents" / str(AGENT) / "agent.db"
-    node_db = home / "state" / "node.db"
+    node_db = home / "state" / "host.db"
     with _start(home) as process:
         _ready(port, process, home)
         for _ in range(160):

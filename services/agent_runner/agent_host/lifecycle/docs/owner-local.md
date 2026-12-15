@@ -706,7 +706,7 @@ only the reviewed script bytes. Schedules use the interpreter that launched
 the owner host and a node-local environment. They run independently of the
 chat inbox and use the Agent's SQLite occurrence journal to settle once.
 
-Machine-owned schedules use the named node's `state/node.db`. During offline
+Machine-owned schedules use the named node's `state/host.db` (migrated automatically on boot from legacy `state/node.db` when present). During offline
 staging, bind the database to its signed cluster and original node with
 `MachineScheduleScope` and import definitions, exact cursors and occurrence
 keys in one transaction. A machine schedule profile can reuse the enrolled
