@@ -50,7 +50,6 @@ from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.lm.harness.session.transcript.record_file import UnreadRows
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.paths import harness_sessions_dir
-from ops.harness_timeline import read_harness_body_batch
 from ops.rpc_schemas import HarnessTimelineReadRequest
 from services.agent_runner.agent_host.lifecycle.restart import apply_lifecycle_command
 from services.agent_runner.agent_host.scheduling.record_recovery.catalog import (
@@ -64,6 +63,9 @@ from services.agent_runner.agent_host.timeline.drafts import ExternalDrafts
 from services.agent_runner.agent_host.timeline.runtime_timeline_effects import (
     publication_settler,
     reconcile_effects,
+)
+from services.agent_runner.tests.record_body_reader import (
+    read_harness_body_batch,
 )
 
 MACHINE = "switch-timeline-test"

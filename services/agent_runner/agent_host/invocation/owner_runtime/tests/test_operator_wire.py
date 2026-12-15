@@ -1,7 +1,6 @@
 import hashlib
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime, timedelta
-from itertools import count
 from pathlib import Path
 from threading import Lock
 from typing import TYPE_CHECKING
@@ -186,8 +185,6 @@ def _build_remote_owner_relay(tmp_path: Path, grant: OperatorPeerGrant) -> Opera
         routes_b.apply_operator,
         (grant,),
         None,
-        KEYS["mini"].sign,
-        None,
         lambda: _NOW,
         activity_b.read,
         activity_b.children,
@@ -225,7 +222,6 @@ async def _relay_http(
 ) -> "AsyncGenerator[httpx.AsyncClient]":
     relay_b = _build_remote_owner_relay(tmp_path, grant)
     writes_a = _build_node(tmp_path / "node-a", "air", owner_node="mini")
-    nonces = (f"{i:064x}" for i in count(1))
 
     async def peer_handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path == OPERATOR_PEER_PATH
@@ -255,8 +251,6 @@ async def _relay_http(
             routes_a.apply_operator,
             (grant,),
             exchange,
-            KEYS["air"].sign,
-            lambda: next(nonces),
             lambda: _NOW,
             activity_a.read,
             activity_a.children,

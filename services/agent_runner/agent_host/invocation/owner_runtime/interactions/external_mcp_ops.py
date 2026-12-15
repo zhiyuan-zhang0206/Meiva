@@ -44,7 +44,7 @@ from ..host_db import (
     read_cluster_agent_summaries,
 )
 from ..peer.agent_calls import AgentPeerCalls
-from ..peer.owner_status import LiveOwnerStatusPeer
+from ..peer.owner_status import HostStatusPeer
 
 _log = logging.getLogger(__name__)
 _RAW_JSON = TypeAdapter(object)
@@ -344,7 +344,7 @@ async def list_machines_snapshot(
     open_db: Callable[[], AbstractContextManager[Connection]],
     local_node: str,
     available_harnesses: tuple[str, ...],
-    peer_status: LiveOwnerStatusPeer | None,
+    peer_status: HostStatusPeer | None,
 ) -> list[dict[str, object]]:
     def _read() -> tuple[list[str], dict[str, bool], dict[str, set[str]]]:
         trust = writes.read_membership_snapshot()
@@ -361,7 +361,6 @@ async def list_machines_snapshot(
                     harnesses_by_host.setdefault(summary.host, set()).add(summary.harness)
         return nodes, cursors, harnesses_by_host
 
-    trust = await asyncio.to_thread(writes.read_membership_snapshot)
     nodes, cursors, harnesses_by_host = await asyncio.to_thread(_read)
     if local_node not in nodes:
         nodes.insert(0, local_node)
@@ -379,7 +378,7 @@ async def list_machines_snapshot(
             continue
         status = "unknown"
         if peer_status is not None and node_id in peer_status.endpoints:
-            obs = await peer_status.observe(node_id, trust)
+            obs = await peer_status.observe(node_id)
             status = (
                 "online"
                 if obs.state == "responding"

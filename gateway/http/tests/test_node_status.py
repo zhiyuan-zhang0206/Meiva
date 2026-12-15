@@ -36,10 +36,14 @@ def _owner_profile(
     key = home / "node-signing-key"
     _ = key.write_text(KEYS[node].private_bytes_raw().hex())
     key.chmod(0o600)
+    token_file = home / "cluster-token"
+    _ = token_file.write_text("cluster-peer-token-fixture-0123456789abcdef")
+    token_file.chmod(0o600)
     data["peer"] = {
         "host": "127.0.0.1",
         "port": peer_port,
         "node_key_file": str(key),
+        "cluster_token_file": str(token_file),
         "endpoints": dict[str, JsonValue](endpoints),
     }
     _ = config.write_bytes(_PARAMETERS.dump_json(data))
@@ -93,7 +97,7 @@ async def test_node_status_reads_the_live_fleet_without_archive_or_agents(
             refused = await client.post(
                 f"http://127.0.0.1:{remote_peer}/owner-local/status-peer", json={}
             )
-            assert refused.status_code == 403
+            assert refused.status_code == 401
         assert _states(await client.get(route)) == {
             "mini": "responding",
             "air": "unavailable",
@@ -186,4 +190,4 @@ async def test_subscription_balances_follow_signed_owners_without_agent_history(
         refused = await client.post(
             f"http://127.0.0.1:{air_peer}/owner-local/balances-peer", json={}
         )
-        assert refused.status_code == 403
+        assert refused.status_code == 401

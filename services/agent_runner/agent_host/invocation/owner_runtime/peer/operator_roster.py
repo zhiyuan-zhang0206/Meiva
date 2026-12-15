@@ -3,23 +3,16 @@ import logging
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
 from sqlite3 import Error as SQLiteError
-from typing import Annotated, Literal, Protocol
+from typing import Protocol
 from uuid import UUID
 
-from pydantic import UUID7, AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import UUID7, BaseModel, ConfigDict
 
 from base.agents.inbox.owner_write import NotCurrentOwnerError
 from base.api_contracts.live_chat import LiveSubagent
 from base.cluster.authority.peer_contract.placement import PlacementPrefix
-from base.cluster.authority.peer_contract.trust import (
-    ClusterTrust,
-    PeerContractError,
-    body_digest,
-    canonical_json,
-    check_signature,
-)
+from base.cluster.authority.peer_contract.trust import ClusterTrust, canonical_json
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 
@@ -36,12 +29,8 @@ _log = logging.getLogger(__name__)
 OPERATOR_WORKERS_PEER_PATH = "/owner-local/operator-workers"
 OPERATOR_WORKERS_REQUEST_LIMIT = 64 << 10
 OPERATOR_WORKERS_REPLY_LIMIT = 1 << 20
-_MAX_REQUEST_AGE = timedelta(seconds=30)
-_MAX_FUTURE_SKEW = timedelta(seconds=5)
 _JSON = "application/json"
 
-type _Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
-type _Signature = Annotated[str, Field(pattern=r"^[0-9a-f]{128}$")]
 type ReadRosterActivity = Callable[
     [OperatorPeerGrant, ClusterTrust, PlacementPrefix], Awaitable[LiveOperatorAgent | None]
 ]
@@ -55,7 +44,7 @@ class ReadWorkerObservations(Protocol):
 
 class ReadRemoteWorkerObservations(Protocol):
     async def __call__(
-        self, target_node: str, trust: ClusterTrust, roots: tuple[UUID, ...]
+        self, target_node: str, roots: tuple[UUID, ...]
     ) -> tuple[WorkerObservation, ...]: ...
 
 
@@ -67,144 +56,58 @@ class _WorkersWire(BaseModel):
 
 
 class OperatorWorkersRequest(_WorkersWire):
-    domain: Literal["meiva.operator-workers.request.v1"] = "meiva.operator-workers.request.v1"
-    cluster: Annotated[str, Field(min_length=1, max_length=128)]
-    membership: _Digest
-    sender: Annotated[str, Field(min_length=1, max_length=128)]
-    audience: Annotated[str, Field(min_length=1, max_length=128)]
-    nonce: _Digest
-    issued_at: AwareDatetime
     roots: tuple[UUID7, ...]
 
 
 class OperatorWorkersReply(_WorkersWire):
-    domain: Literal["meiva.operator-workers.reply.v1"] = "meiva.operator-workers.reply.v1"
-    request: _Digest
     workers: tuple[WorkerObservation, ...]
-
-
-class SignedOperatorWorkers(_WorkersWire):
-    payload: str
-    signature: _Signature
 
 
 @dataclass(frozen=True, slots=True)
 class OperatorWorkersPeer:
     node: str
-    read_trust: Callable[[], ClusterTrust]
     activity: OperatorActivity
     exchange: AgentMessagePeerExchange
-    sign: Callable[[bytes], bytes]
-    nonce: Callable[[], str]
-    clock: Callable[[], datetime]
 
     def route(self) -> PeerRoute:
         return PeerRoute(OPERATOR_WORKERS_PEER_PATH, self.receive, OPERATOR_WORKERS_REQUEST_LIMIT)
 
     async def query(
-        self, target_node: str, trust: ClusterTrust, roots: tuple[UUID, ...]
+        self, target_node: str, roots: tuple[UUID, ...]
     ) -> tuple[WorkerObservation, ...]:
         if not roots or target_node == self.node:
             return ()
-        request = OperatorWorkersRequest(
-            cluster=trust.cluster_id,
-            membership=trust.revision.digest,
-            sender=self.node,
-            audience=target_node,
-            nonce=body_digest(self.nonce().encode()),
-            issued_at=self.clock(),
-            roots=roots,
-        )
-        payload = request.wire()
-        signed = SignedOperatorWorkers(
-            payload=payload.decode(), signature=self.sign(payload).hex()
-        ).wire()
+        payload = OperatorWorkersRequest(roots=roots).wire()
         raw = await self.exchange.post_peer(
-            target_node, OPERATOR_WORKERS_PEER_PATH, signed, limit=OPERATOR_WORKERS_REPLY_LIMIT
+            target_node, OPERATOR_WORKERS_PEER_PATH, payload, limit=OPERATOR_WORKERS_REPLY_LIMIT
         )
-        return _verify_workers_reply(raw, payload, target_node, trust)
+        reply = OperatorWorkersReply.model_validate_json(raw)
+        if any(item.worker.node != target_node for item in reply.workers):
+            raise ValueError("Operator workers reply names another node")
+        return reply.workers
 
     async def receive(self, raw: bytes) -> tuple[int, bytes, str]:
-        try:
-            payload, request = await self._authenticate_request(raw)
-        except ValueError as exc:
-            if str(exc) == "too_large":
-                return 413, b'{"error":"operator workers request exceeds its limit"}', _JSON
-            return 403, b'{"error":"operator workers proof refused"}', _JSON
-        except (NotCurrentOwnerError, OSError, SQLiteError):
-            return 403, b'{"error":"operator workers proof refused"}', _JSON
-        workers = await self.activity.children(*request.roots, membership_verified=True)
-        reply_bytes = OperatorWorkersReply(request=body_digest(payload), workers=workers).wire()
-        signed = SignedOperatorWorkers(
-            payload=reply_bytes.decode(), signature=self.sign(reply_bytes).hex()
-        ).wire()
-        if len(signed) > OPERATOR_WORKERS_REPLY_LIMIT:
-            return 503, b'{"error":"operator workers reply exceeds its limit"}', _JSON
-        return 200, signed, _JSON
-
-    async def _authenticate_request(self, raw: bytes) -> tuple[bytes, OperatorWorkersRequest]:
         if len(raw) > OPERATOR_WORKERS_REQUEST_LIMIT:
-            raise ValueError("too_large")
-        envelope = SignedOperatorWorkers.model_validate_json(raw)
-        if envelope.wire() != raw:
-            raise PeerContractError("Operator workers request is not canonical")
-        payload = envelope.payload.encode()
-        request = OperatorWorkersRequest.model_validate_json(payload)
-        trust = await asyncio.to_thread(self.read_trust)
-        now = self.clock()
-        if (
-            request.wire() != payload
-            or request.cluster != trust.cluster_id
-            or request.membership != trust.revision.digest
-            or request.audience != self.node
-            or request.sender == self.node
-            or not -_MAX_FUTURE_SKEW <= now - request.issued_at <= _MAX_REQUEST_AGE
-        ):
-            raise PeerContractError("Operator workers request is outside this cluster")
-        check_signature(
-            trust.verify,
-            trust.require_active(request.sender),
-            payload,
-            bytes.fromhex(envelope.signature),
-        )
-        return payload, request
-
-
-def _verify_workers_reply(
-    raw: bytes, payload: bytes, target_node: str, trust: ClusterTrust
-) -> tuple[WorkerObservation, ...]:
-    envelope = SignedOperatorWorkers.model_validate_json(raw)
-    if envelope.wire() != raw:
-        raise PeerContractError("Operator workers reply is not canonical")
-    reply_bytes = envelope.payload.encode()
-    check_signature(
-        trust.verify,
-        trust.require_active(target_node),
-        reply_bytes,
-        bytes.fromhex(envelope.signature),
-    )
-    reply = OperatorWorkersReply.model_validate_json(reply_bytes)
-    if reply.wire() != reply_bytes or reply.request != body_digest(payload):
-        raise PeerContractError("Operator workers reply does not match the request")
-    if any(item.worker.node != target_node for item in reply.workers):
-        raise PeerContractError("Operator workers reply names another node")
-    return reply.workers
+            return 413, b'{"error":"operator workers request exceeds its limit"}', _JSON
+        try:
+            request = OperatorWorkersRequest.model_validate_json(raw)
+        except ValueError:
+            return 400, b'{"error":"invalid operator workers request"}', _JSON
+        workers = await self.activity.children(*request.roots, membership_verified=True)
+        body = OperatorWorkersReply(workers=workers).wire()
+        if len(body) > OPERATOR_WORKERS_REPLY_LIMIT:
+            return 503, b'{"error":"operator workers reply exceeds its limit"}', _JSON
+        return 200, body, _JSON
 
 
 def build_operator_workers(
     node: str,
-    writes: OwnerLocalWrites,
     activity: OperatorActivity,
-    transport: tuple[AgentMessagePeerExchange, Callable[[bytes], bytes]] | None,
-    nonce: Callable[[], str] | None,
-    clock: Callable[[], datetime],
+    exchange: AgentMessagePeerExchange | None,
 ) -> OperatorWorkersPeer | None:
-    if transport is None or nonce is None:
+    if exchange is None:
         return None
-    exchange, sign = transport
-    return OperatorWorkersPeer(
-        node, writes.read_membership_snapshot, activity, exchange, sign, nonce, clock
-    )
+    return OperatorWorkersPeer(node, activity, exchange)
 
 
 def _read_routes(
@@ -315,7 +218,6 @@ def _next_remote_queries(
 
 async def _fetch_remote_round(
     pending: dict[str, tuple[UUID, ...]],
-    trust: ClusterTrust,
     remote_children: ReadRemoteWorkerObservations,
     cutoff: float,
 ) -> list[WorkerObservation]:
@@ -323,7 +225,7 @@ async def _fetch_remote_round(
 
     async def fetch(node: str, roots: tuple[UUID, ...]) -> None:
         try:
-            rows = await remote_children(node, trust, roots)
+            rows = await remote_children(node, roots)
         except (OSError, SQLiteError, ValueError):
             _log.debug("Remote worker observation unavailable for peer %s", node)
             return
@@ -342,7 +244,6 @@ async def _collect_remote_children(
     peer_nodes: frozenset[str],
     entries: dict[UUID, LiveOperatorAgent],
     local_children: tuple[WorkerObservation, ...],
-    trust: ClusterTrust,
     remote_children: ReadRemoteWorkerObservations,
     cutoff: float,
 ) -> tuple[WorkerObservation, ...]:
@@ -353,7 +254,7 @@ async def _collect_remote_children(
         pending = _next_remote_queries(peer_nodes, known_by_node, queried)
         if not pending:
             break
-        round_rows = await _fetch_remote_round(pending, trust, remote_children, cutoff)
+        round_rows = await _fetch_remote_round(pending, remote_children, cutoff)
         discovered = False
         for item in round_rows:
             collected.append(item)
@@ -412,7 +313,7 @@ async def collect_roster(
     children = await _collect_local_children(entries, local, local_children, cutoff)
     if remote_children is not None and remote_peers:
         remote_obs = await _collect_remote_children(
-            remote_peers, entries, children, trust, remote_children, cutoff
+            remote_peers, entries, children, remote_children, cutoff
         )
         children = (*children, *remote_obs)
     return entries, children, incomplete

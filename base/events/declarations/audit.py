@@ -186,11 +186,7 @@ EVENTS: dict[str, EventSpec] = {
         "agent resources released by explicit operator action",
     ),
     "restart": audit_event("restart", "agent restart initiated"),
-    "interrupt": audit_event(
-        "interrupt",
-        "running turn interrupted",
-        site="ops/lifecycle/delivery.py:deliver_interrupt",
-    ),
+    "interrupt": audit_event("interrupt", "running turn interrupted"),
     "resurrect": audit_event("resurrect", "terminated agent woken"),
     "transfer": audit_event(
         "transfer",

@@ -1,5 +1,0 @@
-[uses]
-"conftest.py" = ["loopback"]
-"test_interrupt.py" = ["loopback"]
-"test_operations.py" = ["_restart_profile_child.py", "loopback"]
-"test_operations_part2.py" = ["loopback"]
