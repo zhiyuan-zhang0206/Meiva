@@ -39,6 +39,7 @@ from services.agent_runner.agent_host.invocation.agent_message_delivery import A
 from services.agent_runner.agent_host.invocation.external.owner_agy_background import (
     OwnerAgyBackground,
 )
+from services.agent_runner.agent_host.invocation.owner_boot import with_host_local_aliases
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_turn import (
     OwnerTurnExecutor,
@@ -217,7 +218,7 @@ class LocalRoutes:
             routes["POST", "/owner-local/reconcile"] = _errors(self.reconcile_turn)
         if delivery is not None:
             routes["POST", "/owner-local/send"] = _errors(partial(self.send, delivery=delivery))
-        return routes
+        return with_host_local_aliases(routes)
 
     def _routed(
         self,
@@ -742,14 +743,18 @@ def local_operator_routes(
     routes: LocalRoutes, delivery: AgentMessageDelivery | None, relay: OperatorRelay | None
 ) -> RouteMap:
     if relay is None:
-        return {
-            **routes.build(delivery),
-            ("POST", "/owner-local/operator-scoped"): routes.scoped_handler(None),
+        return with_host_local_aliases(
+            {
+                **routes.build(delivery),
+                ("POST", "/owner-local/operator-scoped"): routes.scoped_handler(None),
+            }
+        )
+    return with_host_local_aliases(
+        {
+            **routes.build(delivery, operator=relay.forward, operator_roster=relay.live_roster),
+            ("POST", "/owner-local/operator-scoped"): routes.scoped_handler(relay),
         }
-    return {
-        **routes.build(delivery, operator=relay.forward, operator_roster=relay.live_roster),
-        ("POST", "/owner-local/operator-scoped"): routes.scoped_handler(relay),
-    }
+    )
 
 
 def operator_worker_identities(

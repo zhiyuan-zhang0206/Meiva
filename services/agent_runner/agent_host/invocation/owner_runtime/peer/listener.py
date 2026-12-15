@@ -9,6 +9,7 @@ from pathlib import Path
 
 from base.daemon.health import RouteHandler, start_health_server, stop_health_server
 from base.native_process.loaded_commit import LoadedCommit
+from services.agent_runner.agent_host.invocation.owner_boot import route_path_aliases
 
 from ..config import PeerConfig
 
@@ -22,6 +23,20 @@ class PeerRoute:
     limit: int
 
 
+def _peer_route_table(
+    routes: tuple[PeerRoute | None, ...],
+) -> tuple[dict[tuple[str, str], RouteHandler], dict[tuple[str, str], int]]:
+    handlers: dict[tuple[str, str], RouteHandler] = {}
+    limits: dict[tuple[str, str], int] = {}
+    for entry in routes:
+        if entry is None:
+            continue
+        for path in route_path_aliases(entry.path):
+            _ = handlers.setdefault(("POST", path), entry.handler)
+            _ = limits.setdefault(("POST", path), entry.limit)
+    return handlers, limits
+
+
 async def serve_peer_listener(
     config: PeerConfig,
     home: Path,
@@ -32,8 +47,7 @@ async def serve_peer_listener(
     poll_s: float,
     cluster_token_digest: str | None = None,
 ) -> None:
-    handlers = {("POST", entry.path): entry.handler for entry in routes if entry is not None}
-    limits = {("POST", entry.path): entry.limit for entry in routes if entry is not None}
+    handlers, limits = _peer_route_table(routes)
     auth_digests = None if cluster_token_digest is None else frozenset({cluster_token_digest})
     waiting_for_interface = False
     while not stop.is_set():

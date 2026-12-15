@@ -85,3 +85,45 @@ def _run(home: Path, *flags: str) -> None:
     add_agents_parser(parser.add_subparsers(dest="cmd"))
     args = parser.parse_args(connection[0])
     assert options(args, _HandlerOptions).func(args) == 0
+
+
+@dataclass(frozen=True)
+class _OwnerConfigOptions:
+    owner_config: Path
+
+
+def test_configure_parser_accepts_host_config_and_owner_config(tmp_path: Path) -> None:
+    parser = argparse.ArgumentParser()
+    add_agents_parser(parser.add_subparsers(dest="cmd"))
+
+    host_cfg = tmp_path / "host-node.json"
+    owner_cfg = tmp_path / "owner-node.json"
+
+    host_args = parser.parse_args(
+        ["agents", "configure", "405", "--host-config", str(host_cfg), "--model", "gpt-5"]
+    )
+    owner_args = parser.parse_args(
+        ["agents", "configure", "405", "--owner-config", str(owner_cfg), "--model", "gpt-5"]
+    )
+
+    assert options(host_args, _OwnerConfigOptions).owner_config == host_cfg
+    assert options(owner_args, _OwnerConfigOptions).owner_config == owner_cfg
+
+    preserved = node_connection(
+        ["agents", "configure", "405", "--host-config", str(host_cfg), "--model", "gpt-5"],
+        {"MEIVA_NODE_HOME": str(tmp_path)},
+        user_home=tmp_path,
+    )
+    assert preserved == (
+        ["agents", "configure", "405", "--host-config", str(host_cfg), "--model", "gpt-5"],
+        None,
+    )
+    equals_preserved = node_connection(
+        ["agents", "configure", "405", f"--host-config={host_cfg}", "--model", "gpt-5"],
+        {"MEIVA_NODE_HOME": str(tmp_path)},
+        user_home=tmp_path,
+    )
+    assert equals_preserved == (
+        ["agents", "configure", "405", f"--host-config={host_cfg}", "--model", "gpt-5"],
+        None,
+    )

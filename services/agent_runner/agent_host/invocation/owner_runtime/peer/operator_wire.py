@@ -211,7 +211,7 @@ def permits_operator_payload(
     grant: OperatorPeerGrant, action: OperatorAction, values: dict[str, JsonValue]
 ) -> bool:
     if action == "workspace_files" and (source := values.get("source_item_id")) is not None:
-        if isinstance(source, str) and source.startswith("owner-doc:"):
+        if isinstance(source, str) and source.startswith(("owner-doc:", "host-doc:")):
             return "workspace_document" in grant.actions
         return "timeline" in grant.actions
     return (

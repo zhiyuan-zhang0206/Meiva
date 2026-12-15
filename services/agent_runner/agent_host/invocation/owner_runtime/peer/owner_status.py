@@ -19,6 +19,10 @@ from base.api_contracts.status import (
 from base.cluster.authority.peer_contract.trust import ClusterTrust, PeerContractError
 from base.daemon.health import RouteHandler
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
+from services.agent_runner.agent_host.invocation.owner_boot import (
+    route_path_aliases,
+    with_host_local_aliases,
+)
 
 from ..config import NodeConfig
 from .listener import PeerRoute
@@ -45,10 +49,14 @@ class HostStatusPeer:
     clock: Callable[[], datetime]
     local_balances: Callable[[], tuple[SubscriptionBalance, ...]] = tuple
 
-    def routes(self) -> tuple[PeerRoute, PeerRoute]:
-        return (
-            PeerRoute(OWNER_STATUS_PEER_PATH, self.receive, OWNER_STATUS_PACKET_LIMIT),
-            PeerRoute(OWNER_BALANCES_PEER_PATH, self.receive_balances, OWNER_STATUS_PACKET_LIMIT),
+    def routes(self) -> tuple[PeerRoute, ...]:
+        return tuple(
+            PeerRoute(alias, handler, OWNER_STATUS_PACKET_LIMIT)
+            for path, handler in (
+                (OWNER_STATUS_PEER_PATH, self.receive),
+                (OWNER_BALANCES_PEER_PATH, self.receive_balances),
+            )
+            for alias in route_path_aliases(path)
         )
 
     async def observe(self, node: str) -> LiveOwnerPeerObservation:
@@ -117,10 +125,12 @@ class HostStatusService:
     )
 
     def routes(self) -> dict[tuple[str, str], RouteHandler]:
-        return {
-            ("POST", OWNER_STATUS_PATH): self.read,
-            ("POST", OWNER_BALANCES_PATH): self.read_balances,
-        }
+        return with_host_local_aliases(
+            {
+                ("POST", OWNER_STATUS_PATH): self.read,
+                ("POST", OWNER_BALANCES_PATH): self.read_balances,
+            }
+        )
 
     async def read(self, raw: bytes) -> _Answer:
         if raw != b"{}":
