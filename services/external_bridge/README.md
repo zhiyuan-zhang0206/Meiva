@@ -1,0 +1,59 @@
+# External Runtime Bridge
+
+Standalone client bridge connecting an attached local coding runtime
+(currently Antigravity, with extension points reserved for Claude Code and
+Codex) to a remote or local Meiva node purely over Streamable HTTP MCP.
+
+No local `agent-host`, `host_db`, Postgres, or Redis process is required on the
+machine running the external runtime.
+
+## Architecture
+
+- [`core/`](core/__init__.py): Provider-agnostic bridge coordinator
+  - [`McpStreamableClient`](core/mcp_client.py): Streamable HTTP JSON-RPC +
+    `Last-Event-ID` SSE wake listener (`initialize`, `claim_identity`,
+    `get_inbox`, `ack_inbox`, `display_to_user`, `ask`, `report_work_steps`).
+  - [`TranscriptProjector`](core/projector.py): Incremental byte-offset tailer
+    that parses raw lines through `AttachedRuntimeAdapter.parse_transcript_rows`
+    and normalizes them with shared `entries_to_work_steps`.
+  - [`ExternalBridgeService`](core/service.py): Coordinates SSE wake delivery,
+    inbox acknowledgements, L2 `report_work_steps` uploads, and final reply
+    fallback.
+  - [`BridgeStateStore`](core/bridge_state.py) & [`launchd`](core/launchd.py):
+    Atomic JSON cursor state and macOS `io.meiva.bridge.<provider>.<agent_id>`
+    LaunchAgent generator.
+- [`providers/`](providers/registry.py): Adapter registry implementing
+  [`AttachedRuntimeAdapter`](../../base/lm/harness/session/attached.py)
+  - [`providers/antigravity/`](providers/antigravity/adapter.py): Delivers
+    wakes via Antigravity local Connect RPC (`SendUserCascadeMessage`) and
+    parses `transcript.jsonl` through
+    `base.lm.harness.antigravity.transcript.parse_row`.
+
+## Usage
+
+Run directly for a local Antigravity conversation:
+
+```bash
+python -m services.external_bridge \
+  --provider antigravity \
+  --mcp-url https://meiva.example.com/mcp \
+  --token-file ~/.config/meiva/mcp-token \
+  --session-id <antigravity-conversation-id> \
+  --state-dir ~/.local/state/meiva-bridge/agy-1
+```
+
+Install a macOS LaunchAgent (`io.meiva.bridge.<provider>.<agent_id>.plist`):
+
+```bash
+python -m services.external_bridge \
+  --provider antigravity \
+  --mcp-url https://meiva.example.com/mcp \
+  --token-file ~/.config/meiva/mcp-token \
+  --agent-alias 12 \
+  --session-id <antigravity-conversation-id> \
+  --state-dir ~/.local/state/meiva-bridge/agy-12 \
+  --install-launchd
+```
+
+See [External MCP README](../agent_runner/external_mcp/README.md) for server
+endpoints and the `report_work_steps` contract.

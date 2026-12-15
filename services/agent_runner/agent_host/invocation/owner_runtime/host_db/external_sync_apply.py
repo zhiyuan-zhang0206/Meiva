@@ -1,0 +1,235 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections.abc import Mapping
+
+
+def _req_str(mapping: Mapping[str, object], key: str) -> str:
+    value = mapping.get(key)
+    if not isinstance(value, str):
+        raise TypeError(f"expected string for {key!r}")
+    return value
+
+
+def _opt_str(mapping: Mapping[str, object], key: str) -> str | None:
+    value = mapping.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise TypeError(f"expected string or None for {key!r}")
+    return value
+
+
+def _req_int(mapping: Mapping[str, object], key: str) -> int:
+    value = mapping.get(key)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"expected int for {key!r}")
+    return value
+
+
+def _opt_int(mapping: Mapping[str, object], key: str) -> int | None:
+    value = mapping.get(key)
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"expected int or None for {key!r}")
+    return value
+
+
+def _int_default(mapping: Mapping[str, object], key: str, default: int = 0) -> int:
+    value = mapping.get(key, default)
+    if isinstance(value, bool):
+        return int(value)
+    if not isinstance(value, int):
+        raise TypeError(f"expected int for {key!r}")
+    return value
+
+
+def _json_str_field(mapping: Mapping[str, object], key: str, default: str = "{}") -> str:
+    value = mapping.get(key)
+    if value is None:
+        return default
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, separators=(",", ":"), sort_keys=True)
+
+
+def _apply_external_agent(
+    conn: sqlite3.Connection, *, peer_host: str, payload: Mapping[str, object], updated_at: str
+) -> None:
+    last_seen = _opt_str(payload, "last_seen_at") or updated_at
+    created_at = _opt_str(payload, "created_at") or updated_at
+    _ = conn.execute(
+        """
+        INSERT INTO external_agents (
+            alias, uuid, client_name, label, harness, connected_host, status, last_seen_at, created_at, metadata_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(uuid) DO UPDATE SET
+            label = excluded.label,
+            harness = excluded.harness,
+            connected_host = excluded.connected_host,
+            status = excluded.status,
+            last_seen_at = excluded.last_seen_at,
+            metadata_json = excluded.metadata_json
+        WHERE excluded.last_seen_at >= external_agents.last_seen_at
+        """,
+        (
+            _req_int(payload, "alias"),
+            _req_str(payload, "uuid"),
+            _req_str(payload, "client_name"),
+            _req_str(payload, "label"),
+            _req_str(payload, "harness"),
+            _opt_str(payload, "connected_host") or peer_host,
+            _opt_str(payload, "status") or "online",
+            last_seen,
+            created_at,
+            _json_str_field(payload, "metadata_json", "{}"),
+        ),
+    )
+
+
+def _apply_external_inbox(
+    conn: sqlite3.Connection, *, payload: Mapping[str, object], updated_at: str
+) -> None:
+    _ = conn.execute(
+        """
+        INSERT INTO external_agent_inbox (
+            agent_uuid, from_principal, from_alias, content, operation_key, created_at, acked_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(agent_uuid, operation_key) DO UPDATE SET
+            acked_at = COALESCE(excluded.acked_at, external_agent_inbox.acked_at)
+        """,
+        (
+            _req_str(payload, "agent_uuid"),
+            _req_str(payload, "from_principal"),
+            _opt_int(payload, "from_alias"),
+            _req_str(payload, "content"),
+            _req_str(payload, "operation_key"),
+            _opt_str(payload, "created_at") or updated_at,
+            _opt_str(payload, "acked_at"),
+        ),
+    )
+
+
+def _apply_external_reply(
+    conn: sqlite3.Connection, *, payload: Mapping[str, object], updated_at: str
+) -> None:
+    _ = conn.execute(
+        """
+        INSERT INTO external_agent_replies (
+            agent_uuid, inbox_id, content, reply_key, created_at, suggestions_json, read_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(reply_key) DO UPDATE SET
+            read_at = COALESCE(excluded.read_at, external_agent_replies.read_at)
+        """,
+        (
+            _req_str(payload, "agent_uuid"),
+            _opt_int(payload, "inbox_id"),
+            _req_str(payload, "content"),
+            _req_str(payload, "reply_key"),
+            _opt_str(payload, "created_at") or updated_at,
+            _json_str_field(payload, "suggestions_json", "[]"),
+            _opt_str(payload, "read_at"),
+        ),
+    )
+
+
+def _apply_external_subscription(
+    conn: sqlite3.Connection, *, payload: Mapping[str, object], updated_at: str
+) -> None:
+    if _int_default(payload, "deleted", 0):
+        _ = conn.execute(
+            "DELETE FROM external_event_subscriptions WHERE id = ?",
+            (_req_str(payload, "id"),),
+        )
+        return
+    _ = conn.execute(
+        """
+        INSERT INTO external_event_subscriptions (
+            id, agent_uuid, event_types_json, delivery_mode, webhook_url, hmac_secret, created_at, last_cursor
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            event_types_json = excluded.event_types_json,
+            delivery_mode = excluded.delivery_mode,
+            webhook_url = excluded.webhook_url,
+            hmac_secret = excluded.hmac_secret,
+            last_cursor = MAX(external_event_subscriptions.last_cursor, excluded.last_cursor)
+        """,
+        (
+            _req_str(payload, "id"),
+            _req_str(payload, "agent_uuid"),
+            _json_str_field(payload, "event_types_json", "[]"),
+            _req_str(payload, "delivery_mode"),
+            _opt_str(payload, "webhook_url"),
+            _opt_str(payload, "hmac_secret"),
+            _opt_str(payload, "created_at") or updated_at,
+            _int_default(payload, "last_cursor", 0),
+        ),
+    )
+
+
+def _apply_external_work_step(
+    conn: sqlite3.Connection, *, payload: Mapping[str, object], updated_at: str
+) -> None:
+    _ = conn.execute(
+        """
+        INSERT INTO external_agent_work_steps (
+            agent_uuid, turn_key, inbox_id, display_id, item_id, kind, payload,
+            source, created_at, started_at, ended_at, activity_pending, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(agent_uuid, turn_key, item_id) DO UPDATE SET
+            inbox_id = COALESCE(excluded.inbox_id, external_agent_work_steps.inbox_id),
+            display_id = COALESCE(excluded.display_id, external_agent_work_steps.display_id),
+            kind = excluded.kind,
+            payload = excluded.payload,
+            source = COALESCE(excluded.source, external_agent_work_steps.source),
+            created_at = COALESCE(external_agent_work_steps.created_at, excluded.created_at),
+            started_at = COALESCE(external_agent_work_steps.started_at, excluded.started_at),
+            ended_at = COALESCE(excluded.ended_at, external_agent_work_steps.ended_at),
+            activity_pending = excluded.activity_pending,
+            updated_at = excluded.updated_at
+        WHERE excluded.updated_at >= external_agent_work_steps.updated_at
+        """,
+        (
+            _req_str(payload, "agent_uuid"),
+            _req_str(payload, "turn_key"),
+            _opt_int(payload, "inbox_id"),
+            _opt_int(payload, "display_id"),
+            _req_str(payload, "item_id"),
+            _req_str(payload, "kind"),
+            _req_str(payload, "payload"),
+            _opt_str(payload, "source"),
+            _opt_str(payload, "created_at"),
+            _opt_str(payload, "started_at"),
+            _opt_str(payload, "ended_at"),
+            _opt_int(payload, "activity_pending"),
+            _opt_str(payload, "updated_at") or updated_at,
+        ),
+    )
+
+
+def apply_external_sync_event(
+    conn: sqlite3.Connection,
+    *,
+    kind: str,
+    peer_host: str,
+    payload: Mapping[str, object],
+    updated_at: str,
+) -> bool:
+    if kind == "external_agent":
+        _apply_external_agent(conn, peer_host=peer_host, payload=payload, updated_at=updated_at)
+        return True
+    if kind == "external_inbox":
+        _apply_external_inbox(conn, payload=payload, updated_at=updated_at)
+        return True
+    if kind == "external_reply":
+        _apply_external_reply(conn, payload=payload, updated_at=updated_at)
+        return True
+    if kind == "external_subscription":
+        _apply_external_subscription(conn, payload=payload, updated_at=updated_at)
+        return True
+    if kind == "external_work_step":
+        _apply_external_work_step(conn, payload=payload, updated_at=updated_at)
+        return True
+    return False

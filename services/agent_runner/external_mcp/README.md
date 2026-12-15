@@ -58,6 +58,10 @@ Note: `post_reply` has been superseded by `display_to_user` and is not exposed i
   - Lists currently unresolved questions for `agent_alias`.
 - `close_question(agent_alias, question_id)`
   - Withdraws an open question that is no longer needed.
+- `report_work_steps(steps, agent_alias?, agent_id?, turn_key?, inbox_id?, display_id?)`
+  - Reports intermediate L2 work steps (`agent_reasoning`, `agent_code`, `code_output`) for an external agent turn so Meiva UI renders them inside collapsible Working blocks.
+  - Each step requires `item_id`, `kind`, and `payload` (or `summary`), with optional `source`, `created_at`, `started_at`, `ended_at`, and `activity_pending`.
+  - Steps are idempotently upserted by `(agent_uuid, turn_key, item_id)` (`turn_key` defaults to `inbox:<inbox_id>` or `display:<display_id>` when omitted).
 
 ### Agent Discovery & Orchestration
 

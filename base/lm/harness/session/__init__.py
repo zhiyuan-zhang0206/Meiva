@@ -6,6 +6,15 @@
 # settles.
 from __future__ import annotations
 
+from base.lm.harness.session.attached import (
+    AttachedRuntimeAdapter,
+    AttachedSessionState,
+    ProjectedWorkStep,
+    WakeReceipt,
+    WorkStepKind,
+    entries_to_work_steps,
+    is_user_display_tool,
+)
 from base.lm.harness.session.background import (
     BackgroundItem,
     BackgroundKind,
@@ -28,18 +37,25 @@ from base.lm.harness.session.vocabulary import (
 
 __all__ = [
     "EVENT_STREAM_END",
+    "AttachedRuntimeAdapter",
+    "AttachedSessionState",
     "BackgroundItem",
     "BackgroundKind",
     "BackgroundWork",
     "BackgroundWorkReporting",
     "InputsNotWrittenError",
     "LostBackgroundReporting",
+    "ProjectedWorkStep",
     "SessionClock",
     "SessionClosedError",
     "SessionConfig",
     "SessionTotals",
+    "WakeReceipt",
+    "WorkStepKind",
     "decode_items",
     "describe",
     "encode_items",
+    "entries_to_work_steps",
+    "is_user_display_tool",
     "lost_work_note",
 ]
