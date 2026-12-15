@@ -5,7 +5,7 @@ from typing import Final, TypeGuard
 
 from base.host.boundary.untyped import object_sequence
 
-HOST_SCHEMA_VERSION: Final[int] = 5
+HOST_SCHEMA_VERSION: Final[int] = 6
 
 _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
     """
@@ -183,8 +183,8 @@ _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
     """,
     """
     CREATE TABLE IF NOT EXISTS external_agents (
-        alias INTEGER PRIMARY KEY,
-        uuid TEXT NOT NULL UNIQUE,
+        uuid TEXT PRIMARY KEY,
+        alias INTEGER NOT NULL,
         client_name TEXT NOT NULL UNIQUE,
         label TEXT NOT NULL,
         harness TEXT NOT NULL,
@@ -196,6 +196,14 @@ _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
     ) STRICT
     """,
     "CREATE INDEX IF NOT EXISTS idx_external_agents_host ON external_agents(connected_host)",
+    "CREATE INDEX IF NOT EXISTS idx_external_agents_alias ON external_agents(alias)",
+    """
+    CREATE TABLE IF NOT EXISTS mcp_principal_identities (
+        principal TEXT PRIMARY KEY,
+        agent_uuid TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    ) STRICT
+    """,
     """
     CREATE TABLE IF NOT EXISTS external_agent_inbox (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -352,11 +360,69 @@ def _table_columns(conn: sqlite3.Connection, table_name: str) -> set[str]:
     return columns
 
 
+def _table_pk_columns(conn: sqlite3.Connection, table_name: str) -> dict[str, int]:
+    rows = object_sequence(conn.execute(f"PRAGMA table_info({table_name})").fetchall())
+    pks: dict[str, int] = {}
+    for row in rows:
+        if (
+            _is_row_tuple(row)
+            and len(row) >= 6
+            and isinstance(row[1], str)
+            and isinstance(row[5], int)
+            and not isinstance(row[5], bool)
+        ):
+            pks[row[1]] = row[5]
+    return pks
+
+
+def _migrate_external_agents_v5_to_v6(conn: sqlite3.Connection) -> None:
+    _ = conn.execute("DROP TABLE IF EXISTS external_agents_v6")
+    _ = conn.execute(
+        """
+        CREATE TABLE external_agents_v6 (
+            uuid TEXT PRIMARY KEY,
+            alias INTEGER NOT NULL,
+            client_name TEXT NOT NULL UNIQUE,
+            label TEXT NOT NULL,
+            harness TEXT NOT NULL,
+            connected_host TEXT NOT NULL,
+            status TEXT NOT NULL,
+            last_seen_at TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            metadata_json TEXT NOT NULL DEFAULT '{}'
+        ) STRICT
+        """
+    )
+    _ = conn.execute(
+        """
+        INSERT INTO external_agents_v6 (
+            uuid, alias, client_name, label, harness, connected_host,
+            status, last_seen_at, created_at, metadata_json
+        )
+        SELECT
+            uuid, alias, client_name, label, harness, connected_host,
+            status, last_seen_at, created_at, metadata_json
+        FROM external_agents
+        """
+    )
+    _ = conn.execute("DROP TABLE external_agents")
+    _ = conn.execute("ALTER TABLE external_agents_v6 RENAME TO external_agents")
+    _ = conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_external_agents_host ON external_agents(connected_host)"
+    )
+    _ = conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_external_agents_alias ON external_agents(alias)"
+    )
+
+
 def ensure_host_schema(
     conn: sqlite3.Connection, *, applied_at: str = "1970-01-01T00:00:00Z"
 ) -> int:
     for statement in _SCHEMA_STATEMENTS:
         _ = conn.execute(statement)
+    ext_pks = _table_pk_columns(conn, "external_agents")
+    if ext_pks.get("alias") == 1 or ext_pks.get("uuid") == 0:
+        _migrate_external_agents_v5_to_v6(conn)
     reply_cols = _table_columns(conn, "external_agent_replies")
     if "suggestions_json" not in reply_cols:
         _ = conn.execute(

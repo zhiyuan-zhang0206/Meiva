@@ -83,6 +83,7 @@ class McpStreamableClient:
     timeout_s: float = 15.0
     next_rpc_id: Callable[[], int] = field(default_factory=_default_id_counter)
     session_id: str | None = None
+    client_name: str | None = None
 
     def _headers(self, *, accept: str = "application/json") -> dict[str, str]:
         token = self.token_provider().strip()
@@ -95,6 +96,8 @@ class McpStreamableClient:
         }
         if self.session_id:
             headers["Mcp-Session-Id"] = self.session_id
+        if self.client_name and self.client_name.strip():
+            headers["X-Meiva-Client-Name"] = self.client_name.strip()
         return headers
 
     async def rpc(
@@ -164,20 +167,25 @@ class McpStreamableClient:
         self,
         client_name: str,
         *,
-        label: str | None = None,
+        label: str,
         harness: str = "external_mcp",
     ) -> dict[str, object]:
-        args: dict[str, object] = {"client_name": client_name, "harness": harness}
-        if label is not None:
-            args["label"] = label
-        return await self.call_tool("claim_identity", args)
+        normalized_client = client_name.strip()
+        if normalized_client:
+            self.client_name = normalized_client
+        return await self.call_tool(
+            "claim_identity",
+            {"client_name": client_name, "label": label, "harness": harness},
+        )
+
+    async def set_label(self, label: str) -> dict[str, object]:
+        return await self.call_tool("set_label", {"label": label})
 
     async def get_status(self, agent: int | str) -> dict[str, object]:
         return await self.call_tool("get_status", {"agent": agent})
 
     async def get_inbox(
         self,
-        agent_alias: int,
         *,
         unread_only: bool = True,
         after_id: int = 0,
@@ -186,7 +194,6 @@ class McpStreamableClient:
         res = await self.call_tool(
             "get_inbox",
             {
-                "agent_alias": agent_alias,
                 "unread_only": unread_only,
                 "after_id": after_id,
                 "limit": limit,
@@ -194,23 +201,20 @@ class McpStreamableClient:
         )
         return _as_list(res.get("messages", []), "get_inbox.messages")
 
-    async def ack_inbox(self, agent_alias: int, inbox_ids: Sequence[int]) -> int:
-        res = await self.call_tool(
-            "ack_inbox", {"agent_alias": agent_alias, "inbox_ids": list(inbox_ids)}
-        )
+    async def ack_inbox(self, inbox_ids: Sequence[int]) -> int:
+        res = await self.call_tool("ack_inbox", {"inbox_ids": list(inbox_ids)})
         acked = res.get("acked", 0)
         return acked if isinstance(acked, int) and not isinstance(acked, bool) else 0
 
     async def display_to_user(
         self,
-        agent_alias: int,
         content: str,
         *,
         suggestions: Sequence[str] | None = None,
         inbox_id: int | None = None,
         operation_key: str | None = None,
     ) -> dict[str, object]:
-        args: dict[str, object] = {"agent_alias": agent_alias, "content": content}
+        args: dict[str, object] = {"content": content}
         if suggestions is not None:
             args["suggestions"] = list(suggestions)
         if inbox_id is not None:
@@ -221,22 +225,25 @@ class McpStreamableClient:
 
     async def ask(
         self,
-        agent_alias: int,
         questions: Sequence[Mapping[str, object]],
         *,
+        title: str | None = None,
+        description: str | None = None,
         operation_key: str | None = None,
     ) -> dict[str, object]:
         args: dict[str, object] = {
-            "agent_alias": agent_alias,
             "questions": [dict(q) for q in questions],
         }
+        if title is not None:
+            args["title"] = title
+        if description is not None:
+            args["description"] = description
         if operation_key is not None:
             args["operation_key"] = operation_key
         return await self.call_tool("ask", args)
 
     async def report_work_steps(
         self,
-        agent_alias: int,
         steps: Sequence[Mapping[str, object]],
         *,
         turn_key: str | None = None,
@@ -244,7 +251,6 @@ class McpStreamableClient:
         display_id: int | None = None,
     ) -> dict[str, object]:
         args: dict[str, object] = {
-            "agent_alias": agent_alias,
             "steps": [dict(s) for s in steps],
         }
         if turn_key is not None:
@@ -257,7 +263,6 @@ class McpStreamableClient:
 
     async def subscribe_events(
         self,
-        agent_alias: int,
         *,
         event_types: Sequence[str] = ("inbox_message",),
         delivery_mode: str = "sse",
@@ -265,7 +270,6 @@ class McpStreamableClient:
         return await self.call_tool(
             "subscribe_events",
             {
-                "agent_alias": agent_alias,
                 "event_types": list(event_types),
                 "delivery_mode": delivery_mode,
             },

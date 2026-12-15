@@ -74,9 +74,7 @@ class ExternalBridgeService:
             )
         return self._projector
 
-    async def bootstrap(self) -> BridgeState:
-        state = self.state_store.load()
-        _ = await self.mcp.initialize()
+    async def _resolve_identity(self, state: BridgeState) -> tuple[int, str]:
         alias = self.config.agent_alias or state.agent_alias
         agent_uuid = state.agent_uuid
         if alias is not None and not agent_uuid:
@@ -84,25 +82,31 @@ class ExternalBridgeService:
                 status = await self.mcp.get_status(alias)
                 raw_uuid = status.get("uuid")
                 if isinstance(raw_uuid, str) and raw_uuid:
-                    agent_uuid = raw_uuid
+                    return alias, raw_uuid
             except McpRpcError:
                 alias = None
-        if alias is None or not agent_uuid:
-            claimed = await self.mcp.claim_identity(
-                self.config.client_name,
-                label=self.config.label,
-                harness=self.adapter.provider,
-            )
-            claimed_alias = _as_int(claimed.get("alias"))
-            claimed_uuid = claimed.get("uuid")
-            if claimed_alias is None or not isinstance(claimed_uuid, str) or not claimed_uuid:
-                raise RuntimeError("claim_identity did not return valid alias and uuid")
-            alias = claimed_alias
-            agent_uuid = claimed_uuid
-        _ = await self.adapter.bind(self.config.session_id)
-        _ = await self.mcp.subscribe_events(
-            alias, event_types=("inbox_message",), delivery_mode="sse"
+        if alias is not None and agent_uuid:
+            return alias, agent_uuid
+        claimed = await self.mcp.claim_identity(
+            self.config.client_name,
+            label=(self.config.label.strip() if self.config.label else "")
+            or self.config.client_name,
+            harness=self.adapter.provider,
         )
+        claimed_alias = _as_int(claimed.get("alias"))
+        claimed_uuid = claimed.get("uuid")
+        if claimed_alias is None or not isinstance(claimed_uuid, str) or not claimed_uuid:
+            raise RuntimeError("claim_identity did not return valid alias and uuid")
+        return claimed_alias, claimed_uuid
+
+    async def bootstrap(self) -> BridgeState:
+        state = self.state_store.load()
+        if not self.mcp.client_name and self.config.client_name.strip():
+            self.mcp.client_name = self.config.client_name.strip()
+        _ = await self.mcp.initialize()
+        alias, agent_uuid = await self._resolve_identity(state)
+        _ = await self.adapter.bind(self.config.session_id)
+        _ = await self.mcp.subscribe_events(event_types=("inbox_message",), delivery_mode="sse")
         self._state = replace(
             state,
             provider=self.adapter.provider,
@@ -122,7 +126,7 @@ class ExternalBridgeService:
             return False
         prompt_text = _format_wake_prompt(item)
         if self.config.ack_timing == "before":
-            _ = await self.mcp.ack_inbox(alias, [inbox_id])
+            _ = await self.mcp.ack_inbox([inbox_id])
         self._pending_prompts[inbox_id] = prompt_text
         self._state = replace(
             self._state,
@@ -137,7 +141,7 @@ class ExternalBridgeService:
             client_message_id=f"meiva-inbox-{inbox_id}-{self.make_uuid()}",
         )
         if self.config.ack_timing == "after":
-            _ = await self.mcp.ack_inbox(alias, [inbox_id])
+            _ = await self.mcp.ack_inbox([inbox_id])
         self._state = self._state.with_processed_inbox(inbox_id)
         self.state_store.save(self._state)
         self._wake_signal.set()
@@ -148,7 +152,6 @@ class ExternalBridgeService:
         if alias is None:
             raise RuntimeError("ExternalBridgeService.bootstrap() must run before draining inbox")
         messages = await self.mcp.get_inbox(
-            alias,
             unread_only=True,
             after_id=self._state.last_acked_inbox_id,
         )
@@ -170,7 +173,6 @@ class ExternalBridgeService:
         step_count = 0
         for batch in result.batches:
             _ = await self.mcp.report_work_steps(
-                alias,
                 [step.to_wire() for step in batch.steps],
                 turn_key=batch.turn_key,
                 inbox_id=batch.inbox_id,
@@ -178,7 +180,6 @@ class ExternalBridgeService:
             step_count += len(batch.steps)
         for reply in result.replies:
             _ = await self.mcp.display_to_user(
-                alias,
                 reply.content,
                 inbox_id=reply.inbox_id,
                 operation_key=reply.operation_key,

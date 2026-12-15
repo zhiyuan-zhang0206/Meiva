@@ -1,19 +1,27 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
+import pytest
 
 from base.host.net.peer_exchange import post_peer_bytes
+from services.agent_runner.agent_host.invocation.owner_runtime.host_db.external_agents import (
+    AmbiguousAgentAliasError,
+    ExternalAgentStore,
+)
 from services.agent_runner.agent_host.invocation.owner_runtime.host_db.migrate import (
     ensure_host_db,
     host_db_connection,
 )
 from services.agent_runner.agent_host.invocation.owner_runtime.host_db.outbox import (
     append_sync_event,
+    apply_peer_sync_batch,
+    read_outbox_since,
     read_peer_cursor,
 )
 from services.agent_runner.agent_host.invocation.owner_runtime.host_db.summaries import (
@@ -402,3 +410,90 @@ async def test_two_host_partition_and_reconnect_convergence(tmp_path: Path) -> N
         await asyncio.sleep(0.02)
         stop.set()
         await asyncio.wait_for(task, timeout=1.0)
+
+
+def test_two_hosts_claim_alias_one_and_sync_bidirectional_coexistence(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    db_a = ensure_host_db(tmp_path / "host_a" / "state")
+    db_b = ensure_host_db(tmp_path / "host_b" / "state")
+    store = ExternalAgentStore()
+
+    with host_db_connection(db_a) as conn_a:
+        agent_a = store.claim_identity(
+            conn_a,
+            client_name="claude-host-a",
+            label="Claude A",
+            harness="claude",
+            connected_host="host-a",
+            now="2026-12-15T12:00:00Z",
+            allocate_uuid=lambda: "uuid-host-a-1",
+        )
+        assert agent_a.alias == 1
+        events_a, _ = read_outbox_since(conn_a, since_seq=0)
+
+    with host_db_connection(db_b) as conn_b:
+        agent_b = store.claim_identity(
+            conn_b,
+            client_name="codex-host-b",
+            label="Codex B",
+            harness="codex",
+            connected_host="host-b",
+            now="2026-12-15T12:00:00Z",
+            allocate_uuid=lambda: "uuid-host-b-1",
+        )
+        assert agent_b.alias == 1
+        events_b, _ = read_outbox_since(conn_b, since_seq=0)
+
+    with host_db_connection(db_a) as conn_a:
+        applied_a = apply_peer_sync_batch(
+            conn_a,
+            peer_host="host-b",
+            events=events_b,
+            latest_seq=0,
+            observed_at="2026-12-15T12:01:00Z",
+        )
+        assert applied_a == len(events_b)
+        matches_a = store.list_by_alias(conn_a, 1)
+        assert {item.uuid for item in matches_a} == {"uuid-host-a-1", "uuid-host-b-1"}
+        with pytest.raises(AmbiguousAgentAliasError):
+            _ = store.get_by_alias(conn_a, 1)
+
+    with host_db_connection(db_b) as conn_b:
+        applied_b = apply_peer_sync_batch(
+            conn_b,
+            peer_host="host-a",
+            events=events_a,
+            latest_seq=0,
+            observed_at="2026-12-15T12:01:00Z",
+        )
+        assert applied_b == len(events_a)
+        matches_b = store.list_by_alias(conn_b, 1)
+        assert {item.uuid for item in matches_b} == {"uuid-host-a-1", "uuid-host-b-1"}
+
+    db_c = ensure_host_db(tmp_path / "host_c" / "state")
+    with host_db_connection(db_c) as conn_c:
+        _ = store.claim_identity(
+            conn_c,
+            client_name="claude-host-a",
+            label="Colliding Client",
+            harness="claude",
+            connected_host="host-c",
+            now="2026-12-15T12:02:00Z",
+            allocate_uuid=lambda: "uuid-colliding-client",
+        )
+        conflict_events, _ = read_outbox_since(conn_c, since_seq=0)
+
+    with caplog.at_level(logging.WARNING), host_db_connection(db_a) as conn_a:
+        applied_conflict = apply_peer_sync_batch(
+            conn_a,
+            peer_host="host-c",
+            events=conflict_events,
+            latest_seq=0,
+            observed_at="2026-12-15T12:03:00Z",
+        )
+        assert applied_conflict == len(conflict_events)
+        assert store.get_by_uuid(conn_a, "uuid-colliding-client") is None
+        owner = store.get_by_client_name(conn_a, "claude-host-a")
+        assert owner is not None and owner.uuid == "uuid-host-a-1"
+        assert "already owned by" in caplog.text

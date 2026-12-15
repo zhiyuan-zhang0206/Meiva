@@ -54,11 +54,17 @@ class _FakeMcpBackend:
     acked_ids: list[int] = field(default_factory=list[int])
     reported_batches: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
     displayed_replies: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
+    seen_client_names: list[str | None] = field(default_factory=list[str | None])
+    seen_tool_calls: list[tuple[str, dict[str, object]]] = field(
+        default_factory=list[tuple[str, dict[str, object]]]
+    )
     transcript_emitted: asyncio.Event = field(default_factory=asyncio.Event)
 
     def _tool_result(self, tool: str, args: dict[str, object]) -> dict[str, object]:
+        self.seen_tool_calls.append((tool, args))
         if tool == "get_status":
             return {"alias": 12, "uuid": "agent-uuid-12"}
+        assert "agent_alias" not in args
         if tool == "subscribe_events":
             return {"subscription_id": "sub-1"}
         if tool == "get_inbox":
@@ -81,6 +87,8 @@ class _FakeMcpBackend:
         raise AssertionError(f"unexpected MCP tool call {tool}")
 
     def handle(self, request: httpx.Request) -> httpx.Response:
+        raw_client = object_of(request.headers.get, "x-meiva-client-name")
+        self.seen_client_names.append(raw_client if isinstance(raw_client, str) else None)
         if request.method == "GET":
             return httpx.Response(
                 200,
@@ -277,3 +285,6 @@ async def test_external_bridge_service_wake_ack_work_steps_and_display(tmp_path:
     assert len(backend.displayed_replies) == 1
     assert backend.displayed_replies[0]["content"] == "Everything looks green."
     assert backend.displayed_replies[0]["inbox_id"] == 101
+    assert backend.seen_client_names
+    assert all(name == "agy-bridge" for name in backend.seen_client_names)
+    assert any(tool == "subscribe_events" for tool, _ in backend.seen_tool_calls)

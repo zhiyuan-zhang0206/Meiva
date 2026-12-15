@@ -12,77 +12,74 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
     {
         "name": "claim_identity",
         "description": (
-            "Claim or refresh a stable cluster identity (alias >= 9000 + UUID) for this external agent."
+            "Claim or refresh a stable cluster identity (smallest unused positive alias >= 1 + UUID) "
+            "for this external agent and bind it to the caller's MCP session / OAuth identity. "
+            "Requires a non-empty human-readable role label."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "client_name": {"type": "string"},
-                "label": {"type": "string"},
+                "label": {"type": "string", "minLength": 1},
                 "harness": {"type": "string"},
             },
-            "required": ["client_name"],
+            "required": ["client_name", "label"],
         },
     },
     {
         "name": "set_label",
         "description": (
-            "Update an external agent's role label in the cluster directory. "
+            "Update the calling external agent's own role label in the cluster directory. "
             "Pass an empty string to clear the label."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "agent_alias": {"type": "integer"},
                 "label": {"type": "string"},
             },
-            "required": ["agent_alias", "label"],
+            "required": ["label"],
         },
     },
     {
         "name": "get_inbox",
-        "description": "Read messages delivered to an external agent's cluster inbox.",
+        "description": "Read messages delivered to the calling external agent's cluster inbox.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "agent_alias": {"type": "integer"},
                 "unread_only": {"type": "boolean", "default": True},
                 "after_id": {"type": "integer", "default": 0},
                 "limit": {"type": "integer", "default": 50},
             },
-            "required": ["agent_alias"],
         },
     },
     {
         "name": "ack_inbox",
-        "description": "Acknowledge processed external inbox message IDs.",
+        "description": "Acknowledge processed external inbox message IDs for the calling agent.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "agent_alias": {"type": "integer"},
                 "inbox_ids": {"type": "array", "items": {"type": "integer"}},
             },
-            "required": ["agent_alias", "inbox_ids"],
+            "required": ["inbox_ids"],
         },
     },
     {
         "name": "display_to_user",
         "description": (
-            "Durable presentation to the human user inside the Meiva UI (tracked in DB with unread state). "
-            "Strictly independent of send_message (which is agent-to-agent). "
+            "Durable presentation from the calling external agent to the human user inside the Meiva UI "
+            "(tracked in DB with unread state). Strictly independent of send_message (which is agent-to-agent). "
             "Use this to deliver updates or final answers to the human user, optionally with composer "
             "suggestions, an inbox_id being answered, or an idempotency operation_key."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "agent_alias": {"type": "integer"},
                 "content": {"type": "string"},
                 "suggestions": {"type": "array", "items": {"type": "string"}},
                 "inbox_id": {"type": "integer"},
                 "operation_key": {"type": "string"},
             },
-            "required": ["agent_alias", "content"],
+            "required": ["content"],
         },
     },
     {
@@ -95,7 +92,6 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
         "inputSchema": {
             "type": "object",
             "properties": {
-                "agent_alias": {"type": "integer"},
                 "questions": {
                     "type": "array",
                     "minItems": 1,
@@ -136,7 +132,7 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
                 },
                 "operation_key": {"type": "string"},
             },
-            "required": ["agent_alias", "questions"],
+            "required": ["questions"],
         },
     },
     {
@@ -145,21 +141,17 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
         "inputSchema": {
             "type": "object",
             "properties": {
-                "agent_alias": {"type": "integer"},
                 "question_id": {"type": "integer"},
             },
-            "required": ["agent_alias", "question_id"],
+            "required": ["question_id"],
         },
     },
     {
         "name": "list_open_questions",
-        "description": "Inspect currently unanswered open questions for this external agent.",
+        "description": "Inspect currently unanswered open questions for the calling external agent.",
         "inputSchema": {
             "type": "object",
-            "properties": {
-                "agent_alias": {"type": "integer"},
-            },
-            "required": ["agent_alias"],
+            "properties": {},
         },
     },
     {
@@ -184,7 +176,10 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
     },
     {
         "name": "get_status",
-        "description": "Read status of a cluster or external agent by numeric alias or UUID.",
+        "description": (
+            "Read status of a cluster or external agent by numeric alias or UUID string. "
+            "If a numeric alias matches multiple agents, fails with candidate UUIDs so you can address by UUID."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {"agent": {"type": ["integer", "string"]}},
@@ -193,7 +188,10 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
     },
     {
         "name": "get_last_message",
-        "description": "Read the latest reply/message from a cluster or external agent.",
+        "description": (
+            "Read the latest reply/message from a cluster or external agent by numeric alias or UUID string. "
+            "If a numeric alias matches multiple agents, fails with candidate UUIDs so you can address by UUID."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {"agent": {"type": ["integer", "string"]}},
@@ -203,7 +201,8 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
     {
         "name": "send_message",
         "description": (
-            "Send an agent-to-agent message to any cluster or external agent by numeric alias or UUID. "
+            "Send an agent-to-agent message to any cluster or external agent by numeric alias or UUID string. "
+            "If a numeric alias matches multiple agents, fails with candidate UUIDs so you can address by UUID. "
             "Strictly for inter-agent communication; do NOT use this to talk to the human user "
             "(use display_to_user or ask instead)."
         ),
@@ -212,7 +211,6 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
             "properties": {
                 "to": {"type": ["integer", "string"]},
                 "content": {"type": "string"},
-                "from_alias": {"type": "integer"},
                 "operation_key": {"type": "string"},
             },
             "required": ["to", "content"],
@@ -243,8 +241,9 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
     {
         "name": "interrupt_agent",
         "description": (
-            "Interrupt the current running turn of a cluster agent, optionally delivering "
-            "a message explaining why the turn was interrupted."
+            "Interrupt the current running turn of a cluster agent by numeric alias or UUID string, "
+            "optionally delivering a message explaining why the turn was interrupted. "
+            "Fails with candidate UUIDs if a numeric alias matches multiple agents."
         ),
         "inputSchema": {
             "type": "object",
@@ -282,7 +281,8 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
         "name": "create_schedule",
         "description": (
             "Create a declarative cluster schedule with trigger_kind ('at', 'cron', or 'every') "
-            "and exactly one payload (message or script)."
+            "and exactly one payload (message or script). target_agent and owner_agent accept numeric "
+            "alias or UUID string (failing with candidate UUIDs if a numeric alias is ambiguous)."
         ),
         "inputSchema": {
             "type": "object",
@@ -344,13 +344,12 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
     {
         "name": "subscribe_events",
         "description": (
-            "Subscribe to external agent events (inbox_message, agent_reply, agent_status) "
+            "Subscribe the calling external agent to events (inbox_message, agent_reply, agent_status) "
             "over sse, webhook, or poll delivery."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "agent_alias": {"type": "integer"},
                 "event_types": {
                     "type": "array",
                     "items": {"type": "string", "enum": list(SUPPORTED_EVENT_TYPES)},
@@ -363,7 +362,6 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
                 "webhook_url": {"type": "string"},
                 "hmac_secret": {"type": "string"},
             },
-            "required": ["agent_alias"],
         },
     },
     {
@@ -377,23 +375,21 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
     },
     {
         "name": "list_subscriptions",
-        "description": "List active event subscriptions, optionally filtered by agent_alias.",
+        "description": "List active event subscriptions for the calling external agent.",
         "inputSchema": {
             "type": "object",
-            "properties": {"agent_alias": {"type": "integer"}},
+            "properties": {},
         },
     },
     {
         "name": "report_work_steps",
         "description": (
-            "Report intermediate L2 work steps (thinking, tool calls, tool outputs) for an "
+            "Report intermediate L2 work steps (thinking, tool calls, tool outputs) for the calling "
             "external agent turn so Meiva UI renders them inside collapsible Working blocks."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "agent_alias": {"type": "integer"},
-                "agent_id": {"type": ["integer", "string"]},
                 "turn_key": {"type": "string"},
                 "inbox_id": {"type": "integer", "minimum": 1},
                 "display_id": {"type": "integer", "minimum": 1},

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 from fastapi import FastAPI
@@ -132,7 +134,10 @@ class MemoryBackend:
         self.hub = hub
         self.subs: list[dict[str, object]] = []
         self.spawned: list[dict[str, object]] = []
-        self.labels: dict[int, str] = {9001: "initial-role"}
+        self.agents_by_uuid: dict[str, dict[str, object]] = {}
+        self.client_names: dict[str, str] = {}
+        self.principals: dict[str, str] = {}
+        self.labels: dict[str, str] = {}
         self.questions: dict[int, dict[str, object]] = {}
         self.next_question_id = 1
         self.schedules: dict[int, dict[str, object]] = {
@@ -141,43 +146,83 @@ class MemoryBackend:
         self.next_schedule_id = 2
         self.work_steps: list[dict[str, object]] = []
 
-    async def claim_identity(
-        self, client_name: str, label: str | None, harness: str
-    ) -> dict[str, object]:
-        return {
-            "alias": 9001,
-            "uuid": "u-9001",
-            "client_name": client_name,
-            "label": label or client_name,
-            "harness": harness,
-        }
+    def _require_agent(self, agent_uuid: str) -> dict[str, object]:
+        rec = self.agents_by_uuid.get(agent_uuid)
+        if rec is None:
+            raise LookupError(f"Unknown agent UUID {agent_uuid}")
+        return rec
 
-    async def set_label(self, agent_alias: int, label: str) -> dict[str, object]:
-        self.labels[agent_alias] = label
-        return {"agent_alias": agent_alias, "label": label}
+    async def claim_identity(
+        self,
+        client_name: str,
+        label: str,
+        harness: str,
+        *,
+        principal: str | None = None,
+    ) -> dict[str, object]:
+        existing_uuid = self.client_names.get(client_name)
+        if existing_uuid is not None:
+            rec = self.agents_by_uuid[existing_uuid]
+            rec["label"] = label
+            rec["harness"] = harness
+        else:
+            taken = {405, *(int(str(a["alias"])) for a in self.agents_by_uuid.values())}
+            alias = 1
+            while alias in taken:
+                alias += 1
+            uid = f"u-{alias}"
+            rec: dict[str, object] = {
+                "alias": alias,
+                "uuid": uid,
+                "client_name": client_name,
+                "label": label,
+                "harness": harness,
+            }
+            self.agents_by_uuid[uid] = rec
+            self.client_names[client_name] = uid
+        uid = str(rec["uuid"])
+        self.labels[uid] = label
+        if principal and principal.startswith("oauth:"):
+            self.principals[principal] = uid
+        return dict(rec)
+
+    async def resolve_principal_identity(self, principal: str) -> str | None:
+        return self.principals.get(principal)
+
+    async def resolve_client_name_identity(self, client_name: str) -> str | None:
+        return self.client_names.get(client_name)
+
+    async def set_label(self, agent_uuid: str, label: str) -> dict[str, object]:
+        rec = self._require_agent(agent_uuid)
+        rec["label"] = label
+        self.labels[agent_uuid] = label
+        return {"agent_alias": rec["alias"], "agent_uuid": agent_uuid, "label": label}
 
     async def get_inbox(
-        self, agent_alias: int, *, unread_only: bool, after_id: int, limit: int
+        self, agent_uuid: str, *, unread_only: bool, after_id: int, limit: int
     ) -> list[dict[str, object]]:
-        del agent_alias, unread_only, after_id, limit
+        del unread_only, after_id, limit
+        _ = self._require_agent(agent_uuid)
         return [{"id": 1, "content": "hi"}]
 
-    async def ack_inbox(self, agent_alias: int, inbox_ids: Sequence[int]) -> int:
-        del agent_alias
+    async def ack_inbox(self, agent_uuid: str, inbox_ids: Sequence[int]) -> int:
+        _ = self._require_agent(agent_uuid)
         return len(inbox_ids)
 
     async def display_to_user(
         self,
-        agent_alias: int,
+        agent_uuid: str,
         content: str,
         *,
         suggestions: Sequence[str] | None = None,
         inbox_id: int | None = None,
         operation_key: str | None = None,
     ) -> dict[str, object]:
+        rec = self._require_agent(agent_uuid)
         payload: dict[str, object] = {
             "id": 77,
-            "agent_alias": agent_alias,
+            "agent_alias": rec["alias"],
+            "agent_uuid": agent_uuid,
             "content": content,
             "suggestions": list(suggestions or ()),
             "inbox_id": inbox_id,
@@ -186,67 +231,82 @@ class MemoryBackend:
         targets = [
             SubscriptionTarget(
                 str(s["id"]),
-                "u-9001",
+                str(s["agent_uuid"]),
                 ("agent_reply",),
                 str(s["delivery_mode"]),
                 None if s["webhook_url"] is None else str(s["webhook_url"]),
                 None if s["hmac_secret"] is None else str(s["hmac_secret"]),
             )
             for s in self.subs
+            if s["agent_uuid"] == agent_uuid
         ]
-        _ = await self.hub.publish("agent_reply", "u-9001", payload, targets)
+        _ = await self.hub.publish("agent_reply", agent_uuid, payload, targets)
         return payload
 
     async def ask(
         self,
-        agent_alias: int,
+        agent_uuid: str,
         questions: Sequence[Mapping[str, object]],
         *,
         operation_key: str | None = None,
     ) -> dict[str, object]:
+        rec = self._require_agent(agent_uuid)
         ids: list[int] = []
         for q in questions:
             qid = self.next_question_id
             self.next_question_id += 1
             self.questions[qid] = {
                 "id": qid,
-                "agent_alias": agent_alias,
+                "agent_uuid": agent_uuid,
+                "agent_alias": rec["alias"],
                 "status": "open",
                 "question": dict(q),
             }
             ids.append(qid)
-        return {"agent_alias": agent_alias, "question_ids": ids, "operation_key": operation_key}
+        return {
+            "agent_alias": rec["alias"],
+            "agent_uuid": agent_uuid,
+            "question_ids": ids,
+            "operation_key": operation_key,
+        }
 
-    async def close_question(self, agent_alias: int, question_id: int) -> dict[str, object]:
+    async def close_question(self, agent_uuid: str, question_id: int) -> dict[str, object]:
+        rec_agent = self._require_agent(agent_uuid)
         rec = self.questions.get(question_id)
-        if rec is None or rec["agent_alias"] != agent_alias:
+        if rec is None or rec["agent_uuid"] != agent_uuid:
             raise LookupError(f"Unknown question {question_id}")
         rec["status"] = "closed"
-        return {"agent_alias": agent_alias, "question_id": question_id, "closed": True}
+        return {
+            "agent_alias": rec_agent["alias"],
+            "agent_uuid": agent_uuid,
+            "question_id": question_id,
+            "closed": True,
+        }
 
-    async def list_open_questions(self, agent_alias: int) -> list[dict[str, object]]:
+    async def list_open_questions(self, agent_uuid: str) -> list[dict[str, object]]:
+        _ = self._require_agent(agent_uuid)
         return [
             q
             for q in self.questions.values()
-            if q["agent_alias"] == agent_alias and q["status"] == "open"
+            if q["agent_uuid"] == agent_uuid and q["status"] == "open"
         ]
 
     async def report_work_steps(
         self,
-        agent: int | str | None,
+        agent_uuid: str,
         steps: Sequence[Mapping[str, object]],
         *,
         turn_key: str | None = None,
         inbox_id: int | None = None,
         display_id: int | None = None,
     ) -> dict[str, object]:
-        alias = 9001 if agent in (None, "self", 9001, "u-9001") else agent
+        rec = self._require_agent(agent_uuid)
         resolved_key = turn_key or (
             f"inbox:{inbox_id}" if inbox_id is not None else f"display:{display_id}"
         )
         self.work_steps.append(
             {
-                "agent": alias,
+                "agent_uuid": agent_uuid,
                 "turn_key": resolved_key,
                 "inbox_id": inbox_id,
                 "display_id": display_id,
@@ -254,8 +314,8 @@ class MemoryBackend:
             }
         )
         return {
-            "agent_alias": 9001,
-            "agent_uuid": "u-9001",
+            "agent_alias": rec["alias"],
+            "agent_uuid": agent_uuid,
             "turn_key": resolved_key,
             "upserted": len(steps),
             "inbox_id": inbox_id,
@@ -284,15 +344,19 @@ class MemoryBackend:
                 "label": "Lead",
                 "display_to_user": True,
             },
-            {
-                "alias": 9001,
-                "kind": "external",
-                "host": "mac-mini",
-                "harness": "external_mcp",
-                "status": "idling",
-                "label": self.labels.get(9001, ""),
-                "display_to_user": False,
-            },
+            *[
+                {
+                    "alias": a["alias"],
+                    "uuid": a["uuid"],
+                    "kind": "external",
+                    "host": "mac-mini",
+                    "harness": a["harness"],
+                    "status": "idling",
+                    "label": self.labels.get(str(a["uuid"]), ""),
+                    "display_to_user": False,
+                }
+                for a in self.agents_by_uuid.values()
+            ],
         ]
         exact: dict[str, object | None] = {
             "display_to_user": display_to_user,
@@ -315,12 +379,17 @@ class MemoryBackend:
         return {"agent": target, "text": "ok"}
 
     async def send_message(
-        self, to: int | str, content: str, *, from_alias: int | None, operation_key: str | None
+        self,
+        to: int | str,
+        content: str,
+        *,
+        from_agent_uuid: str | None = None,
+        operation_key: str | None = None,
     ) -> dict[str, object]:
         return {
             "to": to,
             "content": content,
-            "from_alias": from_alias,
+            "from_agent_uuid": from_agent_uuid,
             "operation_key": operation_key,
         }
 
@@ -417,15 +486,17 @@ class MemoryBackend:
 
     async def create_subscription(
         self,
-        agent_alias: int,
+        agent_uuid: str,
         event_types: tuple[str, ...],
         delivery_mode: str,
         webhook_url: str | None,
         hmac_secret: str | None,
     ) -> dict[str, object]:
+        rec = self._require_agent(agent_uuid)
         sub: dict[str, object] = {
             "id": f"sub-{len(self.subs) + 1}",
-            "agent_alias": agent_alias,
+            "agent_uuid": agent_uuid,
+            "agent_alias": rec["alias"],
             "event_types": list(event_types),
             "delivery_mode": delivery_mode,
             "webhook_url": webhook_url,
@@ -434,10 +505,10 @@ class MemoryBackend:
         self.subs.append(sub)
         return sub
 
-    async def list_subscriptions(self, agent_alias: int | None) -> list[dict[str, object]]:
-        if agent_alias is None:
+    async def list_subscriptions(self, agent_uuid: str | None) -> list[dict[str, object]]:
+        if agent_uuid is None:
             return list(self.subs)
-        return [s for s in self.subs if s["agent_alias"] == agent_alias]
+        return [s for s in self.subs if s["agent_uuid"] == agent_uuid]
 
     async def delete_subscription(self, subscription_id: str) -> bool:
         before = len(self.subs)
@@ -445,10 +516,11 @@ class MemoryBackend:
         return len(self.subs) < before
 
     async def poll_events(
-        self, agent_alias: int | None, *, after_id: int, limit: int
+        self, agent_uuid: str | None, *, after_id: int, limit: int
     ) -> list[dict[str, object]]:
-        del agent_alias
-        return [e.to_wire() for e in self.hub.poll_since(None, after_id=after_id, limit=limit)]
+        return [
+            e.to_wire() for e in self.hub.poll_since(agent_uuid, after_id=after_id, limit=limit)
+        ]
 
 
 def make_unit_app(
@@ -482,7 +554,7 @@ async def call_tool(
     client: httpx.AsyncClient,
     rpc_id: int,
     name: str,
-    arguments: dict[str, object],
+    arguments: Mapping[str, object],
     headers: dict[str, str],
 ) -> dict[str, object]:
     resp = await client.post(
@@ -491,9 +563,68 @@ async def call_tool(
             "jsonrpc": "2.0",
             "id": rpc_id,
             "method": "tools/call",
-            "params": {"name": name, "arguments": arguments},
+            "params": {"name": name, "arguments": dict(arguments)},
         },
         headers=headers,
     )
     assert resp.status_code == 200
     return OBJ.validate_python(resp.json()["result"])
+
+
+async def init_session(client: httpx.AsyncClient, hdrs: dict[str, str]) -> dict[str, str]:
+    init = await client.post(
+        "/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "initialize"}, headers=hdrs
+    )
+    assert OBJ.validate_python(init.json()["result"])["protocolVersion"] == "2025-03-26"
+    session_id = init.headers["mcp-session-id"]
+    assert session_id.startswith("fixture-tok-")
+    assert "Mcp-Session-Id" in init.headers["access-control-expose-headers"]
+    return {**hdrs, "Mcp-Session-Id": session_id}
+
+
+async def issue_oauth_tokens(client: httpx.AsyncClient) -> tuple[str, str, str, str]:
+    reg = await client.post(
+        "/oauth/register",
+        json={
+            "client_name": "Claude Duet",
+            "redirect_uris": ["https://claude.ai/api/mcp/auth_callback"],
+        },
+    )
+    client_id = str(OBJ.validate_python(reg.json())["client_id"])
+    verifier = "fixture-verifier-0123456789abcdef0123456789abcdef"
+    challenge = (
+        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest())
+        .decode("ascii")
+        .rstrip("=")
+    )
+    resource_uri = "https://net.ts.net/mcp"
+    ok = await client.post(
+        "/oauth/authorize",
+        data={
+            "client_id": client_id,
+            "redirect_uri": "https://claude.ai/api/mcp/auth_callback",
+            "scope": "mcp:cluster",
+            "state": "s1",
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "resource": resource_uri,
+            "gateway_token": TEST_TOKEN,
+            "decision": "approve",
+        },
+        follow_redirects=False,
+    )
+    code = parse_qs(urlparse(ok.headers["location"]).query)["code"][0]
+    tok = await client.post(
+        "/oauth/token",
+        data={
+            "grant_type": "authorization_code",
+            "client_id": client_id,
+            "code": code,
+            "redirect_uri": "https://claude.ai/api/mcp/auth_callback",
+            "code_verifier": verifier,
+            "resource": resource_uri,
+        },
+    )
+    assert tok.status_code == 200
+    tok_json = OBJ.validate_python(tok.json())
+    return client_id, str(tok_json["access_token"]), str(tok_json["refresh_token"]), resource_uri

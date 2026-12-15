@@ -42,20 +42,49 @@ export function compareLiveAliases(a: { alias?: string | null }, b: { alias?: st
 
 function visibleTree(agents: readonly LiveConversationLink[]): LiveNode[] {
   const nodes = new Map<string, LiveNode>();
+  const byAlias = new Map<string, LiveNode[]>();
+  const addAlias = (alias: string | null | undefined, node: LiveNode) => {
+    if (alias == null) return;
+    const list = byAlias.get(alias);
+    if (list) list.push(node);
+    else byAlias.set(alias, [node]);
+  };
+  for (const link of agents) {
+    const node: LiveNode = { key: link.agent, alias: link.alias, link, children: [] };
+    nodes.set(node.key, node);
+    addAlias(link.alias, node);
+  }
+  for (const link of agents) {
+    for (const ancestor of link.ancestors ?? []) {
+      if (byAlias.has(ancestor.alias)) continue;
+      const node: LiveNode = { key: `ancestor:${ancestor.alias}`, ...ancestor, children: [] };
+      nodes.set(node.key, node);
+      addAlias(ancestor.alias, node);
+    }
+  }
+  const uniqueNode = (alias: string | null | undefined): LiveNode | undefined => {
+    if (alias == null) return undefined;
+    const matches = byAlias.get(alias);
+    return matches?.length === 1 ? matches[0] : undefined;
+  };
   const parents = new Map<string, string>();
   for (const link of agents) {
-    const key = link.alias ?? link.agent;
-    nodes.set(key, { key, alias: link.alias, link, children: [] });
-    if (link.parent_alias != null) parents.set(key, link.parent_alias);
+    const parentNode = uniqueNode(link.parent_alias) ??
+      link.ancestors?.map((ancestor) => uniqueNode(ancestor.alias)).find((node) => node !== undefined);
+    if (parentNode && parentNode.key !== link.agent) {
+      parents.set(link.agent, parentNode.key);
+    }
   }
   for (const link of agents) {
     for (const [position, ancestor] of (link.ancestors ?? []).entries()) {
-      if (!nodes.has(ancestor.alias)) {
-        nodes.set(ancestor.alias, { key: ancestor.alias, ...ancestor, children: [] });
-      }
-      const parent = link.ancestors?.[position + 1];
-      if (parent && !nodes.get(ancestor.alias)?.link && !parents.has(ancestor.alias)) {
-        parents.set(ancestor.alias, parent.alias);
+      const ancestorKey = `ancestor:${ancestor.alias}`;
+      const ancestorNode = nodes.get(ancestorKey);
+      if (!ancestorNode || parents.has(ancestorKey)) continue;
+      const parent = link.ancestors?.slice(position + 1)
+        .map((entry) => uniqueNode(entry.alias))
+        .find((node) => node !== undefined);
+      if (parent && parent.key !== ancestorKey) {
+        parents.set(ancestorKey, parent.key);
       }
     }
   }

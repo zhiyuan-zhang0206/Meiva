@@ -49,7 +49,7 @@ describe("live Chat transport", () => {
     const inputs = [
       [{ ...live, capabilities: undefined }], [live, live],
       [{ ...live, agent: "42" }],
-      [live, { ...live, agent: "0190a000-0000-7484-873b-dc20576b7fed" }],
+      [live, { ...live, alias: "43" }],
       [{ ...live, alias: "0042" }], [{ ...live, alias: 42 }],
     ];
     for (const agents of inputs) {
@@ -57,6 +57,27 @@ describe("live Chat transport", () => {
       await expect(client.roster(signalled)).rejects.toThrow();
       expect(() => client.prepareSubmit(live)).toThrow("unavailable");
     }
+  });
+
+  it("accepts distinct agent UUIDs sharing an alias and disambiguated by label", () => {
+    const first: LiveChatAgent = {
+      ...live,
+      agent: "0190a000-0000-7000-8000-00000045a121",
+      alias: "1",
+      label: "Local lead",
+    };
+    const second: LiveChatAgent = {
+      ...live,
+      agent: "0190a000-0000-7000-8000-00000045a122",
+      alias: "1",
+      label: "External peer",
+      kind: "external",
+      harness: "claude_duet",
+    };
+    expect(readLiveRosterResult({ agents: [first, second] })).toEqual({
+      agents: [first, second],
+      incompleteNodes: new Set(),
+    });
   });
 
   it("validates current Inspector metadata and visible lineage", () => {
