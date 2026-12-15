@@ -125,16 +125,22 @@ def _postgres_block(meiva_home: Path, db_url: str) -> str:
 # The cluster modules are imported where they are used, for the same start-up reason as
 # `_postgres_block`.
 def _data_plane_fragments(
-    roles: MachineRoles | None, meiva_home: Path, settings: CollectorSettings
+    roles: MachineRoles | None,
+    meiva_home: Path,
+    settings: CollectorSettings,
+    *,
+    pg_enabled: bool = True,
 ) -> DataPlaneFragments:
     from base.host.env.dotenv_boot import PLACEHOLDER_DB_URL
 
     plane = settings.data_plane
+    no_db_url = not plane.db_url.strip() or plane.db_url == PLACEHOLDER_DB_URL
     plan = plan_data_plane_receivers(
         roles=roles,
-        placeholder_db_url=plane.db_url == PLACEHOLDER_DB_URL,
+        placeholder_db_url=no_db_url,
         otlp_enabled=settings.observability.telemetry_otlp_enabled,
         remote_plane=plane.is_remote,
+        pg_enabled=pg_enabled,
     )
     if not (plan.postgres or plan.redis):
         return DataPlaneFragments()
@@ -176,13 +182,19 @@ def gateway_otel_ingress_endpoint(endpoint: str) -> str:
 # consuming unit's receiver port. Database discovery errors propagate: rendering an invented
 # target during an outage would persist it beyond recovery.
 def _station_ingress(
-    base: str, observability: ObservabilityConfig, database_factory: DatabaseFactory
+    base: str,
+    observability: ObservabilityConfig,
+    database_factory: DatabaseFactory | None,
+    *,
+    pg_enabled: bool = True,
 ) -> str:
     if not base:
         raise RuntimeError(
             "cannot build the remote-station OTLP relay without a valid "
             "MEIVA_OBSERVABILITY_URL (scheme://host, no port, no path)"
         )
+    if not pg_enabled or database_factory is None:
+        return f"{base}:{observability.observability_otlp_port}"
     return resolve_station_target(
         database_factory(), base, otlp_port=observability.observability_otlp_port
     ).url
@@ -191,12 +203,16 @@ def _station_ingress(
 # meiva:note
 # The selected station's ingress, independent of this unit's listen port.
 def station_otel_ingress_endpoint(
-    observability: ObservabilityConfig, *, database_factory: DatabaseFactory
+    observability: ObservabilityConfig,
+    *,
+    database_factory: DatabaseFactory | None,
+    pg_enabled: bool = True,
 ) -> str:
     return _station_ingress(
         validated_observability_base(observability.observability_url),
         observability,
         database_factory,
+        pg_enabled=pg_enabled,
     )
 
 
@@ -208,10 +224,18 @@ def station_otel_ingress_endpoint(
 # observatory station when `remote` is true. The runner relay path is unaffected: it always relays
 # to the gateway collector.
 def lgtm_fanout_bases(
-    observability: ObservabilityConfig, *, remote: bool, database_factory: DatabaseFactory
+    observability: ObservabilityConfig,
+    *,
+    remote: bool,
+    database_factory: DatabaseFactory | None,
+    pg_enabled: bool = True,
 ) -> tuple[str, str]:
     base = validated_observability_base(observability.observability_url)
-    station = _station_ingress(base, observability, database_factory) if base and remote else None
+    station = (
+        _station_ingress(base, observability, database_factory, pg_enabled=pg_enabled)
+        if base and remote
+        else None
+    )
     return fanout_bases(
         station_endpoint=station,
         loki_url=observability.telemetry_loki_url,
@@ -225,7 +249,8 @@ def _exporters(
     *,
     bearer: str | None,
     bases: tuple[str, str],
-    database_factory: DatabaseFactory,
+    database_factory: DatabaseFactory | None,
+    pg_enabled: bool = True,
 ) -> str:
     obs = settings.observability
     match shape:
@@ -233,7 +258,9 @@ def _exporters(
             relay_endpoint = gateway_otel_ingress_endpoint(obs.gateway_otlp_endpoint)
             authorization = cluster_bearer(bearer)
         case ExporterShape.STATION_RELAY:
-            relay_endpoint = station_otel_ingress_endpoint(obs, database_factory=database_factory)
+            relay_endpoint = station_otel_ingress_endpoint(
+                obs, database_factory=database_factory, pg_enabled=pg_enabled
+            )
             authorization = cluster_bearer(bearer)
         case ExporterShape.LOCAL_BACKENDS:
             relay_endpoint = ""
@@ -247,6 +274,23 @@ def _exporters(
         tempo_endpoint=obs.telemetry_tempo_endpoint,
         bases=bases,
     )
+
+
+def _pg_free_service_logs(meiva_home: Path) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    logs = f"{meiva_home}/logs"
+    includes = (
+        f"{logs}/*.out.log",
+        f"{logs}/*.log",
+        f"{logs}/*.stdout",
+        f"{logs}/*.stderr",
+    )
+    excludes = (
+        f"{logs}/meiva-agent-*.out.log",
+        f"{logs}/meiva-otel-collector.out.log",
+        f"{logs}/otel-collector.stdout",
+        f"{logs}/otel-collector.stderr",
+    )
+    return includes, excludes
 
 
 # meiva:note
@@ -263,20 +307,30 @@ def generate_config(
     roles: MachineRoles | None,
     *,
     settings: CollectorSettings,
-    database_factory: DatabaseFactory,
+    database_factory: DatabaseFactory | None = None,
     machine: MachineIdentityReader,
+    pg_enabled: bool = True,
+    bearer_override: str | None = None,
 ) -> str:
     from base.cluster import cluster_id, home_label
     from base.host.db_authority.unit import telemetry_bearer
     from base.telemetry.otlp.collector_listeners import LOCAL_INGRESS_HOST
 
     obs = settings.observability
-    bearer = telemetry_bearer(meiva_home.resolve())
-    bases = lgtm_fanout_bases(
-        obs, remote=roles != frozenset({"agent-runner"}), database_factory=database_factory
+    bearer = (
+        bearer_override if bearer_override is not None else telemetry_bearer(meiva_home.resolve())
     )
-    data_plane = _data_plane_fragments(roles, meiva_home, settings)
+    bases = lgtm_fanout_bases(
+        obs,
+        remote=roles != frozenset({"agent-runner"}),
+        database_factory=database_factory,
+        pg_enabled=pg_enabled,
+    )
+    data_plane = _data_plane_fragments(roles, meiva_home, settings, pg_enabled=pg_enabled)
     shape = exporter_shape(roles, observability_url_set=bool(obs.observability_url))
+    service_includes, service_excludes = (
+        (None, None) if pg_enabled else _pg_free_service_logs(meiva_home)
+    )
     values = CollectorValues(
         meiva_home=str(meiva_home),
         cluster_label=home_label(meiva_home),
@@ -290,11 +344,18 @@ def generate_config(
         harness_ingress_endpoint=host_port("127.0.0.1", obs.harness_otlp_port),
         data_plane=data_plane,
         exporters=_exporters(
-            shape, settings, bearer=bearer, bases=bases, database_factory=database_factory
+            shape,
+            settings,
+            bearer=bearer,
+            bases=bases,
+            database_factory=database_factory,
+            pg_enabled=pg_enabled,
         ),
         remote=remote_receiver_fragments(
             roles, host=machine.host(), token=bearer, ingress_port=obs.telemetry_otlp_port
         ),
+        service_log_includes=service_includes,
+        service_log_excludes=service_excludes,
     )
     return render_collector_config(_config_template(repo), values)
 

@@ -1,2 +1,1 @@
 [uses]
-"test_pool_keepalives.py" = ["child_import_base_db_first.py"]

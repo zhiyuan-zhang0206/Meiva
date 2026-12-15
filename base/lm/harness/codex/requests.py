@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from base.lm.harness.codex.config import CodexConfig
 from base.lm.harness.codex.frames import JsonObject, RequestParams, as_object, as_text
 from base.lm.harness.codex.mapping import approval_denial
 from base.lm.harness.delivery import HarnessInput, TextBlock
@@ -46,22 +47,19 @@ def initialize_request(*, experimental_api: bool = False) -> tuple[str, JsonObje
 # network and strips inherited environment variables such as `MEIVA_HARNESS_HANDLE`. `model` is
 # omitted rather than sent empty: an unset model means the account's default, not a request for
 # no model.
-def open_thread_request(
-    resume: str | None,
-    *,
-    cwd: str,
-    model: str | None,
-    approval_policy: str,
-    sandbox: str,
-) -> tuple[str, JsonObject]:
-    params: JsonObject = {
-        "cwd": cwd,
-        "approvalPolicy": approval_policy,
-        "sandbox": sandbox,
-        "config": {"shell_environment_policy": {"inherit": "all"}},
-    }
-    if model:
-        params["model"] = model
+def open_thread_request(resume: str | None, config: CodexConfig) -> tuple[str, JsonObject]:
+    cwd = str(config.cwd)
+    params: JsonObject = {"cwd": cwd, "approvalPolicy": config.approval_policy}
+    if config.workspace_policy is None:
+        params["sandbox"] = config.sandbox
+        params["config"] = {"shell_environment_policy": {"inherit": "all"}}
+    else:
+        params["permissions"] = config.workspace_policy.profile
+        params["runtimeWorkspaceRoots"] = [cwd]
+    if config.model:
+        params["model"] = config.model
+    if config.developer_instructions is not None:
+        params["developerInstructions"] = config.developer_instructions
     if resume:
         return ("thread/resume", {"threadId": resume, "excludeTurns": True, **params})
     return ("thread/start", params)
@@ -157,6 +155,7 @@ class OpenedThread:
     session_id: str
     model: str | None
     cwd: str
+    rollout_path: str | None = None
 
     @classmethod
     def of(
@@ -167,4 +166,5 @@ class OpenedThread:
             session_id=str(thread.get("id") or (resume or "")),
             model=as_text(result.get("model")) or as_text(thread.get("model")) or model,
             cwd=as_text(result.get("cwd")) or as_text(thread.get("cwd")) or cwd,
+            rollout_path=as_text(thread.get("path")),
         )

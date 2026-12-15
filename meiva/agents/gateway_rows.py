@@ -51,6 +51,8 @@ class AgentDirectoryPage:
 
     agents: list[AgentRow]
     next_cursor: int | None
+    scope: Literal["complete", "configured"] = "complete"
+    uncovered_legacy_count: int = 0
 
 
 def _relative_time(dt: datetime) -> str:

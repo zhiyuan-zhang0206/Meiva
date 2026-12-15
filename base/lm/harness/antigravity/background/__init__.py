@@ -8,6 +8,7 @@ from base.lm.harness.antigravity.background.commands import (
     TrackedCommand,
     parent_background_commands,
     parent_completed_commands,
+    sealed_command_completions,
 )
 from base.lm.harness.antigravity.background.schedules import (
     BACKGROUND_REPLY_SECONDS,
@@ -36,4 +37,5 @@ __all__ = [
     "TrackedSubagent",
     "parent_background_commands",
     "parent_completed_commands",
+    "sealed_command_completions",
 ]

@@ -38,7 +38,7 @@ def test_the_operators_arguments_are_spliced_verbatim_into_each_hosts_stop_and_s
             *_STOP_CHOICES,
             "--stop-infra",
             "--only-service",
-            "gateway",
+            "gate",
             "--only-service",
             "agent-host",
         )
@@ -57,7 +57,7 @@ def test_the_operators_arguments_are_spliced_verbatim_into_each_hosts_stop_and_s
     starts = {
         a: c for a, c in cluster.commands if 'meiva" start' in c or "launchctl bootstrap" in c
     }
-    only = "--only-service gateway --only-service agent-host"
+    only = "--only-service gate --only-service agent-host"
     assert set(starts) == {"gw", "mac", "lin"}
     assert all(only in command for command in starts.values())
     assert "launchctl bootstrap" in starts["mac"] and "--all-services" not in starts["mac"]
@@ -123,7 +123,7 @@ def test_a_service_listing_that_cannot_run_is_named_not_mistaken_for_unknown_ser
     cluster, run = env
     cluster.environ["PYTHONHOME"] = "/nonexistent-python-home"
     with pytest.raises(SystemExit) as exc:
-        run("run", "--only-service", "gateway")
+        run("run", "--only-service", "gate")
     assert exc.value.code == 2
     err = capsys.readouterr().err
     assert "cannot list this checkout's services (exit " in err

@@ -1,5 +1,3 @@
-# meiva:link gateway/agents/docs/agent-transfer.md
-
 import hashlib
 import json
 from dataclasses import dataclass

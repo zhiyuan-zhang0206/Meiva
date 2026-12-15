@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-
 from langchain_core.messages import BaseMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import Runtime
@@ -27,10 +25,6 @@ from .hooks.cwd import ValidateCwdAfterInitHook
 from .node_log import StallConfig, node_lifecycle
 
 
-def _load_context_notes(ctx: MeivaContext) -> Sequence[BaseMessage]:
-    return () if ctx.ops_pool is None else context_notes(ctx.plugin_registry(), ctx)
-
-
 async def _open_questions_note(
     ctx: MeivaContext, agent_id: int, reset: ContextReset
 ) -> list[BaseMessage]:
@@ -38,7 +32,11 @@ async def _open_questions_note(
         return []
     text = reinjection_text(
         await read_agent_open_questions(ctx, agent_id),
-        source="read from the database, not from your summary",
+        source=(
+            "read from your owner state, not from your summary"
+            if ctx.native_owner_prompt is not None
+            else "read from the database, not from your summary"
+        ),
     )
     if not text:
         return []
@@ -59,7 +57,9 @@ async def init_context_node(
     runtime: Runtime[MeivaContext],
     config: RunnableConfig,
 ) -> Command[NodeName]:
-    require_native_harness(runtime.context.harness)
+    ctx = runtime.context
+    require_native_harness(ctx.harness)
+    standing = ctx.builds_standing_context()
     event_publisher = runtime.context.event_publisher
     assert event_publisher is not None, "init_context requires ctx.event_publisher"  # noqa: S101
     async with node_lifecycle(
@@ -94,11 +94,9 @@ async def init_context_node(
                 goto=reset.resume,
             )
 
-        # Container mode (eval harness): no ops_pool, so no inbound queue, no
-        # workspace, and nothing the notes describe. The head is the system
-        # prompt alone, keeping an eval's context deterministic. Same signal
-        # `_claim` uses for its container early-return.
-        notes = _load_context_notes(runtime.context)
+        # An eval has no admitted inbox or standing context. An owner-local
+        # inbox still establishes the ordinary native head with its owner facts.
+        notes = context_notes(ctx.plugin_registry(), ctx) if standing else []
         logger.info(
             "[init-context] establishing: {} note(s) + {} tail message(s), resume={}",
             len(notes),

@@ -147,7 +147,7 @@ def service_extra_env(
     db_env = bringup.db_delivery(cls, delivery=delivery) if cls is not None else {}
     if db_env:
         extra.update(db_env)
-    elif marker == "agent":
+    elif cls is not None and marker == "agent":
         extra["MEIVA_DB_URL"] = bringup.runner_db_url(delivery)
     if (api := service_spec.api_access_for_host(spec, roles)) is not None:
         # meiva:note

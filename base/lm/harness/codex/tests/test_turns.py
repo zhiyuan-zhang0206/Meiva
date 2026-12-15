@@ -40,7 +40,9 @@ def test_a_notification_names_the_turn_it_reports_on() -> None:
         {"threadId": "thread-1", "turnId": "codex-turn-2"},
         session_id="thread-1",
     )
-    assert message == Inbound(NotificationKind.TEXT_DELTA, "codex-turn-2")
+    assert message == Inbound(
+        NotificationKind.TEXT_DELTA, "codex-turn-2", explicit_parent_scope=True
+    )
 
 
 def test_a_completion_carries_the_turn_object_it_reports() -> None:

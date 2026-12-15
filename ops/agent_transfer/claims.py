@@ -1,5 +1,3 @@
-# meiva:link gateway/agents/docs/agent-transfer.md
-
 from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Literal
@@ -128,7 +126,6 @@ def _acquire(
             raise WorkspaceTransferConflictError("Stage has no matching immutable source export")
         return ticket, False
     if ticket.action == action:
-        # meiva:link gateway/agents/docs/agent-transfer.md
         if ticket.action_generation != generation and not (
             action == "promote" and generation == transfer_id
         ):
@@ -153,7 +150,6 @@ def action_claim(
     machine: str,
     generation: str | None,
 ) -> Generator[TransferResult]:
-    # meiva:link gateway/agents/docs/agent-transfer.md
     with write_transaction(pool) as conn:
         ticket, owns_claim = _acquire(
             conn,
@@ -175,7 +171,6 @@ def action_claim(
     else:
         release_claim = True
     finally:
-        # meiva:link gateway/agents/docs/agent-transfer.md
         if release_claim:
             with write_transaction(pool) as conn:
                 _ = lock_placement(conn, agent_id)

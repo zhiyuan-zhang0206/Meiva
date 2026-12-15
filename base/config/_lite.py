@@ -30,6 +30,7 @@ from base.config.lite_access import (
 from base.config.lite_parse import parse_field
 from base.config.profiles import PROCESS_PROFILES, profile_domain_error
 from base.host.boundary.untyped import object_of
+from base.host.env.agent_env import OWNER_SDK_SOCKET_ENV
 from base.host.env.boot_actions import apply_process_timezone
 from base.host.env.boot_policy import BootstrapFetch
 from base.host.env.bootstrap import (
@@ -659,6 +660,11 @@ class ConfigBoot:
         needs the eager chain regardless, such as the test session, calls
         `ensure_eager()` instead of relying on the flag."""
         target_env = os.environ if self.environment is None else self.environment
+        if target_env.get(OWNER_SDK_SOCKET_ENV) and not (
+            target_env.get("MEIVA_HOME") or target_env.get(MEIVA_PROCESS_PROFILE_ENV)
+        ):
+            # meiva:link services/agent_runner/agent_host/lifecycle/docs/owner-local.md
+            return
         if target_env.get("MEIVA_HARNESS_HANDLE"):
             for key in [k for k, v in target_env.items() if k.startswith("MEIVA_") and v == ""]:
                 target_env.pop(key, None)

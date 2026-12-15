@@ -2,8 +2,7 @@ exports = ["asyncio_stall_probe.py", "components", "e2e", "fixtures", "path_scop
 
 [uses]
 "ci" = ["e2e", "fixtures", "path_scoped"]
-"components" = ["fixtures", "path_scoped"]
-"e2e" = ["fixtures"]
+"components" = ["path_scoped"]
 "fixtures" = ["_os_jobs.py", "_test_env_file.py", "path_scoped"]
-"harness" = ["_os_jobs.py", "asyncio_stall_probe.py", "components", "e2e", "fixtures"]
-"integration" = ["_test_env_file.py", "fixtures", "path_scoped"]
+"harness" = ["_os_jobs.py", "asyncio_stall_probe.py", "components", "e2e"]
+"integration" = ["_test_env_file.py", "fixtures"]

@@ -96,7 +96,7 @@ export function usePlacement({
     place: anchor.place,
     loadOlder: () => live.current.onLoadOlder?.("background"),
     loadAround: (locator) => {
-      const seq = runtimeReadingSequence(locator);
+      const seq = runtimeReadingSequence(locator, threadKey);
       if (!seq || !live.current.onLoadAround) return false;
       live.current.onLoadAround(seq);
       return true;

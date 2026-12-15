@@ -60,7 +60,9 @@ async def test_a_steered_input_is_received_then_enters_the_context_of_the_runnin
     harness = await start(tmp_path)
     try:
         turn_id = await running_turn(harness)
-        await harness.session.deliver([HarnessInput.of("cid-b", "also do this")])
+        entry = HarnessInput.of("cid-b", "also do this")
+        assert not await harness.session.steer(entry, turn_id, harness.session.generation - 1)
+        assert await harness.session.steer(entry, turn_id, harness.session.generation)
         sent = harness.server.params_for("turn/steer")[0]
         assert sent["clientUserMessageId"] == "cid-b"
         assert [type(e) for e in (await seen(harness, InputReceived))] == [InputReceived]
@@ -71,6 +73,9 @@ async def test_a_steered_input_is_received_then_enters_the_context_of_the_runnin
         context = await seen(harness, InputInContext)
         assert [(e.key, e.turn_id) for e in context] == [("cid-b", turn_id)]
         assert len(await seen(harness, TurnCompleted)) == 1
+        assert not await harness.session.steer(
+            HarnessInput.of("late", "next"), turn_id, harness.session.generation
+        )
         assert (await seen(harness, TurnCompleted))[0].generation == harness.session.generation
     finally:
         await harness.stop()

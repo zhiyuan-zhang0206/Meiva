@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import LiteralString, NamedTuple, NoReturn, Protocol
+from uuid import UUID
 
 from base.agents.incarnation.lifecycle_signals import SystemHalt
 from meiva.files import workspace_base_for
@@ -21,6 +22,7 @@ HARNESS_SELF_MEMBERS: tuple[str, ...] = (
 
 __all_for_meiva__ = [
     "AGENT_ID",
+    "AGENT_UUID",
     "MACHINE_SPEC",
     "MachineSpec",
     "attach",
@@ -38,6 +40,8 @@ __all_for_meiva__ = [
 # Annotation-only (no value binding) keeps the name out of the module dict so
 # every `meiva.self.AGENT_ID` access routes to `__getattr__`.
 AGENT_ID: int
+AGENT_UUID: UUID | None
+"""Agent UUID verified for a tool process launched by a Node owner."""
 
 
 class MachineSpec(NamedTuple):
@@ -58,6 +62,12 @@ MACHINE_SPEC: MachineSpec
 
 def __getattr__(name: str) -> object:
     if name == "AGENT_ID":
+        owner = attachment_transport.node_owner_client()
+        if owner is not None:
+            alias = owner.identity().alias
+            if alias is None:
+                raise ValueError("This Node Agent has no verified legacy number; use AGENT_UUID")
+            return alias
         # Re-export the framework-internal identity as a plain int (the None
         # placeholder before bootstrap). `meiva.help(meiva.self)` still documents
         # the name from the AnnAssign + PEP 224 docstring above — a bare value
@@ -67,6 +77,9 @@ def __getattr__(name: str) -> object:
 
         ensure_identity()
         return meiva.sdk_surface.agent_identity.agent_id()
+    if name == "AGENT_UUID":
+        owner = attachment_transport.node_owner_client()
+        return None if owner is None else owner.identity().agent
     if name == "MACHINE_SPEC":
         machine = process_context.current_context().require_machine()
         return MachineSpec(machine.name(), machine.description() or "")

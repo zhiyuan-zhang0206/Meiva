@@ -3,6 +3,7 @@
 import { useEffect, useEffectEvent, useRef } from "react";
 
 import { useBrowser } from "@/lib/browser/browser-provider";
+import { readConversationAddress } from "@/lib/browser/navigation/navigation";
 import { useStore } from "@/lib/state/store";
 
 import { PUSHED_ENTRY, readView, withView } from "./reference-url";
@@ -18,25 +19,25 @@ function asRecord(state: unknown): object {
 // re-read it, and choosing another agent closes it (the agent switch strips it from the address).
 // Mounted once, by the home view.
 // meiva:link ui/web/src/docs/frontend-state/navigation-history.md
-export function useWorkspaceFileHistory(activeId: number | null, onOpenFile?: () => void): void {
+export function useWorkspaceFileHistory(activeId: number | null, onOpenFile?: (agentId: number) => void): void {
   const navigation = useBrowser().navigation;
-  const fileOpened = useEffectEvent(() => onOpenFile?.());
+  const fileOpened = useEffectEvent((agentId: number) => onOpenFile?.(agentId));
   useEffect(() => {
     const restoreAddress = () => {
       const where = navigation.location();
       const target = where === null ? null : readView(new URL(where.href));
       useWorkspaceFileStore.getState().restore(target);
-      if (target !== null) fileOpened();
+      if (target !== null) fileOpened(target.agentId);
     };
     restoreAddress();
     useWorkspaceFileStore.setState({
       navigator: {
         show(target, mode) {
-          if (target !== null) fileOpened();
+          if (target !== null) fileOpened(target.agentId);
           const where = navigation.location();
           if (where === null) return;
           const url = withView(where.href, target);
-          const switchesConversation = target !== null && new URL(where.href).searchParams.get("agent_id") !== String(target.agentId);
+          const switchesConversation = target !== null && readConversationAddress(new URL(where.href).search) !== target.agentId;
           if (mode === "push" || switchesConversation) navigation.push(url, { ...asRecord(navigation.state()), [PUSHED_ENTRY]: true });
           else navigation.replace(url, navigation.state());
           if (target !== null) useStore.getState().setActiveId(target.agentId);

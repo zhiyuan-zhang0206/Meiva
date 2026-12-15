@@ -1,6 +1,3 @@
-# meiva:link gateway/agents/docs/to-user-resources.md
-
-
 from __future__ import annotations
 
 from dataclasses import dataclass

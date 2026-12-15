@@ -41,6 +41,28 @@ def telemetry_env(endpoint: str, agent_id: int, *, trace_enabled: bool) -> dict[
     }
 
 
+def _tool_options(config: BridgeConfig, option_fields: Collection[str]) -> dict[str, object]:
+    values: dict[str, object] = {}
+    allowed = list(config.allowed_tools)
+    if (local := config.local_mcp) is not None:
+        if not {"mcp_servers", "allowed_tools"}.issubset(option_fields):
+            raise ValueError("The installed Claude SDK cannot connect approved local tools")
+        values["mcp_servers"] = {
+            local.name: {
+                "type": "stdio",
+                "command": str(local.command),
+                "args": list(local.arguments),
+                "env": dict(local.environment),
+            },
+        }
+        allowed.extend(f"mcp__{local.name}__{tool}" for tool in local.allowed)
+    if allowed or local is not None:
+        if "allowed_tools" not in option_fields:
+            raise ValueError("the installed Claude SDK does not support explicit tool approvals")
+        values["allowed_tools"] = allowed
+    return values
+
+
 # meiva:note
 # The keyword values one session hands the SDK's option class, and the two that ride only when
 # they are real. `cli_path` rides only when the CLI was resolved: a machine without the extra
@@ -48,7 +70,7 @@ def telemetry_env(endpoint: str, agent_id: int, *, trace_enabled: bool) -> dict[
 # binary. `thinking` rides only when the option class has the field at all — Python's own
 # Claude Code SDK takes it, while a test double that models the older option set would reject
 # it. Everything else is the boundary this adapter promises the CLI: the model's full id, the
-# workspace as the CLI's cwd, the capability list, no approval layer, no MCP servers of ours,
+# workspace as the CLI's cwd, the capability list, optional Owner-approved MCP tools,
 # partial messages on, `replay-user-messages` so every input is echoed with its uuid (the
 # acknowledgement the adapter rests on; an SDK that cannot pass it is refused), and the allowlisted
 # child environment.
@@ -84,14 +106,18 @@ def option_values(
         values["effort"] = config.reasoning_effort
     if "system_prompt" not in option_fields:
         raise ValueError("the installed Claude SDK does not support the system prompt preset")
+    values.update(_tool_options(config, option_fields))
     env = build_env(environ, config.auth, host=environ)
     env.update(TRACEPARENT="", TRACESTATE="", CLAUDE_CODE_ENABLE_TELEMETRY="0")
     if config.otlp_endpoint is not None and config.agent_id is not None:
         env.update(
             telemetry_env(config.otlp_endpoint, config.agent_id, trace_enabled=config.trace_enabled)
         )
+    system_prompt = {"type": "preset", "preset": "claude_code"}
+    if config.system_prompt_append is not None:
+        system_prompt["append"] = config.system_prompt_append
     values.update(
-        system_prompt={"type": "preset", "preset": "claude_code"},
+        system_prompt=system_prompt,
         model=config.model,
         cwd=str(config.cwd),
         tools=None if config.tools is None else list(config.tools),

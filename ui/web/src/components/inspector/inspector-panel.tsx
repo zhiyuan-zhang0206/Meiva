@@ -1,13 +1,16 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { InspectorActivitySection } from "@/lib/state/store";
+
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useRef } from "react";
 
 import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
 import { useAgent } from "@/lib/agents/use-agents";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import type { AgentInspectStatistics } from "@/lib/contracts/types";
+import { useBrowser } from "@/lib/browser/browser-provider";
+import type { AgentInspectStatistics, LiveInspectorMetadata } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { useInspectorHours, useInspectorOpen } from "@/lib/inspector/inspector-panel-store";
 import {
@@ -15,6 +18,7 @@ import {
   inspectLiveQueryKey,
   inspectWindowedQueryKey,
 } from "@/lib/inspector/inspector-queries";
+import { HARNESSES } from "@/lib/harness/harness";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0 } from "@/lib/layout/layout";
 import { INSPECTOR_RETENTION_MS } from "@/lib/layout/switch-budget";
 import { useStore } from "@/lib/state/store";
@@ -23,14 +27,14 @@ import { useEventStream } from "@/lib/transport/useEventStream";
 import {
   ContextSection,
   CostActivitySection,
+  CurrentCostActivitySection,
 } from "./inspector-cost-section";
 import {
   ConfigurationSection,
-  LivenessSection,
   SchedulesSection,
 } from "./inspector-live-sections";
 import { ShellsSection, SubagentsSection } from "./background-tasks-section";
-import { useApi } from "@/lib/transport/transport-context";
+import { useApi, useFrozenChat } from "@/lib/transport/transport-context";
 
 function matchesInspectWindow(
   data: AgentInspectStatistics | undefined,
@@ -41,10 +45,80 @@ function matchesInspectWindow(
   return (data.window_hours ?? null) === hours;
 }
 
-export function InspectorPanel({ agentId, onWorkerNavigate }: {
+interface InspectorPanelProps {
   agentId: number;
   onWorkerNavigate?: () => void;
-}) {
+}
+
+export function InspectorPanel(props: InspectorPanelProps) {
+  return useFrozenChat() ? <FrozenInspectorPanel agentId={props.agentId} /> : <LiveInspectorPanel {...props} />;
+}
+
+function useInspectorScroll(agentId: number) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const viewport = scrollRef.current?.querySelector<HTMLDivElement>(
+      '[data-slot="scroll-area-viewport"]',
+    );
+    if (viewport) viewport.scrollTop = 0;
+  }, [agentId]);
+  return scrollRef;
+}
+
+function FrozenInspectorPanel({ agentId }: Pick<InspectorPanelProps, "agentId">) {
+  const { open } = useInspectorOpen();
+  const { inspectorHours: hours, setInspectorHours: setHours } = useInspectorHours();
+  const client = useApi();
+  const reader = client.frozenInspector;
+  const agent = reader?.identity(agentId);
+  const pin = reader?.manifestSha256();
+  const scrollRef = useInspectorScroll(agentId);
+  const queryClient = useQueryClient();
+  const uuid = agent?.agent;
+  const details = useQuery({
+    queryKey: ["frozen-inspector", pin, uuid, agentId],
+    queryFn: open && reader && pin && agent
+      ? ({ signal }) => reader.read(agentId, signal)
+      : skipToken,
+    retry: false,
+    gcTime: INSPECTOR_RETENTION_MS,
+  });
+  useEffect(() => {
+    if (!open) {
+      void queryClient.cancelQueries({ queryKey: ["frozen-inspector", pin, uuid, agentId], exact: true });
+    }
+  }, [agentId, open, pin, queryClient, uuid]);
+  if (!open) return null;
+  const snapshot = details.data;
+  const effort = snapshot?.reasoning_effort;
+  const readState = details.isError ? "failed" : details.isLoading ? "pending" : "ready";
+  return (
+    <aside className={cn("h-full w-full bg-background", FLEX, FLEX_COL, MIN_H_0)}>
+      <ScrollArea ref={scrollRef} className={cn("text-[11.5px]", MIN_H_0, FLEX_1)}>
+        <div className="space-y-3.5 px-4 py-3">
+          <ConfigurationSection
+            frozen
+            machine={agent?.original_machine ?? agent?.owner}
+            harness={agent?.harness}
+            inspect={{
+              config_overlay: {
+                llm_model: snapshot?.llm_model,
+                ...(effort == null ? {} : { reasoning_effort: effort }),
+              },
+            }}
+            pending={readState === "pending" && snapshot === undefined}
+            failure={readState === "failed" ? {
+              fetching: details.isFetching, retry: () => { void details.refetch(); },
+            } : undefined}
+          />
+          <CostActivitySection frozen activity={snapshot?.activity} readState={readState} hours={hours} onHoursChange={setHours} />
+        </div>
+      </ScrollArea>
+    </aside>
+  );
+}
+
+function LiveInspectorPanel({ agentId, onWorkerNavigate }: InspectorPanelProps) {
   const client = useApi();
   const t = useTranslations("inspector");
   const agent = useAgent(agentId).data;
@@ -101,13 +175,7 @@ export function InspectorPanel({ agentId, onWorkerNavigate }: {
   const focusRequest = useStore((state) =>
     state.inspectorFocus?.agentId === agentId ? state.inspectorFocus : null,
   );
-  const scrollRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const viewport = scrollRef.current?.querySelector<HTMLDivElement>(
-      '[data-slot="scroll-area-viewport"]',
-    );
-    if (viewport) viewport.scrollTop = 0;
-  }, [agentId]);
+  const scrollRef = useInspectorScroll(agentId);
 
   useEffect(() => {
     if (!open || !focusRequest || useStore.getState().inspectorFocus !== focusRequest) return;
@@ -119,7 +187,7 @@ export function InspectorPanel({ agentId, onWorkerNavigate }: {
     section?.scrollIntoView({ block: "nearest" });
     const store = useStore.getState();
     if (store.inspectorFocus === focusRequest) store.setInspectorFocus(null);
-  }, [focusRequest, open, liveData, liveQuery.isPending, liveQuery.fetchStatus]);
+  }, [focusRequest, open, liveData, liveQuery.isPending, liveQuery.fetchStatus, scrollRef]);
 
   const onConnectionEvent = useCallback(
     (event: { type: string }) => {
@@ -141,19 +209,21 @@ export function InspectorPanel({ agentId, onWorkerNavigate }: {
           <div className="space-y-3.5">
             {liveData && Object.values(AGENT_ACTIVITIES).map(({ section }) => {
               switch (section) {
-                case "schedules": return <SchedulesSection key={section} inspect={liveData} />;
+                case "schedules": return <SchedulesSection key={section} schedules={liveData.schedules} />;
                 case "shells": return <ShellsSection key={`${section}:${agentId}`} inspect={liveData} />;
                 case "subagents": return <SubagentsSection key={section} inspect={liveData} onWorkerNavigate={onWorkerNavigate} />;
               }
             })}
-            <LivenessSection
+            <ConfigurationSection
+              machine={liveData?.machine}
+              harness={harness}
+              effort={agent?.reasoning_effort}
               inspect={liveData}
               pending={liveQuery.isPending}
               errorMessage={liveQuery.error instanceof Error ? liveQuery.error.message : t("noData")}
               fetching={liveQuery.isFetching}
               onRetry={() => void liveQuery.refetch()}
             />
-            {liveData && <ConfigurationSection harness={harness} inspect={liveData} />}
             <ContextSection agentId={agentId} hasContextMeter={capabilities?.has_context_meter} />
             <CostActivitySection
               inspect={windowedData}
@@ -169,5 +239,46 @@ export function InspectorPanel({ agentId, onWorkerNavigate }: {
         </div>
       </ScrollArea>
     </aside>
+  );
+}
+
+export interface CurrentInspectorProps {
+  metadata: LiveInspectorMetadata;
+  focusSection?: InspectorActivitySection;
+  onSectionFocused?: () => void;
+}
+
+export function CurrentInspector({ metadata, focusSection, onSectionFocused }: CurrentInspectorProps) {
+  const harness = HARNESSES.find((value) => value === metadata.harness);
+  const schedules = metadata.active_schedules?.map((schedule) => ({
+    ...schedule, enabled: true, harness, machine: metadata.node,
+  }));
+  const { view } = useBrowser();
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!focusSection) return;
+    const section = scrollRef.current?.querySelector<HTMLElement>(`[data-inspector-section="${focusSection}"]`);
+    if (section) {
+      section.focus({ preventScroll: true });
+      view.scrollIntoView(section, "start");
+    }
+    onSectionFocused?.();
+  }, [focusSection, onSectionFocused, view]);
+  return (
+    <ScrollArea viewportRef={scrollRef} data-testid="shared-inspector" className={cn("text-[11.5px]", MIN_H_0, FLEX_1)}>
+      <div className="space-y-3.5 px-4 py-3">
+        <SchedulesSection schedules={schedules} currentOwner />
+        <SubagentsSection workers={metadata.subagents} />
+        <ConfigurationSection
+          machine={metadata.node}
+          harness={harness}
+          inspect={{ config_overlay: {
+            llm_model: metadata.llm_model,
+            ...(metadata.reasoning_effort === undefined ? {} : { reasoning_effort: metadata.reasoning_effort }),
+          } }}
+        />
+        <CurrentCostActivitySection />
+      </div>
+    </ScrollArea>
   );
 }

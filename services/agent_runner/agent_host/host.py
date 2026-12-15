@@ -711,7 +711,9 @@ class AgentHost:
                 live.close_open_blocks()
 
         async with live.lifetime():
-            return await drive_context(agent_id, live.bind_context(ctx), invoke)
+            return await drive_context(
+                agent_id, live.bind_context(ctx), invoke, publisher=live.publisher
+            )
 
     def _prepare_lifecycle(self, owner: RuntimeIncarnation) -> PrepareLifecycle:
         return partial(

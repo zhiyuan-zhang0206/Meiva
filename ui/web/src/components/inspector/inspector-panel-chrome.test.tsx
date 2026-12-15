@@ -1,10 +1,17 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { renderWithBrowser } from "@/test-support/render";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fakeBrowser } from "@/lib/browser/testing";
+import { useStore } from "@/lib/state/store";
+import { transport } from "@/test-support/fake-api";
+import { ApiProvider, WallClockProvider } from "@/lib/transport/transport-context";
 
-import type {
-  AgentInspectLive,
-  AgentInspectStatistics,
+import {
+  INSPECTOR_ACTIVITY_WINDOWS,
+  type AgentInspectLive,
+  type AgentInspectStatistics,
+  type FrozenChatAgent,
+  type FrozenInspectorFacts,
 } from "@/lib/contracts/types";
 import {
   cleanupInspectorTest,
@@ -24,7 +31,7 @@ import {
   setTokenUsage,
 } from "./inspector-test-mock";
 
-import { InspectorPanel } from "./inspector-panel";
+import { CurrentInspector, InspectorPanel } from "./inspector-panel";
 
 beforeEach(setupInspectorTest);
 afterEach(cleanupInspectorTest);
@@ -276,7 +283,6 @@ describe("InspectorPanel section layout", () => {
     const subagents = screen.getByRole("region", { name: "Sub-Agents" });
     const shells = screen.getByRole("region", { name: "Background Shells" });
     const schedules = screen.getByText("Schedules");
-    const liveness = screen.getByText("Liveness");
     const configOverlay = screen.getByText("Configuration");
     const context = screen.getByText("Context");
     const activity = screen.getByText("Activity");
@@ -285,10 +291,10 @@ describe("InspectorPanel section layout", () => {
     expect(subagents.parentElement).toBe(shells.parentElement);
     expect(before(shells, subagents)).toBeTruthy();
     expect(before(subagents, schedules)).toBeTruthy();
-    expect(before(schedules, liveness)).toBeTruthy();
-    expect(before(liveness, configOverlay)).toBeTruthy();
+    expect(before(schedules, configOverlay)).toBeTruthy();
     expect(before(configOverlay, context)).toBeTruthy();
     expect(before(context, activity)).toBeTruthy();
+    expect(screen.queryByText("Liveness")).toBeNull();
   });
 
   it("renders without its own header bar or category selector", async () => {
@@ -298,10 +304,10 @@ describe("InspectorPanel section layout", () => {
 
     expect(screen.queryByText("Inspector", { selector: "span" })).toBeNull();
     expect(screen.queryByLabelText("Inspector category")).toBeNull();
-    const liveness = screen.getByText("Liveness");
+    const configuration = screen.getByText("Configuration");
     const costActivity = screen.getByText("Activity");
     expect(
-      liveness.compareDocumentPosition(costActivity) & Node.DOCUMENT_POSITION_FOLLOWING,
+      configuration.compareDocumentPosition(costActivity) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
 });
@@ -337,4 +343,175 @@ describe("InspectorPanel agent switch", () => {
     await waitFor(() => expect(getAgentInspectLive).toHaveBeenCalledTimes(3));
     await waitFor(() => expect(getAgentInspectStatistics).toHaveBeenCalledTimes(3));
   });
+});
+
+
+it("keeps the original metric sections and omits identity, status and unsupported Activity controls for signed archives", async () => {
+  const pin = "c".repeat(64);
+  const first: FrozenChatAgent = {
+    agent: "0190a000-0000-7000-8000-000000000001", alias: "1", owner: "fixture-owner",
+    label: "Private label already in the title bar", parent_alias: null,
+    harness: "codex", original_machine: "original fixture machine",
+  };
+  const second: FrozenChatAgent = {
+    ...first, agent: "0190a000-0000-7000-8000-000000000002", alias: "2", original_machine: null,
+  };
+  const read = vi.fn((id: number): Promise<FrozenInspectorFacts> => id === 1
+    ? Promise.resolve({ state: "ready", agent: first.agent, alias: first.alias, owner: first.owner,
+        harness: first.harness, manifest_sha256: pin, spawned_at: "2026-12-13T08:00:00Z",
+        llm_model: "fixture-first-model", reasoning_effort: "high" })
+    : Promise.reject(new Error("Fixture owner unavailable")));
+  const reader = {
+    read,
+    identity: (id: number) => id === 1 ? first : second,
+    manifestSha256: () => pin,
+  };
+  const qc = createInspectorQueryClient();
+  function page(id: number) {
+    return (
+      <QueryClientProvider client={qc}>
+        <ApiProvider api={{ ...transport, frozenInspector: reader }} frozenChat>
+          <InspectorPanel agentId={id} />
+        </ApiProvider>
+      </QueryClientProvider>
+    );
+  }
+  const browser = fakeBrowser({ session: {
+    "meiva.frozen-chat.inspector:1": "1", "meiva.frozen-chat.inspector:2": "1",
+  } });
+  try {
+    act(() => useStore.setState({ activeId: 1 }));
+    const surface = renderWithBrowser(page(1), { browser });
+    expect(await screen.findByText("Fixture First Model")).toBeTruthy();
+    const aside = screen.getByRole("complementary");
+    const headings = Array.from(aside.querySelectorAll("section > div:first-child > span"), (el) => el.textContent);
+    expect(headings).toEqual(["Configuration", "Activity"]);
+    const configuration = screen.getByText("Configuration").closest("section")!;
+    expect(within(configuration).getByText("original fixture machine")).toBeTruthy();
+    expect(within(configuration).getByText("Codex")).toBeTruthy();
+    expect(within(configuration).getByText("Fixture First Model")).toBeTruthy();
+    expect(within(configuration).getByText("High")).toBeTruthy();
+    expect(screen.queryByText("Liveness")).toBeNull();
+    expect(screen.queryByText("Created")).toBeNull();
+    expect(screen.queryByText("Status")).toBeNull();
+    const activity = screen.getByText("Activity").closest("section")!;
+    expect(activity.querySelector(".lucide-activity")).toBeTruthy();
+    expect(within(activity).getByText("No data")).toBeTruthy();
+    expect(within(activity).queryByText("Tokens")).toBeNull();
+    expect(within(activity).queryByRole("button")).toBeNull();
+    expect(screen.queryByText(/Agent details|Private label already in the title bar/)).toBeNull();
+    const viewport = aside.querySelector<HTMLDivElement>('[data-slot="scroll-area-viewport"]')!;
+    viewport.scrollTop = 120;
+    act(() => useStore.setState({ activeId: 2 }));
+    surface.rerender(page(2));
+    expect(viewport.scrollTop).toBe(0);
+    await waitFor(() => expect(read).toHaveBeenLastCalledWith(2, expect.any(AbortSignal)));
+    expect(await screen.findByText("fixture-owner")).toBeTruthy();
+    expect(screen.queryByText("Fixture First Model")).toBeNull();
+    expect(screen.getByText("Windowed inspector data unavailable")).toBeTruthy();
+    expect(screen.queryByText("No data")).toBeNull();
+    expect(screen.getByText("Failed to load")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry inspector" }));
+    await waitFor(() => expect(read.mock.calls.filter(([id]) => id === 2)).toHaveLength(2));
+    expect(screen.queryByRole("button", { name: /refresh/i })).toBeNull();
+    expect(getAgentInspectStatistics).not.toHaveBeenCalled();
+    expect(getAgentInspectLive).not.toHaveBeenCalled();
+    browser.session.remove("meiva.frozen-chat.inspector:2");
+    surface.rerender(page(2));
+    expect(screen.queryByRole("complementary")).toBeNull();
+  } finally {
+    act(() => useStore.setState({ activeId: null }));
+  }
+});
+
+
+it("renders the five issued Activity windows through the original metrics without a network refresh", async () => {
+  const asOf = "2026-12-13T08:25:14.058208Z";
+  const pin = "c".repeat(64);
+  const row: FrozenChatAgent = {
+    agent: "0190a000-0000-7000-8000-000000000001", alias: "1", owner: "fixture-owner",
+    original_machine: null, label: null, parent_alias: null, harness: "codex",
+  };
+  const scope: FrozenInspectorFacts = {
+    state: "ready", ...row, manifest_sha256: pin, spawned_at: asOf,
+    activity: {
+      as_of: asOf,
+      windows: INSPECTOR_ACTIVITY_WINDOWS.map((hours, index) => ({
+        agent_id: 1, window_hours: hours, applied_window_hours: hours,
+        cost: {
+          ...fixture().cost, cost_usd_api: index / 100, cost_usd_subscription: 0.004,
+          llm_calls: 20 + index, cache_hit_pct: 27.5, tokens_in: 2000, tokens_out: 1000,
+        },
+      })),
+    },
+  };
+  const read = vi.fn(() => Promise.resolve(scope));
+  const browser = fakeBrowser({ session: { "meiva.frozen-chat.inspector:1": "1" } });
+  try {
+    act(() => useStore.setState({ activeId: 1 }));
+    renderWithBrowser(
+      <QueryClientProvider client={createInspectorQueryClient()}>
+        <ApiProvider api={{
+          ...transport, frozenInspector: { read, identity: () => row, manifestSha256: () => pin },
+        }} frozenChat>
+          <InspectorPanel agentId={1} />
+        </ApiProvider>
+      </QueryClientProvider>,
+      { browser },
+    );
+    const select = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Cost + activity window" });
+    expect(Array.from(select.options, (option) => option.textContent)).toEqual(["All", "5m", "1h", "24h", "7d"]);
+    const activity = screen.getByText("Activity").closest("section")!;
+    expect(activity.querySelector("time")?.getAttribute("datetime")).toBe(asOf);
+    expect(within(activity).getByText(/As of/)).toBeTruthy();
+    fireEvent.change(select, { target: { value: "all" } });
+    expect(within(activity).getByText("20")).toBeTruthy();
+    expect(within(activity).queryByText("Cost (API)")).toBeNull();
+    fireEvent.change(select, { target: { value: "1" } });
+    expect(within(activity).getByText("22")).toBeTruthy();
+    expect(within(activity).getByText("2.0k / 1.0k")).toBeTruthy();
+    expect(within(activity).getByText("27.50%")).toBeTruthy();
+    expect(within(activity).getByTestId("inspector-cost-api").textContent).toBe("$0.0200");
+    expect(within(activity).getByTestId("inspector-cost-subscription").textContent).toBe("$0.0040");
+    expect(within(activity).queryByRole("button", { name: /refresh/i })).toBeNull();
+    expect(read).toHaveBeenCalledOnce();
+    expect(getAgentInspectStatistics).not.toHaveBeenCalled();
+  } finally {
+    act(() => useStore.setState({ activeId: null }));
+  }
+});
+
+
+it("focuses current Subagents and renders background activity on idling hidden agents", () => {
+  const common = {
+    harness: "codex", node: "mini", model: "worker-model", last_active_at: null,
+    active_shells_count: 0, active_schedules_count: 0, active_workers_count: 0,
+    status: "idling", display_to_user: false,
+  } as const;
+  const focused = vi.fn();
+  const { container } = render(<WallClockProvider wallNow={() => 0}><CurrentInspector
+    focusSection="subagents"
+    onSectionFocused={focused}
+    metadata={{ node: "mini", harness: "codex", subagents: [
+      { ...common, agent: "0190a000-0000-7000-8000-000000000010", alias: "9101", status: "running", label: "Running checks" },
+      { ...common, agent: "0190a000-0000-7000-8000-000000000011", alias: "9122", status: "running", label: "Visible checks", display_to_user: true },
+      { ...common, agent: "0190a000-0000-7000-8000-000000000012", alias: "9123", label: "Finished checks" },
+      { ...common, agent: "0190a000-0000-7000-8000-000000000013", alias: "9102", label: "Background checks",
+        active_shells_count: 1, active_schedules_count: 1, active_workers_count: 1 },
+    ] }}
+  /></WallClockProvider>);
+  const section = container.querySelector('[data-inspector-section="subagents"]');
+  expect(section).toBe(document.activeElement);
+  expect(focused).toHaveBeenCalledOnce();
+  expect(screen.getByText("#9694 · Running checks").closest("a")).toBeNull();
+  expect(screen.queryByText(/Visible checks|Finished checks/)).toBeNull();
+  expect(screen.getByText("#9102 · Background checks")).toBeTruthy();
+  expect(screen.getByTitle("1 running shell")).toBeTruthy();
+  expect(screen.getByTitle("1 active schedule")).toBeTruthy();
+  expect(screen.getByTitle("1 active sub-agent")).toBeTruthy();
+  const configuration = screen.getByText("Configuration").closest("section")!;
+  expect(within(configuration).getByText("mini")).toBeTruthy();
+  expect(within(configuration).getByText("Codex")).toBeTruthy();
+  expect(screen.queryByText("Liveness")).toBeNull();
+  expect(screen.queryByText("Created")).toBeNull();
 });

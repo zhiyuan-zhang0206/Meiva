@@ -4,6 +4,12 @@ import base64
 from collections.abc import Iterable, Sequence
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.lm.harness.delivery import (
+    MAX_IMAGE_BYTES as MAX_IMAGE_BYTES,
+)
+from base.lm.harness.delivery import (
+    MAX_INPUT_IMAGE_BYTES as MAX_INPUT_IMAGE_BYTES,
+)
 from base.lm.harness.delivery import ImageBlock
 
 
@@ -88,8 +94,6 @@ def render_harness_content(
     return "\n\n".join(part for part in (cleaned, image_note) if part)
 
 
-MAX_IMAGE_BYTES = 5 * 1024 * 1024
-MAX_INPUT_IMAGE_BYTES = 15 * 1024 * 1024
 _DATA_URL = "data:"
 
 

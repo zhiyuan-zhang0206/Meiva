@@ -123,7 +123,7 @@ def test_no_rule_code_holds_an_exemption_of_its_own() -> None:
 # new allowance cannot arrive inside a change that looks local. Bump a number only with its entry.
 def test_repo_policy_allowance_counts_are_pinned() -> None:
     policy = allowances.load(open_repository(ROOT))
-    assert len(policy.external) == 33
+    assert len(policy.external) == 31
     assert len(policy.dynamic_attrs) == 32
     assert len(policy.loads) == 21
 
@@ -134,7 +134,7 @@ def test_repo_policy_allowance_counts_are_pinned() -> None:
 # moves both; a ledger that drops without a line saying why is what this file refuses.
 DOCUMENTED = {
     "ui/web/src/app/page-test-mock.tsx": 90,
-    "ui/web/src/components/agent-sidebar/sidebar-test-mock.tsx": 105,
+    "ui/web/src/components/agent-sidebar/sidebar-test-mock.tsx": 107,
     "ui/web/src/components/inspector/inspector-test-mock.tsx": 4,
 }
 PRODUCTION = {

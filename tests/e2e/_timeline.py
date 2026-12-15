@@ -1,10 +1,3 @@
-# meiva:note
-# A bare text wait reports one symptom for four different states: the display
-# mode never applied (a collapsed block renders no row and no payload), the
-# virtual window never moved to the newest rank, the reader was left above the
-# tail, or the payload has not painted yet. These helpers wait on each layer
-# with its own budget and raise with the DOM snapshot that names the one that
-# failed, so a red run carries its own diagnosis.
 # meiva:link ui/web/src/docs/frontend-components/timeline-view/bounded-window.md
 
 from __future__ import annotations
@@ -19,12 +12,6 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from tests.e2e._credentials import gateway_get
 
-# meiva:note
-# Budgets measured from `sse-ready` to the newest row: 0.8-1.3 s on an idle
-# 16-core host, 8.2 s under 16x CPU throttling, 19.4 s under 32x, where the page
-# load rather than the mount is what grows. The premise is retried once instead
-# of waited out, which keeps both budgets short enough to fail fast and bounds a
-# stuck mount at two attempts rather than one long wait.
 # meiva:link ui/web/src/docs/frontend-components/timeline-view/bounded-window.md
 PREMISE_TIMEOUT_MS = 10_000
 PIN_TIMEOUT_MS = 5_000
@@ -294,10 +281,6 @@ def probe_timeline(page: Page, item_id: str) -> dict[str, Any]:
     return page.evaluate(_PROBE_JS, item_id)
 
 
-# meiva:note
-# The strict "distance to the bottom is zero" assertion stays where the test
-# already makes it, after an explicit scroll-to-bottom, so a reader parked a
-# little short of the tail still exercises the window here instead of failing.
 # meiva:link ui/web/src/docs/frontend-components/timeline-view/sticky-scroll.md
 def wait_for_parked_tail(page: Page, item_id: str, payload: str) -> None:
     attempts: list[dict[str, Any]] = []
@@ -375,11 +358,6 @@ _READ_ANCHOR_JS = """() => {
 }"""
 
 
-# meiva:note
-# The window re-renders around the new position; until it does, every mounted row
-# still sits where the previous window left it, so reading the anchor in the same
-# frame returns a row thousands of pixels away from the viewport that a later
-# assertion cannot mean anything about (#5678 signature B).
 # meiva:link ui/web/src/docs/frontend-components/timeline-view/bounded-window.md
 def move_to_top_and_read_anchor(page: Page) -> dict[str, Any]:
     page.evaluate(_MOVE_TO_TOP_JS)
@@ -394,11 +372,6 @@ _SURFACE_JS = """() => ({
 })"""
 
 
-# meiva:note
-# The deep-history scroll sample is the load that exposed a non-converging anchor correction:
-# setState looped until React raised its update-depth limit, the section ErrorBoundary
-# replaced the timeline, and the next evaluate failed on a null `.closest` that named no layer.
-# Assert the surface itself, so the same shape fails where the reason is readable.
 # meiva:link ui/web/src/docs/frontend-components/timeline-view/bounded-window.md
 def assert_timeline_surface(page: Page) -> None:
     surface = page.evaluate(_SURFACE_JS)

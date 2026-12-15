@@ -22,6 +22,7 @@ class NativeGraphHooks(Protocol):
         agent_id: int,
         ctx: MeivaContext,
         config: RunnableConfig,
+        /,
     ) -> CompleteAbort | None: ...
     def is_settled_abort(self, error: BaseException, /) -> bool: ...
     def emit_error(

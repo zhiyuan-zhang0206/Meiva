@@ -1,8 +1,6 @@
 # meiva:note
 # Unit tests for pure Antigravity protobuf and JSON workspace URI rewriting across different-length
 # paths, nested messages, varint length boundaries, and malformed payloads.
-#
-# meiva:link gateway/agents/docs/agent-transfer.md
 
 from __future__ import annotations
 

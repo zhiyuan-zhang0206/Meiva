@@ -2,15 +2,25 @@
 
 import { createContext, useContext, type ReactNode } from "react";
 
+import type { AgentInspectStatistics, AgentUuid, AnswerQuestions, BackendTimelineItem, ChatQuote, ConversationAddress, LiveChatViewChange, QuestionDisplay, PendingChatMessage, LiveConversationLink, LiveInspectorMetadata, LiveWorkspaceDocument, LiveWorkspaceDocumentKind } from "../contracts/types";
+
+import type { OwnerAttachmentUpload, OwnerWorkspace } from "./frozen-chat/live";
 import type { Api } from "./gateway/api-factory";
 import type { StreamHub } from "./stream/stream-hub";
 
 const ApiContext = createContext<Api | null>(null);
+const FrozenChatContext = createContext(false);
 const StreamHubContext = createContext<StreamHub | null>(null);
 const WallClockContext = createContext<(() => number) | null>(null);
 
-export function ApiProvider({ api, children }: { api: Api; children?: ReactNode }) {
-  return <ApiContext.Provider value={api}>{children}</ApiContext.Provider>;
+export function ApiProvider({ api, children, frozenChat = false }: { api: Api; children?: ReactNode; frozenChat?: boolean }) {
+  return <ApiContext.Provider value={api}>
+    <FrozenChatContext.Provider value={frozenChat}>{children}</FrozenChatContext.Provider>
+  </ApiContext.Provider>;
+}
+
+export function useFrozenChat(): boolean {
+  return useContext(FrozenChatContext);
 }
 
 // meiva:note
@@ -45,4 +55,72 @@ export function useWallNow(): () => number {
   const wallNow = useContext(WallClockContext);
   if (wallNow === null) throw new Error("useWallNow must be used inside <WallClockProvider>");
   return wallNow;
+}
+
+export interface LiveWorkspaceFile {
+  readonly path: string;
+  readonly lineRange?: string;
+  readonly sourceItemId?: string;
+  readonly anchor?: string;
+  readonly via?: readonly string[];
+}
+
+export interface LiveContinuationView {
+  readonly address: ConversationAddress;
+  readonly agent: AgentUuid;
+  readonly generation: number;
+  readonly label: string;
+  readonly inspector?: LiveInspectorMetadata;
+  readonly workspace?: OwnerWorkspace;
+  readonly attachmentUploads?: OwnerAttachmentUpload;
+  readonly readAttachment?: (id: string, signal: AbortSignal) => Promise<Blob>;
+  readonly workspaceFile?: LiveWorkspaceFile;
+  readonly workspaceTabs?: readonly LiveWorkspaceFile[];
+  readonly closeWorkspaceTab?: (file: LiveWorkspaceFile) => void;
+  readonly openWorkspaceFile?: (path: string | undefined, lineRange?: string, sourceItemId?: string, via?: readonly string[]) => void;
+  readonly readDocument: (kind: LiveWorkspaceDocumentKind, signal: AbortSignal) => Promise<LiveWorkspaceDocument>;
+  readonly readActivity?: (hours: number | null, signal: AbortSignal) => Promise<AgentInspectStatistics>;
+  readonly available: boolean;
+  readonly loading: boolean;
+  readonly items: readonly BackendTimelineItem[];
+  readonly status: ReactNode;
+  readonly hasActiveWork: boolean;
+  readonly activeTurnStartedAt?: string | null;
+  readonly pendingMessages?: readonly PendingChatMessage[];
+  readonly serverClockOffsetMs?: number;
+  readonly canSend: boolean;
+  readonly canStop: boolean;
+  readonly pendingQuestions?: readonly QuestionDisplay[];
+  readonly questionsFailed?: boolean;
+  readonly answerQuestions?: (
+    body: AnswerQuestions, key: string,
+  ) => Promise<{ kind: "settled" } | { kind: "changed"; open: QuestionDisplay[] }>;
+  readonly replaceQuestions?: (open: QuestionDisplay[]) => void;
+  readonly refreshQuestions?: () => Promise<void>;
+  readonly hasMoreOlder: boolean;
+  readonly loadingOlder: boolean;
+  readonly readerLoadingOlder: boolean;
+  readonly loadOlder: (reader: boolean) => void;
+  readonly submit: (content: string, files: string[], composerKey: string, quote?: ChatQuote) => Promise<boolean>;
+  readonly stop: () => void;
+  readonly onReadingTail?: (reading: boolean) => void;
+  readonly unhide?: () => void;
+}
+
+export interface LiveRosterState {
+  readonly loading: boolean;
+  readonly failure?: { readonly retry: () => void; readonly retrying: boolean };
+}
+
+interface LiveChatView extends LiveRosterState {
+  readonly agents: readonly LiveConversationLink[];
+  readonly continuation?: LiveContinuationView;
+  readonly updateView?: (agent: AgentUuid, change: LiveChatViewChange) => Promise<void>;
+}
+
+const LiveChatViewContext = createContext<LiveChatView | null>(null);
+export const LiveChatViewProvider = LiveChatViewContext.Provider;
+
+export function useLiveChatView(): LiveChatView | null {
+  return useContext(LiveChatViewContext);
 }

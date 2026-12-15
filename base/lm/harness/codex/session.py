@@ -184,6 +184,7 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         self._subagents = SubagentThreads()
         self._app_server_gone = False
         self._start_tree: dict[int, str] = {}
+        self._opened_rollout_path: str | None = None
 
     def _read_records(
         self, session_id: str, keys: Sequence[str]
@@ -214,7 +215,11 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         resolved_resume = await self._resolve_resume(resume)
         evidence = await self._known_clone(resolved_resume)
         origin = None if evidence is not None else self._fork_origin(resolved_resume)
-        initialized = await self._call(*initialize_request(experimental_api=origin is not None))
+        if self.config.workspace_policy is not None and any((evidence, origin)):
+            raise ValueError("Codex managed workspaces require an ordinary thread")
+        initialized = await self._call(
+            *initialize_request(experimental_api=any((origin, self.config.workspace_policy)))
+        )
         await self._transport.notify(INITIALIZED)
         if origin is not None:
             version = as_text(initialized.get("userAgent"))
@@ -235,23 +240,13 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
             if resolved_resume is None:
                 resolved_resume = await self._bind_clone(evidence)
                 newly_bound = True
-        result = await self._call(
-            *open_thread_request(
-                resolved_resume,
-                cwd=str(self.config.cwd),
-                model=self.config.model,
-                approval_policy=self.config.approval_policy,
-                sandbox=self.config.sandbox,
-            )
-        )
-        opened = OpenedThread.of(
-            result, resume=resolved_resume, model=self.config.model, cwd=str(self.config.cwd)
-        )
+        opened = await self._open_configured_thread(resolved_resume)
         if evidence is not None and opened.session_id != evidence.context.child_session_id:
             raise RuntimeError("Codex resumed a different thread from the sealed clone")
         early = opening.frames()
         self._session_id = opened.session_id
         self._model = opened.model
+        self._opened_rollout_path = opened.rollout_path
         # meiva:note
         # Announce the opened thread before publishing its registry binding.
         self._emit(
@@ -264,6 +259,15 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         self._opening = None
         for method, params in early:
             self._on_notification(method, params)
+
+    async def _open_configured_thread(self, resume: str | None) -> OpenedThread:
+        policy, cwd = self.config.workspace_policy, str(self.config.cwd)
+        if policy is not None:
+            policy.verify_configuration(await self._call("config/read", {"cwd": cwd}))
+        result = await self._call(*open_thread_request(resume, self.config))
+        if policy is not None:
+            policy.verify_thread(result, resume=resume, model=self.config.model)
+        return OpenedThread.of(result, resume=resume, model=self.config.model, cwd=cwd)
 
     async def close(self, *, reason: str = "closed") -> None:
         if self._closed:
@@ -287,6 +291,10 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         )
         self._close_isolated = settled if observable else None
         self._finish_close(reason)
+
+    @property
+    def opened_rollout_path(self) -> str | None:
+        return self._opened_rollout_path
 
     @property
     def cli_pid(self) -> int | None:
@@ -326,7 +334,7 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         started = self._monotonic()
         self._interrupting.add(name)
         try:
-            await self._call(*interrupt_request(self._session_id, name))
+            _ = await self._call(*interrupt_request(self._session_id, name))
         except Exception:
             self._interrupting.discard(name)
             if ticket is not None:
@@ -372,16 +380,20 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
                 return name
         return None
 
-    def _steer_target(self) -> tuple[str, str] | None:
+    def _steer_target(self, expected: str | None = None) -> tuple[str, str] | None:
         thread_id = self._session_id
         if self._closed or self._starting or not thread_id:
             return None
         ticket = self._active
         if ticket is not None:
-            if ticket.interrupt_requested or not ticket.provider_turn_id:
+            if (
+                expected not in (None, ticket.turn_id)
+                or ticket.interrupt_requested
+                or not ticket.provider_turn_id
+            ):
                 return None
             return thread_id, ticket.provider_turn_id
-        name = self._observed_name()
+        name = self._observed_name() if expected is None else None
         if name is None or name in self._interrupting:
             return None
         return thread_id, name
@@ -410,10 +422,17 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
                         )
                     return
 
+    async def steer(self, entry: HarnessInput, turn_id: str, generation: int) -> bool:
+        async with self._delivery_lock:
+            if self.generation != generation or (target := self._steer_target(turn_id)) is None:
+                return False
+            self._ledger = self._ledger.sent(entry.key)
+            return await self._steer_input(entry, *target)
+
     async def _deliver_one(self, item: HarnessInput) -> bool:
         ticket = self._active
         if ticket is not None:
-            await ticket.interrupt_ready.wait()
+            _ = await ticket.interrupt_ready.wait()
         target = self._steer_target()
         if target is not None:
             return await self._steer_input(item, *target)
@@ -424,7 +443,7 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
 
     async def _start_input(self, item: HarnessInput) -> bool:
         turn = self._start_input_turn(item)
-        await turn.interrupt_ready.wait()
+        _ = await turn.interrupt_ready.wait()
         return self._ledger.phase(item.key) is not InputPhase.REJECTED
 
     async def _steer_input(self, item: HarnessInput, thread_id: str, turn_name: str) -> bool:
@@ -501,7 +520,7 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
             # A name that changed mid-turn is the provider replaying another turn's
             # transcript: the partial state gathered under the old name is not ours.
             # meiva:link base/lm/harness/docs/attribution.md
-            self._records.pop(ticket.turn_id, None)
+            _ = self._records.pop(ticket.turn_id, None)
         ticket.provider_turn_id = bound.name
         ticket.interrupt_ready.set()
         return True
@@ -567,7 +586,10 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         local = self._attribute(message.turn_id)
         if local is None:
             return
-        for event in text_delta(params, turn_id=local):
+        record = self._turn_record(local)
+        direct = message.explicit_parent_scope and self._claim(message.turn_id) is not None
+        final_reply = direct and as_text(params.get("itemId")) in record.final_reply_blocks
+        for event in text_delta(params, turn_id=local, final_reply=final_reply):
             self._emit(event)
 
     def _on_item(self, message: Inbound, params: JsonObject) -> None:
@@ -577,6 +599,8 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         local = self._attribute(message.turn_id)
         if local is None:
             return
+        if message.explicit_parent_scope and self._claim(message.turn_id) is not None:
+            self._records[local] = self._turn_record(local).with_reply_item(message.kind, params)
         step = item(message.kind, params)
         if step.user_message_key is not None and params.get("threadId") == self._session_id:
             self._apply(self._ledger.in_context(step.user_message_key, local))
@@ -671,7 +695,7 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
             record=self._turn_record(local),
             totals=self._totals,
         )
-        self._records.pop(local, None)
+        _ = self._records.pop(local, None)
         self._totals = settlement.totals
         self._interrupting.discard(provider_name)
         completed = replace(settlement.completed, generation=self.generation)

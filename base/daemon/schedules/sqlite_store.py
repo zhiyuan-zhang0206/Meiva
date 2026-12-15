@@ -1,9 +1,23 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+from datetime import datetime
 from sqlite3 import Connection
 
-from base.daemon.schedules.occurrence import OccurrenceKey, OccurrenceRecord, OccurrenceState
+from base.daemon.schedules.occurrence import (
+    ClaimStoreResult,
+    CustodyGate,
+    OccurrenceKey,
+    OccurrenceRecord,
+    OccurrenceState,
+    OccurrenceTransition,
+    TransitionStoreResult,
+    evaluate_claim,
+    evaluate_transition,
+)
 from base.host.boundary.untyped import object_of
+
+from .owner_read_store import record_schedule_admission
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS schedule_occurrences (
@@ -14,6 +28,47 @@ CREATE TABLE IF NOT EXISTS schedule_occurrences (
     PRIMARY KEY (schedule_id, nominal_fire_at)
 ) STRICT, WITHOUT ROWID
 """
+
+
+@dataclass(frozen=True, slots=True)
+class MachineScheduleScope:
+    cluster_id: str
+    node_id: str
+    paused: bool = False
+
+    def bind(self, conn: Connection) -> None:
+        if not conn.in_transaction:
+            raise ValueError("machine schedule scope must be bound in a staging transaction")
+        _ = conn.execute("""
+            CREATE TABLE IF NOT EXISTS machine_schedule_scope (
+                singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+                cluster_id TEXT NOT NULL,
+                node_id TEXT NOT NULL,
+                paused INTEGER NOT NULL CHECK(paused IN (0, 1))
+            ) STRICT
+            """)
+        _ = conn.execute(
+            "INSERT OR IGNORE INTO machine_schedule_scope VALUES (1, ?, ?, ?)",
+            (self.cluster_id, self.node_id, int(self.paused)),
+        )
+        self.require(conn)
+
+    def require(self, conn: Connection) -> None:
+        row = conn.execute(
+            "SELECT cluster_id, node_id, paused FROM machine_schedule_scope WHERE singleton = 1"
+        )
+        match object_of(row.fetchone):
+            case (str() as cluster, str() as node, int() as paused):
+                if (cluster, node) != (self.cluster_id, self.node_id):
+                    raise ValueError(
+                        "machine schedule database belongs to a different node or cluster"
+                    )
+                if paused != int(self.paused):
+                    raise ValueError(
+                        "machine schedule database has a different persisted pause state"
+                    )
+            case _:
+                raise ValueError("machine schedule database scope is absent or malformed")
 
 
 def install_occurrence_schema(conn: Connection) -> None:
@@ -64,3 +119,41 @@ def update_occurrence(conn: Connection, record: OccurrenceRecord) -> None:
     )
     if changed.rowcount != 1:
         raise RuntimeError("schedule occurrence is absent, terminal, or held by another generation")
+
+
+def claim_occurrence(
+    conn: Connection,
+    key: OccurrenceKey,
+    custody: CustodyGate,
+    *,
+    admitted_at: datetime | None = None,
+) -> ClaimStoreResult:
+    if not custody.is_owner or custody.frozen:
+        return ClaimStoreResult(evaluate_claim(key, None, custody), None, inserted=False)
+    current = read_occurrence(conn, key)
+    decision = evaluate_claim(key, current, custody)
+    if decision.next_record is None:
+        return ClaimStoreResult(decision, current, inserted=False)
+    insert_occurrence(conn, decision.next_record)
+    record_schedule_admission(conn, key, custody.owner_generation, admitted_at=admitted_at)
+    return ClaimStoreResult(decision, decision.next_record, inserted=True)
+
+
+def transition_occurrence(
+    conn: Connection,
+    current: OccurrenceRecord,
+    transition: OccurrenceTransition,
+    custody: CustodyGate,
+    *,
+    expected_generation: int,
+) -> TransitionStoreResult:
+    decision = evaluate_transition(
+        current,
+        transition,
+        custody,
+        expected_generation=expected_generation,
+    )
+    if decision.next_record is None:
+        return TransitionStoreResult(decision, current, transitioned=False)
+    update_occurrence(conn, decision.next_record)
+    return TransitionStoreResult(decision, decision.next_record, transitioned=True)

@@ -14,9 +14,11 @@ from base.agents.inbox.owner_write import (
     StaleOwnerRouteError,
     UnprovenFutureRouteError,
 )
+from base.cluster.authority.peer_contract.agent_numbers import AgentNumberConflictError
 from base.cluster.authority.peer_contract.trust import PeerContractError
 from base.cluster.authority.peer_contract.wire import decode_peer_request, decode_placement_link
 from base.daemon.http_transport import RouteHandler
+from base.host.net.peer_exchange import PeerReplyTooLargeError, post_peer_bytes
 
 from .agent_message_delivery import AgentMessageDelivery
 from .agent_message_wire import AgentMessagePacket
@@ -86,6 +88,10 @@ def _decode(raw: bytes) -> AgentMessagePacket:
         raise PeerContractError("invalid agent message peer packet") from exc
 
 
+async def unconfigured_exchange(_packet: AgentMessagePacket) -> AgentMessagePacket:
+    raise ConnectionError("No peer connection is configured")
+
+
 @dataclass(frozen=True, slots=True)
 class AgentMessagePeerExchange:
     client: httpx.AsyncClient
@@ -93,43 +99,56 @@ class AgentMessagePeerExchange:
     resolve_endpoint: Callable[[httpx.URL], Awaitable[httpx.URL]] | None = None
 
     async def __call__(self, packet: AgentMessagePacket) -> AgentMessagePacket:
+        raw = await self.post_peer(
+            packet.envelope.audience_node,
+            AGENT_MESSAGE_PEER_PATH,
+            _encode(packet),
+            limit=MAX_AGENT_MESSAGE_PACKET_BYTES,
+        )
+        return _decode(raw)
+
+    async def post_peer(self, node: str, path: str, payload: bytes, *, limit: int) -> bytes:
         try:
-            endpoint = self.endpoint_for(packet.envelope.audience_node)
+            endpoint = self.endpoint_for(node)
         except KeyError as exc:
-            raise ConnectionError("agent message target has no configured peer endpoint") from exc
+            raise ConnectionError("target has no configured peer endpoint") from exc
         if endpoint.scheme not in {"http", "https"} or not endpoint.host or endpoint.userinfo:
-            raise PeerContractError("invalid agent message peer endpoint")
+            raise PeerContractError("invalid peer endpoint")
         if self.resolve_endpoint is not None:
             endpoint = await self.resolve_endpoint(endpoint)
-        url = endpoint.copy_with(path=AGENT_MESSAGE_PEER_PATH, query=None, fragment=None)
-        raw = bytearray()
+        url = endpoint.copy_with(path=path, query=None, fragment=None)
         try:
-            async with self.client.stream(
-                "POST",
-                url,
-                content=_encode(packet),
-                headers={"Content-Type": _JSON, "Accept-Encoding": "identity"},
-                follow_redirects=False,
-            ) as response:
-                if response.status_code != 200:
-                    raise ConnectionError(
-                        "agent message peer refused or could not commit the request"
-                    )
-                async for part in response.aiter_raw(chunk_size=65536):
-                    if len(raw) + len(part) > MAX_AGENT_MESSAGE_PACKET_BYTES:
-                        raise PeerContractError("agent message peer reply exceeds the limit")
-                    raw.extend(part)
-        except httpx.RequestError as exc:
-            raise ConnectionError("agent message peer exchange failed") from exc
-        return _decode(bytes(raw))
+            return await post_peer_bytes(self.client, url, payload, limit=limit)
+        except PeerReplyTooLargeError as exc:
+            raise PeerContractError("peer reply exceeds the limit") from exc
 
 
-def agent_message_peer_route(delivery: AgentMessageDelivery) -> RouteHandler:
+def agent_message_peer_route(
+    delivery: AgentMessageDelivery,
+    *,
+    additional_receiver: Callable[[AgentMessagePacket], AgentMessagePacket] | None = None,
+    additional_actions: frozenset[str] = frozenset(),
+    agent_call: tuple[
+        str | frozenset[str], Callable[[AgentMessagePacket], Awaitable[AgentMessagePacket]]
+    ]
+    | None = None,
+) -> RouteHandler:
     async def handler(raw: bytes) -> tuple[int, bytes, str]:
         try:
-            reply = await asyncio.to_thread(delivery.receive, _decode(raw))
+            packet = _decode(raw)
+            if agent_call is not None and (
+                packet.envelope.action == agent_call[0]
+                if isinstance(agent_call[0], str)
+                else packet.envelope.action in agent_call[0]
+            ):
+                reply = await agent_call[1](packet)
+            else:
+                receive = delivery.receive
+                if packet.envelope.action in additional_actions and additional_receiver is not None:
+                    receive = additional_receiver
+                reply = await asyncio.to_thread(receive, packet)
             return 200, _encode(reply), _JSON
-        except OperationKeyConflictError:
+        except (AgentNumberConflictError, OperationKeyConflictError):
             return 409, b'{"error":"agent message operation key conflict"}', _JSON
         except PrincipalNotAuthorizedError:
             return 403, b'{"error":"agent message principal refused"}', _JSON
@@ -140,6 +159,7 @@ def agent_message_peer_route(delivery: AgentMessageDelivery) -> RouteHandler:
             NotCurrentOwnerError,
             StaleOwnerRouteError,
             UnprovenFutureRouteError,
+            ConnectionError,
         ):
             return 503, b'{"error":"agent message owner unavailable"}', _JSON
 

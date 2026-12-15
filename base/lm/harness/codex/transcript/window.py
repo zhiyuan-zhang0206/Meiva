@@ -51,6 +51,21 @@ def compressed_file(environ: Mapping[str, str], thread_id: str) -> Path | None:
     return found[-1] if found else None
 
 
+def unique_resume_rollout(home: Path, session_id: str, *, allow_compressed: bool) -> Path:
+    live, archived = home / "sessions", home / "archived_sessions"
+    filename = f"rollout-*-{session_id}.jsonl"
+    patterns = (filename, f"{filename}.zst")
+    candidates = tuple(path for pattern in patterns for path in live.glob(f"*/*/*/{pattern}"))
+    if len(candidates) != 1 or any(
+        path for pattern in patterns for path in archived.rglob(pattern)
+    ):
+        raise ValueError("Codex resume requires one unambiguous rollout under sessions")
+    path = candidates[0]
+    if (path.name.endswith(".zst") and not allow_compressed) or path.resolve(strict=True) != path:
+        raise ValueError("Codex resume rollout is not at its expected local path")
+    return path
+
+
 # meiva:note
 # A file the thread has under its home that this reader does not read (neither the plain nor the compressed form): its
 # name, so that "found but unreadable" is told from "not there". With `packed_is_readable` false the compressed form

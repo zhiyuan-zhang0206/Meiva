@@ -1,6 +1,8 @@
 import hashlib
 import os
 import stat
+from collections.abc import Generator
+from contextlib import contextmanager
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import override
@@ -47,6 +49,20 @@ class _RawHtmlReferences(HTMLParser):
             if name == attribute and value:
                 self.hrefs.append(value)
                 return
+
+
+def markdown_links(content: str) -> Generator[str]:
+    parser = DocumentMarkdown("commonmark", {"html": True}).enable("table").use(footnote_plugin)
+    pending = list(parser.parse(content))
+    while pending:
+        token = pending.pop()
+        pending.extend(token.children or [])
+        if token.type in ("html_inline", "html_block"):
+            scanner = _RawHtmlReferences()
+            scanner.feed(token.content)
+            yield from scanner.hrefs
+        elif isinstance(href := token.attrGet("href" if token.type == "link_open" else "src"), str):
+            yield href
 
 
 def referenced_files(document: Path, content: str, *, limits: ToUserLimits) -> dict[str, Path]:
@@ -120,23 +136,57 @@ def resource_descriptions(
     return result
 
 
-def read_regular_file(path: Path, limit: int) -> tuple[bytes, os.stat_result]:
-
-    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+@contextmanager
+def open_workspace_directory(workspace: Path) -> Generator[int]:
+    if workspace.anchor != "/" or ".." in workspace.parts:
+        raise ValueError("Workspace must be an absolute, unaliased directory")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    directory = os.open(workspace.anchor, flags)
     try:
-        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        for part in workspace.parts[1:]:
+            child = os.open(part, flags, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        yield directory
     finally:
         os.close(directory)
+
+
+def read_regular_at(
+    directory: int, name: str, limit: int, *, single_link: bool = False
+) -> tuple[bytes, os.stat_result]:
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode):
+        if not stat.S_ISREG(info.st_mode) or (single_link and info.st_nlink != 1):
             raise ValueError("To user references must be regular files")
         if info.st_size > limit:
             raise ToUserFileTooLarge(f"To user file exceeds the {limit} byte limit")
         raw = stream.read(limit + 1)
         if len(raw) > limit:
             raise ToUserFileTooLarge(f"To user file exceeds the {limit} byte limit")
+        if single_link:
+            try:
+                current = os.stat(name, dir_fd=directory, follow_symlinks=False)
+            except FileNotFoundError as exc:
+                raise ValueError("Workspace document changed during the read") from exc
+            if (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns) != (
+                current.st_dev,
+                current.st_ino,
+                current.st_size,
+                current.st_mtime_ns,
+                current.st_ctime_ns,
+            ):
+                raise ValueError("Workspace document changed during the read")
     return raw, info
+
+
+def read_regular_file(path: Path, limit: int) -> tuple[bytes, os.stat_result]:
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        return read_regular_at(directory, path.name, limit)
+    finally:
+        os.close(directory)
 
 
 def resolve_file(workspace: Path, files: list[str], *, limits: ToUserLimits) -> Path:

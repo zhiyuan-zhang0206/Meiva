@@ -1,7 +1,8 @@
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BAR_DIVIDER_CLASS } from "@/lib/layout/layout";
+import { LiveChatViewProvider } from "@/lib/transport/transport-context";
 import { useStore } from "@/lib/state/store";
 import { transport } from "@/test-support/fake-api";
 
@@ -31,6 +32,147 @@ import { AgentSidebar } from "./index";
 beforeAll(installMenuPolyfills);
 afterEach(cleanup);
 beforeEach(resetSidebarTestState);
+
+it("selects an authorized live row by UUID without a legacy row mutation", () => {
+  const agent = "0190a000-0000-7000-8000-000000000001";
+  wrap(<AgentSidebar {...handlers} agents={[makeAgent({ agent_id: 12 })]} liveAgents={[{ agent, label: "Live test agent" }]} />);
+
+  const liveRow = screen.getByRole("button", { name: "Live test agent" });
+  fireEvent.click(liveRow);
+  expect(useStore.getState().activeId).toBe(agent);
+  expect(liveRow.getAttribute("aria-current")).toBe("true");
+  expect(transport.writePublicationReadState).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "#12" }));
+  expect(useStore.getState().activeId).toBe(12);
+  expect(liveRow.hasAttribute("aria-current")).toBe(false);
+});
+
+it("keeps the signed numeric bookmark when selecting a live-only sidebar row", () => {
+  const agent = "0190a000-0000-7000-8000-000000000001";
+  wrap(<AgentSidebar {...handlers} agents={[]} liveAgents={[{ agent, alias: "2697" }]} />);
+
+  const liveRow = screen.getByRole("button", { name: "#2101" });
+  fireEvent.click(liveRow);
+  expect(useStore.getState().activeId).toBe(2697);
+  expect(liveRow.getAttribute("aria-current")).toBe("true");
+  expect(transport.writePublicationReadState).not.toHaveBeenCalled();
+});
+
+it("routes the Bot count and Clock to their Inspector sections", () => {
+  const agent = "0190a000-0000-7000-8000-000000000001";
+  const inspect = vi.fn();
+  wrap(<AgentSidebar {...handlers} agents={[]} onInspectLiveActivity={inspect} liveAgents={[{
+    agent, alias: "405", active_workers_count: 2,
+    active_schedules: [{
+      id: 17, external_id: null, source: "platform", name: "Planning", status: "scheduled",
+      trigger_kind: "at", cron_expr: null, interval_seconds: null, run_at: null,
+      timezone: null, next_launch_at: null,
+    }],
+  }]} />);
+
+  const bot = screen.getByRole("button", { name: "2 active sub-agents" });
+  expect(bot.textContent).toBe("2");
+  fireEvent.click(bot);
+  expect(useStore.getState().activeId).toBe(405);
+  expect(inspect).toHaveBeenLastCalledWith(agent, "subagents");
+  fireEvent.click(screen.getByRole("button", { name: /active schedule/ }));
+  expect(inspect).toHaveBeenLastCalledWith(agent, "schedules");
+});
+
+it("applies the synced shimmer class to running live sidebar rows and removes it when idle", () => {
+  const runningAgent = "0190a000-0000-7000-8000-000000000305";
+  const idleAgent = "0190a000-0000-7000-8000-000000000306";
+  const { container, rerender } = wrap(
+    <AgentSidebar
+      {...handlers}
+      agents={[]}
+      liveAgents={[
+        { agent: runningAgent, alias: "405", label: "Coordinator", status: "running" },
+        { agent: idleAgent, alias: "406", label: "Idle worker", status: "idling" },
+      ]}
+    />,
+  );
+  const workingTitles = container.querySelectorAll(".agent-title-working");
+  expect(workingTitles).toHaveLength(1);
+  expect(workingTitles[0].textContent).toBe("#1 · Coordinator");
+
+  rerender(
+    <AgentSidebar
+      {...handlers}
+      agents={[]}
+      liveAgents={[
+        { agent: runningAgent, alias: "405", label: "Coordinator", status: "idling" },
+        { agent: idleAgent, alias: "406", label: "Idle worker", status: "idling" },
+      ]}
+    />,
+  );
+  expect(container.querySelectorAll(".agent-title-working")).toHaveLength(0);
+});
+
+it.each([false, true])("groups authorized agents by parent and sorts each branch numerically (mobile=%s)", (mobile) => {
+  const roster = [
+    { agent: "0190a000-0000-7000-8000-000000000001", alias: "405", label: "Studio", parent_alias: "228", active_workers_count: 1 },
+    { agent: "0190a000-0000-7000-8000-000000000002", alias: "211", label: "Parent", active_workers_count: 0 },
+    { agent: "0190a000-0000-7000-8000-000000000003", alias: "6942", parent_alias: "228" },
+    { agent: "0190a000-0000-7000-8000-000000000004", alias: "2697", parent_alias: "228" },
+    { agent: "0190a000-0000-7000-8000-000000000005", alias: "47", parent_alias: "12", ancestors: [{ alias: "12" }] },
+  ] as const;
+  const { container } = wrap(
+    <AgentSidebar {...handlers} agents={[]} liveAgents={roster} onInspectLiveActivity={vi.fn()} />,
+    {},
+    mobile ? { media: NARROW_MEDIA, mobileSidebarOpen: true } : {},
+  );
+  const parent = container.querySelector('li[data-live-agent-alias="228"]');
+  const children = [...(parent?.querySelectorAll("[data-live-agent-alias]") ?? [])];
+  expect(children.map((element) => element.getAttribute("data-live-agent-alias"))).toEqual(["6942", "2697", "405"]);
+  expect(screen.getByRole("button", { name: "#305 · Studio" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "1 active sub-agent" }).closest("li")?.getAttribute("data-live-agent-alias")).toBe("405");
+  expect(screen.queryByRole("button", { name: "#12" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /open inspector for/i })).toBeNull();
+  expect(screen.queryByRole("button", { name: /collapse #211/i })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Search agents" }));
+  const results = within(screen.getByRole("dialog", { name: "Search agents" }));
+  expect(results.getAllByRole("button").map((button) => button.textContent))
+    .toEqual(["#1", "#1", "#1 · Studio", "#1 · Parent", "#47"]);
+  fireEvent.change(results.getByRole("searchbox"), { target: { value: "Studio" } });
+  expect(results.queryByRole("button", { name: "#6101" })).toBeNull();
+  expect(results.getByRole("button", { name: "#305 · Studio" })).toBeTruthy();
+  fireEvent.click(screen.getByTestId("search-overlay-backdrop"));
+  fireEvent.click(screen.getByRole("button", { name: "#305 · Studio" }));
+  expect(useStore.getState().activeId).toBe(405);
+  expect(transport.listAgents).not.toHaveBeenCalled();
+});
+
+it("shows live unread state and can unhide a parent without losing its visible child", async () => {
+  const parent = "0190a000-0000-7000-8000-000000000001";
+  const roster = [
+    {
+      agent: parent, alias: "228", capabilities: { set_chat_visibility: true, mark_chat_unread: true },
+      chat_view: { hidden: true, unread: true, seen_id: "0", manual_unread_revision: "1" },
+    },
+    {
+      agent: "0190a000-0000-7000-8000-000000000002", alias: "405", parent_alias: "228",
+    },
+  ] as const;
+  const updateView = vi.fn().mockResolvedValue(undefined);
+  const { container } = wrap(
+    <LiveChatViewProvider value={{ agents: roster, updateView, loading: false }}>
+      <AgentSidebar {...handlers} agents={[]} liveAgents={roster} />
+    </LiveChatViewProvider>,
+  );
+
+  expect(screen.queryByRole("button", { name: "#211" })).toBeNull();
+  expect(screen.getByRole("button", { name: "#305" })).toBeTruthy();
+  act(() => useStore.getState().setShowHiddenLiveAgents(true));
+  const parentRow = container.querySelector('li[data-live-agent-alias="228"]');
+  if (!parentRow) throw new Error("Missing hidden conversation row.");
+  expect(within(parentRow as HTMLElement).getByRole("button", { name: "#305" })).toBeTruthy();
+  expect(within(parentRow as HTMLElement).getByRole("img", { name: "Marked as unread" })).toBeTruthy();
+  fireEvent.contextMenu(screen.getByRole("button", { name: "#211" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Unhide" }));
+  expect(updateView).toHaveBeenCalledWith(parent, { action: "set_chat_visibility", hidden: false });
+});
 
 describe("DesktopSidebar collapse/expand", () => {
   it("collapsed=true → the sidebar renders nothing at all", () => {

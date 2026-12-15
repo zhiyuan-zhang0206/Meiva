@@ -1,0 +1,104 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+
+import type { BrowserObjectUrls } from "@/lib/browser/browser";
+import { useBrowser } from "@/lib/browser/browser-provider";
+
+interface ObjectUrlEntry {
+  blob: Blob;
+  url: string;
+  refs: number;
+}
+
+const MAX_IDLE_URLS = 48;
+const MAX_IDLE_BYTES = 64 * 1024 * 1024;
+const objectUrlCaches = new WeakMap<BrowserObjectUrls, Map<string, ObjectUrlEntry>>();
+
+function getObjectUrlCache(objectUrls: BrowserObjectUrls) {
+  let cache = objectUrlCaches.get(objectUrls);
+  if (!cache) {
+    cache = new Map();
+    objectUrlCaches.set(objectUrls, cache);
+  }
+  return cache;
+}
+
+function readObjectUrl(objectUrls: BrowserObjectUrls, key: string, blob: Blob): ObjectUrlEntry {
+  const cache = getObjectUrlCache(objectUrls);
+  const previous = cache.get(key);
+  if (previous?.blob === blob) return previous;
+  if (previous?.refs === 0) objectUrls.revoke(previous.url);
+  const entry = { blob, url: objectUrls.create(blob), refs: 0 };
+  cache.delete(key);
+  cache.set(key, entry);
+  return entry;
+}
+
+function trimObjectUrls(objectUrls: BrowserObjectUrls) {
+  const cache = getObjectUrlCache(objectUrls);
+  let idleCount = 0;
+  let idleBytes = 0;
+  for (const [key, entry] of Array.from(cache).reverse()) {
+    if (entry.refs > 0) continue;
+    idleCount += 1;
+    idleBytes += entry.blob.size;
+    if (idleCount <= MAX_IDLE_URLS && idleBytes <= MAX_IDLE_BYTES) continue;
+    cache.delete(key);
+    objectUrls.revoke(entry.url);
+  }
+}
+
+function retainObjectUrl(objectUrls: BrowserObjectUrls, cacheKey: string, entry: ObjectUrlEntry) {
+  entry.refs += 1;
+  return () => {
+    entry.refs -= 1;
+    if (entry.refs > 0) return;
+    const cache = getObjectUrlCache(objectUrls);
+    if (cache.get(cacheKey) !== entry) {
+      objectUrls.revoke(entry.url);
+      return;
+    }
+    cache.delete(cacheKey);
+    cache.set(cacheKey, entry);
+    queueMicrotask(() => trimObjectUrls(objectUrls));
+  };
+}
+
+export function useOwnerFileUrl(scope: string, key: string, download?: (signal: AbortSignal) => Promise<Blob>) {
+  const { objectUrls } = useBrowser();
+  const query = useQuery({
+    queryKey: ["owner-file", scope, key],
+    queryFn: ({ signal }) => {
+      if (!download) throw new Error("File action is unavailable.");
+      return download(signal);
+    },
+    enabled: download !== undefined,
+    staleTime: Infinity,
+    gcTime: 10 * 60_000,
+    retry: false,
+  });
+  const cacheKey = `${scope}\0${key}`;
+  const entry = download && query.data ? readObjectUrl(objectUrls, cacheKey, query.data) : null;
+  useLayoutEffect(() => {
+    if (entry) return retainObjectUrl(objectUrls, cacheKey, entry);
+  }, [cacheKey, entry, objectUrls]);
+  return {
+    url: entry?.url ?? null,
+    error: query.error,
+    retry: query.refetch,
+  };
+}
+
+export function useOwnerFileSave(url: string | null) {
+  const [link, setLink] = useState<HTMLAnchorElement | null>(null);
+  const waiting = useRef(false);
+  const wait = useCallback(() => { waiting.current = true; }, []);
+  useEffect(() => {
+    if (!url || !link || !waiting.current) return;
+    waiting.current = false;
+    link.click();
+  }, [link, url]);
+  return { connect: setLink, wait };
+}

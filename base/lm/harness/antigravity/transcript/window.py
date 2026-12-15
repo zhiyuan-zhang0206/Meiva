@@ -114,9 +114,9 @@ class EntryParser:
         stamp = stamp_of(row.get("created_at"))
         content = row.get("content")
         text = content if isinstance(content, str) else ""
-        if stamp is None:
+        if stamp is None and row.get("created_at") is not None:
             return [_unknown(key, order, "created_at")]
-        at = stamp.isoformat()
+        at = stamp.isoformat() if stamp is not None else None
         if kind in ("GENERIC", "USER_INPUT", "SYSTEM_MESSAGE") and not isinstance(content, str):
             return [_unknown(key, order, f"{kind}.content")]
         if kind == "GENERIC":
@@ -131,8 +131,8 @@ class EntryParser:
         self,
         file: FileRow,
         text: str,
-        stamp: datetime,
-        at: str,
+        stamp: datetime | None,
+        at: str | None,
     ) -> list[AnyEntry]:
         row = file.row
         kind = row.get("type")
@@ -163,7 +163,7 @@ class EntryParser:
         self,
         file: FileRow,
         text: str,
-        stamp: datetime,
+        stamp: datetime | None,
     ) -> list[AnyEntry]:
         row = file.row
         status = row.get("status")
@@ -176,7 +176,11 @@ class EntryParser:
         if status in ("ERROR", "INVALID") and isinstance(error, str) and error not in shown:
             shown = f"{shown}\n{error}".strip()
         completed = stamp_of(completed_at_stamp(text))
-        result_at = completed.isoformat() if completed is not None and completed >= stamp else None
+        result_at = (
+            completed.isoformat()
+            if completed is not None and (stamp is None or completed >= stamp)
+            else None
+        )
         return [
             ToolResult(
                 key=key,
@@ -217,8 +221,8 @@ class EntryParser:
         self,
         offset: int,
         row: Mapping[str, object],
-        stamp: datetime,
-        at: str,
+        stamp: datetime | None,
+        at: str | None,
     ) -> list[AnyEntry]:
         self._calls, self._planner_step, self._used, self._result = (), None, set(), 0
         key = planner_block_key(offset, "content")
@@ -230,11 +234,7 @@ class EntryParser:
             # thinkingDuration when known so committed reasoning items uniformly carry their
             # completion time (`start = created_at - reasoning_ms`, `end = created_at`).
             duration_ms = _reasoning_ms(row)
-            reasoning_at = (
-                (stamp + timedelta(milliseconds=duration_ms)).isoformat()
-                if duration_ms is not None
-                else at
-            )
+            reasoning_at = _reasoning_completed_at(stamp, duration_ms)
             block = planner_block_key(offset, "thinking")
             found.append(
                 Reasoning(
@@ -282,6 +282,12 @@ class EntryParser:
                 if len(self._calls_by_step) > _MAX_STEP_CALL_CACHE:
                     del self._calls_by_step[next(iter(self._calls_by_step))]
         return found
+
+
+def _reasoning_completed_at(stamp: datetime | None, duration_ms: int | None) -> str | None:
+    if stamp is None:
+        return None
+    return (stamp + timedelta(milliseconds=duration_ms or 0)).isoformat()
 
 
 def _unknown(key: str, order: Order, detail: str) -> Anomaly:

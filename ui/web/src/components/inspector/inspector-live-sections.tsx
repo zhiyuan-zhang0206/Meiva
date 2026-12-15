@@ -2,20 +2,21 @@
 
 import { modelLabel } from "@/lib/contracts/models";
 
-import {
-  HeartPulse,
-  SlidersHorizontal,
-} from "lucide-react";
+import { SlidersHorizontal } from "lucide-react";
 import { useTranslations } from "next-intl";
 
 import { Metric, Section } from "@/components/inspector/inspector-section";
 import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
 import { useSyncedShimmer } from "@/components/ui/use-synced-shimmer";
-import type { Harness } from "@/lib/harness/harness";
 import {
   type AgentInspectLive,
   type InspectorScheduleInfo,
 } from "@/lib/contracts/types";
+import {
+  formatConfigKeyDisplayName,
+  formatEffortDisplayName,
+  formatHarnessDisplayName,
+} from "@/lib/format/config/config-display";
 import { formatRelative } from "@/lib/format/time";
 import { useNow } from "@/lib/format/now/use-now";
 import { useTimeFormat } from "@/lib/format/use-time-format";
@@ -55,7 +56,11 @@ function formatCronFrequency(expr: string | null | undefined): string {
   return expr.trim();
 }
 
-function formatScheduleFrequency(schedule: InspectorScheduleInfo): string {
+type ScheduleRow = Omit<InspectorScheduleInfo, "placement_status"> & {
+  placement_status?: InspectorScheduleInfo["placement_status"];
+};
+
+function formatScheduleFrequency(schedule: ScheduleRow): string {
   if (schedule.trigger_kind === "at") return "once";
   if (schedule.trigger_kind === "every" && schedule.interval_seconds != null) {
     return `every ${formatInterval(schedule.interval_seconds)}`;
@@ -66,7 +71,7 @@ function formatScheduleFrequency(schedule: InspectorScheduleInfo): string {
   return schedule.trigger_kind;
 }
 
-function scheduleTriggerLabel(schedule: InspectorScheduleInfo): string {
+function scheduleTriggerLabel(schedule: ScheduleRow): string {
   if (schedule.trigger_kind === "cron" && schedule.cron_expr) {
     return `cron ${schedule.cron_expr}`;
   }
@@ -79,11 +84,14 @@ function scheduleTriggerLabel(schedule: InspectorScheduleInfo): string {
   return schedule.trigger_kind;
 }
 
-export function SchedulesSection({ inspect }: { inspect: AgentInspectLive }) {
-  const schedules = inspect.schedules ?? [];
+export function SchedulesSection({ schedules, currentOwner = false }: {
+  schedules: readonly ScheduleRow[] | undefined;
+  currentOwner?: boolean;
+}) {
   const now = useNow(1_000, useWallNow());
   const t = useTranslations("inspector");
-  if (schedules.length === 0) return null;
+  const { formatAbsolute } = useTimeFormat();
+  if (!schedules?.length) return null;
   const { Icon, section, title } = AGENT_ACTIVITIES.schedules;
 
   return (
@@ -99,6 +107,8 @@ export function SchedulesSection({ inspect }: { inspect: AgentInspectLive }) {
             key={s.source === "harness" ? `harness:${s.external_id ?? index}` : `platform:${s.id ?? index}`}
             schedule={s}
             now={now}
+            currentOwner={currentOwner}
+            formatAbsolute={formatAbsolute}
           />
         ))}
       </ul>
@@ -109,30 +119,32 @@ export function SchedulesSection({ inspect }: { inspect: AgentInspectLive }) {
 function ScheduleItemRow({
   schedule,
   now,
+  currentOwner,
+  formatAbsolute,
 }: {
-  schedule: InspectorScheduleInfo;
+  schedule: ScheduleRow;
   now: Date;
+  currentOwner: boolean;
+  formatAbsolute: (instant: string) => string;
 }) {
   const t = useTranslations("inspector");
   const openSettingsModal = useStore((s) => s.openSettingsModal);
   const isHarness = schedule.source === "harness";
   const scheduleId =
-    !isHarness && schedule.id != null && Number.isFinite(schedule.id) && schedule.id > 0
+    !currentOwner && !isHarness && schedule.id != null && Number.isFinite(schedule.id) && schedule.id > 0
       ? schedule.id
       : null;
-  const isCluster = !isHarness && schedule.owner_agent_id == null;
+  const isCluster = !currentOwner && !isHarness && schedule.owner_agent_id == null;
   const running = schedule.status === "running";
   const titleRef = useSyncedShimmer(running);
   const harnessName = schedule.harness ? harnessLabel(schedule.harness) : t("sourceHarness");
-  const hostOffline = schedule.enabled && schedule.placement_status !== "ok";
-  const frequency = formatScheduleFrequency(schedule);
+  const hostOffline = schedule.enabled && schedule.placement_status != null && schedule.placement_status !== "ok";
+  const next = schedule.enabled && !hostOffline ? schedule.next_launch_at : null;
   const rightLabel = !schedule.enabled
     ? t("scheduleStatusPaused")
     : hostOffline
       ? t("scheduleStatusHostOffline")
-      : schedule.next_launch_at != null
-        ? `${frequency} · ${formatRelative(schedule.next_launch_at, now)}`
-        : frequency;
+      : formatScheduleFrequency(schedule);
   const tooltipParts = [
     schedule.name,
     scheduleTriggerLabel(schedule),
@@ -178,6 +190,7 @@ function ScheduleItemRow({
         )}
       >
         {rightLabel}
+        {next && <> · <time dateTime={next} title={formatAbsolute(next)}>{formatRelative(next, now)}</time></>}
       </span>
     </>
   );
@@ -215,79 +228,96 @@ function displaySkillName(name: string): string {
   return name === "*" ? name : name.replace(/_/g, "-");
 }
 
-export function ConfigurationSection({ harness, inspect }: { harness?: Harness; inspect: AgentInspectLive }) {
-  const { llm_model: model, ...overlay } = inspect.config_overlay;
-  const entries = Object.entries(overlay);
-  const t = useTranslations("inspector");
-  return (
-    <Section icon={<SlidersHorizontal className="size-3" />} title={t("sectionConfigOverlay")}>
-      <div className="grid grid-cols-2 gap-1">
-        <Metric label={t("metricHarness")} value={harness ? harnessLabel(harness) : "—"} />
-        <Metric label={t("metricModel")} value={typeof model === "string" ? modelLabel(model) : "—"} />
-      </div>
-      {entries.length > 0 && (
-        <dl className="space-y-1">
-          {entries.map(([k, v]) => (
-            <div
-              key={k}
-              className="rounded border border-black/[0.06] dark:border-white/[0.08] bg-sidebar-accent/40 dark:bg-[#33322C] px-2.5 py-1.5 font-mono text-[11px] leading-[16px]"
-            >
-              <dt className="break-all text-[10.5px] text-muted-foreground">{k}</dt>
-              <dd className="mt-0.5 break-all text-foreground dark:text-[#f0ede7]">{formatValue(SKILL_LIST_KEYS.has(k) && Array.isArray(v) ? v.map(displaySkillName) : v)}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
-    </Section>
-  );
+interface ConfigurationSectionProps {
+  frozen?: boolean;
+  machine?: string | null;
+  harness?: string | null;
+  effort?: string | null;
+  inspect?: Pick<AgentInspectLive, "config_overlay">;
+  pending?: boolean;
+  errorMessage?: string;
+  fetching?: boolean;
+  onRetry?: () => void;
+  failure?: { fetching: boolean; retry: () => void };
 }
 
-export function LivenessSection({
+export function ConfigurationSection({
+  frozen = false,
+  machine,
+  harness,
+  effort,
   inspect,
-  pending,
+  pending = false,
   errorMessage,
-  fetching,
+  fetching = false,
   onRetry,
-}: {
-  inspect: AgentInspectLive | undefined;
-  pending: boolean;
-  errorMessage: string;
-  fetching: boolean;
-  onRetry: () => void;
-}) {
-  const offline = inspect?.liveness_state === "offline";
+  failure,
+}: ConfigurationSectionProps) {
   const t = useTranslations("inspector");
-  const tStatus = useTranslations("agentRow");
-  const now = useNow(1_000, useWallNow());
-  const { formatAbsolute } = useTimeFormat();
+  const loading = frozen ? pending : !inspect && pending;
+  const {
+    llm_model: model,
+    reasoning_effort: overlayEffort,
+    ...overlay
+  } = inspect?.config_overlay ?? {};
+  const entries = Object.entries(overlay);
+  const resolvedMachine = typeof machine === "string" && machine.length > 0 ? machine : null;
+  const resolvedHarness = typeof harness === "string" && harness.length > 0 ? formatHarnessDisplayName(harness) : null;
+  const resolvedModel = typeof model === "string" && model.length > 0 ? modelLabel(model) : null;
+  const rawEffort = typeof overlayEffort === "string" && overlayEffort.length > 0
+    ? overlayEffort
+    : typeof effort === "string" && effort.length > 0
+      ? effort
+      : null;
+  const resolvedEffort = rawEffort ? formatEffortDisplayName(rawEffort) : null;
+
   return (
     <Section
-      icon={<HeartPulse className={cn("size-3", offline && "text-destructive")} />}
-      title={t("sectionLiveness")}
-      loading={!inspect && pending}
+      icon={<SlidersHorizontal className="size-3" />}
+      title={t("sectionConfigOverlay")}
+      loading={loading}
     >
-      {!inspect ? (
-        pending ? null : (
-          <InspectReadError
-            message={errorMessage}
-            retryLabel={t("retryInspector")}
-            pending={fetching}
-            onRetry={onRetry}
-          />
-        )
-      ) : (
-        <div className="grid grid-cols-2 gap-1">
-          <Metric
-            className="col-span-2"
-            label={t("metricCreated")}
-            value={`${formatRelative(inspect.spawned_at, now, { capitalize: true })}, ${formatAbsolute(inspect.spawned_at)}`}
-          />
-          <Metric label={t("metricMachine")} value={inspect.machine} />
-          <Metric
-            label={t("metricStatus")}
-            value={tStatus(offline ? "statusOffline" : inspect.status === "running" ? "statusWorking" : "statusIdling")}
-          />
-        </div>
+      {frozen || inspect ? (
+        <>
+          <div className="grid grid-cols-2 gap-1">
+            <Metric label={t("metricMachine")} value={resolvedMachine ?? "—"} />
+            <Metric label={t("metricHarness")} value={resolvedHarness ?? "—"} />
+            <Metric label={t("metricModel")} value={resolvedModel ?? "—"} />
+            <Metric label={t("metricEffort")} value={resolvedEffort ?? "—"} />
+          </div>
+          {entries.length > 0 && (
+            <dl className="space-y-1">
+              {entries.map(([k, v]) => (
+                <div
+                  key={k}
+                  className="rounded border border-black/[0.06] dark:border-white/[0.08] bg-sidebar-accent/40 dark:bg-[#33322C] px-2.5 py-1.5 font-mono text-[11px] leading-[16px]"
+                >
+                  <dt className="break-all text-[10.5px] text-muted-foreground">
+                    {formatConfigKeyDisplayName(k)}
+                  </dt>
+                  <dd className="mt-0.5 break-all text-foreground dark:text-[#f0ede7]">
+                    {formatValue(SKILL_LIST_KEYS.has(k) && Array.isArray(v) ? v.map(displaySkillName) : v)}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </>
+      ) : !pending && onRetry ? (
+        <InspectReadError
+          message={errorMessage ?? t("noData")}
+          retryLabel={t("retryInspector")}
+          pending={fetching}
+          onRetry={onRetry}
+        />
+      ) : null}
+      {frozen && failure && (
+        <InspectReadError
+          message={t("loadFailed")}
+          retryLabel={t("retryInspector")}
+          pending={failure.fetching}
+          onRetry={failure.retry}
+        />
       )}
     </Section>
   );

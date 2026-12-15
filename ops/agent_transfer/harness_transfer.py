@@ -1,8 +1,6 @@
 # meiva:note
 # Packaging, relocation, path rewriting, and restoration of external harness session
 # records and transcripts (Claude Code, Antigravity, Codex) across cross-machine transfers.
-#
-# meiva:link gateway/agents/docs/agent-transfer.md
 
 from __future__ import annotations
 
@@ -568,7 +566,6 @@ def _codex_write_connection(path: Path, *, dry_run: bool) -> Generator[sqlite3.C
         if not dry_run:
             yield live
             return
-        # meiva:link gateway/agents/docs/agent-transfer.md
         with closing(sqlite3.connect("")) as scratch:
             with live, closing(_connect_codex_store(path, writable=False)) as reader:
                 _ = live.execute("BEGIN IMMEDIATE")
@@ -649,7 +646,6 @@ def _restore_codex_sqlite(
 
 
 def verify_target_harness_storage(home: Path, payload: HarnessTransferPayload) -> None:
-    # meiva:link gateway/agents/docs/agent-transfer.md
     if payload.harness != "codex":
         return
     root = (home.parent / ".codex").resolve()

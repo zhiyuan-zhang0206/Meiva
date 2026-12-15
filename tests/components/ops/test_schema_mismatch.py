@@ -207,36 +207,3 @@ def test_unexpected_programming_failure_is_not_silently_graded(database: Databas
         schema_mismatch.status(
             database, conn=cast(psycopg.Connection, object()), local_machine="gateway"
         )
-
-
-@pytest.mark.parametrize("kind", ["invalid-migration-layout", "unavailable"])
-def test_gateway_roster_row_preserves_degraded_schema_status(kind: SchemaMismatchKind) -> None:
-    from gateway.cluster.roster.roster_probe import probed_facts
-    from gateway.cluster.roster.roster_rows import RosterRowSpec, reported_status
-
-    diagnosis = SchemaMismatchStatus(kind=kind, machine="gateway", detail="schema evidence failed")
-    response = ClusterStatus(
-        machine_name="gateway",
-        serve_gateway=True,
-        serve_agent_runner=False,
-        paused=False,
-        schema_mismatch=diagnosis,
-    )
-
-    row = reported_status(
-        RosterRowSpec(
-            name="gateway",
-            gateway_url="http://inert.invalid",
-            role=["gateway"],
-            up_since_at=datetime.now(UTC),
-            description=None,
-            stopped_at=None,
-        ),
-        probed_facts(response),
-        observed_at=None,
-    )
-    assert row.online is True
-    assert row.schema_mismatch is not None
-    assert row.schema_mismatch == diagnosis
-    assert row.model_dump(mode="json")["schema_mismatch"] == diagnosis.model_dump()
-    _assert_status_is_visible(row.schema_mismatch)

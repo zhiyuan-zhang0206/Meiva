@@ -201,7 +201,7 @@ def test_mount_uses_the_locked_home_after_the_configured_alias_moves(tmp_path: P
             with pytest.raises(RuntimeError, match="already mounted"):
                 _ = boot.mount(first, local_node="mini", darwin=False)
             for writes, home in zip(writers, (first_home, second_home), strict=True):
-                assert writes.node.node_database == home / "state" / "node.db"
+                assert writes.node.node_database == home / "state" / "host.db"
                 writes.append_membership(signed_membership())
                 assert writes.node.node_database.is_file()
         finally:

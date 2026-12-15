@@ -42,6 +42,20 @@ describe("workspace file history", () => {
     expect(onOpenFile).toHaveBeenCalledTimes(4);
     expect(store().activeFile).toEqual(target);
   });
+  it("signals the destination alias when Ongoing navigation leaves another agent's Inspector", () => {
+    const page = fakeBrowser({ href: `${ORIGIN}/?agent_id=7` });
+    const opened = vi.fn();
+    mount(page, 7, opened);
+    act(() => store().selectTab(ongoingTab(8)));
+    expect(opened).toHaveBeenLastCalledWith(8);
+    const address = page.href();
+    act(() => page.traverse(`${ORIGIN}/?agent_id=7`));
+    expect(opened).toHaveBeenCalledTimes(1);
+    act(() => page.traverse(address));
+    expect(opened).toHaveBeenLastCalledWith(8);
+    expect(store().activeFile).toEqual(ongoingTab(8));
+  });
+
   it("reuses the fixed Ongoing tab for explicit aliases and preserves ordinary line-range tabs", () => {
     const path = "/Users/runner/.meiva/workspaces/7/ongoing.md";
     const page = fakeBrowser({ href: `${ORIGIN}/?agent_id=7&view=${path}` });

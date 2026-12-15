@@ -581,7 +581,11 @@ def test_a_gateways_live_start_refuses_migrations_while_a_database_service_runs(
     forgotten = forget_newest_required_migration(db_conn)
     try:
         run.declare(gateway=True, agent_runner=False, remote_plane=True)
-        writer = next(spec.session for spec in run.roster(GATEWAY) if spec.requires_db)
+        writer = next(
+            spec.session
+            for spec in run.roster(GATEWAY)
+            if spec.requires_db or spec.db_access is not None
+        )
         generation = run.generation(GATEWAY, run.roster(GATEWAY, only=(writer,)))
         row = _row(run, GATEWAY, writer)
 

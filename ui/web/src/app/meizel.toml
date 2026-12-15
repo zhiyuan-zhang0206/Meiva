@@ -1,10 +1,14 @@
 exports = []
 
 [uses]
-"app-shell.tsx" = ["control"]
+"app-shell.tsx" = ["control", "live-conversation"]
 "layout.tsx" = ["app-shell.tsx", "globals.css"]
 "page-dispatch.test.tsx" = ["page-test-mock.tsx", "page.tsx"]
+"page-schedules.test.tsx" = ["page-test-mock.tsx"]
 "page-test-mock.tsx" = ["home-view.tsx"]
-"page.test.tsx" = ["page-test-mock.tsx"]
+"page.test.tsx" = ["live-conversation", "page-test-mock.tsx"]
 "page.tsx" = ["home-view.tsx", "use-conversation-agent.ts"]
 "use-conversation-agent.test.tsx" = ["use-conversation-agent.ts"]
+
+[roots]
+"layout.tsx" = { kinds = ["environ"], why = "The Next composition root selects the live Node Chat data source for an explicitly configured installation." }

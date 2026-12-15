@@ -43,6 +43,7 @@ const RECONNECT_MAX_MS = 30_000;
 export interface SseRuntime {
   authStatus: "loading" | "authenticated" | "unauthenticated";
   isVisible: boolean;
+  snapshotOnly?: boolean;
   activeId: number | null;
   reconnectNonce: number;
   bumpReconnect: () => void;
@@ -106,7 +107,7 @@ function useSseConnection(
   path: string | null,
   channel: SseChannel,
   activeId: number | null,
-  { authStatus, isVisible, reconnectNonce, bumpReconnect, mergedChannels }: SseRuntime,
+  { authStatus, isVisible, reconnectNonce, bumpReconnect, mergedChannels, snapshotOnly }: SseRuntime,
   timeline = false,
   visible = false,
   pinnedId: number | null = null,
@@ -141,7 +142,7 @@ function useSseConnection(
   const connectionActiveId = visible ? null : activeId;
 
   useEffect(() => {
-    if (!enabled || authStatus !== "authenticated" || !isVisible) {
+    if (snapshotOnly || !enabled || authStatus !== "authenticated" || !isVisible) {
       lastReconnectNonce.current = reconnectNonce;
       return;
     }
@@ -306,7 +307,7 @@ function useSseConnection(
     // connectionPath + connectionActiveId + authStatus + reconnectNonce + retryNonce are the
     // levers (retryNonce is the local connect-failure backoff). In visible multiplex mode
     // connectionPath and connectionActiveId stay null so agent switches never tear down the socket.
-  }, [connectionPath, channel, connectionActiveId, isVisible, mergedChannels, authStatus, reconnectNonce, retryNonce,
+  }, [connectionPath, channel, connectionActiveId, isVisible, mergedChannels, authStatus, snapshotOnly, reconnectNonce, retryNonce,
     bumpReconnect, subscribersRef, hub, timeline, visible, enabled]);
 
   const subscribe = useSubscribe(subscribersRef);

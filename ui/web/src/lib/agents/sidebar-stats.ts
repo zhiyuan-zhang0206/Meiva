@@ -1,10 +1,10 @@
 import { keepPreviousData, type QueryClient, type UseQueryResult, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 
-import type { StatsDashboard } from "../contracts/types";
+import type { LiveOwnerUsage, StatsDashboard } from "../contracts/types";
 import { useUserSettings } from "../state/use-user-settings";
 import type { Api } from "../transport/api";
-import { useApi } from "../transport/transport-context";
+import { useApi, useFrozenChat } from "../transport/transport-context";
 
 export const STATS_WINDOWS = [0, 1, 6, 24, 72, 168, 720] as const;
 export type StatsWindowHours = (typeof STATS_WINDOWS)[number];
@@ -28,6 +28,8 @@ export function useStatsWindow(): {
   setWindowHours: (h: StatsWindowHours) => void;
 } {
   const { settings, setSetting } = useUserSettings();
+  const frozen = useFrozenChat();
+  const [snapshotWindow, setSnapshotWindow] = useState<StatsWindowHours>(STATS_WINDOW_DEFAULT);
   const raw = settings["display.stats_window_hours"];
   const windowHours: StatsWindowHours = isStatsWindowHours(raw)
     ? raw
@@ -36,7 +38,9 @@ export function useStatsWindow(): {
     (h: StatsWindowHours) => setSetting("display.stats_window_hours", h),
     [setSetting],
   );
-  return { windowHours, setWindowHours };
+  return frozen
+    ? { windowHours: snapshotWindow, setWindowHours: setSnapshotWindow }
+    : { windowHours, setWindowHours };
 }
 
 const STATS_POLL_MS = 30_000;
@@ -111,24 +115,31 @@ function subscribeStatsPoll(
   };
 }
 
-export function useStatsDashboard(windowHours: StatsWindowHours): {
-  stats: StatsDashboard | undefined;
+export function useStatsDashboard(windowHours: StatsWindowHours, open = true): {
+  stats: StatsDashboard | LiveOwnerUsage | undefined;
   error: unknown;
   isFetching: boolean;
-  refetch: UseQueryResult<StatsDashboard>["refetch"];
+  refetch: UseQueryResult<StatsDashboard | LiveOwnerUsage>["refetch"];
 } {
   const client = useApi();
+  const frozen = useFrozenChat();
   const queryClient = useQueryClient();
-  const { data: stats, error, isFetching, refetch } = useQuery({
-    queryKey: ["stats", "dashboard", windowHours],
-    queryFn: ({ signal }) => client.getStatsDashboard(windowHours, signal),
-    retry: 1,
-    staleTime: STATS_POLL_MS,
-    placeholderData: keepPreviousData,
+  const { data, error, isFetching, refetch } = useQuery<StatsDashboard | LiveOwnerUsage>({
+    queryKey: frozen ? ["node", "status", "usage", windowHours] : ["stats", "dashboard", windowHours],
+    queryFn: ({ signal }) => {
+      if (!frozen) return client.getStatsDashboard(windowHours, signal);
+      if (!client.nodeStatus) throw new Error("Current Agent Host usage is unavailable.");
+      return client.nodeStatus.usage(windowHours, signal);
+    },
+    retry: frozen ? 0 : 1,
+    staleTime: frozen ? 0 : STATS_POLL_MS,
+    enabled: !frozen || open,
+    placeholderData: frozen ? undefined : keepPreviousData,
   });
   useEffect(
-    () => subscribeStatsPoll(queryClient, windowHours, client),
-    [queryClient, windowHours, client],
+    () => frozen ? undefined : subscribeStatsPoll(queryClient, windowHours, client),
+    [queryClient, windowHours, client, frozen],
   );
+  const stats = frozen && (isFetching || error) ? undefined : data;
   return { stats, error, isFetching, refetch };
 }

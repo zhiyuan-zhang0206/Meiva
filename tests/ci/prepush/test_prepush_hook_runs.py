@@ -482,8 +482,10 @@ def test_types_codegen_is_skipped_loudly_without_node_modules(
     repo, calls = freshness_repo
     subprocess.run(["rm", "-rf", str(repo / "ui/web/node_modules")], check=True)
     init_probe_repo(repo)
-    _branch_from(repo, {"gateway/removed.py": "x = 1\n"})
-    subprocess.run(["git", "-C", str(repo), "rm", "-q", "gateway/removed.py"], check=True)
+    _branch_from(repo, {"base/api_contracts/removed.py": "x = 1\n"})
+    subprocess.run(
+        ["git", "-C", str(repo), "rm", "-q", "base/api_contracts/removed.py"], check=True
+    )
     _commit_all(repo, "delete codegen input")
     result = _run_freshness(repo)
     assert "PRE-PUSH SKIPPED [types-codegen-fresh]: missing ui/web/node_modules" in result.stderr
@@ -493,7 +495,9 @@ def test_types_codegen_is_skipped_loudly_without_node_modules(
 def test_a_failing_artifact_hook_fails_the_push(freshness_repo: tuple[Path, Path]) -> None:
     repo, calls = freshness_repo
     (repo / ".venv/bin/pre-commit").write_text(f'#!/bin/sh\necho "$@" >> {calls}\nexit 1\n')
-    _branch_from(repo, {"gateway/removed.py": "x = 1\n"})
-    subprocess.run(["git", "-C", str(repo), "rm", "-q", "gateway/removed.py"], check=True)
+    _branch_from(repo, {"base/api_contracts/removed.py": "x = 1\n"})
+    subprocess.run(
+        ["git", "-C", str(repo), "rm", "-q", "base/api_contracts/removed.py"], check=True
+    )
     _commit_all(repo, "delete codegen input")
     assert _run_freshness(repo).returncode == 1

@@ -18,9 +18,12 @@ one resident wrapper process per agent:
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import os
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
 
 from mcp import types
@@ -30,11 +33,16 @@ from mcp.server.stdio import stdio_server
 from base.agents.context.browser_identity import BROWSER_CALLER_ENV
 from base.clock import SYSTEM_TIMERS
 from base.config import ConfigBoot
-from base.host.env.agent_env import AGENT_ID_ENV
+from base.host.env.agent_env import (
+    AGENT_ID_ENV,
+    CHROME_MCP_SOCKET_ENV,
+    MEIVA_HOME_ENV,
+    OWNER_SDK_SOCKET_ENV,
+)
 from base.host.net.resilience import retry_asleep
 from base.host.system.hostport import Host
 from base.lm.harness.registration import HANDLE_ENV
-from base.paths import chrome_mcp_socket, meiva_home
+from base.paths import chrome_mcp_socket, chrome_mcp_socket_candidates, meiva_home
 from services.desktop.browser.routing.mcp_socket_bridge import (
     ReconnectingLink,
     SocketLink,
@@ -140,11 +148,98 @@ async def _serve(
         await session.close()
 
 
-def main() -> None:
+@dataclass(frozen=True)
+class BrowserWrapperArgs:
+    socket: Path | None = None
+    home: Path | None = None
+
+
+def parse_args(argv: Sequence[str] | None = None) -> BrowserWrapperArgs:
+    parser = argparse.ArgumentParser(description="Per-agent Chrome MCP stdio bridge")
+    _ = parser.add_argument("--socket", type=Path, default=None)
+    _ = parser.add_argument("--home", type=Path, default=None)
+    ns = vars(parser.parse_args(argv))
+    return BrowserWrapperArgs(
+        socket=ns["socket"] if isinstance(ns["socket"], Path) else None,
+        home=ns["home"] if isinstance(ns["home"], Path) else None,
+    )
+
+
+def direct_socket_path(
+    args: BrowserWrapperArgs, environ: Mapping[str, str] | None = None
+) -> Path | None:
+    env = os.environ if environ is None else environ
+    if args.socket is not None:
+        return Path(args.socket).expanduser()
+    if explicit := env.get(CHROME_MCP_SOCKET_ENV):
+        return Path(explicit).expanduser()
+    home: Path | None = Path(args.home).expanduser() if args.home is not None else None
+    if home is None and env.get(OWNER_SDK_SOCKET_ENV) and not env.get("MEIVA_DB_URL"):
+        if raw_home := env.get(MEIVA_HOME_ENV):
+            home = Path(raw_home).expanduser()
+        else:
+            owner_sock = Path(env[OWNER_SDK_SOCKET_ENV]).expanduser()
+            home = (
+                owner_sock.parent.parent if owner_sock.parent.name == "run" else owner_sock.parent
+            )
+    if home is None:
+        return None
+    matches = chrome_mcp_socket_candidates(home)
+    if matches:
+        return matches[0]
+    return chrome_mcp_socket(home, int(env.get("MEIVA_BROWSER_CDP_PORT", "9222")))
+
+
+def _timeout_from_env() -> float:
+    raw = os.environ.get("MEIVA_MCP_CONNECT_TIMEOUT_SECONDS")
+    if raw:
+        with suppress(ValueError):
+            return float(raw)
+    return 60.0
+
+
+def _local_only_routes(socket_path: Path, *, home: Path, timeout_s: float) -> BrowserRoutes:
+    return BrowserRoutes(
+        home=home,
+        local_machine=None,
+        local_available=socket_path.exists,
+        peers=dict,
+        headers=dict,
+        timers=SYSTEM_TIMERS,
+        connect_timeout_s=timeout_s,
+    )
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    args = parse_args(argv)
+    raw_id = os.environ.get(AGENT_ID_ENV)
+    agent_id = int(raw_id) if raw_id else None
+    caller = os.environ.get(BROWSER_CALLER_ENV) or os.environ.get(HANDLE_ENV)
+    direct_sock = direct_socket_path(args)
+    if direct_sock is not None:
+        timeout_s = _timeout_from_env()
+        home = (
+            Path(args.home).expanduser().resolve()
+            if args.home is not None
+            else (
+                direct_sock.parent.parent
+                if direct_sock.parent.name == "run"
+                else direct_sock.parent
+            )
+        )
+        asyncio.run(
+            _serve(
+                socket_path=direct_sock,
+                timeout_reader=lambda: timeout_s,
+                routes=_local_only_routes(direct_sock, home=home, timeout_s=timeout_s),
+                agent_id=agent_id,
+                caller=caller,
+            )
+        )
+        return
     config = ConfigBoot()
     config.boot()
     home = meiva_home()
-    raw_id = os.environ.get(AGENT_ID_ENV)
     asyncio.run(
         _serve(
             socket_path=chrome_mcp_socket(home, config.view.services.browser_cdp_port),
@@ -152,8 +247,8 @@ def main() -> None:
             routes=browser_routes_from_boot(
                 config, home=home, timers=SYSTEM_TIMERS, host=Host.system(environ=os.environ)
             ),
-            agent_id=int(raw_id) if raw_id else None,
-            caller=os.environ.get(BROWSER_CALLER_ENV) or os.environ.get(HANDLE_ENV),
+            agent_id=agent_id,
+            caller=caller,
         )
     )
 

@@ -73,6 +73,8 @@ class TimelineItem(BaseModel):
     source: str | None = None
     payload: str  # rendered content
     created_at: str | None = None  # ISO-8601
+    started_at: str | None = Field(default=None, exclude_if=_omitted_when_none)
+    ended_at: str | None = Field(default=None, exclude_if=_omitted_when_none)
     inbound_id: int | None = None
     # Durable source coordinates; item_id remains the frontend position key.
     # Missing/ephemeral source IDs are excluded. Only an explicitly embedded

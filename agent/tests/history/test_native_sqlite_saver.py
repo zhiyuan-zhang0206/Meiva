@@ -254,3 +254,28 @@ async def test_rejected_parent_and_frozen_original_checkpoint_writer(tmp_path: P
     latest = await saver.aget_tuple(_CONFIG)
     assert latest is not None and latest.checkpoint["id"] == first["id"]
     assert not latest.pending_writes
+
+
+async def test_early_start_writes_commit_with_their_input_checkpoint(tmp_path: Path) -> None:
+    database = tmp_path / "agent.db"
+    _setup(database)
+    saver = _saver(database, incarnation=_ORIGINAL)
+    source = with_final_checkpoint_writes(bind_checkpoint_incarnation(_CONFIG, _ORIGINAL))
+    first = empty_checkpoint()
+    target: RunnableConfig = {
+        **source,
+        "configurable": {**source.get("configurable", {}), "checkpoint_id": first["id"]},
+    }
+    writes = [("branch:to:claim", None)]
+    with pytest.raises(InvalidNativeCheckpointError, match="missing checkpoint"):
+        await saver.aput_writes(target, writes, "ordinary-step")
+    await saver.aput_writes(target, writes, "start", f"~__pregel_pull, {START}")
+    with read_transaction(database, timeout_s=1) as conn:
+        assert conn.execute("SELECT count(*) FROM native_checkpoint_writes").fetchone() == (0,)
+    with pytest.raises(ValueError, match="require their input checkpoint"):
+        _ = await saver.aput(source, first, _METADATA, {})
+    committed = await saver.aput(source, first, {**_METADATA, "source": "input"}, {})
+    cold = _saver(database)
+    saved = await cold.aget_tuple(committed)
+    assert saved is not None
+    assert saved.pending_writes == [("start", "branch:to:claim", None)]

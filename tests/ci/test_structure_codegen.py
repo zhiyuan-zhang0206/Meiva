@@ -72,13 +72,6 @@ PREPUSH_LOCAL_ONLY = {
 LOCAL_ONLY = {"check-git-hooks-install"}
 
 
-GENERATED_COMPONENTS = {
-    "HTTPValidationError",
-    "ValidationError",
-    "Body_stage_upload_api_keyed_v1_agents__agent_id__uploads_staged_post",
-}
-
-
 def run_fixture(
     argv: list[str],
     *,
@@ -98,9 +91,21 @@ def assert_sources_covered(sources: Iterable[str], pattern: str) -> None:
 
 
 def test_openapi_component_sources_are_in_types_hook() -> None:
+    module = "scripts.codegen.openapi_schema"
+    graph = SourceGraph(ROOT)
+    for node in graph.nodes(module):
+        if (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.target.id in {"_REQUEST_MODELS", "_RESPONSE_MODELS"}
+            and node.value
+        ):
+            graph.expression(module, node.value)
     components = json.loads((ROOT / "ui/web/openapi.json").read_text())["components"]["schemas"]
-    assert components.keys() >= GENERATED_COMPONENTS
-    sources = SourceGraph(ROOT).schema_sources(components, GENERATED_COMPONENTS)
+    assert components.keys() <= {name for _, name in graph.classes}
+    sources = {graph.relative_source(owner) for owner, _ in graph.classes} | {
+        graph.relative_source(module)
+    }
     assert_sources_covered(sources, HOOKS["types-codegen-fresh"]["files"])
 
 
@@ -562,9 +567,8 @@ def test_every_codegen_input_family_selects_freshness() -> None:
         "scripts/codegen/codegen-types.sh",
         "scripts/codegen/check-types-fresh.sh",
         "scripts/codegen/dump_openapi.py",
-        "gateway/agents/schemas.py",
-        "gateway/app.py",
-        "gateway/agents/router.py",
+        "scripts/codegen/openapi_schema.py",
+        "base/api_contracts/web/schedules.py",
         "base/agents/model/birth_config.py",
         "base/api_contracts/agent_contract.py",
         "base/api_contracts/contracts.py",

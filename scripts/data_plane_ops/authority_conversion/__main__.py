@@ -12,7 +12,7 @@ from scripts.data_plane_ops.authority_conversion.placement_input import (
     PlacementInputs,
     prepare_origins,
 )
-from scripts.data_plane_ops.authority_conversion.plan import plan_manifest
+from scripts.data_plane_ops.authority_conversion.plan import alias_manifest, plan_manifest
 from scripts.data_plane_ops.authority_conversion.publication_source import prepare_publications
 from scripts.data_plane_ops.authority_conversion.source import read_cut
 from scripts.data_plane_ops.authority_conversion.stage_publications import (
@@ -28,6 +28,7 @@ def preflight(
     staging_dir: Path,
     sync_parent: Callable[[Path], None] = fsync_parent,
     publication_stage: PublicationStage | None = None,
+    legacy_alias_cluster: str | None = None,
 ) -> bool:
     cut = read_cut(source.read_bytes(), expected_sha256=expected_sha256)
     publications, forms = prepare_publications(cut)
@@ -45,6 +46,12 @@ def preflight(
             local_node=publication_stage.local_node,
         )
     publish_manifest(staging_dir / "source-manifest.json", content, sync_parent=sync_parent)
+    if legacy_alias_cluster is not None and not refused:
+        publish_manifest(
+            staging_dir / "legacy-agent-aliases.json",
+            alias_manifest(cut, cluster=legacy_alias_cluster),
+            sync_parent=sync_parent,
+        )
     if publication_stage is not None and not refused:
         stage_publications(
             cut,
@@ -65,6 +72,7 @@ class _Args(Namespace):
     local_node: str | None
     sqlite_timeout_s: float
     placement_input: list[str] | None
+    legacy_alias_cluster: str | None
 
 
 def _parse_args(argv: list[str]) -> tuple[ArgumentParser, _Args]:
@@ -82,6 +90,10 @@ def _parse_args(argv: list[str]) -> tuple[ArgumentParser, _Args]:
         help="write inactive publication and seen databases",
     )
     _ = parser.add_argument("--cluster-id", help="explicit destination cluster ID")
+    _ = parser.add_argument(
+        "--legacy-alias-cluster",
+        help="write an unsigned legacy Agent alias payload for this cluster",
+    )
     _ = parser.add_argument("--local-node", help="explicit destination node")
     _ = parser.add_argument(
         "--sqlite-timeout-s", type=float, default=5.0, help="SQLite writer wait in seconds"
@@ -128,6 +140,7 @@ def main(argv: list[str]) -> int:
             expected_sha256=args.sha256,
             staging_dir=args.staging_dir,
             publication_stage=stage,
+            legacy_alias_cluster=args.legacy_alias_cluster,
         )
     except (OSError, RuntimeError, ValueError) as exc:
         parser.exit(2, f"Offline conversion refused: {exc}\n")

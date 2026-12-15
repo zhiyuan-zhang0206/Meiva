@@ -1,3 +1,4 @@
+import { legacyConversationId } from "@/lib/contracts/types";
 // meiva:note
 // AppConnectionBanner owns the sustained-disconnect escalation delay:
 // transient drops (reconnecting or closed) auto-retry silently via backoff;
@@ -45,7 +46,7 @@ function LiveEventStream({ children }: { children: ReactNode }) {
   const { status: authStatus } = useAuth();
   const isVisible = useDocumentVisible();
   const { activeId, reconnectNonce, bumpReconnect } = useStore();
-  const runtime = { authStatus, isVisible, activeId, reconnectNonce, bumpReconnect, mergedChannels: noMergedChannels };
+  const runtime = { authStatus, isVisible, activeId: legacyConversationId(activeId), reconnectNonce, bumpReconnect, mergedChannels: noMergedChannels };
   return (
     <SseRuntimeContext.Provider value={runtime}>
       <EventStreamProvider>{children}</EventStreamProvider>

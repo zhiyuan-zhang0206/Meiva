@@ -1,4 +1,4 @@
-exports = ["agent_contract.py", "ask.py", "caller_identity.py", "config.py", "contracts.py", "idempotency.py", "launch_retry.py", "mcp_tool_contract.py", "memory_search.py", "metric_spec.py", "preparation.py", "question.py", "runtime_event.py", "status.py", "usage.py", "user_delivery.py"]
+exports = ["agent_contract.py", "ask.py", "caller_identity.py", "config.py", "contracts.py", "idempotency.py", "launch_retry.py", "live_chat.py", "memory_search.py", "metric_spec.py", "preparation.py", "question.py", "runtime_event.py", "status.py", "usage.py", "user_delivery.py", "web"]
 
 [purity]
 "preparation.py" = "strict"
@@ -10,6 +10,7 @@ exports = ["agent_contract.py", "ask.py", "caller_identity.py", "config.py", "co
 "contracts.py" = "strict"
 "idempotency.py" = "strict"
 "launch_retry.py" = "strict"
+"live_chat.py" = "strict"
 "mcp_tool_contract.py" = "strict"
 "memory_search.py" = "strict"
 "metric_spec.py" = "strict"
@@ -19,9 +20,11 @@ exports = ["agent_contract.py", "ask.py", "caller_identity.py", "config.py", "co
 "usage.py" = "strict"
 
 [uses]
+"web" = ["runtime_event.py", "user_delivery.py"]
 "tests" = ["agent_contract.py", "contracts.py", "idempotency.py", "question.py"]
 "ask.py" = ["question.py"]
 "user_delivery.py" = ["runtime_event.py"]
+"live_chat.py" = ["agent_contract.py", "runtime_event.py"]
 
 [debt.wide-exports]
 "meizel.toml#exports" = { count = 1, owner = "#6018", until = "waits for the contracts door to be split by topic (agent, op, memory): every child is a shared wire type other packages import by name, so shortening the exports list deletes public contracts instead of narrowing a dependency, and the split moves its consumers with it" }

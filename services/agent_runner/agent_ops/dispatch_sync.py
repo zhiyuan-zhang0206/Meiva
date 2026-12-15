@@ -75,7 +75,6 @@ def _read_panel_document(
     except (OSError, ValueError) as exc:
         # meiva:note
         # The failure's class is what the gateway turns into the panel's words.
-        # meiva:link gateway/agents/docs/to-user-read-failures.md
         return OpStatus.FAILED, read_failure_payload(exc)
     return OpStatus.COMPLETED, document.model_dump(mode="json")
 

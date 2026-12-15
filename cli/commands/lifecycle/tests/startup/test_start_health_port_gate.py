@@ -175,10 +175,10 @@ def test_a_disabled_service_is_not_in_the_roster_the_gate_probes(start_run: Star
     run = start_run
 
     full = {spec.session for spec in run.roster(roles)}
-    narrowed = {spec.session for spec in run.roster(roles, disabled=("labeler",))}
+    narrowed = {spec.session for spec in run.roster(roles, disabled=("memory-indexer",))}
 
-    assert "labeler" in full
-    assert narrowed == full - {"labeler"}
+    assert "memory-indexer" in full
+    assert narrowed == full - {"memory-indexer"}
 
 
 def test_a_legacy_tempo_listener_refuses_start_with_a_tempo_specific_stopgap(
@@ -214,12 +214,18 @@ def test_cold_station_refuses_loki_and_tempo_using_the_same_grpc_bind(
 
 
 @pytest.mark.parametrize(
-    ("service", "field", "host", "bind"),
+    ("service", "field", "value", "host", "bind"),
     [
-        ("gateway", "gateway_port", "localhost", "127.0.0.1:29096"),
-        ("gateway", "gateway_port", "192.0.2.1", "[::]:29096"),
-        ("labeler", "labeler_health_port", "localhost", "127.0.0.1:29096"),
-        ("otel-collector", "otel_collector_metrics_port", "localhost", "127.0.0.1:29096"),
+        (
+            "gate",
+            "frontend_healthcheck_url",
+            "http://localhost:29096",
+            "localhost",
+            "0.0.0.0:29096",
+        ),
+        ("frontend", "app_port", 29096, "localhost", "127.0.0.1:29096"),
+        ("memory-search", "memory_search_port", 29096, "localhost", "127.0.0.1:29096"),
+        ("otel-collector", "otel_collector_metrics_port", 29096, "localhost", "127.0.0.1:29096"),
     ],
 )
 def test_cold_station_refuses_core_service_listener_conflicting_with_tempo(
@@ -227,13 +233,14 @@ def test_cold_station_refuses_core_service_listener_conflicting_with_tempo(
     capsys: pytest.CaptureFixture[str],
     service: str,
     field: str,
+    value: int | str,
     host: str,
     bind: str,
 ) -> None:
     start_run.declare(gateway=True, agent_runner=False)
     start_run.command.config.set_field("machine_host", host)
     (start_run.home / "lgtm-host").touch()
-    config.set_field(field, 29096)
+    config.set_field(field, value)
     config.set_field("lgtm_tempo_grpc_port", 29096)
     selected = start_run.roster(frozenset({"gateway"}), only=(service, "tempo"))
 

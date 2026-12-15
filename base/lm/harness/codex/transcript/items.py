@@ -15,6 +15,7 @@ from base.lm.harness.codex.transcript.shapes import (
     opt_strings,
     strings,
 )
+from base.lm.harness.events import command_output_text
 from base.lm.harness.session.transcript.entries import (
     AgentText,
     Anomaly,
@@ -260,7 +261,7 @@ def _command(item: Obj, place: _Place) -> list[AnyEntry]:
     result = ToolResult(
         **place.common("result", 1, at_ms=place.completed_ms),
         call_id=place.id,
-        content=opt_text(item, "aggregatedOutput") or "",
+        content=command_output_text(opt_text(item, "aggregatedOutput") or "", exit_code),
         status=ToolStatus.ERROR if failed else _COMMAND_STATUS[status],
         duration_ms=place.elapsed_ms() if duration is None else duration,
     )

@@ -745,7 +745,10 @@ def test_self_agents_and_shell_help_surfaces() -> None:
     assert "bound context" not in self_out
 
     agents_out = _render(meiva.agents)
-    assert "def interrupt(agent_id: int, message: str) -> bool:" in agents_out
+    assert (
+        "def interrupt(agent_id: int, message: str, *, operation_key: str | None = None) -> bool:"
+        in agents_out
+    )
     assert "eval_isolation" not in agents_out
     assert "eval_network_allowlist" not in agents_out
 

@@ -1,4 +1,0 @@
-exports = ["harness.py", "quote_source.py"]
-
-[purity]
-"__init__.py" = "strict"

@@ -343,6 +343,7 @@ def _rate_limit(message: object, turn_id: str | None) -> list[BridgeEvent]:
             resets_at=_int_or_none(getattr(info, "resets_at", None)),
             rate_limit_type=_text(getattr(info, "rate_limit_type", None)),
             turn_id=turn_id,
+            session_id=_text(getattr(message, "session_id", None)),
         )
     ]
 

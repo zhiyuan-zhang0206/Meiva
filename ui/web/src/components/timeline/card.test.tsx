@@ -143,6 +143,16 @@ describe("messageCardConfig", () => {
     expect(cfg!.fixedDefault).toBe(false);
   });
 
+  it("resolves the sender of historical UUID sources from the live roster", () => {
+    const id = "0190a000-0000-7000-8000-00000000f00f";
+    const inbound = item("inbound_chat", { source: `agent:${id}` });
+    expect(messageCardConfig(inbound)?.title).toBe("Agent message");
+    expect(messageCardConfig(inbound, new Map([[id, { alias: "9934" }]]))?.title).toBe("an agent");
+    expect(messageCardConfig(inbound, new Map([[id, { label: "Gateway Sessions" }]]))?.title).toBe("Gateway Sessions");
+    expect(messageCardConfig(inbound, new Map([[id, { alias: "9934", label: "Gateway Sessions" }]]))?.title)
+      .toBe("Gateway Sessions");
+  });
+
   it("keeps external agent messages collapsed in settled and live work", () => {
     const cfg = messageCardConfig(item("inbound_chat", { source: "external_agent:codex" }));
     expect(cfg?.fixedDefault).toBe(false);
@@ -256,7 +266,7 @@ describe("messageCardConfig", () => {
     const unknownHarnessCfg = messageCardConfig(
       item("system_marker", { source: "harness_switch", payload: "Switched harness: kimi_code -> meiva" }),
     );
-    expect(unknownHarnessCfg!.titleValues).toEqual({ from: "kimi_code", to: "Meiva" });
+    expect(unknownHarnessCfg!.titleValues).toEqual({ from: "Kimi Code", to: "Meiva" });
 
     const bareSwitchCfg = messageCardConfig(
       item("system_marker", { source: "harness_switch", payload: "Switched harness" }),

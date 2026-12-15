@@ -82,6 +82,7 @@ async def _drive(
             original_incarnation=RuntimeIncarnation(42, uuid4(), uuid4()),
         ),
         invoke,
+        publisher=publisher,
     )
 
 

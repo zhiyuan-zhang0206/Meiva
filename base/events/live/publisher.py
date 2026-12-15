@@ -37,6 +37,7 @@ import asyncio
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from typing import Protocol
 
 import redis.asyncio as aredis
 from redis.exceptions import AuthenticationError, NoPermissionError
@@ -64,6 +65,10 @@ _BATCH_SIZE = 64  # events drained per pipeline round-trip (see _run)
 # parameter typed `Awaitable[object]` takes the coroutine without naming the `Any`.
 async def _awaited(pending: Awaitable[object]) -> object:
     return await pending
+
+
+class AgentEventSink(Protocol):
+    def emit(self, payload: str, /) -> None: ...
 
 
 class AgentEventPublisher:

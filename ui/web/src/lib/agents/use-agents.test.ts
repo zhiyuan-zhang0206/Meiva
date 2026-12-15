@@ -12,7 +12,7 @@ import type { Api } from "../transport/api";
 import { cacheOnlyApi } from "../transport/tests/api/api-provider";
 import { ApiProvider } from "../transport/transport-context";
 import { useStore } from "../state/store";
-import type { AgentRow, AgentRoster } from "../contracts/types";
+import { legacyConversationId, type AgentRow, type AgentRoster } from "../contracts/types";
 import { AGENTS_QUERY_KEY, useAgents } from "./use-agents";
 import { AGENT_DETAIL_QUERY_KEY } from "../fold/agents";
 import { useWorkspaceFileHistory } from "../context/workspace-file-history";
@@ -102,11 +102,53 @@ describe("agent switches ride the browser history", () => {
     expect(browser.actions.pushed).toHaveLength(1);
   });
 
+  it("restores a UUID and a numeric alias through the same history without legacy detail coercion", async () => {
+    const uuid = "0190a000-0000-7000-8000-000000000001";
+    setUrlSearch(`?agent_id=${uuid}`);
+    const { result } = renderHook(() => useAgents(noop), { wrapper });
+    await waitFor(() => expect(result.current.activeId).toBe(uuid));
+    expect(result.current.activeAgent).toBeUndefined();
+    expect(api.getAgent).not.toHaveBeenCalled();
+    expect(browser.localValues.get(ACTIVE_ID_KEY)).toBe(uuid);
+
+    act(() => result.current.setActiveId(2));
+    await waitFor(() => expect(result.current.activeAgent?.agent_id).toBe(2));
+    expect(new URL(browser.href()).searchParams.get("agent_id")).toBe("2");
+    expect(browser.actions.pushed).toHaveLength(1);
+    act(() => browser.traverse(`?agent_id=${uuid}`));
+    await waitFor(() => expect(result.current.activeId).toBe(uuid));
+    expect(result.current.activeAgent).toBeUndefined();
+    expect(api.getAgent).not.toHaveBeenCalled();
+    expect(browser.actions.pushed).toHaveLength(1);
+  });
+
+  it.each([
+    "agent_id=1e0", "agent_id=01", "agent_id=1%0A", "agent_id=1&agent_id=2",
+    "agent_id=9007199254740993", "agent_id=0190a000-0000-7000-8000-000000000001%0A",
+  ])("does not replace an explicit invalid address (%s) with a remembered conversation", async (search) => {
+    browser = fakeBrowser({ href: `/?${search}`, local: { [ACTIVE_ID_KEY]: "2" } });
+    const { result } = renderHook(() => useAgents(noop), { wrapper });
+    await waitFor(() => expect(result.current.agents).toHaveLength(2));
+    expect(result.current.activeId).toBeNull();
+    expect(browser.href()).toContain(search);
+    expect(api.getAgent).not.toHaveBeenCalled();
+  });
+
+  it("replaces a duplicated query parameter after an explicit sidebar selection", async () => {
+    setUrlSearch("?agent_id=1&agent_id=2");
+    const { result } = renderHook(() => useAgents(noop), { wrapper });
+    await waitFor(() => expect(result.current.agents).toHaveLength(2));
+    expect(result.current.activeId).toBeNull();
+    act(() => result.current.setActiveId(1));
+    expect(new URL(browser.href()).searchParams.getAll("agent_id")).toEqual(["1"]);
+    expect(result.current.activeAgent?.agent_id).toBe(1);
+  });
+
   it("opens a file in the conversation still presented during a switch and reloads that conversation", () => {
     setUrlSearch("?agent_id=1");
     const mount = (id: number | null) => renderHook(({ presentedId }) => {
       const agents = useAgents(noop);
-      useWorkspaceFileHistory(presentedId ?? agents.activeId);
+      useWorkspaceFileHistory(presentedId ?? legacyConversationId(agents.activeId));
       return agents;
     }, { initialProps: { presentedId: id }, wrapper });
     const page = mount(1);

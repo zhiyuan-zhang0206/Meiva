@@ -1,5 +1,0 @@
-exports = ["alerts_support.py"]
-
-[uses]
-"test_alert_webhook.py" = ["alerts_support.py"]
-"test_agent_webhook.py" = ["alerts_support.py"]

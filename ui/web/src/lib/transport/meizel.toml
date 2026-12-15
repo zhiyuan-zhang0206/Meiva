@@ -1,8 +1,9 @@
-exports = ["api-base.ts", "api.ts", "gateway-origin.ts", "operation-key.ts", "sse-lifecycle.ts", "stream", "system-transport.ts", "tests", "transport-context.tsx", "transport.ts", "useEventStream.tsx"]
+exports = ["api-base.ts", "api.ts", "frozen-chat", "gateway-origin.ts", "operation-key.ts", "sse-lifecycle.ts", "stream", "system-transport.ts", "tests", "transport-context.tsx", "transport.ts", "useEventStream.tsx"]
 
 [uses]
 "api-base.ts" = ["gateway-origin.ts"]
 "api.ts" = ["api-base.ts", "gateway", "system-transport.ts"]
+"frozen-chat" = ["gateway", "transport.ts"]
 "gateway" = ["transport.ts"]
 "operation-key.ts" = ["gateway", "system-transport.ts"]
 "sse-frames.test.ts" = ["sse-frames.ts"]
@@ -12,7 +13,7 @@ exports = ["api-base.ts", "api.ts", "gateway-origin.ts", "operation-key.ts", "ss
 "system-transport.ts" = ["transport.ts"]
 "tests" = ["gateway", "gateway-origin.ts", "stream", "system-transport.ts", "transport-context.tsx", "useEventStream.tsx"]
 "transport-context.test.tsx" = ["gateway", "tests", "transport-context.tsx"]
-"transport-context.tsx" = ["gateway", "stream"]
+"transport-context.tsx" = ["frozen-chat", "gateway", "stream"]
 "useEventStream.test.ts" = ["sse-lifecycle.ts", "stream", "tests", "transport-context.tsx", "useEventStream.tsx"]
 "useEventStream.tsx" = ["api-base.ts", "sse-frames.ts", "sse-lifecycle.ts", "stream", "transport-context.tsx", "transport.ts"]
 
@@ -22,4 +23,4 @@ exports = ["api-base.ts", "api.ts", "gateway-origin.ts", "operation-key.ts", "ss
 "transport.ts" = "strict"
 
 [roots]
-"system-transport.ts" = { kinds = ["clock", "platform", "random"], why = "the transport capability port's system implementation: the one file that reads the page's wall clock, its crypto keys and its navigator locks, and hands them to every caller as HttpTransport/StreamTransport values" }
+"system-transport.ts" = { kinds = ["clock", "environ", "platform", "random"], why = "the transport capability port's system implementation: the one file that reads the page's wall clock, tab retry storage, its crypto keys and its navigator locks, and hands them to every caller as HttpTransport/StreamTransport values" }

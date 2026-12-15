@@ -68,12 +68,10 @@ plugin-mechanism-files = "reasons"
 "cli/commands/extensions/_plugin_scaffold.py" = "loads discovered plugins, built-in or user-installed; core does not depend on them"
 "cli/commands/management/schedule_verify_child.py" = "dry-runs the imports of a user-written schedule script and checks its syntax"
 "gateway/inspect/_plugin_widgets.py" = "loads discovered plugins, built-in or user-installed; core does not depend on them"
-"gateway/schedules/router.py" = "compiles a user-written schedule script to reject syntax errors"
 "scripts/rules/state/ambient_state/tests/test_task_owner.py" = "executes sample source the lint rule is exercised on"
 "scripts/rules/state/ambient_state/tests/test_thread_owner.py" = "executes sample source the lint rule is exercised on"
 "scripts/audit/module_moves.py" = "imports the old and new module names the operator passes on the command line"
 "scripts/ci/tests/test_watch_pr.py" = "executes the watcher template the workflow embeds"
-"scripts/host_ops/update_schedule_script.py" = "compiles a user-written schedule script before replacing the stored copy"
 "services/derived/embeddinggemma/engine.py" = "imports the LiteRT-LM runtime (litert_lm) by name at startup: it is installed outside the repository environment, in the interpreter or directory the host configures"
 "services/supervision/meiva_root/probes.py" = "resolves the healthcheck module an operator-installed plugin names"
 "services/supervision/meiva_root/wiring.py" = "resolves the --wiring module:attr the operator passes to the daemon"
@@ -350,8 +348,6 @@ config-readers = [
 "base/telemetry/process_logging.py" = "the loguru event-sink adapter: its sample counter and registered sink handle are read only by sink registration and the record filter"
 "base/telemetry/tracing.py" = "the tracer facade: the global OTel provider and owned exporter/retry workers, used only to write spans"
 "base/telemetry/otlp/trace_readiness.py" = "the same process tracer facade initialization result formerly held in tracing.py: one admitted SDK attempt, observed only to admit span writes; no application policy"
-"gateway/http/middleware/latency.py" = "latency aggregation buffer flushed to the event pipeline; written by requests, read only by the flush"
-"gateway/http/middleware/runtime_metrics.py" = "active-SSE-connection gauge state, incremented and decremented by the stream handler and read only by the metrics exporter"
 
 # Repo functions that return a constant derived from literals only. A listed function that no
 # longer exists fails as stale.
@@ -428,8 +424,6 @@ bootstrap-mirror-owners = ["base/host/env/bootstrap.py"]
 
 [single-owner.sqlite-connect]
 "base/lm/usage/receipt.py" = "legacy usage receipt spool owns its separate file and lock until authority storage cutover"
-"gateway/tests/bootstrap/lifespan/test_gateway_lifespan.py" = "reads the legacy usage receipt spool in a fixture to check shutdown persistence"
-"gateway/tests/transfer/test_transfer_fences.py" = "seeds and inspects temporary provider databases to exercise transfer"
 "ops/agent_transfer/agy_transfer.py" = "reads and merges Antigravity-owned databases, including an in-memory snapshot"
 "ops/agent_transfer/harness_transfer.py" = "transfers Codex-owned databases with their original schema and temporary copies"
 "ops/agent_transfer/tests/test_harness_transfer.py" = "seeds and inspects temporary provider databases to exercise transfer"
@@ -662,7 +656,6 @@ tree-scan-pins = [
     "tests/harness/test_ci_rerun_workflow.py",
     "scripts/ci/pull_requests/tests/test_ci_monitor.py",
     "tests/contracts/test_db_check_enum_sync.py",
-    "tests/harness/test_pool_keepalives.py",
     "tests/harness/test_env_guard_canary.py",
     "scripts/ci/tests/test_harness_imports.py",
     "tests/components/cli/test_main_dispatch_contract.py",

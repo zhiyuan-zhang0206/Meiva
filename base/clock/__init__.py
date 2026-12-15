@@ -77,7 +77,7 @@ class Deadline:
         return left if left > 0 else None
 
 
-def _utc_now() -> datetime:
+def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
@@ -97,7 +97,7 @@ class Clock:
         config: ClockConfig,
         *,
         timers: Timers,
-        now: Callable[[], datetime] = _utc_now,
+        now: Callable[[], datetime] = utc_now,
     ) -> None:
         self._config = config
         self._timers = timers

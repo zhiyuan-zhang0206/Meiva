@@ -1,30 +1,7 @@
-"""Machine-wide screen ownership for the computer-use daemon (Phase 2).
+"""Machine-wide screen ownership and audit emission for the computer-use daemon.
 
-The desktop is one shared screen that multiple agents drive through the same
-daemon. Phase 1 serialized individual actions; this module adds session-level
-coordination so one agent's multi-step flow (snapshot -> think -> click -> ...)
-is not interleaved by another agent's actions:
-
-- **holder**: the agent that currently owns the screen. The first action from
-  an idle screen implicitly acquires ownership — no separate acquire tool
-  (Keep It Simple, per the Phase 2 design review).
-- **lease**: every action renews the holder's lease (default 30s). A holder
-  that stops acting for the lease duration loses ownership automatically — a
-  hung session cannot pin the screen forever.
-- **FIFO queue**: while someone else holds the screen, a request waits up to
-  the queue timeout (default 30s) for its turn; on timeout it fails with a
-  readable "screen busy" error instead of interleaving.
-- **release**: explicit handover by the holder (`release_control` tool) or an
-  operator kick (CLI, no identity) — the next waiter takes over.
-
-This is resource coordination, not governance: nothing is refused based on
-who the agent is (peer trust model, rule. The daemon's
-action lock still serializes individual executions; ownership decides WHO
-may act, the lock decides WHEN.
-
-Config via env (daemon is a per-machine service):
-  MEIVA_COMPUTER_LEASE_S          (default 30)
-  MEIVA_COMPUTER_QUEUE_TIMEOUT_S  (default 30)
+Coordinates holder + renewable lease + FIFO queue + release_control/operator kick
+(`MEIVA_COMPUTER_LEASE_S`, `MEIVA_COMPUTER_QUEUE_TIMEOUT_S`).
 """
 
 from __future__ import annotations
@@ -46,7 +23,6 @@ from base.host.permissions_helper.client import PermissionsHelperError, UserAbor
 from base.log import logger
 from base.telemetry import audit_events
 
-from .audit_coords import audit_coords
 from .ax_ids import AxSession
 from .config import (
     DEFAULT_LEASE_S as DEFAULT_LEASE_S,
@@ -62,7 +38,8 @@ from .errors import ComputerUseError
 from .execute import execute_tool, priority
 from .ocr import OcrCache
 from .screen import DesktopHelper, measured_tool_scale
-from .task_sessions import TaskSessionTracker
+from .sqlite_audit import SqliteAuditStore
+from .task_sessions import TaskSessionTracker, audit_coords
 
 # Waiter poll interval: short enough that a released screen is re-taken
 # promptly, long enough that idle waiters cost nothing.
@@ -561,8 +538,10 @@ class TargetSessionRegistry:
             st.cancel_reminder()
 
     async def flush_due_reminders(
-        self, *, db: Database, now_fn: Callable[[], datetime]
+        self, *, db: Database | None, now_fn: Callable[[], datetime]
     ) -> float | None:
+        if db is None:
+            return None
         now_mono, soonest = self._timers.monotonic(), None
         for uri, st in list(self._states.items()):
             due = st.take_due_reminder(now_mono=now_mono)
@@ -582,7 +561,7 @@ class TargetSessionRegistry:
         return soonest
 
     async def run_reminder_loop(
-        self, stop: asyncio.Event, *, db: Database, now_fn: Callable[[], datetime]
+        self, stop: asyncio.Event, *, db: Database | None, now_fn: Callable[[], datetime]
     ) -> None:
         while not stop.is_set():
             try:
@@ -721,8 +700,18 @@ class LocalTargetMixin:
 
 
 def emit_audit_event(
-    db: Database, event_type: str, agent_id: int, payload: dict[str, object]
+    db: Database | None,
+    event_type: str,
+    agent_id: int,
+    payload: dict[str, object],
+    *,
+    audit_store: SqliteAuditStore | None = None,
+    now: datetime | None = None,
 ) -> None:
+    if db is None:
+        if audit_store is not None:
+            _ = audit_store.record(event_type, agent_id, payload, now=now)
+        return
     from base import telemetry
     from base.telemetry.audit_events import record_audit
 
@@ -735,7 +724,7 @@ def emit_audit_event(
 
 
 def emit_computer_action(
-    db: Database,
+    db: Database | None,
     agent_id: int | None,
     tool: str,
     args: dict[str, object],
@@ -746,6 +735,8 @@ def emit_computer_action(
     helper: DesktopHelper | None = None,
     app_name: str | None = None,
     target_host: str = "local",
+    audit_store: SqliteAuditStore | None = None,
+    now: datetime | None = None,
 ) -> None:
     coords = audit_coords(tool, args, result)
     if agent_id is None:
@@ -768,17 +759,21 @@ def emit_computer_action(
             "task_id": args.get("task_id"),
             "target_host": target_host,
         },
+        audit_store=audit_store,
+        now=now,
     )
 
 
 def note_task_session(
     tracker: TaskSessionTracker,
-    db: Database,
+    db: Database | None,
     agent_id: int,
     tool: str,
     args: dict[str, object],
     *,
     now_ts: float,
+    audit_store: SqliteAuditStore | None = None,
+    now: datetime | None = None,
 ) -> None:
     if args.get("task_id") is None:
         return
@@ -791,6 +786,8 @@ def note_task_session(
         return
     try:
         for event_type, session_agent_id, payload in tracker.note(tid, agent_id, tool, now=now_ts):
-            emit_audit_event(db, event_type, session_agent_id, payload)
+            emit_audit_event(
+                db, event_type, session_agent_id, payload, audit_store=audit_store, now=now
+            )
     except Exception as e:
         logger.warning(f"[computer-mcp] task-session event failed: {e}")

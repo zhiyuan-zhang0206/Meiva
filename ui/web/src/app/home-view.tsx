@@ -1,6 +1,6 @@
 "use client";
 
-import type { Quote } from "@/lib/contracts/types";
+import { isOwnerQuote, type ChatQuote, type Quote } from "@/lib/contracts/types";
 
 import { useSeenPosition } from "@/lib/context/use-seen-position";
 import { useUserMessages, withUserMessages } from "@/lib/context/use-user-messages";
@@ -12,14 +12,14 @@ import type { AgentSidebar as AgentSidebarComponent } from "@/components/agent-s
 import { ErrorBoundary } from "@/components/connection/error-boundary";
 import { CodeHighlighterPreloader } from "@/components/content/code-highlighter-preloader";
 import type { Composer as ComposerComponent, StageQueueBatch } from "@/components/conversation/composer";
-import { PendingQuestions } from "@/components/conversation/pending-questions";
+import { PendingQuestions, QuestionPanel } from "@/components/conversation/pending-questions";
 import { PendingStrip } from "@/components/conversation/pending-strip";
 import type { UploadButton as UploadButtonComponent } from "@/components/conversation/upload-button";
-import type { SharedContextPanel as ContextPanelComponent } from "@/components/context/shared-context-panel";
+import { CurrentSharedContextPanel, type SharedContextPanel as ContextPanelComponent } from "@/components/context/shared-context-panel";
 import { ContextPanelToggle } from "@/components/shell/context-panel-toggle";
 import type { HeaderBar as HeaderBarComponent } from "@/components/shell/header-bar";
 import { HomeLayout } from "@/components/shell/home-layout";
-import { hasQuietTailReturn, hasSavedTimelinePlace, hasTailDeparture, type ReloadRestoreConfig, type TimelineView as TimelineViewComponent } from "@/components/timeline";
+import { hasQuietTailReturn, hasSavedTimelinePlace, hasTailDeparture, timelineReadingKey, type ReloadRestoreConfig, type TimelineView as TimelineViewComponent } from "@/components/timeline";
 import { InlineError } from "@/components/ui/inline-error";
 import { useBrowser } from "@/lib/browser/browser-provider";
 import { usePendingMessages, withoutTimelineDuplicates } from "@/lib/agents/use-pending-messages";
@@ -30,7 +30,7 @@ import { useReplySuggestion } from "@/lib/composer/use-reply-suggestion";
 import { useToUser } from "@/lib/context/use-to-user";
 import { useWorkspaceFileHistory } from "@/lib/context/workspace-file-history";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
-import type { AgentRow, DeliveredUploadStatus, UserMessage } from "@/lib/contracts/types";
+import type { AgentRow, AgentUuid, ConversationAddress, DeliveredUploadStatus, LiveConversationLink, UserMessage } from "@/lib/contracts/types";
 import { errMsg } from "@/lib/contracts/errors";
 import { noteMessageReceipt } from "@/lib/format/interaction-timing";
 import { cn } from "@/lib/format/utils";
@@ -41,12 +41,12 @@ import { useQuestions } from "@/lib/notifications/use-questions";
 import type { useInspectorOpen } from "@/lib/inspector/inspector-panel-store";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import type { useBreakpoint } from "@/lib/layout/breakpoint";
-import { useStore, type Store } from "@/lib/state/store";
+import { useStore, type InspectorActivitySection, type Store } from "@/lib/state/store";
 import type { useUserSettings } from "@/lib/state/use-user-settings";
 import { timelineMaxWidthCss } from "@/lib/timeline/timeline-width";
 import type { UseTimelineResult } from "@/lib/timeline/timeline-view";
 import { MessageDeliveryUnknownError } from "@/lib/transport/api";
-import { useApi, useStreamHub, useWallNow } from "@/lib/transport/transport-context";
+import { type LiveContinuationView, type LiveRosterState, useApi, useFrozenChat, useStreamHub, useWallNow } from "@/lib/transport/transport-context";
 
 // meiva:note
 // The home route splits in two: `page.tsx` is the composition root that reads every hook and
@@ -72,7 +72,6 @@ type AgentsView = Pick<
   | "ancestors"
   | "nodes"
   | "activeAgent"
-  | "activeId"
   | "pendingActions"
   | "pendingSpawnCount"
   | "spawn"
@@ -80,7 +79,7 @@ type AgentsView = Pick<
   | "restart"
   | "compact"
   | "isLoading"
->;
+> & { activeId: number | null };
 type BreakpointView = Pick<ReturnType<typeof useBreakpoint>, "isNarrow" | "isLarge">;
 type SidebarView = ReturnType<typeof useSidebarCollapsed>;
 type InspectorView = Pick<ReturnType<typeof useInspectorOpen>, "setOpen">;
@@ -99,6 +98,7 @@ type TimelineViewState = Pick<
   | "isLoading"
   | "sourceReady"
   | "historyUnmigrated"
+  | "frozenChatManifestSha256"
   | "error"
   | "isFetching"
   | "retryTimeline"
@@ -120,6 +120,10 @@ export interface HomePageProps {
   sidebar: SidebarView;
   agents: AgentsView;
   switchingConversation: boolean;
+  continuation?: LiveContinuationView;
+  selectedAddress?: ConversationAddress | null;
+  liveRoster?: LiveRosterState;
+  liveAgents?: readonly LiveConversationLink[];
   inspector: InspectorView;
   settings: SettingsView;
   timeline: TimelineViewState;
@@ -141,6 +145,10 @@ export function HomePageView(props: HomePageProps) {
   const {
     agents,
     switchingConversation,
+    continuation,
+    selectedAddress,
+    liveAgents,
+    liveRoster,
     AgentSidebar,
     bfcacheId,
     breakpoint,
@@ -172,6 +180,24 @@ export function HomePageView(props: HomePageProps) {
   const toUser = useToUser(activeId);
   const setAgentVisibility = useAgentVisibility();
   const [mobileContextOpen, setMobileContextOpen] = useState(false);
+  const session = useBrowser().session;
+  const [currentChoices, setCurrentChoices] = useState<Record<string, string>>({});
+  const [activityFocus, setActivityFocus] = useState<{ agent: AgentUuid; section: InspectorActivitySection } | null>(null);
+  const current = continuation?.address === selectedAddress && continuation?.inspector ? continuation : undefined;
+  const choiceKey = current && `meiva.live-chat.context:${current.agent}`;
+  const storedChoice = choiceKey ? session.read(choiceKey) : undefined;
+  const currentChoice = (choiceKey && currentChoices[choiceKey]) ??
+    (storedChoice?.state === "found" ? storedChoice.value : "");
+  const currentOngoing = currentChoice.startsWith("ongoing");
+  const currentInspecting = currentChoice.endsWith(":inspector");
+  const saveContextChoice = useCallback((key: string, ongoing: boolean, inspecting: boolean) => {
+    const choice = `${ongoing ? "ongoing" : "context"}${inspecting ? ":inspector" : ""}`;
+    session.write(key, choice);
+    setCurrentChoices((previous) => ({ ...previous, [key]: choice }));
+  }, [session]);
+  const setCurrentChoice = useCallback((ongoing: boolean, inspecting: boolean) => {
+    if (choiceKey) saveContextChoice(choiceKey, ongoing, inspecting);
+  }, [choiceKey, saveContextChoice]);
   const sidebarEntryResetDone = useRef(false);
 
   // meiva:note
@@ -185,18 +211,36 @@ export function HomePageView(props: HomePageProps) {
     if (sidebar.collapsed) sidebar.setCollapsed(false);
   }, [sidebar]);
 
-  const showContext = activeId != null && (isLarge ? contextPanel.open : mobileContextOpen);
-  const openContext = () => {
+  const contextAvailable = current !== undefined || activeId != null;
+  const showContext = contextAvailable && (isLarge ? contextPanel.open : mobileContextOpen);
+  const openContext = useCallback(() => {
     if (isLarge) contextPanel.setOpen(true);
     else setMobileContextOpen(true);
-  };
-  useWorkspaceFileHistory(activeId, () => {
+  }, [isLarge, contextPanel]);
+  const inspectLiveActivity = (agent: AgentUuid, section: InspectorActivitySection) => {
+    const key = `meiva.live-chat.context:${agent}`;
+    const saved = session.read(key);
+    const choice = currentChoices[key] ?? (saved.state === "found" ? saved.value : "");
+    saveContextChoice(key, choice.startsWith("ongoing"), true);
+    setActivityFocus({ agent, section });
     openContext();
-    inspector.setOpen(false);
+  };
+  const workspaceFile = current?.workspaceFile;
+  const openedWorkspaceFiles = useRef(new WeakSet<NonNullable<typeof workspaceFile>>());
+  useLayoutEffect(() => {
+    if (workspaceFile === undefined || openedWorkspaceFiles.current.has(workspaceFile)) return;
+    openedWorkspaceFiles.current.add(workspaceFile);
+    // Exit Inspector before paint when a file is opened or restored from browser history.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (currentInspecting) setCurrentChoice(currentOngoing, false);
+    openContext();
+  }, [workspaceFile, currentInspecting, currentOngoing, openContext, setCurrentChoice]);
+  useWorkspaceFileHistory(activeId, (agentId) => {
+    openContext();
+    inspector.setOpen(false, agentId);
   });
-  // meiva:note
-  // The file viewer fills the page in place of the conversation (desktop only); the sidebar stays.
   const viewerMaximized = useWorkspaceFileStore((s) => s.maximized);
+  const maximizeContext = isLarge && showContext && viewerMaximized;
   const dismissContext = () => {
     const files = useWorkspaceFileStore.getState();
     if (files.activeFile?.agentId === activeId && useStore.getState().activeId === activeId) {
@@ -234,8 +278,9 @@ export function HomePageView(props: HomePageProps) {
     <ErrorBoundary diagnostics={diagnostics}>
       <AgentSidebar
         agents={roster}
+        liveAgents={liveAgents}
         ancestors={agents.ancestors}
-        isLoading={agentsLoading}
+        isLoading={agentsLoading || liveRoster?.loading === true}
         pendingActions={pendingActions}
         pendingSpawnCount={pendingSpawnCount}
         onVisibility={setAgentVisibility}
@@ -244,6 +289,7 @@ export function HomePageView(props: HomePageProps) {
         onFork={agents.fork}
         onCompact={agents.compact}
         onOpenInspector={openContext}
+        onInspectLiveActivity={inspectLiveActivity}
       />
     </ErrorBoundary>
   );
@@ -261,13 +307,16 @@ export function HomePageView(props: HomePageProps) {
           : undefined}
         agentsLoading={agentsLoading}
         showError={showError}
-        contextAvailable={!isLarge && activeId != null}
+        contextAvailable={contextAvailable}
         contextPanelOpen={showContext}
         openContextPanel={openContext}
         breakpoint={breakpoint}
         settings={settings}
         store={store}
         timeline={timeline}
+        continuation={continuation}
+        selectedAddress={selectedAddress}
+        liveRoster={liveRoster}
         bfcacheId={bfcacheId}
         alerts={alerts}
         HeaderBar={HeaderBar}
@@ -277,8 +326,24 @@ export function HomePageView(props: HomePageProps) {
         sidebar={sidebar}
       />
   );
-  const inspectorColumn =
-    showContext ? (
+  const currentMetadata = current?.inspector;
+  const inspectorColumn = showContext && currentMetadata ? (
+    <ErrorBoundary diagnostics={diagnostics} resetKey={current.agent}>
+      <CurrentSharedContextPanel
+        metadata={currentMetadata}
+        conversation={current}
+        mobile={!isLarge}
+        onClose={dismissContext}
+        onOpenSidebar={maximizeContext && sidebar.collapsed ? () => sidebar.setCollapsed(false) : undefined}
+        ongoing={currentOngoing}
+        inspecting={currentInspecting}
+        focusSection={activityFocus?.agent === current.agent ? activityFocus.section : undefined}
+        onSectionFocused={() => setActivityFocus(null)}
+        onDocument={(ongoing) => setCurrentChoice(ongoing, false)}
+        onInspect={() => setCurrentChoice(currentOngoing, !currentInspecting)}
+      />
+    </ErrorBoundary>
+  ) : showContext && activeId !== null ? (
       <ErrorBoundary diagnostics={diagnostics} resetKey={activeId}>
         <ContextPanel
           agentId={activeId}
@@ -307,8 +372,8 @@ export function HomePageView(props: HomePageProps) {
             isLarge={isLarge}
             sidebarCollapsed={sidebar.collapsed}
             sidebar={sidebarColumn}
-            main={isLarge && viewerMaximized && inspectorColumn !== null ? inspectorColumn : mainColumn}
-            inspector={isLarge && viewerMaximized && inspectorColumn !== null ? null : inspectorColumn}
+            main={maximizeContext ? inspectorColumn : mainColumn}
+            inspector={maximizeContext ? null : inspectorColumn}
           />
         </div>
       </div>
@@ -331,6 +396,9 @@ interface HomeContentProps {
   settings: SettingsView;
   store: StoreView;
   timeline: TimelineViewState;
+  continuation?: LiveContinuationView;
+  selectedAddress?: ConversationAddress | null;
+  liveRoster?: LiveRosterState;
   bfcacheId: string;
   alerts: AlertsSignal;
   HeaderBar: HeaderBarSlot;
@@ -356,6 +424,9 @@ function HomeContent({
   settings,
   store,
   timeline,
+  continuation,
+  selectedAddress = activeId,
+  liveRoster,
   bfcacheId,
   alerts,
   HeaderBar,
@@ -366,6 +437,7 @@ function HomeContent({
 }: HomeContentProps) {
   const browser = useBrowser();
   const client = useApi();
+  const frozenChat = useFrozenChat();
   const wallNow = useWallNow();
   const diagnostics = useStreamHub().transport.diagnostics;
   const t = useTranslations("common");
@@ -379,35 +451,36 @@ function HomeContent({
     ? undefined
     : timelineMaxWidthCss(userSettings["display.timeline_width_px"]);
 
+  const resumed = frozenChat && !switchingConversation && continuation?.address === selectedAddress
+    ? continuation : undefined;
+  const archiveKey = timelineReadingKey(activeId, frozenChat, timeline.sourceReady, timeline.frozenChatManifestSha256);
+  const threadKey = archiveKey ?? (resumed ? `node:${resumed.agent}:${resumed.generation}` : undefined);
+  const scrollMemoryKey = threadKey === undefined ? undefined : `${bfcacheId}:agent:${threadKey}`;
   const reloadReadingRestoreEnabled = userSettings["feature.reloadReadingRestore"] !== false;
   const reloadRestore = useMemo<ReloadRestoreConfig>(() => {
     if (userSettingsLoading) return { state: "loading" };
     if (!reloadReadingRestoreEnabled) return { state: "disabled" };
     return { state: "enabled", session: browser.session, now: wallNow };
   }, [browser.session, reloadReadingRestoreEnabled, userSettingsLoading, wallNow]);
-  const [quoteSelection, setQuoteSelection] = useState<{ quote: Quote; revision: number } | null>(null);
-  const acceptQuote = useCallback((quote: Quote) => setQuoteSelection((previous) => ({ quote, revision: (previous?.revision ?? 0) + 1 })), []);
+  const [quoteSelection, setQuoteSelection] = useState<{ quote: ChatQuote; revision: number } | null>(null);
+  const [sendScrollSignal, setSendScrollSignal] = useState(0);
+  const acceptQuote = useCallback((quote: ChatQuote) => setQuoteSelection((previous) => ({ quote, revision: (previous?.revision ?? 0) + 1 })), []);
 
   const stageSeqRef = useRef(0);
   const [stageQueue, setStageQueue] = useState<StageQueueBatch | null>(null);
   const [deliveringBatch, setDeliveringBatch] = useState<DeliveredUploadStatus | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const [sendingChat, setSendingChat] = useState<{
-    agentId: number;
-    browserSendId: string;
-    content: string;
-    quote?: Quote;
-  } | null>(null);
+  const [inFlightSends, setInFlightSends] = useState<ReadonlyMap<number, string>>(new Map());
 
   const uploadHandler = useCallback(
     (files: File[]): Promise<void> => {
-      if (activeId == null || files.length === 0) return Promise.resolve();
+      if ((activeId == null && !resumed?.attachmentUploads) || files.length === 0) return Promise.resolve();
       setUploadError(null);
       stageSeqRef.current += 1;
       setStageQueue({ seq: stageSeqRef.current, files });
       return Promise.resolve();
     },
-    [activeId],
+    [activeId, resumed?.attachmentUploads],
   );
 
   const {
@@ -426,18 +499,15 @@ function HomeContent({
     isFetching,
     retryTimeline,
   } = timeline;
-  const { messages: pendingMessages, refreshAfterSend } = usePendingMessages(activeId, showError);
+  const { messages: legacyPendingMessages, refreshAfterSend } = usePendingMessages(frozenChat ? null : activeId, showError);
+  const pendingMessages = resumed?.pendingMessages ?? legacyPendingMessages;
+  const liveItemsForDedup = resumed?.items ?? items;
+  const inFlightSend = activeId == null ? undefined : inFlightSends.get(activeId);
   const visiblePendingMessages = useMemo(
-    () => withoutTimelineDuplicates(pendingMessages, items),
-    [pendingMessages, items],
+    () => withoutTimelineDuplicates(pendingMessages, liveItemsForDedup)
+      .filter((message) => inFlightSend === undefined || message.browser_send_id !== inFlightSend),
+    [pendingMessages, liveItemsForDedup, inFlightSend],
   );
-  const sendingForSelection = sendingChat?.agentId === activeId ? sendingChat : null;
-  const sendingSeen = sendingForSelection !== null && (
-    pendingMessages.some((item) => item.browser_send_id === sendingForSelection.browserSendId) ||
-    items.some((item) => item.browser_send_id === sendingForSelection.browserSendId)
-  );
-  if (sendingSeen) setSendingChat(null);
-  const visibleSendingChat = sendingSeen ? null : sendingForSelection;
   const activeAgentRunning = isAgentRunning(activeAgent);
   const agentReportsRunning = activeAgent?.status === "running";
   const agentBusy = agentReportsRunning;
@@ -451,8 +521,7 @@ function HomeContent({
     ): Promise<boolean> => {
       if (activeId == null) return false;
       const submitMs = wallNow();
-      const sending = { agentId: activeId, browserSendId: clientMessageId, content, quote };
-      setSendingChat(sending);
+      setInFlightSends((current) => new Map(current).set(activeId, clientMessageId));
       try {
         const receipt = await client.sendMessage(activeId, content, clientMessageId, quote);
         const id = receipt.inbound_id;
@@ -471,7 +540,11 @@ function HomeContent({
         showError(`Send failed: ${errMsg(e)}`);
         return false;
       } finally {
-        setSendingChat((current) => current === sending ? null : current);
+        setInFlightSends((current) => {
+          const next = new Map(current);
+          if (next.get(activeId) === clientMessageId) next.delete(activeId);
+          return next;
+        });
       }
     },
     [activeId, client, refreshAfterSend, retryTimeline, showError, t, wallNow],
@@ -502,15 +575,24 @@ function HomeContent({
   // meiva:link ui/web/src/docs/frontend-components/home-shell-chrome/home-shell-chrome.md
   const activeLabel = activeAgent
     ? `Agent #${activeAgent.agent_id}${activeAgent.label ? ` \u00b7 ${activeAgent.label}` : ""}`
-    : "\u2026";
-  const timelineWorking = turnActive && activeAgentRunning;
-  const composerMode: "disabled" | "idle" | "busy" =
-    activeId == null ? "disabled" : agentBusy ? "busy" : "idle";
-  const publications = useUserMessages(activeId, publicationTarget);
-  const questions = useQuestions(activeId);
+    : resumed?.label ?? (selectedAddress !== null ? String(selectedAddress) : "\u2026");
+  const timelineWorking = frozenChat ? resumed?.hasActiveWork === true : turnActive && activeAgentRunning;
+  const composerMode: "disabled" | "idle" | "busy" = frozenChat
+    ? resumed?.canStop ? "busy" : resumed?.canSend ? "idle" : "disabled"
+    : activeId == null ? "disabled" : agentBusy ? "busy" : "idle";
+  const readablePublicationTarget = frozenChat ? null : publicationTarget;
+  const publications = useUserMessages(activeId, readablePublicationTarget);
+  const questions = useQuestions(frozenChat ? null : activeId);
   const pendingQuestions = questions.awaiting;
-  const mobileAttention = useMobileAttention(breakpoint.isNarrow);
-  const displayedItems = useMemo(() => withUserMessages(items, publications.data?.items ?? []), [items, publications.data]);
+  const showMobileAttention = !frozenChat && breakpoint.isNarrow;
+  const mobileAttention = useMobileAttention(showMobileAttention);
+  const liveItems = resumed?.items;
+  const displayedItems = useMemo(() => {
+    const archive = withUserMessages(items, publications.data?.items ?? []);
+    return liveItems?.length ? [...archive, ...liveItems] : archive;
+  }, [items, liveItems, publications.data]);
+  const pageOlder: TimelineViewState["loadOlder"] = resumed?.hasMoreOlder
+    ? (origin) => resumed.loadOlder(origin === "reader") : loadOlder;
   const loadOlderForReveal = useCallback(() => loadOlder("background"), [loadOlder]);
   // meiva:note
   // A first visit or a warm tail return whose live timeline is already ready and unchanged past
@@ -519,9 +601,7 @@ function HomeContent({
   // tail returns still wait for the entry seen feed so unread boundaries stay intact.
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/sticky-scroll.md
   const openedState = () => {
-    const contentKey = activeId == null ? undefined : String(activeId);
-    const entryKey = `${bfcacheId}:agent:${activeId ?? "unselected"}`;
-    const tailReturn = hasTailDeparture(entryKey, contentKey);
+    const tailReturn = hasTailDeparture(scrollMemoryKey, threadKey);
     const pub = publications.data;
     const hasCachedUnseen =
       pub?.items.some((message) => message.content !== null && message.id > pub.seen_id) ?? false;
@@ -531,25 +611,28 @@ function HomeContent({
       !isLoading &&
       timeline.sourceFresh !== false &&
       !hasCachedUnseen &&
-      hasQuietTailReturn(entryKey, contentKey, displayedItems, compactBuffer);
+      hasQuietTailReturn(scrollMemoryKey, threadKey, displayedItems, compactBuffer);
     return {
       agentId: activeId,
+      threadKey,
       rosterRow: activeAgent !== undefined,
       shown: false,
       quiet: activeAgent?.has_unread_user_messages === false && (!tailReturn || quietTailReturn),
-      savedPlace: hasSavedTimelinePlace(entryKey, contentKey, reloadRestore),
+      savedPlace: hasSavedTimelinePlace(scrollMemoryKey, threadKey, reloadRestore),
     };
   };
   const [opened, setOpened] = useState(openedState);
-  if (opened.agentId !== activeId) setOpened(openedState());
+  if (opened.agentId !== activeId || opened.threadKey !== threadKey) setOpened(openedState());
   else if (!opened.rosterRow && activeAgent !== undefined) setOpened({ ...openedState(), shown: opened.shown });
   const onOpeningShown = useCallback(() => {
-    setOpened((current) => current.agentId === activeId && !current.shown ? { ...current, shown: true } : current);
-  }, [activeId]);
+    setOpened((current) => current.agentId === activeId && current.threadKey === threadKey && !current.shown
+      ? { ...current, shown: true }
+      : current);
+  }, [activeId, threadKey]);
   const openedQuiet = opened.agentId === activeId && opened.quiet;
   const seenReveal = useSeenPosition({
     agentId: activeId,
-    publicationTarget,
+    publicationTarget: readablePublicationTarget,
     feed: {
       seenId: publications.data?.seen_id,
       messages: publications.data?.items ?? NO_PUBLICATIONS,
@@ -612,56 +695,68 @@ function HomeContent({
               </InlineError>
             </div>
           )}
-          {timeline.historyUnmigrated && (
+          {timeline.historyUnmigrated && !resumed && (
             <p role="status" className="pointer-events-none absolute inset-0 z-10 grid place-content-center px-6 text-center text-sm text-muted-foreground">
               {timelineText("historyUnmigrated")}
             </p>
           )}
+          {frozenChat && liveRoster?.failure && (
+            <InlineError className="px-4 pt-2" onRetry={liveRoster.failure.retry}
+              retryDisabled={liveRoster.failure.retrying} retryLabel={t("retry")}>
+              {t("liveRosterUnavailable")}
+            </InlineError>
+          )}
+          {frozenChat && !liveRoster?.failure && selectedAddress !== null && !liveRoster?.loading && !resumed && activeId === null && (
+            <p role="status" className="px-4 pt-2 text-sm text-muted-foreground">{t("liveConversationUnavailable")}</p>
+          )}
           <TimelineView
-            key={activeId ?? "unselected"}
+            key={threadKey ?? "unselected"}
             items={displayedItems}
             compactBuffer={compactBuffer}
             liveCompact={timeline.liveCompact}
-            threadKey={activeId != null ? String(activeId) : undefined}
-            scrollMemoryKey={`${bfcacheId}:agent:${activeId ?? "unselected"}`}
+            threadKey={threadKey}
+            scrollMemoryKey={scrollMemoryKey}
             reloadRestore={reloadRestore}
             streamingCode={streamingCode}
             turnActive={timelineWorking}
-            activeTurnStartedAt={timeline.activeTurnStartedAt}
-            serverClockOffsetMs={timeline.serverClockOffsetMs}
-            hasMoreOlder={hasMoreOlder}
-            loadingOlder={loadingOlder}
-            readerLoadingOlder={readerLoadingOlder}
-            onLoadOlder={loadOlder}
+            activeTurnStartedAt={frozenChat ? resumed?.activeTurnStartedAt : timeline.activeTurnStartedAt}
+            serverClockOffsetMs={frozenChat ? resumed?.serverClockOffsetMs : timeline.serverClockOffsetMs}
+            hasMoreOlder={hasMoreOlder || resumed?.hasMoreOlder}
+            loadingOlder={loadingOlder || (resumed?.hasMoreOlder && resumed.loadingOlder)}
+            readerLoadingOlder={readerLoadingOlder || resumed?.readerLoadingOlder}
+            scrollToBottomSignal={sendScrollSignal}
+            onLoadOlder={pageOlder}
             onLoadAround={timeline.loadAround}
             onCancelBackgroundLoadOlder={cancelBackgroundOlderLoad}
-            loading={isLoading || (agentsLoading && activeId === null)}
+            loading={(isLoading && !resumed?.available) || resumed?.loading === true || ((agentsLoading || liveRoster?.loading === true) && selectedAddress === null)}
             maxWidthCss={contentColumnMaxWidth}
             onOpeningShown={onOpeningShown}
-            reveal={openedQuiet ? NO_UNREAD_REVEAL : seenReveal}
-            onQuote={acceptQuote}
+            onReadingTail={resumed?.onReadingTail}
+            reveal={openedQuiet || liveItems?.length ? NO_UNREAD_REVEAL : seenReveal}
+            quoteAgent={resumed?.agent}
+            onQuote={resumed?.available || !frozenChat ? acceptQuote : undefined}
             bottomOverlayHeight={bottomOverlayHeight}
           />
           <HeaderBar
             label={activeLabel}
-            onUnhide={onUnhide}
+            onUnhide={resumed?.unhide ?? onUnhide}
             onOpenSidebar={() => store.setMobileSidebarOpen(true)}
             sidebarCollapsed={sidebar.collapsed}
             alerts={alerts}
-            mobileAttentionCount={breakpoint.isNarrow ? mobileAttention.count : 0}
-            mobileAttentionState={breakpoint.isNarrow ? mobileAttention.state : "ready"}
+            mobileAttentionCount={showMobileAttention ? mobileAttention.count : undefined}
+            mobileAttentionState={showMobileAttention ? mobileAttention.state : undefined}
             onToggleSidebar={() => {
               if (isNarrow) store.setMobileSidebarOpen(true);
               else sidebar.setCollapsed(!sidebar.collapsed);
             }}
             maxWidthCss={contentColumnMaxWidth}
             pinnedRight={
-              isLarge && activeId != null && !contextPanelOpen ? (
+              isLarge && contextAvailable && !contextPanelOpen ? (
                 <ContextPanelToggle open={false} onToggle={openContextPanel} />
               ) : null
             }
           >
-            {contextAvailable && <ContextPanelToggle open={false} onToggle={openContextPanel} />}
+            {!isLarge && contextAvailable && <ContextPanelToggle open={false} onToggle={openContextPanel} />}
           </HeaderBar>
           <div
             ref={dockSlotRef}
@@ -677,7 +772,7 @@ function HomeContent({
             >
               <PendingStrip
                 items={visiblePendingMessages}
-                sendingChat={visibleSendingChat}
+                owner={resumed}
                 deliveringBatch={deliveringBatch}
                 maxWidthCss={composerMaxWidth}
               />
@@ -691,17 +786,39 @@ function HomeContent({
                 </p>
               )}
               <div className="relative">
-                {activeId !== null && <PendingQuestions key={activeId} agentId={activeId} questions={pendingQuestions} failed={questions.error} maxWidthCss={composerMaxWidth} />}
+                {resumed?.status}
+                {resumed?.answerQuestions && resumed.replaceQuestions && resumed.refreshQuestions && (
+                  <QuestionPanel
+                    key={`${resumed.agent}:${resumed.generation}`}
+                    agentId={`${resumed.agent}:${resumed.generation}`}
+                    questions={resumed.pendingQuestions ?? []} failed={resumed.questionsFailed === true}
+                    maxWidthCss={composerMaxWidth} answer={resumed.answerQuestions}
+                    onSettled={resumed.refreshQuestions} onChanged={resumed.replaceQuestions}
+                    answerable={resumed.canSend}
+                  />
+                )}
+                {!frozenChat && activeId !== null && <PendingQuestions key={activeId} agentId={activeId} questions={pendingQuestions} failed={questions.error} maxWidthCss={composerMaxWidth} />}
                 <Composer
+                  key={resumed ? `${resumed.agent}:${resumed.generation}` : undefined}
+                  draftAddress={activeId === null ? resumed?.agent : undefined}
                   diagnostics={diagnostics}
+                  quoteAddress={resumed?.agent}
                   quoteSelection={quoteSelection}
+                  supportsRichDelivery={resumed === undefined}
+                  ownerUploads={resumed?.attachmentUploads}
+                  canSend={resumed?.canSend}
                   maxWidthCss={composerMaxWidth}
                   mode={composerMode}
-                  emptyConversation={activeId !== null && sourceReady && !timeline.historyUnmigrated && !timelineError &&
+                  emptyConversation={(resumed?.available === true || (activeId !== null && sourceReady && !timeline.historyUnmigrated && !timelineError)) &&
                     !timelineWorking && !hasMoreOlder && displayedItems.length === 0 &&
-                    visiblePendingMessages.length === 0 && visibleSendingChat === null && pendingQuestions.length === 0}
-                  onSend={handleSend}
-                  onStop={handleStop}
+                    visiblePendingMessages.length === 0 && pendingQuestions.length === 0 && !resumed?.pendingQuestions?.length}
+                  onSend={(content, files, key, quote) => {
+                    setSendScrollSignal((count) => count + 1);
+                    return resumed
+                      ? resumed.submit(content, files, key, quote)
+                      : handleSend(content, files, key, quote && !isOwnerQuote(quote) ? quote : undefined);
+                  }}
+                  onStop={resumed?.stop ?? handleStop}
                   stageQueue={stageQueue}
                   onDeliveringBatchChange={setDeliveringBatch}
                   onUploadError={handleUploadError}
@@ -710,14 +827,15 @@ function HomeContent({
                   suggestions={replySuggestion?.suggestions}
                   suggestionOfferId={replySuggestion?.offer_id}
                 >
-                  <UploadButton
-                    agentId={activeId}
+                  {(!frozenChat || resumed?.attachmentUploads) && <UploadButton
+                    agentId={frozenChat ? null : activeId}
+                    enabled={frozenChat ? resumed?.canSend : undefined}
                     onUpload={uploadHandler}
                     uploading={false}
                     progress={0}
                     count={0}
                     error={uploadError}
-                  />
+                  />}
                 </Composer>
               </div>
             </div>

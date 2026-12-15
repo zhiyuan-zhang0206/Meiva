@@ -8,6 +8,7 @@ import re
 
 SCOPE_HEADER = "Idempotency-Scope"
 PRINCIPAL_SCOPE = "principal-v1"
+NODE_SEND_OPERATION_PREFIX = "node-send-v2:"
 _STORAGE_PREFIX = "principal-v1:"
 
 

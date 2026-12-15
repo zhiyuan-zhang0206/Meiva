@@ -121,6 +121,22 @@ def enqueue_message(conn: Connection, message: AgentMessage) -> QueuedAgentMessa
     return QueuedAgentMessage(message.source, message.target, message.operation_key, receipt)
 
 
+def has_pending_messages(conn: Connection) -> bool:
+    if (
+        conn.execute("""
+        SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'agent_message_outbox'
+    """).fetchone()
+        is None
+    ):
+        return False
+    return (
+        conn.execute("""
+        SELECT 1 FROM agent_message_outbox WHERE inbox_id IS NULL LIMIT 1
+    """).fetchone()
+        is not None
+    )
+
+
 def pending_batch(conn: Connection, source: UUID, *, limit: int) -> list[AgentMessage]:
     rows = conn.execute(
         """

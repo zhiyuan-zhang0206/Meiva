@@ -84,9 +84,16 @@ describe("readable execution labels", () => {
   });
 
   it("formats effort without changing its wire value", () => {
+    expect(reasoningEffortLabel("none")).toBe("None");
+    expect(reasoningEffortLabel("minimal")).toBe("Minimal");
+    expect(reasoningEffortLabel("low")).toBe("Low");
+    expect(reasoningEffortLabel("medium")).toBe("Medium");
     expect(reasoningEffortLabel("high")).toBe("High");
     expect(reasoningEffortLabel("xhigh")).toBe("Extra High");
+    expect(reasoningEffortLabel("extra_high")).toBe("Extra High");
+    expect(reasoningEffortLabel("max")).toBe("Max");
     expect(reasoningEffortLabel("ultra")).toBe("Ultra");
+    expect(reasoningEffortLabel("very_high")).toBe("Very High");
   });
 });
 

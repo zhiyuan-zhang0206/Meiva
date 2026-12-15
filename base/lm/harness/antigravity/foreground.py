@@ -9,7 +9,6 @@ from itertools import combinations
 from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.antigravity.acp import (
     PlannerRowCodec,
-    ToolCall,
     content_text,
 )
 from base.lm.harness.antigravity.acp import (
@@ -26,9 +25,14 @@ from base.lm.harness.antigravity.mapping import (
     planner_tokens,
     text_update,
 )
-from base.lm.harness.antigravity.subagents import INVOKE_SUBAGENT
-from base.lm.harness.antigravity.transcript.input_store import received_keys
-from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot, projected_block_key
+from base.lm.harness.antigravity.transcript.input_store import (
+    received_keys,
+)
+from base.lm.harness.antigravity.transcript.snapshot import (
+    TranscriptSnapshot,
+    make_record_projection,
+    projected_block_key,
+)
 from base.lm.harness.antigravity.transport import AgyTransport
 from base.lm.harness.base_session import ActiveTurn
 from base.lm.harness.delivery import DeliveryLedger, InputPhase
@@ -36,11 +40,10 @@ from base.lm.harness.engine import ForegroundStallProof
 from base.lm.harness.events import (
     AssistantText,
     BridgeEvent,
+    ProviderRecordProjection,
     ReasoningDelta,
     ReasoningText,
     TextDelta,
-    ToolResult,
-    ToolUse,
     TurnCompleted,
     Usage,
 )
@@ -322,6 +325,8 @@ class PromptTurn:
     interrupted: bool = False
     text: list[str] = field(default_factory=list[str])
     verified_steps: tuple[Usage, ...] | None = None
+    _verified_rows: tuple[PlannerRow, ...] = ()
+    _verified_base: int = 0
     _verified_text: tuple[str, ...] = ()
     _verified_usage_partial: bool = False
     _projection_degraded: bool = False
@@ -329,13 +334,35 @@ class PromptTurn:
     _unseen_unkeyed: list[str] = field(default_factory=list[str])
     _stop_text: _StopText = _StopText()
     requires_output_attribution: bool = True
+    capture_record_projection: bool = False
 
     @property
     def open_for_wait_probe(self) -> bool:
         return self.stop_reason is None and not self.ticket.interrupt_requested
 
+    def project_output(
+        self,
+        update: dict[str, object],
+        update_tool: Callable[[dict[str, object], str | None], None],
+        *,
+        finished: bool = False,
+        block: str | None = None,
+        foreground_record: bool = False,
+    ) -> Iterator[BridgeEvent]:
+        if update.get("sessionUpdate") in ("tool_call", "tool_call_update"):
+            update_tool(update, block)
+        else:
+            yield from self.project_text(
+                update, finished=finished, block=block, foreground_record=foreground_record
+            )
+
     def project_text(
-        self, update: dict[str, object], *, finished: bool, block: str | None
+        self,
+        update: dict[str, object],
+        *,
+        finished: bool,
+        block: str | None,
+        foreground_record: bool = False,
     ) -> Iterator[BridgeEvent]:
         kind = update.get("sessionUpdate")
         text = content_text(update.get("content"))
@@ -346,7 +373,12 @@ class PromptTurn:
             if block is not None and self.text:
                 yield from self.flush_text()
             self.text.append(text)
-            yield TextDelta(self.ticket.turn_id, text, block)
+            yield TextDelta(
+                self.ticket.turn_id,
+                text,
+                block,
+                reply_evidence="agy_foreground_record" if foreground_record else None,
+            )
             if finished:
                 yield from self.flush_text(block=block)
         elif kind == "agent_thought_chunk":
@@ -361,13 +393,20 @@ class PromptTurn:
 
     def projected_frames(
         self, projection: OutputProjection, transcript: TranscriptSnapshot
-    ) -> Iterator[tuple[dict[str, object], bool, str | None]]:
+    ) -> Iterator[tuple[dict[str, object], bool, str | None, bool, str | None]]:
         rows = transcript.rows
         offsets = transcript.offsets[projection.offset :]
+        if self.capture_record_projection:
+            transcript.persist_bindings()
         self.prove_projection(projection, rows)
         for item in projection.project(rows):
             if item.input_key in self.keys:
-                yield item.frame, item.text_finished, projected_block_key(offsets, item.evidence)
+                block = projected_block_key(offsets, item.evidence)
+                foreground_record = (
+                    self.requires_output_attribution and block is not None and item.direct_reply
+                )
+                record_input_key = item.record_input_key if self.capture_record_projection else None
+                yield item.frame, item.text_finished, block, foreground_record, record_input_key
 
     def needs_output_proof(self, projection: OutputProjection, reason: str) -> bool:
         return self.requires_output_attribution or (
@@ -471,6 +510,8 @@ class PromptTurn:
         scope_size: int,
     ) -> None:
         projection.confirm_span(span, excluded)
+        self._verified_rows = span
+        self._verified_base = projection.offset
         self.verified_steps = tuple(planner_tokens(step.row) for step in span)
         self._verified_text = tuple(text for _, text in _planner_text(span))
         self._verified_usage_partial = len(span) + len(excluded) < scope_size or not all(
@@ -680,7 +721,7 @@ class PromptTurn:
 
     def complete(
         self,
-        rows: list[dict[str, object]],
+        transcript: TranscriptSnapshot,
         reason: str,
         session_id: str | None,
         monotonic_now: float,
@@ -690,7 +731,7 @@ class PromptTurn:
         parts = self._verified_text or ticket.parts
         final = parts[-1] if parts else ""
         bill = bill_prompt(
-            rows[self.transcript_offset :],
+            transcript.rows[self.transcript_offset :],
             self.keys,
             final,
             self.reports,
@@ -718,40 +759,18 @@ class PromptTurn:
             permission_denials=tuple(ticket.denials),
             steps=bill.steps,
             generation=generation,
+            record_projection=self._record_projection(transcript),
         )
 
-
-@dataclass(slots=True)
-class ToolUpdates:
-    calls: dict[str, ToolCall] = field(default_factory=dict[str, ToolCall])
-
-    def __contains__(self, tool_id: str) -> bool:
-        return tool_id in self.calls
-
-    def clear(self) -> None:
-        self.calls.clear()
-
-    def update(
-        self, frame: dict[str, object], turn_id: str | None, *, block: str | None = None
-    ) -> Iterator[ToolUse | ToolResult]:
-        tool_id = frame.get("toolCallId")
-        if not isinstance(tool_id, str) or frame.get("name") == INVOKE_SUBAGENT:
-            return
-        call = self.calls.get(tool_id)
-        if call is None:
-            if turn_id is None or frame.get("sessionUpdate") != "tool_call":
-                return
-            call = ToolCall.from_update(frame, turn_id=turn_id, tool_id=tool_id, block=block)
-            self.calls[tool_id] = call
-            yield call.use
-        if (result := call.result(frame)) is not None:
-            del self.calls[tool_id]
-            yield result
-
-    def cancel(self, turn_id: str) -> Iterator[ToolResult]:
-        for tool_id, call in tuple(self.calls.items()):
-            if call.use.turn_id == turn_id:
-                del self.calls[tool_id]
-                yield ToolResult(
-                    turn_id, tool_id, is_error=True, content="Cancelled", block=call.use.block
-                )
+    def _record_projection(self, transcript: TranscriptSnapshot) -> ProviderRecordProjection | None:
+        span = self._verified_rows
+        if (
+            not self.capture_record_projection
+            or self._projection_degraded
+            or not span
+            or self.stop_reason == "cancelled"
+            or transcript.file_id is None
+        ):
+            return None
+        rows = tuple((step.input_key, step.input_index, step.index) for step in span)
+        return make_record_projection(transcript, self.keys, self._verified_base, rows)

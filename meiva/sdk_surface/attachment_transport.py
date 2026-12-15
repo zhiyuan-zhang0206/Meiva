@@ -8,9 +8,13 @@ registering turn. The SDK keeps no buffer of its own.
 
 from __future__ import annotations
 
+import os
+from collections.abc import Mapping
 from pathlib import Path
 
+from base.agents.incarnation.owner_sdk import OwnerSDKClient, OwnerSDKError
 from base.host.boundary.json_values import is_object_dict
+from base.host.env.agent_env import OWNER_SCHEDULE_SDK_SOCKET_ENV, OWNER_SDK_SOCKET_ENV
 from base.lm.catalog import ModelCatalog
 from base.paths.expand import expand_home
 from meiva.sdk_surface import process_context
@@ -98,3 +102,31 @@ def register(path: str | Path, *, label: str | None, base: Path, user_home: Path
         in_turn=True,
     )
     record_media(process_context.get_state_update(), entry)
+
+
+def node_owner_client() -> OwnerSDKClient | None:
+    configured = os.environ.get(OWNER_SDK_SOCKET_ENV)
+    return None if configured is None else OwnerSDKClient(Path(configured))
+
+
+def owner_process_environ() -> Mapping[str, str]:
+    return dict(os.environ)
+
+
+def node_schedule_client() -> OwnerSDKClient | None:
+    configured = os.environ.get(OWNER_SCHEDULE_SDK_SOCKET_ENV)
+    if configured is None:
+        return None
+    if not configured:
+        raise OwnerSDKError("this owner schedule has no SDK authority")
+    return OwnerSDKClient(Path(configured))
+
+
+def send_schedule_message(target: object, content: str, *, operation_key: str | None) -> bool:
+    client = node_schedule_client()
+    if client is None:
+        return False
+    if operation_key is not None or type(target) is not int:
+        raise ValueError("schedule messages require an approved numeric Agent destination")
+    client.send_from_schedule(target, content)
+    return True

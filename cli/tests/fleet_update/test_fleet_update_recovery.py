@@ -103,14 +103,14 @@ def test_the_recovery_starts_with_the_operators_explicit_selection(
 ) -> None:
     cluster, run = env
     cluster.stop_fails["gw"] = 1
-    assert run("down", "--only-service", "gateway", "--only-service", "agent-host") == 1
+    assert run("down", "--only-service", "gate", "--only-service", "agent-host") == 1
     starts = [
         command
         for _alias, command in cluster.commands
         if 'meiva" start' in command or "launchctl bootstrap" in command
     ]
     assert len(starts) == 3
-    assert all("--only-service gateway --only-service agent-host" in command for command in starts)
+    assert all("--only-service gate --only-service agent-host" in command for command in starts)
 
 
 def test_an_unreadable_host_does_not_abort_recovery_or_replace_the_stop_failure(

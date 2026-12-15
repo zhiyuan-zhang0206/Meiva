@@ -11,6 +11,8 @@ from dataclasses import dataclass, replace
 # re-delivery. Validation happens here, once, at the boundary: an adapter never sees an input that
 # has no key, no content, or an image the protocol cannot carry, and it never repairs one.
 # meiva:link base/lm/harness/docs/delivery.md
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+MAX_INPUT_IMAGE_BYTES = 15 * 1024 * 1024
 IMAGE_MIME_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp"})
 
 

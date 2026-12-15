@@ -114,11 +114,15 @@ def image_dimensions(path: Path) -> tuple[int, int] | None:
     return _oriented_size(width, height, orientation)
 
 
-def image_dimensions_from_bytes(data: bytes) -> tuple[int, int] | None:
+def image_dimensions_from_bytes(
+    data: bytes, *, expected_mime: str | None = None
+) -> tuple[int, int] | None:
     from PIL import Image, UnidentifiedImageError
 
     try:
         with Image.open(BytesIO(data)) as image:
+            if expected_mime is not None and image.get_format_mimetype() != expected_mime:
+                return None
             width, height = image.size
             orientation = image.getexif().get(_EXIF_ORIENTATION_TAG)
     except (Image.DecompressionBombError, OSError, UnidentifiedImageError, ValueError):

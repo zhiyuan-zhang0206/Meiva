@@ -26,9 +26,8 @@
 # what a pause action tolerates) and the claim path's instant wake is untouched. A
 # restart adds its grace to that (`pending_interrupt_reason`).
 #
-# Container/eval mode has no inbound queue (pool None); subscribe_interrupt then yields an event
-# that never fires, so the wrapped action runs uninterruptibly, as it did before the watcher
-# existed.
+# The watcher can also use the admitted Native turn's durable stop authority. Container or eval
+# execution with neither an admitted turn nor an inbound queue runs uninterruptibly.
 # meiva:link agent/graph/docs/turn-interrupts.md
 
 import asyncio
@@ -66,7 +65,7 @@ from .diagnostics import awaiter_chain_lines
 # keep polling. Exit sets `stop` before cancelling; the survivor ends at its next loop check, and
 # because it holds no shared resource even that lingering poll is harmless.
 async def watch_for_interrupt(
-    pool: AsyncConnectionSource,
+    pool: AsyncConnectionSource | None,
     event: InterruptEvent,
     agent_id: int,
     stop: asyncio.Event,
@@ -83,7 +82,10 @@ async def watch_for_interrupt(
                 event.set_request(request)
                 return
             reason = None
-        elif (command := await pending_interrupt(pool, agent_id, scope=scope)) is not None:
+        elif (
+            pool is not None
+            and (command := await pending_interrupt(pool, agent_id, scope=scope)) is not None
+        ):
             reason, command_id = command.reason, command.command_id
         else:
             reason = None
@@ -118,7 +120,9 @@ class _OwnedWatch:
         self.late = False
         self.retained_at = 0.0
 
-    async def run(self, pool: AsyncConnectionSource, poll_s: float, scope: InterruptScope) -> None:
+    async def run(
+        self, pool: AsyncConnectionSource | None, poll_s: float, scope: InterruptScope
+    ) -> None:
         cancelled = False
         try:
             await watch_for_interrupt(
@@ -201,8 +205,8 @@ class _OwnedWatch:
 
 # meiva:note
 # RAII watch for a durable interrupt or aged restart on this agent, owned by the hosted
-# service. Yields the event the node races its work against. With `pool` None (container/eval, no
-# inbound queue) the event never fires and the wrapped action runs uninterruptibly. On exit
+# service. Yields the event the node races its work against. With neither a pool nor an admitted
+# Native turn, the event never fires and the wrapped action runs uninterruptibly. On exit
 # (completion, exception or cancel) the watcher is stopped and cancelled; if it does not unwind
 # within `exit_timeout_s`, its original service keeps the task through stop/join before pool
 # close. An unknown in-flight failure reaches the caller; a late failure is reported immediately
@@ -224,7 +228,7 @@ async def subscribe_interrupt(
     scope: InterruptScope = InterruptScope.ALL,
 ) -> AsyncGenerator[InterruptEvent]:
     event = InterruptEvent()
-    if pool is None:
+    if pool is None and (resources is None or resources.native_turn is None):
         yield event
         return
     if resources is None:

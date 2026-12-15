@@ -1,9 +1,6 @@
 # meiva:note
-# The heartbeat belongs to the gateway capability, whatever its settings flag says.
-#
-# Whether the flag keeps it off the start roster, and the reason the diagnostic view shows, is
-# decided by `services.supervision.roster.gate_plan` and tested there over values; this file owns
-# only which capability the roster scopes the heartbeat to.
+# The retired `heartbeat` service is absent from the PG-free roster, while surviving
+# gateway-only and runner-only services stay scoped to their respective capability sets.
 
 
 from base.cluster.machine import MachineIdentityReader
@@ -26,9 +23,15 @@ def _annotated_sessions(role: str, *, machine: MachineIdentityReader) -> set[str
     }
 
 
-def test_heartbeat_is_a_gateway_service(command_machine: MachineIdentityReader) -> None:
-    assert "heartbeat" in _annotated_sessions("gateway", machine=command_machine)
-
-
-def test_heartbeat_is_never_an_agent_runner_service(command_machine: MachineIdentityReader) -> None:
+def test_heartbeat_is_retired_from_both_rosters(command_machine: MachineIdentityReader) -> None:
+    assert "heartbeat" not in _annotated_sessions("gateway", machine=command_machine)
     assert "heartbeat" not in _annotated_sessions("agent-runner", machine=command_machine)
+
+
+def test_surviving_services_keep_capability_scoping(command_machine: MachineIdentityReader) -> None:
+    gateway_sessions = _annotated_sessions("gateway", machine=command_machine)
+    runner_sessions = _annotated_sessions("agent-runner", machine=command_machine)
+    assert {"gate", "frontend", "memory-indexer", "memory-search"} <= gateway_sessions
+    assert {"gate", "frontend", "memory-indexer", "memory-search"}.isdisjoint(runner_sessions)
+    assert "agent-host" in runner_sessions
+    assert "agent-host" not in gateway_sessions

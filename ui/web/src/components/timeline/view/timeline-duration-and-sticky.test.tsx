@@ -1,5 +1,7 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { agentSource } from "@/lib/format/inbound-source";
+
 import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, makeItem, render, revealCollapsedCards, setUserSettings, timelineLayout } from "./timeline-test-mock";
 vi.mock("@/components/content/markdown", () => ({ ChatMarkdown: ChatMarkdownMock }));
 vi.mock("@/components/ui/scroll-area", () => ({ ScrollArea: ScrollAreaMock }));
@@ -947,4 +949,44 @@ describe("TimelineView header scrolling scope", () => {
     expect(screen.getByText("Human message")).toBeDefined();
     expect(screen.getByText("Agent reply")).toBeDefined();
   });
+});
+
+it("renders zero-step Owner prompts as a human bubble followed by Working", () => {
+  const prompt = {
+    ...makeItem({ kind: "inbound_chat", source: "user", item_id: "h10.0", payload: "hello" }),
+    ownerWorkTurn: { id: "owner-1", active: true, startedAt: null, endedAt: null },
+  };
+  render(<TimelineView items={[prompt]} turnActive />);
+  const bubble = screen.getByTestId("user-message-bubble");
+  const header = screen.getByTestId("pending-live-activity-window");
+  expect(bubble.textContent).toBe("hello");
+  expect(header.textContent).toBe("Working");
+  expect(bubble.compareDocumentPosition(header) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it("keeps the running Agent card in the merged work block and settles the complete span", () => {
+  const now = Date.now();
+  const prior = {
+    ...makeItem({ kind: "inbound_chat", source: "schedule", item_id: "h10.0", payload: "Schedule" }),
+    ownerWorkTurn: { id: "owner-1", active: false, startedAt: new Date(now - 180_000).toISOString(), endedAt: new Date(now - 120_000).toISOString() },
+  };
+  const sender = "agent:0190a000-0000-7000-8000-00000000f00f";
+  const running = {
+    ...makeItem({ kind: "inbound_chat", source: agentSource(sender, "Gateway Sessions", "9934"), item_id: "h11.0", payload: "Message" }),
+    ownerWorkTurn: { id: "owner-2", active: true, startedAt: new Date(now - 60_000).toISOString(), endedAt: null },
+  };
+  const queued = {
+    ...makeItem({ kind: "inbound_chat", source: sender, item_id: "h12.0", payload: "Queued" }),
+    ownerWorkTurn: { id: "owner-3", active: false, startedAt: null, endedAt: null },
+  };
+  const { rerender } = render(<TimelineView items={[prior, running, queued]} turnActive />);
+  expect(screen.getAllByTestId("turn-toggle")).toHaveLength(1);
+  expect(screen.getByTestId("turn-toggle").textContent).toContain("Working for 3m");
+  revealCollapsedCards();
+  const card = screen.getByText("Gateway Sessions");
+  expect(card.closest("[data-virtual-group]")).toBe(screen.getByTestId("turn-toggle").closest("[data-virtual-group]"));
+  const settled = { ...running, ownerWorkTurn: { ...running.ownerWorkTurn, active: false, endedAt: new Date(now).toISOString() } };
+  rerender(<TimelineView items={[prior, settled, queued]} />);
+  expect(screen.getAllByTestId("turn-toggle")).toHaveLength(1);
+  expect(screen.getByTestId("turn-toggle").textContent).toContain("Worked for 3m");
 });

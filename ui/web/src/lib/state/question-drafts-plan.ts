@@ -13,18 +13,18 @@ export interface QuestionDraft {
 export const EMPTY_DRAFT: QuestionDraft = { optionIds: [], text: "", comment: "" };
 
 export type AgentQuestionDrafts = Readonly<Partial<Record<number, QuestionDraft>>>;
-export type QuestionDrafts = Readonly<Partial<Record<number, AgentQuestionDrafts>>>;
+export type QuestionDrafts = Readonly<Partial<Record<string | number, AgentQuestionDrafts>>>;
 
 export function withDraft(
   all: QuestionDrafts,
-  agentId: number,
+  agentId: string | number,
   questionId: number,
   draft: QuestionDraft,
 ): QuestionDrafts {
   return { ...all, [agentId]: { ...all[agentId], [questionId]: draft } };
 }
 
-function withoutAgent(all: QuestionDrafts, agentId: number): QuestionDrafts {
+function withoutAgent(all: QuestionDrafts, agentId: string | number): QuestionDrafts {
   const { [agentId]: _dropped, ...rest } = all;
   return rest;
 }
@@ -32,7 +32,7 @@ function withoutAgent(all: QuestionDrafts, agentId: number): QuestionDrafts {
 // meiva:note
 // Keep only the entries of `keep` for one agent; an agent left with none disappears. An answered
 // question and one that is no longer open leave no draft behind.
-function keeping(all: QuestionDrafts, agentId: number, keep: (questionId: number) => boolean): QuestionDrafts {
+function keeping(all: QuestionDrafts, agentId: string | number, keep: (questionId: number) => boolean): QuestionDrafts {
   const current = all[agentId];
   if (current === undefined) return all;
   const kept = Object.entries(current).filter(([id]) => keep(Number(id)));
@@ -41,10 +41,10 @@ function keeping(all: QuestionDrafts, agentId: number, keep: (questionId: number
   return { ...all, [agentId]: Object.fromEntries(kept) };
 }
 
-export function withoutQuestions(all: QuestionDrafts, agentId: number, ids: readonly number[]): QuestionDrafts {
+export function withoutQuestions(all: QuestionDrafts, agentId: string | number, ids: readonly number[]): QuestionDrafts {
   return keeping(all, agentId, (id) => !ids.includes(id));
 }
 
-export function onlyOpen(all: QuestionDrafts, agentId: number, openIds: readonly number[]): QuestionDrafts {
+export function onlyOpen(all: QuestionDrafts, agentId: string | number, openIds: readonly number[]): QuestionDrafts {
   return keeping(all, agentId, (id) => openIds.includes(id));
 }

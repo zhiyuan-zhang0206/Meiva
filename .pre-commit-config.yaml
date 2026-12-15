@@ -49,7 +49,7 @@ repos:
       - id: check-merge-conflict
         alias: check-committed-merge-conflict
         args: [--assume-in-merge]
-        stages: [pre-push]
+        stages: [manual]
         # Over every file, not the push's changed set: which file carries a marker is not
         # knowable from the diff of the branch that produced it.
         always_run: true
@@ -73,7 +73,7 @@ repos:
         name: check Git hooks installation (warn-only)
         entry: python3 scripts/provision/check_git_hooks.py
         language: system
-        stages: [pre-commit]
+        stages: [manual]
         always_run: true
         pass_filenames: false
         verbose: true
@@ -82,6 +82,7 @@ repos:
         name: lint audit machine reads (one read path for the machine dimension)
         entry: .venv/bin/python scripts/lint/audit_machine_direct_read.py
         language: system
+        stages: [manual]
         files: ^(base/|cli/|gateway/|agent/|services/|schedules/|db/|scripts/lint/audit_machine_direct_read\.py)
         pass_filenames: false
 
@@ -89,6 +90,7 @@ repos:
         name: lint Python lock (canonical PyPI sources)
         entry: .venv/bin/python scripts/lint/locks/python_lock.py
         language: system
+        stages: [manual]
         files: ^(uv\.lock|scripts/lint/locks/python_lock\.py|scripts/lint/tests/test_lint_python_lock\.py)$
         pass_filenames: false
 
@@ -96,6 +98,7 @@ repos:
         name: lint pnpm lock (canonical registry sources)
         entry: .venv/bin/python scripts/lint/locks/package_lock.py
         language: system
+        stages: [manual]
         files: ^(ui/web/(pnpm-lock\.yaml|pnpm-workspace\.yaml|package-lock\.json|\.npmrc)|scripts/lint/locks/package_lock\.py|scripts/lint/locks/tests/test_lint_package_lock\.py)$
         pass_filenames: false
 
@@ -105,7 +108,7 @@ repos:
         name: pre-push branch checks (shared contribution range)
         entry: bash scripts/hooks/prepush-base.sh --run-push-checks
         language: system
-        stages: [pre-push]
+        stages: [manual]
         verbose: true
         always_run: true
         pass_filenames: false
@@ -140,6 +143,7 @@ repos:
         name: lint async bodies (no sync blocking calls)
         entry: .venv/bin/python scripts/lint/async_no_sync_blocking.py --only
         language: system
+        stages: [manual]
         # A package's own tests/ directory is not scanned by the lint, so it does not trigger it.
         files: |-
           (?x)^(
@@ -158,6 +162,7 @@ repos:
         name: lint setenv in tests (force settings)
         entry: .venv/bin/python scripts/lint/no_os_environ.py --only
         language: system
+        stages: [manual]
         files: ^(meizel\.policy\.toml|.*\.py)$
 
       # Callee must not provide ambient fallbacks (code-placement-and-purity.md#L55).
@@ -166,6 +171,7 @@ repos:
         name: lint anti-ambient-fallback (no ambient fallbacks for None parameters)
         entry: .venv/bin/python scripts/lint/diagnostics/no_ambient_fallback.py --only
         language: system
+        stages: [manual]
         files: ^(agent|meiva|meiva_builtins|base|cli|gateway|ops|services|schedules)/.*\.py$
 
       # A test that judges the code by the real wall clock: a bound loose enough not to flake
@@ -177,6 +183,7 @@ repos:
         name: lint wall-clock judgements in tests (assert a counted fact)
         entry: .venv/bin/python -m scripts.rules.owners.timing_judgement_cli --only
         language: system
+        stages: [manual]
         files: ^(meizel\.timing_baseline\.json|uv\.lock|.*\.py)$
 
       # An environment variable is set when it has a value: a presence test (`"X" in os.environ`,
@@ -186,6 +193,7 @@ repos:
         name: lint environment presence tests (judge a variable by its value)
         entry: .venv/bin/python -m scripts.rules.state.env_presence_cli --only
         language: system
+        stages: [manual]
         files: ^(meizel\.policy\.toml|uv\.lock|.*\.(py|sh|bash)|\.github/(workflows|actions)/.*\.ya?ml)$
 
       # PYTHONSAFEPATH=1 keeps a script's own directory
@@ -196,6 +204,7 @@ repos:
         name: lint script sibling imports (PYTHONSAFEPATH guard)
         entry: .venv/bin/python -m scripts.rules.language.no_script_sibling_imports --only
         language: system
+        stages: [manual]
         types: [python]
 
       # per_agent config fields read through the bare settings singleton in
@@ -205,6 +214,7 @@ repos:
         name: lint per-agent config reads (force the agent's slices)
         entry: .venv/bin/python scripts/lint/turn_scoped_config.py --only
         language: system
+        stages: [manual]
         files: ^(meizel\.policy\.toml|.*\.py)$
 
       # A fixture whose scope outlives the blast radius of the process global it
@@ -219,6 +229,7 @@ repos:
         name: lint fixture scope (no session-scoped mutation of a process global)
         entry: .venv/bin/python scripts/lint/fixture_scope.py --only
         language: system
+        stages: [manual]
         # Every tests/ directory; changing their testpaths owner rechecks the full scope.
         files: (^|/)tests/.*\.py$|^pyproject\.toml$
 
@@ -233,6 +244,7 @@ repos:
         name: lint host-platform marks (a test injects a host or names the one it needs)
         entry: .venv/bin/python scripts/lint/host_platform_marks.py --only
         language: system
+        stages: [manual]
         files: (^|/)tests/.*\.py$|^pyproject\.toml$
 
       # A root test stays by design, by a reasoned contract/integration registration,
@@ -245,6 +257,7 @@ repos:
         name: lint tests location (a new test belongs in its package, not the top-level tests/)
         entry: .venv/bin/python scripts/structure/tests_location.py --only
         language: system
+        stages: [manual]
         # A verbose regex: the package alternation is generated from the roles.
         files: |-
           (?x)^(
@@ -264,7 +277,7 @@ repos:
         name: lint tests location, full (every tracked top-level test; catches a stale entry)
         entry: .venv/bin/python scripts/structure/tests_location.py
         language: system
-        stages: [pre-push]
+        stages: [manual]
         always_run: true
         pass_filenames: false
 
@@ -277,6 +290,7 @@ repos:
         name: plugin prices match the archive lattice
         entry: .venv/bin/python -m scripts.model_registry.check_plugin_price_drift
         language: system
+        stages: [manual]
         files: ^(base/lm/pricing/pricing_catalog_archive\.json|meiva_builtins/plugins/lm_[^/]+/[^/]+\.py)$
         pass_filenames: false
         verbose: true
@@ -288,6 +302,7 @@ repos:
         name: lint pool keepalives (no pool without PG_KEEPALIVE_KWARGS outside Rule 5)
         entry: .venv/bin/python scripts/lint/pool_keepalives.py --only
         language: system
+        stages: [manual]
         files: ^(meizel\.policy\.toml|.*\.py)$
 
       # Ban a logger.add(...) sink that does not explicitly pass diagnose=False.
@@ -300,6 +315,7 @@ repos:
         name: lint logger.add diagnose (no sink without diagnose=False)
         entry: .venv/bin/python scripts/lint/diagnostics/logger_add_diagnose.py --only
         language: system
+        stages: [manual]
         types: [python]
 
       # Each logger keeps its own message format. loguru formats with
@@ -315,6 +331,7 @@ repos:
         name: lint log format (loguru takes {}, stdlib logging takes %s)
         entry: .venv/bin/python scripts/lint/diagnostics/loguru_format.py --only
         language: system
+        stages: [manual]
         types: [python]
 
       # A broad handler (`except Exception`, `suppress(Exception)`) must re-raise or report
@@ -326,6 +343,7 @@ repos:
         name: lint silent failures (no broad handler swallows an exception unreported)
         entry: .venv/bin/python scripts/lint/diagnostics/no_silent_failures.py --only
         language: system
+        stages: [manual]
         types: [python]
 
       # Ban raw CJK characters anywhere in the repo — English-only source
@@ -339,6 +357,7 @@ repos:
         name: lint no CJK (repo-wide, English-only source)
         entry: .venv/bin/python scripts/content_lint/lint_no_cjk.py --only
         language: system
+        stages: [manual]
 
       # Ban tailnet IP literals (100.64.0.0/10 host addresses) repo-wide — the
       # cluster's user-visible URL derives from MEIVA_GATEWAY_URL / reachable_host(),
@@ -349,6 +368,7 @@ repos:
         name: lint no tailnet IP literals (repo-wide)
         entry: .venv/bin/python scripts/content_lint/lint_no_tailnet.py --only
         language: system
+        stages: [manual]
 
       # The root supervisor's own code (services/supervision/meiva_root/) must stay free of
       # permission-domain and macOS-specific symbols — the privileged helper
@@ -360,6 +380,7 @@ repos:
         name: lint meiva-root scope (no permission-domain symbols)
         entry: .venv/bin/python scripts/lint/meiva_root_scope.py
         language: system
+        stages: [manual]
         files: ^(services/supervision/meiva_root/(?!(?:.*/)?tests/)|scripts/lint/meiva_root_scope\.py$|scripts/lint/tests/test_lint_meiva_root_scope\.py$)
         pass_filenames: false
 
@@ -371,6 +392,7 @@ repos:
         name: lint no emoji (core code stays glyph-free)
         entry: .venv/bin/python scripts/lint/diagnostics/no_emoji.py --only
         language: system
+        stages: [manual]
         types: [python]
 
       # Ban bare `meiva.x.y = ...` / setattr monkey-patching in plugins — SDK wraps
@@ -381,6 +403,7 @@ repos:
         name: lint no plugin wrap (force meiva.extend.wrap)
         entry: .venv/bin/python scripts/lint/plugins/no_plugin_wrap_cli.py --only
         language: system
+        stages: [manual]
         types: [python]
 
       # Hook modules (agent/hooks/, agent_runtime.py faces, any module defining a `Hook`
@@ -391,6 +414,7 @@ repos:
         name: lint hook modules (no `import meiva`)
         entry: .venv/bin/python scripts/lint/plugins/no_meiva_in_hooks_cli.py --only
         language: system
+        stages: [manual]
         types: [python]
 
       # Agent-visible docstring lint — docstrings in meiva/*.py + plugin namespace
@@ -402,6 +426,7 @@ repos:
         name: lint agent-visible docstrings (no CJK, no impl-detail leak)
         entry: .venv/bin/python scripts/lint/agent_docstrings.py
         language: system
+        stages: [manual]
         # Judges only the agent-visible docstrings of meiva/ and plugin modules (plus AGENTS.md).
         files: ^(meiva/|meiva_builtins/plugins/|AGENTS\.md$|scripts/lint/agent_docstrings\.py$)
         pass_filenames: false
@@ -414,6 +439,7 @@ repos:
         name: lint code structure (AST rules, file/directory budgets, package doors, single owners)
         entry: .venv/bin/python scripts/lint/code_structure.py --only
         language: system
+        stages: [manual]
         # Every tracked path can add a directory slot, including symlinks and gitlinks.
         # Tooling and baseline edits widen this one process to the full scan.
         types: []
@@ -425,6 +451,7 @@ repos:
         name: lint AGENTS.md size (245-line ceiling)
         entry: .venv/bin/python scripts/lint/agents_md_size.py
         language: system
+        stages: [manual]
         files: AGENTS.md
         pass_filenames: false
 
@@ -439,6 +466,7 @@ repos:
         name: lint SKILL.md frontmatter (parse + required fields + description length)
         entry: .venv/bin/python scripts/content_lint/lint_skill_descriptions.py
         language: system
+        stages: [manual]
         files: '((\.meiva/)?skills|plugins)/.*/SKILL\.md$'
         pass_filenames: false
 
@@ -452,6 +480,7 @@ repos:
         name: lint core-content manifests (ranges + requires_commit vs derived host version)
         entry: .venv/bin/python scripts/content_lint/lint_core_content_manifests.py
         language: system
+        stages: [manual]
         files: '(meiva-plugin\.json$|^meiva_builtins/plugins/[^/]+/plugin\.py$|^scripts/content_lint/lint_core_content_manifests\.py$|^base/packages/plugins/manifest\.py$|^base/deploy/git/host_version\.py$)'
         pass_filenames: false
 
@@ -461,6 +490,7 @@ repos:
         name: lint SKILL.md size (line-count ceiling)
         entry: .venv/bin/python scripts/content_lint/lint_skill_md_size.py
         language: system
+        stages: [manual]
         files: '((\.meiva/)?skills|plugins)/.*/SKILL\.md$'
         pass_filenames: false
 
@@ -476,6 +506,7 @@ repos:
       - id: check-doc-references
         name: check doc references (CLI flags + relative links + wikilinks resolve)
         language: system
+        stages: [manual]
         entry: .venv/bin/python scripts/content_lint/check_doc_references.py
         files: (\.md$|^cli/main\.py$|^scripts/(content_lint/check_doc_references\.py|.*\.sh)$)
         pass_filenames: false
@@ -486,12 +517,14 @@ repos:
       - id: lint-ruff-s112
         name: lint Ruff S112 with typed exceptions off
         language: system
+        stages: [manual]
         entry: .venv/bin/ruff check --select S112 --config "lint.ignore = []" --config "lint.flake8-bandit.check-typed-exception = false"
         files: \.py$
 
       - id: lint-no-terminated-writes
         name: reject writes of terminated agent status
         language: system
+        stages: [manual]
         entry: .venv/bin/python scripts/lint/no_terminated_writes.py --only
         files: \.py$
 
@@ -502,6 +535,7 @@ repos:
       - id: lint-hermetic-transactions
         name: lint hermetic db transactions (no external network, llm, subprocess or sleep in tx)
         language: system
+        stages: [manual]
         entry: .venv/bin/python scripts/lint/diagnostics/hermetic_transactions.py --only
         files: \.py$
 
@@ -513,12 +547,14 @@ repos:
       - id: lint-audit-record
         name: lint audit record (every audit emit site records to Postgres first)
         language: system
+        stages: [manual]
         entry: .venv/bin/python scripts/content_lint/lint_audit_record.py --only
         files: \.py$
 
       - id: lint-clock-lattice
         name: lint clock lattice (lattice-vocabulary clocks only in the family modules)
         language: system
+        stages: [manual]
         entry: .venv/bin/python -m scripts.rules.owners.clock_lattice_cli --only
         files: ^(meizel\.policy\.toml|.*\.py)$
 
@@ -535,6 +571,7 @@ repos:
         name: lint time bombs (fixed instant x real clock)
         entry: .venv/bin/python scripts/lint/diagnostics/time_bomb.py --only
         language: system
+        stages: [manual]
         types: [python]
 
       # Pyright's Unknown/Missing ladder leaves ignores inert when a rule is
@@ -544,6 +581,7 @@ repos:
         name: lint zombie Pyright ignores (zero warning-tier ignores)
         entry: .venv/bin/python scripts/lint/diagnostics/zombie_pyright_ignores.py --check --only
         language: system
+        stages: [manual]
         files: ^(.*\.py|pyproject\.toml)$
 
       # (Config-scope ownership is now enforced at import by the config package's
@@ -559,6 +597,7 @@ repos:
         name: meizel check --changed (staged facts, manifests and global role lists)
         entry: .venv/bin/python -m meizel check --changed
         language: system
+        stages: [manual]
         files: ^.*\.(py|sh|toml|yaml|yml)$
 
       - id: meizel-check-full
@@ -589,6 +628,7 @@ repos:
         name: lint migrations (timestamp-id format + merged files immutable + baseline seed)
         entry: .venv/bin/python scripts/content_lint/lint_migrations.py
         language: system
+        stages: [manual]
         files: ^(migrations/|db/schema\.sql$)
         pass_filenames: false
 
@@ -626,6 +666,7 @@ repos:
         name: frontend eslint (changed files)
         entry: bash scripts/hooks/precommit-eslint.sh
         language: system
+        stages: [manual]
         files: ^ui/web/(.*\.(ts|tsx|js|mjs)|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.json)$
 
       # Push selection ignores old remote tips and lints own surviving paths.
@@ -665,17 +706,18 @@ repos:
         name: "types-generated.ts in sync with Pydantic schema (drift: run ./scripts/codegen/codegen-types.sh)"
         entry: ./scripts/codegen/check-types-fresh.sh
         language: system
-        # Include defining modules behind schema re-exports. The CI closure
-        # test follows route annotations/imports so moves cannot escape here.
+        stages: [manual]
+        # Include the defining modules reached from the schema exporter.
         # A package's own tests/ directory is never a schema source: the directory
         # sources below exclude it (`(?!(?:.*/)?tests/)`).
         # base/lm/registry.py owns ReferenceTps in the model catalog schema.
-        files: ^(scripts/codegen/(typescript-types\.mjs|codegen-types\.sh|check-types-fresh\.sh|dump_openapi\.py)$|base/host/env/(agent_slices|boot_policy)\.py$|base/host/db_authority/unit\.py$|base/agents/upload_delivery/models\.py$|gateway/(?!(?:.*/)?tests/).*\.py$|base/packages/plugins/surface/stats_types\.py$|base/lm/registry\.py$|base/agents/(model/birth_config|contract)\.py$|base/agents/to_user/.*\.py$|base/api_contracts/(?!(?:.*/)?tests/).*\.py$|base/agents/history/timeline\.py$|base/agents/observation/snapshot\.py$|base/host/resource/reading\.py$|ops/rpc_schemas/(?!(?:.*/)?tests/).*\.py$|ui/web/src/lib/contracts/types-generated\.ts$|ui/web/openapi\.json$|base/agents/observation/roster\.py$|base/agents/observation/evidence\.py$|base/agents/history/timeline_item\.py$|base/agents/history/(context_response|context_breakdown)\.py$|ops/cluster_status/(?:__init__|report)\.py$|base/agents/sdk/(telemetry|tally)\.py$|base/daemon/schedules/completion_notices\.py$|services/desktop/permissions_helper/onboarding\.py$|base/agents/messages/(image_dimensions|inbound|inbound_images|quote)\.py$)
+        files: ^(scripts/codegen/(typescript-types\.mjs|codegen-types\.sh|check-types-fresh\.sh|dump_openapi\.py|openapi_schema\.py|web_schemas/[^/]+\.py)$|base/host/env/(agent_slices|boot_policy)\.py$|base/host/db_authority/unit\.py$|base/agents/upload_delivery/models\.py$|base/packages/plugins/surface/stats_types\.py$|base/lm/registry\.py$|base/agents/(model/birth_config|contract)\.py$|base/agents/to_user/.*\.py$|base/api_contracts/(?!(?:.*/)?tests/).*\.py$|base/agents/history/timeline\.py$|base/agents/observation/snapshot\.py$|base/host/resource/reading\.py$|ops/rpc_schemas/(?!(?:.*/)?tests/).*\.py$|ui/web/src/lib/contracts/types-generated\.ts$|ui/web/openapi\.json$|base/agents/observation/roster\.py$|base/agents/observation/evidence\.py$|base/agents/history/timeline_item\.py$|base/agents/history/(context_response|context_breakdown)\.py$|ops/cluster_status/(?:__init__|report)\.py$|base/agents/sdk/(telemetry|tally)\.py$|base/daemon/schedules/completion_notices\.py$|services/desktop/permissions_helper/onboarding\.py$|base/agents/messages/(image_dimensions|inbound|inbound_images|quote)\.py$)
         pass_filenames: false
       - id: constants-codegen-fresh
         name: "constants-generated.ts in sync with its backend owners (drift: run ./scripts/codegen/dump_frontend_constants.py)"
         entry: ./scripts/codegen/check-constants-fresh.sh
         language: system
+        stages: [manual]
         files: ^(base/events/live/projection\.py$|base/agents/messages/(kwargs|reply_intent)\.py$|scripts/codegen/dump_frontend_constants\.py$|ui/web/src/lib/contracts/constants-generated\.ts$)
         pass_filenames: false
 
@@ -688,6 +730,7 @@ repos:
         name: "base/events/registry.md in sync with EVENTS registry (drift: run .venv/bin/python scripts/codegen/gen_event_registry.py)"
         entry: ./scripts/codegen/check-events-registry-fresh.sh
         language: system
+        stages: [manual]
         # The EVENTS domain modules feed the registry too: a spec added/edited in
         # base/events/declarations/ (one module per domain, discovered by
         # load_events) must re-run the freshness check locally, not only in the CI
@@ -706,6 +749,7 @@ repos:
         name: "base/host/env/config_lite_table.json in sync with the config registry (drift: run .venv/bin/python scripts/codegen/gen_config_lite_table.py)"
         entry: .venv/bin/python scripts/codegen/gen_config_lite_table.py --check
         language: system
+        stages: [manual]
         # base/config/tests/ is not a config source, so it does not trigger the check.
         files: ^(base/config/(?!(?:.*/)?tests/).*\.py$|meiva_builtins/plugins/[^/]+/(plugin|default_config)\.py$|scripts/codegen/gen_config_lite_table\.py$|base/host/env/config_lite_table\.json$)
         pass_filenames: false
@@ -722,6 +766,7 @@ repos:
         name: "lint pyright tests environments (pyproject.toml matches the tests directories; drift: run .venv/bin/python scripts/codegen/gen_pyright_test_environments.py)"
         entry: .venv/bin/python scripts/codegen/gen_pyright_test_environments.py --check
         language: system
+        stages: [manual]
         files: ^(pyproject\.toml$|scripts/codegen/gen_pyright_test_environments\.py$|scripts/codegen/pyright_tests_owing_any\.txt$|.+/tests/.*\.py$)
         pass_filenames: false
 

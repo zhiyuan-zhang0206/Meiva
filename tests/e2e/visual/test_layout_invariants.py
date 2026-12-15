@@ -476,16 +476,6 @@ def test_expanded_work_block_header_sticks_until_block_end(
         context.close()
 
 
-# meiva:note
-# The sidebar footer's rule and the composer's rule are independent and never
-# aligned by design, not even at rest (rule, replacing the
-# 2026-10-29 shared-line ruling): each column sizes its own band, and a grown
-# composer leaves the footer's rule where it was (rule removed
-# the day the footer tracked the composer's published height). The gap above the
-# composer's rule is the list's share (`pb-6`, 24px) plus the composer's
-# (`pt-0.5`, 2px). The jsdom half of these contracts is in composer.test.tsx /
-# footer.test.tsx / header-bar.test.tsx — those pin the classes, these measure
-# the pixels.
 # meiva:link ui/web/src/docs/frontend-components/home-shell-chrome/bottom-rules.md
 # meiva:link ui/web/src/docs/frontend-components/home-shell-chrome/home-shell-chrome.md
 BOTTOM_RULE_VIEWPORTS = [(768, 900), (1024, 900), (1440, 900), (1920, 1080)]
@@ -619,20 +609,6 @@ def test_bottom_rule_gap_is_halved(
         ctx.close()
 
 
-# meiva:note
-# A streaming turn re-renders this surface at the turn's own pace — the 0.5 s
-# The synthetic SSE stream drives these chunks at a fixed cadence. The bottom rule
-# is the floor of the screen: chunks arriving must not move it. The stream here is
-# driven from Python (`scripted_sse`), so "after 24 chunks" is a fact about the
-# events fed rather than about a sleep, and the assertion is a distance in pixels
-# rather than a frame count.
-#
-# The second case is the one that can fail: a draft grows the composer band, and a
-# sidebar rule that follows the composer (the coupling the 2026-10-29 report
-# removed) jumps with it. Restoring `min-height: var(--composer-band-height)` on
-# the footer turns that case red; with the coupling gone the footer holds its own
-# band through the draft and through every chunk.
-#
 # meiva:link tests/e2e/visual/docs/layout-invariants.md
 STREAM_VIEWPORTS = [(1024, 900), (1440, 900)]
 STREAM_CHUNKS = 24
@@ -661,12 +637,6 @@ def _measure_bottom_rule(page: Page) -> dict[str, BottomRuleBox]:
     return cast("dict[str, BottomRuleBox]", boxes)
 
 
-# meiva:note
-# The API is stubbed even against an overridden bundle: this suite owns the
-# conversation through the scripted stream, and a live backend would answer with
-# a different one. The page is not measured until the stream reports a bound
-# handler and the seeded snapshot is on screen, so a dropped event fails loudly
-# instead of leaving the geometry an assertion about nothing.
 # meiva:link tests/e2e/visual/docs/layout-invariants.md
 def _open_scripted_stream(
     playwright_browser: Browser, width: int, height: int, base_url: str

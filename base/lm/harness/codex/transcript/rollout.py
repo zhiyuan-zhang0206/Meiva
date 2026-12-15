@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import shlex
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from urllib.parse import unquote, urlparse
 
-from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.codex.transcript.clock import iso_at, parse_iso_ms
 from base.lm.harness.codex.transcript.errors import MissingFieldError, UnknownValueError
 from base.lm.harness.codex.transcript.items import (
@@ -203,6 +203,40 @@ def _message(payload: Obj, at: Stamp, record: str) -> list[AnyEntry]:
             opens_turn=False,
         )
     ]
+
+
+def user_response_mirrors(
+    response: Mapping[str, object], submitted: Mapping[str, object], turn_id: str
+) -> bool:
+    if response.get("turn_id", turn_id) != turn_id:
+        return False
+    metadata = response.get("internal_chat_message_metadata_passthrough")
+    if is_object_dict(metadata) and metadata.get("turn_id", turn_id) != turn_id:
+        return False
+    if response.get("client_id", submitted.get("client_id")) != submitted.get("client_id"):
+        return False
+    raw = _user_content(response.get("content"), text_kind="input_text", image_kind="input_image")
+    native = _user_content(submitted.get("content"), text_kind="text", image_kind="image")
+    return raw is not None and raw == native
+
+
+def _user_content(
+    content: object, *, text_kind: str, image_kind: str
+) -> list[tuple[str, str]] | None:
+    if not is_object_list(content):
+        return None
+    blocks: list[tuple[str, str]] = []
+    for part in content:
+        if not is_object_dict(part):
+            return None
+        match part.get("type"):
+            case kind if kind == text_kind and isinstance(value := part.get("text"), str):
+                blocks.append(("text", value))
+            case kind if kind == image_kind and isinstance(value := part.get("image_url"), str):
+                blocks.append(("image", value))
+            case _:
+                return None
+    return blocks
 
 
 def _is_subagent_notification(payload: Obj) -> bool:

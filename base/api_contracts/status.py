@@ -10,11 +10,14 @@ ServiceItem, ...) stay in `gateway.cluster.schemas`.
 """
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal, Self
 
 from pydantic import (
+    AwareDatetime,
     BaseModel,
     ConfigDict,
+    Field,
+    model_validator,
 )
 
 from base.host.resource.reading import ResourceSample
@@ -151,3 +154,129 @@ class MachineStatus(BaseModel):
     # a series: the history lives in Prometheus (an earlier issue) and this is the degraded answer for a
     # deployment without the LGTM backend. None when psutil could not read the machine.
     resource: ResourceSample | None = None
+
+
+type LiveOwnerState = Literal["responding", "unavailable", "unverified"]
+
+
+class LiveOwnerPeerObservation(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    node: str
+    state: LiveOwnerState
+
+
+class LiveOwnerStatus(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    node: str
+    observed_at: AwareDatetime
+    peers: tuple[LiveOwnerPeerObservation, ...]
+
+    @model_validator(mode="after")
+    def validate_nodes(self) -> Self:
+        names = {peer.node for peer in self.peers}
+        if not self.node or self.node in names or "" in names or len(names) != len(self.peers):
+            raise ValueError("Owner status requires unique enrolled Nodes")
+        return self
+
+
+type OwnerUsageWindow = Literal[0, 1, 6, 24, 72, 168, 720]
+
+
+class OwnerUsageRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    hours: OwnerUsageWindow
+
+
+class OwnerTurnActivity(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    agents: int
+    started: int
+    completed: int
+    failed: int
+    reconciliation_required: int
+
+
+class LiveOwnerUsage(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    scope: Literal["live_owner_usage"] = "live_owner_usage"
+    node: str
+    as_of: AwareDatetime
+    window_hours: OwnerUsageWindow
+    recording_since: AwareDatetime
+    activity: OwnerTurnActivity | None
+    running: int
+    tokens: None = None
+    cost_usd: None = None
+    subscription_cost_usd: None = None
+
+
+type SubscriptionProvider = Literal["codex", "claude", "antigravity"]
+type SubscriptionAccountID = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,39}$")]
+
+_SUBSCRIPTION_WINDOWS = {
+    "codex": ({"default"}, {"primary", "secondary"}),
+    "claude": ({"default"}, {"session", "weekly"}),
+    "antigravity": ({"gemini", "claude_gpt"}, {"session", "weekly"}),
+}
+
+
+class SubscriptionAccount(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    account: SubscriptionAccountID
+    provider: SubscriptionProvider
+
+
+class SubscriptionWindow(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    group: Literal["default", "gemini", "claude_gpt"] = "default"
+    name: Literal["primary", "secondary", "session", "weekly"]
+    remaining_percent: Annotated[float, Field(ge=0, le=100, allow_inf_nan=False)]
+    duration_minutes: Annotated[int | None, Field(ge=1)] = None
+    resets_at: AwareDatetime | None = None
+
+
+class SubscriptionBalance(SubscriptionAccount):
+    node: Annotated[str, Field(min_length=1, max_length=80)]
+    observed_at: AwareDatetime | None = None
+    expires_at: AwareDatetime | None = None
+    windows: Annotated[tuple[SubscriptionWindow, ...], Field(max_length=4)] = ()
+
+    @model_validator(mode="after")
+    def validate_observation(self) -> Self:
+        if self.observed_at is None or self.expires_at is None:
+            if self.windows or self.observed_at is not None or self.expires_at is not None:
+                raise ValueError("Subscription reading is missing its observation evidence")
+        elif not self.windows or self.expires_at <= self.observed_at:
+            raise ValueError("Subscription reading requires windows and a future expiry")
+        slots = {(window.group, window.name) for window in self.windows}
+        if len(slots) != len(self.windows):
+            raise ValueError("Subscription reading repeats a quota window")
+        groups, names = _SUBSCRIPTION_WINDOWS[self.provider]
+        if any(group not in groups or name not in names for group, name in slots):
+            raise ValueError("Subscription window does not belong to the provider")
+        return self
+
+
+class LiveSubscriptionBalances(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    observed_at: AwareDatetime
+    entries: Annotated[tuple[SubscriptionBalance, ...], Field(max_length=128)]
+    unavailable_nodes: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def validate_scope(self) -> Self:
+        if len({(entry.provider, entry.account) for entry in self.entries}) != len(self.entries):
+            raise ValueError("Subscription balances repeat an account")
+        if any(
+            entry.observed_at is not None and entry.observed_at > self.observed_at
+            for entry in self.entries
+        ):
+            raise ValueError("Subscription balance observation is in the future")
+        if len(set(self.unavailable_nodes)) != len(self.unavailable_nodes):
+            raise ValueError("Subscription balances repeat an unavailable node")
+        return self

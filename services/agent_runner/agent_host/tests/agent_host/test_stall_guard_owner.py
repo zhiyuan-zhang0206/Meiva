@@ -35,9 +35,11 @@ class _Graph:
         self.ainvoke = ainvoke
 
 
-def _guarded(graph: _Graph, ctx: MeivaContext) -> Coroutine[Any, Any, dict[str, object]]:
+def _guarded(
+    graph: _Graph, ctx: MeivaContext, *, timing: StallTiming = TIMING
+) -> Coroutine[Any, Any, dict[str, object]]:
     return run_invocation_with_stall_guard(
-        cast(Any, graph), 7, ctx, {}, {}, timing=TIMING, hooks=HOSTED_GRAPH_HOOKS
+        cast(Any, graph), 7, ctx, {}, {}, timing=timing, hooks=HOSTED_GRAPH_HOOKS
     )
 
 
@@ -70,6 +72,23 @@ async def test_guard_registers_the_actual_invocation_and_preserves_its_result() 
     finally:
         release.set()
         await guard
+        await service.aclose()
+
+
+async def test_owner_policy_allows_quiet_work_until_invocation_completes() -> None:
+    service = HostedServiceResources()
+    scope = await service.turn()
+    ctx = MeivaContext(identity=AgentIdentity(7, True), hosted_resources=scope)
+    timing = StallTiming(scan_interval_s=0.01, no_progress_timeout_s=None, unwind_timeout_s=1.0)
+
+    async def invoke(*_args: object, **_kwargs: object) -> dict[str, object]:
+        await asyncio.sleep(0.05)
+        return {"completed": True}
+
+    try:
+        assert await _guarded(_Graph(invoke), ctx, timing=timing) == {"completed": True}
+        assert service.failures == []
+    finally:
         await service.aclose()
 
 

@@ -110,7 +110,7 @@ def test_ci_resolves_once_in_classify_and_every_shard_restores_that_key() -> Non
     assert names.index("Restore the test durations") < names.index(
         "Select runtime-impact test subset"
     )
-    for name in ("backend-static-tests", "backend-shard", "e2e-shard"):
+    for name in ("backend-static-tests", "backend-shard"):
         job = jobs[name]
         restore = _step(job["steps"], "Restore the test durations")
         assert restore["uses"] == "./.github/actions/restore-test-durations"
@@ -185,16 +185,17 @@ def test_resolve_retries_then_degrades_with_a_warning_when_the_listing_fails(
     assert "::warning title=test durations::the cache listing could not be read" in stdout
 
 
-@pytest.mark.parametrize("suite", ["backend", "e2e"])
-def test_ci_shards_never_record_or_upload_durations(suite: str) -> None:
+@pytest.mark.parametrize("job", ["backend-shard", "e2e"])
+def test_ci_jobs_never_record_or_upload_durations(job: str) -> None:
     """Timings come from the isolated daily measurement, never from a CI run."""
     jobs = _yaml(_CI)["jobs"]
-    steps = jobs[f"{suite}-shard"]["steps"]
-    name = "Run pytest shard" if suite == "backend" else "Run e2e tests"
-    run = _step(steps, name)
-    assert "RECORD_DURATIONS" not in str(run)
-    assert "--store-durations" not in run["run"]
-    assert "--clean-durations" not in run["run"]
+    steps = jobs[job]["steps"]
+    commands = [step for step in steps if "pytest" in str(step.get("run", ""))]
+    assert commands
+    for run in commands:
+        assert "RECORD_DURATIONS" not in str(run)
+        assert "--store-durations" not in run["run"]
+        assert "--clean-durations" not in run["run"]
     assert not [step for step in steps if "duration measurement" in str(step.get("name"))]
 
 

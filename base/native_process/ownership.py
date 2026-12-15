@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import ctypes
 import os
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -19,15 +21,7 @@ import psutil
 from base.native_process import pidfd
 from base.native_process.kernel_identity import native_boot_id, pid_starttime_ticks
 from base.native_process.os_platform import is_macos
-
-# Identity reads use the stable start timestamp (stable_create_time): on macOS
-# the uncorrected kernel value, elsewhere the public create_time(). The public
-# macOS value re-derives from the wall clock with a boot-time correction
-# quantized to whole seconds (measured: one live process read
-# 1.000000s apart by two import epochs), and wall-clock steps move the
-# Linux value too. Linux uses its starttime tick; other native birth readings
-# compare exactly. Legacy records are not silently adopted across this boundary.
-
+from base.native_process.untyped import object_of
 
 # How much of a process's command name a message or a log line shows. The name
 # can come from the process itself: psutil extends Linux's 15-byte comm with
@@ -536,6 +530,71 @@ def process_environment(process: _HasEnvironment) -> dict[str, str]:
         return process.environ()
     except SystemError as exc:
         raise _os_cause(exc) from exc
+
+
+class MacOSPipePeers:
+    """Pin local pipe readers and match their Darwin proc_info.h endpoint handles."""
+
+    def __init__(self, readers: Iterable[int]) -> None:
+        self._readers: dict[int, tuple[int, int]] = {}
+        self._library = _libproc() if is_macos() else None
+        if (library := self._library) is not None:
+            for fd in readers:
+                self._keep_reader(library, fd)
+
+    def _keep_reader(self, library: ctypes.CDLL, fd: int) -> None:
+        with contextlib.suppress(OSError):
+            retained = os.dup(fd)
+            try:
+                if (handles := _pipe_handles(library, os.getpid(), retained)) is not None:
+                    own, peer = handles
+                    self._readers[retained] = (peer, own)
+            finally:
+                if retained not in self._readers:
+                    os.close(retained)
+
+    def holds_writer(self, pid: int) -> bool:
+        library = self._library
+        return (
+            library is not None
+            and bool(self._readers)
+            and any(_pipe_handles(library, pid, fd) in self._readers.values() for fd in (1, 2))
+        )
+
+    def close(self) -> None:
+        for fd in self._readers:
+            os.close(fd)
+        self._readers.clear()
+
+
+_PROC_PIDFDPIPEINFO = 6
+_PIPE_FDINFO_SIZE = 184
+_PIPE_HANDLE_OFFSET = 160
+_PIPE_PEER_OFFSET = 168
+_PIPE_STATUS_OFFSET = 176
+
+
+def _libproc() -> ctypes.CDLL:
+    library = ctypes.CDLL("/usr/lib/libproc.dylib")
+    library.proc_pidfdinfo.argtypes = [
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        ctypes.c_int,
+    ]
+    library.proc_pidfdinfo.restype = ctypes.c_int
+    return library
+
+
+def _pipe_handles(library: ctypes.CDLL, pid: int, fd: int) -> tuple[int, int] | None:
+    data = ctypes.create_string_buffer(_PIPE_FDINFO_SIZE)
+    size = object_of(library.proc_pidfdinfo, pid, fd, _PROC_PIDFDPIPEINFO, data, len(data))
+    if size != len(data):
+        return None
+    own = int.from_bytes(data[_PIPE_HANDLE_OFFSET:_PIPE_PEER_OFFSET], "little")
+    peer = int.from_bytes(data[_PIPE_PEER_OFFSET:_PIPE_STATUS_OFFSET], "little")
+    return (own, peer) if own and peer else None
 
 
 def _os_cause(exc: SystemError) -> BaseException:

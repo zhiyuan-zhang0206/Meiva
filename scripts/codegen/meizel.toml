@@ -1,6 +1,8 @@
 exports = ["build_android_release.py", "build_app_update_manifest.py", "dump_openapi.py", "dump_runtime_timeline_fixtures.py", "gen_config_lite_table.py", "gen_event_registry.py", "gen_pyright_test_environments.py"]
 
 [uses]
+"openapi_schema.py" = ["web_schemas"]
+"dump_openapi.py" = ["openapi_schema.py"]
 "tests" = ["build_android_release.py", "build_app_update_manifest.py"]
 
 [roots]

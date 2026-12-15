@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { SystemStatus } from "@/lib/contracts/types";
-import { WallClockProvider } from "@/lib/transport/transport-context";
+import type { NodeSystemStatus, SystemStatus } from "@/lib/contracts/types";
+import { ApiProvider, WallClockProvider } from "@/lib/transport/transport-context";
 import { renderWithApi as render } from "@/test-support/render";
 import { resetTransport, transport } from "@/test-support/fake-api";
 
@@ -225,5 +225,45 @@ describe("StatusPanel slimmed layout", () => {
     });
     wrap(<StatusPanel />);
     await screen.findByText(/no host has run/);
+  });
+});
+
+
+describe("StatusPanel Node observations", () => {
+  it("keeps the Machines table and reports only measured services", async () => {
+    const observed = "";
+    const status: NodeSystemStatus = {
+      scope: "live_node_owners",
+      observed_at: observed,
+      full_cluster_status: "unavailable",
+      nodes: [
+        {
+          node: "entry", state: "responding", observed_at: observed, agent_count: null, up_since_at: null,
+          services: [
+            { service: "entry_gateway", state: "responding", observed_at: observed },
+            { service: "local_agent_owner", state: "degraded", observed_at: observed },
+          ],
+        },
+        {
+          node: "peer", state: "unavailable", observed_at: observed, agent_count: null, up_since_at: null,
+          services: [{ service: "agent_owner_peer", state: "unavailable", observed_at: observed }],
+        },
+      ],
+    };
+    const read = vi.fn().mockRejectedValueOnce(new Error("temporary")).mockResolvedValue(status);
+    wrap(
+      <ApiProvider frozenChat api={{ ...transport, nodeStatus: { read, usage: vi.fn() } }}>
+        <StatusPanel />
+      </ApiProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    const card = await screen.findByTestId("status-machines-card");
+    expect(within(card).getByText("Entry gateway · responding")).toBeTruthy();
+    expect(within(card).getByText("Agent Host · degraded")).toBeTruthy();
+    expect(within(card).getByText("Agent Host peer · probe unavailable")).toBeTruthy();
+    expect(within(card).getAllByText("—")).toHaveLength(4);
+    expect(screen.getByText(/Full cluster health, agent counts, and uptime are unavailable/)).toBeTruthy();
+    expect(screen.queryByTestId("status-all-healthy")).toBeNull();
+    expect(transport.getSystemStatus).not.toHaveBeenCalled();
   });
 });

@@ -8,6 +8,7 @@ import { ICON_SIZE_CLASS } from "@/lib/layout/layout";
 
 interface Props {
   agentId: number | null;
+  enabled?: boolean;
   onUpload: (files: File[]) => Promise<void>;
   uploading: boolean;
   progress: number;
@@ -17,7 +18,7 @@ interface Props {
   error: string | null;
 }
 
-export function UploadButton({ agentId, onUpload, uploading, progress, count, error }: Props) {
+export function UploadButton({ agentId, enabled = agentId !== null, onUpload, uploading, progress, count, error }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
 
   const handleClick = useCallback(() => {
@@ -62,14 +63,14 @@ export function UploadButton({ agentId, onUpload, uploading, progress, count, er
         multiple
         className="sr-only"
         onChange={handleChange}
-        disabled={agentId == null}
+        disabled={!enabled}
       />
       <button
         type="button"
         aria-label={error ? `Upload failed: ${error} (click to retry)` : "Upload file"}
         title={error ?? undefined}
         onClick={handleClick}
-        disabled={agentId == null}
+        disabled={!enabled}
         className={cn(
           "inline-flex size-9 shrink-0 items-center justify-center rounded-full transition-colors",
           "disabled:pointer-events-none disabled:opacity-30",

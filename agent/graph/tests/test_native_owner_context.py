@@ -1,0 +1,117 @@
+from dataclasses import replace
+from pathlib import Path
+from typing import cast
+from unittest.mock import MagicMock
+
+import pytest
+from langchain_core.messages import AnyMessage, HumanMessage
+from langchain_core.runnables import RunnableConfig
+from langgraph.runtime import Runtime
+
+from agent.graph._init_context import init_context_node
+from agent.graph.hooks.framework import framework_hooks
+from agent.state import AgentState, ContextReset
+from base.agents.context import MeivaContext, NativeOwnerPrompt
+from base.agents.context.identity import AgentIdentity
+from base.agents.messages.inbound import ClaimedInbound
+from base.agents.questions.model import OpenQuestion
+from base.agents.tests.langgraph_views import command_update
+from base.api_contracts.question import QuestionType, TextQuestion
+from base.clock import Clock
+from base.config.tests.configuration import defaults, fixture_slices
+from base.packages.extensions import install_registry
+from base.packages.extensions.install_registry import InstalledPackage
+from base.packages.plugin_providers import build_model_catalog
+from base.packages.plugins.extensions import ContextNote, ExtensionRegistry, PluginContributions
+from base.paths import skills_dir
+
+
+async def test_native_owner_establishes_and_rebuilds_the_standing_head(tmp_path: Path) -> None:
+    workspace = tmp_path / "owner-workspace"
+    workspace.mkdir()
+    home = tmp_path / "node"
+    home.mkdir()
+
+    def plugin_note(_ctx: MeivaContext) -> HumanMessage:
+        return HumanMessage(
+            content="Owner plugin guidance",
+            additional_kwargs={
+                "meiva_msg_type": "system_note",
+                "meiva_note_tag": "native-owner-plugin",
+            },
+        )
+
+    registry = ExtensionRegistry(
+        (("proof", PluginContributions(context_notes=(ContextNote(plugin_note, rank=0),))),)
+    )
+    config: RunnableConfig = {"configurable": {"thread_id": "7"}}
+    clock = Clock.from_settings()
+
+    async def claim() -> list[ClaimedInbound]:
+        raise AssertionError("building context must not claim input")
+
+    async def open_questions() -> list[OpenQuestion]:
+        return [
+            OpenQuestion(
+                id=1,
+                title="Owner-local open question",
+                content=None,
+                question=TextQuestion(type=QuestionType.TEXT),
+            )
+        ]
+
+    ctx = MeivaContext(
+        meiva_home=home,
+        user_home=tmp_path,
+        environ={},
+        identity=AgentIdentity(agent_id=7, owns_loop=True),
+        event_publisher=MagicMock(),
+        agent=fixture_slices(
+            {"skills_to_inject_into_system_prompt": ["*"]}, default_reader=defaults()
+        ),
+        catalog=build_model_catalog(home=home),
+        clock_factory=lambda: clock,
+        extensions=registry,
+        claim_native_inbox=claim,
+        native_owner_prompt=NativeOwnerPrompt(workspace, "Owner-local label", open_questions),
+    )
+    runtime = Runtime(context=ctx)
+
+    missing_prompt = Runtime(context=replace(ctx, native_owner_prompt=None))
+    with pytest.raises(RuntimeError, match="requires standing context"):
+        _ = await init_context_node(AgentState(), missing_prompt, config)
+
+    first = await init_context_node(AgentState(), runtime, config)
+    established = command_update(first)
+    first_messages = cast("list[AnyMessage]", established["messages"])
+    assert established["cwd"] == str(workspace)
+    assert [m.additional_kwargs.get("meiva_note_tag") for m in first_messages[:4]] == [
+        None,
+        "native-owner-plugin",
+        "exec_timeout",
+        "timezone",
+    ]
+    assert any("Owner-local label" in message.text for message in first_messages)
+    assert all("Owner-local open question" not in message.text for message in first_messages)
+
+    skill = skills_dir(home) / "late-skill"
+    skill.mkdir(parents=True)
+    _ = (skill / "SKILL.md").write_text(
+        "---\nname: late-skill\ndescription: Late capability\n---\n\nBODY\n",
+        encoding="utf-8",
+    )
+    install_registry.register(InstalledPackage(name="late-skill", type="skill"), home=home)
+    drift = framework_hooks()["before_turn"][-1]
+    update = await drift(AgentState.model_validate(established), runtime, config)
+    assert update is not None
+    assert "late_skill" in str(update)
+
+    rebuilt = await init_context_node(
+        AgentState(context_reset=ContextReset(tail=[HumanMessage(content="summary")])),
+        runtime,
+        config,
+    )
+    rebuilt_messages = cast("list[AnyMessage]", command_update(rebuilt)["messages"])
+    assert rebuilt_messages[-2].text == "summary"
+    assert "Owner-local open question" in rebuilt_messages[-1].text
+    assert "read from your owner state" in rebuilt_messages[-1].text

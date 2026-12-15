@@ -120,13 +120,13 @@ def test_a_gateway_host_reports_its_services_data_plane_and_relay(
 
     # meiva:note
     # The gateway services, never the runner's.
-    assert sess("gateway") in out
+    assert sess("gate") in out
     assert sess("frontend") in out
-    assert sess("ops") not in out
+    assert sess("agent-host") not in out
     # meiva:note
     # Before any start nothing was launched; a down root claims no running service
     # (diagnostic-first: it reads as an empty tree, not a crash).
-    for service in ("gateway", "frontend"):
+    for service in ("gate", "frontend"):
         row = _row(out, service)
         assert NOT_LAUNCHED_NOTE in row
         assert _marks(row)[0] == "✗"
@@ -143,13 +143,14 @@ def test_a_gateway_host_reports_its_services_data_plane_and_relay(
     assert "lgtm (observability backend):" not in out
 
 
-def test_a_pure_agent_runner_reports_ops_and_skips_the_central_services(
+def test_a_pure_agent_runner_reports_agent_host_and_skips_the_central_services(
     status: _Status, capsys: pytest.CaptureFixture[str]
 ) -> None:
     out = status.run(capsys, role="agent-runner")
 
-    assert sess("ops") in out
-    assert sess("gateway") not in out
+    assert sess("agent-host") in out
+    assert sess("gate") not in out
+    assert sess("frontend") not in out
     # meiva:note
     # A pure agent-runner owns no entry port and no local pg/redis.
     assert "infra (pg/redis): skipped (agent-runner uses central node)" in out
@@ -203,8 +204,9 @@ def test_an_unresolved_role_lists_every_service_ungated(
     out = capsys.readouterr().out
 
     assert "roles = unknown" in out
-    assert sess("gateway") in out
-    assert sess("ops") in out
+    assert sess("gate") in out
+    assert sess("frontend") in out
+    assert sess("agent-host") in out
     # meiva:note
     # no capability gate ran
     assert "no off-box Redis ingress" not in out
@@ -229,11 +231,11 @@ def test_the_designated_observability_host_reports_its_backends(
 def test_a_service_the_last_start_did_not_launch_is_explained(
     status: _Status, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _write_launch_record(status.command.home, "gateway")
+    _write_launch_record(status.command.home, "gate")
 
     out = status.run(capsys, role="gateway")
 
-    assert NOT_LAUNCHED_NOTE not in _row(out, "gateway")
+    assert NOT_LAUNCHED_NOTE not in _row(out, "gate")
     assert NOT_LAUNCHED_NOTE in _row(out, "frontend")
 
 
@@ -244,11 +246,11 @@ def test_a_service_the_last_start_did_not_launch_is_explained(
 def test_the_root_column_reads_each_units_state_from_the_root(
     status: _Status, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    units = [UnitRow("gateway"), UnitRow("frontend", state="stopped"), UnitRow("gate")]
+    units = [UnitRow("agent-host"), UnitRow("frontend", state="stopped"), UnitRow("gate")]
     with scripted_root(status.command.home, units):
         out = status.run(capsys, role="gateway,agent-runner")
 
-    assert _marks(_row(out, "gateway"))[0] == "✓"
+    assert _marks(_row(out, "agent-host"))[0] == "✓"
     assert _marks(_row(out, "frontend"))[0] == "✗"
     gate = _row(out, "gate")
     assert _marks(gate)[0] == "✓"
@@ -267,14 +269,14 @@ def test_a_root_that_answers_with_an_unreadable_status_is_named_and_the_table_st
 ) -> None:
     status.command.machine.set(role="gateway,agent-runner")
     capsys.readouterr()
-    with scripted_root(status.command.home, [UnitRow("gateway")]) as root:
-        root.raw_unit_rows = [{"id": "gateway", "state": "running", "last_error": 5}]
+    with scripted_root(status.command.home, [UnitRow("gate")]) as root:
+        root.raw_unit_rows = [{"id": "gate", "state": "running", "last_error": 5}]
         assert cmd_status(database_factory=status.database_factory, command=status.command) == 0
 
     captured = capsys.readouterr()
     assert "meiva-root answered with an unreadable status" in captured.err
     assert "last_error" in captured.err
-    assert _marks(_row(captured.out, "gateway"))[0] == "✗"
+    assert _marks(_row(captured.out, "gate"))[0] == "✗"
 
 
 def test_an_aborted_converge_is_reported_before_the_service_table(

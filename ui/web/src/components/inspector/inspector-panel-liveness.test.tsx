@@ -3,7 +3,6 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { renderWithBrowser } from "@/test-support/render";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { formatAbsolute, formatRelative } from "@/lib/format/time";
 import { AGENT_DETAIL_QUERY_KEY } from "@/lib/fold/agents";
 import {
   cleanupInspectorTest,
@@ -27,17 +26,42 @@ import { InspectorPanel } from "./inspector-panel";
 beforeEach(setupInspectorTest);
 afterEach(cleanupInspectorTest);
 
-describe("InspectorPanel configuration identity rows", () => {
-  it("shows Harness and Model under Configuration even without other overrides", async () => {
-    getAgentRoster.mockResolvedValue(rosterFixture({ harness: "codex" }));
+describe("InspectorPanel Configuration section", () => {
+  it("renders Machine, Harness, Model, and Effort in left-to-right, top-to-bottom 2x2 order and omits Liveness/Created", async () => {
+    getAgentRoster.mockResolvedValue(rosterFixture({ harness: "codex", reasoning_effort: "high" }));
+    getAgentInspectLive.mockResolvedValue(
+      liveFixture({
+        machine: "studio-box",
+        config_overlay: { llm_model: "claude-opus-4-8", reasoning_effort: "extra_high" },
+      }),
+    );
+    render(<InspectorPanel agentId={1} />);
+    const configurationEl = (await screen.findByText("Configuration")).closest("section")!;
+    const configuration = within(configurationEl);
+    expect(await configuration.findByText("Codex")).toBeTruthy();
+    expect(configuration.getByText("studio-box")).toBeTruthy();
+    expect(configuration.getByText("Claude Opus 4.8")).toBeTruthy();
+    expect(configuration.getByText("Extra High")).toBeTruthy();
+    expect(configuration.queryByText("reasoning_effort")).toBeNull();
+    expect(configuration.queryByText("extra_high")).toBeNull();
+
+    const grid = configurationEl.querySelector("div.grid.grid-cols-2");
+    expect(grid).not.toBeNull();
+    const cellLabels = Array.from(grid!.children).map((cell) => cell.querySelector("span")?.textContent);
+    expect(cellLabels).toEqual(["Machine", "Harness", "Model", "Effort"]);
+
+    expect(screen.queryByText("Liveness")).toBeNull();
+    expect(screen.queryByText("Created")).toBeNull();
+    expect(screen.queryByText("Status")).toBeNull();
+  });
+
+  it("falls back to the agent card reasoning_effort when config_overlay omits it", async () => {
+    getAgentRoster.mockResolvedValue(rosterFixture({ harness: "antigravity", reasoning_effort: "xhigh" }));
     getAgentInspectLive.mockResolvedValue(liveFixture({ config_overlay: { llm_model: "claude-opus-4-8" } }));
     render(<InspectorPanel agentId={1} />);
     const configuration = within((await screen.findByText("Configuration")).closest("section")!);
-    expect(await configuration.findByText("Codex")).toBeTruthy();
-    expect(configuration.getByText("Claude Opus 4.8")).toBeTruthy();
-    const liveness = within(screen.getByText("Liveness").closest("section")!);
-    expect(liveness.queryByText("Harness")).toBeNull();
-    expect(liveness.queryByText("Model")).toBeNull();
+    expect(await configuration.findByText("Antigravity")).toBeTruthy();
+    expect(configuration.getByText("Extra High")).toBeTruthy();
   });
 
   it("reads the harness of a hidden agent by ID", async () => {
@@ -56,76 +80,11 @@ describe("InspectorPanel configuration identity rows", () => {
     getAgentInspectLive.mockResolvedValue(liveFixture({ config_overlay: { auto_compact_fraction: 0.7 } }));
     render(<InspectorPanel agentId={1} />);
     const configuration = within((await screen.findByText("Configuration")).closest("section")!);
-    for (const label of ["Harness", "Model"]) {
+    expect(configuration.getByText("test-host")).toBeTruthy();
+    for (const label of ["Harness", "Model", "Effort"]) {
       const cell = configuration.getByText(label).closest("div");
       expect(within(cell!).getByText("—")).toBeTruthy();
     }
-  });
-});
-
-describe("InspectorPanel Liveness cells", () => {
-  it("birth cell shows relative + absolute, anchored to spawned_at", async () => {
-    const spawned = "2026-06-14T12:00:00Z";
-    getAgentInspectLive.mockResolvedValue(liveFixture({ spawned_at: spawned }));
-    render(<InspectorPanel agentId={1} />);
-    await waitFor(() => expect(screen.queryByLabelText("Liveness loading")).toBeNull());
-    expect(
-      screen.getByText(`${formatRelative(spawned, new Date())}, ${formatAbsolute(spawned)}`),
-    ).toBeTruthy();
-  });
-});
-
-describe("InspectorPanel liveness (merged section, an earlier Task)", () => {
-  it("omits the redundant online state cell and the old last-judged cell", async () => {
-    getAgentInspectLive.mockResolvedValue(
-      liveFixture({ liveness_state: "online", last_probe_at: "2026-08-12T05:00:00Z" }),
-    );
-    const { container } = render(<InspectorPanel agentId={1} />);
-    await waitFor(() => expect(screen.queryByLabelText("Liveness loading")).toBeNull());
-    expect(screen.queryByText("online")).toBeNull();
-    expect(container.querySelector(".text-destructive")).toBeNull();
-    expect(screen.queryByText("Last judged")).toBeNull();
-  });
-
-  it("uses offline state without rendering a redundant state cell", async () => {
-    getAgentInspectLive.mockResolvedValue(
-      liveFixture({ liveness_state: "offline", last_probe_at: null }),
-    );
-    const { container } = render(<InspectorPanel agentId={1} />);
-    await waitFor(() => expect(screen.queryByLabelText("Liveness loading")).toBeNull());
-    expect(screen.getByText("Offline — machine unreachable")).toBeTruthy();
-    expect(container.querySelector(".text-destructive")).not.toBeNull();
-    expect(screen.queryByText("never")).toBeNull();
-  });
-
-  it.each([
-    ["running", "Working"],
-    ["idling", "Idle"],
-  ] as const)("shows the machine and work status for %s", async (status, label) => {
-    getAgentInspectLive.mockResolvedValue(liveFixture({ liveness_state: "online", status }));
-    render(<InspectorPanel agentId={1} />);
-    await waitFor(() => expect(screen.queryByLabelText("Liveness loading")).toBeNull());
-    expect(screen.getByText("Machine")).toBeTruthy();
-    expect(screen.getByText("test-host")).toBeTruthy();
-    expect(screen.getByText("Status")).toBeTruthy();
-    expect(within(screen.getByText("Liveness").closest("section")!).getByText(label)).toBeTruthy();
-  });
-
-  it("orders the liveness cells creation, machine, then status", async () => {
-    getAgentInspectLive.mockResolvedValue(
-      liveFixture({
-        liveness_state: "online",
-      }),
-    );
-    render(<InspectorPanel agentId={1} />);
-    await waitFor(() => expect(screen.queryByLabelText("Liveness loading")).toBeNull());
-    const section = screen.getByText("Liveness").closest("section");
-    expect(section).not.toBeNull();
-    const text = section!.textContent;
-    const labels = ["Created", "Machine", "Status"];
-    const idx = labels.map((label) => text.indexOf(label));
-    expect(idx.every((i) => i >= 0)).toBe(true);
-    expect(idx).toEqual([...idx].sort((a, b) => a - b));
   });
 });
 

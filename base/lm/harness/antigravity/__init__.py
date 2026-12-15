@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from base.lm.harness.antigravity.background import sealed_command_completions
 from base.lm.harness.antigravity.config import (
     DEFAULT_MODEL,
     AntigravityConfig,
@@ -38,4 +39,5 @@ __all__ = [
     "discover_antigravity_server",
     "discover_process_antigravity_server",
     "resolve_antigravity_cli_model",
+    "sealed_command_completions",
 ]

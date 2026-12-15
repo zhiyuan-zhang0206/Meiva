@@ -1,0 +1,472 @@
+import asyncio
+import os
+import sys
+from collections.abc import AsyncGenerator
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
+from dataclasses import replace
+from datetime import UTC, datetime
+from hashlib import sha256
+from pathlib import Path
+from threading import Lock
+from typing import Literal
+from uuid import UUID
+
+import pytest
+
+from base.agents.inbox.owner_write import InboundRequest, OperationKey, OriginPrincipal
+from base.agents.incarnation.owner_sdk import (
+    AgentDirectoryRead,
+    AgentDirectoryRow,
+    OwnerSDKRead,
+    OwnerSDKRefusal,
+    ReadAgentDirectory,
+)
+from base.api_contracts.agent_contract import Harness
+from base.cluster.authority.peer_contract.legacy_aliases import (
+    legacy_alias_payload,
+    verify_legacy_aliases,
+)
+from base.cluster.authority.peer_contract.membership_store import MembershipLog
+from base.cluster.authority.peer_contract.tests.signing import (
+    AGENT,
+    CLUSTER,
+    KEYS,
+    OTHER_AGENT,
+    public_key,
+    signed_handoff,
+    signed_membership,
+    signed_origin,
+    verify_document,
+)
+from base.cluster.authority.peer_contract.trust import PeerContractError
+from base.daemon.schedules.occurrence import OccurrenceKey
+from base.db.sqlite.write import read_transaction
+from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
+from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
+from services.agent_runner.agent_host.invocation.owner_runtime.config import (
+    AgentConfig,
+    LegacyAliasConfig,
+    NativeConfig,
+    NodeConfig,
+    SignedDocument,
+)
+from services.agent_runner.agent_host.invocation.owner_runtime.owner_sdk import (
+    OwnerSDKServer,
+    owner_sdk_socket_path,
+    serve_owner_sdk,
+)
+from services.agent_runner.agent_host.invocation.owner_runtime.peer.agent_calls import (
+    AgentPeerCalls,
+)
+from services.agent_runner.agent_host.invocation.owner_runtime.provision import provision
+from services.agent_runner.agent_host.invocation.owner_turn import OwnerTurnExecutor
+from services.agent_runner.agent_host.invocation.owner_turn_types import (
+    OwnerTurnInput,
+    OwnerTurnResult,
+)
+from services.agent_runner.agent_host.invocation.provider.agy_mcp_workspace import (
+    PinnedWorkspaceRead,
+    read_pinned_workspace_file,
+)
+from services.agent_runner.agent_host.invocation.provider.owner_turn import OwnerHarnessConfig
+
+
+class _Wake:
+    def wake(self, agent: UUID) -> None:
+        assert agent == AGENT
+
+
+def _owner(home: Path, *, pending: bool = True) -> OwnerLocalWrites:
+    (home / str(AGENT)).mkdir()
+    (home / "run").mkdir()
+    genesis = signed_membership()
+    log = MembershipLog(
+        CLUSTER, public_key(KEYS["operator"]), verify_document(genesis).revision.digest
+    )
+    node = OwnerLocalNode(home, home / "node.db", log, "mini", False, 0, Lock())
+    writes = OwnerLocalWrites(node, lambda _origin, agent: agent == AGENT, _Wake())
+    writes.append_membership(genesis)
+    writes.activate(AGENT, (signed_origin(),))
+    if pending:
+        _ = writes.accept(
+            InboundRequest(
+                AGENT,
+                0,
+                OriginPrincipal("operator:fixture"),
+                OperationKey("node-send-v2:00000000-0000-4000-a000-00000000f01b"),
+                "chat",
+                "request",
+            )
+        )
+    return writes
+
+
+async def test_empty_owner_turn_scan_leaves_journal_uninitialized(tmp_path: Path) -> None:
+    writes = _owner(tmp_path.resolve(), pending=False)
+
+    async def unexpected(_turn: OwnerTurnInput) -> OwnerTurnResult:
+        pytest.fail("an empty inbox cannot launch work")
+
+    turns = OwnerTurnExecutor(writes, unexpected, lambda: datetime(2026, 12, 13, tzinfo=UTC))
+    assert turns.recover(AGENT) is None
+    assert await turns.run_next(AGENT) is None
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _state):
+        assert (
+            conn.execute("SELECT 1 FROM sqlite_schema WHERE name = 'owner_turns'").fetchone()
+            is None
+        )
+
+
+def test_cold_provision_preserves_committed_legacy_aliases(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    writes = _owner(home)
+    genesis = signed_membership()
+    config = NodeConfig(
+        node="mini",
+        cluster=CLUSTER,
+        operator_key=public_key(KEYS["operator"]).hex(),
+        genesis_digest=verify_document(genesis).revision.digest,
+        membership=[
+            SignedDocument(
+                payload=genesis.signing_bytes().decode(), signature=genesis.signature.hex()
+            )
+        ],
+        agents=[],
+        port=1,
+        local_token_file=home / "not-used",
+    )
+    cut = "a" * 64
+    for agent in (AGENT, OTHER_AGENT):
+        payload = legacy_alias_payload(CLUSTER, cut, [(42, agent)])
+        config.legacy_aliases = LegacyAliasConfig(
+            source_sha256=cut,
+            document=SignedDocument(
+                payload=payload.decode(), signature=KEYS["operator"].sign(payload).hex()
+            ),
+        )
+        if agent == AGENT:
+            for _ in range(2):
+                index = provision(writes, config, home=home, user_home=home).aliases
+                assert index is not None and index.by_alias == {42: AGENT}
+        else:
+            with pytest.raises(PeerContractError, match="differ from the committed cut"):
+                _ = provision(writes, config, home=home, user_home=home)
+    config.legacy_aliases = None
+    with pytest.raises(PeerContractError, match="cut is missing"):
+        _ = provision(writes, config, home=home, user_home=home)
+
+
+@pytest.mark.parametrize("state", ["local", "wrong_alias", "mixed_archive", "orphan_checkpoint"])
+def test_native_original_identity_requires_its_alias_and_local_checkpoint_custody(
+    tmp_path: Path, state: str
+) -> None:
+    home = tmp_path.resolve()
+    writes = _owner(home)
+    genesis = signed_membership()
+    origin = signed_origin()
+    cut = "a" * 64
+    alias = 43 if state == "wrong_alias" else 42
+    payload = legacy_alias_payload(CLUSTER, cut, [(alias, AGENT)])
+    model_key = home / "model-key"
+    config = NodeConfig(
+        node="mini",
+        cluster=CLUSTER,
+        operator_key=public_key(KEYS["operator"]).hex(),
+        genesis_digest=verify_document(genesis).revision.digest,
+        membership=[
+            SignedDocument(
+                payload=genesis.signing_bytes().decode(), signature=genesis.signature.hex()
+            )
+        ],
+        agents=[
+            AgentConfig(
+                agent=AGENT,
+                workspace=home,
+                activate=True,
+                harness=Harness.MEIVA,
+                model="claude-haiku-4-5-20251001",
+                native=NativeConfig(thread_id=42, key_file=model_key, delivery="prefix"),
+                placement=[
+                    SignedDocument(
+                        payload=origin.signing_bytes().decode(), signature=origin.signature.hex()
+                    )
+                ],
+            )
+        ],
+        port=1,
+        local_token_file=home / "not-used",
+        legacy_aliases=LegacyAliasConfig(
+            source_sha256=cut,
+            document=SignedDocument(
+                payload=payload.decode(), signature=KEYS["operator"].sign(payload).hex()
+            ),
+        ),
+    )
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _state):
+        if state == "mixed_archive":
+            _ = conn.execute("CREATE TABLE legacy_offline_scope (scope TEXT)")
+        elif state == "orphan_checkpoint":
+            _ = conn.execute("CREATE TABLE native_checkpoints (thread_id TEXT)")
+            _ = conn.execute("INSERT INTO native_checkpoints VALUES ('42')")
+    result = provision(writes, config, home=home, user_home=home)
+    assert result.local_agents == ({AGENT} if state == "local" else set())
+
+
+@asynccontextmanager
+async def _tool_process(path: Path) -> AsyncGenerator[asyncio.subprocess.Process]:
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-I",
+        str(Path(__file__).with_name("sdk_tool_child.py")),
+        str(path),
+        str(OTHER_AGENT),
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        env={"PATH": os.defpath, "MEIVA_HOME": str(path.parent), "MEIVA_CONFIG_FETCH": "skip"},
+    )
+    try:
+        yield process
+    finally:
+        if process.stdin is not None:
+            process.stdin.close()
+        with suppress(ProcessLookupError):
+            process.terminate()
+        _ = await asyncio.wait_for(process.wait(), 5)
+
+
+async def _request(process: asyncio.subprocess.Process, action: bytes) -> str:
+    assert process.stdin is not None and process.stdout is not None
+    process.stdin.write(action + b"\n")
+    await process.stdin.drain()
+    line = await asyncio.wait_for(process.stdout.readline(), 8)
+    return line.decode().strip()
+
+
+async def _reject_unauthorized(process: asyncio.subprocess.Process, action: bytes) -> None:
+    assert (await _request(process, action)).endswith("unauthorized")
+
+
+async def test_node_python_spawn_reports_missing_model_before_connecting(tmp_path: Path) -> None:
+    async with _tool_process(tmp_path / "absent.sock") as caller:
+        result = await _request(caller, b"spawn-without-model")
+    assert "config.llm_model must be explicitly provided" in result
+
+
+async def test_live_sdk_lease_refuses_writes_after_signed_handoff_and_revokes(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    writes = _owner(home)
+    entered: asyncio.Queue[OwnerTurnInput] = asyncio.Queue()
+
+    async def execute(request: OwnerTurnInput) -> OwnerTurnResult:
+        entered.put_nowait(request)
+        _ = await asyncio.Event().wait()
+        raise AssertionError("test provider unexpectedly completed")
+
+    turns = OwnerTurnExecutor(writes, execute, lambda: datetime(2026, 12, 13, tzinfo=UTC))
+    processing = asyncio.create_task(turns.run_next(AGENT))
+    try:
+        claim = await asyncio.wait_for(entered.get(), 5)
+        configs = OwnerHarnessConfig(
+            Harness.CLAUDE_CODE, home, {"HOME": str(home)}, Path(sys.executable), home
+        )
+        delivery = AgentMessageDelivery(writes, KEYS["mini"].sign)
+        async with AsyncExitStack() as lifetime:
+            path = owner_sdk_socket_path(home, lifetime)
+            sdk = OwnerSDKServer(path, Path(sys.executable), os.getpid(), writes, delivery)
+            _ = await lifetime.enter_async_context(serve_owner_sdk(sdk, euid=os.geteuid()))
+            caller = await lifetime.enter_async_context(_tool_process(path))
+            denied = sdk.tools(claim, replace(configs, sdk_disable=("agents.send_message",)))
+            assert not denied.may_send and denied.may_identify
+            with denied.register(caller.pid):
+                assert await _request(caller, b"identity") == str(AGENT)
+                await _reject_unauthorized(caller, b"send")
+            with sdk.tools(claim, configs).register(caller.pid):
+                assert await _request(caller, b"identity") == str(AGENT)
+                origin = signed_origin()
+                writes.observe(AGENT, (origin, signed_handoff(origin, "air")))
+                assert (await _request(caller, b"send")).endswith("unavailable")
+            assert (await _request(caller, b"identity")).endswith("unauthorized")
+        with read_transaction(home / str(AGENT) / "agent.db", timeout_s=3) as conn:
+            assert (
+                conn.execute(
+                    "SELECT 1 FROM sqlite_schema WHERE name='agent_message_outbox'"
+                ).fetchone()
+                is None
+            )
+    finally:
+        _ = processing.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            _ = await processing
+
+
+async def test_workspace_reads_require_a_current_claim_and_consume_individual_permissions(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    writes = _owner(home)
+    content, supplement = b"pinned primary text", b"pinned supplement"
+    _ = (home / "primary.txt").write_bytes(content)
+    _ = (home / "supplement.txt").write_bytes(supplement)
+    entered: asyncio.Queue[OwnerTurnInput] = asyncio.Queue()
+
+    async def execute(request: OwnerTurnInput) -> OwnerTurnResult:
+        entered.put_nowait(request)
+        _ = await asyncio.Event().wait()
+        raise AssertionError("test provider unexpectedly completed")
+
+    turns = OwnerTurnExecutor(writes, execute, lambda: datetime(2026, 12, 13, tzinfo=UTC))
+    processing = asyncio.create_task(turns.run_next(AGENT))
+    try:
+        claim = await asyncio.wait_for(entered.get(), 5)
+        config = OwnerHarnessConfig(
+            Harness.ANTIGRAVITY,
+            home,
+            {"HOME": str(home)},
+            Path(sys.executable),
+            home,
+            antigravity_workspace_reads={
+                "primary": PinnedWorkspaceRead(Path("primary.txt"), sha256(content).digest()),
+                "supplement": PinnedWorkspaceRead(
+                    Path("supplement.txt"), sha256(supplement).digest()
+                ),
+            },
+        )
+        async with AsyncExitStack() as lifetime:
+            path = owner_sdk_socket_path(home, lifetime)
+            sdk = OwnerSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
+            _ = await lifetime.enter_async_context(serve_owner_sdk(sdk, euid=os.geteuid()))
+            caller = await lifetime.enter_async_context(_tool_process(path))
+            tools = sdk.tools(claim, config)
+            primary, secondary = tools.workspace_mcp
+            assert not primary.authorize(caller.pid, str(AGENT))
+            request = f"workspace primary {AGENT}".encode()
+            other_read = f"workspace supplement {AGENT}".encode()
+            with tools.register(caller.pid):
+                await _reject_unauthorized(caller, request)
+                assert primary.authorize(caller.pid, str(AGENT))
+                assert not primary.authorize(caller.pid, str(AGENT))
+                await _reject_unauthorized(caller, f"workspace primary {OTHER_AGENT}".encode())
+                await _reject_unauthorized(caller, other_read)
+                assert await _request(caller, request) == content.decode()
+                await _reject_unauthorized(caller, request)
+                assert secondary.authorize(caller.pid, str(AGENT))
+                assert await _request(caller, other_read) == supplement.decode()
+                await _reject_unauthorized(caller, other_read)
+            await _reject_unauthorized(caller, request)
+            with tools.register(caller.pid):
+                assert not primary.authorize(caller.pid, str(AGENT))
+                await _reject_unauthorized(caller, request)
+    finally:
+        _ = processing.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            _ = await processing
+
+
+def test_workspace_read_rejects_changed_bytes_and_symlink_components(tmp_path: Path) -> None:
+    directory = tmp_path / "notes"
+    directory.mkdir()
+    file = directory / "daily.txt"
+    text = b"approved text"
+    _ = file.write_bytes(text)
+    digest = sha256(text).digest()
+    scope = PinnedWorkspaceRead(Path("notes/daily.txt"), digest)
+    assert read_pinned_workspace_file(tmp_path, scope) == text.decode()
+    _ = file.write_bytes(b"changed text")
+    with pytest.raises(ValueError, match="configured digest"):
+        _ = read_pinned_workspace_file(tmp_path, scope)
+    _ = file.write_bytes(text)
+    (tmp_path / "alias").symlink_to(directory, target_is_directory=True)
+    with pytest.raises(OSError):
+        _ = read_pinned_workspace_file(
+            tmp_path, PinnedWorkspaceRead(Path("alias/daily.txt"), digest)
+        )
+
+
+class _AgentDirectory:
+    def capabilities(
+        self, owner: str | UUID, slot: OccurrenceKey
+    ) -> frozenset[Literal["agents", "schedules"]]:
+        assert owner is not None and slot.schedule_id
+        return frozenset()
+
+    async def read(self, request: OwnerSDKRead) -> AgentDirectoryRead | OwnerSDKRefusal:
+        assert isinstance(request, ReadAgentDirectory)
+        return await self.read_collaborators(request)
+
+    async def read_collaborators(self, request: ReadAgentDirectory) -> AgentDirectoryRead:
+        assert request.limit == 1
+        return AgentDirectoryRead(
+            agents=(
+                AgentDirectoryRow(
+                    agent_id=42,
+                    label="Fixture",
+                    status="running",
+                    spawner="user",
+                    machine="mini",
+                    last_active_at=datetime(2026, 12, 13, tzinfo=UTC),
+                    display_to_user=True,
+                ),
+            ),
+            next_cursor=None,
+        )
+
+
+async def test_ordinary_agent_sdk_reads_require_live_claim_and_respect_disabled_methods(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    writes = _owner(home)
+    entered: asyncio.Queue[OwnerTurnInput] = asyncio.Queue()
+
+    async def execute(request: OwnerTurnInput) -> OwnerTurnResult:
+        entered.put_nowait(request)
+        _ = await asyncio.Event().wait()
+        raise AssertionError("fixture provider unexpectedly completed")
+
+    turns = OwnerTurnExecutor(writes, execute, lambda: datetime(2026, 12, 13, tzinfo=UTC))
+    cut = "a" * 64
+    signed = legacy_alias_payload(CLUSTER, cut, [(42, AGENT)])
+    aliases = verify_legacy_aliases(
+        writes.read_membership_snapshot(), signed, KEYS["operator"].sign(signed), expected_cut=cut
+    )
+    processing = asyncio.create_task(turns.run_next(AGENT))
+    try:
+        claim = await asyncio.wait_for(entered.get(), 5)
+        async with AsyncExitStack() as lifetime:
+            path = owner_sdk_socket_path(home, lifetime)
+            sdk = OwnerSDKServer(
+                path,
+                Path(sys.executable),
+                os.getpid(),
+                writes,
+                None,
+                aliases=aliases,
+                directory=_AgentDirectory(),
+            )
+            sdk.register_peer_calls(AgentPeerCalls(writes, turns, lambda: "fixture-nonce"))
+            _ = await lifetime.enter_async_context(serve_owner_sdk(sdk, euid=os.geteuid()))
+            caller = await lifetime.enter_async_context(_tool_process(path))
+            await _reject_unauthorized(caller, b"list")
+            await _reject_unauthorized(caller, b"status")
+            configs = OwnerHarnessConfig(
+                Harness.CLAUDE_CODE, home, {"HOME": str(home)}, Path(sys.executable), home
+            )
+            with sdk.tools(claim, configs).register(caller.pid):
+                assert await _request(caller, b"list") == "[42]"
+                assert await _request(caller, b"status") == "running"
+                assert await _request(caller, b"last") == "None"
+            disabled = ("agents.get_last_message", "agents.interrupt")
+            scoped = sdk.tools(
+                claim, replace(configs, harness=Harness.ANTIGRAVITY, sdk_disable=disabled)
+            )
+            assert scoped.peer_tools == ("list_agents", "get_status")
+            with sdk.tools(claim, replace(configs, sdk_disable=disabled)).register(caller.pid):
+                assert await _request(caller, b"status") == "running"
+                await _reject_unauthorized(caller, b"last")
+                await _reject_unauthorized(caller, b"interrupt")
+    finally:
+        _ = processing.cancel()
+        with suppress(asyncio.CancelledError):
+            _ = await processing

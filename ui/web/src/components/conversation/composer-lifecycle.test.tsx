@@ -6,7 +6,7 @@ import { interactionTimingResetForTest, noteTurnStart } from "@/lib/format/inter
 import { fakeBrowser } from "@/lib/browser/testing";
 import { telemetryTestControl } from "@/lib/telemetry/telemetry";
 import { Composer } from "./composer";
-import type { Quote } from "@/lib/contracts/types";
+import type { ChatQuote } from "@/lib/contracts/types";
 
 import { resetTransport, transport } from "@/test-support/fake-api";
 beforeEach(() => {
@@ -342,7 +342,7 @@ describe("selected quote draft", () => {
   const quote = { source_agent_id: 42, source_item_id: "9.0", author: "an agent", created_at: "2026-11-17T09:00:00Z", text: "selected\ncontext" };
   it("keeps a quote and draft through reload, reuses retry identity, and changes identity for a new selection", async () => {
     const browser = fakeBrowser();
-    const onSend = vi.fn<(content: string, files: string[], id: string, quote?: Quote) => Promise<boolean>>().mockResolvedValue(false);
+    const onSend = vi.fn<(content: string, files: string[], id: string, quote?: ChatQuote) => Promise<boolean>>().mockResolvedValue(false);
     const view = renderWithProviders(<Composer {...baseProps} agentId={42} mode="idle" onSend={onSend} quoteSelection={{quote, revision: 1}} />, { browser, wallNow: () => 0 });
     const input = screen.getByTestId("composer-input");
     fireEvent.change(input, { target: { value: "explain" } });
@@ -366,7 +366,7 @@ describe("selected quote draft", () => {
     const browser = fakeBrowser();
     browser.session.write("composer-draft-43", "ordinary retry");
     browser.session.write("composer-send-attempt-43", JSON.stringify({signature:JSON.stringify([43,"ordinary retry",[]]),clientMessageId:"existing-key",agentId:43,content:"ordinary retry",fileIds:[]}));
-    const onSend = vi.fn<(_content: string, _files: string[], _id: string, _quote?: Quote) => Promise<boolean>>().mockResolvedValue(false);
+    const onSend = vi.fn<(_content: string, _files: string[], _id: string, _quote?: ChatQuote) => Promise<boolean>>().mockResolvedValue(false);
     renderWithProviders(<Composer {...baseProps} agentId={43} mode="idle" onSend={onSend} />, {browser,wallNow:()=>0});
     fireEvent.click(screen.getByTestId("composer-send"));
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));

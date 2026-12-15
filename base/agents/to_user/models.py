@@ -6,6 +6,8 @@ from pydantic import BaseModel, ConfigDict, Field
 DOCUMENT_FILENAME = "to_user.md"
 ONGOING_FILENAME = "ongoing.md"
 
+type WorkspaceDocumentKind = Literal["to-user", "ongoing"]
+
 # meiva:note
 # Linux refuses a path longer than PATH_MAX, so no document can name a file with a longer name.
 MAX_FILE_LENGTH = 4096
@@ -57,7 +59,6 @@ class ToUserReadRequest(BaseModel):
 # `file_access` is the gateway's reach setting, so the owning runner applies the gateway's
 # decision. The gateway leaves default fields off the wire, so a runner that predates a field
 # still accepts the reads it already knew.
-# meiva:link gateway/agents/docs/to-user-resources.md
 class WorkspaceFileRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     agent_id: int = Field(gt=0)

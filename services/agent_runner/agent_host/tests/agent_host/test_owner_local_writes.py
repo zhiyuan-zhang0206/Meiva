@@ -72,9 +72,7 @@ from services.agent_runner.agent_host.invocation.owner_turn_types import (
     OwnerTurnResult,
     OwnerTurnStatus,
 )
-from services.wake.schedule_manager.owner_local import (
-    OwnerScheduleRunner,
-)
+from services.wake.schedule_manager.owner_local import OwnerScheduleRunner
 
 
 @dataclass
@@ -204,10 +202,8 @@ def _seed_owner_schedules(
     with write_transaction(_datapath(path), darwin=False, timeout_s=0) as conn:
         owner_definition.install_owner_schedule_schema(conn)
         owner_definition.import_owner_schedule(conn, definition)
-        owner_definition.import_owner_schedule(
-            conn, definition.model_copy(update={"schedule_id": 1})
-        )
         for schedule_id, state in (
+            (1, OccurrenceState.COMPLETED),
             (2, OccurrenceState.EXECUTION_UNKNOWN),
             (3, OccurrenceState.CLAIMED),
         ):
@@ -242,19 +238,26 @@ def test_owner_schedule_child_runs_offline_once_through_restart_and_handoff(tmp_
         permit_script=lambda agent, schedule_id, digest: (
             (agent, schedule_id, digest) == (AGENT, 10, definition.script_digest)
         ),
+        preserve_unapproved=True,
     )
 
     def deny(_agent: UUID, _schedule: int, _digest: str) -> bool:
         return False
 
     assert replace(runner, permit_script=deny).run_due(AGENT, tmp_path) == ()
-    assert source.occurrence_store(AGENT).read_occurrence(OccurrenceKey("1", nominal)) is None
+    held = OccurrenceKey("1", nominal)
+    assert source.occurrence_store(AGENT).read_occurrence(held) == OccurrenceRecord(
+        held, OccurrenceState.COMPLETED, 0
+    )
     (started,) = runner.run_due(AGENT, tmp_path)
     assert started.settlement is not None and started.settlement.known_completed
     assert replace(runner).run_due(AGENT, tmp_path) == ()
     with write_transaction(_datapath(source_path), darwin=False, timeout_s=0) as conn:
         advanced = owner_definition.read_owner_schedule(conn, 10)
         assert advanced is not None and advanced.next_launch_at is None and not advanced.enabled
+        assert owner_definition.read_owner_schedule(conn, 1) == definition.model_copy(
+            update={"schedule_id": 1}
+        )
 
     source.freeze_for_transfer(AGENT)
     assert runner.is_drained(AGENT)
@@ -333,14 +336,15 @@ async def test_owner_turn_claim_concurrent_delivery_and_freeze(tmp_path: Path) -
         return result.reply_ref
 
     runner = OwnerTurnExecutor(source, execute, _turn_time, resolve)
-    ((pending, input_fact),) = runner.read_page(AGENT, limit=1)
-    assert pending is None and input_fact.receipt == first.receipt and input_fact.content == "first"
-
+    (pending,) = runner.read_page(AGENT, limit=1)
+    fact = pending.fact
+    assert (pending.turn, fact.receipt, fact.content) == (None, first.receipt, "first")
     task = create_task(runner.run_next(AGENT))
     _ = await entered.wait()
     running = runner.read(AGENT, first.receipt.inbox_id)
     assert running is not None and running.status is OwnerTurnStatus.RUNNING
-    assert runner.read_page(AGENT, limit=1) == ((running, input_fact),)
+    expected_running = replace(pending, turn=running, timing=(_turn_time().isoformat(), None))
+    assert runner.read_page(AGENT, limit=1) == (expected_running,)
     assert source.accept(first_request).receipt == first.receipt
     assert await runner.run_next(AGENT) is None
     source.freeze_for_transfer(AGENT)

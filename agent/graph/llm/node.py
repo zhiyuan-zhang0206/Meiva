@@ -51,7 +51,7 @@ from base.agents.observation.ended_with import BUDGET
 from base.api_contracts.runtime_event import format_utc_ms
 from base.clock.ids import new_uuid
 from base.events.live.projection import TokenUsage
-from base.events.live.publisher import AgentEventPublisher
+from base.events.live.publisher import AgentEventSink
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_of
 from base.lm.catalog import ModelCatalog
@@ -94,7 +94,7 @@ def _native_usage_scope(ctx: MeivaContext) -> tuple[str, int] | None:
 
 
 async def _finalize_turn_observability(
-    publisher: AgentEventPublisher,
+    publisher: AgentEventSink,
     agent_id: int,
     final_msg: AIMessage,
     handler: RedisStreamHandler,

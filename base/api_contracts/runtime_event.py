@@ -16,6 +16,7 @@ from pydantic import (
 
 MAX_SEQ = 2**63 - 1
 AgentId = Annotated[int, Field(strict=True, gt=0, le=MAX_SEQ)]
+type LegacyAgentAlias = Annotated[int, Field(gt=0, le=MAX_SEQ)]
 Epoch = Annotated[int, Field(strict=True, ge=0, le=2**31 - 1)]
 OpaqueId = Annotated[str, Field(strict=True, pattern=r"^[A-Za-z0-9_-]{1,128}$")]
 SourceKey = Annotated[str, Field(strict=True, pattern=r"^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")]

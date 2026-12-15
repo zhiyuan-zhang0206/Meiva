@@ -6,12 +6,14 @@ import { useCallback, useEffect, useRef } from "react";
 
 import type { BrowserStorage } from "../browser/browser";
 import { useBrowser } from "../browser/browser-provider";
+import { parseConversationAddress, readConversationAddress } from "../browser/navigation/navigation";
+import { legacyConversationId, liveConversationAddress, type ConversationAddress, type LiveConversationLink } from "../contracts/types";
 import { FILE_PARAM, LEGACY_PARAM, VIEW_PARAMS } from "../context/reference-url";
 import { errMsg } from "../contracts/errors";
 import type { AgentRoster, AgentRow } from "../contracts/types";
 import { AGENT_DETAIL_QUERY_KEY, AGENTS_QUERY_KEY } from "../fold/agents";
 import { useStore } from "../state/store";
-import { useApi } from "../transport/transport-context";
+import { useApi, useFrozenChat } from "../transport/transport-context";
 import { useAgentActions } from "./use-agent-actions";
 
 export { AGENTS_QUERY_KEY, isAgentRunning } from "../fold/agents";
@@ -30,7 +32,7 @@ function rememberedAgent(storage: BrowserStorage): string | null {
   return stored.state === "found" ? stored.value : null;
 }
 
-function rememberAgent(storage: BrowserStorage, id: number | null): void {
+function rememberAgent(storage: BrowserStorage, id: ConversationAddress | null): void {
   if (id === null) storage.remove(ACTIVE_ID_KEY);
   else storage.write(ACTIVE_ID_KEY, String(id));
 }
@@ -42,6 +44,14 @@ export function useAgentRoster() {
     queryFn: ({ signal }) => client.getAgentRoster(signal),
     staleTime: Infinity,
   });
+}
+
+export function useArchivedConversationId(address: ConversationAddress | null): number | null {
+  const id = legacyConversationId(address);
+  const roster = useAgentRoster();
+  const nodeChat = useFrozenChat();
+  if (!nodeChat || id === null) return id;
+  return roster.data?.agents.some((agent) => agent.agent_id === id) ? id : null;
 }
 
 function agentDetailOptions(
@@ -79,7 +89,7 @@ export function useAgentCards(ids: readonly number[]): (AgentRow | undefined)[] 
   return reads.map(({ visible }, index) => visible ?? details[index]?.data);
 }
 
-export function useAgents(showError: (msg: string) => void) {
+export function useAgents(showError: (msg: string) => void, liveAgents?: readonly LiveConversationLink[]) {
   const queryClient = useQueryClient();
   // meiva:note
   // The page's address and its local storage enter through the browser port: the hook steers
@@ -94,9 +104,10 @@ export function useAgents(showError: (msg: string) => void) {
   const activeId = useStore((state) => state.activeId);
   const setActiveId = useStore((state) => state.setActiveId);
   const hydrated = useRef(false);
-  const previousId = useRef<number | null>(null);
+  const previousId = useRef<ConversationAddress | null>(null);
   const traversal = useRef(false);
-  const selected = useAgent(activeId);
+  const invalidAddress = useRef(false);
+  const selected = useAgent(useArchivedConversationId(activeId));
   const activeAgent = selected.data;
   const actionAgents = activeAgent && !agents.some((agent) => agent.agent_id === activeId) ? [...agents, activeAgent] : agents;
   const actions = useAgentActions(showError, actionAgents);
@@ -108,10 +119,12 @@ export function useAgents(showError: (msg: string) => void) {
 
   useEffect(() => {
     const location = navigation.location();
-    const raw = location === null ? null : new URLSearchParams(location.search).get("agent_id");
-    const remembered = rememberedAgent(selectionStorage);
-    const candidate = [raw, remembered].map(Number).find((id) => Number.isSafeInteger(id) && id > 0);
-    if (candidate != null) setActiveId(candidate);
+    const search = location?.search ?? "";
+    const address = readConversationAddress(search);
+    invalidAddress.current = new URLSearchParams(search).has("agent_id") && address === null;
+    const remembered = invalidAddress.current ? null : parseConversationAddress(rememberedAgent(selectionStorage));
+    const candidate = address ?? remembered;
+    if (candidate !== null || invalidAddress.current) setActiveId(candidate);
     hydrated.current = true;
   }, [navigation, selectionStorage, setActiveId]);
 
@@ -127,6 +140,12 @@ export function useAgents(showError: (msg: string) => void) {
   useEffect(() => {
     if (!hydrated.current) return;
     const id = useStore.getState().activeId;
+    if (id === null && invalidAddress.current) {
+      previousId.current = null;
+      traversal.current = false;
+      return;
+    }
+    invalidAddress.current = false;
     const previous = previousId.current;
     previousId.current = id;
     rememberAgent(selectionStorage, id);
@@ -134,7 +153,9 @@ export function useAgents(showError: (msg: string) => void) {
     if (location === null) return;
     const url = new URL(location.href);
     const selected = id == null ? null : String(id);
-    if (url.searchParams.get("agent_id") !== selected) {
+    const values = url.searchParams.getAll("agent_id");
+    const sameAddress = selected === null ? values.length === 0 : values.length === 1 && values[0] === selected;
+    if (!sameAddress) {
       if (selected == null) url.searchParams.delete("agent_id");
       else url.searchParams.set("agent_id", selected);
       url.searchParams.delete(FILE_PARAM);
@@ -156,9 +177,9 @@ export function useAgents(showError: (msg: string) => void) {
   useEffect(() => {
     const restore = () => {
       const location = navigation.location();
-      const raw = location === null ? null : new URLSearchParams(location.search).get("agent_id");
-      const next = raw == null ? null : Number(raw);
-      if (next !== null && !(Number.isSafeInteger(next) && next > 0)) return;
+      const search = location?.search ?? "";
+      const next = readConversationAddress(search);
+      invalidAddress.current = new URLSearchParams(search).has("agent_id") && next === null;
       if (next === useStore.getState().activeId) return;
       traversal.current = true;
       setActiveId(next);
@@ -167,10 +188,12 @@ export function useAgents(showError: (msg: string) => void) {
   }, [navigation, setActiveId]);
 
   useEffect(() => {
-    if (!roster.isSuccess || useStore.getState().activeId != null) return;
+    if (roster.isPending || invalidAddress.current || useStore.getState().activeId != null) return;
     const first = agents.find((agent) => agent.display_to_user !== false);
-    if (first) setActiveId(first.agent_id);
-  }, [agents, roster.isSuccess, setActiveId]);
+    const firstLive = liveAgents?.find((agent) => !agent.chat_view?.hidden);
+    const candidate = first?.agent_id ?? (firstLive ? liveConversationAddress(firstLive) : undefined);
+    if (candidate !== undefined) setActiveId(candidate);
+  }, [agents, roster.isPending, liveAgents, setActiveId]);
 
   const refresh = useCallback(async () => {
     await queryClient.invalidateQueries({ queryKey: AGENTS_QUERY_KEY });

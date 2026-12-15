@@ -26,26 +26,24 @@ def _spec_by_service(service: str) -> _service_spec.ServiceSpec:
     raise AssertionError(f"no ServiceSpec service={service!r}")
 
 
-def test_gateway_spec_uses_http_probe_not_pidfile() -> None:
-    spec = _spec_by_service("gateway")
-    assert spec.curl_url is not None, "gateway must use curl probe (uvicorn reload)"
+def test_gate_spec_uses_http_probe_not_pidfile() -> None:
+    spec = _spec_by_service("gate")
+    assert spec.curl_url is not None, "gate must use HTTP probe"
     assert spec.curl_url.startswith("http://"), f"curl_url shape wrong: {spec.curl_url!r}"
 
 
-def test_probe_gateway_takes_the_identity_path() -> None:
-
-    spec = _spec_by_service("gateway")
+def test_probe_gate_takes_the_identity_path() -> None:
+    spec = _spec_by_service("gate")
     from base.daemon.health import DaemonProbe
 
-    spec = replace(spec, identity_probe=lambda: DaemonProbe.up("root-owned gateway"))
+    spec = replace(spec, identity_probe=lambda: DaemonProbe.up("root-owned gate"))
     probe = _probe_commands.probe_service(spec)
     assert probe.alive is True
     assert probe.label == "identity"
 
 
-def test_probe_gateway_reports_which_fact_failed(monkeypatch: pytest.MonkeyPatch) -> None:
-
-    spec = _spec_by_service("gateway")
+def test_probe_gate_reports_which_fact_failed(monkeypatch: pytest.MonkeyPatch) -> None:
+    spec = _spec_by_service("gate")
     from base.daemon.health import DaemonProbe
 
     spec = replace(
@@ -65,7 +63,7 @@ def test_probe_survives_an_identity_probe_that_raises() -> None:
     def _boom() -> object:
         raise RuntimeError("no socket for you")
 
-    spec = dataclasses.replace(_spec_by_service("gateway"), identity_probe=_boom)
+    spec = dataclasses.replace(_spec_by_service("gate"), identity_probe=_boom)
     probe = _probe_commands.probe_service(spec)
     assert probe.alive is None
     assert probe.label == "unavailable"
@@ -74,7 +72,7 @@ def test_probe_survives_an_identity_probe_that_raises() -> None:
 
 
 def test_service_without_identity_probe_cannot_claim_readiness() -> None:
-    spec = replace(_spec_by_service("gateway"), identity_probe=None)
+    spec = replace(_spec_by_service("gate"), identity_probe=None)
     result = _probe_commands.probe_service(spec)
     assert result.alive is None
     assert result.label == "unavailable"

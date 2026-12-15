@@ -8,6 +8,7 @@ import pytest
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.output_evidence import (
     ClaudeTurnRecord,
+    inspect_claude_append,
     read_claude_turn_record,
 )
 from base.lm.harness.claude.transcript.window import project_record_path
@@ -203,6 +204,121 @@ def test_rows_the_cli_chains_after_the_final_row_do_not_unseal_the_turn(tmp_path
     assert sealed.output_row is not None and sealed.output_row.uuid == "seal"
 
 
+def _isolation_latch(side: str, kind: str = "isolation-latch") -> dict[str, object]:
+    return {"type": kind, "sessionId": SESSION, "side": side}
+
+
+@pytest.mark.parametrize("kind", ["isolation-latch", "isolation_latch"])
+@pytest.mark.parametrize("side", ["connectors", "web", "mcp", "ide"])
+@pytest.mark.parametrize("positions", [(0,), (1,), (2,), (3,), (0, 1, 2, 3)])
+def test_bound_isolation_latch_is_transparent_at_every_turn_position(
+    tmp_path: Path, positions: tuple[int, ...], side: str, kind: str
+) -> None:
+    path = _record_path(tmp_path)
+    message = {"role": "assistant", "id": "multi-block"}
+    rows = [
+        _input_row("A", None),
+        _row(
+            "assistant",
+            "text",
+            key_uuid("A"),
+            apiBlockIndex=0,
+            message={
+                **message,
+                "content": [{"type": "text", "text": "answer"}],
+            },
+        ),
+        _row(
+            "assistant",
+            "seal",
+            "text",
+            apiBlockIndex=1,
+            message={
+                **message,
+                "stop_reason": "end_turn",
+                "content": [{"type": "thinking"}],
+            },
+        ),
+    ]
+    _write_dicts(path, rows)
+    before = _read(path, "A")
+    for position in reversed(positions):
+        rows.insert(position, _isolation_latch(side, kind))
+    _write_dicts(path, [*rows, {"type": "file-history-delta"}])
+    after = _read(path, "A")
+    assert isinstance(after.reconciled.output, ConfirmedOutput)
+    assert after.reconciled == before.reconciled
+    assert after.output_row is not None and after.output_row.uuid == "text"
+    assert after.seal_row is not None and after.seal_row.uuid == "seal"
+    assert after.record_end > before.record_end
+
+
+@pytest.mark.parametrize("kind", ["isolation-latch", "isolation_latch"])
+@pytest.mark.parametrize("side", ["web", "mcp"])
+@pytest.mark.parametrize("position", [1, 2], ids=["before-seal", "after-seal"])
+@pytest.mark.parametrize(
+    "variant",
+    [
+        {"sessionId": "0190a000-0000-4fcc-8e69-c203f72bebd3"},
+        {"sessionId": SESSION.upper()},
+        {"side": ""},
+        {"side": None},
+        {"side": ["web"]},
+        {"message": {}},
+        {"parentUuid": "seal"},
+        {"uuid": None},
+        {"isSidechain": True},
+        {"type": "unknown_latch"},
+    ],
+)
+def test_unproven_isolation_latch_shapes_still_prevent_sealing(
+    tmp_path: Path, variant: dict[str, object], position: int, side: str, kind: str
+) -> None:
+    path = _record_path(tmp_path)
+    rows = _sealed_turn()
+    rows.insert(position, {**_isolation_latch(side, kind), **variant})
+    _write_dicts(path, rows)
+    assert _read(path, "A").reconciled.output == Indeterminate("ambiguous")
+
+
+@pytest.mark.parametrize("side", ["connectors", "web"])
+@pytest.mark.parametrize("session", ["not-a-uuid", SESSION.upper()])
+def test_isolation_latch_requires_canonical_uuid_even_when_it_matches_binding(
+    session: str, side: str
+) -> None:
+    attempt = InputAttempt(RecordBinding("binding-1", session, 1), "attempt-A", "A")
+    rows = [*_sealed_turn(), _isolation_latch(side)]
+    data = b"".join(json.dumps({**row, "sessionId": session}).encode() + b"\n" for row in rows)
+    assert inspect_claude_append(data, attempt).reconciled.output == Indeterminate("ambiguous")
+
+
+@pytest.mark.parametrize("side", ["connectors", "web"])
+@pytest.mark.parametrize("missing", ["end", "output"])
+def test_isolation_latch_cannot_supply_missing_turn_evidence(
+    tmp_path: Path, missing: str, side: str
+) -> None:
+    path = _record_path(tmp_path)
+    message: dict[str, object] = {"role": "assistant", "id": "msg-fixture"}
+    if missing == "end":
+        message["content"] = [{"type": "text", "text": "answer"}]
+    else:
+        message.update(stop_reason="end_turn", content=[{"type": "thinking"}])
+    assistant = _row("assistant", "final", key_uuid("A"), message=message)
+    latch = _isolation_latch(side)
+    _write_dicts(path, [_input_row("A", None), latch, assistant, latch])
+    assert _read(path, "A").reconciled.output == Indeterminate("unsealed")
+
+
+@pytest.mark.parametrize("side", ["connectors", "web"])
+def test_isolation_latch_preserves_the_parent_check(tmp_path: Path, side: str) -> None:
+    path = _record_path(tmp_path)
+    opening, seal = _sealed_turn()
+    _write_dicts(
+        path, [opening, _isolation_latch(side), {**seal, "parentUuid": "unrelated-parent"}]
+    )
+    assert _read(path, "A").reconciled.output == Indeterminate("ambiguous")
+
+
 def test_a_successor_after_the_trailing_rows_closes_the_turn(tmp_path: Path) -> None:
     path = _record_path(tmp_path)
     _write_dicts(
@@ -300,3 +416,143 @@ def test_a_continuation_with_a_stop_reason_seals_only_when_it_was_not_aborted(
     )
     output = _read(path, "A").reconciled.output
     assert isinstance(output, Indeterminate) is aborted
+
+
+def _automatic_compaction() -> list[dict[str, object]]:
+    return [
+        _input_row("A", None),
+        _row(
+            "assistant",
+            "before",
+            key_uuid("A"),
+            message={
+                "role": "assistant",
+                "id": "before-compaction",
+                "content": [{"type": "text", "text": "Working on it."}],
+            },
+        ),
+        _row(
+            "system",
+            "boundary",
+            None,
+            subtype="compact_boundary",
+            logicalParentUuid="before",
+            compactMetadata={"trigger": "auto"},
+        ),
+        _row("attachment", "context", "boundary", attachment={"type": "session_context"}),
+        _row(
+            "user",
+            "summary",
+            "context",
+            isCompactSummary=True,
+            isVisibleInTranscriptOnly=True,
+            message={"role": "user", "content": "Summary of earlier context"},
+        ),
+        _row(
+            "assistant",
+            "thinking",
+            "summary",
+            apiBlockIndex=0,
+            message={
+                "role": "assistant",
+                "id": "after-compaction",
+                "stop_reason": "end_turn",
+                "content": [{"type": "thinking", "thinking": ""}],
+            },
+        ),
+        _row(
+            "assistant",
+            "answer",
+            "thinking",
+            apiBlockIndex=1,
+            message={
+                "role": "assistant",
+                "id": "after-compaction",
+                "stop_reason": "end_turn",
+                "content": [{"type": "text", "text": "Finished."}],
+            },
+        ),
+    ]
+
+
+def test_automatic_compaction_follows_the_logical_parent_and_the_final_message_blocks(
+    tmp_path: Path,
+) -> None:
+    path = _record_path(tmp_path)
+    _write_dicts(path, [*_automatic_compaction(), _input_row("B", "answer")])
+    record = _read(path, "A")
+    assert isinstance(record.reconciled.output, ConfirmedOutput)
+    assert record.reconciled.output.output_key == "claude:before"
+    assert record.input_row is not None and record.input_row.uuid == key_uuid("A")
+    assert record.output_row is not None and record.output_row.uuid == "before"
+    assert record.seal_row is not None and record.seal_row.uuid == "answer"
+
+
+@pytest.mark.parametrize(
+    ("position", "changed"),
+    [
+        (2, {"logicalParentUuid": key_uuid("A")}),
+        (2, {"logicalParentUuid": "some-other-branch"}),
+        (2, {"parentUuid": "before"}),
+        (2, {"compactMetadata": {"trigger": "manual"}}),
+        (2, {"sessionId": "other-session"}),
+        (2, {"isSidechain": True}),
+        (3, {"sessionId": "other-session"}),
+        (4, {"isCompactSummary": False}),
+        (4, {"isVisibleInTranscriptOnly": False}),
+        (4, {"message": {"role": "user", "content": ""}}),
+        (4, {"parentUuid": "boundary"}),
+        (5, {"apiBlockIndex": 1}),
+        (6, {"isAbortedMidStream": True}),
+    ],
+)
+def test_automatic_compaction_requires_the_exact_main_chain(
+    tmp_path: Path, position: int, changed: dict[str, object]
+) -> None:
+    path = _record_path(tmp_path)
+    rows = _automatic_compaction()
+    rows[position].update(changed)
+    _write_dicts(path, rows)
+    record = _read(path, "A")
+    assert isinstance(record.reconciled.output, Indeterminate)
+    assert record.seal_row is None
+
+
+def test_automatic_compaction_requires_a_summary_before_output(tmp_path: Path) -> None:
+    path = _record_path(tmp_path)
+    rows = _automatic_compaction()
+    _ = rows.pop(4)
+    rows[4]["parentUuid"] = "context"
+    _write_dicts(path, rows)
+    assert isinstance(_read(path, "A").reconciled.output, Indeterminate)
+
+
+def test_a_compaction_summary_outside_its_bridge_does_not_close_the_turn(tmp_path: Path) -> None:
+    path = _record_path(tmp_path)
+    rows = _automatic_compaction()
+    rows.insert(5, dict(rows[4], uuid="second-summary", parentUuid="summary"))
+    rows[6]["parentUuid"] = "second-summary"
+    _write_dicts(path, rows)
+    assert isinstance(_read(path, "A").reconciled.output, Indeterminate)
+
+
+def test_automatic_compaction_requires_a_normal_stop(tmp_path: Path) -> None:
+    path = _record_path(tmp_path)
+    rows = _automatic_compaction()
+    for row in rows[-2:]:
+        message = row["message"]
+        assert isinstance(message, dict)
+        message["stop_reason"] = "max_tokens"
+    _write_dicts(path, rows)
+    record = _read(path, "A")
+    assert isinstance(record.reconciled.output, Indeterminate)
+    assert record.seal_row is None
+
+
+def test_an_automatic_compaction_on_an_old_branch_after_a_successor_is_ambiguous(
+    tmp_path: Path,
+) -> None:
+    path = _record_path(tmp_path)
+    late_boundary = dict(_automatic_compaction()[2], logicalParentUuid="seal")
+    _write_dicts(path, [*_sealed_turn(), _input_row("B", "seal"), late_boundary])
+    assert _read(path, "A").reconciled.output == Indeterminate("ambiguous")

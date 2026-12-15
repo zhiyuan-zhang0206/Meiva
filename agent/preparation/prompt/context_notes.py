@@ -25,7 +25,6 @@ from base.api_contracts.agent_contract import Harness
 from base.log import logger
 from base.packages.plugins.extensions import ContextNote, ExtensionRegistry
 from base.packages.skills.tree import Skill, identifier, target
-from base.paths import workspace_dir
 
 from .live import (
     effective_sdk_disable,
@@ -194,6 +193,10 @@ _LABEL_QUERY_ATTEMPTS = 3
 
 
 def own_label(ctx: MeivaContext, agent_id: int) -> str | None:
+    if ctx.native_owner_prompt is not None:
+        if ctx.require_identity().agent_id != agent_id:
+            raise ValueError("Native owner label belongs to a different agent")
+        return ctx.native_owner_prompt.label
 
     for attempt in range(1, _LABEL_QUERY_ATTEMPTS + 1):
         try:
@@ -224,7 +227,7 @@ def ongoing_context(ctx: MeivaContext, agent_id: int) -> str:
     slices = ctx.require_agent()
     if not slices.read("agent", "workspace_in_system_prompt"):
         return ""
-    workspace = workspace_dir(agent_id, home=ctx.require_meiva_home())
+    workspace = ctx.agent_workspace(agent_id)
     try:
         ongoing = read_ongoing(workspace, limits=to_user_limits_from_agent(slices)).content
     except (OSError, ValueError) as exc:
@@ -263,7 +266,7 @@ def agent_id_note(ctx: MeivaContext) -> HumanMessage | None:
     machine = machine_clause(ctx)
     workspace = (
         workspace_facts(
-            workspace_dir(aid, home=ctx.require_meiva_home()),
+            ctx.agent_workspace(aid),
             ctx.require_user_home(),
             limits=to_user_limits_from_agent(ctx.require_agent()),
             ongoing=ongoing_context(ctx, aid),

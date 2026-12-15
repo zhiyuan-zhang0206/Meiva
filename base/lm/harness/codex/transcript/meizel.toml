@@ -12,7 +12,7 @@ exports = ["output_evidence.py", "window.py"]
 "scalars.py" = ["errors.py", "shapes.py"]
 "shapes.py" = ["errors.py"]
 "window.py" = ["rollout.py"]
-"tests" = ["items.py", "parse.py"]
+"tests" = ["items.py", "output_evidence.py", "parse.py"]
 
 [purity]
 "output_evidence.py" = { mode = "off", why = "reads the explicit parent rollout for an input attempt" }

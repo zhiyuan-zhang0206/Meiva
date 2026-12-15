@@ -9,7 +9,7 @@ from agent.hooks import Hook
 from agent.state import AgentState
 from base.agents.context import MeivaContext
 from base.log import logger
-from base.paths import workspace_dir, workspaces_root
+from base.paths import workspaces_root
 
 
 def _logical_cwd_error(cwd: Path) -> OSError | None:
@@ -36,7 +36,7 @@ def _foreign_workspace(cwd: Path, agent_id: int, root: Path) -> str | None:
 def _cwd_fallback(context: MeivaContext, aid: int | None, home: Path) -> str:
     if aid is None:
         return str(context.user_home if context.user_home is not None else home)
-    return str(workspace_dir(aid, home=home))
+    return str(context.agent_workspace(aid))
 
 
 def _log_cwd_repair(cwd: Path, fallback: str, exc: OSError | None, owner: str | None) -> None:

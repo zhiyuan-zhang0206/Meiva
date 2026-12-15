@@ -14,6 +14,112 @@ afterEach(() => {
 describe("work block expansion", () => {
   const runToggle = () => screen.getByTestId("turn-toggle");
 
+  it("keeps the Owner block and its manually opened tool card across settlement", () => {
+    setUserSettings({ "display.expand_working_block": true });
+    const ownerWorkTurn = { id: "owner-live:test:1:1", active: true, startedAt: null, endedAt: null };
+    const prompt = makeItem({ item_id: "owner-live:test:1:1:0", kind: "inbound_chat", source: "user", payload: "Open the folder" });
+    const call = {
+      ...makeItem({ item_id: "owner-live:test:1:1:call", kind: "agent_code", source: "run_command", payload: "ls -la /fixture", created_at: null }),
+      ownerWorkTurn,
+    } satisfies BackendTimelineItem;
+    const note = {
+      ...makeItem({ item_id: "owner-live:test:1:1:note", kind: "agent_chat", payload: "An internal note", user_facing: false, created_at: null }),
+      ownerWorkTurn,
+    } satisfies BackendTimelineItem;
+    const draft = makeItem({
+      item_id: "owner-live-draft:1:0", kind: "agent_chat", payload: "I found it.", partial: true,
+    });
+    const { rerender } = render(
+      <TimelineView items={[prompt, call, note, draft]} threadKey="first" turnActive />,
+    );
+    const block = runToggle().closest("[data-turn-id]");
+    expect(runToggle().getAttribute("aria-expanded")).toBe("true");
+    expect(runToggle().textContent).toBe("Working");
+    expect(screen.getByText(note.payload)).toBeTruthy();
+    expect(screen.queryByText(call.payload)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /run_command/ }));
+    expect(screen.getByText(call.payload)).toBeTruthy();
+    fireEvent.click(runToggle());
+    fireEvent.click(runToggle());
+
+    const reply = makeItem({ item_id: "owner-live:test:1:1:1", kind: "agent_chat", payload: "Here is the report." });
+    const settled = [call, note].map((item) => ({ ...item, ownerWorkTurn: { ...ownerWorkTurn, active: false } }));
+    rerender(<TimelineView items={[prompt, ...settled, reply]} threadKey="first" />);
+    expect(runToggle().closest("[data-turn-id]")).toBe(block);
+    expect(runToggle().getAttribute("aria-expanded")).toBe("true");
+    expect(runToggle().textContent).toBe("Worked");
+    expect(screen.getByText(call.payload)).toBeTruthy();
+    expect(screen.getByText(note.payload)).toBeTruthy();
+    expect(screen.getByText(reply.payload)).toBeTruthy();
+  });
+
+  it("renders a settled scheduled turn with just a hidden note and proven timing", () => {
+    const ownerWorkTurn = {
+      id: "owner-live:test:1:2", active: false,
+      startedAt: "2026-12-14T12:00:00Z", endedAt: "2026-12-14T12:00:04Z",
+    };
+    const items = [
+      { ...makeItem({ item_id: "schedule", kind: "inbound_chat", source: "schedule", payload: "Check the status" }), ownerWorkTurn },
+      { ...makeItem({ item_id: "note", kind: "agent_chat", user_facing: false, payload: "Nothing to report" }), ownerWorkTurn },
+    ];
+    render(<TimelineView items={items} />);
+    expect(runToggle().textContent).toBe("Worked for 4s");
+    expect(screen.queryByText("Nothing to report")).toBeNull();
+    fireEvent.click(runToggle());
+    expect(screen.getByText("Schedule")).toBeTruthy();
+    expect(screen.getByText("Nothing to report")).toBeTruthy();
+  });
+
+  it("starts a scheduled Owner block before work arrives and keeps its identity", () => {
+    vi.useFakeTimers();
+    try {
+      const now = Date.now();
+      const ownerWorkTurn = {
+        id: "owner-live:test:1:3", active: true, startedAt: new Date(now).toISOString(), endedAt: null,
+      };
+      const input = { ...makeItem({ item_id: "schedule", kind: "inbound_chat", source: "schedule", payload: "Check status" }), ownerWorkTurn };
+      const step = { ...makeItem({ item_id: "step", kind: "agent_reasoning", payload: "Check status" }), ownerWorkTurn };
+      const { rerender } = render(<TimelineView items={[input]} turnActive />);
+      const block = runToggle().closest("[data-turn-id]");
+      expect(block?.getAttribute("data-turn-member-ids")).toBe("schedule");
+      expect(runToggle().textContent).toBe("Working for 1s");
+      fireEvent.click(runToggle());
+      expect(screen.getByText("Schedule").closest("[data-turn-id]")).toBe(block);
+      rerender(<TimelineView items={[input, step]} turnActive />);
+      expect(runToggle().closest("[data-turn-id]")).toBe(block);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    [false, null, null, "Worked for 3s"],
+    [false, "2026-12-14T12:00:00Z", null, "Worked for 4s"],
+    [false, "2026-12-14T12:00:01.800Z", "2026-12-14T12:00:02Z", "Worked for 1s"],
+    [false, "2026-12-14T12:00:05Z", null, "Worked"],
+  ] as const)("uses step timing when Owner turn timing predates the timing table (%s, %s, %s)", (active, startedAt, endedAt, label) => {
+    const ownerWorkTurn = { id: "owner-live:test:1:2", active, startedAt, endedAt };
+    const input = { ...makeItem({ item_id: "input", kind: "inbound_chat", source: "user", payload: "Inspect the fixture" }), ownerWorkTurn };
+    const step = {
+      ...makeItem({
+        item_id: "step", kind: "agent_code", payload: "Inspect fixture",
+        created_at: "2026-12-14T12:00:01Z",
+      }),
+      ownerWorkTurn,
+    };
+    const { rerender } = render(<TimelineView items={[input]} turnActive={active} />);
+    rerender(<TimelineView items={[input, step]} turnActive={active} />);
+    const result = {
+      ...makeItem({
+        item_id: "result", kind: "code_output", payload: "Done",
+        created_at: "2026-12-14T12:00:04Z",
+      }),
+      ownerWorkTurn,
+    };
+    rerender(<TimelineView items={[input, step, result]} turnActive={active} />);
+    expect(runToggle().textContent).toBe(label);
+  });
+
   it("keeps parent work and reply visible through a background wait and opens a new live block after the return", () => {
     const now = Date.now();
     const startIso = new Date(now - 2_000).toISOString();

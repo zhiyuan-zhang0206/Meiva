@@ -14,9 +14,28 @@
 // If `lib/` is ever regrouped around a routing layer of its own, this package moves there.
 // meiva:link ui/web/src/docs/frontend-state/browser-port.md
 import type { Route } from "next";
+import { isAgentUuid, type ConversationAddress } from "../../contracts/types";
 
 export interface AppNavigation {
   pathname(): string;
   push(href: Route): void;
   replace(href: Route): void;
+}
+
+export function parseConversationAddress(raw: string | null): ConversationAddress | null {
+  if (isAgentUuid(raw)) return raw;
+  if (raw === null || !/^[1-9][0-9]*$/.test(raw)) return null;
+  const alias = Number(raw);
+  return Number.isSafeInteger(alias) && String(alias) === raw ? alias : null;
+}
+
+export function readConversationAddress(search: string): ConversationAddress | null {
+  const values = new URLSearchParams(search).getAll("agent_id");
+  return values.length === 1 ? parseConversationAddress(values[0] ?? null) : null;
+}
+
+export function conversationLoginParameter(search: string): string | null {
+  if (!new URLSearchParams(search).has("agent_id")) return null;
+  const address = readConversationAddress(search);
+  return address === null ? "" : String(address);
 }

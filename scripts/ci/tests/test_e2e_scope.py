@@ -250,7 +250,7 @@ def test_every_package_with_unit_tests_is_covered_or_excluded_on_purpose() -> No
     assert tops - excluded <= set(e2e_scope.PACKAGES)
 
 
-def test_every_e2e_job_and_the_aggregator_honor_the_flag() -> None:
+def test_node_gateway_job_honors_the_e2e_flag() -> None:
     workflow = cast("dict[str, Any]", yaml.safe_load(_WORKFLOW.read_text(encoding="utf-8")))
     jobs = workflow["jobs"]
     classify = jobs["classify"]
@@ -263,10 +263,9 @@ def test_every_e2e_job_and_the_aggregator_honor_the_flag() -> None:
     assert "scripts/ci/e2e_scope.py" in step["run"]
     ids = [item.get("id") for item in classify["steps"]]
     assert ids.index("selector") < ids.index("e2e")
-    for name in ("e2e-shard", "e2e-hosted", "e2e-env-guard", "e2e"):
-        assert "needs.classify.outputs.skip_e2e != 'true'" in jobs[name]["if"], name
+    assert "needs.classify.outputs.skip_e2e != 'true'" in jobs["e2e"]["if"]
     gated = {name for name, job in jobs.items() if "skip_e2e" in str(job.get("if", ""))}
-    assert gated == {"e2e-shard", "e2e-hosted", "e2e-env-guard", "e2e"}
+    assert gated == {"e2e"}
 
 
 def test_unreached_tooling_python_files_skip_e2e_while_reached_ones_keep_it() -> None:

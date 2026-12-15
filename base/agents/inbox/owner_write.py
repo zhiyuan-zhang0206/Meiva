@@ -18,6 +18,7 @@ __all__ = [
     "DeliveryResult",
     "InboundRequest",
     "Insert",
+    "LegacyOperatorRetryError",
     "NotCurrentOwnerError",
     "OperationKey",
     "OperationKeyConflictError",
@@ -64,6 +65,10 @@ class OperationKey:
 
     def __post_init__(self) -> None:
         _ = _token("operation key", self.value)
+
+
+def machine_schedule_principal(node: str) -> OriginPrincipal:
+    return OriginPrincipal(f"machine-schedule:{node}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,6 +126,9 @@ class DeliveryResult:
 
 
 class OperationKeyConflictError(ValueError): ...
+
+
+class LegacyOperatorRetryError(OperationKeyConflictError): ...
 
 
 class StaleOwnerRouteError(RuntimeError):

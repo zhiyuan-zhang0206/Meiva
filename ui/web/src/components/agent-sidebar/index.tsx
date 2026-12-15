@@ -15,7 +15,7 @@ import { useSidebarCollapsed } from "@/lib/agents/sidebar";
 import { useStore } from "@/lib/state/store";
 import { useUserSettings } from "@/lib/state/use-user-settings";
 
-import type { AgentRow, ManualUnreadCommand } from "@/lib/contracts/types";
+import type { AgentRow, ConversationAddress, ManualUnreadCommand } from "@/lib/contracts/types";
 
 import { SidebarBody } from "./body";
 import { useSidebarDirectory } from "./directory";
@@ -46,7 +46,9 @@ export function AgentSidebar(props: Props) {
   // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
   const collapsed = collapsedSetting;
   const { settings } = useUserSettings();
-  const showHidden = settings["display.show_hidden_agents"] === true;
+  const showHiddenLiveAgents = useStore((s) => s.showHiddenLiveAgents);
+  const live = props.liveAgents !== undefined;
+  const showHidden = live ? showHiddenLiveAgents : settings["display.show_hidden_agents"] === true;
   const queryClient = useQueryClient();
 
   const activeId = useStore((s) => s.activeId);
@@ -68,7 +70,7 @@ export function AgentSidebar(props: Props) {
   // Search runs its own directory query for an explicit label or ID.
   // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
   const directory = useSidebarDirectory(
-    showHidden && !props.isLoading && sidebarOpen,
+    !live && showHidden && !props.isLoading && sidebarOpen,
     { displayToUser: false },
   );
   const pages = showHidden ? directory.data?.pages : undefined;
@@ -83,7 +85,7 @@ export function AgentSidebar(props: Props) {
 
   // Mobile: auto-close the drawer after selecting an agent.
   const selectAgent = useCallback(
-    (id: number) => {
+    (id: ConversationAddress) => {
       setActiveId(id);
       setMobileSidebarOpen(false);
     },
@@ -117,9 +119,14 @@ export function AgentSidebar(props: Props) {
     selectAgent(id);
     void queryClient.invalidateQueries({ queryKey: inspectLiveQueryKey(id) });
     useStore.getState().setInspectorFocus({ agentId: id, section });
-    setInspectorOpen(true);
+    setInspectorOpen(true, id);
     props.onOpenInspector();
   };
+  const inspectLiveActivity = props.onInspectLiveActivity;
+  const onInspectLiveActivity: DesktopProps["onInspectLiveActivity"] = inspectLiveActivity && ((id, agent, section) => {
+    selectAgent(id);
+    inspectLiveActivity(agent, section);
+  });
   const handleRename = (id: number, label: string) => {
     client
       .patchAgentLabel(id, label)
@@ -139,6 +146,9 @@ export function AgentSidebar(props: Props) {
       {!isNarrow ? (
       <DesktopSidebar
         agents={sidebarAgents}
+        liveAgents={props.liveAgents}
+        onSelectLive={selectAgent}
+        onInspectLiveActivity={onInspectLiveActivity}
         ancestors={props.ancestors}
         directory={directory}
         activeId={activeId}
@@ -162,6 +172,9 @@ export function AgentSidebar(props: Props) {
       ) : (
       <MobileSidebar
         agents={sidebarAgents}
+        liveAgents={props.liveAgents}
+        onSelectLive={selectAgent}
+        onInspectLiveActivity={onInspectLiveActivity}
         ancestors={props.ancestors}
         directory={directory}
         activeId={activeId}
@@ -189,6 +202,8 @@ export function AgentSidebar(props: Props) {
         searchQuery={searchQuery}
         onSearchQueryChange={setSearchQuery}
         agents={sidebarAgents}
+        liveAgents={props.liveAgents}
+        onSelectLive={selectAgent}
         onSelect={handleSelect}
       />
     </>

@@ -86,7 +86,6 @@ def read_to_user(
 # The gateway owns what the reader sees, so only the class crosses the wire as
 # `reason`; `error` carries the local detail (exception type, budget, relative name)
 # for the gateway's log.
-# meiva:link gateway/agents/docs/to-user-read-failures.md
 def read_failure_payload(exc: OSError | ValueError) -> dict[str, object]:
     return {"error": f"{type(exc).__name__}: {exc}", "reason": read_failure(exc).value}
 
@@ -171,7 +170,6 @@ def _normalize_workspace_subpath(raw_subpath: str, *, allow_root: bool) -> str:
 # names that owner's workspace across machines and OS usernames; `..` traversal escaping above
 # the workspace root is refused at the boundary instead of falling through to another directory.
 # A file read refuses the root itself; a directory read (`allow_root`) answers it as `""`.
-# meiva:link gateway/agents/docs/to-user-resources.md
 def parse_explicit_workspace_path(
     raw_path: str, *, home: Path | None = None, allow_root: bool = False
 ) -> tuple[int, str] | None:
@@ -420,7 +418,6 @@ def read_workspace_file_content(
     )
 
 
-# meiva:link gateway/agents/docs/to-user-resources.md
 def open_workspace_file_raw(
     reach: FileReach,
     agent_id: int,
@@ -605,7 +602,6 @@ def _suffix_range(last: str, size: int) -> tuple[int, int] | None:
     return max(size - int(last), 0), size - 1
 
 
-# meiva:link gateway/agents/docs/to-user-resources.md
 def read_workspace_file_range(
     reach: FileReach,
     agent_id: int,

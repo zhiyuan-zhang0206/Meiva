@@ -1,5 +1,3 @@
-# meiva:link gateway/agents/docs/agent-transfer.md
-
 import base64
 import binascii
 import hashlib

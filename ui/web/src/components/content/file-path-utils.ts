@@ -122,7 +122,7 @@ export function parseLineRange(lineRange?: string): { start: number; end: number
   return isNaN(start) || isNaN(end) ? null : { start, end };
 }
 
-export function isFilePath(text: string): FilePathMatch {
+export function isFilePath(text: string, { replyReference = false } = {}): FilePathMatch {
   const notPath: FilePathMatch = {
     isPath: false,
     path: "",
@@ -148,7 +148,11 @@ export function isFilePath(text: string): FilePathMatch {
     pathPart = trimmed.slice(0, anchorMatch.index);
   }
 
+  if (replyReference) pathPart = pathPart.split("#", 1)[0];
   if (!pathPart) return notPath;
+  if (replyReference && (pathPart.includes("?") ||
+    /^\/(?:api(?:\/|$)|_next(?:\/|$)|login\/?$)/i.test(pathPart) ||
+    /^file:\/\/(?!\/|localhost\/)/i.test(pathPart))) return notPath;
 
   const schemeStripped = pathPart.startsWith("file://")
     ? pathPart.slice("file://".length)
@@ -170,7 +174,8 @@ export function isFilePath(text: string): FilePathMatch {
 
   const hasKnownExt = COMMON_FILE_EXTENSIONS.includes(ext);
 
-  const isValid = hasPathPrefix || (hasSeparators && (hasKnownExt || !ext)) || hasKnownExt;
+  const isValid = hasPathPrefix || (hasSeparators && (hasKnownExt || !ext)) || hasKnownExt ||
+    (replyReference && !schemeStripped.includes(":") && (hasSeparators || Boolean(ext)));
 
   if (!isValid || !filename) return notPath;
 

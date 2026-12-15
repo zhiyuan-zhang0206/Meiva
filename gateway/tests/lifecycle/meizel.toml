@@ -1,5 +1,0 @@
-exports = ["creation"]
-
-[uses]
-"test_keyed_launch_retry.py" = ["creation"]
-"test_terminate_forward.py" = ["child_restart_overlay.py"]

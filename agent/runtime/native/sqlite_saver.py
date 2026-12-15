@@ -15,8 +15,10 @@ from langgraph.checkpoint.base import (
     DeltaChannelHistory,
 )
 from langgraph.checkpoint.postgres.base import BasePostgresSaver
+from langgraph.constants import START
 
 from agent.runtime.native.seal import (
+    FinalWrites,
     final_checkpoint_writes,
     native_checkpoint_metadata,
     native_checkpoint_needs_settlement,
@@ -56,6 +58,8 @@ class SQLiteNativeSaver(BasePostgresSaver):
         )
         super().__init__(serde=self._codec)
         self._access = access
+        self._write_order = asyncio.Lock()
+        self._input_writes: dict[tuple[str, str], list[FinalWrites]] = {}
 
     def _check_scope(self, config: RunnableConfig) -> tuple[str, str | None]:
         thread, namespace, checkpoint_id = checkpoint_coordinates(config)
@@ -98,7 +102,19 @@ class SQLiteNativeSaver(BasePostgresSaver):
         metadata: CheckpointMetadata,
         new_versions: ChannelVersions,
     ) -> RunnableConfig:
-        return await asyncio.to_thread(self._put, config, checkpoint, metadata, new_versions)
+        namespace, _ = self._check_scope(config)
+        key = (namespace, checkpoint["id"])
+        async with self._write_order:
+            waiting = self._input_writes.get(key, [])
+            if waiting and metadata.get("source") != "input":
+                raise ValueError("Native start writes require their input checkpoint")
+            if self._input_writes and key not in self._input_writes:
+                raise ValueError("Native input checkpoint did not precede the next step")
+            saved = await asyncio.to_thread(
+                self._put, config, checkpoint, metadata, new_versions, waiting
+            )
+            _ = self._input_writes.pop(key, None)
+            return saved
 
     def _put(
         self,
@@ -106,6 +122,7 @@ class SQLiteNativeSaver(BasePostgresSaver):
         checkpoint: Checkpoint,
         metadata: CheckpointMetadata,
         new_versions: ChannelVersions,
+        input_writes: Sequence[FinalWrites],
     ) -> RunnableConfig:
         namespace, parent = self._check_scope(config)
         self._check_writer(config)
@@ -125,6 +142,8 @@ class SQLiteNativeSaver(BasePostgresSaver):
             self._access.require_original_writer(conn)
             store = SQLiteCheckpointStore(conn, self._codec)
             saved, replay = store.write_checkpoint(config, checkpoint, metadata, new_versions)
+            for batch in input_writes:
+                store.put_writes(saved, batch.writes, batch.task_id, batch.task_path)
             if not replay and seal is not None and native_checkpoint_needs_settlement(seal):
                 self._settle(conn, store, config, parent, checkpoint["id"], seal)
         return bind_checkpoint_incarnation(saved, incumbent)
@@ -153,7 +172,7 @@ class SQLiteNativeSaver(BasePostgresSaver):
         task_id: str,
         task_path: str = "",
     ) -> None:
-        _, parent = self._check_scope(config)
+        namespace, parent = self._check_scope(config)
         self._check_writer(config)
         staged = final_checkpoint_writes(config)
         if (
@@ -162,15 +181,32 @@ class SQLiteNativeSaver(BasePostgresSaver):
             and staged.stage(parent, writes, task_id, task_path)
         ):
             return
-        await asyncio.to_thread(self._put_writes, config, writes, task_id, task_path)
+        # meiva:link services/docs/agent_runner_side/checkpoint-writes.md
+        async with self._write_order:
+            batch = FinalWrites(writes, task_id, task_path)
+            pending = (
+                (namespace, parent)
+                if staged is not None
+                and parent is not None
+                and task_path == f"~__pregel_pull, {START}"
+                else None
+            )
+            if await asyncio.to_thread(self._put_writes, config, batch, pending):
+                return
+            if pending is None or (self._input_writes and pending not in self._input_writes):
+                raise ValueError("Native start writes differ from the pending input checkpoint")
+            self._input_writes.setdefault(pending, []).append(batch)
 
     def _put_writes(
         self,
         config: RunnableConfig,
-        writes: Sequence[tuple[str, object]],
-        task_id: str,
-        task_path: str,
-    ) -> None:
+        batch: FinalWrites,
+        pending: tuple[str, str] | None,
+    ) -> bool:
         with self._access.write() as conn:
             self._access.require_original_writer(conn)
-            SQLiteCheckpointStore(conn, self._codec).put_writes(config, writes, task_id, task_path)
+            store = SQLiteCheckpointStore(conn, self._codec)
+            if pending is not None and not store.has_checkpoint((self._access.thread_id, *pending)):
+                return False
+            store.put_writes(config, batch.writes, batch.task_id, batch.task_path)
+            return True

@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -22,6 +23,24 @@ class RecordBindingRange(RecordBodyRange):
         if self.floor == self.sealed_end and self.start_anchor != self.seal_anchor:
             raise ValueError("An empty provider range must preserve its start anchor")
         return self
+
+    def identifies_record_path(self, path: Path) -> bool:
+        match self.harness:
+            case "claude_code":
+                return path.name == f"{self.session_id}.jsonl"
+            case "codex":
+                return path.name.startswith("rollout-") and path.name.endswith(
+                    (f"-{self.session_id}.jsonl", f"-{self.session_id}.jsonl.zst")
+                )
+            case "antigravity":
+                return (
+                    path.name in {"transcript_full.jsonl", "transcript.jsonl"}
+                    and path.parent.name == "logs"
+                    and path.parent.parent.name == ".system_generated"
+                    and path.parent.parent.parent.name == self.session_id
+                ) or (
+                    path.name == "record.jsonl" and path.parent.parent.name == self.binding_id.hex
+                )
 
 
 class RecordBindingPart(BaseModel):
@@ -64,6 +83,7 @@ class BindingFailure:
         "unreadable",
         "over_budget",
         "truncated",
+        "unsealed_tail",
         "source_changed",
         "replaced",
         "wrong_record",

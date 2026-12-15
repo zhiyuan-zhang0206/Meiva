@@ -282,7 +282,7 @@ export function resetSidebarTestState(): void {
   state.statsFetching = false;
   state.pluginStatDeclarations = [];
   state.isLoading = false;
-  useStore.setState({ activeId: null, mobileSidebarOpen: false, searchQuery: "" });
+  useStore.setState({ activeId: null, mobileSidebarOpen: false, searchQuery: "", showHiddenLiveAgents: false });
 }
 
 // meiva:note

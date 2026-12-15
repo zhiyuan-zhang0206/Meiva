@@ -265,7 +265,6 @@ async def handle_heartbeat(
     An open provider circuit consumes heartbeat without another model call;
     fresh chat and explicit controls keep their normal routing.
     """
-    assert ctx.ops_pool is not None, "handle_heartbeat requires ctx.ops_pool"  # noqa: S101
     circuit = state.circuit
     if circuit.open:
         logger.warning(

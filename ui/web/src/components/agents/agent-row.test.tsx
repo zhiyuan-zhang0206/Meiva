@@ -627,7 +627,7 @@ describe("AgentRow single-line truncation and hover peek card", () => {
     expect(card.textContent).toContain("Claude Code");
     expect(card.textContent).toContain("mac-studio");
     expect(card.textContent).toContain("Active 5m ago");
-    expect(card.textContent).toContain("Created 3h ago");
+    expect(card.textContent).not.toContain("Created 3h ago");
     expect(card.textContent).toContain("Created by #42");
     expect(card.textContent).not.toContain("awaiting reply");
 

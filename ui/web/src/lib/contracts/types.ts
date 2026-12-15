@@ -8,7 +8,10 @@
 // pick up the new schema (re-export names here are stable). The
 // pre-commit hook enforces codegen ↔ schema sync; drift fails the commit.
 
+import type { ChatQuote } from "./types-quote";
 import type { components } from "./types-generated";
+
+export type { LiveOwnerUsage, LiveSubscriptionBalances, NodeObservationState, NodeServiceKind, NodeStatusObservation, NodeSystemStatus, SubscriptionBalance, SubscriptionWindow } from "./types-node-status";
 
 export {
   type AgentSnapshot,
@@ -47,6 +50,16 @@ export {
   type ToUserChangedEvent,
   type TokenUsageEvent,
 } from "./types-events";
+
+export {
+  INSPECTOR_ACTIVITY_WINDOWS,
+  type FrozenChatAgent,
+  type FrozenChatRoster,
+  type FrozenChatTimelineEntry,
+  type FrozenChatTimelineOptions,
+  type FrozenChatTimelinePage,
+  type FrozenInspectorFacts,
+} from "./types-frozen-chat";
 
 export {
   DEFAULT_DATE_FORMAT,
@@ -130,6 +143,7 @@ export function projectAgentStatus(row: WireAgentCard | WireAgentRow | AgentRow)
 // AnswerQuestions is the one-shot submission body.
 export type OpenQuestion = Schemas["OpenQuestion"];
 export type QuestionItem = Schemas["QuestionItem"];
+export type QuestionDisplay = Pick<QuestionItem, "id" | "title" | "content" | "created_at" | "question">;
 // meiva:note
 // The unresolved-questions feed (GET /api/questions).
 export type AttentionCounts = Schemas["AttentionCounts"];
@@ -144,6 +158,9 @@ export type QuestionSpec = NonNullable<OpenQuestion["question"]>;
 export type QuestionAnswer = Schemas["QuestionAnswer"];
 export type AgentMessageEnqueued = Schemas["AgentMessageEnqueued"];
 export type PendingInbound = Schemas["PendingInbound"];
+export type PendingChatMessage = Omit<PendingInbound, "created_at" | "quote"> & {
+  quote?: ChatQuote | null;
+};
 
 
 export type StatsDashboard = Schemas["StatsDashboard"];
@@ -358,4 +375,6 @@ export type {
 export type ClusterPluginsView = Schemas["ClusterPluginsView"];
 export type ClusterPluginSaved = Schemas["ClusterPluginSaved"];
 
-export { type Quote, isQuote, quoteRequest } from "./types-quote";
+export { type ChatQuote, type OwnerQuote, type OwnerQuoteInput, type Quote, isChatQuote, isOwnerQuote, isQuote, quoteRequest } from "./types-quote";
+
+export { isAgentUuid, legacyConversationId, liveConversationAddress, liveConversationLabel, type AgentUuid, type ConversationAddress, type LiveChatCapabilities, type LiveChatViewChange, type LiveChatViewState, type LiveConversationLink, type LiveInspectorMetadata, type LiveSchedule, type LiveSubagent, type LiveWorkspaceDocument, type LiveWorkspaceDocumentKind } from "./chat-address";

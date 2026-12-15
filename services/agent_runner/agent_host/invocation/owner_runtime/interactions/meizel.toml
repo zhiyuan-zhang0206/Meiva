@@ -1,0 +1,11 @@
+exports = ["activity.py", "external_mcp_bridge.py", "file_routes.py", "operator_contracts.py", "owner_shells.py", "prior_timeline.py", "questions.py", "quote_admission.py", "runtime_overrides.py", "sdk_contracts.py", "timeline_turn.py", "usage_ledger.py"]
+
+[uses]
+"file_routes.py" = ["linked_reply.py", "operator_contracts.py", "quote_admission.py"]
+
+"runtime_overrides.py" = ["operator_contracts.py"]
+"tests" = ["usage_ledger.py"]
+"usage_ledger.py" = ["operator_contracts.py", "runtime_overrides.py"]
+
+[purity]
+"__init__.py" = "strict"

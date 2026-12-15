@@ -1,4 +1,4 @@
-exports = ["__init__.py"]
+exports = ["__init__.py", "antigravity.py", "claude.py"]
 
 [purity]
 "transport.py" = "strict"

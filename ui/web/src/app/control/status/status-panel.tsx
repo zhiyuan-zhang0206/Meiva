@@ -16,7 +16,7 @@ import { InlineError } from "@/components/ui/inline-error";
 import { Spinner } from "@/components/ui/spinner";
 import { useWallDate } from "@/lib/format/now/use-wall-date";
 import { formatRelative } from "@/lib/format/time";
-import type { MachineStatus, SystemStatus } from "@/lib/contracts/types";
+import type { MachineStatus, NodeStatusObservation, NodeSystemStatus, SystemStatus } from "@/lib/contracts/types";
 import { SYSTEM_STATUS_QUERY_KEY } from "@/lib/notifications/use-cluster-health";
 import { GRAFANA_FIRING_ALERTS_URL } from "@/lib/notifications/use-firing-alerts";
 import { API_BASE } from "@/lib/transport/api";
@@ -24,18 +24,23 @@ import { API_BASE } from "@/lib/transport/api";
 import { useSectionVisible } from "@/app/control/visibility";
 import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
-import { useApi } from "@/lib/transport/transport-context";
+import { useApi, useFrozenChat } from "@/lib/transport/transport-context";
 
 const OPS_DASHBOARD_URL = `${API_BASE}/grafana/d/meiva-ops-main?from=now-24h&to=now`;
 
 export default function StatusPanel() {
   const client = useApi();
+  const frozen = useFrozenChat();
   const t = useTranslations("insights.status");
   const tCommon = useTranslations("common");
   const visible = useSectionVisible();
-  const { data, isLoading, error, refetch } = useQuery({
-    queryKey: SYSTEM_STATUS_QUERY_KEY,
-    queryFn: client.getSystemStatus,
+  const { data, isLoading, error, refetch } = useQuery<SystemStatus | NodeSystemStatus>({
+    queryKey: frozen ? ["node", "status"] : SYSTEM_STATUS_QUERY_KEY,
+    queryFn: ({ signal }) => {
+      if (!frozen) return client.getSystemStatus();
+      if (!client.nodeStatus) throw new Error("Node Status is unavailable.");
+      return client.nodeStatus.read(signal);
+    },
     refetchInterval: 15_000,
     enabled: visible,
   });
@@ -55,7 +60,7 @@ export default function StatusPanel() {
             {t("couldNotReach")}
           </InlineError>
         </div>
-        <GrafanaLinksRow />
+        {!frozen && <GrafanaLinksRow />}
       </div>
     );
   }
@@ -65,7 +70,21 @@ export default function StatusPanel() {
         <div className="p-8 text-center text-sm text-muted-foreground">
           {t("noData")}
         </div>
-        <GrafanaLinksRow />
+        {!frozen && <GrafanaLinksRow />}
+      </div>
+    );
+  }
+
+  if ("scope" in data) {
+    return (
+      <div className="space-y-4">
+        {error && (
+          <InlineError onRetry={() => void refetch()} retryLabel={tCommon("retry")}>
+            {t("nodeStatusRefreshFailed")}
+          </InlineError>
+        )}
+        <MachinesCard machines={data.nodes} />
+        <p className="text-xs text-muted-foreground">{t("nodeStatusScope")}</p>
       </div>
     );
   }
@@ -188,14 +207,46 @@ function collectHealthIssues(
   return issues;
 }
 
-function MachinesCard({ machines }: { machines: MachineStatus[] }) {
+const NODE_STATE_LABELS = {
+  responding: "nodeResponding",
+  unavailable: "nodeProbeUnavailable",
+  unverified: "nodeUnverified",
+  degraded: "degraded",
+} as const;
+
+const NODE_SERVICE_LABELS = {
+  entry_gateway: "nodeEntryGateway",
+  local_agent_owner: "nodeAgentOwner",
+  agent_owner_peer: "nodeAgentOwnerPeer",
+} as const;
+
+function NodeStatusText({ observation }: { observation: NodeStatusObservation }) {
+  const t = useTranslations("insights.status");
+  const tone = observation.state === "responding" ? "ok" : "muted";
+  return (
+    <div className="space-y-0.5">
+      <span className={`inline-flex items-center gap-1.5 ${TONE_TEXT[tone]}`}>
+        <span className={`size-1.5 rounded-full ${TONE_DOT[tone]}`} aria-hidden />
+        {t(NODE_STATE_LABELS[observation.state])}
+      </span>
+      {observation.services.map(({ service, state }) => (
+        <div key={service} className="text-muted-foreground">
+          {t(NODE_SERVICE_LABELS[service])} · {t(NODE_STATE_LABELS[state])}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function MachinesCard({ machines }: { machines: readonly (MachineStatus | NodeStatusObservation)[] }) {
   const t = useTranslations("insights.status");
   const now = useWallDate();
+  const frozen = useFrozenChat();
 
   if (machines.length === 0) {
     return (
       <p className="py-4 text-xs text-muted-foreground">
-        {t("noHostStarted")}
+        {t(frozen ? "noData" : "noHostStarted")}
       </p>
     );
   }
@@ -215,7 +266,14 @@ function MachinesCard({ machines }: { machines: MachineStatus[] }) {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {machines.map((m) => (
+          {machines.map((m) => "node" in m ? (
+            <TableRow key={m.node}>
+              <TableCell className="font-medium">{m.node}</TableCell>
+              <TableCell className="text-xs"><NodeStatusText observation={m} /></TableCell>
+              <TableCell className="tabular-nums text-xs">—</TableCell>
+              <TableCell className="text-xs text-muted-foreground">—</TableCell>
+            </TableRow>
+          ) : (
             <TableRow key={m.name}>
               <TableCell className="font-medium">
                 <span className="inline-flex flex-wrap items-center gap-1.5">

@@ -278,16 +278,19 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         for entry in validated_batch(inputs):
             await self._send(entry)
 
+    async def steer(self, entry: HarnessInput, turn_id: str, generation: int) -> bool:
+        if accepted := (self._open_id(), self.generation) == (turn_id, generation):
+            await self._send(entry)
+        return accepted
+
     # meiva:note
     # A write behind an unsettled input or an open turn can be absorbed or revived.
     def _send_scope(self) -> str | None:
-        if self._open is not None:
-            return self._open.turn_id
-        unsettled = (
-            *self._ledger.keys_in(InputPhase.SENT),
-            *self._ledger.keys_in(InputPhase.RECEIVED),
-        )
-        return "unsettled-inputs" if unsettled else None
+        if (open_turn := self._open) is not None:
+            return open_turn.turn_id
+        if self._ledger.keys_in(InputPhase.SENT) or self._ledger.keys_in(InputPhase.RECEIVED):
+            return "unsettled-inputs"
+        return None
 
     async def _send(self, entry: HarnessInput) -> None:
         sequence = self._turn_seq

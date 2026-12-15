@@ -5,6 +5,10 @@ from pathlib import Path
 
 import pytest
 
+from base.cluster.authority.peer_contract.legacy_aliases import (
+    legacy_alias_payload,
+    verify_legacy_aliases,
+)
 from base.cluster.authority.peer_contract.placement import verify_placement_chain
 from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.tests.signing import (
@@ -20,21 +24,60 @@ from base.cluster.authority.peer_contract.tests.signing import (
     verify_document,
 )
 from base.cluster.authority.peer_contract.trust import (
+    AgentNumbering,
     InvalidSignatureError,
     PeerContractError,
     RevokedNodeError,
     authenticate_peer,
-    body_digest,
+    canonical_json,
 )
-from base.cluster.authority.peer_contract.user_origin import ReadStateAction, UserOriginRequest
 from base.cluster.authority.peer_contract.wire import (
     PeerWireError,
     decode_membership_document,
     decode_peer_request,
     decode_placement_link,
-    decode_user_origin_request,
 )
 from base.db.sqlite.write import write_transaction
+
+
+def test_legacy_aliases_are_bound_to_operator_cluster_and_source_cut() -> None:
+    cut = "a" * 64
+    payload = legacy_alias_payload(CLUSTER, cut, [(42, AGENT)])
+    signature = KEYS["operator"].sign(payload)
+    trust = cluster_trust()
+    aliases = verify_legacy_aliases(trust, payload, signature, expected_cut=cut)
+    assert aliases.by_alias == {42: AGENT} and aliases.by_agent == {AGENT: 42}
+    with pytest.raises(PeerContractError, match="another cluster or frozen cut"):
+        _ = verify_legacy_aliases(trust, payload, signature, expected_cut="b" * 64)
+    wrong = legacy_alias_payload("elsewhere", cut, [(42, AGENT)])
+    with pytest.raises(PeerContractError, match="another cluster or frozen cut"):
+        _ = verify_legacy_aliases(trust, wrong, KEYS["operator"].sign(wrong), expected_cut=cut)
+    with pytest.raises(InvalidSignatureError):
+        _ = verify_legacy_aliases(trust, payload, KEYS["mini"].sign(payload), expected_cut=cut)
+    with pytest.raises(InvalidSignatureError):
+        _ = verify_legacy_aliases(trust, payload.replace(b"42", b"43"), signature, expected_cut=cut)
+
+
+def test_even_operator_signed_legacy_aliases_reject_duplicates_and_noncanonical_bytes() -> None:
+    cut = "a" * 64
+    identical = {"agent": str(AGENT), "alias": 42}
+    payload = canonical_json(
+        {
+            "cluster": CLUSTER,
+            "source_sha256": cut,
+            "domain": "meiva.legacy-agent-aliases.v1",
+            "entries": [identical, identical],
+        }
+    )
+    with pytest.raises(PeerContractError, match="one to one"):
+        _ = verify_legacy_aliases(
+            cluster_trust(), payload, KEYS["operator"].sign(payload), expected_cut=cut
+        )
+    altered = b" " + legacy_alias_payload(CLUSTER, cut, [(42, AGENT)])
+    with pytest.raises(PeerContractError, match="canonical"):
+        _ = verify_legacy_aliases(
+            cluster_trust(), altered, KEYS["operator"].sign(altered), expected_cut=cut
+        )
 
 
 def test_membership_codec_preserves_canonical_signed_bytes_without_trusting_them() -> None:
@@ -46,6 +89,45 @@ def test_membership_codec_preserves_canonical_signed_bytes_without_trusting_them
     forgery = decode_membership_document(payload, b"\0" * 64)
     with pytest.raises(InvalidSignatureError):
         _ = verify_document(forgery)
+
+
+def test_numbering_slots_are_signed_disjoint_and_permanent() -> None:
+    def signed(numbering: AgentNumbering | None, version: int, previous: str | None):
+        document = replace(
+            signed_membership(),
+            version=version,
+            previous_digest=previous,
+            agent_numbering=numbering,
+        )
+        return replace(document, signature=KEYS["operator"].sign(document.signing_bytes()))
+
+    namespace = AgentNumbering("a" * 64, 100, (("mini", 0), ("air", 1)))
+    first = signed(namespace, 1, None)
+    trust = verify_document(decode_membership_document(first.signing_bytes(), first.signature))
+    assert trust.revision.agent_numbering == AgentNumbering(
+        "a" * 64, 100, (("air", 1), ("mini", 0))
+    )
+    assert [namespace.alias("mini", ordinal) for ordinal in range(3)] == [101, 117, 133]
+    assert [namespace.alias("air", ordinal) for ordinal in range(3)] == [102, 118, 134]
+    with pytest.raises(PeerContractError, match="disjoint"):
+        _ = AgentNumbering("a" * 64, 100, (("mini", 1), ("air", 1)))
+    with pytest.raises(PeerContractError, match="unenrolled"):
+        _ = verify_document(signed(AgentNumbering("a" * 64, 100, (("unknown", 2),)), 1, None))
+
+    extended = replace(namespace, slots=(*namespace.slots, ("laptop-air", 2)))
+    assert (
+        verify_document(
+            signed(extended, 2, trust.revision.digest), held=trust.revision
+        ).revision.agent_numbering
+        == extended
+    )
+    for incompatible in (
+        None,
+        replace(namespace, frozen_maximum=102),
+        replace(namespace, slots=(("mini", 1), ("air", 0))),
+    ):
+        with pytest.raises(PeerContractError, match="cannot remove or reassign"):
+            _ = verify_document(signed(incompatible, 2, trust.revision.digest), held=trust.revision)
 
 
 def test_placement_and_peer_codecs_preserve_existing_signed_payloads() -> None:
@@ -63,29 +145,6 @@ def test_placement_and_peer_codecs_preserve_existing_signed_payloads() -> None:
         _ = authenticate_peer(
             cluster_trust(), forgery, audience_node="mini", action="inbox.accept", body=b"{}"
         )
-
-
-def test_user_origin_codec_does_not_verify_or_reframe_the_existing_envelope() -> None:
-    trust = cluster_trust()
-    suggestion = UserOriginRequest(
-        cluster_id=CLUSTER,
-        ingress_node="laptop-air",
-        audience_node="mini",
-        principal_kind="cluster",
-        principal_subject="administrator",
-        target_agent=AGENT,
-        routed_generation=0,
-        action=ReadStateAction.MARK,
-        operation_key="read-state-op",
-        body_digest=body_digest(b'{"action":"mark"}'),
-        membership_version=trust.revision.version,
-        membership_digest=trust.revision.digest,
-        signature=b"",
-    )
-    request = replace(suggestion, signature=KEYS["laptop-air"].sign(suggestion.signing_bytes()))
-    assert decode_user_origin_request(request.signing_bytes(), request.signature) == request
-    with pytest.raises(PeerWireError):
-        _ = decode_peer_request(request.signing_bytes(), request.signature)
 
 
 @pytest.mark.parametrize(

@@ -1,4 +1,0 @@
-exports = ["backend_failure.py"]
-
-[purity]
-"__init__.py" = "strict"

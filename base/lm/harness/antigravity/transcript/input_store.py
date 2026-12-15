@@ -587,6 +587,26 @@ def legacy_received_keys(rows: Iterable[Mapping[str, object]], keys: Sequence[st
     return found
 
 
+def verified_received_keys(rows: Iterable[Mapping[str, object]], keys: Sequence[str]) -> set[str]:
+    wanted = set(keys)
+    by_digest = {text_sha256(key): key for key in keys}
+    found: set[str] = set()
+    for row in rows:
+        if row.get("type") != "USER_INPUT":
+            continue
+        bound = row.get(ROW_KEY)
+        if isinstance(bound, str):
+            if bound in wanted:
+                found.add(bound)
+            continue
+        content = row.get("content")
+        if isinstance(content, str):
+            key = by_digest.get(legacy_marker_digest(content) or "")
+            if key is not None:
+                found.add(key)
+    return found
+
+
 def observe_inputs(
     rows: Iterable[Mapping[str, object]],
     fresh: FreshInputBindings | None,
@@ -594,7 +614,7 @@ def observe_inputs(
 ) -> set[str]:
     if fresh is not None:
         record_bound_inputs(*fresh)
-    return legacy_received_keys(rows, keys)
+    return verified_received_keys(rows, keys)
 
 
 def log_prompt(

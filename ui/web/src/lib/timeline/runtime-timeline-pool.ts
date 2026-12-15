@@ -520,6 +520,7 @@ export class RuntimeTimelinePool {
   }
 
   private syncClockOffset(page: RuntimeTimelinePage): void {
+    if (page.frozenChat) return;
     const next = computeServerClockOffsetMs(this.serverClockOffsetMs, page.server_now, this.wallNow());
     if (next === this.serverClockOffsetMs) return;
     this.serverClockOffsetMs = next;

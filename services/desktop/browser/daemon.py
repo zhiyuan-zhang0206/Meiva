@@ -22,12 +22,15 @@ and `mkdir(exist_ok=True)` only backstops the fresh-empty case.
 
 from __future__ import annotations
 
+import argparse
 import contextlib
+import os
 import signal
 import subprocess
 import sys
 import urllib.error
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
@@ -35,7 +38,8 @@ from loguru import logger
 
 from base.clock import SYSTEM_TIMERS, Clock, Timers
 from base.clock.configuration import clock_config_from_boot
-from base.config import ConfigBoot
+from base.config import CONFIG_FETCH_ENV, ConfigBoot
+from base.host.env.agent_env import MEIVA_HOME_ENV
 from base.host.system.hostport import Host
 from base.host.system.probes import browser_incapability, resolve_chrome_binary
 from base.paths import logs_dir, meiva_home
@@ -284,16 +288,68 @@ def run_browser_daemon(
     watch_chrome(profile, proc, timers=clock, poll_interval_s=poll_interval_s)
 
 
-def main() -> None:
-    config = ConfigBoot()
+@dataclass(frozen=True)
+class BrowserDaemonArgs:
+    home: Path | None = None
+    cdp_port: int | None = None
+    chrome_profile: Path | None = None
+    chrome_binary: str | None = None
+
+
+def parse_args(argv: Sequence[str] | None = None) -> BrowserDaemonArgs:
+    parser = argparse.ArgumentParser(description="Shared headed Chrome daemon")
+    _ = parser.add_argument("--home", type=Path, default=None, help="Meiva node home directory")
+    _ = parser.add_argument("--cdp-port", type=int, default=None, help="Override Chrome CDP port")
+    _ = parser.add_argument(
+        "--chrome-profile", type=Path, default=None, help="Override Chrome user-data directory"
+    )
+    _ = parser.add_argument(
+        "--chrome-binary", type=str, default=None, help="Override Chrome binary"
+    )
+    ns = vars(parser.parse_args(argv))
+    return BrowserDaemonArgs(
+        home=ns["home"] if isinstance(ns["home"], Path) else None,
+        cdp_port=ns["cdp_port"] if isinstance(ns["cdp_port"], int) else None,
+        chrome_profile=ns["chrome_profile"] if isinstance(ns["chrome_profile"], Path) else None,
+        chrome_binary=ns["chrome_binary"] if isinstance(ns["chrome_binary"], str) else None,
+    )
+
+
+def _boot_config(home: Path | None) -> tuple[ConfigBoot, Path]:
+    if home is not None:
+        resolved = home.expanduser().resolve()
+        env = {**os.environ, MEIVA_HOME_ENV: str(resolved), CONFIG_FETCH_ENV: "skip"}
+        config = ConfigBoot(environment=env)
+        config.boot()
+        return config, resolved
+    env = dict(os.environ)
+    if not env.get("MEIVA_DB_URL") and CONFIG_FETCH_ENV not in env:
+        env[CONFIG_FETCH_ENV] = "skip"
+        config = ConfigBoot(environment=env)
+    else:
+        config = ConfigBoot()
     config.boot()
-    home = meiva_home()
+    return config, meiva_home()
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    args = parse_args(argv)
+    config, home = _boot_config(args.home)
+    cdp_port = args.cdp_port if args.cdp_port is not None else config.view.services.browser_cdp_port
+    chrome_binary = (
+        args.chrome_binary if args.chrome_binary is not None else config.view.services.chrome_binary
+    )
+    profile = (
+        args.chrome_profile.expanduser().resolve()
+        if args.chrome_profile is not None
+        else profile_dir(home)
+    )
     run_browser_daemon(
         host=Host.system(environ=config.process_environment()),
-        cdp_port=config.view.services.browser_cdp_port,
-        chrome_binary=config.view.services.chrome_binary,
+        cdp_port=cdp_port,
+        chrome_binary=chrome_binary,
         home=home,
-        profile=profile_dir(home),
+        profile=profile,
         logs=logs_dir(home=home),
         clock=Clock(clock_config_from_boot(config), timers=SYSTEM_TIMERS),
     )

@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict
 
 import meiva.sdk_surface.agent_identity
 from meiva import gateway_client
+from meiva.sdk_surface import attachment_transport
 
 __all_for_meiva__ = [
     "Schedule",
@@ -231,11 +232,17 @@ def every(
 
 def list() -> builtins.list[Schedule]:
     """List all schedules, including completed, cancelled, and disabled rows."""
+    owner = attachment_transport.node_schedule_client() or attachment_transport.node_owner_client()
+    if owner is not None:
+        return [Schedule.model_validate(row) for row in owner.read_schedules()]
     return [Schedule.model_validate(row) for row in gateway_client.schedule_list()]
 
 
 def get(schedule_id: int) -> Schedule:
     """Get one schedule by id."""
+    owner = attachment_transport.node_schedule_client() or attachment_transport.node_owner_client()
+    if owner is not None:
+        return Schedule.model_validate(owner.read_schedule(schedule_id))
     return Schedule.model_validate(gateway_client.schedule_get(schedule_id))
 
 

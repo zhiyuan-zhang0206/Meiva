@@ -55,7 +55,7 @@ class RemoteTransportRouter[HelperT]:
     def __init__(
         self,
         *,
-        db: Database,
+        db: Database | None,
         clock: Clock,
         home: Path,
         local_machine: str | None = None,
@@ -80,6 +80,8 @@ class RemoteTransportRouter[HelperT]:
         self._ssh_helpers: dict[str, tuple[str, str | None, RemoteWinBridgeHelper]] = {}
 
     def _cluster_machine_names(self) -> list[str]:
+        if self._db is None:
+            return []
         try:
             return [name for name, _url in list_cluster_machines(self._db)]
         except Exception:
@@ -180,6 +182,10 @@ class RemoteTransportRouter[HelperT]:
         agent_id: int | None,
         stamp: str,
     ) -> dict[str, object]:
+        if self._db is None:
+            raise PermissionsHelperError(
+                f"cluster desktop host 'meiva://{machine}' requires cluster database"
+            )
         try:
             ops_url = lookup_machine_url(self._db, machine)
         except Exception as exc:

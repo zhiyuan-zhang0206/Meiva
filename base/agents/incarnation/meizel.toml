@@ -1,7 +1,7 @@
-exports = ["identity.py", "lifecycle_commands.py", "lifecycle_signals.py", "restart_transition.py", "tests", "visibility.py", "workspace_generation.py", "write_lease.py"]
+exports = ["identity.py", "lifecycle_commands.py", "lifecycle_signals.py", "owner_sdk.py", "prior_messages.py", "restart_transition.py", "tests", "visibility.py", "workspace_generation.py", "write_lease.py"]
 
 [uses]
-"tests" = ["identity.py", "restart_transition.py"]
+"tests" = ["identity.py", "prior_messages.py", "restart_transition.py"]
 
 [purity]
 "lifecycle_signals.py" = "strict"

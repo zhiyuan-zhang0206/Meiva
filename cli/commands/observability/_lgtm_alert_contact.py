@@ -1,5 +1,3 @@
-# meiva:link gateway/alerts/docs/alerts.md
-
 from __future__ import annotations
 
 import os

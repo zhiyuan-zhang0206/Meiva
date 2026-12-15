@@ -1,5 +1,3 @@
-# meiva:link gateway/agents/docs/agent-transfer.md
-
 from __future__ import annotations
 
 import hashlib

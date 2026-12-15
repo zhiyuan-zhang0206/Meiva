@@ -8,15 +8,15 @@ import { cn } from "@/lib/format/utils";
 import { quoteExcluded, selectionMarkdown } from "./selection-markdown";
 import { messageCardConfig } from "../../card";
 import { useBrowser } from "@/lib/browser/browser-provider";
-import type { BackendTimelineItem, Quote } from "@/lib/contracts/types";
+import type { BackendTimelineItem, ChatQuote, ConversationAddress } from "@/lib/contracts/types";
 
 export const QuoteTarget = createContext<{ itemId: string; token: number } | null>(null);
-export const QuoteNavigation = createContext<((quote: Quote) => void) | null>(null);
+export const QuoteNavigation = createContext<((quote: ChatQuote) => void) | null>(null);
 
 export const QUOTE_POPOVER_ESTIMATED_WIDTH = 148;
 export const QUOTE_POPOVER_ESTIMATED_HEIGHT = 40;
 
-export function QuoteCard({ quote }: { quote: Quote }) {
+export function QuoteCard({ quote }: { quote: ChatQuote }) {
   const navigate = useContext(QuoteNavigation);
   const browser = useBrowser();
   const t = useTranslations("timeline");
@@ -63,7 +63,7 @@ function parentElement(node: Node): Element | null {
 
 // meiva:note
 // Endpoints must share one rendered body; chrome, inputs and multi-row ranges never qualify.
-export function quoteFromRange(range: Range, scope: Element, items: readonly BackendTimelineItem[], agentId: number): Quote | null {
+export function quoteFromRange(range: Range, scope: Element, items: readonly BackendTimelineItem[], agentId: ConversationAddress): ChatQuote | null {
   const start = parentElement(range.startContainer);
   const end = parentElement(range.endContainer);
   if (!start || !end) return null;
@@ -74,13 +74,19 @@ export function quoteFromRange(range: Range, scope: Element, items: readonly Bac
   const item = items.find((candidate) => candidate.item_id === row?.getAttribute("data-item-id"));
   if (!item || item.partial || (item.runtimeSeq && !item.runtimeQuoteEligible)) return null;
   if (!["inbound_chat", "agent_chat", "agent_code", "agent_reasoning", "code_output", "system_marker"].includes(item.kind)) return null;
+  if (typeof agentId === "string" && (!item.runtimeQuoteEligible ||
+      (item.kind !== "inbound_chat" && item.kind !== "agent_chat"))) return null;
   const text = selectionMarkdown(range, body);
   if (!text) return null;
   // meiva:note
   // The conversation's own agent is named without its number: a quote can only come from the
   // conversation it is sent in, so the number says nothing.
   return {
-    source_agent_id: agentId, source_item_id: item.item_id,
+    ...(typeof agentId === "number" ? { source_agent_id: agentId } : {
+      source_agent_id: agentId,
+      source_role: item.kind === "inbound_chat" ? "user" as const : "assistant" as const,
+    }),
+    source_item_id: item.item_id,
     ...(item.runtimeSeq ? { source_seq: item.runtimeSeq } : {}),
     author: item.kind === "inbound_chat" ? (messageCardConfig(item)?.title ?? item.source ?? "User") : "Agent",
     created_at: item.created_at ?? "", text,
@@ -123,7 +129,7 @@ export function clampQuotePopoverPosition({
 }
 
 interface QuoteCandidate {
-  quote: Quote;
+  quote: ChatQuote;
   anchorX: number;
   anchorY: number;
   outerWidth: number;
@@ -132,7 +138,7 @@ interface QuoteCandidate {
 
 export function QuoteSelection({ scope, items, agentId, onQuote }: {
   scope: RefObject<HTMLDivElement | null>; items: readonly BackendTimelineItem[];
-  agentId: number; onQuote?: (quote: Quote) => void;
+  agentId: ConversationAddress; onQuote?: (quote: ChatQuote) => void;
 }) {
   const browser = useBrowser();
   const t = useTranslations("timeline");

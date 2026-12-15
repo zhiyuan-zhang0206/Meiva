@@ -1,0 +1,6 @@
+[uses]
+"test_agent_calls.py" = ["birth_fixture.py", "sdk_tool_child.py"]
+"test_birth.py" = ["birth_fixture.py"]
+"test_operator_activity.py" = ["birth_fixture.py", "sdk_tool_child.py"]
+"test_sdk_authority.py" = ["sdk_tool_child.py"]
+"test_runtime_overrides.py" = ["birth_fixture.py"]

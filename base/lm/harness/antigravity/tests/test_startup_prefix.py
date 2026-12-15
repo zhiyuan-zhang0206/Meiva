@@ -7,8 +7,7 @@ from threading import Event
 
 import pytest
 
-from base.lm.harness.antigravity.mapping import IdleReplies
-from base.lm.harness.antigravity.subagent_files import SubagentReader
+from base.lm.harness.antigravity.subagent_files import IdleReplies, SubagentReader
 from base.lm.harness.antigravity.tests.support import Harness, make_session, seed_replay_history
 from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot, transcript_path
 from base.lm.harness.delivery import HarnessInput
@@ -113,8 +112,9 @@ def test_cancelling_start_releases_the_shared_executor_worker(tmp_path: Path) ->
 
 
 @pytest.mark.parametrize(("change", "expected"), [("append", 1), ("rotate", 0), ("full", 0)])
+@pytest.mark.parametrize("watch_record", [False, True])
 def test_idle_replay_validates_startup_prefix_identity(
-    tmp_path: Path, change: str, expected: int
+    tmp_path: Path, change: str, expected: int, watch_record: bool
 ) -> None:
     seed_replay_history(tmp_path)
     home = tmp_path / "home"
@@ -136,8 +136,13 @@ def test_idle_replay_validates_startup_prefix_identity(
     else:
         _ = full.write_bytes(new)
 
-    idle = IdleReplies(0, 8, pending=True, startup_prefix=prefix)
-    replay = idle.replay(None, SESSION_ID, SubagentReader(home), home=home)
+    idle = IdleReplies(0, 8, pending=not watch_record, startup_prefix=prefix)
+    replay = idle.replay(
+        None, SESSION_ID, SubagentReader(home), home=home, watch_record=watch_record
+    )
+    if watch_record and change != "append":
+        assert replay is None and idle.startup_prefix == prefix
+        return
     assert replay is not None
     assert replay[0].offset == expected
 

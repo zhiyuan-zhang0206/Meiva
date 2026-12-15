@@ -1,19 +1,3 @@
-# meiva:note
-# The stubbed Home page the real-browser shell-geometry suites drive.
-#
-# A fake EventSource feeds one conversation, `/api/**` answers from JSON stubs, and every
-# suite shares the same context/open/settle sequence (`OVERRIDE_BASE_URL`, `API_STUBS`,
-# `new_context`, `open_page`, `wait_layout_settled`). `test_layout_invariants.py` uses it
-# for I1-I6 and the on-screen-keyboard contract; the measurements it asserts with live in
-# `scripts/verify/post_deploy_visual/layout_assertions.py`.
-#
-# Why a fake EventSource: a fresh browser context cannot open the SSE stream
-# against a cookie-gated deployed cluster, and `page.route` cannot stream to an
-# EventSource, so without one the timeline surface never grows past the viewport
-# width and every geometry assertion false-passes. The fake is ALWAYS injected;
-# target selection is described at `OVERRIDE_BASE_URL` below.
-
-
 from __future__ import annotations
 
 import json
@@ -27,15 +11,6 @@ from playwright.sync_api import Browser, BrowserContext, Page, Route
 from base.api_contracts.agent_contract import harness_capabilities
 from tests.e2e._timeline import fixture_timeline_page
 
-# ── The stubbed Home page ──────────────────────────────────────────────
-# The deterministic page the shell-geometry suites drive: a fake EventSource
-# feeds one conversation, `/api/**` answers from API_STUBS, and open_page gives
-# every suite the same context/open/settle sequence.
-
-
-# `MEIVA_MOBILE_TEST_BASE_URL` points new_context at the deployed bundle (session
-# cookie via MEIVA_TEST_SESSION_COOKIE); unset, the test module's `frontend_target`
-# fixture serves the session `frontend_proc` build.
 OVERRIDE_BASE_URL = os.environ.get("MEIVA_MOBILE_TEST_BASE_URL")
 
 
@@ -73,7 +48,6 @@ _AWAITING_QUESTIONS = [
     }
 ]
 
-# Endpoint to response body for the isolated browser fixtures.
 API_STUBS: dict[str, object] = {
     "/api/agents": {"agents": [_AGENT], "next_cursor": None},
     "/api/agents/roster": {"agents": [_AGENT], "ancestors": []},
@@ -143,8 +117,6 @@ API_STUBS: dict[str, object] = {
 
 
 def _timeline_items() -> Sequence[Mapping[str, object]]:
-    """A prompt, a user message, a long reply, and a run of follow-ups so
-    the surface is tall enough to scroll internally (I6 needs real mass)."""
     items = [
         {
             "item_id": "0.0",
@@ -231,12 +203,6 @@ _FAKE_SSE_TEMPLATE = """
 """
 
 
-# meiva:note
-# A human message, then one work block holding every child family: six adjacent
-# secondary items — thinking, a tool call, its output, twice — so the block is
-# tall and its LAST child is the one whose chrome band sits against the collapse
-# wrapper's clip line. Every item is stamped: the band under the last block is
-# the timestamp this fixture exists to measure.
 # meiva:link tests/e2e/visual/docs/layout-invariants.md
 def work_block_items() -> Sequence[Mapping[str, object]]:
     items = [
@@ -298,12 +264,6 @@ def fixture_draft(delta_seq: int, text: str) -> dict[str, object]:
     }
 
 
-# meiva:note
-# A driver-fed stream: every event a suite measures arrives from Python through
-# `window.__meivaSse.emit`, so "after N chunks" is a fact about the events fed,
-# never about a timer or a real turn's pacing. `open_page(..., scripted_sse=True)`
-# swaps the timer-fed fake above for this one; the page then shows exactly what
-# the suite emits, in the order emitted.
 # meiva:link tests/e2e/visual/docs/layout-invariants.md
 _SCRIPTED_SSE_JS = """
 (() => {
@@ -411,25 +371,12 @@ def open_page(
     agent_running: bool = False,
     settings: Sequence[Mapping[str, object]] | None = None,
 ) -> Page:
-    # meiva:note
-    # `timeline_items` replaces the default conversation, and `settings` replaces the
-    # `/api/settings` rows, which is how a suite picks a Display mode without
-    # clicking through the UI.
     # meiva:link tests/e2e/visual/docs/layout-invariants.md
     page = ctx.new_page()
-    # The fake EventSource is ALWAYS injected (timeline invariants need the
-    # stream even against a deployed bundle).
-    # meiva:note
-    # `scripted_sse` hands the stream to the suite instead of the timer: the page
-    # then renders only the events the suite emits, so a geometry measurement is
-    # reproducible from the recorded event list alone.
     # meiva:link tests/e2e/visual/docs/layout-invariants.md
     fake_sse = _SCRIPTED_SSE_JS if scripted_sse else _FAKE_SSE_TEMPLATE
     page.add_init_script(fake_sse.replace("__RECONNECT__", json.dumps(reconnect_sse)))
     if extra_init_script is not None:
-        # Suites that need another pre-app hook (e.g. the mobile-keyboard
-        # suite's fake visualViewport) pass it here: init scripts run before
-        # the app's own code, in the order they were added.
         page.add_init_script(extra_init_script)
     if stub_api:
         rows = _timeline_items() if timeline_items is None else timeline_items
@@ -479,6 +426,5 @@ def open_page(
 
 
 def wait_layout_settled(page: Page) -> None:
-    """Wait for the layout-driving element, then a beat for React + SSE."""
     page.wait_for_selector("textarea", timeout=15_000)
     page.wait_for_timeout(1500)

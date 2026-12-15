@@ -1,27 +1,16 @@
 # meiva:note
-# Per-machine shared chrome-devtools-mcp service.
-#
-# One upstream `chrome-devtools-mcp` attached to the shared headed Chrome,
-# multiplexed over a Unix socket to every agent's chrome MCP bridge
-# (`services.desktop.browser.mcp_wrapper`). One shared upstream collects each tab once.
-#
-# Two invariants make one upstream safe for many clients:
-# - Serial: a single lock around every upstream interaction so concurrent clients never interleave.
-# - Per-connection page affinity: each connection/agent tracks its own current page and re-selects
-#   it before forwarding a page-scoped call, cold-starting or returning the no-page error when empty.
-#
-# Page lifetime (2026-09-11 ruling): every page this stack creates carries a hard TTL deadline
-# (`MEIVA_CHROME_PAGE_DEFAULT_TTL_SECONDS`, 24h default), kept in a per-home ledger file that
-# survives a daemon restart, and is closed by the expiry sweep when the deadline passes. `renew_page` moves the deadline to now + ttl (at most 24h per call); see
-# `services.desktop.browser.page_lifecycle`. Every page an agent creates is also filed into that
-# agent's Chrome tab group (`services.desktop.browser.tab_groups`, presentation-only).
+# Per-machine shared chrome-devtools-mcp service: one upstream attached to the shared headed
+# Chrome, multiplexed over a Unix socket with serial locking, per-agent page affinity,
+# 24h page TTL ledger (`page_lifecycle`), and Chrome tab groups (`tab_groups`).
 
 from __future__ import annotations
 
+import argparse
 import asyncio
+import os
 import random
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack, suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,13 +19,14 @@ from mcp import ClientSession, types
 
 from base.clock import SYSTEM_TIMERS, Clock, Timers
 from base.clock.configuration import clock_config_from_boot
-from base.cluster.machine import GatewayAccess
+from base.cluster.machine import GatewayAccess, MachineNameMissing
 from base.cluster.machine.boot import gateway_access_from_boot
 from base.cluster.machine.configured import ConfiguredMachineIdentity
-from base.config import ConfigBoot
+from base.config import CONFIG_FETCH_ENV, ConfigBoot
+from base.host.env.agent_env import MEIVA_HOME_ENV
 from base.log import logger
 from base.native_process.loaded_commit import LoadedCommit
-from base.paths import chrome_mcp_socket, meiva_home
+from base.paths import chrome_mcp_socket, ensure_mcp_socket_parent, meiva_home
 from base.telemetry import build_pipeline
 from base.telemetry.process_logging import init_gateway_process
 from services.desktop.browser import page_lifecycle, session_restore
@@ -168,14 +158,7 @@ class ChromeMcpDaemon:
         self.staging: BrowserStaging | None = None
         self.capture_port: int | None = None
 
-    # meiva:note
-    # Forward to upstream under the guard's verdict (`UpstreamGuard.request`: a dead
-    # session flags `dead`, a read timeout fails this call alone while the upstream
-    # still answers) and, on `close_page`, release the page's tab group first
-    # (best-effort). The page's CDP target is resolved fresh
-    # (`page_lifecycle.target_of_page`), so a page opened before a daemon restart is
-    # released too.
-    # meiva:link services/desktop/browser/docs/tab-groups.md
+    # Forward to upstream under UpstreamGuard; release tab group on close_page.
     async def _call(self, name: str, args: dict[str, object]) -> types.CallToolResult:
         if name == "close_page" and (closing := _page_id(args.get("pageId"))) is not None:
             target_id = await page_lifecycle.target_of_page(self, closing)
@@ -440,7 +423,7 @@ async def _open_daemon_socket(
 ) -> tuple[Path, asyncio.Server]:
     browser_url = f"http://127.0.0.1:{browser_cdp_port}"
     sock = chrome_mcp_socket(home, browser_cdp_port)
-    sock.parent.mkdir(parents=True, exist_ok=True)
+    ensure_mcp_socket_parent(sock)
     # meiva:note
     # Single-instance guard: probe before unlinking so a live daemon's socket is never stolen.
     if await socket_in_use(sock):
@@ -653,26 +636,17 @@ async def _serve_generation(
         reaper = helpers.create_task(
             contained(expired_page_reaper(daemon, stop), "expired-page reaper")
         )
-        # meiva:note
-        # Repair the one-group-per-agent invariant from Chrome's own state on
-        # every connection: a duplicate that outlived a Chrome restart, an
-        # extension update or a race is merged here, with a WARNING, before any
-        # page is created. Idempotent, so a healthy browser costs one query.
-        # meiva:link services/desktop/browser/docs/tab-groups.md
+        # Repair duplicate agent tab groups on connection.
         converge = helpers.create_task(
             contained(daemon.tab_groups.converge_all(), "tab group convergence")
         )
-        # meiva:link services/desktop/browser/docs/tab-groups.md
+        # Keep new tab groups unpinned.
         unpin = helpers.create_task(
             contained(
                 stop_pinning_new_tab_groups(cdp_port, timers=timers), "tab group auto-pin setting"
             )
         )
-        # meiva:note
-        # Chrome is confirmed up here — inject the gateway session cookie
-        # right away (the periodic loop covers expiry; this covers the
-        # fresh-profile cold start and the post-restart gap without
-        # waiting for the next tick).
+        # Inject gateway session cookie when configured.
         gateway.spawn_inject()
         try:
             await await_death_or_stop(daemon.dead, stop)
@@ -703,17 +677,24 @@ class BrowserMcpEntryWiring:
 # Assemble the process-entry collaborators from a booted ConfigBoot and captured LoadedCommit
 # so `main()` wires telemetry and daemon runtime parameters from one owner.
 def build_entry_wiring(
-    *, config: ConfigBoot, image: LoadedCommit, home: Path
+    *,
+    config: ConfigBoot,
+    image: LoadedCommit,
+    home: Path,
+    cdp_port_override: int | None = None,
 ) -> BrowserMcpEntryWiring:
     machine = ConfiguredMachineIdentity(config)
     process_home = home.resolve()
+    cdp_port = (
+        config.view.services.browser_cdp_port if cdp_port_override is None else cdp_port_override
+    )
     return BrowserMcpEntryWiring(
         process_name="browser-mcp",
         config=config,
         image=image,
         process_home=process_home,
         machine=machine,
-        browser_cdp_port=config.view.services.browser_cdp_port,
+        browser_cdp_port=cdp_port,
         default_ttl_seconds=float(config.view.daemon.chrome_page_default_ttl_seconds),
         clock=Clock(clock_config_from_boot(config), timers=SYSTEM_TIMERS),
         gateway_access=gateway_access_from_boot(config),
@@ -721,16 +702,58 @@ def build_entry_wiring(
     )
 
 
-def main() -> None:
-    # meiva:note
-    # Same boot seam every long-running service shares (cf. computer-mcp): a
-    # per-daemon log file plus the event pipeline, so this daemon's expiry /
-    # renewal events land attributed to `browser-mcp` and an uncaught
-    # traceback is postmortem-able. Idempotent.
-    image = LoadedCommit.capture()
-    config = ConfigBoot()
+@dataclass(frozen=True)
+class BrowserMcpArgs:
+    home: Path | None = None
+    cdp_port: int | None = None
+    chrome_profile: Path | None = None
+
+
+def parse_args(argv: Sequence[str] | None = None) -> BrowserMcpArgs:
+    parser = argparse.ArgumentParser(description="Shared Chrome MCP daemon")
+    _ = parser.add_argument("--home", type=Path, default=None)
+    _ = parser.add_argument("--cdp-port", type=int, default=None)
+    _ = parser.add_argument("--chrome-profile", type=Path, default=None)
+    ns = vars(parser.parse_args(argv))
+    return BrowserMcpArgs(
+        home=ns["home"] if isinstance(ns["home"], Path) else None,
+        cdp_port=ns["cdp_port"] if isinstance(ns["cdp_port"], int) else None,
+        chrome_profile=ns["chrome_profile"] if isinstance(ns["chrome_profile"], Path) else None,
+    )
+
+
+def _boot_config(home: Path | None) -> tuple[ConfigBoot, Path]:
+    if home is not None:
+        resolved = home.expanduser().resolve()
+        config = ConfigBoot(
+            environment={**os.environ, MEIVA_HOME_ENV: str(resolved), CONFIG_FETCH_ENV: "skip"}
+        )
+        config.boot()
+        return config, resolved
+    env = dict(os.environ)
+    if not env.get("MEIVA_DB_URL") and CONFIG_FETCH_ENV not in env:
+        env[CONFIG_FETCH_ENV] = "skip"
+        config = ConfigBoot(environment=env)
+    else:
+        config = ConfigBoot()
     config.boot()
-    wiring = build_entry_wiring(config=config, image=image, home=meiva_home())
+    return config, meiva_home()
+
+
+def _safe_machine_name(machine: ConfiguredMachineIdentity) -> str:
+    try:
+        return machine.name()
+    except MachineNameMissing:
+        return "local"
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    args = parse_args(argv)
+    image = LoadedCommit.capture()
+    config, home = _boot_config(args.home)
+    wiring = build_entry_wiring(
+        config=config, image=image, home=home, cdp_port_override=args.cdp_port
+    )
     pipeline = build_pipeline(
         now=wiring.clock.now,
         otlp_enabled=lambda: wiring.config.view.observability.telemetry_otlp_enabled,
@@ -742,7 +765,7 @@ def main() -> None:
     init_gateway_process(
         name=wiring.process_name,
         producer=lambda: pipeline,
-        machine_reader=wiring.machine.name,
+        machine_reader=lambda: _safe_machine_name(wiring.machine),
         image=wiring.image,
         home=wiring.process_home,
     )

@@ -1,9 +1,9 @@
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { StatsDashboard } from "@/lib/contracts/types";
+import type { LiveOwnerUsage, LiveSubscriptionBalances, StatsDashboard } from "@/lib/contracts/types";
 import { transport } from "@/test-support/fake-api";
 import { handlers, makeAgent, resetSidebarTestState, SCENARIO_NOW, state, wrap } from "./sidebar-test-mock";
-import { WallClockProvider } from "@/lib/transport/transport-context";
+import { ApiProvider, WallClockProvider } from "@/lib/transport/transport-context";
 import { AgentSidebar } from "./index";
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 beforeEach(resetSidebarTestState);
@@ -498,5 +498,188 @@ describe("StatusCards window selector", () => {
     expect(screen.queryByText("Alerts")).toBeNull();
     expect(screen.queryByText("Diagnostics")).toBeNull();
     expect(screen.queryByText("Warnings / errors")).toBeNull();
+  });
+});
+
+
+describe("current Owner Usage popover", () => {
+  it("reads the selected Owner window via the original control and labels unavailable metrics", async () => {
+    const usage = vi.fn((hours: LiveOwnerUsage["window_hours"]): Promise<LiveOwnerUsage> => {
+      if ([1, 4].includes(usage.mock.calls.length)) return Promise.reject(new Error("usage snapshot unavailable"));
+      return Promise.resolve({
+        scope: "live_owner_usage", node: "mini", window_hours: hours,
+        as_of: "2026-12-13T08:25:14Z", recording_since: "2026-12-13T07:10:12Z",
+        activity: { agents: 2, started: 6, completed: hours === 24 ? 4 : 2,
+          failed: 1, reconciliation_required: 1 },
+        running: 1, tokens: null, cost_usd: null, subscription_cost_usd: null,
+      });
+    });
+    state.agents = [makeAgent({ agent_id: 1 })];
+    state.statsWindowHours = 1;
+    wrap(
+      <ApiProvider frozenChat api={{ ...transport, nodeStatus: { read: vi.fn(), usage } }}>
+        <AgentSidebar {...handlers} />
+      </ApiProvider>,
+    );
+    openStatus();
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(screen.getByText("Current Agent Host usage is unavailable.")).toBeTruthy();
+    expect(screen.queryByText("$0.00")).toBeNull();
+    fireEvent.click(retry);
+    expect(await screen.findByText(/Observed on mini since/)).toBeTruthy();
+    expect(screen.getByText("Turns completed").closest("div")?.textContent).toBe("Turns completed4");
+    expect(screen.queryByText("$0.00")).toBeNull();
+    expect(screen.getByText("OpenAI API").closest("div")?.textContent).toBe("OpenAI API—");
+    expect(screen.getByText("Subscription balances are unavailable.")).toBeTruthy();
+    expect(screen.getByText("Attention history is unavailable.")).toBeTruthy();
+    expect(screen.queryByText("Switches")).toBeNull();
+    const select = screen.getByLabelText<HTMLSelectElement>("Status time window");
+    expect(select.value).toBe("24");
+    expect(Array.from(select.options).map(({ text }) => text)).toEqual(["5m", "1h", "6h", "24h", "3d", "7d", "30d"]);
+    fireEvent.change(select, { target: { value: "6" } });
+    await waitFor(() => expect(screen.getByText("Turns completed").closest("div")?.textContent).toBe("Turns completed2"));
+    fireEvent.keyDown(select, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByText("Usage")).toBeNull());
+    openStatus();
+    expect(await screen.findByText("Current Agent Host usage is unavailable.")).toBeTruthy();
+    expect(screen.queryByText("Turns completed")).toBeNull();
+    expect(usage.mock.calls.map(([hours]) => hours)).toEqual([24, 24, 6, 6]);
+    expect(transport.getStatsDashboard).not.toHaveBeenCalled();
+    expect(transport.putSetting).not.toHaveBeenCalled();
+  });
+
+  it("shows subscription percentages, stale readings and provider resets independently of Usage", async () => {
+    const now = new Date(SCENARIO_NOW);
+    const stamp = (offset: number) => new Date(now.getTime() + offset * 60_000).toISOString();
+    const balances = vi.fn<() => Promise<LiveSubscriptionBalances>>().mockResolvedValue({
+      observed_at: now.toISOString(), unavailable_nodes: ["office-air"],
+      entries: [
+        { node: "mini", account: "managed", provider: "codex", observed_at: stamp(-5),
+          expires_at: stamp(25), windows: [
+            { group: "default", name: "primary", duration_minutes: 300, remaining_percent: 0, resets_at: stamp(15) },
+          ] },
+        { node: "mini", account: "managed", provider: "claude", observed_at: null,
+          expires_at: null, windows: [] },
+        { node: "air", account: "managed", provider: "antigravity", observed_at: stamp(-90),
+          expires_at: stamp(-60), windows: [
+            { group: "gemini", name: "weekly", duration_minutes: 10_080, remaining_percent: 45, resets_at: null },
+          ] },
+      ],
+    });
+    const usage = vi.fn<(hours: LiveOwnerUsage["window_hours"]) => Promise<LiveOwnerUsage>>()
+      .mockImplementation((hours) => Promise.resolve({
+        scope: "live_owner_usage", node: "mini", window_hours: hours, as_of: stamp(0),
+        recording_since: stamp(-120), activity: null, running: 0,
+        tokens: null, cost_usd: null, subscription_cost_usd: null,
+      }));
+    wrap(
+      <ApiProvider frozenChat api={{ ...transport, nodeStatus: { read: vi.fn(), usage, balances } }}>
+        <WallClockProvider wallNow={() => now.getTime()}>
+          <AgentSidebar {...handlers} />
+        </WallClockProvider>
+      </ApiProvider>,
+    );
+    expect(balances).not.toHaveBeenCalled();
+    openStatus();
+    const panel = await screen.findByRole("region", { name: "Balances" });
+    expect(await screen.findByText(/0% remaining/)).toBeTruthy();
+    expect(screen.getByText(/resets in/).getAttribute("title")).toBeTruthy();
+    expect(screen.getByText("Claude Code")).toBeTruthy();
+    expect(screen.getByText("Antigravity · Claude and GPT models")).toBeTruthy();
+    expect(screen.getByText(/45% remaining/)).toBeTruthy();
+    expect(screen.getByText(/Stale reading/)).toBeTruthy();
+    expect(screen.getByText(/Reset time unavailable/)).toBeTruthy();
+    expect(screen.getByText("Readings unavailable from office-air.")).toBeTruthy();
+    const select = screen.getByLabelText<HTMLSelectElement>("Status time window");
+    fireEvent.change(select, { target: { value: "6" } });
+    await waitFor(() => expect(usage).toHaveBeenCalledWith(6, expect.any(AbortSignal)));
+    expect(panel.textContent).toContain("0% remaining");
+    expect(balances).toHaveBeenCalledTimes(1);
+  });
+
+  it("omits reset-unavailable notices on unused 100% subscription windows", async () => {
+    const now = new Date(SCENARIO_NOW);
+    const stamp = (offset: number) => new Date(now.getTime() + offset * 60_000).toISOString();
+    const balances = vi.fn<() => Promise<LiveSubscriptionBalances>>().mockResolvedValue({
+      observed_at: now.toISOString(), unavailable_nodes: [],
+      entries: [{
+        node: "main-mini", account: "antigravity-388", provider: "antigravity",
+        observed_at: stamp(-1), expires_at: stamp(29), windows: [
+          { group: "gemini", name: "weekly", duration_minutes: 10_080, remaining_percent: 81.2, resets_at: stamp(300) },
+          { group: "claude_gpt", name: "weekly", duration_minutes: 10_080, remaining_percent: 100, resets_at: null },
+          { group: "claude_gpt", name: "session", duration_minutes: 300, remaining_percent: 100, resets_at: null },
+        ],
+      }],
+    });
+    const usage = vi.fn<(hours: LiveOwnerUsage["window_hours"]) => Promise<LiveOwnerUsage>>()
+      .mockImplementation((hours) => Promise.resolve({
+        scope: "live_owner_usage", node: "main-mini", window_hours: hours, as_of: stamp(0),
+        recording_since: stamp(-120), activity: null, running: 0,
+        tokens: null, cost_usd: null, subscription_cost_usd: null,
+      }));
+    wrap(
+      <ApiProvider frozenChat api={{ ...transport, nodeStatus: { read: vi.fn(), usage, balances } }}>
+        <WallClockProvider wallNow={() => now.getTime()}>
+          <AgentSidebar {...handlers} />
+        </WallClockProvider>
+      </ApiProvider>,
+    );
+    openStatus();
+    await screen.findByRole("region", { name: "Balances" });
+    expect(await screen.findByText(/81\.2% remaining/)).toBeTruthy();
+    expect(screen.getByText(/7d · 100% remaining[\s\S]*5h · 100% remaining/)).toBeTruthy();
+    expect(screen.queryByText(/Reset time unavailable/)).toBeNull();
+    expect(screen.queryByText(/Stale reading/)).toBeNull();
+  });
+
+  it("hides unavailable-node notice when all displayed subscriptions have fresh readings", async () => {
+    const now = new Date(SCENARIO_NOW);
+    const stamp = (offset: number) => new Date(now.getTime() + offset * 60_000).toISOString();
+    const balances = vi.fn<() => Promise<LiveSubscriptionBalances>>().mockResolvedValue({
+      observed_at: now.toISOString(),
+      unavailable_nodes: ["office-air"],
+      entries: [
+        {
+          node: "main-mini", account: "managed", provider: "codex",
+          observed_at: stamp(-2), expires_at: stamp(28), windows: [
+            { group: "default", name: "primary", duration_minutes: 300, remaining_percent: 85, resets_at: stamp(120) },
+          ],
+        },
+        {
+          node: "main-mini", account: "managed", provider: "claude",
+          observed_at: stamp(-1), expires_at: stamp(29), windows: [
+            { group: "default", name: "session", duration_minutes: 300, remaining_percent: 72, resets_at: stamp(90) },
+          ],
+        },
+        {
+          node: "main-mini", account: "antigravity-388", provider: "antigravity",
+          observed_at: stamp(-1), expires_at: stamp(29), windows: [
+            { group: "gemini", name: "session", duration_minutes: 300, remaining_percent: 90, resets_at: stamp(180) },
+            { group: "claude_gpt", name: "session", duration_minutes: 300, remaining_percent: 100, resets_at: null },
+          ],
+        },
+      ],
+    });
+    const usage = vi.fn<(hours: LiveOwnerUsage["window_hours"]) => Promise<LiveOwnerUsage>>()
+      .mockImplementation((hours) => Promise.resolve({
+        scope: "live_owner_usage", node: "main-mini", window_hours: hours, as_of: stamp(0),
+        recording_since: stamp(-120), activity: null, running: 0,
+        tokens: null, cost_usd: null, subscription_cost_usd: null,
+      }));
+    wrap(
+      <ApiProvider frozenChat api={{ ...transport, nodeStatus: { read: vi.fn(), usage, balances } }}>
+        <WallClockProvider wallNow={() => now.getTime()}>
+          <AgentSidebar {...handlers} />
+        </WallClockProvider>
+      </ApiProvider>,
+    );
+    openStatus();
+    await screen.findByRole("region", { name: "Balances" });
+    expect(await screen.findByText(/85% remaining/)).toBeTruthy();
+    expect(screen.getByText(/72% remaining/)).toBeTruthy();
+    expect(screen.getByText(/90% remaining/)).toBeTruthy();
+    expect(screen.queryByText(/Stale reading/)).toBeNull();
+    expect(screen.queryByText(/No reading available/)).toBeNull();
+    expect(screen.queryByText(/Readings unavailable from/)).toBeNull();
   });
 });

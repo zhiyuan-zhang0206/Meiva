@@ -1,5 +1,3 @@
-# meiva:link gateway/agents/docs/agents-router/router-spawn.md
-
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass

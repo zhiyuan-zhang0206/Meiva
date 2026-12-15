@@ -5,10 +5,12 @@ import contextlib
 import json
 import signal
 from collections import deque
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from io import IOBase
 from pathlib import Path
 
-from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.lm.harness.events import StreamEnd, StreamEndReason
 from base.lm.harness.process import (
@@ -30,6 +32,83 @@ MAX_FRAME_BYTES = 256 * 1024 * 1024
 
 CANCEL_POLL_SECONDS = 0.02
 STDERR_TAIL_LINES = 40
+
+
+def _reader_descriptors(io: asyncio.SubprocessTransport) -> Iterator[int]:
+    for fd in (1, 2):
+        transport = io.get_pipe_transport(fd)
+        if (
+            transport is not None
+            and isinstance(pipe := object_of(transport.get_extra_info, "pipe"), IOBase)
+            and not pipe.closed
+        ):
+            yield pipe.fileno()
+
+
+@dataclass(frozen=True, slots=True)
+class StdioMcpServer:
+    name: str
+    command: Path
+    args: tuple[str, ...] = ()
+    env: tuple[tuple[str, str], ...] = ()
+
+    def __post_init__(self) -> None:
+        if not self.name or not self.command.is_absolute():
+            raise ValueError("ACP stdio MCP requires a name and an absolute executable path")
+
+    def as_wire(self) -> dict[str, object]:
+        return {
+            "name": self.name,
+            "command": str(self.command),
+            "args": list(self.args),
+            "env": [{"name": name, "value": value} for name, value in self.env],
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class StdioMcpToolScope:
+    server: StdioMcpServer
+    name: str
+    permission_input: tuple[tuple[str, str], ...]
+    authorize: Callable[[int, str], bool]
+    validate_arguments: Callable[[dict[str, object]], bool] | None = None
+
+    def option(self, params: dict[str, object], session_id: str) -> str | None:
+        if params.get("sessionId") != session_id:
+            return None
+        call, options = params.get("toolCall"), params.get("options")
+        if not self._matches_call(call) or not is_object_list(options):
+            return None
+        one_time = [
+            choice.get("optionId")
+            for choice in options
+            if is_object_dict(choice) and choice.get("kind") == "allow_once"
+        ]
+        if len(one_time) == 1 and isinstance(one_time[0], str) and one_time[0]:
+            return one_time[0]
+        return None
+
+    def _matches_call(self, call: object) -> bool:
+        if not is_object_dict(call):
+            return False
+        call_id = call.get("toolCallId")
+        return (
+            call.get("name") == self.name
+            and call.get("status", "pending") == "pending"
+            and isinstance(call_id, str)
+            and bool(call_id)
+            and self._matches_input(call.get("rawInput"))
+        )
+
+    def _matches_input(self, raw: object) -> bool:
+        required = dict(self.permission_input)
+        if self.validate_arguments is None:
+            return raw == required
+        if not is_object_dict(raw) or any(raw.get(key) != value for key, value in required.items()):
+            return False
+        return self.validate_arguments(
+            {key: value for key, value in raw.items() if key not in required}
+        )
 
 
 class TransportClosedError(RuntimeError):
@@ -144,7 +223,11 @@ class AcpTransport:
         probe = PsutilChildProbe()
         _ = apply_process_oom_score_adj(process.pid, self._oom_score_adj, probe=probe)
         self._family = ProcessFamily(
-            process.pid, probe, uid=self._owner_uid, marker=self._process_marker
+            process.pid,
+            probe,
+            uid=self._owner_uid,
+            marker=self._process_marker,
+            pipe_readers=_reader_descriptors(io),
         )
         if process.stdout is None or process.stderr is None:
             raise RuntimeError(f"{self._label} stdio pipes are not available")
@@ -164,10 +247,21 @@ class AcpTransport:
             raise RuntimeError(f"{self._label} does not support ACP protocol version 1")
         return result
 
-    async def open_session(self, *, resume: str | None) -> str:
-        params: dict[str, object] = {"cwd": str(self._cwd), "mcpServers": []}
+    async def open_session(
+        self,
+        *,
+        resume: str | None,
+        mcp_servers: tuple[StdioMcpServer, ...] = (),
+        metadata: dict[str, object] | None = None,
+    ) -> str:
+        params: dict[str, object] = {
+            "cwd": str(self._cwd),
+            "mcpServers": [server.as_wire() for server in mcp_servers],
+        }
         if resume is not None:
             params["sessionId"] = resume
+        if metadata is not None:
+            params["_meta"] = metadata
         result = await self.request("session/load" if resume else "session/new", params)
         session_id = result.get("sessionId", resume)
         if not isinstance(session_id, str) or not session_id or (resume and session_id != resume):
@@ -293,6 +387,7 @@ class AcpTransport:
                 self.close_isolated = (
                     True if observed_root and self._returncode is not None else None
                 )
+                family.close()
                 self._family = None
 
     async def _request_exit(self, process: asyncio.subprocess.Process) -> None:

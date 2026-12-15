@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 from io import BufferedReader
+from operator import not_
 from pathlib import Path
 from stat import S_ISREG
 from typing import BinaryIO, Literal, Self
@@ -13,10 +14,20 @@ from typing import BinaryIO, Literal, Self
 import zstandard
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from base.agents.history.timeline_item import TimelineItem
 from base.host.boundary.json_values import is_object_dict
-from base.lm.harness.codex.transcript.output_evidence import inspect_codex_rows
-from base.lm.harness.codex.transcript.window import compressed_file, session_file
+from base.lm.harness.codex.transcript.output_evidence import (
+    codex_input_timestamp,
+    inspect_codex_rows,
+    rollout_event_is_causal,
+)
+from base.lm.harness.codex.transcript.window import (
+    compressed_file,
+    session_file,
+    unique_resume_rollout,
+)
 from base.lm.harness.session.evidence.model import (
+    AbsentInSealedSegment,
     ConfirmedOutput,
     Indeterminate,
     InputAttempt,
@@ -25,10 +36,13 @@ from base.lm.harness.session.evidence.model import (
 from base.lm.harness.session.evidence.record import RecordRow, file_signature, jsonl_rows
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 
+from .work_record import project_work_record
+
 # meiva:link base/lm/harness/docs/owner-turn.md
 
 _BOUNDARY_BYTES = 64
 _DISCARD_BYTES = 128 * 1024
+_MAX_RECOVERY_BYTES = 128 * 1024 * 1024
 
 
 class CodexOwnerRecordError(RuntimeError): ...
@@ -41,6 +55,7 @@ class CodexOwnerRecord(BaseModel):
     session_id: str = Field(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
     turn_id: str = Field(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
     input_key: str = Field(min_length=1, max_length=256)
+    input_keys: tuple[str, ...] = Field(default=(), exclude_if=not_)
     start: int = Field(default=0, ge=0)
     end: int = Field(gt=0)
     digest: str = Field(pattern=r"^[0-9a-f]{64}$")
@@ -110,12 +125,20 @@ def _boundary(stream: BinaryIO, offset: int) -> str:
     return sha256(data).hexdigest()
 
 
-def capture_codex_record_floor(home: Path, session_id: str) -> CodexRecordFloor:
-    path = _plain_rollout(home, session_id)
-    if path is None:
-        raise CodexOwnerRecordError(
-            "Codex app-server did not restore the plain rollout before dispatch"
-        )
+def capture_codex_record_floor(
+    home: Path, session_id: str, *, opened_rollout_path: str | None = None
+) -> CodexRecordFloor:
+    if opened_rollout_path is None:
+        path = _plain_rollout(home, session_id)
+        if path is None:
+            raise CodexOwnerRecordError("Codex app-server did not restore the plain rollout")
+    else:
+        try:
+            path = unique_resume_rollout(home, session_id, allow_compressed=False)
+        except (OSError, ValueError) as error:
+            raise CodexOwnerRecordError("Codex app-server did not open a unique rollout") from error
+        if Path(opened_rollout_path) != path:
+            raise CodexOwnerRecordError("Codex app-server opened a different rollout")
     with _open_record(path) as (stream, info):
         header = _head(stream, session_id)
         return CodexRecordFloor(
@@ -148,11 +171,21 @@ def _rows(data: bytes, *, start: int = 0) -> tuple[RecordRow, ...]:
     return tuple(RecordRow(start + row.offset, start + row.end, row.fields) for row in rows)
 
 
-def _verify(rows: Sequence[RecordRow], session_id: str, turn_id: str, input_key: str) -> None:
+def _verify(
+    rows: Sequence[RecordRow],
+    session_id: str,
+    turn_id: str,
+    input_key: str,
+    input_keys: tuple[str, ...] = (),
+) -> None:
     attempt = InputAttempt(RecordBinding(session_id, session_id, 1), input_key, input_key)
-    reconciled = inspect_codex_rows(rows, attempt)
+    if input_keys and (input_keys[0] != input_key or len(set(input_keys)) != len(input_keys)):
+        raise CodexOwnerRecordError("Codex steering receipt sequence is invalid")
+    reconciled = inspect_codex_rows(
+        rows, attempt, allow_empty_completion=True, steered=input_keys[1:]
+    )
     if (
-        not isinstance(reconciled.output, ConfirmedOutput)
+        not isinstance(reconciled.output, (ConfirmedOutput, AbsentInSealedSegment))
         or reconciled.output.segment.segment_id != turn_id
     ):
         raise CodexOwnerRecordError(
@@ -200,6 +233,7 @@ def prove_codex_owner_turn(
     input_key: str,
     *,
     floor: CodexRecordFloor | None = None,
+    input_keys: tuple[str, ...] = (),
 ) -> CodexOwnerRecord:
     path = _plain_rollout(home, session_id)
     if path is None:
@@ -210,16 +244,90 @@ def prove_codex_owner_turn(
     stops = [row.end for row in rows if _stopped(row, turn_id) is not None]
     if len(stops) != 1:
         raise CodexOwnerRecordError("Codex rollout has no unique stop for the submitted turn")
-    _verify((*_rows(header), *rows) if header else rows, session_id, turn_id, input_key)
+    sealed = tuple(row for row in rows if row.end <= stops[0]) if len(input_keys) > 1 else rows
+    _verify(
+        (*_rows(header), *sealed) if header else sealed, session_id, turn_id, input_key, input_keys
+    )
     return CodexOwnerRecord(
         session_id=session_id,
         turn_id=turn_id,
         input_key=input_key,
+        input_keys=input_keys if len(input_keys) > 1 else (),
         start=start,
         end=stops[0],
         digest=sha256(data[: stops[0] - start]).hexdigest(),
         header_digest=floor.header_digest if floor is not None else None,
     )
+
+
+def recover_codex_owner_turn(
+    home: Path,
+    session_id: str,
+    turn_id: str,
+    input_key: str,
+    *,
+    input_keys: tuple[str, ...] = (),
+) -> CodexOwnerRecord:
+    path = _plain_rollout(home, session_id)
+    if path is None:
+        raise CodexOwnerRecordError("Codex rollout is missing from its provider home")
+    with _open_record(path) as (stream, opened):
+        if opened.st_size > _MAX_RECOVERY_BYTES:
+            raise CodexOwnerRecordError("Codex rollout exceeds its recovery read budget")
+        header = _head(stream, session_id)
+        start = _recovery_start(stream, opened.st_size, turn_id, input_key)
+        floor = CodexRecordFloor(
+            start,
+            opened.st_dev,
+            opened.st_ino,
+            sha256(header).hexdigest(),
+            _boundary(stream, start),
+        )
+        return prove_codex_owner_turn(
+            home, session_id, turn_id, input_key, floor=floor, input_keys=input_keys
+        )
+
+
+def _recovery_start(stream: BinaryIO, size: int, turn_id: str, input_key: str) -> int:
+    start: int | None = None
+    matched = False
+    while (offset := stream.tell()) < size:
+        payload = _read_recovery_event(stream, size - offset)
+        if payload is None:
+            continue
+        native_turn = payload.get("turn_id")
+        if start is None and native_turn == turn_id:
+            if payload.get("type") != "task_started":
+                raise CodexOwnerRecordError("Codex recovery turn has no leading start")
+            start = offset
+        item = payload.get("item")
+        if (
+            payload.get("type") == "item_completed"
+            and is_object_dict(item)
+            and item.get("type") == "UserMessage"
+            and item.get("client_id") == input_key
+        ):
+            if native_turn != turn_id:
+                raise CodexOwnerRecordError("Codex recovery requires a unique submitted input")
+            matched = True
+    if start is None or not matched:
+        raise CodexOwnerRecordError("Codex recovery requires a unique submitted input")
+    return start
+
+
+def _read_recovery_event(stream: BinaryIO, remaining: int) -> Mapping[str, object] | None:
+    line = stream.readline(min(MAX_BLOCK_BYTES + 1, remaining))
+    if len(line) > MAX_BLOCK_BYTES:
+        raise CodexOwnerRecordError("Codex rollout row exceeds its read budget")
+    row = _rows(line)[0].fields
+    payload = row.get("payload")
+    if (
+        row.get("type") == "event_msg"
+        and is_object_dict(payload)
+        and rollout_event_is_causal(payload)
+    ):
+        return payload
+    return None
 
 
 def _skip_to(stream: BinaryIO, offset: int, *, current: int) -> None:
@@ -267,6 +375,36 @@ def _sealed_basis(home: Path, evidence: CodexOwnerRecord) -> tuple[bytes, bytes]
 
 
 def read_codex_owner_reply(home: Path, evidence: CodexOwnerRecord) -> str:
+    return _sealed_reply(home, evidence)[0]
+
+
+def read_codex_sealed_rows(home: Path, evidence: CodexOwnerRecord) -> tuple[RecordRow, ...]:
+    return _sealed_reply(home, evidence)[1]
+
+
+def read_codex_input_timestamp(home: Path, evidence: CodexOwnerRecord, key: str) -> str | None:
+    if key not in (evidence.input_keys or (evidence.input_key,)):
+        return None
+    _, rows = _sealed_reply(home, evidence)
+    return codex_input_timestamp(rows, key, evidence.turn_id)
+
+
+def read_codex_reply_with_work(
+    home: Path,
+    evidence: CodexOwnerRecord,
+    input_key: str,
+    *,
+    public_text: Callable[[str], str | None],
+) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
+    raw, rows = _sealed_reply(home, evidence)
+    if input_key != evidence.input_key:
+        return None
+    return public_text(raw), project_work_record(
+        "codex", input_key, rows, input_keys=evidence.input_keys
+    )
+
+
+def _sealed_reply(home: Path, evidence: CodexOwnerRecord) -> tuple[str, tuple[RecordRow, ...]]:
     header, data = _sealed_basis(home, evidence)
     if len(data) != evidence.end - evidence.start or sha256(data).hexdigest() != evidence.digest:
         raise CodexOwnerRecordError("Codex reply record no longer matches its sealed span")
@@ -276,13 +414,14 @@ def read_codex_owner_reply(home: Path, evidence: CodexOwnerRecord) -> str:
         evidence.session_id,
         evidence.turn_id,
         evidence.input_key,
+        evidence.input_keys,
     )
     stop = _stopped(rows[-1], evidence.turn_id)
     if stop is None:
         raise CodexOwnerRecordError("Codex rollout has an unexpected closing row")
     reply = stop.get("last_agent_message")
     if reply is None:
-        return ""
+        return "", rows
     if not isinstance(reply, str):
         raise CodexOwnerRecordError("Codex closing row has an invalid reply body")
-    return reply
+    return reply, rows

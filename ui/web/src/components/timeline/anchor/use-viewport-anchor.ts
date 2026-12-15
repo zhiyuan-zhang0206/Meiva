@@ -81,6 +81,7 @@ export function useViewportAnchor({
 }: Args): { controls: ViewportAnchor; atEnd: boolean } {
   const anchorRef = useRef<ViewAnchor | null>(null);
   const lastWrittenRef = useRef<number | null>(null);
+  const scrollbarDraggingRef = useRef(false);
   const touchingRef = useRef(false);
   const touchRef = useRef<{
     x: number | null;
@@ -158,7 +159,12 @@ export function useViewportAnchor({
 
   const apply = useCallback(() => {
     const vp = viewport();
-    if (vp && freeRef.current && !touchingRef.current) {
+    if (!vp) return;
+    if (scrollbarDraggingRef.current) {
+      refreshEnd(vp);
+      return;
+    }
+    if (freeRef.current && !touchingRef.current) {
       const row = readRow(vp);
       if (row) {
         freeRef.current = false;
@@ -174,8 +180,8 @@ export function useViewportAnchor({
     // takes the finger's movement as the reader's and compensates only rows changing above it (an
     // older page landing mid-drag), so content never jumps under the finger.
     // meiva:link ui/web/src/docs/frontend-components/timeline-view/sticky-scroll.md
-    if (!vp || !anchor || rideRef.current || (touchingRef.current && anchor.kind !== "row")) {
-      if (vp) refreshEnd(vp);
+    if (!anchor || rideRef.current || (touchingRef.current && anchor.kind !== "row")) {
+      refreshEnd(vp);
       return;
     }
     // meiva:note
@@ -337,7 +343,7 @@ export function useViewportAnchor({
     // meiva:note
     // The ride steers toward the live natural end every frame, so rows that mount or re-measure on
     // the way (virtual spacers) move the goal, never the deadline.
-    if (options.smooth && anchor.kind === "tail") {
+    if (!scrollbarDraggingRef.current && options.smooth && anchor.kind === "tail") {
       const target = naturalEnd(vp);
       if (Math.abs(vp.scrollTop - target) > 1) {
         const ride = { frame: 0, from: vp.scrollTop, start: rideClock.now(), duration: rideDuration(target - vp.scrollTop) };
@@ -363,7 +369,7 @@ export function useViewportAnchor({
     const onScroll = () => {
       const top = vp.scrollTop;
       if (rideRef.current) return;
-      if (lastWrittenRef.current !== null && Math.abs(top - lastWrittenRef.current) < 1) {
+      if (scrollbarDraggingRef.current || (lastWrittenRef.current !== null && Math.abs(top - lastWrittenRef.current) < 1)) {
         refreshEnd(vp);
         return;
       }
@@ -459,10 +465,25 @@ export function useViewportAnchor({
     vp.addEventListener("touchend", onTouchEnd, { passive: true });
     vp.addEventListener("touchcancel", onTouchEnd, { passive: true });
     const scrollbar = wrapperRef.current;
+    const clearScrollbarDrag = () => {
+      scrollbarDraggingRef.current = false;
+      window.removeEventListener("pointerup", onScrollbarEnd, true);
+      window.removeEventListener("pointercancel", onScrollbarEnd, true);
+      window.removeEventListener("blur", onScrollbarEnd);
+    };
+    const onScrollbarEnd = () => {
+      clearScrollbarDrag();
+      derive(vp);
+      lastWrittenRef.current = vp.scrollTop;
+      refreshEnd(vp);
+    };
     const onScrollbar = (event: PointerEvent) => {
-      if ((event.target as HTMLElement | null)?.closest('[data-slot="scroll-area-scrollbar"]')) {
-        cancelRide();
-      }
+      if (event.button !== 0 || !(event.target as Element | null)?.closest('[data-slot="scroll-area-scrollbar"]')) return;
+      cancelRide();
+      scrollbarDraggingRef.current = true;
+      window.addEventListener("pointerup", onScrollbarEnd, true);
+      window.addEventListener("pointercancel", onScrollbarEnd, true);
+      window.addEventListener("blur", onScrollbarEnd);
     };
     scrollbar?.addEventListener("pointerdown", onScrollbar, { capture: true });
     const observer = viewportObserverFactory ? viewportObserverFactory(() => apply()) : new ResizeObserver(() => apply());
@@ -478,6 +499,7 @@ export function useViewportAnchor({
       vp.removeEventListener("touchend", onTouchEnd);
       vp.removeEventListener("touchcancel", onTouchEnd);
       scrollbar?.removeEventListener("pointerdown", onScrollbar, { capture: true });
+      clearScrollbarDrag();
       observer.disconnect();
       cancelRide();
     };

@@ -8,8 +8,10 @@ import pytest
 from base.lm.harness.antigravity.foreground import PromptTurn, PromptUsage, turn_usage
 from base.lm.harness.antigravity.mapping import OutputProjection
 from base.lm.harness.antigravity.session import ActiveTurn
+from base.lm.harness.antigravity.tests.support import streaming_session
+from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot
 from base.lm.harness.antigravity.transcript.window import EntryParser
-from base.lm.harness.events import Usage
+from base.lm.harness.events import TextDelta, Usage
 from base.lm.harness.session.transcript.entries import AgentText, ToolCall, ToolResult
 from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows
 from base.log.tests.log_records import LogRecords
@@ -74,7 +76,7 @@ def test_orchestrator_round_trip_stays_in_one_prompt(
     [reply] = projection.project(rows)
     assert reply.input_key == key and reply.notice is None
     assert turn.projection_ready(projection, rows)
-    done = turn.complete(rows, "end_turn", "conv", 0.0, 1)
+    done = turn.complete(TranscriptSnapshot(rows, ()), "end_turn", "conv", 0.0, 1)
     assert done.text == "LANTERN" and done.usage == Usage(64_048, 1_564, 0, 28_574)
     assert done.num_turns == len(done.steps) == 4 and not done.usage_uncertain
 
@@ -94,3 +96,53 @@ def test_orchestrator_transcript_pairs_tools_across_handoffs(
     assert not any(
         record["extra"].get("event") == "harness_record_row_unread" for record in loguru_records
     )
+
+
+@pytest.mark.parametrize("scenario", ["unique", "duplicate", "overlap"])
+def test_strict_owner_draft_requires_current_native_record(tmp_path: Path, scenario: str) -> None:
+    session, turn, _emitted, record = streaming_session(tmp_path)
+    turn.requires_output_attribution = True
+    text = "MEIVA_DISPLAY_TO_USER\nVerified current reply."
+
+    def take_deltas() -> list[TextDelta]:
+        found: list[TextDelta] = []
+        while not session._events.empty():
+            if isinstance(event := session._events.get_nowait(), TextDelta):
+                found.append(event)
+        return found
+
+    session._handle_update(
+        {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}
+    )
+    session._watch_output()
+    assert not take_deltas()
+
+    planner = {
+        "type": "PLANNER_RESPONSE",
+        "status": "DONE",
+        "content": text,
+        "input_tokens": 20,
+        "output_tokens": 3,
+    }
+    rows = [planner]
+    if scenario == "duplicate":
+        rows.append(planner)
+    if scenario == "overlap":
+        rows.insert(
+            0,
+            {
+                "type": "SYSTEM_MESSAGE",
+                "content": "[Message] timestamp=2026-11-22T19:38:44Z sender=conv/task-1 "
+                "priority=MESSAGE_PRIORITY_HIGH content=timer",
+            },
+        )
+        assert session._projection is not None
+        session._projection.confirmed.add(2)
+    with record.open("a") as stream:
+        _ = stream.writelines(json.dumps(row) + "\n" for row in rows)
+    session._watch_output()
+    texts = take_deltas()
+    assert [(event.text, event.reply_evidence) for event in texts] == [
+        (text, "agy_foreground_record" if scenario == "unique" else None)
+    ]
+    assert texts[0].block is not None

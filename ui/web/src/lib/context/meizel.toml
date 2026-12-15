@@ -1,4 +1,4 @@
-exports = ["category-colors.ts", "context-panel-open.ts", "reference-url.ts", "use-seen-position.ts", "use-to-user.ts", "use-user-messages.ts", "workspace-file-history.ts", "workspace-file-store.ts"]
+exports = ["category-colors.ts", "context-panel-open.ts", "live-workspace-tab.ts", "owner-file-url.ts", "reference-url.ts", "use-seen-position.ts", "use-to-user.ts", "use-user-messages.ts", "workspace-file-history.ts", "workspace-file-store.ts"]
 
 [uses]
 "context-panel-open.test.tsx" = ["context-panel-open.ts"]

@@ -17,7 +17,7 @@ import struct
 import sys
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TypeGuard
+from typing import Protocol, TypeGuard, runtime_checkable
 
 import psutil
 
@@ -80,12 +80,21 @@ def native_identity(value: object) -> OwnedProcess:
     return OwnedProcess(pid, float(birth), starttime)
 
 
-def peer_pid(sock: socket.socket) -> int:
+@runtime_checkable
+class UnixPeerSocket(Protocol):
+    def getsockopt(self, level: int, option: int, buflen: int = 0, /) -> int | bytes: ...
+
+
+def peer_pid(sock: socket.socket | UnixPeerSocket) -> int:
     """Kernel-reported peer; a JSON PID cannot authenticate a local socket."""
     if is_macos():
-        return sock.getsockopt(0, 2)  # SOL_LOCAL / LOCAL_PEERPID
+        peer = sock.getsockopt(0, 2)  # SOL_LOCAL / LOCAL_PEERPID
+        if isinstance(peer, int):
+            return peer
     if is_linux():
-        return struct.unpack("3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[0]
+        credentials = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+        if isinstance(credentials, bytes):
+            return struct.unpack("3i", credentials)[0]
     raise RootClientError("native Unix peer identity is unavailable on this platform")
 
 

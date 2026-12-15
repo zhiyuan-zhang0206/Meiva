@@ -61,7 +61,9 @@ const runtimeState: {
 // a unit test of some other component — a flush has no page to deliver from and
 // sends nothing, so a test never reaches the network by accident. The telemetry
 // tests wire a fake through this same function, not through a backdoor.
-export function initTelemetry(browser: Browser): void {
+export function initTelemetry(browser: Browser | null): void {
+  if (browser === null) resetTelemetryBufferState(runtimeState.bufferState, false);
+  else if (runtimeState.browser === null) runtimeState.bufferState.enabled = typeof window !== "undefined";
   runtimeState.browser = browser;
 }
 

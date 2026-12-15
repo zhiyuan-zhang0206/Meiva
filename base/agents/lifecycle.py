@@ -74,12 +74,9 @@ async def _release_roundtrip(sock: str, agent_id: int) -> bool:
 # meiva:note
 # Locate the unit home's active chrome MCP socket under `<home>/run/`, or default to 9222 when absent.
 def _chrome_socket(home: Path) -> Path:
-    from base.paths import chrome_mcp_socket, run_dir
+    from base.paths import chrome_mcp_socket, chrome_mcp_socket_candidates
 
-    try:
-        matches = sorted(run_dir(home).glob("chrome-mcp.*.sock"))
-    except OSError:
-        matches = []
+    matches = chrome_mcp_socket_candidates(home)
     return matches[0] if matches else chrome_mcp_socket(home, 9222)
 
 

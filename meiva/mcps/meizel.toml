@@ -1,13 +1,14 @@
 exports = ["config.py", "daemon_entry.py", "tests"]
 
 [uses]
-"__init__.py" = ["_clients.py", "_tools.py", "config.py"]
-"_browser.py" = ["_browser_port.py"]
+"__init__.py" = ["_browser.py", "_clients.py", "_computer.py", "_tools.py", "config.py"]
+"_browser.py" = ["_browser_port.py", "config.py"]
 "_clients.py" = ["_remote.py", "config.py"]
+"_computer.py" = ["config.py"]
 "_daemon.py" = ["_browser.py", "_browser_port.py", "_computer.py", "_guards.py", "_oauth.py", "_plan.py", "_policy.py", "_startup.py", "_wire.py", "config.py"]
 "_guards.py" = ["_startup.py"]
 "_remote.py" = ["config.py"]
-"_tools.py" = ["_clients.py", "config.py"]
+"_tools.py" = ["config.py"]
 "daemon_entry.py" = ["_browser_port.py", "_daemon.py"]
 "tests" = ["__init__.py", "_browser.py", "_clients.py", "_computer.py", "_daemon.py", "_guards.py", "_oauth.py", "_plan.py", "_policy.py", "_remote.py", "_startup.py", "_tools.py", "_wire.py", "config.py", "daemon_entry.py"]
 
@@ -22,6 +23,7 @@ exports = ["config.py", "daemon_entry.py", "tests"]
 "_wire.py" = "strict"
 
 [roots]
+"__init__.py" = { kinds = ["clock", "environ"], why = "CodeAct turns without a bound PG process context resolve MEIVA_CHROME_MCP_SOCKET / MEIVA_COMPUTER_MCP_SOCKET / MEIVA_OWNER_SDK_SOCKET directly from the process environment and stamp DiskCache TTL with wall-clock time" }
 "_daemon.py" = { kinds = ["environ", "home", "pid", "platform", "settings", "argv"], why = "daemon_config_from_process() is the MCP daemon process entry point composition root, reading settings, the Meiva home and process PID once at startup; builds the host of this process with Host.system(), handing it the process environment; it also reads its command line (argv) once, as the process entry" }
 [debt.third-party-patch]
 "_oauth.py#assignment mcp.client.auth.oauth2.OAuthContext.prepare_token_auth" = { count = 1, owner = "#6018", until = "waits for mcp's OAuthContext.prepare_token_auth to drop the form body's client_id under client_secret_basic (RFC 6749 section 2.3.1): the method strips only client_secret, OAuthClientProvider builds its own OAuthContext and takes no context factory, so no parameter reaches it - Notion's token endpoint rejects the duplicate body field with HTTP 400. Falsified the day that method stops sending it, or the provider accepts a context." }

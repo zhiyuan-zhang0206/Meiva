@@ -1,64 +1,26 @@
 """Per-machine shared computer-use MCP service.
 
-One daemon executes every desktop action on this machine, between agents and the desktop:
+Serializes desktop actions through `PermissionsHelper.app` (`helper_client`) with
+physical-pixel Retina scaling, Vision OCR (`find_text`, `click_text`, `snapshot`),
+screen ownership leases (`session.py`), and auditing (PostgreSQL or local `0600`
+SQLite `<home>/state/computer-audit.sqlite3` in PG-free `--home` mode).
 
-- Every action goes through the signed permissions helper
-  (`base.host.permissions_helper.client`), the only process holding the macOS
-  TCC screen-recording / accessibility grants — no new code path ever touches
-  CGEvent / screencapture directly.
-- Actions are serialized machine-wide with one asyncio lock around execute.
-  A multi-step snapshot never interleaves with another agent's click, matching
-  the browser-mcp daemon's serialization.
-- Every action is audited as a `computer_action` event (outcome ok / error)
-  — facts for later review, nothing is refused here. Per-agent permission
-  division is a prompt-level convention between peers,
-  not code-enforced governance; the cluster's security boundary is its entry
-  point, not this daemon.
-- Phase 2: screen ownership is coordinated (holder + renewable lease + FIFO
-  queue + release_control + operator kick — `services/desktop/computer/session.py`);
-  `snapshot(include_ocr=true)` adds Vision OCR text boxes
-  (`services/desktop/computer/ocr/__init__.py`); task_id calls get a computer_session_start/end
-  envelope (`services/desktop/computer/task_sessions.py`).
-- OCR text tools: `find_text` locates recognized text and
-  returns its physical-pixel boxes; `click_text` OCRs, locates, and clicks in
-  one serialized action — the same Vision OCR `snapshot(include_ocr=true)`
-  exposes, wrapped so callers act on what they read on screen.
-
-Module map: `screen.py` owns capture and coordinate translation;
-`ocr_text.py` owns OCR and text tools; `execute.py` owns the MCP declarations
-and per-tool execution; `errors.py` owns the shared tool error. This module
-keeps the daemon lifecycle, serialization, screen ownership, and auditing.
-
-Wire types and request/response examples live in `protocol.py`. The per-agent
-bridge (`services/desktop/computer/mcp_wrapper.py`) and the MCP daemon's direct
-dial (`meiva/mcps/_computer.py`) speak that protocol; `agent_id` is stamped by the
-bridge from the calling agent's identity and rides into the audit stream, where
-it is likewise self-reported by the agent's own process.
-
-Coordinate contract: every tool coordinate is in PHYSICAL pixels — the same
-space as the `snapshot` PNG, so a caller can click exactly where it saw a
-pixel. The daemon divides by the backing scale before calling the helper,
-whose CGEvent space is logical points (Retina 2x on macOS). The scale is
-measured from the capture (PNG physical size vs logical screen size), not taken from the helper
-report — the helper holds no AppKit event loop and can serve a stale scale
-(2026-08-30: scale 2 on a 1x display, halving every click). `snapshot` returns
-the physical pixel size and the logical screen size + the measured scale.
-
-Run as a supervised daemon (ServiceSpec session "computer-mcp"):
-    .venv/bin/python -m services.desktop.computer.mcp_daemon
+Run: `.venv/bin/python -m services.desktop.computer.mcp_daemon [--home <node-home>]`
 """
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import faulthandler
 import json
 import os
 import random
 import signal
+import socket
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -68,13 +30,14 @@ from pydantic import TypeAdapter
 from base.clock import SYSTEM_TIMERS, Clock, Timers
 from base.clock.configuration import clock_config_from_boot
 from base.cluster.dataplane.direct_url import ClusterDirectUrl
-from base.cluster.machine import GatewayAccess
+from base.cluster.machine import GatewayAccess, MachineNameMissing
 from base.cluster.machine.boot import gateway_access_from_boot
 from base.cluster.machine.configured import ConfiguredMachineIdentity
-from base.config import ConfigBoot, settings
+from base.config import CONFIG_FETCH_ENV, ConfigBoot, settings
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.host.boundary.json_values import is_object_dict
+from base.host.env.agent_env import MEIVA_HOME_ENV
 from base.host.exit_codes import hard_exit
 from base.host.permissions_helper.client import PermissionsHelperError
 from base.host.remote_hosts import (
@@ -88,7 +51,7 @@ from base.host.system.probes import permissions_helper_incapability
 from base.log import logger
 from base.native_process.code_version import CodeVersion
 from base.native_process.loaded_commit import LoadedCommit
-from base.paths import computer_mcp_socket, meiva_home
+from base.paths import computer_mcp_socket, ensure_mcp_socket_parent, meiva_home
 from base.sessions.helperproc import helper_client
 from base.telemetry import build_pipeline
 from base.telemetry.process_logging import init_gateway_process
@@ -107,6 +70,7 @@ from .config import (
 from .execute import TOOLS, DesktopHelper, mcp_result, priority
 from .protocol import Response, WireRequest, ping_response
 from .screen import snapshot_stamp
+from .sqlite_audit import SqliteAuditStore, audit_db_path
 from .task_sessions import TaskSessionTracker
 
 # A snapshot PNG can be multi-MB on one line; lift the stream buffer cap well
@@ -119,24 +83,9 @@ def computer_use_config(daemon_settings: DaemonSettingsLike | None = None) -> Co
     return from_daemon_settings(settings.daemon if daemon_settings is None else daemon_settings)
 
 
-# ── loop-liveness watchdog ──────────────────────────────────────────────────
-# Tools execute synchronously on the event loop (one action at a time
-# machine-wide). A sync call that never returns therefore wedges the whole
-# daemon: it stops accepting connections, cannot answer the healthcheck's
-# ping, and cannot even run its SIGTERM handler (Python only reaches that
-# handler through the loop). The incident: a wedged loop left the
-# unit unstoppable for ~15 minutes until a manual kill, because a blocked
-# loop cannot exit for the supervisor to respawn it, and the root stop
-# window (10s) passed five times into the restart breaker. The watchdog
-# bounds the blocked-loop half of that failure class: the loop re-beats a
-# timestamp on every tick and a background thread checks it; when the loop
-# has not beaten for the configured window, the watchdog dumps every
-# thread's stack to stderr (captured into the unit's output.log by the
-# supervisor) and exits(1) — a dead process the supervisor restarts on its
-# normal path. The incident's other half, a shutdown that never finished, is
-# bounded by `bounded_cleanup` below. Either serving, or gone.
-_WATCHDOG_BEAT_S = 15.0  # loop-side re-beat interval (watchdog sampling detail)
-_WATCHDOG_CHECK_S = 5.0  # watchdog-thread check interval (watchdog sampling detail)
+# Loop-liveness watchdog: dumps thread stacks and exits(1) if the event loop stalls.
+_WATCHDOG_BEAT_S = 15.0  # loop-side re-beat interval
+_WATCHDOG_CHECK_S = 5.0  # watchdog-thread check interval
 
 
 # meiva:note
@@ -233,26 +182,7 @@ def guard_loop_liveness(
 async def bounded_cleanup(
     server: asyncio.AbstractServer, clients: set[asyncio.Task[None]], *, drain_s: float
 ) -> None:
-    """Close out the clients and the listener, bounded by `drain_s`.
-
-    `server.close()` has already closed the listening socket; `wait_closed()`
-    returns only once every handler task is done, and a client holding its
-    connection open (the SDK keeps one persistent socket) or a handler stuck
-    in its own unwind would otherwise hang shutdown forever — the second half
-    of the 2026-10-04 wedge: listener closed (every later connect refused,
-    `Errno 61`), the stop signal already consumed, and the process neither
-    serving nor dying until a manual kill.
-
-    The clients wait is `asyncio.wait`, not `gather`, and deliberately so:
-    `gather`'s `cancel()` forwards into its children and leaves the awaiting
-    task parked on a future that never completes (CPython #32684 semantics), so
-    a `gather`-based drain could not be un-parked by any timeout — the bound
-    must be structural. `wait`'s own timer completes the wait regardless of its
-    children; a handler that ignores cancellation is reported by `wait` as
-    still pending, never awaited again. Past the bound there is no clean path
-    left inside the process, so it dumps every thread's stack and exits for a
-    supervisor restart — the same last resort as the loop watchdog.
-    """
+    """Cancel active client handlers and close the listener within `drain_s`, or exit."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + drain_s
     pending = list(clients)
@@ -280,7 +210,7 @@ class ComputerMcpDaemon(session.LocalTargetMixin):
     def __init__(
         self,
         config: ComputerUseConfig,
-        db: Database,
+        db: Database | None,
         sock: str,
         *,
         helper: DesktopHelper | None,
@@ -293,9 +223,18 @@ class ComputerMcpDaemon(session.LocalTargetMixin):
         | None = None,
         cluster_tool_caller: ClusterToolCaller | None = None,
         source_sha: str | None = None,
+        audit_store: SqliteAuditStore | None = None,
+        darwin_sqlite: bool = False,
     ) -> None:
         self._source_sha = source_sha
         self._db, self._helper, self._clock, self._home, self._sock = db, helper, clock, home, sock
+        self._audit_store: SqliteAuditStore | None = (
+            audit_store
+            if audit_store is not None
+            else (
+                SqliteAuditStore(audit_db_path(home), darwin=darwin_sqlite) if db is None else None
+            )
+        )
         self._router: RemoteTransportRouter[DesktopHelper] = RemoteTransportRouter(
             db=db,
             clock=clock,
@@ -320,6 +259,8 @@ class ComputerMcpDaemon(session.LocalTargetMixin):
     def close(self) -> None:
         self._targets.cancel_all_reminders()
         self._router.close()
+        if self._audit_store is not None:
+            self._audit_store.close()
 
     async def run_reminder_loop(self, stop: asyncio.Event) -> None:
         await self._targets.run_reminder_loop(stop, db=self._db, now_fn=self._clock.now)
@@ -460,6 +401,8 @@ class ComputerMcpDaemon(session.LocalTargetMixin):
             helper=helper,
             app_name=app_name,
             target_host=target_host,
+            audit_store=self._audit_store,
+            now=self._clock.now(),
         )
         if body is None:
             return {"id": req_id, "ok": False, "error": resp_error or error or f"{tool} failed"}
@@ -498,13 +441,16 @@ class ComputerMcpDaemon(session.LocalTargetMixin):
             state.cancel_reminder()
             _ = await state.screen.release(agent_id)
         elif agent_id is not None and helper is not None:
+            now_dt = self._clock.now()
             session.note_task_session(
                 self._task_sessions,
                 self._db,
                 agent_id,
                 tool,
                 tool_args,
-                now_ts=self._clock.now().timestamp(),
+                now_ts=now_dt.timestamp(),
+                audit_store=self._audit_store,
+                now=now_dt,
             )
         if error is None and result is not None:
             state.attach_in_band_lease_reminder(
@@ -657,7 +603,7 @@ def tracked_client(
 async def run(
     sock: str,
     *,
-    database: Callable[[], Database],
+    database: Callable[[], Database | None] | None = None,
     helper: DesktopHelper | None,
     clock: Clock,
     home: Path,
@@ -665,11 +611,14 @@ async def run(
     gateway_access: GatewayAccess | None = None,
     user_home: Path | None = None,
     source_sha: str | None = None,
+    config: ComputerUseConfig | None = None,
+    audit_store: SqliteAuditStore | None = None,
+    darwin_sqlite: bool = False,
 ) -> None:
-    config = computer_use_config()
+    resolved_config = computer_use_config() if config is None else config
     daemon = ComputerMcpDaemon(
-        config,
-        database(),
+        resolved_config,
+        None if database is None else database(),
         sock,
         helper=helper,
         clock=clock,
@@ -678,9 +627,11 @@ async def run(
         gateway_access=gateway_access,
         user_home=user_home,
         source_sha=source_sha,
+        audit_store=audit_store,
+        darwin_sqlite=darwin_sqlite,
     )
     path = Path(daemon._sock)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    ensure_mcp_socket_parent(path)
     if await socket_in_use(path):
         logger.error(
             "[computer-mcp] socket {} already served by a live daemon; refusing to start", path
@@ -694,7 +645,7 @@ async def run(
         )
         logger.info(f"[computer-mcp] listening on {path}")
         watchdog = guard_loop_liveness(
-            asyncio.get_running_loop(), config.computer_use_loop_stall_s, timers=clock
+            asyncio.get_running_loop(), resolved_config.computer_use_loop_stall_s, timers=clock
         )
         stop = asyncio.Event()
         reminder_task = clients.create_task(daemon.run_reminder_loop(stop))
@@ -715,7 +666,7 @@ async def run(
             if watchdog.is_alive():
                 dump_and_exit("loop watchdog did not stop within 1.0s")
             await bounded_cleanup(
-                server, daemon._clients, drain_s=config.computer_use_shutdown_drain_s
+                server, daemon._clients, drain_s=resolved_config.computer_use_shutdown_drain_s
             )
             daemon.close()
             with suppress(OSError):
@@ -744,16 +695,62 @@ def prepare_entry(image: LoadedCommit, machine_config: ConfigBoot, *, home: Path
     )
 
 
-def main() -> None:
-    image, machine_config = LoadedCommit.capture(), ConfigBoot()
-    machine_config.boot()
-    home = meiva_home()
-    process_home = home.resolve()
-    entry = prepare_entry(image, machine_config, home=process_home)
-    database = lambda: Database.from_settings(gate=entry.gate, direct_url=entry.direct_url)  # noqa: E731
+@dataclass(frozen=True)
+class ComputerMcpArgs:
+    home: Path | None = None
+    socket: Path | None = None
+
+
+def parse_args(argv: Sequence[str] | None = None) -> ComputerMcpArgs:
+    parser = argparse.ArgumentParser(description="Shared computer-use MCP daemon")
+    _ = parser.add_argument("--home", type=Path, default=None)
+    _ = parser.add_argument("--socket", type=Path, default=None)
+    ns = vars(parser.parse_args(argv))
+    return ComputerMcpArgs(
+        home=ns["home"] if isinstance(ns["home"], Path) else None,
+        socket=ns["socket"] if isinstance(ns["socket"], Path) else None,
+    )
+
+
+def _boot_config(home: Path | None) -> tuple[ConfigBoot, Path, bool]:
+    if home is not None:
+        resolved = home.expanduser().resolve()
+        env = {**os.environ, MEIVA_HOME_ENV: str(resolved), CONFIG_FETCH_ENV: "skip"}
+        config = ConfigBoot(environment=env)
+        config.boot()
+        return config, resolved, True
+    env = dict(os.environ)
+    pg_free = not env.get("MEIVA_DB_URL")
+    if pg_free and CONFIG_FETCH_ENV not in env:
+        env[CONFIG_FETCH_ENV] = "skip"
+        config = ConfigBoot(environment=env)
+    else:
+        config = ConfigBoot()
+    config.boot()
+    return config, meiva_home().resolve(), pg_free
+
+
+def _safe_machine_name(machine: ConfiguredMachineIdentity) -> str:
+    try:
+        return machine.name()
+    except MachineNameMissing:
+        return socket.gethostname()
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    args = parse_args(argv)
+    image = LoadedCommit.capture()
+    machine_config, process_home, pg_free = _boot_config(args.home)
+    machine = ConfiguredMachineIdentity(machine_config)
+    database: Callable[[], Database | None] | None
+    if pg_free:
+        database = None
+    else:
+        entry = prepare_entry(image, machine_config, home=process_home)
+        database = lambda: Database.from_settings(gate=entry.gate, direct_url=entry.direct_url)  # noqa: E731
     clock = Clock(clock_config_from_boot(machine_config), timers=SYSTEM_TIMERS)
     pipeline = build_pipeline(
-        machine=entry.machine,
+        machine=machine,
         home=process_home,
         now=clock.now,
         otlp_enabled=lambda: machine_config.view.observability.telemetry_otlp_enabled,
@@ -763,8 +760,8 @@ def main() -> None:
     init_gateway_process(
         name="computer-mcp",
         producer=lambda: pipeline,
-        machine_reader=entry.machine.name,
-        image=entry.image,
+        machine_reader=lambda: _safe_machine_name(machine),
+        image=image,
         home=process_home,
     )
     host = Host.system(environ=machine_config.process_environment())
@@ -774,17 +771,22 @@ def main() -> None:
         and permissions_helper_incapability(host=host) is None
         else None
     )
+    sock = str(
+        args.socket.expanduser().resolve() if args.socket else computer_mcp_socket(process_home)
+    )
     asyncio.run(
         run(
-            str(computer_mcp_socket(home)),
+            sock,
             database=database,
             helper=local_helper,
             clock=clock,
             home=process_home,
-            local_machine=entry.machine.name(),
+            local_machine=_safe_machine_name(machine),
             gateway_access=gateway_access_from_boot(machine_config),
             user_home=Path.home(),
-            source_sha=entry.image.sha,
+            source_sha=image.sha,
+            config=from_daemon_settings(machine_config.view.daemon),
+            darwin_sqlite=host.platform.system == "darwin",
         )
     )
 

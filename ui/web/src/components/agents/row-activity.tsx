@@ -36,7 +36,7 @@ function ActivityIcon({ Icon, count, showCount }: { Icon: typeof Clock; count: n
 }
 
 export function RowActivity({ agent, onInspect }: {
-  agent: ActivityCounts;
+  agent: Partial<ActivityCounts>;
   onInspect?: (section: InspectorActivitySection) => void;
 }) {
   const t = useTranslations("agentRow");

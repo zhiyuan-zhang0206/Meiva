@@ -84,6 +84,30 @@ async def test_streamed_text_equals_the_record_of_the_same_item(
         await harness.stop()
 
 
+async def test_recorded_cli_marks_only_final_reply_deltas(tmp_path: Path) -> None:
+    scenario = "commentary_command_final"
+    harness = await _replayed(tmp_path, scenario)
+    try:
+        expected: dict[str, str] = {}
+        for notification in _lines(scenario, "stream.jsonl"):
+            item = as_object(as_object(notification.get("params")).get("item"))
+            if (
+                notification.get("method") == "item/completed"
+                and item.get("phase") == "final_answer"
+            ):
+                expected[str(item["id"])] = str(item["text"])
+        observed: dict[str, str] = {}
+        all_deltas = [event for event in harness.events if isinstance(event, TextDelta)]
+        for delta in all_deltas:
+            if delta.reply_evidence == "codex_final_answer":
+                assert delta.block is not None
+                observed[delta.block] = observed.get(delta.block, "") + delta.text
+        assert observed == expected and observed
+        assert any(event.reply_evidence is None for event in all_deltas)
+    finally:
+        await harness.stop()
+
+
 async def test_a_reasoning_summary_is_not_streamed_and_is_still_reported_whole(
     tmp_path: Path,
 ) -> None:

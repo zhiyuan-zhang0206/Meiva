@@ -12,10 +12,56 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
+from uuid import UUID
 
-from base.host.boundary.options import options
+from base.host.boundary.options import options, raw
+
+
+def _integer_or_uuid(value: str) -> int | UUID:
+    try:
+        return int(value)
+    except ValueError:
+        try:
+            agent = UUID(value)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError("expected an integer agent ID or UUIDv7") from exc
+    if agent.version != 7:
+        raise argparse.ArgumentTypeError("expected an agent UUIDv7")
+    return agent
+
+
+_NODE_COMMANDS = {"ls", "send", "timeline"}
+
+
+def node_connection(
+    argv: list[str], env: Mapping[str, str], *, user_home: Path
+) -> tuple[list[str], Path | None] | None:
+    if len(argv) < 2 or argv[0] != "agents":
+        return None
+    if argv[1].partition("=")[0] == "--node-config":
+        return argv, None
+    if argv[1] == "configure":
+        from cli.commands.agents.node_client import runtime_arguments
+
+        return runtime_arguments(argv, env, user_home=user_home), None
+    if argv[1] not in _NODE_COMMANDS:
+        return None
+    from cli.commands.agents.node_client import discover_node_connection
+
+    return discover_node_connection(argv, env, user_home=user_home)
+
+
+def select_agent_mode(
+    parser: argparse.ArgumentParser, args: argparse.Namespace, *, node_token_file: Path | None
+) -> None:
+    if raw(args, "cmd") == "agents":
+        from cli.commands.agents.node_client import select_agent_mode as select_node_mode
+
+        select_node_mode(parser, args, node_token_file=node_token_file, commands=_NODE_COMMANDS)
 
 
 def _validated_source(value: str) -> str:
@@ -52,22 +98,23 @@ def _validated_operation_key(value: str) -> str:
         raise argparse.ArgumentTypeError(str(exc)) from exc
 
 
+def _nonblank(flag: str, value: str) -> str:
+    stripped = value.strip()
+    if not stripped:
+        raise argparse.ArgumentTypeError(f"{flag} cannot be empty")
+    return stripped
+
+
 # meiva:note
 # Argparse type for `--message`: reject empty or whitespace-only explanations.
 def _nonblank_message(value: str) -> str:
-    stripped = value.strip()
-    if not stripped:
-        raise argparse.ArgumentTypeError("--message cannot be empty")
-    return stripped
+    return _nonblank("--message", value)
 
 
 # meiva:note
 # Argparse type for `--to`: reject empty or whitespace-only target machine names.
 def _nonblank_machine(value: str) -> str:
-    stripped = value.strip()
-    if not stripped:
-        raise argparse.ArgumentTypeError("--to cannot be empty")
-    return stripped
+    return _nonblank("--to", value)
 
 
 @dataclass(frozen=True)
@@ -239,6 +286,9 @@ def h_agents_send(args: argparse.Namespace) -> int:
     from cli.database.runtime import runtime_of
 
     opts = options(args, _SendOptions)
+    if getattr(args, "new_operation", False) is True:
+        print("meiva: --new-operation requires a Node connection", file=sys.stderr)
+        return 2
     runtime = runtime_of(args)
     try:
         return cmd_agents_send(
@@ -417,11 +467,12 @@ def _id_and_text(value: str) -> tuple[int, str]:
 
 def _add_timeline_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     parser = sub.add_parser("timeline", help="read standing context and recent conversation")
-    parser.add_argument("agent_id", type=int)
+    parser.add_argument("agent_id", type=_integer_or_uuid)
     parser.add_argument(
         "--limit", type=int, default=None, help="recent runtime events, 1..128 (default: 128)"
     )
     parser.add_argument("--before-seq", help="exclusive sequence cursor for older history")
+    parser.add_argument("--after-id", type=int, help="Node mode: exclusive inbox cursor")
     parser.add_argument("--epoch", choices=("previous",), help="read the previous harness epoch")
     parser.set_defaults(func=_h_agents_timeline)
 
@@ -476,7 +527,9 @@ def _add_inbox_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
 
 def _add_send_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     agents_send_p = sub.add_parser("send", help="deliver a chat message and wake an idle agent")
-    agents_send_p.add_argument("agent_id", type=int, help="target agent id")
+    agents_send_p.add_argument(
+        "agent_id", type=_integer_or_uuid, help="target agent ID or UUID in Node mode"
+    )
     agents_send_p.add_argument("content", help="message text")
     agents_send_p.add_argument(
         "--source",
@@ -499,13 +552,19 @@ def _add_send_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -
         action="store_true",
         help="mark this shell/watcher send as a platform completion (the agent's notice policy applies)",
     )
-    agents_send_p.add_argument(
+    operation = agents_send_p.add_mutually_exclusive_group()
+    _ = operation.add_argument(
         "--client-message-id",
         default=None,
         type=_validated_operation_key,
         help="caller-owned key naming one message: repeating it with the same --source, "
         "target and text reports the original delivery instead of sending twice "
         "(another sender reusing it is another message)",
+    )
+    _ = operation.add_argument(
+        "--new-operation",
+        action="store_true",
+        help="create a new Node message operation and print its retry key before submission",
     )
     agents_send_p.set_defaults(func=h_agents_send)
 
@@ -543,6 +602,12 @@ def _add_message_choice(*parsers: argparse.ArgumentParser) -> None:
         )
 
 
+def _h_agents_configure(args: argparse.Namespace) -> int:
+    from cli.commands.agents.node_client import run_runtime_command
+
+    return run_runtime_command(args)
+
+
 def _h_agents_visibility(args: argparse.Namespace) -> int:
     from cli.commands.agents.visibility import cmd_visibility
 
@@ -569,15 +634,6 @@ def _add_visibility_parsers(sub: argparse._SubParsersAction[argparse.ArgumentPar
     release.set_defaults(func=_h_agents_release)
 
 
-def _add_compact_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    agents_compact_p = sub.add_parser(
-        "compact",
-        help="queue a compaction of the agent's history for its next turn",
-    )
-    agents_compact_p.add_argument("agent_id", type=int, help="agent id to compact")
-    agents_compact_p.set_defaults(func=_h_agents_compact)
-
-
 # meiva:note
 # `meiva agents` — operator lifecycle ops (thin client over the gateway's
 # creation + observed native control routes). Handlers defer runtime imports so
@@ -587,11 +643,16 @@ def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
     agents_p = sub.add_parser(
         "agents",
         help="observe + control agents: ls / timeline / send / interrupt / compact / restart / release / hide / unhide / transfer / get / inbox",
+        allow_abbrev=False,
+    )
+    agents_p.add_argument(
+        "--node-config",
+        type=Path,
+        help="explicit Node gateway connection JSON for ls, send and timeline",
     )
     agents_sub = agents_p.add_subparsers(dest="agents_cmd", required=True)
 
     _add_list_parser(agents_sub)
-
     _add_get_parser(agents_sub)
 
     _add_timeline_parser(agents_sub)
@@ -599,41 +660,58 @@ def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
     _add_inbox_parser(agents_sub)
 
     _add_send_parser(agents_sub)
-
-    agents_interrupt_p = agents_sub.add_parser(
-        "interrupt",
-        help="interrupt the agent's running turn and tell it why; it stays alive",
+    configure = agents_sub.add_parser(
+        "configure", help="change the local Agent Host runtime for subsequent turns"
     )
-    agents_interrupt_p.add_argument("agent_id", type=int, help="agent id to interrupt")
-    agents_interrupt_p.add_argument(
+    configure.add_argument("agent_id", type=_integer_or_uuid)
+    configure.add_argument(
+        "--owner-config",
+        type=Path,
+        default=Path("~/.meiva-node/node.json"),
+        help="local Agent Host node.json used to find its loopback port and credential",
+    )
+    act = configure.add_mutually_exclusive_group(required=True)
+    act.add_argument("--model", help="explicit provider model")
+    act.add_argument("--clear", action="store_true", help="restore the birth configuration")
+    configure.add_argument("--harness", choices=["codex", "claude_code", "antigravity"])
+    configure.add_argument("--reasoning-effort")
+    configure.set_defaults(func=_h_agents_configure)
+
+    int_p = agents_sub.add_parser(
+        "interrupt", help="interrupt the agent's running turn and tell it why; it stays alive"
+    )
+    int_p.add_argument("agent_id", type=int, help="agent id to interrupt")
+    int_p.add_argument(
         "-m",
         "--message",
-        dest="message",
         type=_nonblank_message,
         required=True,
         metavar="TEXT",
         help="the reason, delivered to the agent as your message right after a note that its "
         "turn was interrupted by you (required)",
     )
-    agents_interrupt_p.set_defaults(func=_h_agents_interrupt)
+    int_p.set_defaults(func=_h_agents_interrupt)
 
-    _add_compact_parser(agents_sub)
+    cmp_p = agents_sub.add_parser(
+        "compact", help="queue a compaction of the agent's history for its next turn"
+    )
+    cmp_p.add_argument("agent_id", type=int, help="agent id to compact")
+    cmp_p.set_defaults(func=_h_agents_compact)
     _add_visibility_parsers(agents_sub)
 
-    agents_restart_p = agents_sub.add_parser(
+    rst_p = agents_sub.add_parser(
         "restart", help="restart the agent in place (history preserved unless the harness changes)"
     )
-    agents_restart_p.add_argument("agent_id", type=int, help="agent id to restart")
-    agents_restart_p.add_argument(
+    rst_p.add_argument("agent_id", type=int, help="agent id to restart")
+    rst_p.add_argument(
         "--config",
         default=None,
         type=_validated_config_json,
         help='config overlay as JSON (e.g. {"llm_model":"gpt-5.6-sol","reasoning_effort":"high"})',
     )
-    agents_restart_p.add_argument(
+    rst_p.add_argument(
         "-m",
         "--message",
-        dest="message",
         type=_nonblank_message,
         required=True,
         metavar="TEXT",
@@ -643,24 +721,21 @@ def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
             "the handoff here or point to a file"
         ),
     )
-    restart_timing = agents_restart_p.add_mutually_exclusive_group()
+    restart_timing = rst_p.add_mutually_exclusive_group()
     restart_timing.add_argument("--at", help="one-shot future attempt: +60s, +10m or ISO timestamp")
     restart_timing.add_argument(
         "--at-turn-end",
         action="store_true",
         help="apply after the current turn ends (automatic for a self restart)",
     )
-    agents_restart_p.add_argument(
-        "--scheduled-attempt", action="store_true", help=argparse.SUPPRESS
-    )
-    agents_restart_p.set_defaults(func=_h_agents_restart)
+    rst_p.add_argument("--scheduled-attempt", action="store_true", help=argparse.SUPPRESS)
+    rst_p.set_defaults(func=_h_agents_restart)
 
-    agents_transfer_p = agents_sub.add_parser(
-        "transfer",
-        help="transfer a quiescent native agent and its workspace to another machine",
+    tx_p = agents_sub.add_parser(
+        "transfer", help="transfer a quiescent native agent and its workspace to another machine"
     )
-    agents_transfer_p.add_argument("agent_id", type=int, help="agent id to transfer")
-    agents_transfer_p.add_argument(
+    tx_p.add_argument("agent_id", type=int, help="agent id to transfer")
+    tx_p.add_argument(
         "--to",
         dest="to_machine",
         required=True,
@@ -668,19 +743,15 @@ def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
         metavar="MACHINE",
         help="target machine name",
     )
-    agents_transfer_p.add_argument(
-        "--at", help="one-shot future attempt: +60s, +10m or ISO timestamp"
-    )
-    _ = agents_transfer_p.add_argument(
+    tx_p.add_argument("--at", help="one-shot future attempt: +60s, +10m or ISO timestamp")
+    tx_p.add_argument(
         "--operation-key",
         type=_validated_operation_key,
         metavar="KEY",
         help="required request key chosen before submission; reuse it on retry",
     )
-    agents_transfer_p.add_argument(
-        "--scheduled-attempt", action="store_true", help=argparse.SUPPRESS
-    )
-    agents_transfer_p.set_defaults(func=_h_agents_transfer)
+    tx_p.add_argument("--scheduled-attempt", action="store_true", help=argparse.SUPPRESS)
+    tx_p.set_defaults(func=_h_agents_transfer)
 
     repair_history = agents_sub.add_parser(
         "repair-history", help="copy earlier record bindings from a previous runner"
@@ -690,45 +761,37 @@ def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
     repair_history.add_argument("--dry-run", action="store_true", help="list affected bindings")
     repair_history.set_defaults(func=_h_agents_repair_history)
 
-    _add_source_argument(agents_interrupt_p, agents_restart_p, agents_transfer_p)
-    _add_message_choice(agents_transfer_p)
+    _add_source_argument(int_p, rst_p, tx_p)
+    _add_message_choice(tx_p)
     _add_questions_parsers(sub)
 
 
 def _add_questions_parsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    questions_p = sub.add_parser(
-        "questions",
-        help="list, answer and skip the questions agents ask (meiva.ui.ask)",
+    qp = sub.add_parser(
+        "questions", help="list, answer and skip the questions agents ask (meiva.ui.ask)"
     )
-    questions_sub = questions_p.add_subparsers(dest="questions_cmd", required=True)
+    qsub = qp.add_subparsers(dest="questions_cmd", required=True)
 
-    questions_list_p = questions_sub.add_parser(
-        "list",
-        help="list unresolved questions; filter with --agent",
-    )
-    questions_list_p.add_argument("--agent", type=int, default=None, help="agent id")
-    questions_list_p.set_defaults(func=_h_questions_list)
+    qlp = qsub.add_parser("list", help="list unresolved questions; filter with --agent")
+    qlp.add_argument("--agent", type=int, default=None, help="agent id")
+    qlp.set_defaults(func=_h_questions_list)
 
-    questions_answer_p = questions_sub.add_parser(
-        "answer",
-        help="settle every open question of one agent: answer or skip each",
+    qap = qsub.add_parser(
+        "answer", help="settle every open question of one agent: answer or skip each"
     )
-    questions_answer_p.add_argument("--agent", type=int, required=True)
-    questions_answer_p.add_argument(
+    qap.add_argument("--agent", type=int, required=True)
+    qap.add_argument(
         "--answer",
         action="append",
         metavar="ID=TEXT",
         help="answer one question with a numbered reply (repeatable)",
     )
-    questions_answer_p.add_argument(
+    qap.add_argument(
         "--skip", type=int, action="append", metavar="ID", help="skip one question (repeatable)"
     )
-    questions_answer_p.set_defaults(func=_h_questions_answer)
+    qap.set_defaults(func=_h_questions_answer)
 
-    questions_skip_p = questions_sub.add_parser(
-        "skip",
-        help="skip every open question of one agent",
-    )
-    questions_skip_p.add_argument("--agent", type=int, required=True)
-    questions_skip_p.add_argument("--force", action="store_true")
-    questions_skip_p.set_defaults(func=_h_questions_skip)
+    qsp = qsub.add_parser("skip", help="skip every open question of one agent")
+    qsp.add_argument("--agent", type=int, required=True)
+    qsp.add_argument("--force", action="store_true")
+    qsp.set_defaults(func=_h_questions_skip)

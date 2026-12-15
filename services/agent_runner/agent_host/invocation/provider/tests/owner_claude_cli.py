@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
+import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from time import monotonic, sleep
 from typing import TypeGuard, cast
 
 
@@ -49,12 +52,325 @@ def _previous_turns(record: Path) -> tuple[str | None, int]:
     return parent, count
 
 
+def _sdk_roundtrip(target: str) -> str:
+    program = """
+import json
+import os
+import socket
+import sys
+
+for key in (
+    "MEIVA_CLUSTER_SECRET", "MEIVA_NODE_GATEWAY_TOKEN", "MEIVA_HARNESS_HANDLE",
+    "MEIVA_DB_URL", "MEIVA_REDIS_URL",
+):
+    assert not os.environ.get(key), key
+import meiva
+from base.agents.incarnation.owner_sdk import OwnerSDKError
+from base.host.env.boot_policy import PLACEHOLDER_DB_URL
+assert os.environ.get("MEIVA_DB_URL") in (None, PLACEHOLDER_DB_URL)
+assert meiva.files.read("sdk-fixture.txt") == "registered workspace"
+alias, _, target = sys.argv[1].partition(":")
+assert meiva.self.AGENT_ID == 42
+meiva.agents.send_message(int(alias), "hello through SDK", operation_key="fixture-sdk-send")
+meiva.agents.send_message(target, "hello through SDK", operation_key="fixture-sdk-send")
+try:
+    meiva.agents.send_message(999, "unknown", operation_key="fixture-absent-number")
+except OwnerSDKError as error:
+    assert "unknown_alias" in str(error)
+else:
+    raise AssertionError("unknown number was accepted")
+try:
+    meiva.agents.send_message(target, "changed", operation_key="fixture-sdk-send")
+except OwnerSDKError as error:
+    assert "operation_conflict" in str(error)
+else:
+    raise AssertionError("changed operation key was accepted")
+with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+    client.connect(os.environ["MEIVA_OWNER_SDK_SOCKET"])
+    body = {
+        "action": "send", "source": target, "target": target,
+        "operation_key": "forged-source", "content": "wrong source",
+    }
+    client.sendall(json.dumps(body).encode() + bytes([10]))
+    with client.makefile("rb") as reply:
+        assert json.loads(reply.readline()) == {"result": "refused", "reason": "invalid_request"}
+print(meiva.self.AGENT_UUID)
+"""
+    result = subprocess.run(  # noqa: S603 - trusted fixture interpreter and fixed SDK program
+        [os.environ["MEIVA_PYTHON"], "-I", "-c", program, target],
+        text=True,
+        timeout=15,
+        capture_output=True,
+        check=False,
+    )
+    return (result.stdout if result.returncode == 0 else result.stderr).strip()
+
+
+def _sdk_ask() -> str:
+    program = """
+import os
+import meiva
+from pathlib import Path
+from base.agents.incarnation.owner_sdk import OwnerSDKClient
+from base.api_contracts.ask import parse_ask_items
+
+questions = [
+    {"title": "Fixture text question", "note_suggestion": "A suggested answer"},
+    {"title": "Fixture choice question", "type": "multi_select",
+     "options": [{"id": "one", "label": "One"}, {"id": "two", "label": "Two"}]},
+]
+ids = meiva.ui.ask(questions)
+client = OwnerSDKClient(Path(os.environ["MEIVA_OWNER_SDK_SOCKET"]))
+closed = client.ask(parse_ask_items([{"title": "Withdraw this"}]), operation_key="test-withdraw")
+assert closed == client.ask(parse_ask_items([{"title": "Withdraw this"}]), operation_key="test-withdraw")
+meiva.ui.close_question(closed[0])
+meiva.ui.close_question(closed[0])
+assert len(ids) == 2
+print("Fixture questions created")
+"""
+    result = subprocess.run(  # noqa: S603 - trusted fixture interpreter and fixed SDK program
+        [os.environ["MEIVA_PYTHON"], "-I", "-c", program],
+        text=True,
+        timeout=15,
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr)
+    return result.stdout.strip()
+
+
+def _stream_fixture(record: Path, session: str, key: str) -> str:
+    def stream(event: dict[str, object], *, child: bool = False) -> None:
+        _emit(
+            {
+                "type": "stream_event",
+                "session_id": session,
+                "uuid": key,
+                "parent_tool_use_id": "fixture-child" if child else None,
+                "event": event,
+            }
+        )
+
+    def start(index: int, *, child: bool = False) -> None:
+        stream(
+            {"type": "content_block_start", "index": index, "content_block": {"type": "text"}},
+            child=child,
+        )
+
+    def text(index: int, chunk: str, *, child: bool = False) -> None:
+        stream(
+            {
+                "type": "content_block_delta",
+                "index": index,
+                "delta": {"type": "text_delta", "text": chunk},
+            },
+            child=child,
+        )
+
+    stream({"type": "message_start", "message": {"id": f"msg-{key}"}})
+    start(0, child=True)
+    text(0, "MEIVA_DISPLAY_TO_USER\nprivate child", child=True)
+    start(1)
+    text(1, "MEIVA_HIDE_FROM_USER\nprivate plan")
+    stream({"type": "content_block_stop", "index": 1})
+    start(2)
+    text(2, "MEIVA_DIS")
+    text(2, "PLAY_TO_USER\nfirst ")
+    text(2, "second")
+    release = record.parent / "release-stream-fixture"
+    end = monotonic() + 20
+    while not release.is_file():
+        if monotonic() >= end:
+            raise TimeoutError("live Chat test did not release the provider")
+        sleep(0.01)
+    stream({"type": "content_block_stop", "index": 2})
+    return "MEIVA_DISPLAY_TO_USER\nfirst second"
+
+
+def _fixture_response(prompt: str, record: Path, session: str, key: str) -> str:
+    return _sdk_ask() if prompt == "fixture ask user" else _stream_fixture(record, session, key)
+
+
+def _work_fixture(record: Path, common: dict[str, object], key: str, prompt: str) -> str:
+    live = prompt != "fixture legacy work"
+    identifiers = tuple(
+        f"fixture-provider-secret-{i}" for i in range(129 if prompt == "fixture long work" else 1)
+    )
+    use = f"tool-use-{key}"
+    result = f"tool-result-{key}"
+    call = {
+        "id": f"message-{use}",
+        "role": "assistant",
+        "model": "claude-sonnet-5-5",
+        "stop_reason": "tool_use",
+        "content": [
+            {
+                "type": "tool_use",
+                "id": identifier,
+                "name": "WebSearch",
+                "input": {"query": "fixture-private-query"},
+            }
+            for identifier in identifiers
+        ],
+    }
+    _append(record, dict(common, type="assistant", uuid=use, parentUuid=key, message=call))
+    if live:
+        _emit({"type": "assistant", "message": call, "session_id": common["sessionId"]})
+        deadline = monotonic() + 20
+        while not (record.parent / "release-work-fixture").is_file():
+            if monotonic() >= deadline:
+                raise TimeoutError("live work test did not release the provider")
+            sleep(0.01)
+    message = {
+        "role": "user",
+        "content": [
+            {
+                "type": "tool_result",
+                "tool_use_id": identifier,
+                "is_error": False,
+                "content": "fixture-private-result",
+            }
+            for identifier in identifiers
+        ],
+    }
+    _append(record, dict(common, type="user", uuid=result, parentUuid=use, message=message))
+    if live:
+        _emit({"type": "user", "message": message, "session_id": common["sessionId"]})
+    return result
+
+
+def _reply_to_attachment(prompt: str) -> str | None:
+    marker = "Files attached to the user's message (relative to this workspace):\n"
+    _, mark, note = prompt.partition(marker)
+    if not mark or not note.endswith("Read the uploaded file."):
+        return None
+    assert "[Report](./report.md)" in prompt and "![Plot](./plot.png)" in prompt
+    attachment = Path(note.splitlines()[0].removeprefix("- "))
+    if attachment.read_bytes() != b"an attached file\x00" * 3000:
+        raise ValueError("Attachment differs from the synthetic input")
+    _ = Path("sent-report.md").write_text("# Agent created this Markdown")
+    _ = Path("sent-image.png").write_bytes(
+        base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMwaDgAAAJUAXHIMWMAAAAAAElFTkSuQmCC"
+        )
+    )
+    return "[Agent generated file](./sent-report.md)\n\n![Agent generated image](./sent-image.png)"
+
+
+def _environment_reply() -> str:
+    credential_keys = (
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "OPENAI_API_KEY",
+        "MEIVA_CLUSTER_SECRET",
+    )
+    leaked = any(os.environ.get(name) for name in credential_keys)
+    proxy = os.environ.get("HTTPS_PROXY")
+    return (
+        "explicit proxy and no ambient credentials"
+        if (proxy == "https://fixture.invalid:8443" and not leaked)
+        else "unexpected provider environment"
+    )
+
+
+def _permission_reply() -> str:
+    mode = sys.argv[sys.argv.index("--permission-mode") + 1]
+    managed = os.environ.get("CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST") == "1"
+    scrubbed = os.environ.get("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB") == "1"
+    allowed = (
+        sys.argv[sys.argv.index("--allowedTools") + 1].split(",")
+        if "--allowedTools" in sys.argv
+        else []
+    )
+    mcp = sys.argv[sys.argv.index("--mcp-config") + 1] if "--mcp-config" in sys.argv else ""
+    instruction = " ".join(sys.argv)
+    return json.dumps(
+        {
+            "mode": "default" if scrubbed else mode,
+            "owner_mcp": "meiva_owner" in mcp,
+            "codeact": "Meiva Python SDK (CodeAct)" in instruction,
+            "send_advertised": "meiva.agents.send_message(" in instruction,
+            "sdk_env": [
+                os.environ.get(key)
+                for key in ("MEIVA_PYTHON", "MEIVA_PYTHON_EXECUTABLE", "MEIVA_OWNER_SDK_SOCKET")
+            ],
+            "allowed": sorted(allowed),
+            "managed": managed,
+            "scrubbed": scrubbed,
+        }
+    )
+
+
+def _reply_with_file_link(prompt: str) -> str | None:
+    request = prompt.rsplit("\n\n", 1)[-1]
+    if request not in {"publish a file link", "keep a file link private"}:
+        return None
+    marker = "MEIVA_DISPLAY_TO_USER" if request == "publish a file link" else "MEIVA_HIDE_FROM_USER"
+    report = Path.cwd().parent / "artifacts" / "live report.md"
+    return f"{marker}\n[Live report]({report.as_uri()}#heading)"
+
+
+def _input_blocks(content: object) -> tuple[str, tuple[object, ...]]:
+    if isinstance(content, str):
+        return content, ()
+    if not isinstance(content, list):
+        raise TypeError("expected text or ordered blocks")
+    texts: list[str] = []
+    images: list[object] = []
+    for block in cast(list[object], content):
+        if not _object(block):
+            raise TypeError("expected an input block")
+        if block.get("type") == "text" and isinstance(text := block.get("text"), str):
+            texts.append(text)
+        elif block.get("type") == "image":
+            images.append(block.get("source"))
+        else:
+            raise TypeError("unexpected input block")
+    return "\n\n".join(texts), tuple(images)
+
+
+def _assert_inline_image(prompt: str, images: tuple[object, ...]) -> None:
+    if not prompt.endswith("Look at the screenshot."):
+        return
+    (image,) = images
+    if not _object(image) or image.get("media_type") != "image/png":
+        raise ValueError("The screenshot must arrive as a PNG input block")
+    data = image.get("data")
+    target = Path(next(line[2:] for line in prompt.splitlines() if line.endswith("/shot.png")))
+    if not isinstance(data, str) or base64.b64decode(data, validate=True) != target.read_bytes():
+        raise ValueError("Inline PNG and workspace PNG must match")
+
+
+def _emit_rate_limits(prompt: str, session: str) -> None:
+    if prompt != "fixture quotas":
+        return
+    for session_id, limit, utilization in [
+        ("different-session", "weekly", 1),
+        (session, "seven_day", 0.25),
+    ]:
+        _emit(
+            {
+                "type": "rate_limit_event",
+                "uuid": "fixture-" + limit,
+                "session_id": session_id,
+                "rate_limit_info": {
+                    "status": "allowed",
+                    "rateLimitType": limit,
+                    "utilization": utilization,
+                },
+            }
+        )
+
+
 def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
     parent, count = _previous_turns(record)
     content = inbound["message"]
-    if not _object(content) or not isinstance(prompt := content.get("content"), str):
-        raise TypeError("expected one text input")
-    common = {
+    if not _object(content):
+        raise TypeError("expected the input message")
+    prompt, images = _input_blocks(content.get("content"))
+    _assert_inline_image(prompt, images)
+    common: dict[str, object] = {
         "sessionId": session,
         "timestamp": datetime.now(UTC).isoformat(),
         "isSidechain": False,
@@ -66,25 +382,33 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
         record, dict(common, type="user", uuid=key, parentUuid=parent, message=inbound["message"])
     )
     _emit(dict(inbound, session_id=session))
+    answer = _reply_to_attachment(prompt) or f"reply {count + 1}: {prompt}"
     if prompt == "disconnect":
         raise SystemExit(3)
     if prompt == "wait":
         return
-    answer = f"reply {count + 1}: {prompt}"
+    if "\n\n" in prompt:
+        answer = {
+            "render public fixture": "MEIVA_DISPLAY_TO_USER\npublic fixture reply",
+            "render private fixture": "MEIVA_HIDE_FROM_USER\nprivate fixture reply",
+            "render unmarked fixture": "unmarked fixture reply",
+        }.get(prompt.rsplit("\n\n", 1)[-1], answer)
+    answer = _reply_with_file_link(prompt) or answer
+    if prompt.startswith("sdk send to "):
+        answer = _sdk_roundtrip(prompt.removeprefix("sdk send to "))
+    if prompt in {"fixture ask user", "fixture stream reply"}:
+        answer = _fixture_response(prompt, record, session, key)
+    _emit_rate_limits(prompt, session)
     if prompt == "check provider environment":
-        credential_keys = (
-            "ANTHROPIC_API_KEY",
-            "ANTHROPIC_AUTH_TOKEN",
-            "OPENAI_API_KEY",
-            "MEIVA_CLUSTER_SECRET",
-        )
-        leaked = any(os.environ.get(name) for name in credential_keys)
-        proxy = os.environ.get("HTTPS_PROXY")
-        answer = (
-            "explicit proxy and no ambient credentials"
-            if (proxy == "https://fixture.invalid:8443" and not leaked)
-            else "unexpected provider environment"
-        )
+        answer = _environment_reply()
+    if prompt == "read fixture permission mode":
+        answer = _permission_reply()
+    stop_parent = (
+        _work_fixture(record, common, key, prompt)
+        if prompt in {"fixture work step", "fixture legacy work", "fixture long work"}
+        else key
+    )
+    stop_parent, deferred = _fixture_steering(prompt, record, common, session, stop_parent)
     message = {
         "role": "assistant",
         "id": f"msg-{key}",
@@ -95,7 +419,13 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
     if prompt != "omit transcript stop":
         _append(
             record,
-            dict(common, type="assistant", uuid="stop-" + key, parentUuid=key, message=message),
+            dict(
+                common,
+                type="assistant",
+                uuid="stop-" + key,
+                parentUuid=stop_parent,
+                message=message,
+            ),
         )
     _emit({"type": "assistant", "message": message, "session_id": session})
     _emit(
@@ -112,6 +442,42 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
             "usage": {},
         }
     )
+
+    _revive_fixture(deferred, record, session)
+
+
+def _revive_fixture(deferred: dict[str, object] | None, record: Path, session: str) -> None:
+    if deferred is not None:
+        _prompt(deferred, record, session)
+
+
+def _fixture_steering(
+    prompt: str, record: Path, common: dict[str, object], session: str, parent: str
+) -> tuple[str, dict[str, object] | None]:
+    if prompt == "fixture absorb next message":
+        return _absorb_next(record, common, session, parent), None
+    if prompt == "fixture defer next message":
+        return parent, _decode(sys.stdin.readline())
+    return parent, None
+
+
+def _absorb_next(record: Path, common: dict[str, object], session: str, parent: str) -> str:
+    queued = _decode(sys.stdin.readline())
+    key = queued["uuid"]
+    assert isinstance(key, str)
+    row = f"absorbed-{key}"
+    _append(
+        record,
+        dict(
+            common,
+            type="attachment",
+            uuid=row,
+            parentUuid=parent,
+            attachment={"type": "queued_command", "source_uuid": key, "prompt": "added request"},
+        ),
+    )
+    _emit(dict(queued, session_id=session))
+    return row
 
 
 def main() -> None:

@@ -236,9 +236,7 @@ def _unreadable_home(root: Path) -> Path:
 
 
 def test_a_hook_script_never_reads_the_home_its_environment_names(tmp_path: Path) -> None:
-    """The canary. The OpenAPI dump (a hook's payload) imports `gateway.app`, the heaviest
-    import chain a hook runs. With `MEIVA_HOME` naming an unreadable home and `~/.meiva` under
-    HOME unreadable too, it still succeeds: it never looked at either."""
+    """The contract exporter can run with both configuration homes unreadable."""
     canary = _unreadable_home(tmp_path / "named")
     user_home = tmp_path / "user"
     (user_home / ".meiva").mkdir(parents=True)

@@ -124,7 +124,7 @@ describe("InspectorPanel", () => {
     getAgentInspectLive.mockResolvedValue(liveFixture({ shells: [], config_overlay: {} }));
     render(<InspectorPanel agentId={1} />);
 
-    await waitFor(() => expect(screen.queryByLabelText("Liveness loading")).toBeNull());
+    await waitFor(() => expect(screen.queryByLabelText("Configuration loading")).toBeNull());
     expect(screen.queryByRole("region", { name: "Background Shells" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Sub-Agents" })).toBeNull();
   });
@@ -132,7 +132,7 @@ describe("InspectorPanel", () => {
   it("does not render observation details", async () => {
     getAgentInspectLive.mockResolvedValue(liveFixture());
     render(<InspectorPanel agentId={1} />);
-    await waitFor(() => expect(screen.queryByLabelText("Liveness loading")).toBeNull());
+    await waitFor(() => expect(screen.queryByLabelText("Configuration loading")).toBeNull());
     expect(screen.queryByText("Observation")).toBeNull();
     expect(screen.queryByText(/Machine probe:/)).toBeNull();
   });

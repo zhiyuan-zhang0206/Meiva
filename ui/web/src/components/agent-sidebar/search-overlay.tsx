@@ -1,14 +1,16 @@
 "use client";
 
+import { useStore } from "@/lib/state/store";
 import { EyeOff, Search, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 
 import { ScrollArea } from "@/components/ui/scroll-area";
-import type { AgentRow } from "@/lib/contracts/types";
+import { liveConversationAddress, liveConversationLabel, type AgentRow, type ConversationAddress, type LiveConversationLink } from "@/lib/contracts/types";
 import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 
+import { compareLiveAliases } from "./live-tree";
 import { DirectoryControls, useSidebarDirectory } from "./directory";
 
 const SEARCH_DELAY_MS = 200;
@@ -21,6 +23,8 @@ export function SearchOverlay({
   onSearchQueryChange,
   agents,
   onSelect,
+  liveAgents,
+  onSelectLive,
 }: {
   open: boolean;
   onClose: () => void;
@@ -28,9 +32,12 @@ export function SearchOverlay({
   onSearchQueryChange: (q: string) => void;
   agents: AgentRow[];
   onSelect: (agent: AgentRow) => void;
+  liveAgents?: readonly LiveConversationLink[];
+  onSelectLive?: (id: ConversationAddress) => void;
 }) {
   const t = useTranslations("sidebar");
   const agentText = useTranslations("agentRow");
+  const showHidden = useStore((s) => s.showHiddenLiveAgents);
   const query = searchQuery.trim().slice(0, MAX_QUERY_LENGTH);
   const [settledQuery, setSettledQuery] = useState("");
   useEffect(() => {
@@ -38,7 +45,7 @@ export function SearchOverlay({
     const timer = setTimeout(() => setSettledQuery(query), SEARCH_DELAY_MS);
     return () => clearTimeout(timer);
   }, [open, query]);
-  const searching = open && query !== "" && query === settledQuery;
+  const searching = liveAgents === undefined && open && query !== "" && query === settledQuery;
   const directory = useSidebarDirectory(searching, { query: settledQuery });
 
   // Esc closes the overlay.
@@ -57,7 +64,13 @@ export function SearchOverlay({
     ? (searching ? directory.data?.pages.flatMap((page) => page.agents) ?? [] : [])
     : agents.filter((agent) => agent.display_to_user !== false)
       .sort((a, b) => b.agent_id - a.agent_id);
-  const reportNoMatch = results.length === 0 && (!query || (searching && directory.isSuccess));
+  const term = query.toLowerCase();
+  const liveResults = (liveAgents ?? []).filter((agent) =>
+    (showHidden || !agent.chat_view?.hidden) &&
+    (agent.agent.includes(term) || liveConversationLabel(agent).toLowerCase().includes(term))
+  ).sort(compareLiveAliases);
+  const reportNoMatch = results.length === 0 && liveResults.length === 0 &&
+    (!query || liveAgents !== undefined || (searching && directory.isSuccess));
 
   return (
     <div className="fixed inset-x-0 top-0 z-50 h-[var(--visual-viewport-height,100dvh)] w-[var(--visual-viewport-width,100%)] pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
@@ -68,7 +81,7 @@ export function SearchOverlay({
         onClick={onClose}
         aria-hidden="true"
       />
-      <div className={cn("relative mx-auto mt-[min(12vh,calc(var(--visual-viewport-height,100dvh)*0.08))] w-[min(30rem,calc(var(--visual-viewport-width,100vw)-2rem))] rounded-lg border border-border bg-background shadow-2xl", OVERFLOW_HIDDEN)}>
+      <div role="dialog" aria-label={t("searchAgents")} className={cn("relative mx-auto mt-[min(12vh,calc(var(--visual-viewport-height,100dvh)*0.08))] w-[min(30rem,calc(var(--visual-viewport-width,100vw)-2rem))] rounded-lg border border-border bg-background shadow-2xl", OVERFLOW_HIDDEN)}>
         <div className={cn("items-center gap-2 border-b border-border px-3", FLEX)}>
           <Search className="size-4 shrink-0 text-muted-foreground" />
           <input
@@ -125,6 +138,20 @@ export function SearchOverlay({
                   <span className={cn("truncate", a.display_to_user === false && "opacity-65")}>
                     {a.label ? `#${a.agent_id} · ${a.label}` : `#${a.agent_id}`}
                   </span>
+                </button>
+              </li>
+            ))}
+            {liveResults.map((agent) => (
+              <li key={agent.agent}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectLive?.(liveConversationAddress(agent));
+                    onClose();
+                  }}
+                  className={cn("w-full items-center gap-2 px-3 py-2 text-left font-mono text-xs text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground", FLEX)}
+                >
+                  <span className="truncate">{liveConversationLabel(agent)}</span>
                 </button>
               </li>
             ))}

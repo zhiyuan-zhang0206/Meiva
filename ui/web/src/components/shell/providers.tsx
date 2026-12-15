@@ -1,7 +1,7 @@
 "use client";
 
 import { QueryCache, QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { AppUpdateBanner } from "@/components/app/app-settings";
 import { AppConnectionBanner } from "@/components/connection/app-connection-banner";
@@ -28,15 +28,9 @@ import { EventStreamProvider, SseRuntimeContext } from "@/lib/transport/useEvent
 import { initTelemetry } from "@/lib/telemetry/telemetry";
 import { setNavFallbackMs, useNavTimingReport } from "@/lib/telemetry/nav-timing";
 import { SEPARATE_SSE_CHANNELS } from "@/lib/state/sse-merge";
+import { legacyConversationId } from "@/lib/contracts/types";
 import { useStore } from "@/lib/state/store";
 import { SETTINGS_QUERY_KEY, useUserSettings } from "@/lib/state/use-user-settings";
-
-// meiva:note
-// The frontend's composition root wires the page into the two module-level
-// singletons that cannot take a provider: telemetry (it flushes from a timer) and
-// the transport's module-scope client. Components get the same value through
-// <BrowserProvider> below.
-initTelemetry(systemBrowser);
 
 // QueryClientProvider: TanStack Query's global cache container; provides
 // the data layer for hooks like useAgents (replaces the manual useState
@@ -109,17 +103,19 @@ function RootContexts({
   client,
   hub,
   browser,
+  frozenChat,
 }: {
   children: React.ReactNode;
   nonce?: string;
   client: Api;
   hub: StreamHub;
   browser: Browser;
+  frozenChat: boolean;
 }) {
   const wallNow = useCallback(() => hub.transport.wallNow(), [hub]);
   return (
     <BrowserProvider browser={browser}>
-      <ApiProvider api={client}>
+      <ApiProvider api={client} frozenChat={frozenChat}>
         <StreamHubProvider hub={hub}>
           <WallClockProvider wallNow={wallNow}>
             <RuntimeTimelinePoolProvider>
@@ -161,6 +157,7 @@ export function Providers({
   hub,
   browser = systemBrowser,
   navigation,
+  frozenChat = false,
 }: {
   children: React.ReactNode;
   nonce?: string;
@@ -169,8 +166,17 @@ export function Providers({
   hub?: StreamHub;
   browser?: Browser;
   navigation?: AppNavigation;
+  frozenChat?: boolean;
 }) {
   const [queryClient] = useState(() => createQueryClient());
+  const clearSession = useCallback(() => {
+    queryClient.clear();
+    useStore.getState().setActiveId(null);
+  }, [queryClient]);
+  // meiva:note
+  // Telemetry uses the legacy transport singleton. A frozen Chat session has no legacy connection.
+  // meiva:link ui/web/src/docs/frontend.md
+  useLayoutEffect(() => initTelemetry(frozenChat ? null : systemBrowser), [frozenChat]);
   // meiva:note
   // What rides at the root, and why each is here rather than on a page: the theme colour sync,
   // the navigation timing report, the connection banner, the toast host (an error must reach the
@@ -186,15 +192,15 @@ export function Providers({
   );
   return (
     <NavigationRoot navigation={navigation}>
-      <RootContexts nonce={nonce} client={client} hub={streamHub} browser={browser}>
+      <RootContexts nonce={nonce} client={client} hub={streamHub} browser={browser} frozenChat={frozenChat}>
         <QueryClientProvider client={queryClient}>
-          <AuthProvider>
-            <RootEventStreams>
+          <AuthProvider onSessionEnd={frozenChat ? clearSession : undefined}>
+            <RootEventStreams snapshotOnly={frozenChat}>
               <theme.Provider nonce={nonce}>
                 <MessagesProvider>
                   <ThemedSlots theme={theme} />
                   <NavTimingReporter />
-                  <AppConnectionBanner />
+                  {!frozenChat && <AppConnectionBanner />}
                   <AppUpdateBanner />
                   {children}
                   <ToastHost />
@@ -208,15 +214,16 @@ export function Providers({
   );
 }
 
-function RootEventStreams({ children }: { children: React.ReactNode }) {
+function RootEventStreams({ children, snapshotOnly }: { children: React.ReactNode; snapshotOnly: boolean }) {
   const { status: authStatus } = useAuth();
   const isVisible = useDocumentVisible();
-  const activeId = useStore((state) => state.activeId);
+  const activeId = useStore((state) => legacyConversationId(state.activeId));
   const reconnectNonce = useStore((state) => state.reconnectNonce);
   const bumpReconnect = useStore((state) => state.bumpReconnect);
   const runtime = {
     authStatus,
     isVisible,
+    snapshotOnly,
     activeId,
     reconnectNonce,
     bumpReconnect,

@@ -51,7 +51,7 @@ from base.agents.recovery.breaker import (
 )
 from base.api_contracts.agent_contract import Harness
 from base.db.protocols import AsyncConnectionLike
-from base.events.live.publisher import AgentEventPublisher
+from base.events.live.publisher import AgentEventSink
 from base.lm.harness import (
     HarnessBridge,
     HarnessClosedError,
@@ -413,7 +413,7 @@ async def run_external_turn(
     state: ForegroundInput,
     ctx: MeivaContext,
     agent_id: int,
-    event_publisher: AgentEventPublisher,
+    event_publisher: AgentEventSink,
     *,
     timeline: HarnessTimeline | None = None,
 ) -> ExternalTurnResult:

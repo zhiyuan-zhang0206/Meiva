@@ -57,7 +57,6 @@ from base.lm.system_note import wrap_system_note
 from base.log import logger
 from base.packages.plugins import activation
 from base.packages.plugins.extensions import ExtensionRegistry
-from base.paths import workspace_dir
 from base.telemetry.audit_events import prepare_event_log, record_audit_reported_async
 
 COMPACTION_INSTRUCTION = """Context compaction checkpoint: the conversation above is about to be
@@ -465,7 +464,7 @@ async def auto_compact_for_llm(
     now = runtime.context.require_clock().now()
     dump_path = dump_history(
         state.messages,
-        workspace_dir(agent_id, home=runtime.context.require_meiva_home()),
+        runtime.context.agent_workspace(agent_id),
         runtime.context.require_agent().history_dump,
         now=now,
     )

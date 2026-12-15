@@ -40,6 +40,7 @@ from .agent_message_outbox import (
     AgentMessage,
     QueuedAgentMessage,
     enqueue_message,
+    has_pending_messages,
     install_outbox,
     pending_batch,
     settle_message,
@@ -73,9 +74,16 @@ _RETRYABLE = (
 
 
 @dataclass(frozen=True, slots=True)
+class AgentMessageBatch:
+    attempted: int
+    settled: int
+
+
+@dataclass(frozen=True, slots=True)
 class AgentMessageDelivery:
     writes: OwnerLocalWrites
     sign: Callable[[bytes], bytes]
+    wake_outbox: Callable[[UUID], None] | None = None
 
     def enqueue(
         self,
@@ -86,6 +94,7 @@ class AgentMessageDelivery:
         *,
         kind: str = "message",
         payload_json: str | None = None,
+        authorize_source: Callable[[Connection, int], None] | None = None,
     ) -> QueuedAgentMessage:
         message = AgentMessage(
             parse_agent_uuid(source),
@@ -96,18 +105,28 @@ class AgentMessageDelivery:
             payload_json,
         )
         _ = message.as_peer_inbound(MAX_SEQ).body()
-        with self._source_transaction(message.source) as (conn, _, _):
-            return enqueue_message(conn, message)
+        with self._source_transaction(message.source) as (conn, _, authority):
+            if authorize_source is not None:
+                authorize_source(conn, authority.read(conn).placement.generation)
+            queued = enqueue_message(conn, message)
+        if self.wake_outbox is not None and queued.receipt is None:
+            self.wake_outbox(queued.source)
+        return queued
 
     async def dispatch_pending(
         self, source: UUID, exchange: PeerMessageExchange, *, limit: int = 32
     ) -> int:
+        return (await self.dispatch_batch(source, exchange, limit=limit)).settled
+
+    async def dispatch_batch(
+        self, source: UUID, exchange: PeerMessageExchange, *, limit: int
+    ) -> AgentMessageBatch:
         if type(limit) is not int or not 1 <= limit <= 256:
             raise ValueError("agent message dispatch limit must be between 1 and 256")
         try:
             messages = await asyncio.to_thread(self._pending, parse_agent_uuid(source), limit)
         except (AgentFrozenError, NotCurrentOwnerError):
-            return 0
+            return AgentMessageBatch(0, 0)
         settled = 0
         for message in messages:
             try:
@@ -119,7 +138,7 @@ class AgentMessageDelivery:
                 settled += await asyncio.to_thread(self._apply_reply, message, attempt, reply)
             except _RETRYABLE:
                 continue
-        return settled
+        return AgentMessageBatch(len(messages), settled)
 
     def receive(self, packet: AgentMessagePacket) -> AgentMessagePacket:
         if len(packet.body) > MAX_AGENT_MESSAGE_BODY_BYTES:
@@ -128,7 +147,7 @@ class AgentMessageDelivery:
         origin = packet.envelope
         request = inbound.inbound(OriginPrincipal(f"agent:{parse_agent_uuid(origin.agent)}"))
         target = request.agent
-        self._observe_origin(packet, request.principal, target)
+        self.authenticate_origin(packet, request.principal, target, action=INBOX_ACCEPT)
         trust, route, chain = self.writes.read_route_snapshot(target)
         if route.generation > inbound.routed_generation:
             return signed_message_packet(
@@ -168,6 +187,9 @@ class AgentMessageDelivery:
         )
 
     def _pending(self, source: UUID, limit: int) -> list[AgentMessage]:
+        with self._source_transaction(source, write=False) as (conn, _, _):
+            if not has_pending_messages(conn):
+                return []
         with self._source_transaction(source) as (conn, _, _):
             return pending_batch(conn, source, limit=limit)
 
@@ -258,31 +280,43 @@ class AgentMessageDelivery:
             body=reply.body,
         )
 
-    def _observe_origin(
-        self, packet: AgentMessagePacket, principal: OriginPrincipal, target: UUID
+    def authenticate_origin(
+        self, packet: AgentMessagePacket, principal: OriginPrincipal, target: UUID, *, action: str
+    ) -> None:
+        with self.writes.node.commit_gate:
+            self.authenticate_origin_at_gate(
+                self._trust(), packet, principal, target, action=action
+            )
+
+    def authenticate_origin_at_gate(
+        self,
+        trust: ClusterTrust,
+        packet: AgentMessagePacket,
+        principal: OriginPrincipal,
+        target: UUID,
+        *,
+        action: str,
     ) -> None:
         origin = packet.envelope
-        with self.writes.node.commit_gate:
-            trust = self._trust()
-            _ = authenticate_peer(
-                trust,
-                origin,
-                audience_node=self.writes.node.local_node,
-                action=INBOX_ACCEPT,
-                body=packet.body,
-            )
-            held = self._known_placement(origin.agent)
-            offered = verify_placement_chain(trust, held=held, chain=packet.placement)
-            if offered.generation < held.generation or (offered.generation, offered.owner_node) != (
-                origin.generation,
-                origin.sender_node,
-            ):
-                raise PeerContractError("signed agent origin does not hold the current generation")
-            if not self.writes.admit_inbound(principal, target):
-                raise PrincipalNotAuthorizedError(principal.value)
-            if offered.generation > held.generation:
-                _ = self._read_authority(target)
-                self._commit_observation(trust, origin.agent, packet)
+        _ = authenticate_peer(
+            trust,
+            origin,
+            audience_node=self.writes.node.local_node,
+            action=action,
+            body=packet.body,
+        )
+        held = self._known_placement(origin.agent)
+        offered = verify_placement_chain(trust, held=held, chain=packet.placement)
+        if offered.generation < held.generation or (offered.generation, offered.owner_node) != (
+            origin.generation,
+            origin.sender_node,
+        ):
+            raise PeerContractError("signed agent origin does not hold the current generation")
+        if not self.writes.admit_inbound(principal, target):
+            raise PrincipalNotAuthorizedError(principal.value)
+        if offered.generation > held.generation:
+            _ = self._read_authority(target)
+            self._commit_observation(trust, origin.agent, packet)
 
     def _observe_redirect(
         self, message: AgentMessage, attempt: AgentMessagePacket, reply: AgentMessagePacket
@@ -344,7 +378,7 @@ class AgentMessageDelivery:
 
     @contextmanager
     def _source_transaction(
-        self, source: UUID
+        self, source: UUID, *, write: bool = True
     ) -> Generator[tuple[Connection, ClusterTrust, AgentAuthorityStore]]:
         with self.writes.node.commit_gate:
             trust = self._trust()
@@ -352,7 +386,12 @@ class AgentMessageDelivery:
             if not database.is_file():
                 raise NotCurrentOwnerError(f"no committed placement for agent {source}")
             store = self._authority(source)
-            with self._write(database) as conn:
+            transaction = (
+                self._write(database)
+                if write
+                else read_transaction(database, timeout_s=self.writes.node.timeout_s)
+            )
+            with transaction as conn:
                 state = store.read(conn)
                 if (
                     state.status is AuthorityStatus.FROZEN
@@ -361,7 +400,8 @@ class AgentMessageDelivery:
                     raise AgentFrozenError(f"agent {source} is frozen for transfer")
                 if not state.writable:
                     raise NotCurrentOwnerError(f"agent {source} has no active local owner")
-                install_outbox(conn)
+                if write:
+                    install_outbox(conn)
                 yield conn, trust, store
 
     def _database(self, agent: UUID) -> Path:

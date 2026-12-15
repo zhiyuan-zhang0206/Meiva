@@ -1,7 +1,15 @@
+import type { ChatQuote } from "./types-quote";
 import type { UserMessage } from "./types-user-delivery";
 import type { components } from "./types-generated";
 
 type Schemas = components["schemas"];
+
+interface FrozenChatEvidence {
+  readonly legacyId: string;
+  readonly createdAt: string;
+  readonly seen: boolean | null;
+  readonly attachmentUnavailable: boolean;
+}
 
 export interface BackendTimelineItem {
   readonly item_id: string;
@@ -13,7 +21,7 @@ export interface BackendTimelineItem {
   readonly reading_locator?: string | null;
   readonly browser_send_id?: string | null;
   readonly publication_key?: string | null;
-  readonly quote?: Schemas["Quote"] | null;
+  readonly quote?: ChatQuote | null;
   readonly activity_pending?: boolean | null;
   readonly source_message_id?: string | null;
   readonly source_inbound_id?: number | null;
@@ -37,6 +45,13 @@ export interface BackendTimelineItem {
   readonly runtimeDisplayOpenedAt?: number;
   readonly runtimeTurnBoundary?: "turn_opened" | "turn_ended";
   readonly runtimeQuoteEligible?: boolean;
+  readonly ownerSendNotSubmitted?: true;
+  readonly ownerWorkTurn?: {
+    readonly id: string;
+    readonly startedAt: string | null;
+    readonly endedAt: string | null;
+    readonly active: boolean;
+  };
   readonly llmWaiting?: boolean;
   readonly interrupted?: boolean;
   readonly execPending?: true;
@@ -45,6 +60,7 @@ export interface BackendTimelineItem {
   readonly explicitVisibility?: boolean;
   readonly deliveryMode?: UserMessage["mode"];
   readonly userDelivery?: UserMessage;
+  readonly frozenChat?: FrozenChatEvidence;
 }
 
 export type ConnectionEvent =
@@ -209,7 +225,11 @@ export interface NotificationEvent extends BaseEvent {
   readonly importance: string;
 }
 
-export type RuntimeTimelinePage = Schemas["TimelinePage"];
+export type RuntimeTimelinePage = Omit<Schemas["TimelinePage"], "items"> & {
+  items: (Schemas["RuntimeEventV2"] & { readonly frozenChat?: FrozenChatEvidence })[];
+  readonly frozenChat?: true;
+  readonly frozenChatManifestSha256?: string;
+};
 
 export interface TimelineHeadEvent extends BaseEvent {
   readonly role: "timeline_head";

@@ -15,13 +15,12 @@ from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from base.agents.context.identity import AgentIdentity
 from base.host.boundary.fields import bool_field, str_field
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
-from meiva.mcps._clients import McpClients
 from meiva.mcps.config import MCPCallError, MCPConnectError, ToolInfo
 from meiva.sdk_surface.pure.caller.identity_plan import attributed_agent_id, caller_facts
 
@@ -39,11 +38,27 @@ __all__ = [
 ]
 
 
+class McpRemoteProtocol(Protocol):
+    def list_tools(
+        self, server: str, *, timeout_seconds: float, agent_id: int | None
+    ) -> list[ToolInfo]: ...
+
+    def call_tool(
+        self,
+        server: str,
+        tool: str,
+        args: Mapping[str, object],
+        *,
+        timeout_seconds: float,
+        agent_id: int | None,
+    ) -> dict[str, object]: ...
+
+
 # meiva:note
 # What a server proxy and its tools run against. `remote` dials the daemon on its first request (the SDK never starts servers), `timeout_seconds` bounds each request, `cache` keeps tool metadata on disk, and `identity` is the context's agent identity: its agent id rides on every request, and a borrowed lease is revalidated at each use. A test builds the clients over the socket of a daemon it runs and the cache over a directory under `tmp_path`.
 @dataclass(frozen=True)
 class ToolSource:
-    remote: McpClients
+    remote: McpRemoteProtocol
     timeout_seconds: float
     cache: DiskCache
     identity: AgentIdentity | None

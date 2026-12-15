@@ -64,7 +64,7 @@ from base.host.boundary.untyped import object_of
 
 _STATIC_WORKERS = 4
 _BACKEND_WORKERS = 4  # mirrors the backend-shard job (-n 4)
-_E2E_WORKERS = 2  # mirrors the e2e-shard job (-n 2)
+_E2E_WORKERS = 2
 STATIC_SHARDS = 8
 BACKEND_SHARDS = 8
 E2E_SHARDS = 4

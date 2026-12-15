@@ -11,18 +11,23 @@ from datetime import datetime
 from pathlib import Path
 
 from base.agents.context.clients import DatabaseHandle
+from base.agents.incarnation.owner_sdk import OwnerSDKClient
 from base.cluster import session_name
 from base.host.env.harness_binaries import meiva_python_env, with_git_shim
 from base.log import logger
 from base.paths import repo_root
 from base.sessions.backend import PtySessionBackend, get_shell_backend
 from base.sessions.env_forwarding import cwd_is_inside_checkout, forward_env_dict
+from base.sessions.pty.client import PtyClientConfig
 from base.telemetry.delivery.pipeline import EventPipeline
 from meiva.files import agent_workspace
+from meiva.sdk_surface import attachment_transport
 from meiva.sdk_surface.validation import coerce_str, coerce_typed
 from meiva.shell import session_env, session_plan
 from meiva.shell.session_env import SessionHost
 from meiva.shell.session_plan import validate_ttl
+
+_OWNER_CAPTURE_DEFAULT_LINES = 200
 
 
 # meiva:note
@@ -177,6 +182,114 @@ class ShellSessions:
         return session_plan.session_table(self._names(), self.shell_prefix())
 
 
+class OwnerShellSessions:
+    def __init__(self, owner: OwnerSDKClient) -> None:
+        self._owner = owner
+
+    @staticmethod
+    def _backend(pty_socket: Path) -> PtySessionBackend:
+        return PtySessionBackend(PtyClientConfig(socket_path=pty_socket), pty_socket.parent.parent)
+
+    def _resolve(self, session_id: int) -> tuple[PtySessionBackend, str]:
+        listed = self._owner.list_shells()
+        for row in listed.sessions:
+            if row.session_id == session_id:
+                backend = self._backend(listed.pty_socket)
+                if not backend.has_session(row.pty_name):
+                    raise ValueError(
+                        f"session {session_id} is no longer running ({row.pty_name!r})"
+                    )
+                return backend, row.pty_name
+        raise ValueError(f"session {session_id} is not this agent's")
+
+    def create(
+        self,
+        name: str | None,
+        *,
+        cwd: Path,
+        ttl: float,
+        system: bool = False,
+        env_overrides: dict[str, str] | None = None,
+        host: SessionHost,
+    ) -> tuple[int, str]:
+        session_plan.validate_name(name)
+        ttl = validate_ttl(ttl, system=system)
+        identity = self._owner.identity()
+        allocated = self._owner.allocate_shell(label=name, cwd=str(cwd), ttl_seconds=ttl)
+        env = session_env.session_environment(
+            host,
+            activate_venv=cwd_is_inside_checkout(cwd, host.checkout),
+            agent_id=identity.alias or 0,
+            overrides=env_overrides,
+        )
+        backend = self._backend(allocated.pty_socket)
+        try:
+            started = backend.new_session(allocated.pty_name, "", cwd, env=env)
+        except Exception:
+            with contextlib.suppress(OSError, RuntimeError):
+                self._owner.release_shell(allocated.session_id)
+            raise
+        if not started:
+            with contextlib.suppress(OSError, RuntimeError):
+                self._owner.release_shell(allocated.session_id)
+            raise RuntimeError(f"failed to create session {allocated.pty_name!r}")
+        return allocated.session_id, allocated.pty_name
+
+    def send(self, session_id: int, cmd: str, *, enter: bool = True) -> None:
+        backend, target = self._resolve(session_id)
+        backend.send(target, cmd)
+        if enter:
+            backend.send_keys(target, "Enter")
+
+    def send_keys(self, session_id: int, *keys: str) -> None:
+        backend, target = self._resolve(session_id)
+        backend.send_keys(target, *keys)
+
+    def capture(self, session_id: int, lines: int, *, scrollback: bool) -> str:
+        backend, target = self._resolve(session_id)
+        return backend.capture_pane(target, lines, scrollback=scrollback)
+
+    def kill(self, session_id: int) -> None:
+        listed = self._owner.list_shells()
+        target = next(
+            (row.pty_name for row in listed.sessions if row.session_id == session_id), None
+        )
+        if target is None:
+            raise ValueError(f"session {session_id} is not this agent's")
+        backend = self._backend(listed.pty_socket)
+        if backend.has_session(target):
+            ok, _mode = backend.kill_session(target, graceful=False)
+            if not ok:
+                raise RuntimeError(f"failed to kill session {session_id}")
+        self._owner.release_shell(session_id)
+
+    def kill_all(self) -> int:
+        listed = self._owner.list_shells()
+        backend = self._backend(listed.pty_socket)
+        count = 0
+        for row in listed.sessions:
+            with contextlib.suppress(RuntimeError):
+                _ = backend.kill_session(row.pty_name, graceful=False)
+            with contextlib.suppress(OSError, RuntimeError):
+                self._owner.release_shell(row.session_id)
+            count += 1
+        return count
+
+    def renew(self, session_id: int, ttl: float) -> datetime:
+        ttl = validate_ttl(ttl)
+        _backend, _target = self._resolve(session_id)
+        return self._owner.renew_shell(session_id, ttl).expires_at
+
+    def list(self) -> builtins.dict[int, str | None]:
+        listed = self._owner.list_shells()
+        live = set(self._backend(listed.pty_socket).list_sessions())
+        return {row.session_id: row.label for row in listed.sessions if row.pty_name in live}
+
+
+def owner_python_executable() -> str:
+    return sys.executable
+
+
 # meiva:note
 # The environment this process's bound context carries: the mapping its composition root read once
 # at its entry (`MeivaContext.require_environ()`), never a second read of `os.environ` here. A
@@ -276,6 +389,17 @@ def create_session(
     system: bool = False,
     env_overrides: dict[str, str] | None = None,
 ) -> tuple[int, str]:
+    owner = attachment_transport.node_owner_client()
+    if owner is not None:
+        start = Path(cwd) if cwd is not None else owner.identity().workspace
+        return OwnerShellSessions(owner).create(
+            name,
+            cwd=start,
+            ttl=ttl,
+            system=system,
+            env_overrides=env_overrides,
+            host=session_host(attachment_transport.owner_process_environ()),
+        )
     shell = shell_sessions()
     start = Path(cwd) if cwd is not None else default_cwd(shell.agent_id)
     return shell.create(
@@ -302,6 +426,16 @@ def new(name: str, *, cwd: str | Path | None = None, ttl: float) -> int:
     name = coerce_str(name, "name")
     resolved_cwd = coerce_str(cwd, "cwd", allow_none=True, allow_types=(os.PathLike,))
     ttl = coerce_typed(ttl, "ttl", (int, float))
+    owner = attachment_transport.node_owner_client()
+    if owner is not None:
+        start = owner.identity().workspace if resolved_cwd is None else Path(resolved_cwd)
+        session_id, _ = OwnerShellSessions(owner).create(
+            name,
+            cwd=start,
+            ttl=ttl,
+            host=session_host(attachment_transport.owner_process_environ()),
+        )
+        return session_id
     shell = shell_sessions()
     start = default_cwd(shell.agent_id) if resolved_cwd is None else Path(resolved_cwd)
     session_id, _ = shell.create(
@@ -322,6 +456,10 @@ def send(session_id: int, cmd: str, *, enter: bool = True) -> None:
     session_id = coerce_typed(session_id, "session_id", int)
     cmd = coerce_str(cmd, "cmd")
     enter = coerce_typed(enter, "enter", bool)
+    owner = attachment_transport.node_owner_client()
+    if owner is not None:
+        OwnerShellSessions(owner).send(session_id, cmd, enter=enter)
+        return
     shell_sessions().send(session_id, cmd, enter=enter)
 
 
@@ -331,6 +469,10 @@ def send_keys(session_id: int, *keys: str) -> None:
     `Enter`, `Space`, `PageUp`."""
     session_id = coerce_typed(session_id, "session_id", int)
     keys = tuple(coerce_str(key, "key") for key in keys)
+    owner = attachment_transport.node_owner_client()
+    if owner is not None:
+        OwnerShellSessions(owner).send_keys(session_id, *keys)
+        return
     shell_sessions().send_keys(session_id, *keys)
 
 
@@ -341,11 +483,15 @@ def capture(session_id: int, lines: int | None = None, *, scrollback: bool = Tru
     `scrollback=False` to get only the current visible screen instead —
     needed for full-screen programs that redraw in place (`lines` is
     ignored then)."""
-    from meiva.sdk_surface.settings import config_authority
-
     session_id = coerce_typed(session_id, "session_id", int)
     resolved_lines = None if lines is None else coerce_typed(lines, "lines", int)
     scrollback = coerce_typed(scrollback, "scrollback", bool)
+    owner = attachment_transport.node_owner_client()
+    if owner is not None:
+        count = _OWNER_CAPTURE_DEFAULT_LINES if resolved_lines is None else resolved_lines
+        return OwnerShellSessions(owner).capture(session_id, count, scrollback=scrollback)
+    from meiva.sdk_surface.settings import config_authority
+
     sessions = shell_sessions()
     if resolved_lines is None:
         resolved_lines = config_authority().service_field_value("shell_capture_default_lines")
@@ -354,6 +500,10 @@ def capture(session_id: int, lines: int | None = None, *, scrollback: bool = Tru
 
 def kill(session_id: int) -> None:
     session_id = coerce_typed(session_id, "session_id", int)
+    owner = attachment_transport.node_owner_client()
+    if owner is not None:
+        OwnerShellSessions(owner).kill(session_id)
+        return
     shell_sessions().kill(session_id)
 
 
@@ -362,6 +512,9 @@ def kill(session_id: int) -> None:
 # NOT reap sessions — they outlive the turn (see services/agent_runner/agent_host/host.py); the agent
 # itself kills sessions one by one via kill(session_id).
 def kill_all() -> int:
+    owner = attachment_transport.node_owner_client()
+    if owner is not None:
+        return OwnerShellSessions(owner).kill_all()
     return shell_sessions().kill_all()
 
 
@@ -376,9 +529,15 @@ def renew(session_id: int, *, ttl: float) -> datetime:
         The new expiry time."""
     session_id = coerce_typed(session_id, "session_id", int)
     ttl = validate_ttl(coerce_typed(ttl, "ttl", (int, float)))
+    owner = attachment_transport.node_owner_client()
+    if owner is not None:
+        return OwnerShellSessions(owner).renew(session_id, ttl)
     return shell_sessions().renew(session_id, ttl)
 
 
 def list() -> dict[int, str | None]:
     """Your sessions: id -> display name (None for unnamed)."""
+    owner = attachment_transport.node_owner_client()
+    if owner is not None:
+        return OwnerShellSessions(owner).list()
     return shell_sessions().list()

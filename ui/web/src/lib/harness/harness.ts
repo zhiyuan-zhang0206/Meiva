@@ -16,6 +16,8 @@ export {
   type HarnessStatus,
 };
 
+export { formatHarnessDisplayName as harnessDisplayName } from "../format/config/config-display";
+
 // meiva:note
 // Display name: the wire value is snake_case, the UI shows the CLI's own name.
 // meiva:link ui/web/src/docs/frontend-components/creation-availability/creation-availability.md
@@ -30,11 +32,6 @@ export function harnessLabel(harness: Harness): string {
     case "antigravity":
       return "Antigravity";
   }
-}
-
-export function harnessDisplayName(value: string): string {
-  const harness = HARNESSES.find((known) => known === value);
-  return harness === undefined ? value : harnessLabel(harness);
 }
 
 // meiva:note

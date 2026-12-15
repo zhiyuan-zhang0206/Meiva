@@ -140,13 +140,12 @@ $HARNESS_OTLP_RECEIVER
     max_concurrent_files: 200
   filelog/services:
     include:
-      - $MEIVA_HOME/logs/*.out.log
+$SERVICE_LOG_INCLUDES
     # Exclude all agent output so this receiver cannot overlap the shell-only
     # receiver. The collector's own stdout is excluded to prevent exported log
     # diagnostics feeding back into the collector.
     exclude:
-      - $MEIVA_HOME/logs/meiva-agent-*.out.log
-      - $MEIVA_HOME/logs/meiva-otel-collector.out.log
+$SERVICE_LOG_EXCLUDES
     start_at: end
     include_file_name: true
     include_file_path: false

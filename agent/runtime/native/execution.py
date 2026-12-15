@@ -12,13 +12,10 @@ Engineered as module-level functions rather than `AgentHost` methods to keep
 pure input/output function of (graph, agent_id, ctx, config, input) and keeps
 no host state.
 
-The guard, not a wall clock, is the timeout. A turn that keeps making progress
-may legitimately run for days (the hosted design explicitly allows long
-autonomous loops), so an absolute turn budget would be wrong; only silence
-counts. The clock (agent/turn/progress.py) is marked by every LangGraph node
-enter, completed LLM step and streamed LLM chunk, so a long exec or a long
-model stream keeps the turn alive while a graph-level hang — or a provider
-hanging without ever completing a step — does not.
+When a graph-level no-progress timeout is configured, it measures silence.
+LangGraph node entry, completed LLM steps and streamed LLM chunks update the
+progress clock. Owner-local Native leaves this timeout disabled. Explicit
+stop delivery and bounded cancellation unwind are shared by both policies.
 """
 
 from __future__ import annotations
@@ -174,6 +171,8 @@ async def _monitor_invocation(
                 unwind_timeout_s=timing.unwind_timeout_s,
                 stop=stop,
             )
+        if timing.no_progress_timeout_s is None:
+            continue
         age = ctx.turn_progress.age_s(agent_id)
         if age is not None and age >= timing.no_progress_timeout_s:
             return await _abort_stalled_invocation(
