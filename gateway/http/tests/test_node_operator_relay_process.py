@@ -455,8 +455,16 @@ async def _exercise_live_chat(
             (workspace_dir / "release-stream-fixture").touch()
             assert (await _next_event(local_lines))[0] == "timeline_head"
         assert (await _next_event(remote_lines))[0] == "timeline_head"
-    after = timeline_rows(await client.get(f"{ingress}{_AGENT_ROUTE}/timeline?generation=0"))
-    assert len(after) == 2 and after[0]["reply"] == "first second"
+    settled = await get_when(
+        client,
+        f"{ingress}{_AGENT_ROUTE}/timeline?generation=0",
+        lambda response: (
+            response.is_success
+            and len(rows := timeline_rows(response)) == 2
+            and rows[0]["reply"] == "first second"
+        ),
+    )
+    assert len(timeline_rows(settled)) == 2
 
 
 async def _assert_queued_live_head(
