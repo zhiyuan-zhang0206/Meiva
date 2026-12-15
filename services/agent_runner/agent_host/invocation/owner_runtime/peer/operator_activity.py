@@ -16,8 +16,8 @@ from base.api_contracts.live_chat import LiveSubagent
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.trust import ClusterTrust
-from base.daemon.schedules.owner_read import ScheduleReadRow, read_local_schedule_rows
-from base.daemon.schedules.owner_read_store import ScheduleReadUnavailableError
+from base.daemon.schedules.host_read import ScheduleReadRow, read_local_schedule_rows
+from base.daemon.schedules.host_read_store import ScheduleReadUnavailableError
 from base.lm.harness.session import BackgroundItem, BackgroundKind
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 from services.agent_runner.agent_host.invocation.owner_turn_store import (
@@ -469,7 +469,7 @@ def _read_agent_schedules(
 ) -> tuple[ActiveSchedule, ...] | None:
     try:
         facts = read_local_schedule_rows(
-            conn, machine=node, owner_agent_id=alias, generation=generation, paused=False
+            conn, machine=node, host_agent_id=alias, generation=generation, paused=False
         )
         return tuple(item for row in facts.rows if (item := _active_platform_schedule(row)))
     except (ScheduleReadUnavailableError, SQLiteError, ValueError):

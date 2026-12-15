@@ -9,28 +9,28 @@ import pytest
 from base.agents.incarnation.identity import build_agent_uuid
 from base.cluster.authority.peer_contract.placement import LinkKind
 from base.cluster.authority.peer_contract.tests.signing import OPERATOR, signed_link
-from base.daemon.schedules.occurrence import (
-    OccurrenceKey,
-    OccurrenceRecord,
-    OccurrenceState,
+from base.daemon.schedules.host_definition import (
+    HostScheduleDefinition,
+    import_host_schedule,
+    install_host_schedule_schema,
+    read_host_schedule,
 )
-from base.daemon.schedules.owner_definition import (
-    OwnerScheduleDefinition,
-    import_owner_schedule,
-    install_owner_schedule_schema,
-    read_owner_schedule,
-)
-from base.daemon.schedules.owner_read import (
+from base.daemon.schedules.host_read import (
     ScheduleReadSeed,
     read_local_schedule_rows,
     record_schedule_configuration_error,
-    seed_owner_schedule_reads,
+    seed_host_schedule_reads,
 )
-from base.daemon.schedules.owner_read_store import (
+from base.daemon.schedules.host_read_store import (
     ScheduleOutcome,
     read_runtime_evidence,
     record_schedule_admission,
     record_schedule_outcome,
+)
+from base.daemon.schedules.occurrence import (
+    OccurrenceKey,
+    OccurrenceRecord,
+    OccurrenceState,
 )
 from base.daemon.schedules.sqlite_store import (
     MachineScheduleScope,
@@ -87,8 +87,8 @@ def _definition(
     trigger_kind: str = "every",
     cron_expr: str | None = None,
     interval_seconds: int | None = 600,
-) -> OwnerScheduleDefinition:
-    return OwnerScheduleDefinition.model_validate(
+) -> HostScheduleDefinition:
+    return HostScheduleDefinition.model_validate(
         {
             "schedule_id": schedule_id,
             "trigger_kind": trigger_kind,
@@ -107,7 +107,7 @@ def _definition(
 
 def _seed_machine_db(
     db_path: Path,
-    definitions: tuple[OwnerScheduleDefinition, ...],
+    definitions: tuple[HostScheduleDefinition, ...],
     occurrences: tuple[tuple[OccurrenceRecord, ScheduleOutcome | None], ...],
     *,
     paused: bool = False,
@@ -116,9 +116,9 @@ def _seed_machine_db(
     with write_transaction(db_path, darwin=False, timeout_s=2) as conn:
         MachineScheduleScope(_CLUSTER, _NODE, paused=paused).bind(conn)
         install_occurrence_schema(conn)
-        install_owner_schedule_schema(conn)
+        install_host_schedule_schema(conn)
         for defn in definitions:
-            import_owner_schedule(conn, defn)
+            import_host_schedule(conn, defn)
         seeds = tuple(
             ScheduleReadSeed(
                 id=defn.schedule_id,
@@ -134,17 +134,15 @@ def _seed_machine_db(
             )
             for defn in definitions
         )
-        seed_owner_schedule_reads(
-            conn, machine=_NODE, owner_agent_id=None, generation=0, rows=seeds
-        )
+        seed_host_schedule_reads(conn, machine=_NODE, host_agent_id=None, generation=0, rows=seeds)
         for record, runtime_outcome in occurrences:
             insert_occurrence(conn, record)
-            record_schedule_admission(conn, record.key, record.owner_generation, admitted_at=_SLOT)
+            record_schedule_admission(conn, record.key, record.host_generation, admitted_at=_SLOT)
             if runtime_outcome is not None:
                 record_schedule_outcome(
                     conn,
                     record.key,
-                    record.owner_generation,
+                    record.host_generation,
                     finished_at=_SLOT + timedelta(seconds=1),
                     outcome=runtime_outcome,
                 )
@@ -152,7 +150,7 @@ def _seed_machine_db(
 
 def _seed_agent_db(
     db_path: Path,
-    definition: OwnerScheduleDefinition,
+    definition: HostScheduleDefinition,
     record: OccurrenceRecord,
     *,
     status: str = "active",
@@ -186,12 +184,12 @@ def _seed_agent_db(
             (_CLUSTER, str(_AGENT), generation, status),
         )
         install_occurrence_schema(conn)
-        install_owner_schedule_schema(conn)
-        import_owner_schedule(conn, definition)
-        seed_owner_schedule_reads(
+        install_host_schedule_schema(conn)
+        import_host_schedule(conn, definition)
+        seed_host_schedule_reads(
             conn,
             machine=_NODE,
-            owner_agent_id=405,
+            host_agent_id=405,
             generation=generation,
             rows=(
                 ScheduleReadSeed(
@@ -209,11 +207,11 @@ def _seed_agent_db(
             ),
         )
         insert_occurrence(conn, record)
-        record_schedule_admission(conn, record.key, record.owner_generation, admitted_at=_SLOT)
+        record_schedule_admission(conn, record.key, record.host_generation, admitted_at=_SLOT)
         record_schedule_outcome(
             conn,
             record.key,
-            record.owner_generation,
+            record.host_generation,
             finished_at=_SLOT + timedelta(seconds=1),
             outcome=ScheduleOutcome.UNKNOWN,
         )
@@ -221,7 +219,7 @@ def _seed_agent_db(
 
 def _write_claim(
     state_dir: Path,
-    owner: str | UUID,
+    host_key: str | UUID,
     key: OccurrenceKey,
     generation: int,
     *,
@@ -229,7 +227,7 @@ def _write_claim(
     starttime: int | None = None,
     with_member: bool = False,
 ) -> tuple[Path, int]:
-    run_dir, run_id = schedule_run_location(state_dir, owner, key, generation)
+    run_dir, run_id = schedule_run_location(state_dir, host_key, key, generation)
     run_dir.mkdir(parents=True, exist_ok=True)
     claim = RunClaim(
         schedule_id=int(key.schedule_id),
@@ -330,7 +328,7 @@ def test_recovers_startup_crash_and_timeout_in_machine_db(tmp_path: Path) -> Non
             ev = read_runtime_evidence(conn, rec.key, 0)
             assert ev is not None and ev.outcome is ScheduleOutcome.FAILED
         read_view = read_local_schedule_rows(
-            conn, machine=_NODE, owner_agent_id=None, generation=0, paused=False
+            conn, machine=_NODE, host_agent_id=None, generation=0, paused=False
         )
         for row in read_view.rows:
             assert row.status == "scheduled"
@@ -407,7 +405,7 @@ def test_clears_stale_configuration_error_when_no_stuck_occurrence(tmp_path: Pat
     assert report.recovered[0].cleared_configuration_error is True
     with read_transaction(db_path, timeout_s=2) as conn:
         view = read_local_schedule_rows(
-            conn, machine=_NODE, owner_agent_id=None, generation=0, paused=False
+            conn, machine=_NODE, host_agent_id=None, generation=0, paused=False
         )
         assert view.rows[0].status == "scheduled"
         assert view.rows[0].last_error is None
@@ -446,13 +444,13 @@ def test_agent_scope_recovery_and_frozen_authority_refusal(tmp_path: Path) -> No
         all_unknown=True,
     )
     assert report.scope == "agent"
-    assert report.owner == str(_AGENT)
+    assert report.host == str(_AGENT)
     assert report.recovered[0].advanced_to is None
     with read_transaction(db_path, timeout_s=2) as conn:
-        updated = read_owner_schedule(conn, 572)
+        updated = read_host_schedule(conn, 572)
         assert updated is not None and updated.enabled is False and updated.next_launch_at is None
         view = read_local_schedule_rows(
-            conn, machine=_NODE, owner_agent_id=405, generation=1, paused=False
+            conn, machine=_NODE, host_agent_id=405, generation=1, paused=False
         )
         assert view.rows[0].status == "completed"
         assert view.rows[0].last_error is None

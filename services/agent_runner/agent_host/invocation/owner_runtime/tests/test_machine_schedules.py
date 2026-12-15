@@ -31,20 +31,20 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_origin,
     verify_document,
 )
-from base.daemon.schedules.occurrence import OccurrenceKey, OccurrenceRecord, OccurrenceState
-from base.daemon.schedules.owner_definition import (
-    OwnerScheduleDefinition,
+from base.daemon.schedules.host_definition import (
+    HostScheduleDefinition,
     ScheduleWake,
-    import_owner_schedule,
-    install_owner_schedule_schema,
-    read_owner_schedule,
+    import_host_schedule,
+    install_host_schedule_schema,
+    read_host_schedule,
 )
-from base.daemon.schedules.owner_read import (
+from base.daemon.schedules.host_read import (
     ScheduleReadSeed,
     read_local_schedule_rows,
-    seed_owner_schedule_reads,
+    seed_host_schedule_reads,
 )
-from base.daemon.schedules.owner_read_store import ScheduleError, ScheduleReadUnavailableError
+from base.daemon.schedules.host_read_store import ScheduleError, ScheduleReadUnavailableError
+from base.daemon.schedules.occurrence import OccurrenceKey, OccurrenceRecord, OccurrenceState
 from base.daemon.schedules.sqlite_store import (
     MachineScheduleScope,
     insert_occurrence,
@@ -82,7 +82,7 @@ def _port() -> int:
 
 def _definition(
     root: Path, schedule_id: int, slot: datetime, trigger: Literal["at", "cron", "every"]
-) -> OwnerScheduleDefinition:
+) -> HostScheduleDefinition:
     expected = root / str(schedule_id)
     marker = expected / "effects"
     script = (
@@ -93,7 +93,7 @@ def _definition(
         f"with Path({str(marker)!r}).open('a') as output:\n"
         "    output.write('once\\n')\n"
     )
-    return OwnerScheduleDefinition(
+    return HostScheduleDefinition(
         schedule_id=schedule_id,
         trigger_kind=trigger,
         script=script,
@@ -111,7 +111,7 @@ def _definition(
 def _create_node(
     home: Path,
     workspace: Path,
-    definitions: tuple[OwnerScheduleDefinition, ...],
+    definitions: tuple[HostScheduleDefinition, ...],
     prior: tuple[OccurrenceRecord, ...],
     *,
     scope: MachineScheduleScope = _SCOPE,
@@ -166,9 +166,9 @@ def _create_node(
         log.append(conn, genesis)
         scope.bind(conn)
         install_occurrence_schema(conn)
-        install_owner_schedule_schema(conn)
+        install_host_schedule_schema(conn)
         for item in definitions:
-            import_owner_schedule(conn, item)
+            import_host_schedule(conn, item)
         for record in prior:
             insert_occurrence(conn, record)
     return port
@@ -228,7 +228,7 @@ def _check_slots(db: Path, keys: tuple[OccurrenceKey, ...], *, completed: bool) 
     with read_transaction(db, timeout_s=2) as conn:
         for key in keys:
             result = read_occurrence(conn, key)
-            definition = read_owner_schedule(conn, int(key.schedule_id))
+            definition = read_host_schedule(conn, int(key.schedule_id))
             if result is None or definition is None:
                 return False
             if completed and (
@@ -309,9 +309,7 @@ def test_machine_allowlist_holds_other_old_slots_and_read_metadata(tmp_path: Pat
         for entry in definitions
     )
     with write_transaction(db, darwin=False, timeout_s=2) as conn:
-        seed_owner_schedule_reads(
-            conn, machine=_OWNER, owner_agent_id=None, generation=0, rows=seeds
-        )
+        seed_host_schedule_reads(conn, machine=_OWNER, host_agent_id=None, generation=0, rows=seeds)
 
     def held_rows():
         with read_transaction(db, timeout_s=2) as conn:
@@ -332,8 +330,8 @@ def test_machine_allowlist_holds_other_old_slots_and_read_metadata(tmp_path: Pat
                 raise AssertionError("allowlisted schedule did not settle")
     assert held_rows() == before
     with read_transaction(db, timeout_s=2) as conn:
-        assert read_owner_schedule(conn, omitted.schedule_id) == omitted
-        assert read_owner_schedule(conn, changed.schedule_id) == changed
+        assert read_host_schedule(conn, omitted.schedule_id) == omitted
+        assert read_host_schedule(conn, changed.schedule_id) == changed
         assert read_occurrence(conn, OccurrenceKey(str(omitted.schedule_id), _DUE_SLOT)) is None
         assert read_occurrence(conn, old) == terminal
     assert (work / "1" / "effects").read_text() == "once\n"
@@ -357,10 +355,10 @@ def test_schedule_read_recovery_preserves_sanitized_status_through_cold_boot(
     port = _create_node(home, workspace, (definition,), ())
     db = home / "state" / "host.db"
     with write_transaction(db, darwin=False, timeout_s=2) as conn:
-        seed_owner_schedule_reads(
+        seed_host_schedule_reads(
             conn,
             machine=_OWNER,
-            owner_agent_id=None,
+            host_agent_id=None,
             generation=0,
             rows=(
                 ScheduleReadSeed(
@@ -384,7 +382,7 @@ def test_schedule_read_recovery_preserves_sanitized_status_through_cold_boot(
             return read_local_schedule_rows(
                 conn,
                 machine=_OWNER,
-                owner_agent_id=None,
+                host_agent_id=None,
                 generation=0,
                 paused=False,
             )
@@ -662,7 +660,7 @@ def _sdk_script(content: str, *, retry_barrier: Path | None = None) -> str:
     )
 
 
-def _configure_schedule_sdk(home: Path, definition: OwnerScheduleDefinition) -> Path:
+def _configure_schedule_sdk(home: Path, definition: HostScheduleDefinition) -> Path:
     _configure_wake_target(home)
     path = home / "node.json"
     config = NodeConfig.model_validate_json(path.read_bytes())
@@ -708,8 +706,8 @@ def _configure_schedule_sdk(home: Path, definition: OwnerScheduleDefinition) -> 
     source.mkdir(parents=True)
     db = source / "agent.db"
     with write_transaction(db, darwin=False, timeout_s=2) as conn:
-        install_owner_schedule_schema(conn)
-        import_owner_schedule(conn, definition)
+        install_host_schedule_schema(conn)
+        import_host_schedule(conn, definition)
     return db
 
 

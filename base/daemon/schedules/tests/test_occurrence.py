@@ -128,30 +128,28 @@ def test_canonical_key_rejects_invalid_schedule_id(bad_id: str) -> None:
 
 def test_boundary_rejects_invalid_generation_and_state() -> None:
     with pytest.raises(ValueError, match="non-negative"):
-        _ = CustodyGate(is_owner=True, frozen=False, owner_generation=-1)
+        _ = CustodyGate(is_host=True, frozen=False, host_generation=-1)
     with pytest.raises(TypeError, match="int"):
-        _ = CustodyGate(is_owner=True, frozen=False, owner_generation=True)
+        _ = CustodyGate(is_host=True, frozen=False, host_generation=True)
     with pytest.raises(ValueError):
         _ = OccurrenceState("bogus")
 
 
-def test_evaluate_claim_admits_only_fresh_unfrozen_owner() -> None:
+def test_evaluate_claim_admits_only_fresh_unfrozen_host() -> None:
     key = OccurrenceKey("sched-1", datetime(2026, 12, 12, 0, 0, tzinfo=UTC))
-    decision = evaluate_claim(
-        key, None, CustodyGate(is_owner=True, frozen=False, owner_generation=3)
-    )
+    decision = evaluate_claim(key, None, CustodyGate(is_host=True, frozen=False, host_generation=3))
     assert decision.admitted is True
     assert decision.reason is None
     assert decision.next_record == OccurrenceRecord(
-        key=key, state=OccurrenceState.CLAIMED, owner_generation=3
+        key=key, state=OccurrenceState.CLAIMED, host_generation=3
     )
 
 
 def test_evaluate_claim_rejects_duplicate_and_unknown_without_redispatch() -> None:
     key = OccurrenceKey("sched-1", datetime(2026, 12, 12, 0, 0, tzinfo=UTC))
-    custody = CustodyGate(is_owner=True, frozen=False, owner_generation=3)
+    custody = CustodyGate(is_host=True, frozen=False, host_generation=3)
 
-    claimed = OccurrenceRecord(key=key, state=OccurrenceState.CLAIMED, owner_generation=3)
+    claimed = OccurrenceRecord(key=key, state=OccurrenceState.CLAIMED, host_generation=3)
     d_claimed = evaluate_claim(key, claimed, custody)
     assert d_claimed.admitted is False
     assert d_claimed.reason is ClaimRejectionReason.ALREADY_CLAIMED
@@ -173,34 +171,32 @@ def test_evaluate_claim_rejects_duplicate_and_unknown_without_redispatch() -> No
 def test_evaluate_claim_enforces_freeze_and_ownership_gates() -> None:
     key = OccurrenceKey("sched-1", datetime(2026, 12, 12, 0, 0, tzinfo=UTC))
 
-    d_frozen = evaluate_claim(
-        key, None, CustodyGate(is_owner=True, frozen=True, owner_generation=3)
-    )
+    d_frozen = evaluate_claim(key, None, CustodyGate(is_host=True, frozen=True, host_generation=3))
     assert d_frozen.admitted is False
     assert d_frozen.reason is ClaimRejectionReason.FROZEN
     assert d_frozen.next_record is None
 
-    d_non_owner = evaluate_claim(
-        key, None, CustodyGate(is_owner=False, frozen=False, owner_generation=3)
+    d_non_host = evaluate_claim(
+        key, None, CustodyGate(is_host=False, frozen=False, host_generation=3)
     )
-    assert d_non_owner.admitted is False
-    assert d_non_owner.reason is ClaimRejectionReason.NOT_OWNER
-    assert d_non_owner.next_record is None
+    assert d_non_host.admitted is False
+    assert d_non_host.reason is ClaimRejectionReason.NOT_HOST
+    assert d_non_host.next_record is None
 
 
 def test_evaluate_claim_rejects_mismatched_existing_key() -> None:
     key1 = OccurrenceKey("sched-1", datetime(2026, 12, 12, 0, 0, tzinfo=UTC))
     key2 = OccurrenceKey("sched-1", datetime(2026, 12, 12, 1, 0, tzinfo=UTC))
-    existing = OccurrenceRecord(key=key2, state=OccurrenceState.CLAIMED, owner_generation=1)
+    existing = OccurrenceRecord(key=key2, state=OccurrenceState.CLAIMED, host_generation=1)
     with pytest.raises(ValueError, match="does not match"):
         _ = evaluate_claim(
-            key1, existing, CustodyGate(is_owner=True, frozen=False, owner_generation=1)
+            key1, existing, CustodyGate(is_host=True, frozen=False, host_generation=1)
         )
 
 
 def test_completed_occurrence_is_always_terminal() -> None:
     key = OccurrenceKey("sched-1", datetime(2026, 12, 12, 0, 0, tzinfo=UTC))
-    completed = OccurrenceRecord(key=key, state=OccurrenceState.COMPLETED, owner_generation=1)
+    completed = OccurrenceRecord(key=key, state=OccurrenceState.COMPLETED, host_generation=1)
     with pytest.raises(ValueError, match="completed"):
         _ = mark_execution_unknown(completed)
     with pytest.raises(ValueError, match="terminal"):
@@ -210,14 +206,14 @@ def test_completed_occurrence_is_always_terminal() -> None:
 
 
 def test_atomic_claim_rereads_bound_custody_so_same_generation_freeze_is_rejected() -> None:
-    custody = _MutableCustody(CustodyGate(is_owner=True, frozen=False, owner_generation=7))
+    custody = _MutableCustody(CustodyGate(is_host=True, frozen=False, host_generation=7))
     store: OccurrenceStorePort = _InMemoryOccurrenceStore(custody)
     key = OccurrenceKey("sched-race", datetime(2026, 12, 12, 2, 0, tzinfo=UTC))
 
     preflight = evaluate_claim(key, store.read_occurrence(key), custody.read_custody("sched-race"))
     assert preflight.admitted is True
 
-    custody.gate = CustodyGate(is_owner=True, frozen=True, owner_generation=7)
+    custody.gate = CustodyGate(is_host=True, frozen=True, host_generation=7)
     res = store.claim_occurrence(key)
     assert res.inserted is False
     assert res.decision.reason is ClaimRejectionReason.FROZEN
@@ -226,14 +222,14 @@ def test_atomic_claim_rereads_bound_custody_so_same_generation_freeze_is_rejecte
 
 
 def test_transition_rejects_after_freeze_and_handoff_to_next_generation() -> None:
-    custody = _MutableCustody(CustodyGate(is_owner=True, frozen=False, owner_generation=7))
+    custody = _MutableCustody(CustodyGate(is_host=True, frozen=False, host_generation=7))
     store: OccurrenceStorePort = _InMemoryOccurrenceStore(custody)
     key = OccurrenceKey("sched-handoff", datetime(2026, 12, 12, 3, 0, tzinfo=UTC))
 
     claimed = store.claim_occurrence(key)
     assert claimed.inserted is True
 
-    custody.gate = CustodyGate(is_owner=True, frozen=True, owner_generation=7)
+    custody.gate = CustodyGate(is_host=True, frozen=True, host_generation=7)
     frozen_trans = store.transition_occurrence(
         key, OccurrenceTransition.MARK_COMPLETED, expected_generation=7
     )
@@ -241,15 +237,15 @@ def test_transition_rejects_after_freeze_and_handoff_to_next_generation() -> Non
     assert frozen_trans.decision.reason is TransitionRejectionReason.FROZEN
     assert store.read_occurrence(key) == claimed.record
 
-    custody.gate = CustodyGate(is_owner=False, frozen=False, owner_generation=8)
-    lost_owner_trans = store.transition_occurrence(
+    custody.gate = CustodyGate(is_host=False, frozen=False, host_generation=8)
+    lost_host_trans = store.transition_occurrence(
         key, OccurrenceTransition.MARK_COMPLETED, expected_generation=7
     )
-    assert lost_owner_trans.transitioned is False
-    assert lost_owner_trans.decision.reason is TransitionRejectionReason.NOT_OWNER
+    assert lost_host_trans.transitioned is False
+    assert lost_host_trans.decision.reason is TransitionRejectionReason.NOT_HOST
     assert store.read_occurrence(key) == claimed.record
 
-    custody.gate = CustodyGate(is_owner=True, frozen=False, owner_generation=8)
+    custody.gate = CustodyGate(is_host=True, frozen=False, host_generation=8)
     stale_gen_trans = store.transition_occurrence(
         key, OccurrenceTransition.MARK_COMPLETED, expected_generation=7
     )
@@ -259,7 +255,7 @@ def test_transition_rejects_after_freeze_and_handoff_to_next_generation() -> Non
 
 
 def test_consumer_ports_prevent_duplicate_and_unknown_reexecution() -> None:
-    custody = _MutableCustody(CustodyGate(is_owner=True, frozen=False, owner_generation=7))
+    custody = _MutableCustody(CustodyGate(is_host=True, frozen=False, host_generation=7))
     store: OccurrenceStorePort = _InMemoryOccurrenceStore(custody)
 
     k_utc = OccurrenceKey("sched-42", datetime(2026, 12, 12, 0, 0, tzinfo=UTC))
@@ -268,7 +264,7 @@ def test_consumer_ports_prevent_duplicate_and_unknown_reexecution() -> None:
     claim_res = store.claim_occurrence(k_utc)
     assert claim_res.inserted is True
     assert claim_res.record == OccurrenceRecord(
-        key=k_utc, state=OccurrenceState.CLAIMED, owner_generation=7
+        key=k_utc, state=OccurrenceState.CLAIMED, host_generation=7
     )
 
     replay_claim = store.claim_occurrence(k_sh)
@@ -289,7 +285,7 @@ def test_consumer_ports_prevent_duplicate_and_unknown_reexecution() -> None:
 
 
 def test_consumer_ports_prevent_completed_regression_and_stale_replay() -> None:
-    custody = _MutableCustody(CustodyGate(is_owner=True, frozen=False, owner_generation=7))
+    custody = _MutableCustody(CustodyGate(is_host=True, frozen=False, host_generation=7))
     store: OccurrenceStorePort = _InMemoryOccurrenceStore(custody)
     key = OccurrenceKey("sched-43", datetime(2026, 12, 12, 0, 0, tzinfo=UTC))
 

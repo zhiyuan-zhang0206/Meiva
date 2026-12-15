@@ -23,7 +23,7 @@ from base.daemon.schedules.sqlite_store import (
 from base.db.sqlite.write import read_transaction, write_transaction
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode
 
-_LOCAL_CUSTODY = CustodyGate(is_owner=True, frozen=False, owner_generation=0)
+_LOCAL_CUSTODY = CustodyGate(is_host=True, frozen=False, host_generation=0)
 
 
 @dataclass(frozen=True, slots=True)

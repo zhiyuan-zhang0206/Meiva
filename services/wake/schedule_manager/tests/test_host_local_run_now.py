@@ -9,6 +9,22 @@ from hashlib import sha256
 from pathlib import Path
 
 from base.agents.incarnation.identity import build_agent_uuid
+from base.daemon.schedules.host_definition import (
+    HostScheduleDefinition,
+    ScheduleWake,
+    import_host_schedule,
+    install_host_schedule_schema,
+    read_host_schedule,
+)
+from base.daemon.schedules.host_read import (
+    ScheduleReadSeed,
+    read_local_schedule_rows,
+    seed_host_schedule_reads,
+)
+from base.daemon.schedules.host_read_store import (
+    ScheduleOutcome,
+    read_recent_schedule_runs,
+)
 from base.daemon.schedules.occurrence import (
     ClaimStoreResult,
     CustodyGate,
@@ -18,22 +34,6 @@ from base.daemon.schedules.occurrence import (
     OccurrenceTransition,
     TransitionStoreResult,
 )
-from base.daemon.schedules.owner_definition import (
-    OwnerScheduleDefinition,
-    ScheduleWake,
-    import_owner_schedule,
-    install_owner_schedule_schema,
-    read_owner_schedule,
-)
-from base.daemon.schedules.owner_read import (
-    ScheduleReadSeed,
-    read_local_schedule_rows,
-    seed_owner_schedule_reads,
-)
-from base.daemon.schedules.owner_read_store import (
-    ScheduleOutcome,
-    read_recent_schedule_runs,
-)
 from base.daemon.schedules.sqlite_store import (
     claim_occurrence,
     install_occurrence_schema,
@@ -41,7 +41,7 @@ from base.daemon.schedules.sqlite_store import (
     transition_occurrence,
 )
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
-from services.wake.schedule_manager.owner_local import OwnerScheduleRunner
+from services.wake.schedule_manager.host_local import HostScheduleRunner
 
 _AGENT = build_agent_uuid(timestamp_ms=1_700_000_000_000, random_bytes=b"\x01" * 10)
 _NEXT_CRON = datetime(2099, 1, 1, 12, 0, tzinfo=UTC)
@@ -52,7 +52,7 @@ class _SqliteHost:
     def __init__(self, db_path: Path, state_dir: Path, generation: int = 0) -> None:
         self._db_path = db_path
         self._state_dir = state_dir
-        self._custody = CustodyGate(is_owner=True, frozen=False, owner_generation=generation)
+        self._custody = CustodyGate(is_host=True, frozen=False, host_generation=generation)
 
     def schedule_state(self, owner: str, /) -> Path:
         del owner
@@ -126,7 +126,7 @@ def test_run_now_delivers_wake_and_preserves_cron_cursor(tmp_path: Path) -> None
     workspace.mkdir()
     host = _SqliteHost(db_path, state_dir)
 
-    definition = OwnerScheduleDefinition(
+    definition = HostScheduleDefinition(
         schedule_id=7,
         trigger_kind="cron",
         script="print('wake')",
@@ -153,22 +153,22 @@ def test_run_now_delivers_wake_and_preserves_cron_cursor(tmp_path: Path) -> None
         next_launch_at=_NEXT_CRON,
     )
     with host.schedule_transaction("mini", write=True) as (conn, _):
-        install_owner_schedule_schema(conn)
+        install_host_schedule_schema(conn)
         install_occurrence_schema(conn)
-        import_owner_schedule(conn, definition)
-        seed_owner_schedule_reads(
-            conn, machine="mini", owner_agent_id=None, generation=0, rows=(seed,)
+        import_host_schedule(conn, definition)
+        seed_host_schedule_reads(
+            conn, machine="mini", host_agent_id=None, generation=0, rows=(seed,)
         )
 
     sent: list[tuple[str, OccurrenceKey, str]] = []
-    runner = OwnerScheduleRunner[str](
+    runner = HostScheduleRunner[str](
         host=host,
         interpreter=Path(sys.executable),
         launch_env={"MEIVA_HOME": str(tmp_path)},
         now=lambda: _NOW,
         process_control=SYSTEM_PROCESS_CONTROL,
-        permit_script=lambda _owner, sid, digest: sid == 7 and digest == definition.approval_digest,
-        send_wake=lambda owner, key, wake: sent.append((owner, key, wake.content)) or True,
+        permit_script=lambda _host, sid, digest: sid == 7 and digest == definition.approval_digest,
+        send_wake=lambda host_key, key, wake: sent.append((host_key, key, wake.content)) or True,
     )
 
     assert runner.run_due("mini", workspace) == ()
@@ -179,10 +179,10 @@ def test_run_now_delivers_wake_and_preserves_cron_cursor(tmp_path: Path) -> None
     assert sent[0][2] == "ping"
 
     with host.schedule_transaction("mini", write=False) as (conn, _):
-        after = read_owner_schedule(conn, 7)
+        after = read_host_schedule(conn, 7)
         assert after is not None and after.next_launch_at == _NEXT_CRON
         read_view = read_local_schedule_rows(
-            conn, machine="mini", owner_agent_id=None, generation=0, paused=False
+            conn, machine="mini", host_agent_id=None, generation=0, paused=False
         )
         assert read_view.rows[0].next_launch_at == _NEXT_CRON
         assert read_view.rows[0].status == "scheduled"
@@ -203,7 +203,7 @@ def test_run_now_executes_script_writes_latest_log_and_preserves_cursor(
     workspace.mkdir()
     host = _SqliteHost(db_path, state_dir)
 
-    definition = OwnerScheduleDefinition(
+    definition = HostScheduleDefinition(
         schedule_id=9,
         trigger_kind="every",
         script="print('hello-run-now-log')",
@@ -229,20 +229,20 @@ def test_run_now_executes_script_writes_latest_log_and_preserves_cursor(
         next_launch_at=_NEXT_CRON,
     )
     with host.schedule_transaction("mini", write=True) as (conn, _):
-        install_owner_schedule_schema(conn)
+        install_host_schedule_schema(conn)
         install_occurrence_schema(conn)
-        import_owner_schedule(conn, definition)
-        seed_owner_schedule_reads(
-            conn, machine="mini", owner_agent_id=None, generation=0, rows=(seed,)
+        import_host_schedule(conn, definition)
+        seed_host_schedule_reads(
+            conn, machine="mini", host_agent_id=None, generation=0, rows=(seed,)
         )
 
-    runner = OwnerScheduleRunner[str](
+    runner = HostScheduleRunner[str](
         host=host,
         interpreter=Path(sys.executable),
         launch_env={"MEIVA_HOME": str(unit_home)},
         now=lambda: now,
         process_control=SYSTEM_PROCESS_CONTROL,
-        permit_script=lambda _owner, sid, digest: sid == 9 and digest == definition.approval_digest,
+        permit_script=lambda _host, sid, digest: sid == 9 and digest == definition.approval_digest,
     )
 
     res = runner.run_now("mini", workspace, 9)
@@ -255,7 +255,7 @@ def test_run_now_executes_script_writes_latest_log_and_preserves_cursor(
     assert "hello-run-now-log" in log_text
 
     with host.schedule_transaction("mini", write=False) as (conn, _):
-        after = read_owner_schedule(conn, 9)
+        after = read_host_schedule(conn, 9)
         assert after is not None and after.next_launch_at == _NEXT_CRON
         runs = read_recent_schedule_runs(conn, 9, limit=10)
         assert len(runs) == 1

@@ -50,15 +50,15 @@ class _SerializedLaunchGate:
     ) -> LaunchAdmission:
         with self._cond:
             gate = self._custody.read_custody(occurrence.schedule_id)
-            if not gate.is_owner:
+            if not gate.is_host:
                 return LaunchAdmission(
-                    admitted=False, reason=TransitionRejectionReason.NOT_OWNER, lease=None
+                    admitted=False, reason=TransitionRejectionReason.NOT_HOST, lease=None
                 )
             if gate.frozen:
                 return LaunchAdmission(
                     admitted=False, reason=TransitionRejectionReason.FROZEN, lease=None
                 )
-            if gate.owner_generation != claimed_generation:
+            if gate.host_generation != claimed_generation:
                 return LaunchAdmission(
                     admitted=False,
                     reason=TransitionRejectionReason.GENERATION_MISMATCH,
@@ -135,7 +135,7 @@ class _InMemoryOccurrenceStore:
 
 
 def test_admit_and_run_claims_launches_completes_and_blocks_duplicate() -> None:
-    custody = _MutableCustody(CustodyGate(is_owner=True, frozen=False, owner_generation=1))
+    custody = _MutableCustody(CustodyGate(is_host=True, frozen=False, host_generation=1))
     gate = _SerializedLaunchGate(custody)
     store = _InMemoryOccurrenceStore(custody)
     launches: list[OccurrenceKey] = []
@@ -153,7 +153,7 @@ def test_admit_and_run_claims_launches_completes_and_blocks_duplicate() -> None:
     assert first.settled is True
     assert first.outcome is OccurrenceLaunchOutcome.SETTLED_COMPLETED
     assert store.read_occurrence(k_utc) == OccurrenceRecord(
-        key=k_utc, state=OccurrenceState.COMPLETED, owner_generation=1
+        key=k_utc, state=OccurrenceState.COMPLETED, host_generation=1
     )
 
     dup = admit_and_run_occurrence(store, k_sh, _launch, launch_admission=gate)
@@ -166,7 +166,7 @@ def test_admit_and_run_claims_launches_completes_and_blocks_duplicate() -> None:
 
 
 def test_unknown_outcome_marks_execution_unknown_and_never_redispatches() -> None:
-    custody = _MutableCustody(CustodyGate(is_owner=True, frozen=False, owner_generation=2))
+    custody = _MutableCustody(CustodyGate(is_host=True, frozen=False, host_generation=2))
     gate = _SerializedLaunchGate(custody)
     store = _InMemoryOccurrenceStore(custody)
     launches = 0
@@ -184,7 +184,7 @@ def test_unknown_outcome_marks_execution_unknown_and_never_redispatches() -> Non
     assert first.outcome is OccurrenceLaunchOutcome.SETTLED_UNKNOWN
     assert isinstance(first.error, RuntimeError)
     assert store.read_occurrence(key) == OccurrenceRecord(
-        key=key, state=OccurrenceState.EXECUTION_UNKNOWN, owner_generation=2
+        key=key, state=OccurrenceState.EXECUTION_UNKNOWN, host_generation=2
     )
 
     retry = admit_and_run_occurrence(store, key, _crash, launch_admission=gate)
@@ -196,12 +196,12 @@ def test_unknown_outcome_marks_execution_unknown_and_never_redispatches() -> Non
     settled = settle_occurrence(store, key, expected_generation=2, known_completed=True)
     assert settled.transitioned is True
     assert store.read_occurrence(key) == OccurrenceRecord(
-        key=key, state=OccurrenceState.COMPLETED, owner_generation=2
+        key=key, state=OccurrenceState.COMPLETED, host_generation=2
     )
 
 
 def test_freeze_wins_serialized_launch_gate_after_claim_with_zero_launch() -> None:
-    custody = _MutableCustody(CustodyGate(is_owner=True, frozen=False, owner_generation=5))
+    custody = _MutableCustody(CustodyGate(is_host=True, frozen=False, host_generation=5))
     gate = _SerializedLaunchGate(custody)
     key = OccurrenceKey("sched-prelaunch-freeze", datetime(2026, 12, 12, 5, 0, tzinfo=UTC))
     launches = 0
@@ -210,7 +210,7 @@ def test_freeze_wins_serialized_launch_gate_after_claim_with_zero_launch() -> No
         def claim_occurrence(self, key: OccurrenceKey) -> ClaimStoreResult:
             res = super().claim_occurrence(key)
             gate.freeze_and_drain(
-                next_gate=CustodyGate(is_owner=True, frozen=True, owner_generation=5)
+                next_gate=CustodyGate(is_host=True, frozen=True, host_generation=5)
             )
             return res
 
@@ -231,12 +231,12 @@ def test_freeze_wins_serialized_launch_gate_after_claim_with_zero_launch() -> No
     assert res.transition is None
     assert launches == 0
     assert raced_store.read_occurrence(key) == OccurrenceRecord(
-        key=key, state=OccurrenceState.CLAIMED, owner_generation=5
+        key=key, state=OccurrenceState.CLAIMED, host_generation=5
     )
 
 
 def test_launch_wins_gate_drain_waits_and_post_launch_rejection_is_not_completed() -> None:
-    custody = _MutableCustody(CustodyGate(is_owner=True, frozen=False, owner_generation=7))
+    custody = _MutableCustody(CustodyGate(is_host=True, frozen=False, host_generation=7))
     gate = _SerializedLaunchGate(custody)
     store = _InMemoryOccurrenceStore(custody)
     key = OccurrenceKey("sched-drain", datetime(2026, 12, 12, 6, 0, tzinfo=UTC))
@@ -247,9 +247,7 @@ def test_launch_wins_gate_drain_waits_and_post_launch_rejection_is_not_completed
 
     def _drain_worker() -> None:
         assert launcher_entered.wait(timeout=2.0)
-        gate.freeze_and_drain(
-            next_gate=CustodyGate(is_owner=False, frozen=False, owner_generation=8)
-        )
+        gate.freeze_and_drain(next_gate=CustodyGate(is_host=False, frozen=False, host_generation=8))
         drain_finished.set()
 
     def _launch(_k: OccurrenceKey) -> bool:
@@ -271,14 +269,14 @@ def test_launch_wins_gate_drain_waits_and_post_launch_rejection_is_not_completed
     assert res.settled is False
     assert res.outcome is OccurrenceLaunchOutcome.SETTLEMENT_REJECTED
     assert res.transition is not None
-    assert res.transition.decision.reason is TransitionRejectionReason.NOT_OWNER
+    assert res.transition.decision.reason is TransitionRejectionReason.NOT_HOST
     assert store.read_occurrence(key) == OccurrenceRecord(
-        key=key, state=OccurrenceState.CLAIMED, owner_generation=7
+        key=key, state=OccurrenceState.CLAIMED, host_generation=7
     )
 
 
 def test_launch_admission_is_required_and_must_carry_lease_when_admitted() -> None:
-    custody = _MutableCustody(CustodyGate(is_owner=True, frozen=False, owner_generation=1))
+    custody = _MutableCustody(CustodyGate(is_host=True, frozen=False, host_generation=1))
     store = _InMemoryOccurrenceStore(custody)
     key = OccurrenceKey("sched-req", datetime(2026, 12, 12, 7, 0, tzinfo=UTC))
 
