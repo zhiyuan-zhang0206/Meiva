@@ -990,3 +990,83 @@ it("keeps the running Agent card in the merged work block and settles the comple
   expect(screen.getAllByTestId("turn-toggle")).toHaveLength(1);
   expect(screen.getByTestId("turn-toggle").textContent).toContain("Worked for 3m");
 });
+
+describe("steered ownerWorkTurn split TurnBlocks", () => {
+  const ownerWorkTurn = {
+    id: "owner-live:agent:0:56",
+    active: true,
+    startedAt: "2026-12-15T16:00:00.000Z",
+    endedAt: null,
+  };
+  const heights: Record<string, number> = {
+    "0.0": 36,
+    "2.0": 2336,
+    "4.0": 2236,
+    "6.0": 1000,
+  };
+  const baseItems = [
+    makeItem({ item_id: "0.0", kind: "inbound_chat", source: "user", payload: "initial prompt" }),
+    { ...makeItem({ item_id: "1.0", kind: "agent_reasoning", payload: "work run 1" }), ownerWorkTurn },
+    makeItem({ item_id: "2.0", kind: "agent_chat", payload: "public reply 1" }),
+    { ...makeItem({ item_id: "3.0", kind: "agent_reasoning", payload: "work run 2" }), ownerWorkTurn },
+    makeItem({ item_id: "4.0", kind: "agent_chat", payload: "public reply 2" }),
+    { ...makeItem({ item_id: "5.0", kind: "agent_reasoning", payload: "work run 3" }), ownerWorkTurn },
+    makeItem({ item_id: "6.0", kind: "agent_chat", payload: "public reply 3" }),
+  ];
+
+  it("assigns distinct data-turn-id and data-item-id from each TurnBlock's first member", () => {
+    const { container } = render(<TimelineView items={baseItems} turnActive />);
+    const turns = Array.from(container.querySelectorAll<HTMLElement>("[data-turn-id]"));
+    expect(turns).toHaveLength(3);
+    expect(turns.map((el) => el.getAttribute("data-turn-id"))).toEqual(["1.0", "3.0", "5.0"]);
+    expect(turns.map((el) => el.getAttribute("data-item-id"))).toEqual(["1.0", "3.0", "5.0"]);
+  });
+
+  it("does not teleport scrollTop back to TurnBlock #1 when anchored on TurnBlock #2 across commit and ResizeObserver", () => {
+    const layout = timelineLayout({
+      viewportHeight: 600,
+      rowHeight: (row) => heights[row.dataset.itemId ?? ""] ?? 80,
+    });
+    const { container, rerender } = render(<TimelineView items={baseItems} turnActive />);
+    layout.resize();
+
+    const turns = Array.from(container.querySelectorAll<HTMLElement>("[data-turn-id]"));
+    expect(turns).toHaveLength(3);
+    expect(turns.map((el) => layout.top() + el.getBoundingClientRect().top)).toEqual([100, 2500, 4800]);
+
+    layout.scrollTo(2450);
+    expect(layout.top()).toBe(2450);
+
+    rerender(<TimelineView items={[
+      ...baseItems,
+      makeItem({ item_id: "6.1", kind: "agent_chat", payload: "streaming follow-up", partial: true }),
+    ]} turnActive />);
+    layout.resize();
+
+    expect(layout.top()).toBe(2450);
+  });
+
+  it("keeps scrollTop anchored on TurnBlock #2 when toggling TurnBlock #2", () => {
+    const layout = timelineLayout({
+      viewportHeight: 600,
+      rowHeight: (row) => heights[row.dataset.itemId ?? ""] ?? 80,
+    });
+    const { container } = render(<TimelineView items={baseItems} turnActive />);
+    layout.resize();
+
+    const turns = Array.from(container.querySelectorAll<HTMLElement>("[data-turn-id]"));
+    expect(turns).toHaveLength(3);
+    expect(turns.map((el) => layout.top() + el.getBoundingClientRect().top)).toEqual([100, 2500, 4800]);
+
+    layout.scrollTo(2450);
+    expect(layout.top()).toBe(2450);
+
+    const toggles = screen.getAllByTestId("turn-toggle");
+    expect(toggles).toHaveLength(3);
+    fireEvent.click(toggles[1]);
+    layout.resize();
+
+    expect(toggles[1].getAttribute("aria-expanded")).toBe("true");
+    expect(layout.top()).toBe(2450);
+  });
+});
