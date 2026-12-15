@@ -42,7 +42,7 @@ def _render_station(tmp_path: Path) -> tuple[Path, Path, str]:
             repo=DEFAULT_REPO_ROOT,
             node_home=node_home,
             node_name="macmini",
-            node_host="100.64.0.10",
+            node_host="10.0.0.10",
             role="station",
             legacy_home=legacy_home,
             otlp_port=4318,
@@ -78,7 +78,7 @@ def test_render_pg_free_station_config_preserves_filelogs_remote_and_lgtm_export
     node_home, _, rendered = _render_station(tmp_path)
     parsed = yaml.safe_load(rendered)
     receivers = parsed["receivers"]
-    assert receivers["otlp/remote"]["protocols"]["http"]["endpoint"] == "100.64.0.10:4318"
+    assert receivers["otlp/remote"]["protocols"]["http"]["endpoint"] == "10.0.0.10:4318"
     assert receivers["filelog/sessions"]["include"] == [
         f"{node_home}/logs/meiva-agent-*-shell-*.out.log"
     ]
@@ -99,7 +99,7 @@ def test_render_pg_free_peer_config_relays_to_station_with_bearer_auth(tmp_path:
     legacy_home = tmp_path / "legacy-meiva"
     legacy_home.mkdir()
     (legacy_home / ".env").write_text(
-        "MEIVA_CLUSTER_SECRET=peer-secret-99\nMEIVA_OBSERVABILITY_URL=http://100.64.0.10\n",
+        "MEIVA_CLUSTER_SECRET=peer-secret-99\nMEIVA_OBSERVABILITY_URL=http://10.0.0.10\n",
         encoding="utf-8",
     )
 
@@ -120,7 +120,7 @@ def test_render_pg_free_peer_config_relays_to_station_with_bearer_auth(tmp_path:
     assert "redis" not in parsed["receivers"]
     for exporter_id in ("otlphttp/tempo", "otlphttp/loki", "otlphttp/prometheus"):
         exporter = parsed["exporters"][exporter_id]
-        assert exporter["endpoint"] == "http://100.64.0.10:4319"
+        assert exporter["endpoint"] == "http://10.0.0.10:4319"
         assert exporter["headers"] == {"Authorization": "Bearer peer-secret-99"}
 
 
