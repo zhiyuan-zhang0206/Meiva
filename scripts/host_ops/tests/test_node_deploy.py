@@ -10,8 +10,8 @@ from pathlib import Path
 import pytest
 from pydantic import TypeAdapter
 
-from scripts.host_ops.node_deploy import NodeDeployer
-from scripts.host_ops.node_entry import build_entry_env, resolve_entry_target
+from scripts.host_ops.host_deploy.node_deploy import NodeDeployer
+from scripts.host_ops.host_deploy.node_entry import build_entry_env, resolve_entry_target
 
 _OBJ = TypeAdapter(dict[str, object])
 
@@ -49,7 +49,7 @@ def test_render_plist_forwards_env_and_args(tmp_path: Path) -> None:
     home.mkdir()
     _ = config.write_text("{}", encoding="utf-8")
     deployer = NodeDeployer(home=home, config_path=config, user_home=user_home, port=18281)
-    entry_script = Path(__file__).resolve().parents[1] / "node_entry.py"
+    entry_script = Path(__file__).resolve().parents[1] / "host_deploy" / "node_entry.py"
 
     raw_plist = deployer.render_plist(
         entry_script=entry_script,
@@ -298,3 +298,49 @@ def test_backups_and_drain_scope_to_active_configured_agents(tmp_path: Path) -> 
     backup_agents = home / "state" / "backups" / "scoped" / "agents"
     assert (backup_agents / "0190a000-0000-7000-8000-000000000001" / "agent.db").is_file()
     assert not (backup_agents / "0190a000-0000-7000-8000-000000000099").exists()
+
+
+def test_stage_sha_and_prune_preserves_current_and_previous(tmp_path: Path) -> None:
+    home = tmp_path / "host"
+    user_home = tmp_path / "user"
+    user_home.mkdir()
+    home.mkdir()
+    config = home / "node.json"
+    _ = config.write_text('{"node":"mini"}', encoding="utf-8")
+
+    deployer = NodeDeployer(
+        home=home,
+        config_path=config,
+        user_home=user_home,
+        port=18281,
+        uid=501,
+        clock=lambda: datetime(2026, 12, 15, 12, 0, tzinfo=UTC),
+        run_subprocess=lambda _args, _env: (0, ""),
+        probe_url=lambda _url, _t: True,
+    )
+
+    shas = ["1111aaa", "2222bbb", "3333ccc", "4444ddd"]
+    for idx, sha in enumerate(shas):
+        src = _make_source(tmp_path, f"src-{sha}")
+        res = deployer.stage(src, sha=sha)
+        assert res.release_id == f"rel-{sha}"
+        rel_dir = home / "releases" / f"rel-{sha}"
+        os.utime(rel_dir, (1_700_000_000 + idx * 100, 1_700_000_000 + idx * 100))
+
+    _ = deployer.activate("rel-1111aaa", force=True)
+    _ = deployer.activate("rel-2222bbb", force=True)
+
+    dry = deployer.prune(keep=1, dry_run=True)
+    assert dry.dry_run is True
+    assert "rel-4444ddd" in dry.kept
+    assert "rel-2222bbb" in dry.kept
+    assert "rel-1111aaa" in dry.kept
+    assert dry.removed == ("rel-3333ccc",)
+    assert (home / "releases" / "rel-3333ccc").exists()
+
+    applied = deployer.prune(keep=1, dry_run=False)
+    assert applied.removed == ("rel-3333ccc",)
+    assert not (home / "releases" / "rel-3333ccc").exists()
+    assert (home / "releases" / "rel-1111aaa").exists()
+    assert (home / "releases" / "rel-2222bbb").exists()
+    assert (home / "releases" / "rel-4444ddd").exists()

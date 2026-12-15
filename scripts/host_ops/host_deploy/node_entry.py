@@ -61,16 +61,14 @@ class _EntryArgs(argparse.Namespace):
     config: Path | None
 
 
-def main(argv: Sequence[str] | None = None) -> None:
+def main(argv: Sequence[str]) -> None:
     parser = argparse.ArgumentParser(
         description="Dynamic launchd entrypoint resolving <home>/current symlink."
     )
     _ = parser.add_argument("--home", type=Path, default=Path.home() / ".meiva" / "host")
     _ = parser.add_argument("--config", type=Path, default=None)
     args = _EntryArgs()
-    _namespace, remaining = parser.parse_known_args(
-        list(sys.argv[1:] if argv is None else argv), namespace=args
-    )
+    _namespace, remaining = parser.parse_known_args(list(argv), namespace=args)
     if remaining and remaining[0] == "--":
         remaining = remaining[1:]
     python_bin, cmd, source_root = resolve_entry_target(
@@ -81,4 +79,4 @@ def main(argv: Sequence[str] | None = None) -> None:
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])
