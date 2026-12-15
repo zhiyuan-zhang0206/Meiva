@@ -12,7 +12,6 @@ import { RowActivity } from "@/components/agents/row-activity";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { useSyncedShimmer } from "@/components/ui/use-synced-shimmer";
 import {
-  isExternalAgent,
   liveConversationAddress,
   liveConversationLabel,
   type AgentUuid,
@@ -20,7 +19,6 @@ import {
   type LiveChatViewChange,
   type LiveConversationLink,
 } from "@/lib/contracts/types";
-import { harnessDisplayName } from "@/lib/harness/harness";
 import { cn } from "@/lib/format/utils";
 import { MIN_W_0 } from "@/lib/layout/layout";
 import { useStore } from "@/lib/state/store";
@@ -145,7 +143,6 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
   const label = link ? liveConversationLabel(link) : node.label ? `#${node.alias} · ${node.label}` : `#${node.alias}`;
   const { hoverOpen, onMouseEnter, onMouseLeave, dismissHover } = useAgentRowHover(node.key, !link);
   const view = link?.chat_view;
-  const external = link ? isExternalAgent(link) : false;
   const unreadCount = link?.unread_count ?? 0;
   const working = link?.status === "running";
   const titleRef = useSyncedShimmer(working);
@@ -157,9 +154,6 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
     : unreadCount > 0
       ? t("unreadCount", { count: unreadCount })
       : t("statusUnread");
-  const externalTitle = link?.harness
-    ? t("externalAgentLabel", { harness: harnessDisplayName(link.harness) })
-    : t("externalBadge");
   async function change(change: LiveChatViewChange) {
     if (!link || !updateView) return;
     setUpdating(true);
@@ -200,15 +194,6 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
                       </span>
                       {working ? <span className="sr-only">{t("statusWorking")}</span> : null}
                     </button>
-                  )}
-                  {external && (
-                    <span
-                      data-testid="external-agent-badge"
-                      title={externalTitle}
-                      className="ml-1 shrink-0 rounded bg-sidebar-accent px-1 py-0.5 text-[9.5px] font-medium leading-none text-muted-foreground"
-                    >
-                      {t("externalBadge")}
-                    </span>
                   )}
                   {link && address !== null && onInspectActivity && (
                     <RowActivity agent={{

@@ -731,7 +731,7 @@ it("shows external agent badge, host, status, and display_to_user suggestions in
           <header data-testid="header-bar" data-label={label}>
             {external && (
               <>
-                <span data-testid="header-external-badge">External · {external.harness}</span>
+                <span data-testid="header-external-badge">{external.harness}</span>
                 <span data-testid="header-external-host">{external.host}</span>
                 <span data-testid="header-external-status">{external.status}</span>
               </>
@@ -741,7 +741,7 @@ it("shows external agent badge, host, status, and display_to_user suggestions in
       />
     </ApiProvider>,
   );
-  expect(screen.getByTestId("header-external-badge").textContent).toBe("External · claude_duet");
+  expect(screen.getByTestId("header-external-badge").textContent).toBe("claude_duet");
   expect(screen.getByTestId("header-external-host").textContent).toBe("mac-mini");
   expect(screen.getByTestId("header-external-status").textContent).toBe("online");
   expect(screen.getByTestId("composer").getAttribute("data-suggestion")).toBe("Approve|Request changes");

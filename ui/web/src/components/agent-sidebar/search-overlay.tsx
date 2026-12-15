@@ -6,7 +6,7 @@ import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { isExternalAgent, liveConversationAddress, liveConversationLabel, type AgentRow, type ConversationAddress, type LiveConversationLink } from "@/lib/contracts/types";
+import { liveConversationAddress, liveConversationLabel, type AgentRow, type ConversationAddress, type LiveConversationLink } from "@/lib/contracts/types";
 import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 
@@ -152,14 +152,6 @@ export function SearchOverlay({
                   className={cn("w-full items-center gap-2 px-3 py-2 text-left font-mono text-xs text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground", FLEX)}
                 >
                   <span className="truncate">{liveConversationLabel(agent)}</span>
-                  {isExternalAgent(agent) && (
-                    <span
-                      data-testid="external-agent-badge"
-                      className="ml-auto shrink-0 rounded bg-sidebar-accent px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
-                    >
-                      {agentText("externalBadge")}
-                    </span>
-                  )}
                 </button>
               </li>
             ))}

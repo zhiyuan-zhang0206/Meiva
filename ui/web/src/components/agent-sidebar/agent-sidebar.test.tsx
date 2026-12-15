@@ -174,7 +174,7 @@ it("shows live unread state and can unhide a parent without losing its visible c
   expect(updateView).toHaveBeenCalledWith(parent, { action: "set_chat_visibility", hidden: false });
 });
 
-it("renders External badge, unread count, and hover metadata only for external agents", async () => {
+it("omits External badge while rendering unread bar, search row, and hover metadata for external agents", async () => {
   vi.useFakeTimers();
   try {
     const externalUuid = "0190a000-0000-7000-8000-000000009001";
@@ -207,9 +207,10 @@ it("renders External badge, unread count, and hover metadata only for external a
     const extRow = container.querySelector<HTMLElement>('li[data-live-agent-alias="9001"]')!;
     const clusterRow = container.querySelector<HTMLElement>('li[data-live-agent-alias="405"]')!;
 
-    expect(within(extRow).getByTestId("external-agent-badge").textContent).toBe("External");
+    expect(within(extRow).queryByTestId("external-agent-badge")).toBeNull();
     expect(within(extRow).queryByTestId("unread-count-badge")).toBeNull();
     expect(within(extRow).getByRole("img", { name: "3 unread" })).toBeTruthy();
+    expect(within(extRow).getByTestId("attention-bar")).toBeTruthy();
 
     expect(within(clusterRow).queryByTestId("external-agent-badge")).toBeNull();
     expect(within(clusterRow).queryByTestId("unread-count-badge")).toBeNull();
@@ -217,7 +218,7 @@ it("renders External badge, unread count, and hover metadata only for external a
     fireEvent.mouseEnter(within(extRow).getByRole("button", { name: "#9001 · Duet Lead" }));
     await act(() => vi.advanceTimersByTimeAsync(500));
     const card = screen.getByTestId("agent-hover-card");
-    expect(card.textContent).toContain("External");
+    expect(card.textContent).not.toContain("External");
     expect(card.textContent).toContain("Online");
     expect(card.textContent).toContain("Claude Duet");
     expect(card.textContent).toContain("mac-mini");
@@ -225,7 +226,8 @@ it("renders External badge, unread count, and hover metadata only for external a
 
     fireEvent.click(screen.getByRole("button", { name: "Search agents" }));
     const dialog = within(screen.getByRole("dialog", { name: "Search agents" }));
-    expect(dialog.getAllByTestId("external-agent-badge")).toHaveLength(1);
+    expect(dialog.getByRole("button", { name: "#9001 · Duet Lead" })).toBeTruthy();
+    expect(dialog.queryByTestId("external-agent-badge")).toBeNull();
   } finally {
     vi.useRealTimers();
   }
