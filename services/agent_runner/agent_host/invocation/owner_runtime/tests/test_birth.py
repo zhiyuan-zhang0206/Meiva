@@ -653,3 +653,19 @@ def test_forward_proof_cannot_activate_agent_or_be_reinterpreted(tmp_path: Path)
     before = database.read_bytes()
     assert not provision(writes, config, home=request.home, user_home=request.home).local_agents
     assert database.read_bytes() == before
+
+
+def test_default_external_provider_home_resolves_symlinked_gemini(tmp_path: Path) -> None:
+    target_gemini = tmp_path / "providers" / "agy" / ".gemini"
+    target_gemini.mkdir(parents=True)
+    user_home = tmp_path / "user-home"
+    user_home.mkdir()
+    (user_home / ".gemini").symlink_to(target_gemini)
+    assert (
+        NodeConfig.default_external_provider_home("antigravity", user_home)
+        == (tmp_path / "providers" / "agy").resolve()
+    )
+
+    plain_home = tmp_path / "plain-home"
+    (plain_home / ".gemini").mkdir(parents=True)
+    assert NodeConfig.default_external_provider_home("antigravity", plain_home) == plain_home

@@ -733,28 +733,32 @@ def build_usage_ledger(
     aliases: LegacyAgentAliases | None,
     births: Mapping[UUID, ManagedBirthFacts],
     now: Callable[[], datetime],
+    *,
+    user_home: Path,
 ) -> OwnerUsageLedgerService:
     config_by_agent = {entry.agent: entry for entry in config.agents}
+    external = (Harness.CLAUDE_CODE.value, Harness.CODEX.value, Harness.ANTIGRAVITY.value)
 
     def resolve_usage_harness(
         agent: UUID, turn_harness: str
     ) -> tuple[Path, Path, str | None] | None:
         settings = harness.settings.get(agent)
         if settings is not None:
-            provider_home = settings.record_provider_home(
-                turn_harness
-            ) or config.default_external_provider_home(turn_harness)
+            provider_home = settings.record_provider_home(turn_harness)
+            if provider_home is None and turn_harness in external:
+                provider_home = config.default_external_provider_home(turn_harness, user_home)
             if provider_home is not None:
                 return provider_home, settings.workspace, settings.model
         entry = config_by_agent.get(agent)
         if entry is not None:
-            provider_home = entry.provider_home or config.default_external_provider_home(
-                turn_harness
-            )
-            if provider_home is not None:
-                return provider_home, entry.workspace, entry.model
             if turn_harness == Harness.MEIVA.value:
                 return home, entry.workspace, entry.model
+            if turn_harness in external:
+                return (
+                    config.default_external_provider_home(turn_harness, user_home),
+                    entry.workspace,
+                    entry.model,
+                )
         return None
 
     def lookup_usage_alias(agent: UUID) -> int | None:

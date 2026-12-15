@@ -308,7 +308,14 @@ async def serve_owner(
         await asyncio.to_thread(activity.initialize)
         births = _managed_births(config)
         usage_ledger = build_usage_ledger(
-            config, home, writes, harness, provisioned.aliases, births, process.clock.now
+            config,
+            home,
+            writes,
+            harness,
+            provisioned.aliases,
+            births,
+            process.clock.now,
+            user_home=process.user_home,
         )
         turns, provider_roster = _owner_turns(
             writes, process, home, active, harness, sdk, watch, activity, usage_ledger
