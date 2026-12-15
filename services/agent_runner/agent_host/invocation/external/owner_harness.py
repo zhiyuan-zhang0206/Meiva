@@ -14,6 +14,9 @@ from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.owner_write import AgentFrozenError, NotCurrentOwnerError
 from base.agents.messages.quote import owner_chat_quote, quoted_context
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RULE
+from base.agents.to_user.steps.model import EMPTY_STEPS, AgentSteps
+from base.agents.to_user.steps.owner_store import read_agent_steps
+from base.agents.to_user.steps.render import STEPS_COMPACT_REMINDER, steps_context_text
 from base.agents.upload_delivery.owner_attachments import (
     WORKSPACE_REPLY_INSTRUCTION,
     AttachmentInfo,
@@ -188,7 +191,9 @@ class OwnerHarnessAdapter:
         resume, handoff_context = await self._prepare_resume(request, config)
         if self._register_tools is not None:
             config = replace(config, tools=self._register_tools(request, config))
-        prompt = await self._prepare_input(request, config, handoff_context)
+        prompt = await self._prepare_input(
+            request, config, handoff_context, fresh_session=(resume is None)
+        )
         work = self._work_observer(request, on_work_step)
         result = await self._invoke(request, config, prompt, resume, draft=draft, work=work)
         if result.status == "not_submitted":
@@ -222,8 +227,20 @@ class OwnerHarnessAdapter:
             return steering.results[input_key]
         return verified
 
+    def _read_steps(self, agent: UUID) -> AgentSteps:
+        try:
+            with self._writes.local_turn_transaction(agent, write=False) as (conn, _):
+                return read_agent_steps(conn)
+        except (NotCurrentOwnerError, OSError, SQLiteError, ValueError):
+            return EMPTY_STEPS
+
     async def _prepare_input(
-        self, request: OwnerTurnInput, config: OwnerHarnessConfig, handoff: str | None = None
+        self,
+        request: OwnerTurnInput,
+        config: OwnerHarnessConfig,
+        handoff: str | None = None,
+        *,
+        fresh_session: bool = False,
     ) -> HarnessInput:
         inbound = request.inbound
         content = with_attachment_note(inbound.content, inbound.payload_json)
@@ -231,6 +248,11 @@ class OwnerHarnessAdapter:
             raise OwnerTurnNotSubmittedError("Owner harness accepts text chat input")
         files = inbound_attachments(inbound.payload_json)
         images = await self._inline_images(request, config.harness, files)
+        steps_context: str | None = None
+        if (handoff is not None or fresh_session) and config.display_to_user:
+            steps = await asyncio.to_thread(self._read_steps, inbound.receipt.agent)
+            if rendered := steps_context_text(steps):
+                steps_context = f"{rendered}\n\n{STEPS_COMPACT_REMINDER}"
         return _owner_input(
             config,
             inbound.receipt.inbox_operation_id,
@@ -238,6 +260,7 @@ class OwnerHarnessAdapter:
             has_attachments=bool(files),
             images=images,
             handoff_context=handoff,
+            steps_context=steps_context,
         )
 
     def _steering(
@@ -565,7 +588,10 @@ def _owner_input(
     has_attachments: bool,
     images: tuple[ImageBlock, ...],
     handoff_context: str | None = None,
+    steps_context: str | None = None,
 ) -> HarnessInput:
+    if steps_context is not None:
+        content = f"{steps_context}\n\n{content}"
     if handoff_context is not None:
         content = f"{handoff_context}\n\n{content}"
     if config.user_delivery_mode == "prefix":

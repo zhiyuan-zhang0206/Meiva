@@ -54,9 +54,11 @@ from base.agents.incarnation.owner_sdk import (
     SendAccepted,
     SendFromSchedule,
     SendToAgent,
+    SetSteps,
     ShellSessionReleased,
     SpawnAccepted,
     SpawnAgent,
+    StepsUpdatedResult,
     WorkspaceRead,
 )
 from base.cluster.authority.peer_contract.agent_numbers import AgentNumberConflictError
@@ -92,6 +94,7 @@ from .interactions.sdk_contracts import (
     WorkspaceReadPermit,
     sdk_allowed,
 )
+from .interactions.steps import OwnerSteps
 from .machine_schedules import MachineScheduleHost
 from .peer.agent_calls import AgentPeerCalls
 
@@ -118,6 +121,7 @@ _DispatchRequest = (
     | ReadWorkspace
     | AskUser
     | CloseUserQuestion
+    | SetSteps
 )
 
 
@@ -135,6 +139,7 @@ class OwnerSDKServer:
         questions: OwnerQuestions | None = None,
         question_changed: Callable[[UUID, int], None] | None = None,
         shells: OwnerShells | None = None,
+        steps: OwnerSteps | None = None,
     ) -> None:
         self.path = path
         self.interpreter = interpreter
@@ -147,6 +152,7 @@ class OwnerSDKServer:
         self._questions = questions
         self._question_changed = question_changed
         self._shells = shells
+        self._steps = steps
         self._births: ManagedBirthService | None = None
         self._peer_calls: AgentPeerCalls | None = None
         self._external_bridge: HostExternalMcpBridge | None = None
@@ -185,6 +191,7 @@ class OwnerSDKServer:
         may_send = sdk_allowed(disabled, "agents.send_message")
         may_ask = self._questions is not None and sdk_allowed(disabled, "ui.ask")
         may_close = self._questions is not None and sdk_allowed(disabled, "ui.close_question")
+        may_set_steps = self._steps is not None and sdk_allowed(disabled, "ui.set_steps")
         births, parent = self._births, turn.inbound.receipt.agent
         may_spawn = (
             births is not None
@@ -202,6 +209,7 @@ class OwnerSDKServer:
             peer_tools=self._provider_peer_tools(disabled),
             may_ask=may_ask,
             may_close_question=may_close,
+            may_set_steps=may_set_steps,
         )
 
     def _provider_peer_tools(self, disabled: tuple[str, ...]) -> tuple[str, ...]:
@@ -378,6 +386,11 @@ class OwnerSDKServer:
         agent = launch.turn.inbound.receipt.agent
         if isinstance(request, (AskUser, CloseUserQuestion)):
             return self._question_action(launch, peer, request)
+        if isinstance(request, SetSteps):
+            if self._steps is None or not sdk_allowed(launch.disabled, "ui.set_steps"):
+                return OwnerSDKRefusal(reason="unauthorized")
+            auth = self._claim_authorizer(launch, peer, "Steps require their live SDK caller")
+            return StepsUpdatedResult(snapshot=self._steps.set(agent, request.steps, auth))
         if isinstance(request, ReadWorkspace):
             return self._read_workspace(launch, request)
         if isinstance(request, IdentifyCaller):
@@ -389,6 +402,16 @@ class OwnerSDKServer:
             )
         return self._dispatch_send(launch, agent, request)
 
+    def _claim_authorizer(
+        self, launch: LaunchSession, peer: OwnedProcess, message: str
+    ) -> Callable[[Connection, int], None]:
+        def authorize(conn: Connection, generation: int) -> None:
+            if self._authenticate(peer) is not launch:
+                raise UnverifiedCallerError(message)
+            launch.require_claim(conn, generation)
+
+        return authorize
+
     def _question_action(
         self, launch: LaunchSession, peer: OwnedProcess, request: AskUser | CloseUserQuestion
     ) -> OwnerSDKResult | OwnerSDKRefusal:
@@ -396,12 +419,7 @@ class OwnerSDKServer:
         sdk_name = "ui.ask" if isinstance(request, AskUser) else "ui.close_question"
         if questions is None or not sdk_allowed(launch.disabled, sdk_name):
             return OwnerSDKRefusal(reason="unauthorized")
-
-        def authorize(conn: Connection, generation: int) -> None:
-            if self._authenticate(peer) is not launch:
-                raise UnverifiedCallerError("Questions require their live SDK caller")
-            launch.require_claim(conn, generation)
-
+        authorize = self._claim_authorizer(launch, peer, "Questions require their live SDK caller")
         agent = launch.turn.inbound.receipt.agent
         if isinstance(request, AskUser):
             asked = questions.ask(
@@ -735,7 +753,7 @@ class OwnerSDKServer:
     ) -> OwnerSDKResult | OwnerSDKRefusal:
         result = await asyncio.to_thread(self._dispatch, launch, peer, request)
         if (
-            isinstance(result, (QuestionsAsked, QuestionClosed))
+            isinstance(result, (QuestionsAsked, QuestionClosed, StepsUpdatedResult))
             and isinstance(launch, LaunchSession)
             and self._question_changed is not None
         ):

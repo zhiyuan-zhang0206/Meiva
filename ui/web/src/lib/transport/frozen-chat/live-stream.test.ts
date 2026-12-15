@@ -5,7 +5,7 @@ import { readLiveChatStream, type LiveChatFrame } from "./live-stream";
 it("decodes real UTF-8 chunks and only delivers complete SSE frames", async () => {
   const frame = { kind: "runtime_draft", inbox_id: "12", block: 0, index: 0, text: "reply: é" } as const;
   const data = new TextEncoder().encode(
-    `event: reset\ndata: {}\n\n: keepalive\n\nevent: runtime_draft\ndata: ${JSON.stringify(frame)}\n\nevent: timeline_head`,
+    `event: reset\ndata: {}\n\n: keepalive\n\nevent: steps_updated\ndata: {}\n\nevent: runtime_draft\ndata: ${JSON.stringify(frame)}\n\nevent: timeline_head`,
   );
   const stream = new ReadableStream({
     start(controller) {
@@ -17,7 +17,7 @@ it("decodes real UTF-8 chunks and only delivers complete SSE frames", async () =
   await readLiveChatStream(new Response(stream, {
     headers: { "Content-Type": "text/event-stream; charset=utf-8" },
   }), (value) => result.push(value));
-  expect(result).toEqual([{ kind: "reset" }, frame]);
+  expect(result).toEqual([{ kind: "reset" }, { kind: "steps_updated" }, frame]);
 });
 
 it("aborts and throws when no bytes arrive before idleTimeoutMs", async () => {

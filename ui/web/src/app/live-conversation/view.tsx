@@ -102,8 +102,23 @@ export function useLiveConversation(
   const refreshQuestions = useCallback(async () => {
     await queryClient.invalidateQueries({ queryKey: questionKey, exact: true });
   }, [queryClient, questionKey]);
+  const stepsKey = useMemo(() => ["original-chat", "live-steps", agent, node, generation] as const,
+    [agent, node, generation]);
+  const stepsQuery = useQuery({
+    queryKey: stepsKey,
+    enabled: row !== undefined,
+    queryFn: async ({ signal }) => {
+      if (!row) throw new Error("Missing live Chat grant.");
+      return (await client.steps(row, signal)) ?? null;
+    },
+    retry: false,
+  });
+  const refreshSteps = useCallback(async () => {
+    await queryClient.invalidateQueries({ queryKey: stepsKey, exact: true }, { cancelRefetch: false });
+  }, [queryClient, stepsKey]);
   const refresh = useCallback(async () => {
     if (!row) return;
+    void refreshSteps();
     if (!queryClient.getQueryData(key)) {
       await queryClient.invalidateQueries({ queryKey: key, exact: true }, { cancelRefetch: false });
       return;
@@ -132,7 +147,7 @@ export function useLiveConversation(
       };
       return { ...current, pages: [first, ...older] };
     });
-  }, [queryClient, key, row, readPage, scope]);
+  }, [queryClient, key, row, readPage, scope, refreshSteps]);
   const stop = useMutation({
     mutationFn: ({ grant, turn }: { grant: LiveChatAgent; turn: LiveTurn }) => client.stop(grant, turn),
     onSettled: refresh,
@@ -149,7 +164,7 @@ export function useLiveConversation(
   const settledInboxes = useMemo(() => new Set(entries.flatMap((entry) =>
     (entry.status === "running" || entry.status === "received") && entry.reply === null ? [] : [String(entry.inbox_id)]
   )), [entries]);
-  const drafts = useLiveStream(row, client, refresh, settledInboxes);
+  const drafts = useLiveStream(row, client, refresh, settledInboxes, refreshSteps);
   const priorStart = scopedData?.pages.at(-1)?.next_before_prior_id;
   const prior = useInfiniteQuery({
     queryKey: ["original-chat", "prior-timeline", agent, node, generation, alias, priorStart],
@@ -329,6 +344,7 @@ export function useLiveConversation(
       return res;
     },
     refreshQuestions,
+    steps: stepsQuery.data ?? undefined,
     stop: () => {
       if (row && active && canStop) stop.mutate({ grant: row, turn: active });
     },

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { HttpTransport } from "../transport";
 import { createFrozenChatApi } from "./api";
+import { isAgentStepsSnapshot } from "./live-steps-wire";
 import { readEarlierChatTimeline, readLiveRosterResult, readLiveTimeline, type LiveChatAgent, type LiveTurn } from "./live-wire";
 
 const readLiveRoster = (value: unknown) => readLiveRosterResult(value).agents;
@@ -565,4 +566,46 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and m
 
   expect(() => readLiveRoster({ agents: [{ ...external, unread_count: -1 }] })).toThrow("Invalid live Chat roster");
   expect(() => readLiveRoster({ agents: [{ ...external, kind: "unknown" }] })).toThrow("Invalid live Chat roster");
+});
+
+it("parses live agent steps snapshots and degrades gracefully on 404 and 405", async () => {
+  const snapshot = {
+    steps: [
+      { title: "Inspect", status: "done", blocked_reason: null, status_changed_at: "2026-12-15T08:00:00Z" },
+      { title: "Wait", status: "blocked", blocked_reason: "CI check", status_changed_at: "2026-12-15T08:01:00+00:00" },
+    ],
+    updated_at: "2026-12-15T08:01:00Z",
+    max_visible_items: 6,
+  };
+  const base = `/api/node/agents/${live.agent}`;
+  let mode: "ok" | 404 | 405 | 500 | "bad" = "ok";
+  const { client, fetch } = await connected((path) => {
+    if (path === rosterPath) return Promise.resolve(Response.json({ agents: [live] }));
+    if (path === `${base}/steps?generation=3`) {
+      if (mode === 404 || mode === 405 || mode === 500) return Promise.resolve(new Response(null, { status: mode }));
+      if (mode === "bad") return Promise.resolve(Response.json({ steps: [{ title: "x", status: "bogus" }], updated_at: null, max_visible_items: 6 }));
+      return Promise.resolve(Response.json(snapshot));
+    }
+    return Promise.resolve(new Response(null, { status: 404 }));
+  });
+
+  const [row] = await client.roster(signalled);
+  expect(await client.steps(row, signalled)).toEqual(snapshot);
+  expect(fetch.mock.calls.at(-1)?.[0]).toBe(`${base}/steps?generation=3`);
+
+  mode = 404;
+  expect(await client.steps(row, signalled)).toBeUndefined();
+
+  mode = 405;
+  expect(await client.steps(row, signalled)).toBeUndefined();
+
+  mode = 500;
+  await expect(client.steps(row, signalled)).rejects.toMatchObject({ status: 500 });
+
+  mode = "bad";
+  await expect(client.steps(row, signalled)).rejects.toThrow("Invalid agent steps snapshot");
+
+  expect(isAgentStepsSnapshot({ steps: [], updated_at: null, max_visible_items: 6 })).toBe(true);
+  expect(isAgentStepsSnapshot({ steps: [], updated_at: null, max_visible_items: 0 })).toBe(false);
+  expect(isAgentStepsSnapshot({ steps: [{ title: "Step", status: "pending", blocked_reason: null, status_changed_at: "not-a-date" }], updated_at: null, max_visible_items: 6 })).toBe(false);
 });

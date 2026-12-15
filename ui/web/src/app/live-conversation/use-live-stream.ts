@@ -42,6 +42,7 @@ export function useLiveStream(
   client: LiveChatClient,
   refresh: () => Promise<void>,
   settledInboxes: ReadonlySet<string>,
+  refreshSteps?: () => Promise<void>,
 ) {
   const [sample, setSample] = useState(() => ({ row, drafts: EMPTY }));
   const current = sample.row === row ? sample.drafts : EMPTY;
@@ -78,6 +79,10 @@ export function useLiveStream(
           if (abort.signal.aborted) return;
           connection.opened = true;
           failures = 0;
+          if (frame.kind === "steps_updated") {
+            void refreshSteps?.().catch(() => undefined);
+            return;
+          }
           if (frame.kind !== "runtime_draft") void refreshHead().catch(() => undefined);
           if (frame.kind === "timeline_head") return;
           setSample((previous) => {
@@ -102,7 +107,7 @@ export function useLiveStream(
       abort.abort();
       clearTimeout(retry);
     };
-  }, [row, client, refresh]);
+  }, [row, client, refresh, refreshSteps]);
 
   return drafts;
 }

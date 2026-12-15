@@ -1,4 +1,5 @@
 import socket
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal, NoReturn
@@ -17,6 +18,7 @@ from pydantic import (
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.ask import AskBatch
 from base.api_contracts.runtime_event import LegacyAgentAlias
+from base.api_contracts.user_delivery import MAX_AGENT_STEPS, AgentStepsSnapshot, StepItemIn
 
 OWNER_SDK_FRAME_LIMIT = 64 * 1024
 OWNER_SDK_READ_LIMIT = 4 * 1024 * 1024
@@ -87,6 +89,17 @@ class QuestionsAsked(_Wire):
 
 class QuestionClosed(_Wire):
     result: Literal["question_closed"] = "question_closed"
+
+
+class SetSteps(_Wire):
+    action: Literal["set_steps"] = "set_steps"
+    operation_key: Annotated[str, Field(min_length=1, max_length=256)] | None = None
+    steps: tuple[StepItemIn, ...] = Field(max_length=MAX_AGENT_STEPS)
+
+
+class StepsUpdatedResult(_Wire):
+    result: Literal["steps_updated"] = "steps_updated"
+    snapshot: AgentStepsSnapshot
 
 
 type ShellNotifyPolicy = Literal["always", "on_failure", "never"]
@@ -343,6 +356,7 @@ type OwnerSDKRequest = (
     | OwnerAgentCall
     | AskUser
     | CloseUserQuestion
+    | SetSteps
     | OwnerShellCall
 )
 type OwnerSDKResult = (
@@ -356,6 +370,7 @@ type OwnerSDKResult = (
     | OwnerAgentResult
     | QuestionsAsked
     | QuestionClosed
+    | StepsUpdatedResult
     | OwnerShellResult
 )
 
@@ -410,6 +425,18 @@ class OwnerSDKClient:
         reply = self._request(CloseUserQuestion(id=question_id))
         if not isinstance(reply, QuestionClosed):
             raise OwnerSDKError("Node owner SDK returned another response")
+
+    def set_steps(
+        self, items: Sequence[StepItemIn], *, operation_key: str | None = None
+    ) -> AgentStepsSnapshot:
+        request = SetSteps(steps=tuple(items), operation_key=operation_key)
+        try:
+            reply = self._request(request)
+        except _OwnerSDKTransportError:
+            reply = self._request(request)
+        if not isinstance(reply, StepsUpdatedResult):
+            raise OwnerSDKError("Node owner SDK returned another response")
+        return reply.snapshot
 
     def reserve_schedule_call(self, target: int) -> int:
         reply = self._schedule_request(ReserveScheduleCall(target=target))

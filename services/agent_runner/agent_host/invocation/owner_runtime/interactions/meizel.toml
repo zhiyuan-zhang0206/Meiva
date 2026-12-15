@@ -1,4 +1,4 @@
-exports = ["activity.py", "external_http.py", "external_mcp_bridge.py", "external_mcp_ops.py", "file_routes.py", "operator_contracts.py", "owner_shells.py", "prior_timeline.py", "questions.py", "quote_admission.py", "runtime_overrides.py", "sdk_contracts.py", "timeline_turn.py", "usage_ledger.py"]
+exports = ["activity.py", "external_http.py", "external_mcp_bridge.py", "external_mcp_ops.py", "file_routes.py", "operator_contracts.py", "owner_shells.py", "prior_timeline.py", "questions.py", "quote_admission.py", "runtime_overrides.py", "sdk_contracts.py", "steps.py", "timeline_turn.py", "usage_ledger.py"]
 
 [uses]
 "external_host_state.py" = ["external_http.py", "external_mcp_ops.py"]
@@ -9,7 +9,8 @@ exports = ["activity.py", "external_http.py", "external_mcp_bridge.py", "externa
 "questions.py" = ["operator_contracts.py"]
 
 "runtime_overrides.py" = ["operator_contracts.py"]
-"tests" = ["usage_ledger.py"]
+"steps.py" = ["operator_contracts.py"]
+"tests" = ["steps.py", "usage_ledger.py"]
 "usage_ledger.py" = ["operator_contracts.py", "runtime_overrides.py"]
 
 [purity]

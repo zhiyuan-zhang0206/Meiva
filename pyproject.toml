@@ -678,6 +678,9 @@ root = "base/agents/tests"
 root = "base/agents/to_user/delivery/tests"
 
 [[tool.pyright.executionEnvironments]]
+root = "base/agents/to_user/steps/tests"
+
+[[tool.pyright.executionEnvironments]]
 root = "base/agents/upload_delivery/tests"
 
 [[tool.pyright.executionEnvironments]]

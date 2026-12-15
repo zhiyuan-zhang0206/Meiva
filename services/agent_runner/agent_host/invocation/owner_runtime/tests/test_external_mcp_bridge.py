@@ -730,6 +730,8 @@ async def _assert_ui_questions_and_displays(ui: httpx.AsyncClient, ext_uuid: str
     assert len(set(ids)) == len(ids)
     mark = await _ui_req(ui, "POST", f"/api/node/agents/{ext_uuid}/displays/read?generation=0", {})
     assert mark["unread_count"] == 0
+    steps = await _ui_req(ui, "GET", f"/api/node/agents/{ext_uuid}/steps?generation=0")
+    assert steps == {"steps": [], "updated_at": None, "max_visible_items": 6}
 
 
 async def test_bridge_node_http_routes(tmp_path: Path) -> None:

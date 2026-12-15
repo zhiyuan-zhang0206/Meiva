@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
+from base.agents.to_user.steps.render import USER_MESSAGE_STEPS_REMINDER
 from base.api_contracts.agent_contract import Harness
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
@@ -102,6 +103,7 @@ class OwnerToolLaunch:
     peer_tools: tuple[str, ...] = ()
     may_ask: bool = False
     may_close_question: bool = False
+    may_set_steps: bool = False
 
     @property
     def enabled(self) -> bool:
@@ -112,6 +114,7 @@ class OwnerToolLaunch:
                 self.may_spawn,
                 self.may_ask,
                 self.may_close_question,
+                self.may_set_steps,
                 self.peer_tools,
             )
         )
@@ -143,6 +146,7 @@ class OwnerHarnessConfig:
     observe_claude_rate_limit: ClaudeRateLimitObserver | None = None
     harness_skip_permissions: bool = False
     external_handoff: ExternalHarnessHandoff | None = None
+    display_to_user: bool = True
 
     def record_provider_home(self, harness: str) -> Path | None:
         if harness == self.harness.value:
@@ -188,10 +192,14 @@ def _provider_environment(config: OwnerHarnessConfig) -> dict[str, str]:
 
 
 def _provider_instructions(
-    tools: OwnerToolLaunch | None, *, live_reply: bool = False
+    tools: OwnerToolLaunch | None,
+    *,
+    live_reply: bool = False,
+    display_to_user: bool = True,
 ) -> str | None:
     parts = [REPLY_DRAFT_INSTRUCTION] if live_reply else []
     if tools is not None and tools.enabled:
+        show_steps = tools.may_set_steps and display_to_user
         examples = (
             (tools.may_identify, "print(meiva.self.AGENT_ID)"),
             ("list_agents" in tools.peer_tools, "print(meiva.agents.list_agents(limit=20))"),
@@ -208,6 +216,10 @@ def _provider_instructions(
             ),
             (tools.may_ask, 'meiva.ui.ask([{"title": "Which option?"}], operation_key=key)'),
             (tools.may_close_question, "meiva.ui.close_question(question_id)"),
+            (
+                show_steps,
+                'meiva.ui.set_steps([{"title": "Phase 1", "status": "in_progress"}])',
+            ),
         )
         methods = "\n".join(f"- `{example}`" for enabled, example in examples if enabled)
         parts.append(
@@ -217,11 +229,15 @@ def _provider_instructions(
             + "Use the same pattern for the enabled calls below. Supply your own arguments "
             "and reuse the operation key when retrying the same action.\n" + methods
         )
+        if show_steps:
+            parts.append(USER_MESSAGE_STEPS_REMINDER)
     return "\n\n".join(parts) or None
 
 
-def _agy_sdk_input(entry: HarnessInput, tools: OwnerToolLaunch | None) -> HarnessInput:
-    instructions = _provider_instructions(tools)
+def _agy_sdk_input(
+    entry: HarnessInput, tools: OwnerToolLaunch | None, *, display_to_user: bool = True
+) -> HarnessInput:
+    instructions = _provider_instructions(tools, display_to_user=display_to_user)
     if instructions is None:
         return entry
     return entry.with_lead_text(lambda text: f"{instructions}\n\n{text}")
@@ -246,7 +262,9 @@ def _claude(
         allowed_tools=_MANAGED_CLAUDE_WORK_TOOLS if approve_work_tools else (),
         new_session_id=fresh,
         local_mcp=None,
-        system_prompt_append=_provider_instructions(config.tools, live_reply=live_reply),
+        system_prompt_append=_provider_instructions(
+            config.tools, live_reply=live_reply, display_to_user=config.display_to_user
+        ),
     )
     if config.model is not None:
         settings = replace(settings, model=config.model)
@@ -263,7 +281,9 @@ def open_owner_codex_session(
     environ["CODEX_HOME"] = str(config.provider_home)
     full_access = config.harness_skip_permissions
     settings = CodexConfig(
-        developer_instructions=_provider_instructions(config.tools, live_reply=live_reply),
+        developer_instructions=_provider_instructions(
+            config.tools, live_reply=live_reply, display_to_user=config.display_to_user
+        ),
         cwd=config.workspace,
         binary=str(config.executable),
         model=config.model,
@@ -379,6 +399,7 @@ class OwnerAgyResident:
     ) -> None:
         self._session = _agy(config, clock)
         self._home, self._resume, self._publish = config.provider_home, resume, publish
+        self._display_to_user = config.display_to_user
         self._tasks = tasks
         self._wanted: asyncio.Queue[BridgeEvent] | None = None
         self._identity: str | None = None
@@ -447,7 +468,7 @@ class OwnerAgyResident:
             if tools is not None:
                 registrations.enter_context(tools.register(self._session.cli_pid))
             submitted = True
-            return _agy_sdk_input(entry, tools)
+            return _agy_sdk_input(entry, tools, display_to_user=self._display_to_user)
 
         try:
             if self._task is None:

@@ -39,6 +39,7 @@ type InvokeAction = Literal[
     "workspace_document",
     "questions",
     "answer_questions",
+    "steps",
     "displays_read",
     "workspace_files",
     "attachment",
@@ -123,6 +124,10 @@ def _register_question_and_display_routes(router: APIRouter, invoke: _InvokeFn) 
     @router.get("/{agent}/questions")
     async def questions(agent: UUID7, generation: RequestedGeneration = None) -> Response:
         return await invoke("questions", agent, generation, {})
+
+    @router.get("/{agent}/steps")
+    async def steps(agent: UUID7, generation: RequestedGeneration = None) -> Response:
+        return await invoke("steps", agent, generation, {})
 
     @router.post("/{agent}/questions/answers")
     @router.post("/{agent}/questions/answer")

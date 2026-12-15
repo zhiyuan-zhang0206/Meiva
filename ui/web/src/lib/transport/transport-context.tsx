@@ -2,7 +2,7 @@
 
 import { createContext, useContext, type ReactNode } from "react";
 
-import type { AgentInspectStatistics, AgentUuid, AnswerQuestions, BackendTimelineItem, ChatQuote, ConversationAddress, LiveAgentStatus, LiveChatViewChange, QuestionDisplay, PendingChatMessage, LiveConversationLink, LiveInspectorMetadata, LiveWorkspaceDocument, LiveWorkspaceDocumentKind } from "../contracts/types";
+import type { AgentInspectStatistics, AgentStepsSnapshot, AgentUuid, AnswerQuestions, BackendTimelineItem, ChatQuote, ConversationAddress, LiveAgentStatus, LiveChatViewChange, QuestionDisplay, PendingChatMessage, LiveConversationLink, LiveInspectorMetadata, LiveWorkspaceDocument, LiveWorkspaceDocumentKind } from "../contracts/types";
 
 import type { OwnerAttachmentUpload, OwnerWorkspace } from "./frozen-chat/live";
 import type { Api } from "./gateway/api-factory";
@@ -97,6 +97,7 @@ export interface LiveContinuationView {
   ) => Promise<{ kind: "settled" } | { kind: "changed"; open: QuestionDisplay[] }>;
   readonly replaceQuestions?: (open: QuestionDisplay[]) => void;
   readonly refreshQuestions?: () => Promise<void>;
+  readonly steps?: AgentStepsSnapshot;
   readonly hasMoreOlder: boolean;
   readonly loadingOlder: boolean;
   readonly readerLoadingOlder: boolean;

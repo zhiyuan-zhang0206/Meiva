@@ -20,6 +20,7 @@ from base.api_contracts.live_chat import (
     TimelineHead,
 )
 from base.api_contracts.runtime_event import MAX_SEQ
+from base.api_contracts.user_delivery import AgentStepsSnapshot
 from base.cluster.authority.peer_contract.trust import canonical_json
 from base.daemon.health import RouteHandler
 from base.host.boundary.json_values import is_object_dict, is_object_list
@@ -504,6 +505,11 @@ async def handle_external_http_action(
 
     if action in {"questions", "answer_questions", "displays_read"}:
         return await _handle_question_action(bridge, ext, agent_uuid, action, raw)
+
+    if action == "steps":
+        return operator_json(
+            200, AgentStepsSnapshot(steps=[], updated_at=None).model_dump(mode="json")
+        )
 
     return operator_json(404, {"error": f"action {action!r} is not supported for external agents"})
 

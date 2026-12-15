@@ -1,17 +1,23 @@
 import hashlib
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from itertools import count
 from pathlib import Path
 from threading import Lock
+from typing import TYPE_CHECKING
 from uuid import UUID
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
 
 import httpx
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from base.agents.inbox.owner_write import OriginPrincipal
+from base.agents.to_user.steps.owner_store import write_agent_steps
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.user_delivery import AgentStepsSnapshot, StepItemIn
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import LinkKind
 from base.cluster.authority.peer_contract.tests.signing import (
@@ -29,6 +35,7 @@ from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_archive
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
+from services.agent_runner.agent_host.invocation.owner_runtime.interactions.steps import OwnerSteps
 from services.agent_runner.agent_host.invocation.owner_runtime.interactions.usage_ledger import (
     OwnerUsageLedgerService,
     upsert_usage_rows,
@@ -104,6 +111,16 @@ def _build_remote_owner_relay(tmp_path: Path, grant: OperatorPeerGrant) -> Opera
     writes_b = _build_node(tmp_path / "node-b", "mini", owner_node="mini")
     prices = PriceBook(load_archive(), {})
     with writes_b.local_turn_transaction(_RELAY_AGENT, write=True) as (conn, _):
+        _ = write_agent_steps(
+            conn,
+            [
+                StepItemIn(title="Collect metrics", status="done"),
+                StepItemIn(
+                    title="Await deploy", status="blocked", blocked_reason="Operator approval"
+                ),
+            ],
+            now=_NOW,
+        )
         _ = upsert_usage_rows(
             conn,
             [
@@ -156,6 +173,7 @@ def _build_remote_owner_relay(tmp_path: Path, grant: OperatorPeerGrant) -> Opera
         0,
         {},
         {},
+        steps=OwnerSteps(writes_b, lambda: _NOW),
         usage_activity=lambda agent, hours, authorize: usage_b.query_activity(
             agent, hours=hours, authorize=authorize
         ),
@@ -201,16 +219,10 @@ def test_owner_model_is_optional_and_preserves_explicit_default_effort() -> None
             )
 
 
-async def test_cross_node_browser_http_activity_relay(tmp_path: Path) -> None:
-    grant = OperatorPeerGrant(
-        domain="meiva.operator-peer-grant.v1",
-        cluster=CLUSTER,
-        ingress="air",
-        audience="mini",
-        agent=_RELAY_AGENT,
-        generation=0,
-        actions=("timeline",),
-    )
+@asynccontextmanager
+async def _relay_http(
+    tmp_path: Path, grant: OperatorPeerGrant
+) -> "AsyncGenerator[httpx.AsyncClient]":
     relay_b = _build_remote_owner_relay(tmp_path, grant)
     writes_a = _build_node(tmp_path / "node-a", "air", owner_node="mini")
     nonces = (f"{i:064x}" for i in count(1))
@@ -257,7 +269,7 @@ async def test_cross_node_browser_http_activity_relay(tmp_path: Path) -> None:
             wall_clock=_NOW.timestamp,
             mint_session=lambda: "s" * 40,
         )
-        http = await stack.enter_async_context(
+        yield await stack.enter_async_context(
             httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app),
                 base_url="http://127.0.0.1:8280",
@@ -265,6 +277,18 @@ async def test_cross_node_browser_http_activity_relay(tmp_path: Path) -> None:
             )
         )
 
+
+async def test_cross_node_browser_http_activity_relay(tmp_path: Path) -> None:
+    grant = OperatorPeerGrant(
+        domain="meiva.operator-peer-grant.v1",
+        cluster=CLUSTER,
+        ingress="air",
+        audience="mini",
+        agent=_RELAY_AGENT,
+        generation=0,
+        actions=("timeline",),
+    )
+    async with _relay_http(tmp_path, grant) as http:
         r_1h = await http.get(f"/api/node/agents/{_RELAY_AGENT}/activity?hours=1&generation=0")
         assert r_1h.status_code == 200
         data_1h = _JSON_OBJ.validate_json(r_1h.content)
@@ -286,3 +310,28 @@ async def test_cross_node_browser_http_activity_relay(tmp_path: Path) -> None:
             14_000,
             1_500,
         )
+
+
+async def test_cross_node_browser_http_steps_relay(tmp_path: Path) -> None:
+    grant = OperatorPeerGrant(
+        domain="meiva.operator-peer-grant.v1",
+        cluster=CLUSTER,
+        ingress="air",
+        audience="mini",
+        agent=_RELAY_AGENT,
+        generation=0,
+        actions=("timeline",),
+    )
+    async with _relay_http(tmp_path, grant) as http:
+        r_steps = await http.get(f"/api/node/agents/{_RELAY_AGENT}/steps?generation=0")
+        assert r_steps.status_code == 200
+        snap = AgentStepsSnapshot.model_validate_json(r_steps.content)
+        assert [step.title for step in snap.steps] == ["Collect metrics", "Await deploy"]
+        assert snap.steps[1].blocked_reason == "Operator approval"
+        assert snap.updated_at == _NOW
+
+        r_stale = await http.get(f"/api/node/agents/{_RELAY_AGENT}/steps?generation=99")
+        assert r_stale.status_code == 409
+
+        r_unscoped = await http.get(f"/api/node/agents/{_RELAY_AGENT}/steps")
+        assert r_unscoped.status_code == 404
