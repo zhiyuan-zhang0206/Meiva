@@ -104,6 +104,7 @@ class BridgeState:
     last_sse_event_id: int = 0
     last_acked_inbox_id: int = 0
     processed_inbox_ids: tuple[int, ...] = ()
+    transcript_path: str | None = None
     transcript_offset: int = 0
     transcript_inode: int | None = None
     active_turn_key: str | None = None
@@ -150,6 +151,7 @@ class BridgeState:
             "last_sse_event_id": self.last_sse_event_id,
             "last_acked_inbox_id": self.last_acked_inbox_id,
             "processed_inbox_ids": list(self.processed_inbox_ids),
+            "transcript_path": self.transcript_path,
             "transcript_offset": self.transcript_offset,
             "transcript_inode": self.transcript_inode,
             "active_turn_key": self.active_turn_key,
@@ -182,6 +184,7 @@ class BridgeState:
             last_sse_event_id=_req_int(raw, "last_sse_event_id", 0),
             last_acked_inbox_id=_req_int(raw, "last_acked_inbox_id", 0),
             processed_inbox_ids=_int_tuple(raw, "processed_inbox_ids"),
+            transcript_path=_opt_str(raw, "transcript_path"),
             transcript_offset=_req_int(raw, "transcript_offset", 0),
             transcript_inode=_opt_int(raw, "transcript_inode"),
             active_turn_key=_opt_str(raw, "active_turn_key"),
