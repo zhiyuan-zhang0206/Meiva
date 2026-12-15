@@ -30,6 +30,7 @@ from base.cluster.authority.peer_contract.trust import (
 from base.cluster.authority.peer_contract.wire import decode_membership_document
 from base.daemon.schedules.owner_definition import read_owner_schedules
 from base.db.sqlite.write import read_transaction, write_transaction
+from base.paths import memory_dir
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 
 from .config import AgentConfig, LegacyAliasConfig, NodeConfig
@@ -384,3 +385,13 @@ def _install_membership(
             log.append(connection, document)
     _ = offered.require_active(node.local_node)
     return offered
+
+
+def vault_memory_root(home: Path, user_home: Path) -> Path:
+    local_mem = home / "vault" / "memory"
+    if local_mem.is_dir():
+        return local_mem
+    user_mem = user_home / ".meiva" / "vault" / "memory"
+    if user_mem.is_dir():
+        return user_mem
+    return memory_dir(home=home)

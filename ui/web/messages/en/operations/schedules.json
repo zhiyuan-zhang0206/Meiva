@@ -26,5 +26,6 @@
   "scopeCluster": "Cluster",
   "scopeBuiltin": "Built-in",
   "scopePlugin": "Plugin · {plugin}",
-  "scopeAgentId": "Agent #{id}"
+  "scopeAgentId": "Agent #{id}",
+  "unavailableHosts": "Some hosts are unreachable: {hosts}"
 }

@@ -2,7 +2,7 @@ exports = ["api.ts", "live.ts", "live-wire.ts", "node-session-test-mock.ts", "ho
 
 [uses]
 "api.test.ts" = ["api.ts", "node-session-test-mock.ts"]
-"api.ts" = ["live-stream.ts", "live.ts", "live-wire.ts", "status.ts"]
+"api.ts" = ["live-stream.ts", "live.ts", "live-wire.ts", "schedules.ts", "status.ts"]
 
 "live.test.ts" = ["api.ts", "live-steps-wire.ts", "live-wire.ts", "node-session-test-mock.ts"]
 "live.ts" = ["live-question-wire.ts", "live-steps-wire.ts", "live-stream.ts", "live-wire.ts", "host-files.ts", "view-wire.ts", "wire-values.ts"]
