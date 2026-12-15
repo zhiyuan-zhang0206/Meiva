@@ -119,7 +119,7 @@ def test_codeact_meiva_mcps_chrome_and_computer_use_direct_calls() -> None:
             _line_socket_server(computer_sock, tools=computer_tools, seen=computer_seen),
         ):
             env = {
-                HOST_SDK_SOCKET_ENV: str(run_dir / "owner-sdk.sock"),
+                HOST_SDK_SOCKET_ENV: str(run_dir / "host-sdk.sock"),
                 CHROME_MCP_SOCKET_ENV: str(chrome_sock),
                 COMPUTER_MCP_SOCKET_ENV: str(computer_sock),
                 AGENT_ID_ENV: "405",
@@ -142,7 +142,7 @@ def test_codeact_meiva_mcps_chrome_and_computer_use_direct_calls() -> None:
             )
 
             discovered_env = {
-                HOST_SDK_SOCKET_ENV: str(run_dir / "owner-sdk.sock"),
+                HOST_SDK_SOCKET_ENV: str(run_dir / "host-sdk.sock"),
                 AGENT_ID_ENV: "406",
             }
             discovered_chrome = mcps.direct_desktop_proxy("chrome", discovered_env)

@@ -118,11 +118,11 @@ Before re-enabling an older CLI collector, remove its old credential selector fi
 from `configs/meiva_usage/config.json` and set an interval of at least 15 minutes.
 The `credentials_path` and `account_email` selectors are for the Codex collector.
 
-### Owner-local subscription balances
+### Host-local subscription balances
 
-The Owner can show Codex, Claude Code, and Antigravity subscription windows
-without the legacy statistics database. Assign each subscription to one Owner
-Node in its `node.json`. Use a stable, opaque account ID for each provider
+The Agent Host can show Codex, Claude Code, and Antigravity subscription windows
+without the legacy statistics database. Assign each subscription to one Agent
+Host in its `node.json`. Use a stable, opaque account ID for each provider
 account across the cluster.
 
 ```json
@@ -141,8 +141,8 @@ observation time from the collection and a freshness period suited to its
 cadence.
 
 ```bash
-.venv/bin/python -m meiva_builtins.plugins.meiva_usage.owner_snapshot \
-  --owner-home /absolute/node-home --node example-node --provider codex \
+.venv/bin/python -m meiva_builtins.plugins.meiva_usage.host_snapshot \
+  --host-home /absolute/node-home --node example-node --provider codex \
   --account subscription-a --observed-at 2026-12-13T08:25:14Z --valid-minutes 30 \
   < /absolute/local-capture
 ```
@@ -155,13 +155,13 @@ seen after terminal escape sequences have been applied. For the official
 authorized for that local invocation. The JSON importer accepts the two
 subscription groups with percentages and known windows. Disabled windows and
 counts stay unavailable. It ignores provider identities, display text, and
-other response data. The publisher stores the numeric windows in the Owner's private
+other response data. The publisher stores the numeric windows in the Host's private
 `subscription-balances` directory. Use the existing, locally authorized
 collection path for each provider. Opening Balances only reads these receipts.
 It does not launch CLI processes, initiate login, or refresh provider
 credentials. An unconfigured source or missing receipt stays unavailable.
 
-An Owner using managed Claude subscription credentials can name one local active
+An Agent Host using managed Claude subscription credentials can name one local active
 Claude Code Agent as the source for a configured Claude balance:
 
 ```json
@@ -173,7 +173,7 @@ Claude Code Agent as the source for a configured Claude balance:
 }
 ```
 
-Use the Agent already authorized to use that exact subscription. The Owner
+Use the Agent already authorized to use that exact subscription. The Host
 records the five-hour and all-model weekly windows delivered with numeric
 utilization by the official SDK during ordinary turns on that Agent. Model-specific
 limits and paid overage are outside the balance. A merged receipt keeps the older
@@ -192,8 +192,8 @@ profiles, open credential files, or request login. An unsuccessful run
 preserves the preceding observation and its freshness timestamp.
 
 ```bash
-.venv/bin/python -m meiva_builtins.plugins.meiva_usage.owner_snapshot \
-  --owner-home /absolute/node-home --node example-node --provider codex \
+.venv/bin/python -m meiva_builtins.plugins.meiva_usage.host_snapshot \
+  --host-home /absolute/node-home --node example-node --provider codex \
   --account subscription-a --valid-minutes 15 \
   --managed-codex-home /absolute/approved-codex-profile \
   --managed-codex-executable /absolute/approved-codex

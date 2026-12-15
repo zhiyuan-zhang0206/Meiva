@@ -58,15 +58,15 @@ def ask(questions: list[dict[str, object]], *, operation_key: str | None = None)
     from base.api_contracts.ask import AskResult, parse_ask_items
 
     body = parse_ask_items(questions)
-    owner = attachment_transport.node_owner_client()
-    if owner is not None:
+    host = attachment_transport.node_host_client()
+    if host is not None:
         context = process_context.bound_context()
         key = (
             context.sdk_operation_uid()
             if operation_key is None and context is not None
             else operation_key
         )
-        return owner.ask(body, operation_key=str(uuid4()) if key is None else key)
+        return host.ask(body, operation_key=str(uuid4()) if key is None else key)
     context = process_context.current_context()
     result = transport.post(
         f"/api/agents/{agent_identity.require_agent_id(context)}/asks",
@@ -91,9 +91,9 @@ def close_question(question_id: int) -> None:
 
     if isinstance(question_id, bool) or not isinstance(question_id, int):
         raise TypeError("question_id must be an int")
-    owner = attachment_transport.node_owner_client()
-    if owner is not None:
-        owner.close_question(question_id)
+    host = attachment_transport.node_host_client()
+    if host is not None:
+        host.close_question(question_id)
         return
     context = process_context.current_context()
     result = transport.post(
@@ -123,14 +123,14 @@ def set_steps(
     from base.api_contracts.user_delivery import parse_steps_items
 
     items = parse_steps_items(steps)
-    owner = attachment_transport.node_owner_client()
-    if owner is None:
-        raise RuntimeError("meiva.ui.set_steps requires an active node owner SDK socket")
+    host = attachment_transport.node_host_client()
+    if host is None:
+        raise RuntimeError("meiva.ui.set_steps requires an active node host SDK socket")
     context = process_context.bound_context()
     key = (
         context.sdk_operation_uid()
         if operation_key is None and context is not None
         else operation_key
     )
-    snapshot = owner.set_steps(items, operation_key=key)
+    snapshot = host.set_steps(items, operation_key=key)
     return snapshot.model_dump(mode="json")

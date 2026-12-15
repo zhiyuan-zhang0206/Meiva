@@ -11,7 +11,7 @@ from base.host.boundary.untyped import object_of
 from cli.commands.agents.parsers import add_agents_parser, node_connection
 
 
-def test_configure_sends_authenticated_owner_request(tmp_path: Path) -> None:
+def test_configure_sends_authenticated_host_request(tmp_path: Path) -> None:
     received: list[tuple[str, str | None, object]] = []
 
     class _Handler(BaseHTTPRequestHandler):
@@ -24,7 +24,7 @@ def test_configure_sends_authenticated_owner_request(tmp_path: Path) -> None:
             self.end_headers()
             _ = self.wfile.write(b"{}")
 
-    token_file = tmp_path / "owner-token"
+    token_file = tmp_path / "host-token"
     _ = token_file.write_text("a" * 40)
     token_file.chmod(0o600)
     with ThreadingHTTPServer(("127.0.0.1", 0), _Handler) as server:
@@ -88,8 +88,8 @@ def _run(home: Path, *flags: str) -> None:
 
 
 @dataclass(frozen=True)
-class _OwnerConfigOptions:
-    owner_config: Path
+class _HostConfigOptions:
+    host_config: Path
 
 
 def test_configure_parser_accepts_host_config_and_owner_config(tmp_path: Path) -> None:
@@ -106,8 +106,8 @@ def test_configure_parser_accepts_host_config_and_owner_config(tmp_path: Path) -
         ["agents", "configure", "405", "--owner-config", str(owner_cfg), "--model", "gpt-5"]
     )
 
-    assert options(host_args, _OwnerConfigOptions).owner_config == host_cfg
-    assert options(owner_args, _OwnerConfigOptions).owner_config == owner_cfg
+    assert options(host_args, _HostConfigOptions).host_config == host_cfg
+    assert options(owner_args, _HostConfigOptions).host_config == owner_cfg
 
     preserved = node_connection(
         ["agents", "configure", "405", "--host-config", str(host_cfg), "--model", "gpt-5"],

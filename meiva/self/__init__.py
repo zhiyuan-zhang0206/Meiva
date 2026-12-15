@@ -41,7 +41,7 @@ __all_for_meiva__ = [
 # every `meiva.self.AGENT_ID` access routes to `__getattr__`.
 AGENT_ID: int
 AGENT_UUID: UUID | None
-"""Agent UUID verified for a tool process launched by a Node owner."""
+"""Agent UUID verified for a tool process launched by a Node host."""
 
 
 class MachineSpec(NamedTuple):
@@ -62,9 +62,9 @@ MACHINE_SPEC: MachineSpec
 
 def __getattr__(name: str) -> object:
     if name == "AGENT_ID":
-        owner = attachment_transport.node_owner_client()
-        if owner is not None:
-            alias = owner.identity().alias
+        host = attachment_transport.node_host_client()
+        if host is not None:
+            alias = host.identity().alias
             if alias is None:
                 raise ValueError("This Node Agent has no verified legacy number; use AGENT_UUID")
             return alias
@@ -78,8 +78,8 @@ def __getattr__(name: str) -> object:
         ensure_identity()
         return meiva.sdk_surface.agent_identity.agent_id()
     if name == "AGENT_UUID":
-        owner = attachment_transport.node_owner_client()
-        return None if owner is None else owner.identity().agent
+        host = attachment_transport.node_host_client()
+        return None if host is None else host.identity().agent
     if name == "MACHINE_SPEC":
         machine = process_context.current_context().require_machine()
         return MachineSpec(machine.name(), machine.description() or "")

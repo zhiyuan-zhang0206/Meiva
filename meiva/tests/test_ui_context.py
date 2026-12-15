@@ -130,7 +130,7 @@ def test_ui_batch_and_retry_use_the_resolved_native_or_external_identity(externa
 
 
 @pytest.mark.usefixtures("restore_context")
-async def test_ui_set_steps_validates_requires_owner_socket_and_routes_via_owner_sdk() -> None:
+async def test_ui_set_steps_validates_requires_host_socket_and_routes_via_host_sdk() -> None:
     with pytest.raises(ValidationError, match="blocked_reason"):
         _ = ui.set_steps([{"title": "Wait CI", "status": "blocked"}])
     with pytest.raises(ValidationError, match="only allowed"):
@@ -141,7 +141,7 @@ async def test_ui_set_steps_validates_requires_owner_socket_and_routes_via_owner
         _ = ui.set_steps(cast(list[dict[str, object]], cast(object, "not-a-list")))
 
     if HOST_SDK_SOCKET_ENV not in os.environ and LEGACY_OWNER_SDK_SOCKET_ENV not in os.environ:
-        with pytest.raises(RuntimeError, match="node owner SDK socket"):
+        with pytest.raises(RuntimeError, match="node host SDK socket"):
             _ = ui.set_steps([{"title": "Phase 1", "status": "in_progress"}])
     else:
         missing_env = {
@@ -159,12 +159,12 @@ async def test_ui_set_steps_validates_requires_owner_socket_and_routes_via_owner
         )
         _, stderr_bytes = await asyncio.wait_for(proc_missing.communicate(), 5)
         assert proc_missing.returncode != 0
-        assert "node owner SDK socket" in stderr_bytes.decode()
+        assert "node host SDK socket" in stderr_bytes.decode()
 
     received: list[dict[str, object]] = []
     obj_adapter = TypeAdapter(dict[str, object])
     with TemporaryDirectory(prefix="meiva-ui-steps-", dir="/tmp") as tmp:
-        sock_path = Path(tmp) / "owner.sock"
+        sock_path = Path(tmp) / "host.sock"
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         server.bind(str(sock_path))
         server.listen(1)

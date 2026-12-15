@@ -104,12 +104,12 @@ def register(path: str | Path, *, label: str | None, base: Path, user_home: Path
     record_media(process_context.get_state_update(), entry)
 
 
-def node_owner_client() -> HostSDKClient | None:
+def node_host_client() -> HostSDKClient | None:
     configured = host_sdk_socket_from(os.environ)
     return None if configured is None else HostSDKClient(Path(configured))
 
 
-def owner_process_environ() -> Mapping[str, str]:
+def host_process_environ() -> Mapping[str, str]:
     return dict(os.environ)
 
 
@@ -118,7 +118,7 @@ def node_schedule_client() -> HostSDKClient | None:
     if configured is None:
         return None
     if not configured:
-        raise HostSDKError("this owner schedule has no SDK authority")
+        raise HostSDKError("this host schedule has no SDK authority")
     return HostSDKClient(Path(configured))
 
 

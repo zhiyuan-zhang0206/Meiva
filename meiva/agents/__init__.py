@@ -86,9 +86,9 @@ def list_agents(
         raise ValueError("limit must be between 1 and 200")
     if before_id is not None and not 1 <= before_id <= 9223372036854775807:
         raise ValueError("before_id must be a positive bigint agent ID")
-    owner = attachment_transport.node_schedule_client() or attachment_transport.node_owner_client()
-    if owner is not None:
-        directory = owner.read_agents(
+    host = attachment_transport.node_schedule_client() or attachment_transport.node_host_client()
+    if host is not None:
+        directory = host.read_agents(
             ReadAgentDirectory(
                 display_to_user=display_to_user, query=query, before_id=before_id, limit=limit
             )
@@ -232,16 +232,16 @@ def spawn_impl(
     from base.agents.model.overlay_columns import require_spawn_model, split_overlay_columns
 
     harness, fields = split_overlay_columns(config)
-    owner = attachment_transport.node_owner_client()
+    host = attachment_transport.node_host_client()
     operation_key = coerce_str(operation_key, "operation_key", allow_none=True)
-    if owner is not None:
+    if host is not None:
         if fork_from is not None or fields.keys() - {"llm_model", "reasoning_effort"}:
             raise ValueError("Node creation requires a fresh Agent and its approved child profile")
         model = require_spawn_model(fields)
         effort = fields.get("reasoning_effort")
         if effort is not None and not isinstance(effort, str):
             raise ValueError("Node child reasoning effort must be a string")
-        return owner.spawn(
+        return host.spawn(
             SpawnAgent(
                 operation_key=operation_key,
                 prompt=prompt,
@@ -292,11 +292,11 @@ def interrupt(agent_id: int, message: str, *, operation_key: str | None = None) 
     if not message.strip():
         raise ValueError("message must not be blank")
     operation_key = coerce_str(operation_key, "operation_key", allow_none=True)
-    owner = attachment_transport.node_owner_client()
-    if owner is not None:
+    host = attachment_transport.node_host_client()
+    if host is not None:
         if operation_key is None and process_context.in_exec_turn():
             operation_key = process_context.current_context().sdk_operation_uid()
-        return owner.interrupt(agent_id, message, operation_key=operation_key)
+        return host.interrupt(agent_id, message, operation_key=operation_key)
     if operation_key is not None:
         raise ValueError("operation_key is supported for Node interruptions")
     status = gateway_client.interrupt(agent_id, message=message)
@@ -316,19 +316,19 @@ def send_message(
 
     A Node turn uses a UUID or a verified legacy Agent number and an operation
     key retained across retries.
-    The message is accepted by the owner's durable outbox before returning.
+    The message is accepted by the host's durable outbox before returning.
     A registered Node schedule uses an approved legacy Agent number and returns
     after its local inbox commits the message.
     """
     content = coerce_str(content, "content", allow_types=(list,))
     if attachment_transport.send_schedule_message(agent_id, content, operation_key=operation_key):
         return
-    owner = attachment_transport.node_owner_client()
-    if owner is not None:
+    host = attachment_transport.node_host_client()
+    if host is not None:
         if operation_key is None:
             raise ValueError("Node messages require an operation_key")
         target = agent_id if isinstance(agent_id, int) else parse_agent_uuid(agent_id)
-        owner.send(target, content, operation_key=operation_key)
+        host.send(target, content, operation_key=operation_key)
         return
     if operation_key is not None:
         raise ValueError("operation_key is supported for Node messages")
@@ -382,9 +382,9 @@ def get_last_message(agent_id: int) -> str | None:
     trailing colon), not a conclusion. A Node reads the latest verified committed
     reply, falling back to the latest imported assistant message."""
     agent_id = coerce_typed(agent_id, "agent_id", int)
-    owner = attachment_transport.node_owner_client()
-    if owner is not None:
-        return owner.agent_last_message(agent_id)
+    host = attachment_transport.node_host_client()
+    if host is not None:
+        return host.agent_last_message(agent_id)
     caller = meiva.sdk_surface.agent_identity.require_actor()
     return gateway_client.get_last_message(agent_id, caller)
 
@@ -392,7 +392,7 @@ def get_last_message(agent_id: int) -> str | None:
 def get_status(agent_id: int) -> Literal["running", "idling"]:
     """Read the agent's current status by ID, independently of directory pages."""
     agent_id = coerce_typed(agent_id, "agent_id", int)
-    owner = attachment_transport.node_owner_client()
-    if owner is not None:
-        return owner.agent_status(agent_id)
+    host = attachment_transport.node_host_client()
+    if host is not None:
+        return host.agent_status(agent_id)
     return agent_status(gateway_client.get_agent(agent_id)["status"])
