@@ -97,3 +97,28 @@ def test_roster_requires_local_membership(tmp_path: Path) -> None:
         _ = conn.execute("DELETE FROM membership_log")
     with pytest.raises(NotCurrentOwnerError, match="signed node membership"):
         _ = list(writes.read_roster_placements([_agent(0)]))
+
+
+def test_build_schedule_environment_injects_node_machine_name(tmp_path: Path) -> None:
+    from services.agent_runner.agent_host.invocation.owner_runtime.__main__ import (
+        build_schedule_environment,
+    )
+
+    home = tmp_path / "node-home"
+    env = build_schedule_environment(
+        {
+            "PATH": "/usr/bin",
+            "LANG": "en_US.UTF-8",
+            "MEIVA_MACHINE_NAME": "stale-host",
+            "SECRET_TOKEN": "must-be-dropped",
+        },
+        home=home,
+        node="codex-user",
+    )
+    assert env == {
+        "PATH": "/usr/bin",
+        "LANG": "en_US.UTF-8",
+        "HOME": str(home),
+        "MEIVA_HOME": str(home),
+        "MEIVA_MACHINE_NAME": "codex-user",
+    }

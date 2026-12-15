@@ -585,3 +585,16 @@ def test_bind_identity_if_unbound_and_init_cli_process_propagate_deployed_sha(
     finally:
         if close is not None:
             close()
+
+
+def test_resolve_machine_reads_node_json_when_dotenv_is_absent(tmp_path: Path) -> None:
+    from base.cluster.machine import MachineNameMissing
+
+    (tmp_path / "node.json").write_text(json.dumps({"node": "codex-user"}), encoding="utf-8")
+
+    def missing() -> str:
+        raise MachineNameMissing("unset")
+
+    assert telemetry.resolve_machine(missing, home=tmp_path) == "codex-user"
+    _ = (tmp_path / ".env").write_text("MEIVA_MACHINE_NAME=dotenv-wins\n", encoding="utf-8")
+    assert telemetry.resolve_machine(missing, home=tmp_path) == "dotenv-wins"

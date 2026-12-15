@@ -65,6 +65,8 @@ def start_schedule_tasks(
     wake_delivery = ScheduleWakeDelivery(writes, delivery)
     environment = dict(launch.environment)
     environment[OWNER_SCHEDULE_SDK_SOCKET_ENV] = "" if sdk is None else str(sdk.path)
+    if not environment.get("MEIVA_MACHINE_NAME", "").strip():
+        environment["MEIVA_MACHINE_NAME"] = config.node
     launch = replace(launch, environment=environment)
     enabled = {
         entry.agent: entry.schedule_script_digests

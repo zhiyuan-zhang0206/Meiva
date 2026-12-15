@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from datetime import datetime
 from functools import partial
 from pathlib import Path
 from typing import Protocol, TypedDict
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.host.system.hostport import local_hostname
 from base.telemetry.delivery.receipts import DrainResult, Event
 from base.telemetry.delivery.reporting import report_sink_failure
@@ -27,11 +30,21 @@ def _home_machine_name(home: Path) -> str:
     try:
         text = (home / ".env").read_text(encoding="utf-8")
     except OSError:
-        return ""
+        text = ""
     for line in text.splitlines():
         key, sep, value = line.partition("=")
         if sep and key.strip() == "MEIVA_MACHINE_NAME":
-            return value.strip().strip('"').strip("'")
+            name = value.strip().strip('"').strip("'")
+            if name:
+                return name
+    try:
+        raw = object_of(json.loads, (home / "node.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    if is_object_dict(raw):
+        node = raw.get("node")
+        if isinstance(node, str) and node.strip():
+            return node.strip()
     return ""
 
 

@@ -157,6 +157,7 @@ def bind_identity(
     now: Callable[[], datetime],
     agent_id: int | None = None,
     deployed_sha: str | None = None,
+    machine_reader: Callable[[], str] | None = None,
 ) -> None:
     process_state["process"] = process
     process_state["agent_id"] = agent_id
@@ -170,7 +171,7 @@ def bind_identity(
     # clock once and hands it in, and no module below here reaches for the host clock.
     bind_process_clock(now)
     if process_state["machine"] is None:
-        process_state["machine"] = resolve_machine(home=home)
+        process_state["machine"] = resolve_machine(machine_reader, home=home)
     # meiva:note
     # The cluster label is materialized once, from the home the boot hands in: every later event
     # row reads the slot, so a process cannot emit rows that answer for another unit's home. A
@@ -194,11 +195,18 @@ def bind_identity_if_unbound(
     home: Path,
     now: Callable[[], datetime],
     deployed_sha: str | None = None,
+    machine_reader: Callable[[], str] | None = None,
 ) -> bool:
     bound = process_state["process"]
     if bound != UNKNOWN_PROCESS and not (bound == SDK_PROCESS and process != SDK_PROCESS):
         return False
-    bind_identity(process=process, home=home, now=now, deployed_sha=deployed_sha)
+    bind_identity(
+        process=process,
+        home=home,
+        now=now,
+        deployed_sha=deployed_sha,
+        machine_reader=machine_reader,
+    )
     return True
 
 
@@ -233,6 +241,7 @@ def init_telemetry(
         now=pipeline.now,
         agent_id=agent_id,
         deployed_sha=deployed_sha,
+        machine_reader=machine_reader,
     )
     if machine_reader is not None:
         process_state["machine"] = resolve_machine(machine_reader, home=home)

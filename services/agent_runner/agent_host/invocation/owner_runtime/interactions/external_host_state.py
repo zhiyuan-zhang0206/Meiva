@@ -19,6 +19,7 @@ from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 from base.daemon.schedules.owner_definition import OwnerScheduleDefinition, read_owner_schedules
 from base.daemon.schedules.owner_read import ScheduleReadRow, read_local_schedule_rows
 from base.daemon.schedules.owner_read_store import ScheduleReadUnavailableError
+from base.db.sqlite.write import read_transaction
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
 from services.agent_runner.external_mcp import EventHub, SubscriptionTarget
@@ -108,8 +109,10 @@ def sync_manage_external_schedule(
 ) -> tuple[ExternalScheduleRecord, bool]:
     rec = schedule_store.get_schedule(conn, schedule_id)
     if rec is None:
-        if any(row.get("id") == schedule_id for row in local_rows_fn()):
-            raise PermissionError(f"Schedule {schedule_id} is a read-only local agent schedule")
+        for row in local_rows_fn():
+            if row.get("id") == schedule_id:
+                kind = "machine" if row.get("source") == "machine" else "local agent"
+                raise PermissionError(f"Schedule {schedule_id} is a read-only {kind} schedule")
         raise LookupError(f"Unknown schedule_id: {schedule_id}")
     updated = schedule_store.manage_schedule(conn, schedule_id, action, now=now)
     return updated, action == "run_now"
@@ -255,32 +258,60 @@ def cluster_host_node(
         return None
 
 
+def _opt_utc(value: datetime | None) -> str | None:
+    return None if value is None else format_utc(value)
+
+
+def _local_schedule_parties(
+    defn: OwnerScheduleDefinition,
+    read_row: ScheduleReadRow | None,
+    *,
+    agent_uuid: UUID | None,
+    alias: int | None,
+    cluster_alias_for: Callable[[UUID], int | None],
+) -> tuple[str | None, int | None, str | None, int | None]:
+    creator_uuid = None if agent_uuid is None else str(agent_uuid)
+    creator_alias = (
+        alias
+        if agent_uuid is not None
+        else (None if read_row is None else read_row.created_by_agent_id)
+    )
+    if defn.wake is not None:
+        return str(defn.wake.agent), cluster_alias_for(defn.wake.agent), creator_uuid, creator_alias
+    return creator_uuid, alias, creator_uuid, creator_alias
+
+
 def _format_local_schedule_row(
     defn: OwnerScheduleDefinition,
     read_row: ScheduleReadRow | None,
     *,
-    agent_uuid: UUID,
+    agent_uuid: UUID | None,
     alias: int | None,
     cluster_alias_for: Callable[[UUID], int | None],
     local_node: str,
+    source: str = "local_agent",
 ) -> dict[str, object]:
     default_status = "scheduled" if defn.enabled else "stopped"
+    default_prefix = "machine-schedule" if source == "machine" else "local-schedule"
+    target_uuid, target_alias, creator_uuid, creator_alias = _local_schedule_parties(
+        defn, read_row, agent_uuid=agent_uuid, alias=alias, cluster_alias_for=cluster_alias_for
+    )
     return {
         "id": defn.schedule_id,
-        "name": read_row.name if read_row is not None else f"local-schedule-{defn.schedule_id}",
+        "name": read_row.name if read_row is not None else f"{default_prefix}-{defn.schedule_id}",
         "description": None if read_row is None else read_row.description,
         "trigger_kind": defn.trigger_kind,
-        "target_agent_uuid": str(defn.wake.agent) if defn.wake else str(agent_uuid),
-        "target_alias": cluster_alias_for(defn.wake.agent) if defn.wake else alias,
-        "creator_agent_uuid": str(agent_uuid),
-        "creator_alias": alias,
+        "target_agent_uuid": target_uuid,
+        "target_alias": target_alias,
+        "creator_agent_uuid": creator_uuid,
+        "creator_alias": creator_alias,
         "message": None if defn.wake is None else defn.wake.content,
-        "run_at": None if defn.run_at is None else format_utc(defn.run_at),
+        "run_at": _opt_utc(defn.run_at),
         "cron_expr": defn.cron_expr,
         "interval_seconds": defn.interval_seconds,
         "timezone": defn.timezone,
         "timeout_seconds": defn.timeout_seconds,
-        "next_launch_at": None if defn.next_launch_at is None else format_utc(defn.next_launch_at),
+        "next_launch_at": _opt_utc(defn.next_launch_at),
         "enabled": defn.enabled,
         "status": read_row.status if read_row is not None else default_status,
         "last_error": (
@@ -289,33 +320,35 @@ def _format_local_schedule_row(
         "machine": local_node,
         "created_at": None if read_row is None else format_utc(read_row.created_at),
         "updated_at": None if read_row is None else format_utc(read_row.updated_at),
-        "source": "local_agent",
+        "source": source,
         "read_only": True,
     }
 
 
-def _read_agent_local_schedules(
-    writes: OwnerLocalWrites,
-    agent_uuid: UUID,
+def _read_schedules_from_conn(
+    conn: Connection,
+    *,
+    agent_uuid: UUID | None,
     alias: int | None,
+    generation: int,
     cluster_alias_for: Callable[[UUID], int | None],
     local_node: str,
+    source: str,
 ) -> list[dict[str, object]]:
-    with writes.local_turn_transaction(agent_uuid, write=False) as (conn, state):
-        definitions = read_owner_schedules(conn)
-        if not definitions:
-            return []
-        try:
-            facts = read_local_schedule_rows(
-                conn,
-                machine=local_node,
-                owner_agent_id=alias,
-                generation=state.placement.generation,
-                paused=False,
-            )
-            by_id = {row.id: row for row in facts.rows}
-        except (ScheduleReadUnavailableError, OperationalError, ValueError):
-            by_id = {}
+    definitions = read_owner_schedules(conn)
+    if not definitions:
+        return []
+    try:
+        facts = read_local_schedule_rows(
+            conn,
+            machine=local_node,
+            owner_agent_id=alias,
+            generation=generation,
+            paused=False,
+        )
+        by_id = {row.id: row for row in facts.rows}
+    except (ScheduleReadUnavailableError, OperationalError, ValueError):
+        by_id = {}
     return [
         _format_local_schedule_row(
             defn,
@@ -324,6 +357,7 @@ def _read_agent_local_schedules(
             alias=alias,
             cluster_alias_for=cluster_alias_for,
             local_node=local_node,
+            source=source,
         )
         for defn in definitions
     ]
@@ -338,13 +372,46 @@ def read_local_agent_schedules(
     out: list[dict[str, object]] = []
     for agent_uuid in sorted(provider_roster, key=str):
         alias = cluster_alias_for(agent_uuid)
-        with suppress(NotCurrentOwnerError, OperationalError, OSError):
+        with (
+            suppress(NotCurrentOwnerError, OperationalError, OSError),
+            writes.local_turn_transaction(agent_uuid, write=False) as (conn, state),
+        ):
             out.extend(
-                _read_agent_local_schedules(
-                    writes, agent_uuid, alias, cluster_alias_for, local_node
+                _read_schedules_from_conn(
+                    conn,
+                    agent_uuid=agent_uuid,
+                    alias=alias,
+                    generation=state.placement.generation,
+                    cluster_alias_for=cluster_alias_for,
+                    local_node=local_node,
+                    source="local_agent",
                 )
             )
     return out
+
+
+def read_local_machine_schedules(
+    writes: OwnerLocalWrites,
+    cluster_alias_for: Callable[[UUID], int | None],
+    local_node: str,
+) -> list[dict[str, object]]:
+    database = writes.node.node_database
+    if not database.is_file():
+        return []
+    with (
+        suppress(OperationalError, OSError, ValueError),
+        read_transaction(database, timeout_s=writes.node.timeout_s) as conn,
+    ):
+        return _read_schedules_from_conn(
+            conn,
+            agent_uuid=None,
+            alias=None,
+            generation=0,
+            cluster_alias_for=cluster_alias_for,
+            local_node=local_node,
+            source="machine",
+        )
+    return []
 
 
 class HostScheduleSubscriptionMixin:
@@ -381,14 +448,19 @@ class HostScheduleSubscriptionMixin:
             return str(resolved), self._cluster_alias_for(resolved)
         raise LookupError(f"Unknown target agent: {target}")
 
+    def _read_local_schedules(self) -> list[dict[str, object]]:
+        return [
+            *read_local_agent_schedules(
+                self.writes, self.provider_roster, self._cluster_alias_for, self.local_node
+            ),
+            *read_local_machine_schedules(self.writes, self._cluster_alias_for, self.local_node),
+        ]
+
     async def list_schedules(self) -> list[dict[str, object]]:
         def run() -> list[dict[str, object]]:
             with self.open_db(read_only=True) as conn:
                 ext_rows = [rec.to_wire() for rec in self.schedule_store.list_schedules(conn)]
-            local_rows = read_local_agent_schedules(
-                self.writes, self.provider_roster, self._cluster_alias_for, self.local_node
-            )
-            return [*ext_rows, *local_rows]
+            return [*ext_rows, *self._read_local_schedules()]
 
         return await asyncio.to_thread(run)
 
@@ -398,9 +470,7 @@ class HostScheduleSubscriptionMixin:
                 rec = self.schedule_store.get_schedule(conn, schedule_id)
                 if rec is not None:
                     return rec.to_wire()
-            for row in read_local_agent_schedules(
-                self.writes, self.provider_roster, self._cluster_alias_for, self.local_node
-            ):
+            for row in self._read_local_schedules():
                 if row.get("id") == schedule_id:
                     return row
             raise LookupError(f"Unknown schedule_id: {schedule_id}")
@@ -461,14 +531,14 @@ class HostScheduleSubscriptionMixin:
 
     async def manage_schedule(self, schedule_id: int, action: str) -> dict[str, object]:
         def run_update() -> tuple[ExternalScheduleRecord, bool]:
-            def local() -> list[dict[str, object]]:
-                return read_local_agent_schedules(
-                    self.writes, self.provider_roster, self._cluster_alias_for, self.local_node
-                )
-
             with self.open_db() as conn:
                 return sync_manage_external_schedule(
-                    conn, self.schedule_store, schedule_id, action, self.clock(), local
+                    conn,
+                    self.schedule_store,
+                    schedule_id,
+                    action,
+                    self.clock(),
+                    self._read_local_schedules,
                 )
 
         rec, run_now = await asyncio.to_thread(run_update)

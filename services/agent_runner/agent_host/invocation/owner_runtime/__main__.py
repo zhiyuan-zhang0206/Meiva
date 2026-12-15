@@ -194,6 +194,14 @@ def _harness_environment(
     return environment
 
 
+def build_schedule_environment(
+    environment: Mapping[str, str], *, home: Path, node: str
+) -> dict[str, str]:
+    schedule_environment = {key: value for key, value in environment.items() if key in _LOCAL_ENV}
+    schedule_environment.update(HOME=str(home), MEIVA_HOME=str(home), MEIVA_MACHINE_NAME=node)
+    return schedule_environment
+
+
 def _browser_listener(
     args: _OwnerArguments, *, home: Path, fallback_token_digest: str
 ) -> BrowserListenerConfig | None:
@@ -296,10 +304,7 @@ def main() -> None:
         environment = _harness_environment(
             config, user_home, os.environ, projection if managed else None
         )
-        schedule_environment = {
-            key: value for key, value in environment.items() if key in _LOCAL_ENV
-        }
-        schedule_environment.update(HOME=str(home), MEIVA_HOME=str(home))
+        schedule_environment = build_schedule_environment(environment, home=home, node=config.node)
         native = {}
         if any(entry.activate and entry.native is not None for entry in config.agents):
             from .native import native_graphs

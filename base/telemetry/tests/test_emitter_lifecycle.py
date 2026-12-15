@@ -321,3 +321,9 @@ def test_binding_reuses_only_joined_successful_owner() -> None:
 def test_binding_collects_original_failed_owner_before_replacement() -> None:
     child = _run_scenario("collect_failed_owner")
     assert child.returncode == 0, child.stderr
+
+
+def test_init_telemetry_with_machine_reader_skips_missing_dotenv_warning() -> None:
+    child = _run_scenario("init_without_dotenv")
+    assert child.returncode == 0, child.stderr
+    assert "no machine name could be read" not in child.stderr

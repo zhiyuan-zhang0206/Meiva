@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import sys
+import tempfile
 import threading
 import time
 from datetime import UTC, datetime
+from pathlib import Path
 
 from base import telemetry
 from base.api_contracts.agent_contract import EventSink
@@ -12,6 +14,7 @@ from base.log import logger
 from base.paths import meiva_home
 from base.telemetry.delivery.pipeline import EventPipeline
 from base.telemetry.delivery.receipts import Event
+from base.telemetry.delivery.state import process_state
 
 
 def _event() -> Event:
@@ -199,6 +202,22 @@ def collect_failed_owner() -> None:
     second.stop(timeout=1)
 
 
+def init_without_dotenv() -> None:
+    with tempfile.TemporaryDirectory() as raw_home:
+        pipe = telemetry.EventPipeline(now=system_clock().now, writer=lambda _batch: None)
+        try:
+            telemetry.init_telemetry(
+                home=Path(raw_home),
+                process="computer-mcp",
+                pipeline=pipe,
+                machine_reader=lambda: "codex-user",
+            )
+            assert process_state["machine"] == "codex-user"
+            assert process_state["machine_warned"] is False
+        finally:
+            assert pipe.stop(timeout=1).status is telemetry.DrainStatus.COMPLETED
+
+
 SCENARIOS = {
     "owned_writer": owned_writer,
     "cold_emit": cold_emit,
@@ -209,6 +228,7 @@ SCENARIOS = {
     "zero_sink_failure": zero_sink_failure,
     "reuse_joined_owner": reuse_joined_owner,
     "collect_failed_owner": collect_failed_owner,
+    "init_without_dotenv": init_without_dotenv,
 }
 
 if __name__ == "__main__":
