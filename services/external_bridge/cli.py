@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -14,11 +15,14 @@ from pydantic import BaseModel, ConfigDict
 
 from .core import (
     BridgeStateStore,
+    CommandRunner,
     ExternalBridgeConfig,
     ExternalBridgeService,
     LaunchdOptions,
     McpStreamableClient,
     install_launchd_plist,
+    launchctl_activation_command,
+    load_launchd_plist,
     plist_label,
 )
 from .providers import (
@@ -36,6 +40,9 @@ class BridgeCliContext:
     python_executable: str
     clock: Callable[[], datetime]
     make_uuid: Callable[[], str]
+    working_directory: Path | None = None
+    uid: int | None = None
+    run_command: CommandRunner | None = None
 
 
 class _ParsedBridgeArgs(BaseModel):
@@ -59,6 +66,7 @@ class _ParsedBridgeArgs(BaseModel):
     no_auto_display: bool = False
     from_end: bool = False
     install_launchd: bool = False
+    load: bool = False
     launch_agents_dir: Path | None = None
     working_directory: Path | None = None
 
@@ -126,6 +134,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Install a macOS LaunchAgent plist and exit without starting the loop.",
     )
     _ = parser.add_argument(
+        "--load",
+        action="store_true",
+        help="Bootstrap and kickstart the LaunchAgent via launchctl after --install-launchd.",
+    )
+    _ = parser.add_argument(
         "--launch-agents-dir", type=Path, help="Override ~/Library/LaunchAgents."
     )
     _ = parser.add_argument(
@@ -170,12 +183,54 @@ def _make_token_provider(args: _ParsedBridgeArgs, environ: Mapping[str, str]) ->
     raise ValueError("One of --token-file, --token, or MEIVA_MCP_TOKEN is required")
 
 
-def _install_launchd(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> Path:
+def _resolve_working_directory(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> Path | None:
+    if args.working_directory is not None:
+        return args.working_directory
+    if ctx.working_directory is not None:
+        return ctx.working_directory
+    pkg_root = Path(__file__).resolve().parents[2]
+    if (pkg_root / "services" / "external_bridge").is_dir():
+        return pkg_root
+    return None
+
+
+def _resolve_pythonpath(working_directory: Path | None, ctx: BridgeCliContext) -> str | None:
+    pkg_root = Path(__file__).resolve().parents[2]
+    repo_root: Path | None = None
+    if (
+        working_directory is not None
+        and (working_directory / "services" / "external_bridge").is_dir()
+    ):
+        repo_root = working_directory
+    elif (pkg_root / "services" / "external_bridge").is_dir():
+        repo_root = pkg_root
+    elif working_directory is not None:
+        repo_root = working_directory
+    existing = ctx.environ.get("PYTHONPATH", "").strip()
+    if repo_root is None:
+        return existing or None
+    root_str = str(repo_root)
+    if not existing:
+        return root_str
+    parts = [part for part in existing.split(os.pathsep) if part]
+    if root_str in parts:
+        return existing
+    return os.pathsep.join([root_str, *parts])
+
+
+def _install_launchd(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> tuple[Path, str]:
     if args.token_file is None:
         raise ValueError("--install-launchd requires --token-file")
     agent_id: int | str = (
         args.agent_alias if args.agent_alias is not None else _resolve_client_name(args)
     )
+    explicit_client = args.client_name.strip() if args.client_name else ""
+    client_name: str | None = (
+        explicit_client or None if args.agent_alias is not None else _resolve_client_name(args)
+    )
+    label_arg = args.label.strip() if args.label and args.label.strip() else None
+    working_directory = _resolve_working_directory(args, ctx)
+    pythonpath = _resolve_pythonpath(working_directory, ctx)
     launch_dir = args.launch_agents_dir or (ctx.home_dir / "Library" / "LaunchAgents")
     options = LaunchdOptions(
         python_executable=ctx.python_executable,
@@ -185,12 +240,16 @@ def _install_launchd(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> Path:
         agent_id=agent_id,
         session_id=args.session_id,
         state_dir=args.state_dir,
+        client_name=client_name,
+        label=label_arg,
         transcript_path=args.transcript_path,
         endpoint=args.ls_address,
-        working_directory=args.working_directory,
+        working_directory=working_directory,
+        pythonpath=pythonpath,
         start_from_end=args.from_end,
     )
-    return install_launchd_plist(options, launch_agents_dir=launch_dir)
+    target = install_launchd_plist(options, launch_agents_dir=launch_dir)
+    return target, plist_label(args.provider, agent_id)
 
 
 async def _run_service_async(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
@@ -242,13 +301,27 @@ async def _run_service_async(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> 
 def run_cli(argv: Sequence[str], *, ctx: BridgeCliContext) -> int:
     ns = build_parser().parse_args(list(argv))
     args = _ParsedBridgeArgs.model_validate(vars(ns))
+    if args.load and not args.install_launchd:
+        raise ValueError("--load requires --install-launchd")
     if args.install_launchd:
-        target = _install_launchd(args, ctx)
-        agent_id: int | str = (
-            args.agent_alias if args.agent_alias is not None else _resolve_client_name(args)
+        target, label = _install_launchd(args, ctx)
+        if args.load:
+            if ctx.uid is None or ctx.run_command is None:
+                raise RuntimeError("--load requires uid and run_command in BridgeCliContext")
+            service_target = load_launchd_plist(
+                target,
+                label=label,
+                uid=ctx.uid,
+                run_command=ctx.run_command,
+            )
+            _ = sys.stdout.write(
+                f"Installed and loaded LaunchAgent {label} ({service_target}) at {target}\n"
+            )
+            return 0
+        activation_cmd = launchctl_activation_command(target, label, uid=ctx.uid)
+        _ = sys.stdout.write(
+            f"Installed LaunchAgent {label} at {target}\nTo load: {activation_cmd}\n"
         )
-        label = plist_label(args.provider, agent_id)
-        _ = sys.stdout.write(f"Installed LaunchAgent {label} at {target}\n")
         return 0
     asyncio.run(_run_service_async(args, ctx))
     return 0

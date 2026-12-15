@@ -43,7 +43,7 @@ python -m services.external_bridge \
   --from-end
 ```
 
-Install a macOS LaunchAgent (`io.meiva.bridge.<provider>.<agent_id>.plist`):
+Install a macOS LaunchAgent (`io.meiva.bridge.<provider>.<agent_id>.plist`), setting `WorkingDirectory`, `PYTHONPATH`, and `PYTHONUNBUFFERED=1` automatically, and optionally bootstrap/kickstart it immediately with `--load`:
 
 ```bash
 python -m services.external_bridge \
@@ -51,10 +51,17 @@ python -m services.external_bridge \
   --mcp-url https://meiva.example.com/mcp \
   --token-file ~/.config/meiva/mcp-token \
   --agent-alias 12 \
+  --client-name agy-12 \
+  --label "AGY #12" \
   --session-id <antigravity-conversation-id> \
   --state-dir ~/.local/state/meiva-bridge/agy-12 \
-  --install-launchd
+  --from-end \
+  --install-launchd \
+  --load
 ```
+
+Without `--load`, `--install-launchd` writes the plist and prints the exact
+`launchctl bootout` / `bootstrap` / `kickstart -k` command for `gui/<uid>/<label>`.
 
 See [External MCP README](../agent_runner/external_mcp/README.md) for server
 endpoints and the `report_work_steps` contract.
