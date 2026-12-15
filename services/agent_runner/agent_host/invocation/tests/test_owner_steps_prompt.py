@@ -78,10 +78,34 @@ def test_provider_instructions_advertise_set_steps_only_when_enabled(tmp_path: P
         ).config.developer_instructions
         or ""
     )
-    assert "meiva.ui.set_steps" in (
+    assert USER_MESSAGE_STEPS_REMINDER not in (
+        open_owner_codex_session(
+            cfg_disabled, clock, live_reply=False
+        ).config.developer_instructions
+        or ""
+    )
+    enabled_instructions = (
         open_owner_codex_session(cfg_enabled, clock, live_reply=False).config.developer_instructions
         or ""
     )
+    assert "meiva.ui.set_steps" in enabled_instructions
+    assert USER_MESSAGE_STEPS_REMINDER in enabled_instructions
+
+    cfg_hidden = OwnerHarnessConfig(
+        Harness.CODEX,
+        tmp_path,
+        {"HOME": str(tmp_path)},
+        exe,
+        tmp_path,
+        tools=enabled,
+        display_to_user=False,
+    )
+    hidden_instructions = (
+        open_owner_codex_session(cfg_hidden, clock, live_reply=False).config.developer_instructions
+        or ""
+    )
+    assert "meiva.ui.set_steps" not in hidden_instructions
+    assert USER_MESSAGE_STEPS_REMINDER not in hidden_instructions
 
 
 async def test_owner_harness_prepare_input_injects_steps_reminders_and_context(
@@ -138,7 +162,7 @@ async def test_owner_harness_prepare_input_injects_steps_reminders_and_context(
         None,
     )
     prompt_fresh = await adapter._prepare_input(user_req, visible_cfg, fresh_session=True)
-    assert USER_MESSAGE_STEPS_REMINDER in prompt_fresh.text
+    assert USER_MESSAGE_STEPS_REMINDER not in prompt_fresh.text
     assert "Audit routes" in prompt_fresh.text
     assert "Need sign-off" in prompt_fresh.text
     assert STEPS_COMPACT_REMINDER in prompt_fresh.text

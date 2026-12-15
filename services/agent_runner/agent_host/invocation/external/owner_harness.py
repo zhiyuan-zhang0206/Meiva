@@ -16,11 +16,7 @@ from base.agents.messages.quote import owner_chat_quote, quoted_context
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RULE
 from base.agents.to_user.steps.model import EMPTY_STEPS, AgentSteps
 from base.agents.to_user.steps.owner_store import read_agent_steps
-from base.agents.to_user.steps.render import (
-    STEPS_COMPACT_REMINDER,
-    USER_MESSAGE_STEPS_REMINDER,
-    steps_context_text,
-)
+from base.agents.to_user.steps.render import STEPS_COMPACT_REMINDER, steps_context_text
 from base.agents.upload_delivery.owner_attachments import (
     WORKSPACE_REPLY_INSTRUCTION,
     AttachmentInfo,
@@ -257,18 +253,6 @@ class OwnerHarnessAdapter:
             steps = await asyncio.to_thread(self._read_steps, inbound.receipt.agent)
             if rendered := steps_context_text(steps):
                 steps_context = f"{rendered}\n\n{STEPS_COMPACT_REMINDER}"
-        is_human_user = (
-            inbound.receipt.principal.value == "user"
-            or inbound.receipt.principal.value.startswith("operator:")
-        )
-        steps_reminder = (
-            USER_MESSAGE_STEPS_REMINDER
-            if is_human_user
-            and config.display_to_user
-            and config.tools is not None
-            and config.tools.may_set_steps
-            else None
-        )
         return _owner_input(
             config,
             inbound.receipt.inbox_operation_id,
@@ -277,7 +261,6 @@ class OwnerHarnessAdapter:
             images=images,
             handoff_context=handoff,
             steps_context=steps_context,
-            steps_reminder=steps_reminder,
         )
 
     def _steering(
@@ -606,7 +589,6 @@ def _owner_input(
     images: tuple[ImageBlock, ...],
     handoff_context: str | None = None,
     steps_context: str | None = None,
-    steps_reminder: str | None = None,
 ) -> HarnessInput:
     if steps_context is not None:
         content = f"{steps_context}\n\n{content}"
@@ -616,8 +598,6 @@ def _owner_input(
         content = f"{REPLY_VISIBILITY_RULE}\n{WORKSPACE_REPLY_INSTRUCTION}\n\n{content}"
     elif has_attachments:
         content = f"{WORKSPACE_REPLY_INSTRUCTION}\n\n{content}"
-    if steps_reminder is not None:
-        content = f"{content}\n\n{steps_reminder}"
     return HarnessInput.of(key, content, images)
 
 
