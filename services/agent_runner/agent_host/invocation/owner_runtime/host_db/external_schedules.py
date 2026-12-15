@@ -68,7 +68,7 @@ def _cell_trigger(value: object) -> Literal["at", "cron", "every"]:
 
 _COLUMNS = (
     "id, name, description, trigger_kind, target_agent_uuid, target_alias, "
-    "owner_agent_uuid, owner_alias, message, run_at, cron_expr, interval_seconds, "
+    "creator_agent_uuid, creator_alias, message, run_at, cron_expr, interval_seconds, "
     "timezone, timeout_seconds, next_launch_at, enabled, status, last_error, "
     "machine, created_at, updated_at"
 )
@@ -82,8 +82,8 @@ class ExternalScheduleRecord:
     trigger_kind: Literal["at", "cron", "every"]
     target_agent_uuid: str
     target_alias: int | None
-    owner_agent_uuid: str | None
-    owner_alias: int | None
+    creator_agent_uuid: str | None
+    creator_alias: int | None
     message: str
     run_at: str | None
     cron_expr: str | None
@@ -108,8 +108,8 @@ class ExternalScheduleRecord:
             trigger_kind=_cell_trigger(row[3]),
             target_agent_uuid=_cell_str(row[4]),
             target_alias=_cell_opt_int(row[5]),
-            owner_agent_uuid=_cell_opt_str(row[6]),
-            owner_alias=_cell_opt_int(row[7]),
+            creator_agent_uuid=_cell_opt_str(row[6]),
+            creator_alias=_cell_opt_int(row[7]),
             message=_cell_str(row[8]),
             run_at=_cell_opt_str(row[9]),
             cron_expr=_cell_opt_str(row[10]),
@@ -133,8 +133,8 @@ class ExternalScheduleRecord:
             "trigger_kind": self.trigger_kind,
             "target_agent_uuid": self.target_agent_uuid,
             "target_alias": self.target_alias,
-            "owner_agent_uuid": self.owner_agent_uuid,
-            "owner_alias": self.owner_alias,
+            "creator_agent_uuid": self.creator_agent_uuid,
+            "creator_alias": self.creator_alias,
             "message": self.message,
             "run_at": self.run_at,
             "cron_expr": self.cron_expr,
@@ -197,8 +197,8 @@ class ExternalScheduleStore:
         trigger_kind: str,
         target_agent_uuid: str,
         target_alias: int | None,
-        owner_agent_uuid: str | None,
-        owner_alias: int | None,
+        creator_agent_uuid: str | None = None,
+        creator_alias: int | None = None,
         message: str | None,
         script: str | None = None,
         run_at: str | None = None,
@@ -239,7 +239,7 @@ class ExternalScheduleStore:
             """
             INSERT INTO external_schedules (
                 name, description, trigger_kind, target_agent_uuid, target_alias,
-                owner_agent_uuid, owner_alias, message, run_at, cron_expr, interval_seconds,
+                creator_agent_uuid, creator_alias, message, run_at, cron_expr, interval_seconds,
                 timezone, timeout_seconds, next_launch_at, enabled, status, last_error,
                 machine, created_at, updated_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
@@ -250,8 +250,8 @@ class ExternalScheduleStore:
                 kind,
                 target_agent_uuid,
                 target_alias,
-                owner_agent_uuid,
-                owner_alias,
+                creator_agent_uuid,
+                creator_alias,
                 message,
                 norm_run_at,
                 norm_cron,
@@ -280,7 +280,7 @@ class ExternalScheduleStore:
             conn.execute(
                 """
                 SELECT id, name, description, trigger_kind, target_agent_uuid, target_alias,
-                       owner_agent_uuid, owner_alias, message, run_at, cron_expr, interval_seconds,
+                       creator_agent_uuid, creator_alias, message, run_at, cron_expr, interval_seconds,
                        timezone, timeout_seconds, next_launch_at, enabled, status, last_error,
                        machine, created_at, updated_at
                 FROM external_schedules WHERE id = ?
@@ -295,7 +295,7 @@ class ExternalScheduleStore:
             conn.execute(
                 """
                 SELECT id, name, description, trigger_kind, target_agent_uuid, target_alias,
-                       owner_agent_uuid, owner_alias, message, run_at, cron_expr, interval_seconds,
+                       creator_agent_uuid, creator_alias, message, run_at, cron_expr, interval_seconds,
                        timezone, timeout_seconds, next_launch_at, enabled, status, last_error,
                        machine, created_at, updated_at
                 FROM external_schedules ORDER BY id ASC
@@ -372,7 +372,7 @@ class ExternalScheduleStore:
             conn.execute(
                 """
                 SELECT id, name, description, trigger_kind, target_agent_uuid, target_alias,
-                       owner_agent_uuid, owner_alias, message, run_at, cron_expr, interval_seconds,
+                       creator_agent_uuid, creator_alias, message, run_at, cron_expr, interval_seconds,
                        timezone, timeout_seconds, next_launch_at, enabled, status, last_error,
                        machine, created_at, updated_at
                 FROM external_schedules

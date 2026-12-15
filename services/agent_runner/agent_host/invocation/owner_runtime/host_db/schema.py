@@ -5,7 +5,7 @@ from typing import Final, TypeGuard
 
 from base.host.boundary.untyped import object_sequence
 
-HOST_SCHEMA_VERSION: Final[int] = 7
+HOST_SCHEMA_VERSION: Final[int] = 8
 
 _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
     """
@@ -309,8 +309,8 @@ _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
         trigger_kind TEXT NOT NULL CHECK (trigger_kind IN ('at', 'cron', 'every')),
         target_agent_uuid TEXT NOT NULL,
         target_alias INTEGER,
-        owner_agent_uuid TEXT,
-        owner_alias INTEGER,
+        creator_agent_uuid TEXT,
+        creator_alias INTEGER,
         message TEXT NOT NULL,
         run_at TEXT,
         cron_expr TEXT,
@@ -440,6 +440,22 @@ def _migrate_external_agents_v5_to_v6(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migrate_external_schedules_v7_to_v8(conn: sqlite3.Connection) -> None:
+    sched_cols = _table_columns(conn, "external_schedules")
+    if "owner_agent_uuid" in sched_cols and "creator_agent_uuid" not in sched_cols:
+        _ = conn.execute(
+            "ALTER TABLE external_schedules RENAME COLUMN owner_agent_uuid TO creator_agent_uuid"
+        )
+    elif "creator_agent_uuid" not in sched_cols:
+        _ = conn.execute("ALTER TABLE external_schedules ADD COLUMN creator_agent_uuid TEXT")
+    if "owner_alias" in sched_cols and "creator_alias" not in sched_cols:
+        _ = conn.execute(
+            "ALTER TABLE external_schedules RENAME COLUMN owner_alias TO creator_alias"
+        )
+    elif "creator_alias" not in sched_cols:
+        _ = conn.execute("ALTER TABLE external_schedules ADD COLUMN creator_alias INTEGER")
+
+
 def ensure_host_schema(
     conn: sqlite3.Connection, *, applied_at: str = "1970-01-01T00:00:00Z"
 ) -> int:
@@ -448,6 +464,7 @@ def ensure_host_schema(
     ext_pks = _table_pk_columns(conn, "external_agents")
     if ext_pks.get("alias") == 1 or ext_pks.get("uuid") == 0:
         _migrate_external_agents_v5_to_v6(conn)
+    _migrate_external_schedules_v7_to_v8(conn)
     reply_cols = _table_columns(conn, "external_agent_replies")
     if "suggestions_json" not in reply_cols:
         _ = conn.execute(

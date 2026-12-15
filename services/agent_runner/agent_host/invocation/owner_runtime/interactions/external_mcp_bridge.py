@@ -42,7 +42,7 @@ from ..peer.owner_status import LiveOwnerStatusPeer
 from .external_host_state import (
     HostScheduleSubscriptionMixin,
     HostSyncMixin,
-    cluster_owner_node,
+    cluster_host_node,
     configured_agent_maps,
     external_sender_context,
     read_cluster_running_inbox,
@@ -157,8 +157,8 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
     def _read_cluster_running_inbox(self, agent: UUID) -> tuple[int, int] | None:
         return read_cluster_running_inbox(self.writes, agent)
 
-    def _cluster_owner_node(self, cluster_uuid: UUID) -> str | None:
-        return cluster_owner_node(self.writes, lambda: self.open_db(read_only=True), cluster_uuid)
+    def _cluster_host_node(self, cluster_uuid: UUID) -> str | None:
+        return cluster_host_node(self.writes, lambda: self.open_db(read_only=True), cluster_uuid)
 
     def _deliver_external_record(
         self,
@@ -550,10 +550,10 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
             }
         if resolved is None:
             raise LookupError(f"Unknown target agent: {target}")
-        owner_node = await asyncio.to_thread(self._cluster_owner_node, resolved)
+        host_node = await asyncio.to_thread(self._cluster_host_node, resolved)
         return await cluster_get_status(
             cluster_uuid=resolved,
-            owner_node=owner_node,
+            host_node=host_node,
             local_node=self.local_node,
             alias=self._cluster_alias_for(resolved),
             read_running=self._read_cluster_running_inbox,
@@ -579,10 +579,10 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
             }
         if resolved is None:
             raise LookupError(f"Unknown target agent: {target}")
-        owner_node = await asyncio.to_thread(self._cluster_owner_node, resolved)
+        host_node = await asyncio.to_thread(self._cluster_host_node, resolved)
         return await cluster_get_last_message(
             cluster_uuid=resolved,
-            owner_node=owner_node,
+            host_node=host_node,
             local_node=self.local_node,
             alias=self._cluster_alias_for(resolved),
             turns=self.turns,
@@ -621,7 +621,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
             )
         if resolved is None:
             raise LookupError(f"Unknown target agent: {to}")
-        owner_node = await asyncio.to_thread(self._cluster_owner_node, resolved)
+        host_node = await asyncio.to_thread(self._cluster_host_node, resolved)
         return await cluster_send_message(
             writes=self.writes,
             host_deliver=self.host_deliver,
@@ -629,7 +629,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
             local_anchor=next(iter(self.provider_roster), None),
             local_node=self.local_node,
             cluster_uuid=resolved,
-            owner_node=owner_node,
+            host_node=host_node,
             alias=self._cluster_alias_for(resolved),
             principal=principal,
             op_key=op_key,
@@ -664,12 +664,12 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
     ) -> dict[str, object]:
         resolved = await asyncio.to_thread(self.resolve_target, target)
         if isinstance(resolved, UUID):
-            owner_node = await asyncio.to_thread(self._cluster_owner_node, resolved)
+            host_node = await asyncio.to_thread(self._cluster_host_node, resolved)
             return await cluster_interrupt_agent(
                 writes=self.writes,
                 turns=self.turns,
                 cluster_uuid=resolved,
-                owner_node=owner_node,
+                host_node=host_node,
                 local_node=self.local_node,
                 alias=self._cluster_alias_for(resolved),
                 read_running=self._read_cluster_running_inbox,
