@@ -760,3 +760,32 @@ def test_raw_sdk_round_uses_registered_machine_and_agent_without_gateway(tmp_pat
         }
         with read_transaction(source, timeout_s=2) as conn:
             assert not read_inbound_facts(conn, OTHER_AGENT, after_id=0, limit=8)
+
+
+def test_machine_schedule_subprocess_receives_node_machine_name(tmp_path: Path) -> None:
+    home, work = tmp_path / "home", tmp_path / "original-schedules"
+    probe_file = work / "52" / "observed.json"
+    probe_script = (
+        "import json\nfrom os import environ\nfrom pathlib import Path\n"
+        "from base.telemetry.delivery.state import process_state\n"
+        "from meiva.boot import bind_sdk_identity\n"
+        "bind_sdk_identity(Path(environ['MEIVA_HOME']))\n"
+        f"Path({str(probe_file)!r}).write_text(json.dumps({{\n"
+        "    'env_machine': environ.get('MEIVA_MACHINE_NAME'),\n"
+        "    'bound_machine': process_state['machine'],\n"
+        "    'warned': process_state['machine_warned'],\n"
+        "}))\n"
+    )
+    definition = _definition(work, 52, _DUE_SLOT, "at").model_copy(update={"script": probe_script})
+    port = _create_node(home, work, (definition,), ())
+    db = home / "state" / "host.db"
+    with _start(home) as process:
+        _ready(port, process, home)
+        for _ in range(160):
+            if _check_slots(db, (OccurrenceKey("52", _DUE_SLOT),), completed=True):
+                break
+            sleep(0.05)
+        else:
+            raise AssertionError((home / "runtime.log").read_text())
+    observed = TypeAdapter(dict[str, object]).validate_json(probe_file.read_text())
+    assert observed == {"env_machine": _OWNER, "bound_machine": _OWNER, "warned": False}
