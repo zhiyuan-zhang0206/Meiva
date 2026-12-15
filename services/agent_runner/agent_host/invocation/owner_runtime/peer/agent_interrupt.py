@@ -23,7 +23,8 @@ def interrupt_intent(
             ) STRICT
             """)
         _ = conn.execute(
-            "INSERT INTO owner_interrupt_intents VALUES (?, ?, ?, ?, ?) "
+            "INSERT INTO owner_interrupt_intents "
+            "(operation_key, target, digest, generation, inbox_id) VALUES (?, ?, ?, ?, ?) "
             "ON CONFLICT(operation_key) DO NOTHING",
             (key, str(target), digest, selection.generation, selection.inbox_id),
         )

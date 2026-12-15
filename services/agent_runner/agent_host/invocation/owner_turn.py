@@ -311,7 +311,8 @@ class OwnerTurnExecutor:
                     ) STRICT
                     """)
                 _ = conn.execute(
-                    "INSERT INTO owner_interrupt_results VALUES (?, ?)",
+                    "INSERT INTO owner_interrupt_results (reason_inbox_id, stopped_inbox_id) "
+                    "VALUES (?, ?)",
                     (inbox_id, None if stopped is None else stopped.inbox_id),
                 )
                 result = stopped is not None

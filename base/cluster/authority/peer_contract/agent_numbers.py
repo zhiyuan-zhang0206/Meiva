@@ -66,7 +66,8 @@ class AgentNumberStore:
             f"{self.node}:{self.source.source_sha256}:{self.source.alias(self.node, 0)}".encode()
         )
         _ = conn.execute(
-            "INSERT INTO owner_agent_number_head VALUES (1, ?, 0) ON CONFLICT DO NOTHING",
+            "INSERT INTO owner_agent_number_head (singleton, namespace, next_ordinal) "
+            "VALUES (1, ?, 0) ON CONFLICT DO NOTHING",
             (namespace,),
         )
         row = object_of(
@@ -115,7 +116,8 @@ class AgentNumberStore:
         if agent.version != 7:
             raise PeerContractError("Agent number allocation requires a UUIDv7 birth")
         _ = conn.execute(
-            "INSERT INTO owner_agent_numbers VALUES (?, ?, ?, ?)",
+            "INSERT INTO owner_agent_numbers (operation_digest, intent_digest, agent, alias) "
+            "VALUES (?, ?, ?, ?)",
             (operation_digest, intent_digest, str(agent), alias),
         )
         return AgentNumberReservation(agent, alias)
@@ -132,7 +134,7 @@ class AgentNumberStore:
         if existing_alias is not None or existing_agent is not None:
             raise AgentNumberConflictError("Remote Agent number conflicts with an existing binding")
         _ = conn.execute(
-            "INSERT INTO owner_remote_agent_numbers VALUES (?, ?)",
+            "INSERT INTO owner_remote_agent_numbers (agent, alias) VALUES (?, ?)",
             (str(agent), alias),
         )
 

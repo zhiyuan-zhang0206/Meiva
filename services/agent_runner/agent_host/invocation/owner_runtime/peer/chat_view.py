@@ -82,13 +82,13 @@ def _write_visibility(conn: Connection, key: str, *, hidden: bool) -> None:
         ) STRICT
         """)
     result = conn.execute(
-        "INSERT INTO operator_chat_visibility_receipts VALUES (?, ?) "
+        "INSERT INTO operator_chat_visibility_receipts (operation_key, hidden) VALUES (?, ?) "
         "ON CONFLICT(operation_key) DO NOTHING",
         (key, int(hidden)),
     )
     if result.rowcount == 1:
         _ = conn.execute(
-            "INSERT INTO operator_chat_visibility VALUES (1, ?) "
+            "INSERT INTO operator_chat_visibility (singleton, hidden) VALUES (1, ?) "
             "ON CONFLICT(singleton) DO UPDATE SET hidden = excluded.hidden",
             (int(hidden),),
         )

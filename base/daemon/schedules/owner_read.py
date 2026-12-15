@@ -97,10 +97,14 @@ def seed_owner_schedule_reads(
         _verify_seed_replay(conn, entries)
         return
     _ = conn.executemany(
-        "INSERT INTO owner_schedule_read_entries VALUES (?,?)",
+        "INSERT INTO owner_schedule_read_entries (schedule_id, payload) VALUES (?,?)",
         ((row.id, row.model_dump_json()) for row in entries),
     )
-    _ = conn.execute("INSERT INTO owner_schedule_read_scope VALUES (1,?,?,?,1)", identity)
+    _ = conn.execute(
+        "INSERT INTO owner_schedule_read_scope "
+        "(singleton, machine, owner_agent_id, generation, revision) VALUES (1,?,?,?,1)",
+        identity,
+    )
 
 
 def _seed_fact(definition: OwnerScheduleDefinition, seed: ScheduleReadSeed) -> _Stored:

@@ -178,7 +178,9 @@ def record_schedule_admission(
         raise ScheduleReadUnavailableError("schedule read scope differs from admitted generation")
     admitted = canonical_nominal_fire_at(admitted_at)
     _ = conn.execute(
-        "INSERT INTO owner_schedule_read_runtime VALUES (?, ?, ?, ?, NULL, NULL)",
+        "INSERT INTO owner_schedule_read_runtime "
+        "(schedule_id, nominal_fire_at, generation, admitted_at, finished_at, outcome) "
+        "VALUES (?, ?, ?, ?, NULL, NULL)",
         (*key.as_tuple(), generation, admitted.isoformat()),
     )
 

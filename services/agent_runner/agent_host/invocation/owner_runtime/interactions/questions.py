@@ -115,7 +115,8 @@ def _record(
     conn: Connection, generation: int, action: str, key: OperationKey, digest: str, result: bytes
 ) -> None:
     _ = conn.execute(
-        "INSERT INTO owner_question_operations VALUES(?, ?, ?, ?, ?)",
+        "INSERT INTO owner_question_operations "
+        "(generation, action, operation_key, digest, result) VALUES (?, ?, ?, ?, ?)",
         (generation, action, key.value, digest, result.decode()),
     )
 

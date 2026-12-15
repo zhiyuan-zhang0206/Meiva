@@ -177,7 +177,7 @@ class RuntimeStore:
             else:
                 _ = conn.execute(
                     """
-                    INSERT INTO owner_runtime_overrides VALUES (?, ?, ?)
+                    INSERT INTO owner_runtime_overrides (agent, pin, switched) VALUES (?, ?, ?)
                     ON CONFLICT(agent) DO UPDATE SET pin = excluded.pin, switched = excluded.switched
                 """,
                     (str(agent), None if pin is None else pin.model_dump_json(), int(switched)),

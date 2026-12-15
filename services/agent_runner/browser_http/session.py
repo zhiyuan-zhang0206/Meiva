@@ -181,7 +181,14 @@ class _SessionStore:
             return (
                 conn.execute(
                     """
-                INSERT INTO browser_sessions
+                INSERT INTO browser_sessions (
+                    browser_origin,
+                    token_sha256,
+                    bearer_digest,
+                    created_at_wall_s,
+                    expires_at_wall_s,
+                    idle_expires_at_wall_s
+                )
                 SELECT ?, ?, ?, ?, ?, ?
                 WHERE (SELECT COUNT(*) FROM browser_sessions) < ?
                 """,

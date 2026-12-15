@@ -208,7 +208,7 @@ def record_directory_activity(conn: Connection, happened_at: datetime) -> None:
         """)
     _ = conn.execute(
         """
-        INSERT INTO owner_directory_activity VALUES (1, 1, ?)
+        INSERT INTO owner_directory_activity (singleton, revision, last_active_at) VALUES (1, 1, ?)
         ON CONFLICT(singleton) DO UPDATE SET
             revision = revision + 1, last_active_at = max(last_active_at, excluded.last_active_at)
         """,
