@@ -7,6 +7,7 @@ import httpx
 from pydantic import JsonValue, TypeAdapter
 
 from base.api_contracts.status import (
+    LiveOwnerUsage,
     LiveSubscriptionBalances,
     SubscriptionBalance,
     SubscriptionWindow,
@@ -20,6 +21,14 @@ from gateway.http.tests.node_fixture import (
     serve_fixture,
     start_gateway,
     start_owner,
+)
+from services.agent_runner.agent_host.invocation.owner_runtime.host_db import (
+    UsageHourlyInput,
+    ensure_host_db,
+    format_utc_us,
+    host_db_connection,
+    hour_utc_str,
+    sync_local_usage_hours,
 )
 
 _PARAMETERS: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
@@ -120,7 +129,7 @@ def _balances_ready(response: httpx.Response) -> bool:
     if response.status_code != 200:
         return False
     parsed = LiveSubscriptionBalances.model_validate_json(response.content)
-    return len(parsed.entries) == 4 and "laptop-air" in parsed.unavailable_nodes
+    return len(parsed.entries) == 4 and set(parsed.unavailable_nodes) == {"laptop-air"}
 
 
 def _assert_balances_payload(result: httpx.Response, fixture: SubscriptionBalance) -> None:
@@ -191,3 +200,106 @@ async def test_subscription_balances_follow_signed_owners_without_agent_history(
             f"http://127.0.0.1:{air_peer}/owner-local/balances-peer", json={}
         )
         assert refused.status_code == 401
+
+
+async def test_cluster_usage_and_replicated_balances_sync_via_host_db(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    mini, air = tmp_path.resolve() / "mini", tmp_path.resolve() / "air"
+    mini.mkdir()
+    air.mkdir()
+    mini_port, mini_peer, air_port, air_peer, air_gateway = (
+        unused_tcp_port_factory() for _ in range(5)
+    )
+    mc = _owner_profile(mini, "mini", mini_port, mini_peer, {"air": f"http://127.0.0.1:{air_peer}"})
+    ac = _owner_profile(air, "air", air_port, air_peer, {"mini": f"http://127.0.0.1:{mini_peer}"})
+    _quota_config(ac, (("antigravity-388", "antigravity"),))
+
+    async with (
+        serve_fixture(air, "owner.log", partial(start_owner, air, ac)),
+        serve_fixture(air, "gateway.log", partial(start_gateway, air, air_gateway, air_port)),
+        httpx.AsyncClient(
+            base_url=f"http://127.0.0.1:{air_gateway}",
+            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+            trust_env=False,
+        ) as client,
+    ):
+        probe = await get_when(
+            client, "/api/node/status/usage?hours=1", lambda r: r.status_code == 200
+        )
+        now = LiveOwnerUsage.model_validate_json(probe.content).as_of
+        hour_str = hour_utc_str(now)
+        now_str = format_utc_us(now)
+
+        mini_db = ensure_host_db(mini / "state")
+        with host_db_connection(mini_db) as conn:
+            _ = sync_local_usage_hours(
+                conn,
+                host="mini",
+                hours=(hour_str,),
+                rows=(
+                    UsageHourlyInput(
+                        host="mini",
+                        hour_utc=hour_str,
+                        provider="anthropic",
+                        model="claude-sonnet-4-5",
+                        input_tokens=1000,
+                        output_tokens=200,
+                        cache_read_tokens=500,
+                        cache_write_tokens=0,
+                        cache_metered_input_tokens=1000,
+                        cost_usd=0.0,
+                        subscription_cost_usd=0.85,
+                        request_count=2,
+                        updated_at=now_str,
+                    ),
+                ),
+                updated_at=now_str,
+            )
+        synthetic = SubscriptionBalance(
+            node="mini",
+            provider="antigravity",
+            account="antigravity",
+            observed_at=now - timedelta(hours=1),
+            expires_at=now - timedelta(minutes=30),
+            windows=(SubscriptionWindow(group="gemini", name="session", remaining_percent=62.5),),
+        )
+        write_private_bytes(
+            mini / "subscription-balances" / "antigravity-antigravity.json",
+            synthetic.model_dump_json().encode(),
+        )
+
+        async with serve_fixture(mini, "owner.log", partial(start_owner, mini, mc)):
+            usage_reply = await get_when(
+                client,
+                "/api/node/status/usage?hours=1",
+                lambda r: (
+                    r.status_code == 200
+                    and LiveOwnerUsage.model_validate_json(r.content).tokens is not None
+                ),
+            )
+            usage = LiveOwnerUsage.model_validate_json(usage_reply.content)
+            assert usage.tokens is not None
+            assert (usage.tokens.input, usage.tokens.output, usage.tokens.cache_hit_pct) == (
+                1000,
+                200,
+                50.0,
+            )
+            assert usage.subscription_cost_usd == 0.85
+            assert usage.cost_usd == 0.0
+
+            bal_reply = await get_when(
+                client,
+                "/api/node/status/balances",
+                lambda r: (
+                    r.status_code == 200
+                    and any(
+                        e.account == "antigravity-388" and e.node == "mini"
+                        for e in LiveSubscriptionBalances.model_validate_json(r.content).entries
+                    )
+                ),
+            )
+            balances = LiveSubscriptionBalances.model_validate_json(bal_reply.content)
+            [entry] = [e for e in balances.entries if e.account == "antigravity-388"]
+            assert entry.node == "mini"
+            assert entry.windows[0].remaining_percent == 62.5

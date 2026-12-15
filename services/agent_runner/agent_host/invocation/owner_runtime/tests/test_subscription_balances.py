@@ -1,9 +1,11 @@
 import asyncio
 import stat
+import sys
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from shlex import quote
 from typing import cast
 
 from base.api_contracts.status import (
@@ -66,7 +68,7 @@ async def test_antigravity_cli_probe_refreshes_and_replaces_expired_peer_placeho
     agy_home = tmp_path.resolve() / "agy-home"
     agy_home.mkdir(mode=0o755)
     fake_agy = tmp_path.resolve() / "fake-agy"
-    fake_agy.write_text(
+    _ = fake_agy.write_text(
         "#!/bin/sh\n"
         'printf \'{"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":['
         '{"name":"Gemini Models","buckets":[{"window":"weekly","remaining_fraction":0.812,"reset_time":"2026-12-20T03:54:47Z"},'
@@ -325,3 +327,114 @@ async def test_read_balances_is_instant_when_peer_hangs_and_uses_background_cach
     ]
     assert second.unavailable_nodes == ()
     assert calls.count("air") == 1
+
+
+def test_expired_synthetic_antigravity_persists_and_beats_older_peer_reading(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve() / "home"
+    home.mkdir(mode=0o700)
+    agy_home = tmp_path.resolve() / "agy-home"
+    agy_home.mkdir(mode=0o755)
+    now = datetime(2026, 12, 15, 18, 0, tzinfo=UTC)
+    synthetic = SubscriptionBalance(
+        node="main-mini",
+        provider="antigravity",
+        account="antigravity",
+        observed_at=now - timedelta(hours=2),
+        expires_at=now - timedelta(hours=1, minutes=30),
+        windows=(
+            SubscriptionWindow(
+                group="gemini", name="session", duration_minutes=300, remaining_percent=70.0
+            ),
+        ),
+    )
+    store = LocalSubscriptionBalances(
+        home,
+        "main-mini",
+        home.stat().st_uid,
+        (),
+        lambda: now,
+        antigravity=(agy_home / "agy", agy_home),
+    )
+    from base.host.private_storage import write_private_bytes
+
+    write_private_bytes(
+        home / "subscription-balances" / "antigravity-antigravity.json",
+        synthetic.model_dump_json().encode(),
+    )
+    rows = store.read()
+    assert len(rows) == 1
+    assert rows[0].observed_at == synthetic.observed_at
+    assert rows[0].windows[0].remaining_percent == 70.0
+
+    much_older_air = SubscriptionBalance(
+        node="laptop-air",
+        provider="antigravity",
+        account="antigravity-388",
+        observed_at=now - timedelta(hours=48),
+        expires_at=now - timedelta(hours=47, minutes=30),
+        windows=(
+            SubscriptionWindow(
+                group="gemini", name="session", duration_minutes=300, remaining_percent=95.89
+            ),
+        ),
+    )
+    trust = verify_document(signed_membership())
+    status = HostStatusService(
+        "main-mini",
+        lambda: trust,
+        lambda: now,
+        None,
+        store.read,
+        cluster_balances=lambda: (synthetic, much_older_air),
+    )
+    merged = status._merge_balances(
+        ["laptop-air"], store.read(), [None], replicated=(synthetic, much_older_air)
+    )
+    assert [(e.node, e.account, e.windows[0].remaining_percent) for e in merged.entries] == [
+        ("main-mini", "antigravity-388", 70.0)
+    ]
+
+
+def test_codex_background_probe_persists_to_disk_and_callback(tmp_path: Path) -> None:
+    home = tmp_path.resolve() / "home"
+    home.mkdir(mode=0o700)
+    codex_home = tmp_path.resolve() / "codex-home"
+    codex_home.mkdir(mode=0o755)
+    _ = (codex_home / "auth.json").write_text('{"tokens":{}}', encoding="utf-8")
+    fake_script = tmp_path.resolve() / "fake_codex.py"
+    _ = fake_script.write_text(
+        "import json, sys\n"
+        "for expected in ('initialize', 'account/rateLimits/read'):\n"
+        "    call = json.loads(sys.stdin.readline())\n"
+        "    assert call['method'] == expected\n"
+        "    res = {'rateLimitsByLimitId': {'codex': {'primary': {'usedPercent': 22, 'windowDurationMins': 300}}}} if expected == 'account/rateLimits/read' else {}\n"
+        "    print(json.dumps({'id': call['id'], 'result': res}), flush=True)\n",
+        encoding="utf-8",
+    )
+    fake_codex = tmp_path.resolve() / "codex"
+    _ = fake_codex.write_text(
+        f'#!/bin/sh\nexec {quote(sys.executable)} {quote(str(fake_script))} "$@"\n',
+        encoding="utf-8",
+    )
+    fake_codex.chmod(stat.S_IRWXU)
+    now = datetime(2026, 12, 15, 18, 0, tzinfo=UTC)
+    persisted: list[SubscriptionBalance] = []
+    account = SubscriptionAccount(provider="codex", account="codex-52")
+    store = LocalSubscriptionBalances(
+        home,
+        "laptop-air",
+        home.stat().st_uid,
+        (account,),
+        lambda: now,
+        codex=(fake_codex, codex_home),
+        on_persist=persisted.append,
+    )
+    assert store.refresh_codex_once() is True
+    [reading] = store.read()
+    assert reading.account == "codex-52"
+    assert reading.windows[0].remaining_percent == 78.0
+    assert len(persisted) == 1
+    assert persisted[0] == reading
+    assert (home / "subscription-balances" / "codex-codex-52.json").is_file()

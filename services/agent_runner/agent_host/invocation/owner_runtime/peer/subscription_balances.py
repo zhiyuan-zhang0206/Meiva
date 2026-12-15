@@ -1,12 +1,15 @@
 # meiva:link meiva_builtins/plugins/meiva_usage/README.md
 
 import asyncio
+import contextlib
 import json
 import os
+import selectors
 import stat
 import subprocess
 import threading
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -22,8 +25,10 @@ from base.log import logger
 _MAX_RECEIPT_BYTES = 4096
 _CLAUDE_FRESHNESS = timedelta(minutes=30)
 _AGY_FRESHNESS = timedelta(minutes=30)
+_CODEX_FRESHNESS = timedelta(minutes=30)
 _AGY_REFRESH_AGE = timedelta(minutes=5)
 _AGY_FAILURE_COOLDOWN = timedelta(seconds=60)
+_CODEX_RPC_TIMEOUT_S = 10.0
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _CLAUDE_WINDOWS: dict[str, tuple[Literal["session", "weekly"], int]] = {
     "five_hour": ("session", 300),
@@ -39,7 +44,7 @@ _AGY_WINDOWS: dict[str, tuple[Literal["session", "weekly"], int]] = {
 }
 
 
-class _AntigravityProbeCache:
+class _ProbeCache:
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.last_failure: datetime | None = None
@@ -56,29 +61,32 @@ class LocalSubscriptionBalances:
     accounts: tuple[SubscriptionAccount, ...]
     clock: Callable[[], datetime]
     antigravity: tuple[Path, Path] | None = None
-    _agy_cache: _AntigravityProbeCache = field(
-        default_factory=_AntigravityProbeCache, init=False, repr=False, compare=False
+    codex: tuple[Path, Path] | None = None
+    on_persist: Callable[[SubscriptionBalance], None] | None = None
+    _agy_cache: _ProbeCache = field(
+        default_factory=_ProbeCache, init=False, repr=False, compare=False
+    )
+    _codex_cache: _ProbeCache = field(
+        default_factory=_ProbeCache, init=False, repr=False, compare=False
     )
 
     def read(self) -> tuple[SubscriptionBalance, ...]:
         now = self.clock()
-        rows = [
-            self._read_antigravity(account, now)
-            if account.provider == "antigravity" and self.antigravity is not None
-            else self._read(account, now)
-            for account in self.accounts
-        ]
+        rows: list[SubscriptionBalance] = []
+        for account in self.accounts:
+            if account.provider == "antigravity" and self.antigravity is not None:
+                rows.append(self._read_antigravity(account, now))
+            elif account.provider == "codex" and self.codex is not None:
+                rows.append(self._read_codex(account, now))
+            else:
+                rows.append(self._read(account, now))
         if self.antigravity is not None and not any(
             account.provider == "antigravity" for account in self.accounts
         ):
             synthetic = self._read_antigravity(
                 SubscriptionAccount(provider="antigravity", account="antigravity"), now
             )
-            if (
-                synthetic.windows
-                and synthetic.expires_at is not None
-                and synthetic.expires_at > now
-            ):
+            if synthetic.windows and synthetic.observed_at is not None:
                 rows.append(synthetic)
         return tuple(rows)
 
@@ -87,6 +95,9 @@ class LocalSubscriptionBalances:
             SubscriptionAccount(provider="antigravity", account="antigravity")
         ]
 
+    def _codex_targets(self) -> list[SubscriptionAccount]:
+        return [account for account in self.accounts if account.provider == "codex"]
+
     def refresh_antigravity_once(self) -> bool:
         if self.antigravity is None:
             return False
@@ -94,25 +105,44 @@ class LocalSubscriptionBalances:
         updated = False
         for account in self._antigravity_targets():
             now = self.clock()
-            if _is_recent(self._cached_antigravity(account, now), now):
+            if _is_recent(self._cached_reading(self._agy_cache, account, now), now):
                 continue
             if self._probe_and_store_antigravity(account, now):
                 updated = True
         return updated
 
+    def refresh_codex_once(self) -> bool:
+        if self.codex is None:
+            return False
+        self._codex_cache.wake.clear()
+        _, provider_home = self.codex
+        if not (provider_home / "auth.json").is_file():
+            return False
+        updated = False
+        for account in self._codex_targets():
+            now = self.clock()
+            if _is_recent(self._cached_reading(self._codex_cache, account, now), now):
+                continue
+            if self._probe_and_store_codex(account, now):
+                updated = True
+        return updated
+
     async def refresh_loop(self, stop: asyncio.Event) -> None:
-        if self.antigravity is None:
+        if self.antigravity is None and self.codex is None:
             return
         interval_s = _AGY_REFRESH_AGE.total_seconds()
         while not stop.is_set():
-            _ = await asyncio.to_thread(self.refresh_antigravity_once)
+            if self.antigravity is not None:
+                _ = await asyncio.to_thread(self.refresh_antigravity_once)
+            if self.codex is not None:
+                _ = await asyncio.to_thread(self.refresh_codex_once)
             if not await self._wait_refresh_interval(stop, interval_s):
                 return
 
     async def _wait_refresh_interval(self, stop: asyncio.Event, interval_s: float) -> bool:
         deadline = asyncio.get_running_loop().time() + interval_s
         while not stop.is_set():
-            if self._agy_cache.wake.is_set():
+            if self._agy_cache.wake.is_set() or self._codex_cache.wake.is_set():
                 return True
             remaining = deadline - asyncio.get_running_loop().time()
             if remaining <= 0:
@@ -123,12 +153,12 @@ class LocalSubscriptionBalances:
                 continue
         return False
 
-    def _cached_antigravity(
-        self, account: SubscriptionAccount, now: datetime
+    def _cached_reading(
+        self, cache: _ProbeCache, account: SubscriptionAccount, now: datetime
     ) -> SubscriptionBalance:
         disk = self._read(account, now)
-        with self._agy_cache.lock:
-            mem = self._agy_cache.readings.get(account.account)
+        with cache.lock:
+            mem = cache.readings.get(account.account)
         if mem is None or (mem.observed_at is not None and mem.observed_at > now):
             return disk
         if disk.observed_at is None or (
@@ -137,11 +167,34 @@ class LocalSubscriptionBalances:
             return mem
         return disk
 
+    def _cached_antigravity(
+        self, account: SubscriptionAccount, now: datetime
+    ) -> SubscriptionBalance:
+        return self._cached_reading(self._agy_cache, account, now)
+
     def _read_antigravity(self, account: SubscriptionAccount, now: datetime) -> SubscriptionBalance:
-        cached = self._cached_antigravity(account, now)
+        cached = self._cached_reading(self._agy_cache, account, now)
         if not _is_recent(cached, now):
             self._agy_cache.wake.set()
         return cached
+
+    def _read_codex(self, account: SubscriptionAccount, now: datetime) -> SubscriptionBalance:
+        cached = self._cached_reading(self._codex_cache, account, now)
+        if not _is_recent(cached, now):
+            self._codex_cache.wake.set()
+        return cached
+
+    def _persist_reading(self, reading: SubscriptionBalance, label: str) -> None:
+        path = self.home / "subscription-balances" / f"{reading.provider}-{reading.account}.json"
+        try:
+            write_private_bytes(path, reading.model_dump_json().encode())
+        except OSError:
+            logger.warning("Unable to persist an observed %s subscription window", label)
+        if self.on_persist is not None:
+            try:
+                self.on_persist(reading)
+            except Exception:
+                logger.warning("Unable to store %s subscription window in host_db", label)
 
     def _probe_and_store_antigravity(self, account: SubscriptionAccount, now: datetime) -> bool:
         with self._agy_cache.lock:
@@ -166,11 +219,7 @@ class LocalSubscriptionBalances:
                 expires_at=finished + _AGY_FRESHNESS,
                 windows=windows,
             )
-            path = self.home / "subscription-balances" / f"antigravity-{account.account}.json"
-            try:
-                write_private_bytes(path, reading.model_dump_json().encode())
-            except OSError:
-                logger.warning("Unable to persist an observed Antigravity subscription window")
+            self._persist_reading(reading, "Antigravity")
             with self._agy_cache.lock:
                 self._agy_cache.last_failure = None
                 self._agy_cache.readings[account.account] = reading
@@ -178,6 +227,38 @@ class LocalSubscriptionBalances:
         finally:
             with self._agy_cache.lock:
                 self._agy_cache.refreshing = False
+
+    def _probe_and_store_codex(self, account: SubscriptionAccount, now: datetime) -> bool:
+        with self._codex_cache.lock:
+            if self._codex_cache.refreshing:
+                return False
+            failed = self._codex_cache.last_failure
+            if failed is not None and failed <= now and now - failed < _AGY_FAILURE_COOLDOWN:
+                return False
+            self._codex_cache.refreshing = True
+        try:
+            windows = self._probe_codex_rpc(now)
+            finished = self.clock()
+            if not windows:
+                with self._codex_cache.lock:
+                    self._codex_cache.last_failure = finished
+                return False
+            reading = SubscriptionBalance(
+                node=self.node,
+                provider="codex",
+                account=account.account,
+                observed_at=finished,
+                expires_at=finished + _CODEX_FRESHNESS,
+                windows=windows,
+            )
+            self._persist_reading(reading, "Codex")
+            with self._codex_cache.lock:
+                self._codex_cache.last_failure = None
+                self._codex_cache.readings[account.account] = reading
+            return True
+        finally:
+            with self._codex_cache.lock:
+                self._codex_cache.refreshing = False
 
     def _probe_antigravity_cli(self, now: datetime) -> tuple[SubscriptionWindow, ...]:
         if self.antigravity is None:
@@ -200,6 +281,22 @@ class LocalSubscriptionBalances:
         if proc.returncode != 0:
             return ()
         return parse_antigravity_usage_json(proc.stdout, now)
+
+    def _probe_codex_rpc(self, now: datetime) -> tuple[SubscriptionWindow, ...]:
+        if self.codex is None:
+            return ()
+        executable, provider_home = self.codex
+        if not (provider_home / "auth.json").is_file():
+            return ()
+        result = _query_codex_rate_limits(
+            executable=executable,
+            owner_home=self.home,
+            codex_home=provider_home,
+            timeout_s=_CODEX_RPC_TIMEOUT_S,
+        )
+        if result is None:
+            return ()
+        return parse_codex_rate_limits_json(result, now)
 
     async def observe_claude(self, account: SubscriptionAccount, event: RateLimitObserved) -> None:
         if account.provider != "claude" or account not in self.accounts:
@@ -224,7 +321,12 @@ class LocalSubscriptionBalances:
         observed_at = now
         expires_at = now + _CLAUDE_FRESHNESS
         windows = (window,)
-        if other_windows and prior.expires_at is not None and prior.expires_at > now:
+        if (
+            other_windows
+            and prior.observed_at is not None
+            and prior.expires_at is not None
+            and prior.expires_at > now
+        ):
             observed_at = prior.observed_at
             expires_at = min(prior.expires_at, expires_at)
             windows = tuple(sorted((*other_windows, window), key=lambda current: current.name))
@@ -238,6 +340,11 @@ class LocalSubscriptionBalances:
         )
         path = self.home / "subscription-balances" / f"claude-{account.account}.json"
         write_private_bytes(path, reading.model_dump_json().encode())
+        if self.on_persist is not None:
+            try:
+                self.on_persist(reading)
+            except Exception:
+                logger.warning("Unable to store Claude subscription window in host_db")
 
     def _read(self, account: SubscriptionAccount, now: datetime) -> SubscriptionBalance:
         try:
@@ -274,6 +381,157 @@ class LocalSubscriptionBalances:
         ):
             raise ValueError("Subscription balance receipt is outside its configured scope")
         return result
+
+
+def _read_rpc_json(
+    proc: subprocess.Popen[bytes],
+    selector: selectors.BaseSelector,
+    deadline: float,
+    pending: list[bytes],
+) -> Mapping[str, object] | None:
+    while True:
+        buf = pending[0]
+        if b"\n" in buf:
+            line_bytes, rest = buf.split(b"\n", 1)
+            pending[0] = rest
+            line = line_bytes.decode("utf-8", errors="replace").strip()
+            if not line:
+                continue
+            try:
+                parsed = object_of(json.loads, line)
+            except ValueError:
+                continue
+            if is_object_dict(parsed):
+                return parsed
+            continue
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not selector.select(timeout=max(0.0, remaining)):
+            return None
+        if proc.stdout is None:
+            return None
+        chunk = os.read(proc.stdout.fileno(), 4096)
+        if not chunk:
+            return None
+        pending[0] = buf + chunk
+
+
+def _query_codex_rate_limits(
+    *,
+    executable: Path,
+    owner_home: Path,
+    codex_home: Path,
+    timeout_s: float,
+) -> Mapping[str, object] | None:
+    env = {
+        "HOME": str(owner_home),
+        "CODEX_HOME": str(codex_home),
+        "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+        "LANG": "C",
+        "LC_ALL": "C",
+    }
+    proc: subprocess.Popen[bytes] | None = None
+    try:
+        proc = subprocess.Popen(  # noqa: S603 - configured local Codex binary with fixed app-server argv
+            [str(executable), "app-server"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+        )
+        if proc.stdin is None or proc.stdout is None:
+            return None
+        deadline = time.monotonic() + timeout_s
+        pending = [b""]
+        with selectors.DefaultSelector() as selector:
+            _ = selector.register(proc.stdout, selectors.EVENT_READ)
+            init_req = json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {"clientInfo": {"name": "meiva-owner-status", "version": "1.0"}},
+                }
+            )
+            _ = proc.stdin.write((init_req + "\n").encode("utf-8"))
+            proc.stdin.flush()
+            while True:
+                msg = _read_rpc_json(proc, selector, deadline, pending)
+                if msg is None:
+                    return None
+                if msg.get("id") == 1:
+                    if "error" in msg:
+                        return None
+                    break
+            read_req = json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "account/rateLimits/read",
+                    "params": None,
+                }
+            )
+            _ = proc.stdin.write((read_req + "\n").encode("utf-8"))
+            proc.stdin.flush()
+            while True:
+                msg = _read_rpc_json(proc, selector, deadline, pending)
+                if msg is None:
+                    return None
+                if msg.get("id") == 2:
+                    result = msg.get("result")
+                    return result if is_object_dict(result) else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+    finally:
+        if proc is not None:
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                proc.kill()
+                _ = proc.wait(timeout=2.0)
+
+
+def parse_codex_rate_limits_json(
+    payload: Mapping[str, object], now: datetime
+) -> tuple[SubscriptionWindow, ...]:
+    limits: Mapping[str, object] | None = None
+    by_id = payload.get("rateLimitsByLimitId")
+    if is_object_dict(by_id) and is_object_dict(codex_limits := by_id.get("codex")):
+        limits = codex_limits
+    elif is_object_dict(direct := payload.get("rateLimits")) and direct.get("limitId") in (
+        None,
+        "codex",
+    ):
+        limits = direct
+    if limits is None:
+        return ()
+    windows: list[SubscriptionWindow] = []
+    for slot in ("primary", "secondary"):
+        raw_win = limits.get(slot)
+        if not is_object_dict(raw_win):
+            continue
+        used = raw_win.get("usedPercent")
+        if isinstance(used, bool) or not isinstance(used, (int, float)) or not 0 <= used <= 100:
+            continue
+        mins = raw_win.get("windowDurationMins")
+        duration = None
+        if not isinstance(mins, bool) and isinstance(mins, int) and mins >= 1:
+            duration = mins
+        resets_at = _parse_codex_reset(raw_win.get("resetsAt"), now)
+        windows.append(
+            SubscriptionWindow(
+                group="default",
+                name=slot,
+                remaining_percent=float(100 - used),
+                duration_minutes=duration,
+                resets_at=resets_at,
+            )
+        )
+    return tuple(windows)
+
+
+def _parse_codex_reset(raw: object, now: datetime) -> datetime | None:
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        parsed = datetime.fromtimestamp(float(raw), tz=UTC)
+        return None if parsed <= now else parsed
+    return _parse_reset(raw, now)
 
 
 def _claude_window(event: RateLimitObserved, now: datetime) -> SubscriptionWindow | None:

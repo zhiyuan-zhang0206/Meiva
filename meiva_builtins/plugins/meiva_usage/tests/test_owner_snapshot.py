@@ -11,6 +11,12 @@ from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance, 
 from base.sessions.pty.screen import PtyScreen
 from meiva_builtins.plugins.meiva_usage.owner_snapshot import build_snapshot, publish_snapshot
 from meiva_builtins.plugins.meiva_usage.types import UsageProbeError
+from services.agent_runner.agent_host.invocation.owner_runtime.host_db import (
+    ensure_host_db,
+    host_db_connection,
+    read_outbox_since,
+    read_subscription_balances,
+)
 
 _NOW = datetime(2026, 12, 1, 6, tzinfo=UTC)
 _CODEX = b"""{"rateLimits":{"primary":{"usedPercent":100,"windowDurationMins":300,
@@ -188,3 +194,22 @@ for expected in ("initialize", "account/rateLimits/read"):
     assert window.name == "secondary" and window.remaining_percent == 37
     assert observed.observed_at is not None and observed.expires_at is not None
     assert observed.expires_at - observed.observed_at == timedelta(minutes=15)
+
+
+def test_owner_snapshot_replicates_to_host_db_and_outbox(tmp_path: Path) -> None:
+    home = tmp_path.resolve() / "owner"
+    home.mkdir()
+    host_db = ensure_host_db(home / "state")
+    account = SubscriptionAccount(account="codex-52", provider="codex")
+    publish_snapshot(home, account, "laptop-air", _CODEX, _NOW, 30)
+    with host_db_connection(host_db, read_only=True) as conn:
+        rows = read_subscription_balances(conn)
+        events, _ = read_outbox_since(conn, since_seq=0)
+    assert len(rows) == 1
+    assert rows[0].provider == "codex"
+    assert rows[0].account == "codex-52"
+    assert rows[0].node == "laptop-air"
+    assert [w.remaining_percent for w in rows[0].windows] == [0, 90]
+    assert len(events) == 1
+    assert events[0].kind == "subscription_balance"
+    assert events[0].entity_key == "codex:codex-52"

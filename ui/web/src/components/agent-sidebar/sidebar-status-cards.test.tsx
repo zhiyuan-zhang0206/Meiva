@@ -682,4 +682,39 @@ describe("current Host Usage popover", () => {
     expect(screen.queryByText(/No reading available/)).toBeNull();
     expect(screen.queryByText(/Readings unavailable from/)).toBeNull();
   });
+
+  it("renders cluster tokens and costs in LiveHostUsage when populated", async () => {
+    const usage = vi.fn((hours: LiveHostUsage["window_hours"]): Promise<LiveHostUsage> =>
+      Promise.resolve({
+        scope: "live_owner_usage",
+        node: "laptop-air",
+        window_hours: hours,
+        as_of: "2026-12-15T18:25:14Z",
+        recording_since: "2026-12-15T00:00:00Z",
+        activity: { agents: 3, started: 10, completed: 8, failed: 1, reconciliation_required: 0 },
+        running: 2,
+        tokens: { input: 12_000, output: 3_000, cache_read: 6_000, cache_hit_pct: 50 },
+        cost_usd: 1.25,
+        subscription_cost_usd: 4.5,
+        openai_cost_usd: 1.0,
+        anthropic_cost_usd: 0.25,
+        google_cost_usd: 0.0,
+      }),
+    );
+    wrap(
+      <ApiProvider frozenChat api={{ ...transport, nodeStatus: { read: vi.fn(), usage } }}>
+        <AgentSidebar {...handlers} />
+      </ApiProvider>,
+    );
+    openStatus();
+    expect(await screen.findByText("15.0k")).toBeTruthy();
+    expect(screen.getByText("50.00%")).toBeTruthy();
+    expect(screen.getByText("$1.25")).toBeTruthy();
+    expect(screen.getByText("$4.50")).toBeTruthy();
+    expect(screen.getByText("$1.00")).toBeTruthy();
+    expect(screen.getByText("$0.25")).toBeTruthy();
+    expect(screen.getByText("$0.00")).toBeTruthy();
+    expect(screen.getByText(/Cluster usage since/)).toBeTruthy();
+    expect(screen.queryByText(/Provider tokens and costs are unavailable/)).toBeNull();
+  });
 });

@@ -28,6 +28,23 @@ from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_archive
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalNode, OwnerLocalWrites
+from services.agent_runner.agent_host.invocation.owner_runtime.host_db import (
+    AgentSummaryInput,
+    TurnActivityHourlyInput,
+    apply_peer_sync_batch,
+    ensure_host_db,
+    format_utc_us,
+    host_db_connection,
+    hour_utc_str,
+    read_outbox_since,
+    upsert_local_agent_summary,
+    upsert_local_turn_activity_hour,
+)
+from services.agent_runner.agent_host.invocation.owner_runtime.interactions.activity import (
+    HostUsageSync,
+    LocalOwnerActivity,
+    prepare_host_usage_db,
+)
 from services.agent_runner.agent_host.invocation.owner_runtime.interactions.usage_ledger import (
     OwnerUsageLedgerService,
     query_usage_window,
@@ -40,6 +57,7 @@ from services.agent_runner.agent_host.invocation.owner_turn_store import (
     start_turn_timing,
 )
 from services.agent_runner.agent_host.invocation.owner_turn_types import (
+    OwnerTurnRecord,
     OwnerTurnResult,
     OwnerTurnStatus,
 )
@@ -574,3 +592,97 @@ def test_lazy_backfill_extracts_claude_codex_and_antigravity_transcripts(tmp_pat
     codex_file.unlink()
     agy_file.unlink()
     assert service.query_activity(_AGENT, hours=1) == payload
+
+
+def test_activity_snapshot_merges_local_turns_and_host_db_cluster_usage(tmp_path: Path) -> None:
+    writes = _build_node(tmp_path / "home")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    claude_home, _, claude_result = _write_claude_fixture(tmp_path, workspace)
+    _ = _commit_settled_turn(
+        writes,
+        op_key="claude-sync-1",
+        result=claude_result,
+        started_at=_NOW - timedelta(minutes=20),
+    )
+
+    host_db = prepare_host_usage_db(
+        tmp_path / "home", local_node="mini", uid=0, now=_NOW, darwin=False
+    )
+    activity = LocalOwnerActivity(
+        tmp_path / "home" / "turn-activity.sqlite3",
+        "mini",
+        False,
+        lambda: _NOW,
+        host_db=host_db,
+    )
+    activity.initialize()
+    activity.record(
+        _AGENT,
+        OwnerTurnRecord(1, "op-1", "d", 0, OwnerTurnStatus.RUNNING, None, None, None),
+    )
+    activity.record(
+        _AGENT,
+        OwnerTurnRecord(1, "op-1", "d", 0, OwnerTurnStatus.COMPLETED, claude_result, 1, None),
+    )
+
+    homes = {"claude_code": (claude_home, workspace, "claude-sonnet-5-5")}
+    usage_sync = HostUsageSync(
+        writes=writes,
+        host_db=host_db,
+        local_node="mini",
+        now=lambda: _NOW,
+        prices=PriceBook(archive=load_archive(), plugin={}),
+        list_agents=lambda: (_AGENT,),
+        darwin=False,
+    )
+    service = OwnerUsageLedgerService(
+        writes=writes,
+        now=lambda: _NOW,
+        resolve_harness=lambda _agent, h: homes.get(h),
+        lookup_alias=lambda _agent: 405,
+        on_rows_indexed=usage_sync.on_rows_indexed,
+    )
+    _ = service.query_activity(_AGENT, hours=1)
+
+    peer_hour = hour_utc_str(_NOW - timedelta(minutes=10))
+    now_str = format_utc_us(_NOW)
+    db_air = ensure_host_db(tmp_path / "air" / "state")
+    with host_db_connection(db_air) as conn_air:
+        _ = upsert_local_turn_activity_hour(
+            conn_air,
+            TurnActivityHourlyInput(
+                host="air",
+                hour_utc=peer_hour,
+                agent_ids=("0190a000-0000-7000-8000-000000000501",),
+                started_count=2,
+                completed_count=2,
+                failed_count=0,
+                reconciliation_required_count=0,
+                updated_at=now_str,
+            ),
+        )
+        _ = upsert_local_agent_summary(
+            conn_air,
+            AgentSummaryInput(
+                agent_id=501,
+                agent_uuid="0190a000-0000-7000-8000-000000000501",
+                host="air",
+                status="running",
+                updated_at=now_str,
+            ),
+        )
+        air_events, air_head = read_outbox_since(conn_air, since_seq=0)
+
+    with host_db_connection(host_db) as conn:
+        _ = apply_peer_sync_batch(
+            conn, peer_host="air", events=air_events, latest_seq=air_head, observed_at=now_str
+        )
+
+    snap = activity.snapshot(1, running=1)
+    assert snap.running == 2
+    assert snap.activity is not None
+    assert (snap.activity.agents, snap.activity.started, snap.activity.completed) == (2, 3, 3)
+    assert snap.tokens is not None and snap.tokens.input > 0
+    assert snap.subscription_cost_usd is not None and snap.subscription_cost_usd > 0
+    assert snap.cost_usd == 0.0

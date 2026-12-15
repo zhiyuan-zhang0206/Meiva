@@ -5,7 +5,7 @@ from typing import Final, TypeGuard
 
 from base.host.boundary.untyped import object_sequence
 
-HOST_SCHEMA_VERSION: Final[int] = 8
+HOST_SCHEMA_VERSION: Final[int] = 9
 
 _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
     """
@@ -100,7 +100,9 @@ _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
         output_tokens INTEGER NOT NULL DEFAULT 0,
         cache_read_tokens INTEGER NOT NULL DEFAULT 0,
         cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+        cache_metered_input_tokens INTEGER NOT NULL DEFAULT 0,
         cost_usd REAL NOT NULL DEFAULT 0.0,
+        subscription_cost_usd REAL NOT NULL DEFAULT 0.0,
         request_count INTEGER NOT NULL DEFAULT 0,
         updated_at TEXT NOT NULL,
         PRIMARY KEY (host, hour_utc, provider, model)
@@ -116,7 +118,9 @@ _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
         output_tokens INTEGER NOT NULL DEFAULT 0,
         cache_read_tokens INTEGER NOT NULL DEFAULT 0,
         cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+        cache_metered_input_tokens INTEGER NOT NULL DEFAULT 0,
         cost_usd REAL NOT NULL DEFAULT 0.0,
+        subscription_cost_usd REAL NOT NULL DEFAULT 0.0,
         request_count INTEGER NOT NULL DEFAULT 0,
         updated_at TEXT NOT NULL,
         synced_at TEXT NOT NULL,
@@ -124,6 +128,34 @@ _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
     ) STRICT
     """,
     "CREATE INDEX IF NOT EXISTS idx_peer_usage_hourly_hour ON peer_usage_hourly_cache(hour_utc)",
+    """
+    CREATE TABLE IF NOT EXISTS local_turn_activity_hourly (
+        host TEXT NOT NULL,
+        hour_utc TEXT NOT NULL,
+        agent_ids_json TEXT NOT NULL DEFAULT '[]',
+        started_count INTEGER NOT NULL DEFAULT 0,
+        completed_count INTEGER NOT NULL DEFAULT 0,
+        failed_count INTEGER NOT NULL DEFAULT 0,
+        reconciliation_required_count INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (host, hour_utc)
+    ) STRICT
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS peer_turn_activity_hourly_cache (
+        host TEXT NOT NULL,
+        hour_utc TEXT NOT NULL,
+        agent_ids_json TEXT NOT NULL DEFAULT '[]',
+        started_count INTEGER NOT NULL DEFAULT 0,
+        completed_count INTEGER NOT NULL DEFAULT 0,
+        failed_count INTEGER NOT NULL DEFAULT 0,
+        reconciliation_required_count INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL,
+        synced_at TEXT NOT NULL,
+        PRIMARY KEY (host, hour_utc)
+    ) STRICT
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_peer_turn_activity_hourly_hour ON peer_turn_activity_hourly_cache(hour_utc)",
     """
     CREATE TABLE IF NOT EXISTS subscription_balances (
         provider TEXT NOT NULL,
@@ -477,6 +509,18 @@ def ensure_host_schema(
     for col_name in ("expires_at", "prev_hmac_secret", "prev_secret_until"):
         if col_name not in sub_cols:
             _ = conn.execute(f"ALTER TABLE external_event_subscriptions ADD COLUMN {col_name} TEXT")
+    for usage_table in ("local_usage_hourly", "peer_usage_hourly_cache"):
+        usage_cols = _table_columns(conn, usage_table)
+        if "cache_metered_input_tokens" not in usage_cols:
+            _ = conn.execute(
+                f"ALTER TABLE {usage_table} "
+                "ADD COLUMN cache_metered_input_tokens INTEGER NOT NULL DEFAULT 0"
+            )
+        if "subscription_cost_usd" not in usage_cols:
+            _ = conn.execute(
+                f"ALTER TABLE {usage_table} "
+                "ADD COLUMN subscription_cost_usd REAL NOT NULL DEFAULT 0.0"
+            )
     _ = conn.execute(
         "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)",
         (HOST_SCHEMA_VERSION, applied_at),

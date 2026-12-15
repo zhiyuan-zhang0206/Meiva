@@ -35,9 +35,17 @@ export interface LiveHostUsage {
     readonly reconciliation_required: number;
   } | null;
   readonly running: number;
-  readonly tokens: null;
-  readonly cost_usd: null;
-  readonly subscription_cost_usd: null;
+  readonly tokens: {
+    readonly input: number;
+    readonly output: number;
+    readonly cache_read: number;
+    readonly cache_hit_pct: number | null;
+  } | null;
+  readonly cost_usd: number | null;
+  readonly subscription_cost_usd: number | null;
+  readonly openai_cost_usd?: number | null;
+  readonly anthropic_cost_usd?: number | null;
+  readonly google_cost_usd?: number | null;
 }
 
 export interface SubscriptionWindow {

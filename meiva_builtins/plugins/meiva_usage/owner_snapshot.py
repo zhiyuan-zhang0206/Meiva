@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
@@ -22,12 +23,22 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.host.private_storage import write_private_bytes
 from meiva_builtins.plugins.meiva_usage.parsers import parse_codex_subscription_windows
-from meiva_builtins.plugins.meiva_usage.probes import antigravity, claude, default_codex_rpc_runner
+from meiva_builtins.plugins.meiva_usage.probes import (
+    antigravity,
+    capture_usage_panel,
+    claude,
+    default_codex_rpc_runner,
+)
 from meiva_builtins.plugins.meiva_usage.types import (
     RateWindow,
     UsageProbeError,
     WindowPair,
     parse_timestamp_opt,
+)
+from services.agent_runner.agent_host.invocation.owner_runtime.host_db import (
+    ensure_host_db,
+    host_db_connection,
+    upsert_subscription_balance,
 )
 
 _MAX_CAPTURE = 262_144
@@ -51,6 +62,9 @@ class _Arguments(argparse.Namespace):
     observed_at: datetime | None
     managed_codex_home: Path | None
     managed_codex_executable: Path | None
+    managed_claude_home: Path | None
+    managed_antigravity_home: Path | None
+    managed_antigravity_executable: Path | None
     valid_minutes: int
     antigravity_json: bool
 
@@ -212,6 +226,9 @@ def main() -> int:
     _ = parser.add_argument("--observed-at", type=datetime.fromisoformat)
     _ = parser.add_argument("--managed-codex-home", type=Path)
     _ = parser.add_argument("--managed-codex-executable", type=Path)
+    _ = parser.add_argument("--managed-claude-home", type=Path)
+    _ = parser.add_argument("--managed-antigravity-home", type=Path)
+    _ = parser.add_argument("--managed-antigravity-executable", type=Path)
     _ = parser.add_argument("--valid-minutes", type=int, default=30)
     _ = parser.add_argument("--antigravity-json", action="store_true")
     args = parser.parse_args(namespace=_Arguments())
@@ -222,7 +239,7 @@ def main() -> int:
             account,
             lambda: datetime.now(UTC),
             sys.stdin.buffer.read,
-            os.environ.get("PATH", os.defpath),
+            os.environ,
         )
     except (OSError, ValueError, UsageProbeError):
         _ = sys.stderr.write("Unable to publish the subscription reading.\n")
@@ -230,31 +247,83 @@ def main() -> int:
     return 0
 
 
+def _require_pair[T](first: T | None, second: T | None, message: str) -> tuple[T, T]:
+    if first is None or second is None:
+        raise ValueError(message)
+    return first, second
+
+
+def _run_managed(
+    args: _Arguments,
+    account: SubscriptionAccount,
+    clock: Callable[[], datetime],
+    environ: Mapping[str, str],
+) -> bool:
+    runtime_path = environ.get("PATH", os.defpath)
+    if args.managed_codex_home is not None or args.managed_codex_executable is not None:
+        if args.observed_at is not None or args.antigravity_json:
+            raise ValueError("Managed Codex collection requires its exact home and executable")
+        codex_home, codex_exe = _require_pair(
+            args.managed_codex_home,
+            args.managed_codex_executable,
+            "Managed Codex collection requires its exact home and executable",
+        )
+        _collect_codex(
+            args.owner_home,
+            account,
+            args.node,
+            codex_home,
+            codex_exe,
+            clock,
+            args.valid_minutes,
+            runtime_path,
+        )
+        return True
+    if args.managed_claude_home is not None:
+        if args.observed_at is not None or args.antigravity_json:
+            raise ValueError("Managed Claude collection does not accept an imported timestamp")
+        _collect_claude(
+            args.owner_home,
+            account,
+            args.node,
+            args.managed_claude_home,
+            clock,
+            args.valid_minutes,
+            environ,
+        )
+        return True
+    if args.managed_antigravity_home is not None or args.managed_antigravity_executable is not None:
+        if args.observed_at is not None:
+            raise ValueError(
+                "Managed Antigravity collection requires its exact home and executable"
+            )
+        agy_home, agy_exe = _require_pair(
+            args.managed_antigravity_home,
+            args.managed_antigravity_executable,
+            "Managed Antigravity collection requires its exact home and executable",
+        )
+        _collect_antigravity(
+            args.owner_home,
+            account,
+            args.node,
+            agy_home,
+            agy_exe,
+            clock,
+            args.valid_minutes,
+            runtime_path,
+        )
+        return True
+    return False
+
+
 def _run(
     args: _Arguments,
     account: SubscriptionAccount,
     clock: Callable[[], datetime],
     read_capture: Callable[[int], bytes],
-    runtime_path: str,
+    environ: Mapping[str, str],
 ) -> None:
-    if args.managed_codex_home is not None or args.managed_codex_executable is not None:
-        if (
-            args.managed_codex_home is None
-            or args.managed_codex_executable is None
-            or args.observed_at is not None
-            or args.antigravity_json
-        ):
-            raise ValueError("Managed Codex collection requires its exact home and executable")
-        _collect_codex(
-            args.owner_home,
-            account,
-            args.node,
-            args.managed_codex_home,
-            args.managed_codex_executable,
-            clock,
-            args.valid_minutes,
-            runtime_path,
-        )
+    if _run_managed(args, account, clock, environ):
         return
     if args.observed_at is None:
         raise ValueError("An imported capture requires its original observation time")
@@ -267,6 +336,71 @@ def _run(
         args.valid_minutes,
         antigravity_json=args.antigravity_json,
     )
+
+
+def _collect_claude(
+    home: Path,
+    account: SubscriptionAccount,
+    node: str,
+    user_home: Path,
+    clock: Callable[[], datetime],
+    valid_minutes: int,
+    environ: Mapping[str, str],
+) -> None:
+    valid_for = _validate_destination(home, valid_minutes)
+    if account.provider != "claude":
+        raise ValueError("Managed Claude collection is only available for Claude")
+    if not user_home.is_absolute() or not user_home.is_dir() or user_home.resolve() != user_home:
+        raise ValueError("Expected the exact managed Claude user home")
+    observed_at = clock()
+    pair = capture_usage_panel(
+        ("claude", "--no-chrome", "--strict-mcp-config", "--setting-sources", "", "--tools", ""),
+        user_home=user_home,
+        environ=environ,
+        parse=lambda text: claude.parse_usage_panel(text, observed_at),
+    )
+    windows = _pair(pair, "default")
+    _write_snapshot(home, _snapshot(account, node, clock(), valid_for, windows))
+
+
+def _collect_antigravity(
+    home: Path,
+    account: SubscriptionAccount,
+    node: str,
+    provider_home: Path,
+    executable: Path,
+    clock: Callable[[], datetime],
+    valid_minutes: int,
+    runtime_path: str,
+) -> None:
+    valid_for = _validate_destination(home, valid_minutes)
+    if account.provider != "antigravity":
+        raise ValueError("Managed Antigravity collection is only available for Antigravity")
+    if (
+        not provider_home.is_absolute()
+        or not provider_home.is_dir()
+        or provider_home.resolve() != provider_home
+    ):
+        raise ValueError("Expected the exact managed Antigravity profile directory")
+    if (
+        not executable.is_absolute()
+        or not executable.is_file()
+        or not os.access(executable, os.X_OK)
+    ):
+        raise ValueError("Expected the managed Antigravity executable")
+    proc = subprocess.run(  # noqa: S603 - configured local Antigravity binary with fixed /usage argv
+        [str(executable), "-p", "/usage", "--output-format", "json", "--mode", "plan"],
+        capture_output=True,
+        text=True,
+        timeout=10.0,
+        check=False,
+        env={"HOME": str(provider_home), "PATH": runtime_path},
+    )
+    if proc.returncode != 0:
+        raise UsageProbeError("Antigravity quota read failed")
+    observed_at = clock()
+    windows = _antigravity_windows(proc.stdout, observed_at)
+    _write_snapshot(home, _snapshot(account, node, observed_at, valid_for, windows))
 
 
 def _collect_codex(
@@ -332,6 +466,11 @@ def _validate_destination(home: Path, valid_minutes: int) -> timedelta:
 def _write_snapshot(home: Path, result: SubscriptionBalance) -> None:
     destination = home / "subscription-balances" / f"{result.provider}-{result.account}.json"
     write_private_bytes(destination, result.model_dump_json().encode())
+    state_dir = home / "state"
+    if state_dir.is_dir():
+        host_db = ensure_host_db(state_dir)
+        with host_db_connection(host_db) as conn:
+            _ = upsert_subscription_balance(conn, result)
 
 
 if __name__ == "__main__":

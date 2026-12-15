@@ -20,6 +20,7 @@ from pydantic import (
     model_validator,
 )
 
+from base.api_contracts.web.statistics import StatsTokens
 from base.host.resource.reading import ResourceSample
 
 # meiva:note
@@ -207,9 +208,12 @@ class LiveOwnerUsage(BaseModel):
     recording_since: AwareDatetime
     activity: OwnerTurnActivity | None
     running: int
-    tokens: None = None
-    cost_usd: None = None
-    subscription_cost_usd: None = None
+    tokens: StatsTokens | None = None
+    cost_usd: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
+    subscription_cost_usd: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
+    openai_cost_usd: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
+    anthropic_cost_usd: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
+    google_cost_usd: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
 
 
 type SubscriptionProvider = Literal["codex", "claude", "antigravity"]

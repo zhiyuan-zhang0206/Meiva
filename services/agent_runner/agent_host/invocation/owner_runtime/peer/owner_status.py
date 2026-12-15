@@ -101,7 +101,6 @@ class _PeerBalanceCache:
         self.failed: set[str] = set()
         self.last_refresh_started: datetime | None = None
         self.wake = asyncio.Event()
-        self.wake = asyncio.Event()
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +111,7 @@ class HostStatusService:
     peer: HostStatusPeer | None
     local_balances: Callable[[], tuple[SubscriptionBalance, ...]] = tuple
     local_refresh: Callable[[asyncio.Event], Coroutine[object, object, None]] | None = None
+    cluster_balances: Callable[[], tuple[SubscriptionBalance, ...]] = tuple
     _peer_cache: _PeerBalanceCache = field(
         default_factory=_PeerBalanceCache, init=False, repr=False, compare=False
     )
@@ -190,10 +190,13 @@ class HostStatusService:
             trust = await asyncio.to_thread(self.read_trust)
             names = self._peer_names(trust)
             local = await asyncio.to_thread(self.local_balances)
+            replicated = await asyncio.to_thread(self.cluster_balances)
             now = self.clock()
             remote, failed = self._cached_peers(names)
             self._signal_peer_refresh(names, now)
-            result = self._merge_balances(names, local, remote, failed=failed)
+            result = self._merge_balances(
+                names, local, remote, failed=failed, replicated=replicated
+            )
         except (ValueError, OSError, NotCurrentOwnerError, SQLiteError):
             return 503, b'{"error":"subscription balances are unavailable"}', "application/json"
         return 200, result.model_dump_json().encode(), "application/json"
@@ -247,20 +250,20 @@ class HostStatusService:
         remote: Sequence[tuple[SubscriptionBalance, ...] | None],
         *,
         failed: frozenset[str] | None = None,
+        replicated: tuple[SubscriptionBalance, ...] = (),
     ) -> LiveSubscriptionBalances:
         now = self.clock()
         values: dict[tuple[str, str], SubscriptionBalance] = {}
         synthetic_agy: list[SubscriptionBalance] = []
-        unavailable: set[str] = set() if failed is None else set(failed)
-        for node, entries in zip([self.node, *names], [local, *remote], strict=True):
-            if entries is None:
-                if failed is None:
-                    unavailable.add(node)
-                continue
-            if any(entry.observed_at is not None and entry.observed_at > now for entry in entries):
-                unavailable.add(node)
-                continue
-            _collect_node_balances(values, synthetic_agy, entries, now)
+        unavailable = _collect_peer_sources(
+            [self.node, *names], [local, *remote], values, synthetic_agy, failed, now
+        )
+        _collect_node_balances(
+            values,
+            synthetic_agy,
+            tuple(e for e in replicated if e.observed_at is None or e.observed_at <= now),
+            now,
+        )
         _apply_synthetic_antigravity(values, synthetic_agy, now)
         all_satisfied = bool(values) and all(
             _is_fresh_balance(entry, now) for entry in values.values()
@@ -270,6 +273,27 @@ class HostStatusService:
             entries=tuple(value for _, value in sorted(values.items())),
             unavailable_nodes=() if all_satisfied else tuple(sorted(unavailable)),
         )
+
+
+def _collect_peer_sources(
+    nodes: Sequence[str],
+    sources: Sequence[tuple[SubscriptionBalance, ...] | None],
+    values: dict[tuple[str, str], SubscriptionBalance],
+    synthetic_agy: list[SubscriptionBalance],
+    failed: frozenset[str] | None,
+    now: datetime,
+) -> set[str]:
+    unavailable: set[str] = set() if failed is None else set(failed)
+    for node, entries in zip(nodes, sources, strict=True):
+        if entries is None:
+            if failed is None:
+                unavailable.add(node)
+            continue
+        if any(entry.observed_at is not None and entry.observed_at > now for entry in entries):
+            unavailable.add(node)
+            continue
+        _collect_node_balances(values, synthetic_agy, entries, now)
+    return unavailable
 
 
 def _is_fresh_balance(entry: SubscriptionBalance, now: datetime) -> bool:
@@ -284,16 +308,16 @@ def _is_fresh_balance(entry: SubscriptionBalance, now: datetime) -> bool:
 def _is_better_balance(
     candidate: SubscriptionBalance, existing: SubscriptionBalance, now: datetime
 ) -> bool:
-    cand_fresh = _is_fresh_balance(candidate, now)
-    exist_fresh = _is_fresh_balance(existing, now)
-    if cand_fresh != exist_fresh:
-        return cand_fresh
     if candidate.observed_at is None:
         return False
     if existing.observed_at is None:
         return True
     if candidate.observed_at != existing.observed_at:
         return candidate.observed_at > existing.observed_at
+    cand_fresh = _is_fresh_balance(candidate, now)
+    exist_fresh = _is_fresh_balance(existing, now)
+    if cand_fresh != exist_fresh:
+        return cand_fresh
     return len(candidate.windows) > len(existing.windows)
 
 
@@ -307,8 +331,8 @@ def _collect_node_balances(
         if (
             entry.provider == "antigravity"
             and entry.account == "antigravity"
-            and entry.expires_at is not None
-            and entry.expires_at > now
+            and bool(entry.windows)
+            and entry.observed_at is not None
         ):
             synthetic_agy.append(entry)
             continue
@@ -334,6 +358,26 @@ def _apply_synthetic_antigravity(
         values[explicit[0]] = best.model_copy(update={"account": explicit[0][1]})
 
 
+def _merge_local_sources(
+    node: str,
+    primary: Callable[[], tuple[SubscriptionBalance, ...]],
+    secondary: Callable[[], tuple[SubscriptionBalance, ...]] | None,
+    clock: Callable[[], datetime],
+) -> tuple[SubscriptionBalance, ...]:
+    if secondary is None:
+        return primary()
+    now = clock()
+    by_key: dict[tuple[str, str], SubscriptionBalance] = {}
+    for entry in (*primary(), *secondary()):
+        if entry.node != node or (entry.observed_at is not None and entry.observed_at > now):
+            continue
+        key = entry.provider, entry.account
+        existing = by_key.get(key)
+        if existing is None or _is_better_balance(entry, existing, now):
+            by_key[key] = entry
+    return tuple(value for _, value in sorted(by_key.items()))
+
+
 def host_status(
     config: NodeConfig,
     home: Path,
@@ -343,14 +387,36 @@ def host_status(
     peer: HostStatusPeer | None,
     *,
     user_home: Path,
+    on_persist_balance: Callable[[SubscriptionBalance], None] | None = None,
+    local_host_balances: Callable[[], tuple[SubscriptionBalance, ...]] | None = None,
+    cluster_balances: Callable[[], tuple[SubscriptionBalance, ...]] = tuple,
 ) -> HostStatusService:
     antigravity = (config.antigravity, user_home) if config.antigravity is not None else None
+    codex = (config.codex, user_home / ".codex") if config.codex is not None else None
     balances = LocalSubscriptionBalances(
-        home, config.node, uid, config.subscription_balances, clock, antigravity=antigravity
+        home,
+        config.node,
+        uid,
+        config.subscription_balances,
+        clock,
+        antigravity=antigravity,
+        codex=codex,
+        on_persist=on_persist_balance,
     )
-    bound = None if peer is None else replace(peer, local_balances=balances.read)
+    local_reader = (
+        balances.read
+        if local_host_balances is None
+        else lambda: _merge_local_sources(config.node, balances.read, local_host_balances, clock)
+    )
+    bound = None if peer is None else replace(peer, local_balances=local_reader)
     return HostStatusService(
-        config.node, read_trust, clock, bound, balances.read, balances.refresh_loop
+        config.node,
+        read_trust,
+        clock,
+        bound,
+        local_reader,
+        balances.refresh_loop,
+        cluster_balances,
     )
 
 

@@ -13,9 +13,7 @@ from uuid import UUID
 
 from langchain_core.messages import AIMessage, BaseMessage
 
-from base.api_contracts.agent_contract import Harness
 from base.api_contracts.web.statistics import AgentCost, StatsWindowHours
-from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.content import message_addl_kwargs
@@ -42,9 +40,7 @@ from services.agent_runner.agent_host.invocation.provider.usage_record import (
     price_usage_row,
 )
 
-from ..config import ManagedBirthFacts, NodeConfig
 from .operator_contracts import JSONAnswer, OperatorActivityQuery, operator_json
-from .runtime_overrides import RuntimeHarnesses
 
 _log = logging.getLogger(__name__)
 _BACKFILL_BATCH_LIMIT = 256
@@ -592,6 +588,7 @@ class OwnerUsageLedgerService:
     lookup_alias: Callable[[UUID], int | None] | None = None
     lookup_spawned_at: Callable[[UUID], datetime | None] | None = None
     prices: PriceBook = field(default_factory=default_price_book)
+    on_rows_indexed: Callable[[UUID, Sequence[OwnerUsageRow]], None] | None = None
 
     def record_turn(self, agent: UUID, record: OwnerTurnRecord) -> None:
         if record.status not in (OwnerTurnStatus.COMPLETED, OwnerTurnStatus.FAILED):
@@ -613,7 +610,7 @@ class OwnerUsageLedgerService:
         hours: int | None,
         authorize: OwnerScopeCheck | None = None,
     ) -> dict[str, object]:
-        self._lazy_backfill(agent, authorize=authorize)
+        _ = self._lazy_backfill(agent, authorize=authorize)
         now = self.now()
         with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
             conn,
@@ -631,17 +628,85 @@ class OwnerUsageLedgerService:
             "cost": json.loads(cost.model_dump_json()),
         }
 
-    def _lazy_backfill(self, agent: UUID, *, authorize: OwnerScopeCheck | None) -> None:
+    def backfill_agent(self, agent: UUID, *, max_batches: int = 16) -> None:
+        for _ in range(max_batches):
+            if not self._lazy_backfill(agent, authorize=None, notify_host=False):
+                return
+
+    def _lazy_backfill(
+        self, agent: UUID, *, authorize: OwnerScopeCheck | None, notify_host: bool = True
+    ) -> bool:
         with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
             conn,
             state,
         ):
             if not state.writable:
-                return
+                return False
             pending = unindexed_settled_turns(conn, limit=_BACKFILL_BATCH_LIMIT)
         if not pending:
-            return
-        self._index_turns(agent, pending, authorize=authorize)
+            return False
+        self._index_turns(agent, pending, authorize=authorize, notify_host=notify_host)
+        return True
+
+    def _extract_provider_rows(
+        self, agent: UUID, record: OwnerTurnRecord, fallback_time: datetime
+    ) -> tuple[OwnerUsageRow, ...]:
+        if record.result is None:
+            return ()
+        resolved = self.resolve_harness(agent, record.result.harness)
+        if resolved is None:
+            return ()
+        provider_home, workspace, fallback_model = resolved
+        try:
+            return extract_provider_turn_usage(
+                home=provider_home,
+                workspace=workspace,
+                result=record.result,
+                inbox_id=record.inbox_id,
+                fallback_model=fallback_model,
+                fallback_time=fallback_time,
+                prices=self.prices,
+            )
+        except (OSError, RuntimeError, ValueError) as error:
+            _log.debug(
+                "Skipping unavailable provider usage for agent %s turn %s (%s)",
+                agent,
+                record.inbox_id,
+                type(error).__name__,
+            )
+            return ()
+
+    def _extract_native_rows(
+        self,
+        agent: UUID,
+        native_turns: Sequence[tuple[OwnerTurnRecord, datetime]],
+        authorize: OwnerScopeCheck | None,
+    ) -> list[OwnerUsageRow]:
+        out: list[OwnerUsageRow] = []
+        with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
+            conn,
+            _,
+        ):
+            fallback = (r := self.resolve_harness(agent, "meiva")) and r[2]
+            for record, fallback_time in native_turns:
+                try:
+                    out.extend(
+                        extract_native_turn_usage(
+                            conn,
+                            record,
+                            prices=self.prices,
+                            fallback_model=fallback,
+                            fallback_time=fallback_time,
+                        )
+                    )
+                except (SQLiteError, ValueError) as error:
+                    _log.debug(
+                        "Skipping unavailable native usage for agent %s turn %s (%s)",
+                        agent,
+                        record.inbox_id,
+                        type(error).__name__,
+                    )
+        return out
 
     def _index_turns(
         self,
@@ -649,71 +714,24 @@ class OwnerUsageLedgerService:
         turns: Sequence[tuple[OwnerTurnRecord, str | None]],
         *,
         authorize: OwnerScopeCheck | None = None,
+        notify_host: bool = True,
     ) -> None:
         extracted: list[OwnerUsageRow] = []
         indexed_ids: list[int] = []
         native_turns: list[tuple[OwnerTurnRecord, datetime]] = []
         fallback_now = self.now()
-
         for record, raw_ts in turns:
             indexed_ids.append(record.inbox_id)
-            result = record.result
-            if result is None:
+            if record.result is None:
                 continue
             fallback_time = (_parse_iso(raw_ts) if raw_ts is not None else None) or fallback_now
-            if result.harness == "meiva":
+            if record.result.harness == "meiva":
                 native_turns.append((record, fallback_time))
-                continue
-            resolved = self.resolve_harness(agent, result.harness)
-            if resolved is None:
-                continue
-            provider_home, workspace, fallback_model = resolved
-            try:
-                rows = extract_provider_turn_usage(
-                    home=provider_home,
-                    workspace=workspace,
-                    result=result,
-                    inbox_id=record.inbox_id,
-                    fallback_model=fallback_model,
-                    fallback_time=fallback_time,
-                    prices=self.prices,
-                )
-            except (OSError, RuntimeError, ValueError) as error:
-                _log.debug(
-                    "Skipping unavailable provider usage for agent %s turn %s (%s)",
-                    agent,
-                    record.inbox_id,
-                    type(error).__name__,
-                )
-                continue
-            extracted.extend(rows)
-
+            else:
+                extracted.extend(self._extract_provider_rows(agent, record, fallback_time))
         if native_turns:
-            with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
-                conn,
-                _,
-            ):
-                for record, fallback_time in native_turns:
-                    resolved = self.resolve_harness(agent, "meiva")
-                    fallback_model = resolved[2] if resolved is not None else None
-                    try:
-                        extracted.extend(
-                            extract_native_turn_usage(
-                                conn,
-                                record,
-                                prices=self.prices,
-                                fallback_model=fallback_model,
-                                fallback_time=fallback_time,
-                            )
-                        )
-                    except (SQLiteError, ValueError) as error:
-                        _log.debug(
-                            "Skipping unavailable native usage for agent %s turn %s (%s)",
-                            agent,
-                            record.inbox_id,
-                            type(error).__name__,
-                        )
-
+            extracted.extend(self._extract_native_rows(agent, native_turns, authorize))
+        inserted = 0
         with self.writes.local_turn_transaction(agent, write=True, authorize=authorize) as (
             conn,
             state,
@@ -721,57 +739,10 @@ class OwnerUsageLedgerService:
             if not state.writable:
                 return
             if extracted:
-                _ = upsert_usage_rows(conn, extracted)
+                inserted = upsert_usage_rows(conn, extracted)
             mark_turns_indexed(conn, indexed_ids)
-
-
-def build_usage_ledger(
-    config: NodeConfig,
-    home: Path,
-    writes: OwnerLocalWrites,
-    harness: RuntimeHarnesses,
-    aliases: LegacyAgentAliases | None,
-    births: Mapping[UUID, ManagedBirthFacts],
-    now: Callable[[], datetime],
-    *,
-    user_home: Path,
-) -> OwnerUsageLedgerService:
-    config_by_agent = {entry.agent: entry for entry in config.agents}
-    external = (Harness.CLAUDE_CODE.value, Harness.CODEX.value, Harness.ANTIGRAVITY.value)
-
-    def resolve_usage_harness(
-        agent: UUID, turn_harness: str
-    ) -> tuple[Path, Path, str | None] | None:
-        settings = harness.settings.get(agent)
-        if settings is not None:
-            provider_home = settings.record_provider_home(turn_harness)
-            if provider_home is None and turn_harness in external:
-                provider_home = config.default_external_provider_home(turn_harness, user_home)
-            if provider_home is not None:
-                return provider_home, settings.workspace, settings.model
-        entry = config_by_agent.get(agent)
-        if entry is not None:
-            if turn_harness == Harness.MEIVA.value:
-                return home, entry.workspace, entry.model
-            if turn_harness in external:
-                return (
-                    config.default_external_provider_home(turn_harness, user_home),
-                    entry.workspace,
-                    entry.model,
-                )
-        return None
-
-    def lookup_usage_alias(agent: UUID) -> int | None:
-        if (birth := births.get(agent)) is not None:
-            return birth.alias
-        return None if aliases is None else aliases.by_agent.get(agent)
-
-    return OwnerUsageLedgerService(
-        writes=writes,
-        now=now,
-        resolve_harness=resolve_usage_harness,
-        lookup_alias=lookup_usage_alias,
-    )
+        if notify_host and inserted > 0 and self.on_rows_indexed is not None:
+            self.on_rows_indexed(agent, extracted)
 
 
 type ActivityReader = Callable[[UUID, int | None, OwnerScopeCheck | None], dict[str, object]]

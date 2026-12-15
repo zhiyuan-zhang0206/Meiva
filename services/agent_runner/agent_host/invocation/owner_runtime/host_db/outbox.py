@@ -4,6 +4,7 @@ import json
 import sqlite3
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Final, Literal, TypeGuard
 
 from base.host.boundary.json_values import is_object_dict
@@ -14,6 +15,7 @@ from .external_sync_apply import AppliedExternalInbox, apply_external_sync_event
 SyncKind = Literal[
     "agent_summary",
     "usage_hourly",
+    "turn_activity_hourly",
     "subscription_balance",
     "cluster_schedule",
     "cluster_schedule_run",
@@ -363,6 +365,22 @@ def _apply_agent_summary(
     )
 
 
+def _parse_iso_utc(raw: str) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
+
+
+def is_newer_or_equal_ts(candidate: str, existing: str) -> bool:
+    cand_dt = _parse_iso_utc(candidate)
+    exist_dt = _parse_iso_utc(existing)
+    if cand_dt is not None and exist_dt is not None:
+        return cand_dt >= exist_dt
+    return candidate >= existing
+
+
 def _apply_usage_hourly(
     conn: sqlite3.Connection,
     *,
@@ -372,7 +390,23 @@ def _apply_usage_hourly(
     observed_at: str,
 ) -> None:
     host = _opt_str(payload, "host") or peer_host
+    hour_utc = _req_str(payload, "hour_utc")
+    provider = _req_str(payload, "provider")
+    model = _req_str(payload, "model")
     effective_updated_at = _opt_str(payload, "updated_at") or updated_at
+    existing = object_of(
+        conn.execute(
+            """
+            SELECT updated_at FROM peer_usage_hourly_cache
+            WHERE host = ? AND hour_utc = ? AND provider = ? AND model = ?
+            """,
+            (host, hour_utc, provider, model),
+        ).fetchone
+    )
+    if existing is not None and not is_newer_or_equal_ts(
+        effective_updated_at, _cell_str(_row_tuple(existing)[0])
+    ):
+        return
     _ = conn.execute(
         """
         INSERT INTO peer_usage_hourly_cache (
@@ -384,33 +418,98 @@ def _apply_usage_hourly(
             output_tokens,
             cache_read_tokens,
             cache_write_tokens,
+            cache_metered_input_tokens,
             cost_usd,
+            subscription_cost_usd,
             request_count,
             updated_at,
             synced_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(host, hour_utc, provider, model) DO UPDATE SET
             input_tokens = excluded.input_tokens,
             output_tokens = excluded.output_tokens,
             cache_read_tokens = excluded.cache_read_tokens,
             cache_write_tokens = excluded.cache_write_tokens,
+            cache_metered_input_tokens = excluded.cache_metered_input_tokens,
             cost_usd = excluded.cost_usd,
+            subscription_cost_usd = excluded.subscription_cost_usd,
             request_count = excluded.request_count,
             updated_at = excluded.updated_at,
             synced_at = excluded.synced_at
-        WHERE excluded.updated_at >= peer_usage_hourly_cache.updated_at
         """,
         (
             host,
-            _req_str(payload, "hour_utc"),
-            _req_str(payload, "provider"),
-            _req_str(payload, "model"),
+            hour_utc,
+            provider,
+            model,
             _int_default(payload, "input_tokens", 0),
             _int_default(payload, "output_tokens", 0),
             _int_default(payload, "cache_read_tokens", 0),
             _int_default(payload, "cache_write_tokens", 0),
+            _int_default(payload, "cache_metered_input_tokens", 0),
             _float_default(payload, "cost_usd", 0.0),
+            _float_default(payload, "subscription_cost_usd", 0.0),
             _int_default(payload, "request_count", 0),
+            effective_updated_at,
+            observed_at,
+        ),
+    )
+
+
+def _apply_turn_activity_hourly(
+    conn: sqlite3.Connection,
+    *,
+    peer_host: str,
+    payload: Mapping[str, object],
+    updated_at: str,
+    observed_at: str,
+) -> None:
+    host = _opt_str(payload, "host") or peer_host
+    hour_utc = _req_str(payload, "hour_utc")
+    effective_updated_at = _opt_str(payload, "updated_at") or updated_at
+    existing = object_of(
+        conn.execute(
+            """
+            SELECT updated_at FROM peer_turn_activity_hourly_cache
+            WHERE host = ? AND hour_utc = ?
+            """,
+            (host, hour_utc),
+        ).fetchone
+    )
+    if existing is not None and not is_newer_or_equal_ts(
+        effective_updated_at, _cell_str(_row_tuple(existing)[0])
+    ):
+        return
+    _ = conn.execute(
+        """
+        INSERT INTO peer_turn_activity_hourly_cache (
+            host,
+            hour_utc,
+            agent_ids_json,
+            started_count,
+            completed_count,
+            failed_count,
+            reconciliation_required_count,
+            updated_at,
+            synced_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(host, hour_utc) DO UPDATE SET
+            agent_ids_json = excluded.agent_ids_json,
+            started_count = excluded.started_count,
+            completed_count = excluded.completed_count,
+            failed_count = excluded.failed_count,
+            reconciliation_required_count = excluded.reconciliation_required_count,
+            updated_at = excluded.updated_at,
+            synced_at = excluded.synced_at
+        """,
+        (
+            host,
+            hour_utc,
+            _json_str_field(payload, "agent_ids_json", "[]"),
+            _int_default(payload, "started_count", 0),
+            _int_default(payload, "completed_count", 0),
+            _int_default(payload, "failed_count", 0),
+            _int_default(payload, "reconciliation_required_count", 0),
             effective_updated_at,
             observed_at,
         ),
@@ -424,8 +523,20 @@ def _apply_subscription_balance(
     payload: Mapping[str, object],
     updated_at: str,
 ) -> None:
+    provider = _req_str(payload, "provider")
+    account = _req_str(payload, "account")
     source_host = _opt_str(payload, "source_host") or peer_host
     observed_at = _opt_str(payload, "observed_at") or updated_at
+    existing = object_of(
+        conn.execute(
+            "SELECT observed_at FROM subscription_balances WHERE provider = ? AND account = ?",
+            (provider, account),
+        ).fetchone
+    )
+    if existing is not None and not is_newer_or_equal_ts(
+        observed_at, _cell_str(_row_tuple(existing)[0])
+    ):
+        return
     _ = conn.execute(
         """
         INSERT INTO subscription_balances (
@@ -436,11 +547,10 @@ def _apply_subscription_balance(
             observed_at = excluded.observed_at,
             expires_at = excluded.expires_at,
             windows_json = excluded.windows_json
-        WHERE excluded.observed_at >= subscription_balances.observed_at
         """,
         (
-            _req_str(payload, "provider"),
-            _req_str(payload, "account"),
+            provider,
+            account,
             source_host,
             observed_at,
             _opt_str(payload, "expires_at"),
@@ -609,6 +719,14 @@ def apply_peer_sync_batch(
             )
         elif event.kind == "usage_hourly":
             _apply_usage_hourly(
+                conn,
+                peer_host=peer_host,
+                payload=payload,
+                updated_at=event.updated_at,
+                observed_at=observed_at,
+            )
+        elif event.kind == "turn_activity_hourly":
+            _apply_turn_activity_hourly(
                 conn,
                 peer_host=peer_host,
                 payload=payload,

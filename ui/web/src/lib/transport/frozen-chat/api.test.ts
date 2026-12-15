@@ -100,4 +100,19 @@ describe("Node Status adapter", () => {
     expect(expire).toHaveBeenCalledOnce();
     await expect(api.checkAuth()).resolves.toEqual({ authenticated: false });
   });
+
+  it("accepts populated cluster usage metrics in LiveHostUsage", async () => {
+    const populated = {
+      ...usage,
+      tokens: { input: 1000, output: 200, cache_read: 500, cache_hit_pct: 50 },
+      cost_usd: 0.42,
+      subscription_cost_usd: 1.25,
+      openai_cost_usd: 0.42,
+      anthropic_cost_usd: 0,
+      google_cost_usd: 0,
+    };
+    const { api } = setup(() => Promise.resolve(Response.json(populated)));
+    await api.login("operator", "fixture");
+    await expect(api.nodeStatus.usage(0)).resolves.toEqual(populated);
+  });
 });
