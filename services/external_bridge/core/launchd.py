@@ -30,6 +30,7 @@ class LaunchdOptions:
     transcript_path: Path | None = None
     endpoint: str | None = None
     working_directory: Path | None = None
+    start_from_end: bool = False
 
 
 def build_launchd_plist(options: LaunchdOptions) -> dict[str, object]:
@@ -57,6 +58,8 @@ def build_launchd_plist(options: LaunchdOptions) -> dict[str, object]:
         args.extend(["--transcript-path", str(options.transcript_path)])
     if options.endpoint is not None:
         args.extend(["--ls-address", options.endpoint])
+    if options.start_from_end:
+        args.append("--from-end")
 
     log_dir = options.state_dir / "logs"
     payload: dict[str, object] = {

@@ -170,6 +170,19 @@ def _read_complete_bytes(
     return start, st.st_ino, reset, raw[: last_nl + 1]
 
 
+def read_eof_cursor(path: Path) -> tuple[int, int] | None:
+    offset = 0
+    inode: int | None = None
+    while True:
+        start, seen_inode, _, complete = _read_complete_bytes(path, offset, inode)
+        if not seen_inode:
+            return None
+        inode = seen_inode
+        if not complete:
+            return start, inode
+        offset = start + len(complete)
+
+
 @dataclass(slots=True)
 class TranscriptProjector:
     adapter: AttachedRuntimeAdapter

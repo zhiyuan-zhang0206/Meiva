@@ -28,6 +28,7 @@ class ProviderBuildOptions:
     environ: Mapping[str, str] | None = None
     http_client: httpx.AsyncClient | None = None
     timeout_s: float = 5.0
+    home_dir: Path | None = None
 
 
 def build_provider_adapter(options: ProviderBuildOptions) -> AttachedRuntimeAdapter:
@@ -39,6 +40,7 @@ def build_provider_adapter(options: ProviderBuildOptions) -> AttachedRuntimeAdap
             environ=options.environ,
             http_client=options.http_client,
             timeout_s=options.timeout_s,
+            home_dir=options.home_dir,
         )
         return AntigravityRuntimeAdapter(port=port, make_uuid=options.make_uuid)
     if name in PLANNED_PROVIDERS:

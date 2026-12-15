@@ -19,6 +19,7 @@ from services.external_bridge.core import (
     ExternalBridgeService,
     McpStreamableClient,
     TranscriptProjector,
+    read_eof_cursor,
 )
 from services.external_bridge.providers.antigravity import (
     AntigravityRuntimeAdapter,
@@ -290,3 +291,202 @@ async def test_external_bridge_service_wake_ack_work_steps_and_display(tmp_path:
                 await backend.sse_queue.put(None)
 
     _assert_service_outputs(port, backend)
+
+
+def test_read_eof_cursor_computes_last_newline_offset_and_inode(tmp_path: Path) -> None:
+    missing = tmp_path / "missing.jsonl"
+    assert read_eof_cursor(missing) is None
+
+    transcript_path = tmp_path / "transcript.jsonl"
+    _ = transcript_path.write_bytes(b"")
+    assert read_eof_cursor(transcript_path) == (0, transcript_path.stat().st_ino)
+
+    _ = transcript_path.write_bytes(b'{"type": "USER_INPUT"')
+    assert read_eof_cursor(transcript_path) == (0, transcript_path.stat().st_ino)
+
+    complete = b'{"type": "USER_INPUT"}\n{"type": "PLANNER_RESPONSE"}\n'
+    _ = transcript_path.write_bytes(complete + b'{"partial": true')
+    assert read_eof_cursor(transcript_path) == (len(complete), transcript_path.stat().st_ino)
+
+
+def _make_bridge_service(
+    *,
+    transcript_path: Path,
+    state_store: BridgeStateStore,
+    backend: _FakeMcpBackend,
+    port: FakeAgyConversationPort,
+    http_client: httpx.AsyncClient,
+    start_from_end: bool,
+) -> ExternalBridgeService:
+    uuid_seq = iter([f"id-{n}" for n in range(1, 50)])
+    mcp = McpStreamableClient(
+        mcp_url="https://meiva.example/mcp",
+        token_provider=lambda: _TEST_TOKEN,
+        http_client=http_client,
+    )
+    adapter = AntigravityRuntimeAdapter(port=port, make_uuid=lambda: next(uuid_seq))
+    return ExternalBridgeService(
+        config=ExternalBridgeConfig(
+            mcp_url="https://meiva.example/mcp",
+            agent_alias=12,
+            client_name="agy-bridge",
+            label=None,
+            session_id="conv-eof",
+            transcript_path=transcript_path,
+            poll_interval_s=0.02,
+            ack_timing="after",
+            start_from_end=start_from_end,
+        ),
+        mcp=mcp,
+        adapter=adapter,
+        state_store=state_store,
+        clock=lambda: datetime(2026, 12, 15, 10, 0, tzinfo=UTC),
+        make_uuid=lambda: next(uuid_seq),
+    )
+
+
+async def test_external_bridge_from_end_skips_history_only_on_fresh_state(tmp_path: Path) -> None:
+    transcript_path = tmp_path / "transcript.jsonl"
+    state_store = BridgeStateStore(tmp_path / "bridge_state.json")
+    _append_jsonl(
+        transcript_path,
+        {
+            "type": "USER_INPUT",
+            "status": "DONE",
+            "created_at": "2026-12-15T09:00:00Z",
+            "content": "Old question",
+        },
+    )
+    _append_jsonl(
+        transcript_path,
+        {
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "step_index": 1,
+            "created_at": "2026-12-15T09:00:01Z",
+            "content": "Old answer",
+        },
+    )
+    historical_size = transcript_path.stat().st_size
+    expected_ino = transcript_path.stat().st_ino
+
+    backend = _FakeMcpBackend()
+    port = FakeAgyConversationPort()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(backend.handle)) as http:
+        service = _make_bridge_service(
+            transcript_path=transcript_path,
+            state_store=state_store,
+            backend=backend,
+            port=port,
+            http_client=http,
+            start_from_end=True,
+        )
+        boot_state = await service.bootstrap()
+        assert boot_state.transcript_offset == historical_size
+        assert boot_state.transcript_inode == expected_ino
+        assert state_store.load().transcript_offset == historical_size
+
+        assert await service.drain_inbox_once() == 0
+        assert await service.project_once() == (0, 0)
+        assert backend.reported_batches == []
+        assert backend.displayed_replies == []
+
+        _append_jsonl(
+            transcript_path,
+            {
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "step_index": 2,
+                "created_at": "2026-12-15T10:00:01Z",
+                "thinking": "Preparing reply",
+                "meiva_reasoning_ms": 200,
+                "content": "New answer after attach",
+            },
+        )
+        steps, replies = await service.project_once()
+        assert (steps, replies) == (1, 1)
+        assert [r["content"] for r in backend.displayed_replies] == ["New answer after attach"]
+
+        _append_jsonl(
+            transcript_path,
+            {
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "step_index": 3,
+                "created_at": "2026-12-15T10:00:05Z",
+                "thinking": "Preparing second reply",
+                "meiva_reasoning_ms": 150,
+                "content": "Answer during restart",
+            },
+        )
+        restarted = _make_bridge_service(
+            transcript_path=transcript_path,
+            state_store=state_store,
+            backend=backend,
+            port=port,
+            http_client=http,
+            start_from_end=True,
+        )
+        restarted_state = await restarted.bootstrap()
+        assert restarted_state.transcript_offset < transcript_path.stat().st_size
+        assert await restarted.project_once() == (1, 1)
+        assert [r["content"] for r in backend.displayed_replies] == [
+            "New answer after attach",
+            "Answer during restart",
+        ]
+
+
+async def test_external_bridge_from_end_no_newline_and_missing_file(tmp_path: Path) -> None:
+    transcript_path = tmp_path / "transcript.jsonl"
+    state_store = BridgeStateStore(tmp_path / "bridge_state.json")
+    backend = _FakeMcpBackend()
+    port = FakeAgyConversationPort()
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(backend.handle)) as http:
+        missing_service = _make_bridge_service(
+            transcript_path=transcript_path,
+            state_store=state_store,
+            backend=backend,
+            port=port,
+            http_client=http,
+            start_from_end=True,
+        )
+        missing_state = await missing_service.bootstrap()
+        assert missing_state.transcript_offset == 0
+        assert missing_state.transcript_inode is None
+
+        _ = transcript_path.write_text('{"type": "PLANNER_RESPONSE"', encoding="utf-8")
+        partial_store = BridgeStateStore(tmp_path / "partial_state.json")
+        partial_service = _make_bridge_service(
+            transcript_path=transcript_path,
+            state_store=partial_store,
+            backend=backend,
+            port=port,
+            http_client=http,
+            start_from_end=True,
+        )
+        partial_state = await partial_service.bootstrap()
+        assert partial_state.transcript_offset == 0
+        assert partial_state.transcript_inode == transcript_path.stat().st_ino
+
+        full_line = json.dumps(
+            {
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "step_index": 1,
+                "created_at": "2026-12-15T10:00:00Z",
+                "content": "Completed after restart",
+            }
+        )
+        _ = transcript_path.write_text(full_line + "\n", encoding="utf-8")
+        restarted = _make_bridge_service(
+            transcript_path=transcript_path,
+            state_store=partial_store,
+            backend=backend,
+            port=port,
+            http_client=http,
+            start_from_end=True,
+        )
+        _ = await restarted.bootstrap()
+        assert await restarted.project_once() == (0, 1)
+        assert [r["content"] for r in backend.displayed_replies] == ["Completed after restart"]

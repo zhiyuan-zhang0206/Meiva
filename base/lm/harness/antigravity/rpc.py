@@ -5,19 +5,21 @@ import contextlib
 import json
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from functools import partial
 from http.client import HTTPException, HTTPResponse
 from itertools import islice
 from pathlib import Path
+from typing import Protocol
 
 import httpx
 import psutil
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
+from base.host.env.harness_binaries import resolve_user_home
 from base.lm.harness.antigravity.trajectory import (
     DescendantSnapshot,
     RunStatus,
@@ -71,9 +73,26 @@ def _is_antigravity_language_server(name: str, cmdline: list[str]) -> bool:
     return False
 
 
+class _ListeningAddress(Protocol):
+    @property
+    def port(self) -> int: ...
+
+
+class _ListeningConnection(Protocol):
+    @property
+    def status(self) -> str: ...
+
+    @property
+    def laddr(self) -> _ListeningAddress | tuple[()] | None: ...
+
+
+class _ProcessCandidate(Protocol):
+    def net_connections(self, kind: str = ...) -> Iterable[_ListeningConnection]: ...
+
+
 # meiva:note
 # Candidate Antigravity servers inspected from listening processes.
-def _process_candidate_servers(proc: psutil.Process) -> list[AntigravityServer]:
+def _process_candidate_servers(proc: _ProcessCandidate) -> list[AntigravityServer]:
     try:
         info: dict[str, object] = getattr(proc, "info", {})
         raw_cmd = info.get("cmdline")
@@ -88,12 +107,74 @@ def _process_candidate_servers(proc: psutil.Process) -> list[AntigravityServer]:
             {
                 int(conn.laddr.port)
                 for conn in proc.net_connections(kind="inet")
-                if conn.status == psutil.CONN_LISTEN and conn.laddr
+                if conn.status == psutil.CONN_LISTEN
+                and conn.laddr
+                and not isinstance(conn.laddr, tuple)
             }
         )
     except (psutil.Error, OSError, ValueError):
         return []
     return [AntigravityServer(address=f"127.0.0.1:{port}", csrf_token=csrf_token) for port in ports]
+
+
+def _is_valid_port(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    if 1 <= value <= 65535:
+        return value
+    return None
+
+
+def _read_hub_daemon_server(
+    path: Path,
+    *,
+    pid_exists: Callable[[int], bool],
+) -> AntigravityServer | None:
+    try:
+        if not path.is_file():
+            return None
+        raw = path.read_text(encoding="utf-8")
+        parsed: object = object_of(json.loads, raw)
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    if not is_object_dict(parsed):
+        return None
+    raw_token = parsed.get("csrfToken")
+    if not isinstance(raw_token, str):
+        return None
+    csrf_token = raw_token.strip()
+    if not csrf_token:
+        return None
+    http_port = _is_valid_port(parsed.get("httpPort"))
+    if http_port is None:
+        return None
+    raw_pid = parsed.get("pid")
+    if raw_pid is not None:
+        if isinstance(raw_pid, bool) or not isinstance(raw_pid, int) or raw_pid <= 0:
+            return None
+        try:
+            if not pid_exists(raw_pid):
+                return None
+        except (psutil.Error, OSError):
+            return None
+    return AntigravityServer(address=f"127.0.0.1:{http_port}", csrf_token=csrf_token)
+
+
+def _daemon_hub_candidates(
+    daemon_dir: Path,
+    *,
+    pid_exists: Callable[[int], bool],
+) -> Iterator[AntigravityServer]:
+    try:
+        if not daemon_dir.is_dir():
+            return
+        paths = sorted(daemon_dir.glob("hub_*.json"))
+    except OSError:
+        return
+    for path in paths:
+        candidate = _read_hub_daemon_server(path, pid_exists=pid_exists)
+        if candidate is not None:
+            yield candidate
 
 
 def _probe_antigravity_server(candidate: AntigravityServer, timeout: float) -> bool:
@@ -111,12 +192,26 @@ def antigravity_server_from_environment(environment: Mapping[str, str]) -> Antig
 
 
 def discover_antigravity_server(
-    *, timeout: float = LIVE_SUBMIT_TIMEOUT_SECONDS
+    *,
+    timeout: float = LIVE_SUBMIT_TIMEOUT_SECONDS,
+    daemon_dir: Path | None = None,
+    home_dir: Path | None = None,
+    pid_exists: Callable[[int], bool] = psutil.pid_exists,
+    probe: Callable[[AntigravityServer, float], bool] = _probe_antigravity_server,
+    process_iter: Callable[[list[str]], Iterable[_ProcessCandidate]] = psutil.process_iter,
 ) -> AntigravityServer:
     probe_timeout = min(timeout, _ANTIGRAVITY_PROBE_TIMEOUT_SECONDS)
-    for proc in psutil.process_iter(["pid", "name", "cmdline"]):
+    resolved_daemon_dir = (
+        daemon_dir
+        if daemon_dir is not None
+        else resolve_user_home(home_dir) / ".gemini" / "antigravity" / "daemon"
+    )
+    for candidate in _daemon_hub_candidates(resolved_daemon_dir, pid_exists=pid_exists):
+        if probe(candidate, probe_timeout):
+            return candidate
+    for proc in process_iter(["pid", "name", "cmdline"]):
         for candidate in _process_candidate_servers(proc):
-            if _probe_antigravity_server(candidate, probe_timeout):
+            if probe(candidate, probe_timeout):
                 return candidate
     raise RuntimeError(
         "No running Antigravity language_server with an HTTP Connect endpoint was found on this machine"

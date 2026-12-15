@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import httpx
 
@@ -28,9 +29,8 @@ class HttpAgyConversationPort(AgyConversationPort):
     environ: Mapping[str, str] = field(default_factory=dict[str, str])
     http_client: httpx.AsyncClient | None = None
     timeout_s: float = LIVE_SUBMIT_TIMEOUT_SECONDS
-    discover_server: Callable[[float], AntigravityServer] = lambda timeout: (
-        discover_antigravity_server(timeout=timeout)
-    )
+    home_dir: Path | None = None
+    discover_server: Callable[[float], AntigravityServer] | None = None
     _cached_server: AntigravityServer | None = field(default=None, init=False)
 
     @classmethod
@@ -42,6 +42,7 @@ class HttpAgyConversationPort(AgyConversationPort):
         environ: Mapping[str, str] | None = None,
         http_client: httpx.AsyncClient | None = None,
         timeout_s: float = LIVE_SUBMIT_TIMEOUT_SECONDS,
+        home_dir: Path | None = None,
     ) -> HttpAgyConversationPort:
         env = dict(environ or {})
         fixed: AntigravityServer | None = None
@@ -55,6 +56,7 @@ class HttpAgyConversationPort(AgyConversationPort):
             environ=env,
             http_client=http_client,
             timeout_s=timeout_s,
+            home_dir=home_dir,
         )
 
     async def _resolve_server(self) -> AntigravityServer:
@@ -66,7 +68,12 @@ class HttpAgyConversationPort(AgyConversationPort):
         if env_server is not None:
             self._cached_server = env_server
             return env_server
-        discovered = await asyncio.to_thread(self.discover_server, self.timeout_s)
+        if self.discover_server is not None:
+            discovered = await asyncio.to_thread(self.discover_server, self.timeout_s)
+        else:
+            discovered = await asyncio.to_thread(
+                discover_antigravity_server, timeout=self.timeout_s, home_dir=self.home_dir
+            )
         self._cached_server = discovered
         return discovered
 
