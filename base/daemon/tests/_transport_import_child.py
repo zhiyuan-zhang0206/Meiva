@@ -20,7 +20,6 @@ class Deny(importlib.abc.MetaPathFinder):
                 "base.config",
                 "base.host.env.bootstrap",
                 "plugins",
-                "services.agent_runner.agent_ops.daemon",
             )
         ):
             raise AssertionError(fullname)

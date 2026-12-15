@@ -277,39 +277,9 @@
       "comparison": "elapsed < N"
     },
     {
-      "path": "services/agent_runner/agent_ops/tests/test_daemon_entry.py",
-      "function": "test_a_retried_stop_does_not_abort_the_bounded_exit",
-      "comparison": "elapsed < _STOP_WINDOW_S"
-    },
-    {
-      "path": "services/agent_runner/agent_ops/tests/test_process_exit.py",
-      "function": "test_a_wedged_arm_does_not_hold_the_process_exit",
-      "comparison": "elapsed < N"
-    },
-    {
       "path": "services/agent_runner/pty_sessions/tests/test_close_all.py",
       "function": "test_a_job_that_ignores_termination_is_killed_after_its_grace",
       "comparison": "time.monotonic() - started < _STUBBORN_HANG_GUARD_S"
-    },
-    {
-      "path": "services/backup/tests/backup/test_run_with_progress_without_a_sink_defers.py",
-      "function": "test_backup_lock_cross_process_excludes",
-      "comparison": "waited >= N"
-    },
-    {
-      "path": "services/backup/tests/backup/test_run_with_progress_without_a_sink_defers.py",
-      "function": "test_backup_lock_timeout_expires",
-      "comparison": "N <= waited < N"
-    },
-    {
-      "path": "services/backup/tests/backup/test_run_with_progress_without_a_sink_defers.py",
-      "function": "test_run_with_progress_timeout_still_kills_the_child",
-      "comparison": "time.monotonic() - started < N"
-    },
-    {
-      "path": "services/backup/tests/test_backup.py",
-      "function": "test_the_requested_timeout_bounds_a_pg_dump_that_cannot_get_its_lock",
-      "comparison": "time.monotonic() - started < N"
     },
     {
       "path": "services/derived/memory_indexer/embeddings/tests/embeddings/test_worst_case_single_attempt_has_no_sleep.py",

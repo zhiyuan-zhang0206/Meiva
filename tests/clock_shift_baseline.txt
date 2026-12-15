@@ -28,7 +28,6 @@ services/upkeep/ttl_reaper/tests/test_shells.py::test_stale_sweep_drops_the_row_
 services/upkeep/ttl_reaper/tests/test_shells.py::test_stale_sweep_keeps_rows_of_a_machine_missing_from_the_registry_but_just_probed
 services/upkeep/ttl_reaper/tests/test_shells.py::test_stale_sweep_stops_probing_a_machine_at_the_first_answer_it_does_not_get
 services/upkeep/ttl_reaper/tests/test_sweep.py::test_prune_schedule_fire_log_deletes_every_row_past_the_window
-services/wake/schedule_manager/tests/test_declarative.py::test_timeout_kills_payload_and_records_error
 
 # rows stamped by the database (real now()) are read against the shifted Python now (class inferred from the first failure message of each file)
 gateway/http/auth/tests/test_session_store.py::test_a_session_whose_mint_is_no_longer_admitted_is_refused_before_any_lookup

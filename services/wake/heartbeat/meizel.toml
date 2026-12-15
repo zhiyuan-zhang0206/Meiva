@@ -1,13 +1,10 @@
-exports = ["daemon.py", "station_probe.py"]
+exports = ["station_probe.py", "tests"]
 
 [uses]
-"daemon.py" = ["completion_digest.py", "liveness.py", "loops.py"]
-"loops.py" = ["liveness.py"]
-"tests" = ["completion_digest.py", "daemon.py", "liveness.py", "loops.py", "station_probe.py"]
+"tests" = ["station_probe.py"]
 
 [purity]
 "__init__.py" = "strict"
 
 [roots]
-"daemon.py" = { kinds = ["bus", "clock", "home", "pid", "random", "settings"], why = "Service or operator process entry boots configuration, reads the home it runs under and builds the random generator its event bus draws retry jitter from; builds the process clock from SYSTEM_TIMERS for the event stream it composes; it reads its own pid once to claim its pidfile" }
 "station_probe.py" = { kinds = ["clock", "home", "random", "settings"], why = "Service or operator process entry boots configuration and reads the home it runs under before composing its resources; builds the process clock from SYSTEM_TIMERS for the event stream it composes; builds the random generator its event pipeline mints the process's `service.instance.id` from" }

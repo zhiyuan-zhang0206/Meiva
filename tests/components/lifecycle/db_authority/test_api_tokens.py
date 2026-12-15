@@ -29,18 +29,20 @@ from base.cluster.machine import (
     accepted_digests,
     gateway_auth_headers,
 )
+from base.cluster.machine.application_listeners import ops_address
 from base.cluster.machine.boot import gateway_access_from_boot
 from base.cluster.machine.configured import ConfiguredMachineIdentity
+from base.cluster.port_preflight import serves_off_box
 from base.config import get_field, set_field, settings
 from base.config.tests.configuration import snapshot_process_config
 from base.daemon.http_transport import start_daemon_http
 from base.host.db_authority import api, delivery, ledger, model, unit
+from base.host.db_authority.admission import admission_inputs
 from base.host.net.auth import ClusterSecretMissingError, bearer_header, cookie_name
 from base.paths import meiva_home
 from base.paths.tests.homes import point_home
 from cli.commands.data_plane import bringup
 from cli.commands.data_plane.instance.launch_delivery import LaunchDelivery
-from services.agent_runner.agent_ops import boot as ops_boot
 from services.supervision.roster.service_spec import ServiceSpec, api_access
 
 _HUMAN = "human-" + "h" * 40
@@ -54,6 +56,11 @@ _ENDPOINT = "postgresql://meiva@10.0.0.7:6433/meiva"
 # a boot built from the fixture-patched settings view describes the same gateway and secret.
 def _ops_access() -> GatewayAccess:
     return gateway_access_from_boot(snapshot_process_config())
+
+
+def _ops_acceptance(*, home: Path, access: GatewayAccess) -> frozenset[str]:
+    unit_cap, generation = admission_inputs(home)
+    return accepted_digests(access, home=home, unit=unit_cap, generation=generation)
 
 
 def _tokens(home: Path) -> model.GenerationSecret:
@@ -164,7 +171,7 @@ async def _ops_status(digests: frozenset[str] | None, bearer: str | None) -> int
 
 def test_gateway_home_ops_accepts_its_generation_never_the_human_secret(gateway: Path) -> None:
     tokens = _tokens(gateway).api
-    acceptance = ops_boot.ops_acceptance(home=meiva_home(), access=_ops_access())
+    acceptance = _ops_acceptance(home=meiva_home(), access=_ops_access())
     assert acceptance == frozenset(api.acceptance(gateway).values())
     for token, status in (
         (tokens.gateway, 200),
@@ -178,9 +185,7 @@ def test_gateway_home_ops_accepts_its_generation_never_the_human_secret(gateway:
     _unadmit(gateway)
     assert (
         asyncio.run(
-            _ops_status(
-                ops_boot.ops_acceptance(home=meiva_home(), access=_ops_access()), tokens.gateway
-            )
+            _ops_status(_ops_acceptance(home=meiva_home(), access=_ops_access()), tokens.gateway)
         )
         == 401
     )
@@ -191,7 +196,7 @@ def test_gateway_home_ops_fails_closed_while_no_generation_is_active(gateway: Pa
     then accepts no bearer at all. It never falls back to an open posture."""
     tokens = _tokens(gateway).api
     _unadmit(gateway)
-    acceptance = ops_boot.ops_acceptance(home=meiva_home(), access=_ops_access())
+    acceptance = _ops_acceptance(home=meiva_home(), access=_ops_access())
     assert acceptance == frozenset()
     for token in (tokens.gateway, tokens.runner, _HUMAN, None):
         assert asyncio.run(_ops_status(acceptance, token)) == 401
@@ -208,7 +213,7 @@ def test_ops_bind_follows_the_declared_reachable_address(
     (`MEIVA_MACHINE_HOST`) opens /ops beyond loopback, as it always has for a
     cluster with a secret."""
     machine_identity.set(host=reachable)
-    assert ops_boot.ops_bind_host(machine=machine_identity) == bind
+    assert ops_address(off_box=serves_off_box(machine=machine_identity)) == bind
 
 
 def test_ops_without_a_secret_or_capability_refuses_to_serve(gateway: Path) -> None:
@@ -288,7 +293,7 @@ def test_remote_unit_ops_accepts_its_generation_never_the_human_secret(
     gateway: Path, runner_home: Path
 ) -> None:
     tokens = _tokens(gateway).api
-    acceptance = ops_boot.ops_acceptance(home=meiva_home(), access=_ops_access())
+    acceptance = _ops_acceptance(home=meiva_home(), access=_ops_access())
     assert acceptance == frozenset(
         {api.token_digest(tokens.gateway), api.token_digest(tokens.runner)}
     )

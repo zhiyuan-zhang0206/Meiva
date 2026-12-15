@@ -291,6 +291,7 @@ def test_gateway_closure_reads_do_not_hit_popped_keys() -> None:
 _KIND_ROOTS: dict[str, tuple[str, ...]] = {
     "gateway": (
         "gateway/",
+        "services/entrypoints/gate/",
         "services/wake/heartbeat/",
         "services/derived/labeler/",
         "services/upkeep/events_maintenance/",
@@ -306,7 +307,6 @@ _KIND_ROOTS: dict[str, tuple[str, ...]] = {
     ),
     "runner": (
         "ops/",
-        "services/agent_runner/agent_ops/",
         "services/watchdog/",
         "services/desktop/browser/",
         "services/entrypoints/gate/",
@@ -449,6 +449,7 @@ def test_agent_host_launches_under_the_agent_profile(unit_home: Path) -> None:
 
 _RETIRED_GATEWAY_PROFILE_DOMAINS: dict[str, frozenset[str]] = {
     "gateway": frozenset({"agent", "alerts", "display", "transfer"}),
+    "runner": frozenset({"transfer"}),
 }
 
 
