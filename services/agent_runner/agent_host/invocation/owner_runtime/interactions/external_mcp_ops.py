@@ -8,7 +8,7 @@ from datetime import datetime
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
 from sqlite3 import Connection
-from typing import TypeGuard
+from typing import Protocol, TypeGuard
 from uuid import UUID
 
 import httpx
@@ -479,19 +479,26 @@ async def cluster_get_last_message(
     )
 
 
-def cluster_send_message_sync(
-    *,
+class HostDeliverFn(Protocol):
+    def __call__(
+        self,
+        *,
+        target_node: str,
+        target_agent: UUID,
+        sender_principal: str,
+        operation_key: str,
+        content: str,
+        kind: str = "chat",
+        payload_json: str | None = None,
+    ) -> Awaitable[dict[str, object]]: ...
+
+
+def _resolve_send_route(
     writes: OwnerLocalWrites,
-    delivery: AgentMessageDelivery | None,
-    local_anchor: UUID | None,
-    local_node: str,
     cluster_uuid: UUID,
-    owner_node: str | None = None,
-    alias: int | None,
-    principal: str,
-    op_key: str,
-    content: str,
-) -> dict[str, object]:
+    owner_node: str | None,
+    local_node: str,
+) -> tuple[str | None, int | None]:
     target_node = owner_node
     generation: int | None = None
     try:
@@ -501,16 +508,61 @@ def cluster_send_message_sync(
     except NotCurrentOwnerError:
         if target_node is None or target_node == local_node:
             raise
+    return target_node, generation
+
+
+def _accept_local_cluster_message(
+    writes: OwnerLocalWrites,
+    cluster_uuid: UUID,
+    generation: int,
+    *,
+    principal: str,
+    op_key: str,
+    content: str,
+    payload_json: str | None,
+) -> int:
+    accepted = writes.accept(
+        InboundRequest(
+            cluster_uuid,
+            generation,
+            OriginPrincipal(principal),
+            OperationKey(op_key),
+            "chat",
+            content,
+            payload_json,
+        )
+    )
+    return accepted.receipt.inbox_id
+
+
+async def cluster_send_message(
+    *,
+    writes: OwnerLocalWrites,
+    host_deliver: HostDeliverFn | None = None,
+    delivery: AgentMessageDelivery | None,
+    local_anchor: UUID | None,
+    local_node: str,
+    cluster_uuid: UUID,
+    owner_node: str | None = None,
+    alias: int | None,
+    principal: str,
+    op_key: str,
+    content: str,
+    payload_json: str | None = None,
+) -> dict[str, object]:
+    target_node, generation = await asyncio.to_thread(
+        _resolve_send_route, writes, cluster_uuid, owner_node, local_node
+    )
     if target_node == local_node and generation is not None:
-        accepted = writes.accept(
-            InboundRequest(
-                cluster_uuid,
-                generation,
-                OriginPrincipal(principal),
-                OperationKey(op_key),
-                "chat",
-                content,
-            )
+        inbox_id = await asyncio.to_thread(
+            _accept_local_cluster_message,
+            writes,
+            cluster_uuid,
+            generation,
+            principal=principal,
+            op_key=op_key,
+            content=content,
+            payload_json=payload_json,
         )
         return {
             "delivered": True,
@@ -518,11 +570,35 @@ def cluster_send_message_sync(
             "host": local_node,
             "agent_alias": alias,
             "agent_uuid": str(cluster_uuid),
-            "inbox_id": accepted.receipt.inbox_id,
+            "inbox_id": inbox_id,
+        }
+    if target_node is not None and target_node != local_node and host_deliver is not None:
+        res = await host_deliver(
+            target_node=target_node,
+            target_agent=cluster_uuid,
+            sender_principal=principal,
+            operation_key=op_key,
+            content=content,
+            kind="chat",
+            payload_json=payload_json,
+        )
+        return {
+            "delivered": True,
+            "queued": False,
+            "kind": "cluster",
+            "host": target_node,
+            "agent_alias": alias,
+            "agent_uuid": str(cluster_uuid),
+            "inbox_id": res.get("inbox_id"),
         }
     if delivery is not None and local_anchor is not None:
-        queued = delivery.enqueue(
-            local_anchor, cluster_uuid, OperationKey(op_key), content, kind="chat"
+        queued = await asyncio.to_thread(
+            delivery.enqueue,
+            local_anchor,
+            cluster_uuid,
+            OperationKey(op_key),
+            content,
+            kind="chat",
         )
         return {
             "delivered": True,

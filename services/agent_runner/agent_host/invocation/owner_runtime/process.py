@@ -35,6 +35,7 @@ from .birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_
 from .config import AgentConfig, ManagedBirthFacts, NodeConfig
 from .interactions.activity import OWNER_ACTIVITY_PATH, LocalOwnerActivity
 from .interactions.external_mcp_bridge import build_external_mcp_router
+from .interactions.external_mcp_ops import HostDeliverFn
 from .interactions.owner_shells import OwnerShells
 from .interactions.questions import OwnerQuestions
 from .interactions.runtime_overrides import (
@@ -438,6 +439,12 @@ class _BirthWorkers:
         self.start(entry.agent)
 
 
+def _peer_host_deliver(peer: PeerWorker | None) -> HostDeliverFn | None:
+    if peer is None or peer.host_deliver is None:
+        return None
+    return peer.host_deliver.deliver
+
+
 async def _run_live_services(
     home: Path,
     process: OwnerProcess,
@@ -523,6 +530,7 @@ async def _run_live_services(
             loop=asyncio.get_running_loop(),
             issuer_url=config.external_mcp_issuer_url,
             delivery=delivery,
+            host_deliver=_peer_host_deliver(peer),
             agent_calls=None if peer is None else peer.agent_calls,
             peer_status=live_status.peer,
             managed_births=births,
@@ -546,7 +554,11 @@ async def _run_live_services(
             managed_births=births,
             lookup_number=None if birth_service is None else birth_service.lookup,
             sender_lookup=timeline_sender_lookup(
-                config.agents, births, provisioned.aliases, birth_service
+                config.agents,
+                births,
+                provisioned.aliases,
+                birth_service,
+                external_lookup=mcp_bridge.lookup_external_sender,
             ),
             watch=watch,
             workspaces={entry.agent: entry.workspace for entry in config.agents},
@@ -652,7 +664,14 @@ def _start_peer_tasks(
     poll_s = process.config.poll_s
     _ = tasks.create_task(
         serve_peer_worker(
-            peer, home, process.image, stop, poll_s=poll_s, operator=operator, workers=workers
+            peer,
+            home,
+            process.image,
+            stop,
+            poll_s=poll_s,
+            operator=operator,
+            workers=workers,
+            clock=process.clock.now,
         )
     )
     if peer.machine is not None and process.config.machine_schedules is not None:

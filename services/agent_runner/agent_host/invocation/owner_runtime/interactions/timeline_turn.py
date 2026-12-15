@@ -15,6 +15,8 @@ from base.agents.messages.quote import owner_chat_quote
 from base.agents.upload_delivery.owner_attachments import inbound_attachments
 from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX, browser_send_id
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.owner_turn import (
     OwnerTimelineEntry,
     OwnerTurnExecutor,
@@ -36,26 +38,45 @@ class AgentNumberReader(Protocol):
     def number(self, agent: UUID) -> int | None: ...
 
 
+def _birth_or_config_label(
+    birth: ManagedBirthFacts | None, config: AgentConfig | None
+) -> str | None:
+    if birth is not None and birth.label:
+        return birth.label
+    return None if config is None else _configured_label(config)
+
+
+def _fallback_external_sender(
+    agent: UUID,
+    label: str | None,
+    alias: int | None,
+    external_lookup: SenderLookup | None,
+) -> tuple[str | None, int | None]:
+    if external_lookup is None or (label and alias is not None):
+        return label, alias
+    ext_label, ext_alias = external_lookup(agent)
+    return (label if label else ext_label, alias if alias is not None else ext_alias)
+
+
 def timeline_sender_lookup(
     configs: Sequence[AgentConfig],
     births: Mapping[UUID, ManagedBirthFacts],
     aliases: LegacyAgentAliases | None,
     numbers: AgentNumberReader | None,
+    *,
+    external_lookup: SenderLookup | None = None,
 ) -> SenderLookup:
     configured = {entry.agent: entry for entry in configs}
 
     def lookup(agent: UUID) -> tuple[str | None, int | None]:
         birth = births.get(agent)
-        config = configured.get(agent)
-        label = None if birth is None else birth.label
-        if not label and config is not None:
-            label = _configured_label(config)
+        label = _birth_or_config_label(birth, configured.get(agent))
         alias = None if birth is None else birth.alias
         if alias is None and aliases is not None:
             alias = aliases.by_agent.get(agent)
         if alias is None and numbers is not None:
             alias = numbers.number(agent)
-        return label, alias
+        return _fallback_external_sender(agent, label, alias, external_lookup)
 
     return lookup
 
@@ -138,7 +159,7 @@ async def render_timeline_entry(
     details.update(_work_timing_fields(item))
     details.update(_input_metadata_fields(item, user_chat=user_chat))
     origin = _input_origin(fact.receipt.principal)
-    details.update(await _input_sender_fields(origin, sender_lookup))
+    details.update(await _input_sender_fields(origin, sender_lookup, fact.payload_json))
     return {
         **details,
         **(
@@ -343,23 +364,57 @@ def _wire_work_item(step: TimelineItem, *, active: bool, turn_end: str | None) -
 def _input_origin(principal: OriginPrincipal) -> str:
     if principal.value.startswith("agent:"):
         return principal.value
+    if principal.value.startswith("external:"):
+        return f"agent:{principal.value.removeprefix('external:')}"
     if principal.value.startswith("machine-schedule:"):
         return "schedule"
     return "system"
 
 
-async def _input_sender_fields(origin: str, lookup: SenderLookup | None) -> dict[str, str]:
+def _external_sender_from_payload(payload_json: str | None) -> tuple[str | None, int | None]:
+    if not payload_json:
+        return None, None
+    try:
+        parsed = object_of(json.loads, payload_json)
+    except ValueError:
+        return None, None
+    if not is_object_dict(parsed):
+        return None, None
+    sender = parsed.get("external_sender")
+    if not is_object_dict(sender):
+        return None, None
+    raw_label = sender.get("label")
+    raw_alias = sender.get("alias")
+    label = raw_label if isinstance(raw_label, str) and raw_label.strip() else None
+    alias = raw_alias if isinstance(raw_alias, int) and not isinstance(raw_alias, bool) else None
+    return label, alias
+
+
+async def _lookup_sender_by_origin(
+    origin: str, lookup: SenderLookup | None
+) -> tuple[str | None, int | None]:
     if lookup is None or not origin.startswith("agent:"):
-        return {}
+        return None, None
     try:
         sender = UUID(origin.removeprefix("agent:"))
     except ValueError:
-        return {}
+        return None, None
     try:
-        label, alias = await asyncio.to_thread(lookup, sender)
+        return await asyncio.to_thread(lookup, sender)
     except (OSError, SQLiteError) as error:
         _log.warning("Owner timeline sender metadata unavailable: %s", type(error).__name__)
-        return {}
+        return None, None
+
+
+async def _input_sender_fields(
+    origin: str, lookup: SenderLookup | None, payload_json: str | None = None
+) -> dict[str, str]:
+    label, alias = _external_sender_from_payload(payload_json)
+    if not label or alias is None:
+        found_label, found_alias = await _lookup_sender_by_origin(origin, lookup)
+        label = label or found_label
+        if alias is None:
+            alias = found_alias
     return {
         **({"input_sender_label": label.strip()} if label and label.strip() else {}),
         **({"input_sender_alias": str(alias)} if alias is not None else {}),
