@@ -10,7 +10,7 @@ from base.agents.inbox.owner_write import OriginPrincipal, machine_schedule_prin
 from base.agents.incarnation.owner_sdk import SpawnAgent
 from base.agents.to_user.owner_links import LinkedFilePolicy
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.status import SubscriptionAccount
+from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance
 from services.agent_runner.agent_host.invocation.owner_turn_types import ExternalHarnessHandoff
 from services.agent_runner.agent_host.invocation.provider.agy_mcp_workspace import (
     PinnedWorkspaceRead,
@@ -45,6 +45,7 @@ def harness_config(
     user_home: Path,
     clock: Callable[[], datetime],
     managed_claude_credentials: bool = False,
+    on_persist_balance: Callable[[SubscriptionBalance], None] | None = None,
 ) -> OwnerHarnessConfig:
     executable, provider_home = config.provider_for(entry, user_home=user_home)
     if entry.harness in (Harness.CLAUDE_CODE, Harness.CODEX) and user_home.is_dir():
@@ -70,7 +71,9 @@ def harness_config(
             name: PinnedWorkspaceRead(read.path, bytes.fromhex(read.sha256))
             for name, read in entry.antigravity_workspace_reads.items()
         },
-        observe_claude_rate_limit=_claude_observer(config, home, entry, clock)
+        observe_claude_rate_limit=_claude_observer(
+            config, home, entry, clock, on_persist=on_persist_balance
+        )
         if managed_claude_credentials
         else None,
         display_to_user=(
@@ -109,6 +112,7 @@ def harness_configs_for(
     user_home: Path,
     clock: Callable[[], datetime],
     managed_claude_credentials: bool,
+    on_persist_balance: Callable[[SubscriptionBalance], None] | None = None,
 ) -> dict[UUID, OwnerHarnessConfig]:
     return {
         entry.agent: harness_config(
@@ -119,6 +123,7 @@ def harness_configs_for(
             user_home=user_home,
             clock=clock,
             managed_claude_credentials=managed_claude_credentials,
+            on_persist_balance=on_persist_balance,
         )
         for entry in config.agents
         if entry.agent in local and entry.native is None
@@ -134,14 +139,31 @@ def live_handoff_models(profiles: Mapping[UUID, OwnerHarnessConfig]) -> dict[UUI
 
 
 def _claude_observer(
-    config: NodeConfig, home: Path, entry: AgentConfig, clock: Callable[[], datetime]
+    config: NodeConfig,
+    home: Path,
+    entry: AgentConfig,
+    clock: Callable[[], datetime],
+    *,
+    on_persist: Callable[[SubscriptionBalance], None] | None = None,
 ) -> ClaudeRateLimitObserver | None:
-    source = config.claude_balance_source
-    if source is None or source.agent != entry.agent or entry.harness is not Harness.CLAUDE_CODE:
+    if entry.harness is not Harness.CLAUDE_CODE:
         return None
-    account = SubscriptionAccount(provider="claude", account=source.account)
+    claude_accounts = [a for a in config.subscription_balances if a.provider == "claude"]
+    source = config.claude_balance_source
+    account: SubscriptionAccount | None = None
+    if source is not None and source.agent == entry.agent:
+        account = SubscriptionAccount(provider="claude", account=source.account)
+    elif len(claude_accounts) == 1:
+        account = claude_accounts[0]
+    if account is None:
+        return None
     balances = LocalSubscriptionBalances(
-        home, config.node, home.stat().st_uid, config.subscription_balances, clock
+        home,
+        config.node,
+        home.stat().st_uid,
+        config.subscription_balances,
+        clock,
+        on_persist=on_persist,
     )
     return partial(balances.observe_claude, account)
 
