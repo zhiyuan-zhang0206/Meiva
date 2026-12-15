@@ -3,7 +3,7 @@ import os
 import sys
 from contextlib import AsyncExitStack, nullcontext
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
 from uuid import UUID
@@ -20,8 +20,7 @@ from base.agents.inbox.owner_write import (
 from base.agents.incarnation.owner_sdk import SpawnAgent
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
-from base.cluster.authority.peer_contract.placement import LinkKind
-from base.cluster.authority.peer_contract.tests.signing import KEYS, public_key, signed_membership
+from base.cluster.authority.peer_contract.tests.signing import KEYS, signed_membership
 from base.cluster.authority.peer_contract.trust import OPERATOR, AgentNumbering, body_digest
 from base.lm.harness.session import BackgroundItem, BackgroundKind
 from services.agent_runner.agent_host.invocation.owner_runtime.birth import (
@@ -32,12 +31,8 @@ from services.agent_runner.agent_host.invocation.owner_runtime.birth import (
 )
 from services.agent_runner.agent_host.invocation.owner_runtime.config import (
     AgentConfig,
-    ChatBirthConfig,
-    ManagedChatPermit,
     NodeConfig,
-    ScopedChatBirth,
     SignedDocument,
-    managed_profile_digest,
     read_config,
 )
 from services.agent_runner.agent_host.invocation.owner_runtime.owner_sdk import (
@@ -84,35 +79,10 @@ def _managed_worker_fixture(
     )
     membership = unsigned.signing_bytes()
     genesis = body_digest(membership)
-    provider = tmp_path / "child-provider"
-    provider.mkdir(mode=0o700)
     workspace = tmp_path / "child-workspaces"
     workspace.mkdir(mode=0o700)
-    profile = ChatBirthConfig(
-        harness=Harness.CLAUDE_CODE,
-        model="child-model",
-        executable=Path("/usr/bin/false").resolve(),
-        workspace_root=workspace,
-        provider_home=provider,
-        node_key_file=request.key_file,
-    )
+    executable = Path("/usr/bin/false").resolve()
     now = datetime(2026, 12, 13, tzinfo=UTC)
-    permit = ManagedChatPermit(
-        domain="meiva.managed-chat-birth-permit.v1",
-        cluster=config.cluster,
-        genesis_digest=genesis,
-        node=config.node,
-        node_public_key=public_key(KEYS["mini"]).hex(),
-        deployment="1" * 40,
-        profile_sha256=managed_profile_digest(profile),
-        generation=0,
-        kind=LinkKind.BIRTH,
-        not_before=now,
-        expires_at=now + timedelta(days=1),
-        actions=("submit",),
-        sdk_parents=(parent.agent,),
-    )
-    permit_bytes = permit.signing_bytes()
     config = config.model_copy(
         update={
             "genesis_digest": genesis,
@@ -121,19 +91,16 @@ def _managed_worker_fixture(
                     payload=membership.decode(), signature=KEYS[OPERATOR].sign(membership).hex()
                 )
             ],
-            "chat_birth_profiles": (
-                ScopedChatBirth(
-                    profile=profile,
-                    permit=SignedDocument(
-                        payload=permit_bytes.decode(),
-                        signature=KEYS[OPERATOR].sign(permit_bytes).hex(),
-                    ),
-                ),
-            ),
+            "claude": executable,
+            "codex": executable,
+            "antigravity": executable,
+            "workspace_root": workspace,
+            "node_key_file": request.key_file,
+            "enable_sdk": True,
         }
     )
     state = prepare_managed_birth(
-        config, home=request.home, uid=os.geteuid(), deployment=permit.deployment
+        config, home=request.home, uid=os.geteuid(), user_home=request.home
     )
     assert state is not None
     return request, parent, state, now
@@ -152,7 +119,7 @@ async def test_operator_live_agents_tracks_a_spawned_hidden_worker(
 ) -> None:
     request, parent, state, now = _managed_worker_fixture(tmp_path)
     writes = birth_writer(request, state.config)
-    provisioned = provision(writes, state.config, home=request.home)
+    provisioned = provision(writes, state.config, home=request.home, user_home=request.home)
     roster = {parent.agent: parent.harness}
     identities: dict[UUID, WorkerIdentity] = {}
 
@@ -282,7 +249,7 @@ async def _assert_no_active_workers(relay: OperatorRelay) -> None:
 async def test_operator_live_agents_reports_running_and_idling_status(tmp_path: Path) -> None:
     request, parent, state, now = _managed_worker_fixture(tmp_path)
     writes = birth_writer(request, state.config)
-    _ = provision(writes, state.config, home=request.home)
+    _ = provision(writes, state.config, home=request.home, user_home=request.home)
     roster = {parent.agent: parent.harness}
     aliases = LegacyAgentAliases("a" * 64, {42: parent.agent}, {parent.agent: 42})
     activity = OperatorActivity(writes, roster, aliases, lambda _agent, _gen: (), {}, {})
@@ -382,123 +349,115 @@ async def _assert_parallel_worker_snapshots(activity: OperatorActivity, parent: 
     )
 
 
-def _signed_birth_scope(
-    profile: ChatBirthConfig, permit: ManagedChatPermit, parents: tuple[UUID, ...]
-) -> ScopedChatBirth:
-    bound = permit.model_copy(
-        update={"profile_sha256": managed_profile_digest(profile), "sdk_parents": parents}
-    )
-    payload = bound.signing_bytes()
-    return ScopedChatBirth(
-        profile=profile,
-        permit=SignedDocument(
-            payload=payload.decode(), signature=KEYS[OPERATOR].sign(payload).hex()
-        ),
-    )
-
-
 def _birth_selection_config(
-    original: ManagedBirthState, parent: AgentConfig, parent_harness: Harness, default: str
-) -> tuple[NodeConfig, ManagedChatPermit]:
-    ((sonnet, permit),) = original.profiles
-    codex = sonnet.model_copy(
-        update={
-            "harness": Harness.CODEX,
-            "model": sonnet.model if default == "shared-model" else "gpt-6.2-sol",
-            "reasoning_effort": "high",
-        }
-    )
-    parents = () if default == "ungranted" else (parent.agent,)
-    sonnet_scope = _signed_birth_scope(
-        sonnet, permit, (_BIRTH_AGENT,) if default == "ungranted" else parents
-    )
-    profiles = [_signed_birth_scope(codex, permit, parents)]
-    if default == "absent":
-        profiles.append(sonnet_scope)
-    if default == "ungranted":
-        alternate = sonnet.model_copy(update={"model": "alternate-claude"})
-        profiles.append(_signed_birth_scope(alternate, permit, parents))
-    config = original.config.model_copy(
+    original: ManagedBirthState,
+    parent: AgentConfig,
+    parent_harness: Harness,
+    *,
+    disable_spawn: bool = False,
+    enable_antigravity: bool = True,
+) -> NodeConfig:
+    executable = Path("/usr/bin/false").resolve()
+    return original.config.model_copy(
         update={
             "agents": [
                 parent.model_copy(
                     update={
                         "harness": parent_harness,
-                        "sdk_disable": ("agents.spawn",) if default == "disabled" else (),
+                        "sdk_disable": ("agents.spawn",) if disable_spawn else (),
                     }
                 )
             ],
-            "codex": codex.executable,
-            "codex_home": codex.provider_home,
-            "antigravity": codex.executable,
-            "antigravity_home": codex.provider_home,
-            "chat_birth": None if default == "absent" else sonnet_scope.profile,
-            "chat_birth_permit": None if default == "absent" else sonnet_scope.permit,
-            "chat_birth_profiles": tuple(profiles),
+            "claude": executable,
+            "codex": executable,
+            "antigravity": executable if enable_antigravity else None,
         }
     )
-    return config, permit
 
 
 @pytest.mark.parametrize(
-    ("default", "parent_harness", "spawn", "expected"),
+    ("disable_spawn", "enable_antigravity", "parent_harness", "spawn", "expected"),
     [
         (
-            "allowed",
+            False,
+            True,
             Harness.ANTIGRAVITY,
             SpawnAgent(model="child-model"),
-            (Harness.CLAUDE_CODE, "child-model", None),
+            (Harness.ANTIGRAVITY, "child-model", None),
         ),
         (
-            "allowed",
+            False,
+            True,
+            Harness.CLAUDE_CODE,
+            SpawnAgent(model="gemini-4-hydrogen"),
+            (Harness.ANTIGRAVITY, "gemini-4-hydrogen", None),
+        ),
+        (
+            False,
+            True,
             Harness.ANTIGRAVITY,
             SpawnAgent(harness=Harness.CODEX, model="gpt-6.3-astra", reasoning_effort="xhigh"),
             (Harness.CODEX, "gpt-6.3-astra", "xhigh"),
         ),
         (
-            "allowed",
+            False,
+            True,
             Harness.CODEX,
             SpawnAgent(model="gpt-6.3-astra"),
-            (Harness.CODEX, "gpt-6.3-astra", "high"),
+            (Harness.CODEX, "gpt-6.3-astra", None),
         ),
         (
-            "allowed",
+            False,
+            True,
+            Harness.CODEX,
+            SpawnAgent(model="claude-sonnet-4-6"),
+            (Harness.CLAUDE_CODE, "claude-sonnet-4-6", None),
+        ),
+        (
+            False,
+            True,
             Harness.CLAUDE_CODE,
             SpawnAgent(model="child-model"),
             (Harness.CLAUDE_CODE, "child-model", None),
         ),
-        ("allowed", Harness.ANTIGRAVITY, SpawnAgent(model="outside-scope"), None),
-        ("shared-model", Harness.ANTIGRAVITY, SpawnAgent(model="child-model"), None),
         (
-            "absent",
-            Harness.ANTIGRAVITY,
-            SpawnAgent(model="child-model"),
-            (Harness.CLAUDE_CODE, "child-model", None),
-        ),
-        (
-            "ungranted",
+            False,
+            False,
             Harness.CLAUDE_CODE,
-            SpawnAgent(model="gpt-6.3-astra", reasoning_effort="xhigh"),
-            (Harness.CODEX, "gpt-6.3-astra", "xhigh"),
+            SpawnAgent(harness=Harness.ANTIGRAVITY, model="gemini-4-hydrogen"),
+            None,
         ),
-        ("disabled", Harness.CLAUDE_CODE, SpawnAgent(model="child-model"), None),
+        (
+            True,
+            True,
+            Harness.CLAUDE_CODE,
+            SpawnAgent(model="child-model"),
+            None,
+        ),
     ],
 )
-async def test_birth_selection_uses_local_templates_independently_of_parent(
+async def test_birth_selection_allows_all_configured_harnesses_without_permits(
     tmp_path: Path,
-    default: str,
+    disable_spawn: bool,
+    enable_antigravity: bool,
     parent_harness: Harness,
     spawn: SpawnAgent,
     expected: tuple[Harness, str, str | None] | None,
 ) -> None:
     request, parent, original, now = _managed_worker_fixture(tmp_path)
-    config, permit = _birth_selection_config(original, parent, parent_harness, default)
+    config = _birth_selection_config(
+        original,
+        parent,
+        parent_harness,
+        disable_spawn=disable_spawn,
+        enable_antigravity=enable_antigravity,
+    )
     state = prepare_managed_birth(
-        config, home=request.home, uid=os.geteuid(), deployment=permit.deployment
+        config, home=request.home, uid=os.geteuid(), user_home=request.home
     )
     assert state is not None
     writes = birth_writer(request, state.config)
-    provisioned = provision(writes, state.config, home=request.home)
+    provisioned = provision(writes, state.config, home=request.home, user_home=request.home)
     registered: list[AgentConfig] = []
 
     async def register(entry: AgentConfig) -> None:
@@ -517,21 +476,83 @@ async def test_birth_selection_uses_local_templates_independently_of_parent(
     assert not birth.permits_spawn(UUID(int=5), SpawnAgent(model="child-model"))
     if expected is None:
         assert not birth.permits_spawn(parent.agent, spawn)
-        error = PrincipalNotAuthorizedError if default == "disabled" else ValueError
+        error = PrincipalNotAuthorizedError if disable_spawn else ValueError
         with pytest.raises(error):
             _ = await birth.create_child(parent.agent, spawn, nullcontext)
         assert not registered
         return
 
     assert birth.permits_spawn(parent.agent, spawn)
-    _ = await birth.create_child(parent.agent, spawn, nullcontext)
+    alias = await birth.create_child(parent.agent, spawn, nullcontext)
+    assert isinstance(alias, int)
     (child,) = registered
     assert (child.harness, child.model, child.reasoning_effort) == expected
+
     reloaded = prepare_managed_birth(
-        config, home=request.home, uid=os.geteuid(), deployment=permit.deployment
+        config, home=request.home, uid=os.geteuid(), user_home=request.home
     )
     assert reloaded is not None
     assert reloaded.config.agents[-1] == child
+    assert birth.permits_spawn(child.agent, SpawnAgent(model="gemini-4-hydrogen"))
+
+
+async def test_birth_supports_grandchild_external_caller_and_idempotent_operation_key(
+    tmp_path: Path,
+) -> None:
+    request, parent, original, now = _managed_worker_fixture(tmp_path)
+    config = _birth_selection_config(original, parent, Harness.CLAUDE_CODE)
+    state = prepare_managed_birth(
+        config, home=request.home, uid=os.geteuid(), user_home=request.home
+    )
+    assert state is not None
+    writes = birth_writer(request, state.config)
+    provisioned = provision(writes, state.config, home=request.home, user_home=request.home)
+    ids = iter((_BIRTH_AGENT, _SECOND_WORKER, UUID("0190a000-0000-7000-8000-000000000005")))
+    registered: list[AgentConfig] = []
+
+    async def register(entry: AgentConfig) -> None:
+        registered.append(entry)
+
+    birth = ManagedBirthService(
+        state,
+        writes,
+        provisioned.trust,
+        provisioned.aliases,
+        lambda: now,
+        lambda: next(ids),
+        register,
+        asyncio.Event(),
+    )
+    _ = await birth.create_child(
+        parent.agent,
+        SpawnAgent(model="claude-sonnet-4-6", operation_key="child-1"),
+        nullcontext,
+    )
+    first_entry = registered[0]
+    _ = await birth.create_child(
+        first_entry.agent,
+        SpawnAgent(model="gemini-4-hydrogen", operation_key="grandchild-1"),
+        nullcontext,
+    )
+    external_one = await birth.create_external_child(
+        None,
+        SpawnAgent(harness=Harness.CODEX, model="gpt-6.3-astra", operation_key="ext-spawn-1"),
+    )
+    external_dup = await birth.create_external_child(
+        None,
+        SpawnAgent(harness=Harness.CODEX, model="gpt-6.3-astra", operation_key="ext-spawn-1"),
+    )
+    assert external_dup == external_one
+    assert [entry.harness for entry in registered] == [
+        Harness.CLAUDE_CODE,
+        Harness.ANTIGRAVITY,
+        Harness.CODEX,
+    ]
+    assert [entry.agent for entry in registered] == [
+        first_entry.agent,
+        registered[1].agent,
+        external_one[1],
+    ]
 
 
 @pytest.mark.parametrize("fields", [{}, {"model": None}, {"model": ""}, {"model": " \t"}])
@@ -567,13 +588,13 @@ async def test_live_sdk_process_spawns_new_model_without_static_parent_grant(
     tmp_path: Path,
 ) -> None:
     request, parent, original, now = _managed_worker_fixture(tmp_path)
-    config, permit = _birth_selection_config(original, parent, Harness.CLAUDE_CODE, "ungranted")
+    config = _birth_selection_config(original, parent, Harness.CLAUDE_CODE)
     state = prepare_managed_birth(
-        config, home=request.home, uid=os.geteuid(), deployment=permit.deployment
+        config, home=request.home, uid=os.geteuid(), user_home=request.home
     )
     assert state is not None
     writes = birth_writer(request, state.config)
-    provisioned = provision(writes, state.config, home=request.home)
+    provisioned = provision(writes, state.config, home=request.home, user_home=request.home)
     _ = writes.accept(
         InboundRequest(
             parent.agent,

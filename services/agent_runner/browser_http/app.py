@@ -362,6 +362,7 @@ def create_browser_app(
     browser_origins: tuple[str, ...] = (),
     session_db_path: Path | None = None,
     lifespan: Callable[[FastAPI], AbstractAsyncContextManager[None]] | None = None,
+    extra_routers: tuple[APIRouter, ...] = (),
 ) -> FastAPI:
     sessions = NodeSessions(
         gateway_token_digest,
@@ -376,6 +377,8 @@ def create_browser_app(
     app.include_router(_agent_routes(sessions, call_owner))
     app.include_router(node_chat_view_router(sessions, call_owner))
     app.include_router(live_node_status_router(sessions.authenticate, call_owner))
+    for extra in extra_routers:
+        app.include_router(extra)
 
     @app.get("/api/node/chat/live/agents", dependencies=[Depends(sessions.authenticate)])
     async def operator_live_agents() -> Response:

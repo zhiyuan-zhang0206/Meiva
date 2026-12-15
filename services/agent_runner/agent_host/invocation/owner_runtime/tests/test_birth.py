@@ -1,7 +1,6 @@
 import json
 import os
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
 
@@ -28,14 +27,10 @@ from base.cluster.authority.peer_contract.tests.signing import (
     AGENT,
     CLUSTER,
     KEYS,
-    public_key,
     signed_membership,
     verify_document,
 )
-from base.cluster.authority.peer_contract.trust import (
-    OPERATOR,
-    PeerContractError,
-)
+from base.cluster.authority.peer_contract.trust import PeerContractError
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.atomic_io import write_text_atomic
 from base.lm.harness.claude.transcript.window import project_record_path
@@ -49,18 +44,13 @@ from services.agent_runner.agent_host.invocation.owner_runtime.birth import (
 )
 from services.agent_runner.agent_host.invocation.owner_runtime.config import (
     AgentConfig,
-    ChatBirthConfig,
-    ManagedChatPermit,
     NativeConfig,
     NodeConfig,
     PeerConfig,
-    ScopedChatBirth,
-    SignedDocument,
-    managed_profile_digest,
     read_config,
-    verify_managed_permit,
 )
 from services.agent_runner.agent_host.invocation.owner_runtime.provider_settings import (
+    build_local_birth_profiles,
     harness_config,
     linked_file_policy,
     live_handoff_models,
@@ -97,10 +87,9 @@ def test_linked_file_policy_accepts_workspace_under_the_antigravity_account_home
                     "native": native,
                 }
             ],
-            "antigravity_home": account,
         }
     )
-    assert config.peer is None and config.codex_home is None
+    assert config.peer is None and config.workspace_root is None
     workspace = account / ".meiva" / "workspaces" / "405"
     report = workspace / "reports" / "summary.md"
     report.parent.mkdir(parents=True)
@@ -111,7 +100,7 @@ def test_linked_file_policy_accepts_workspace_under_the_antigravity_account_home
     for private in (
         config.local_token_file,
         request.config,
-        request.home / "provider" / "settings.txt",
+        request.home / ".claude" / "settings.txt",
         account / ".gemini" / "antigravity-cli" / "account.txt",
         request.home / "state" / "runtime.txt",
     ):
@@ -146,7 +135,12 @@ def test_external_provider_permissions_use_approved_node_or_agent_settings(
     assert entry.unavailable_policy() is None
     assert entry.model_copy(update={"eval_isolation": True}).unavailable_policy() is not None
     options = harness_config(
-        configured, request.home, entry, {"HOME": str(tmp_path)}, clock=system_clock().now
+        configured,
+        request.home,
+        entry,
+        {"HOME": str(tmp_path)},
+        user_home=tmp_path,
+        clock=system_clock().now,
     )
     assert options.harness_skip_permissions is expected
     assert options.sdk_disable == ("agents",)
@@ -161,7 +155,7 @@ def test_live_owner_model_is_scoped_to_the_loaded_handoff_profile(tmp_path: Path
             "model": "configured-model",
             "external_handoff": {
                 "from_harness": "codex",
-                "from_provider_home": request.home / "provider",
+                "from_provider_home": request.home / ".codex",
                 "generation": 0,
                 "inbox_id": 4,
                 "session_id": str(_BIRTH_AGENT),
@@ -172,7 +166,12 @@ def test_live_owner_model_is_scoped_to_the_loaded_handoff_profile(tmp_path: Path
     )
     configured = NodeConfig.model_validate({**node.model_dump(), "agents": [switched]})
     profile = harness_config(
-        configured, request.home, switched, {"HOME": str(tmp_path)}, clock=system_clock().now
+        configured,
+        request.home,
+        switched,
+        {"HOME": str(tmp_path)},
+        user_home=tmp_path,
+        clock=system_clock().now,
     )
     assert live_handoff_models({agent.agent: replace(profile, external_handoff=None)}) == {}
     assert live_handoff_models({}) == {}
@@ -189,7 +188,6 @@ def test_managed_codex_workspace_is_an_explicit_active_profile(tmp_path: Path) -
     codex = {
         **agent.model_dump(mode="python"),
         "harness": Harness.CODEX,
-        "provider_home": node.claude_config_dir,
         "codex_workspace_tools": True,
     }
     node_fields = {
@@ -228,95 +226,51 @@ def test_claude_balance_source_requires_the_configured_local_agent(tmp_path: Pat
 
 
 @pytest.mark.parametrize(
-    ("provider_mode", "overlap", "failure"),
+    ("overlap", "failure"),
     [
-        (0o750, False, "service-owned and private"),
-        (0o700, True, "overlaps an existing Agent workspace"),
-        (0o700, False, None),
+        (True, "overlaps an existing Agent workspace"),
+        (False, None),
     ],
 )
-def test_signed_birth_profiles_keep_private_separate_workspaces(
-    tmp_path: Path, provider_mode: int, overlap: bool, failure: str | None
+def test_local_birth_profiles_build_from_executables_and_workspace_root(
+    tmp_path: Path, overlap: bool, failure: str | None
 ) -> None:
-    request, _ = birth_fixture(tmp_path)
+    request, agent = birth_fixture(tmp_path)
     node = read_config(request.config, home=request.home)
-    provider = tmp_path / "birth-provider"
-    provider.mkdir(mode=provider_mode)
-    workspace = request.workspace_root if overlap else tmp_path / "child-workspaces"
-    if not overlap:
-        workspace.mkdir(mode=0o700)
+    workspace = agent.workspace if overlap else request.workspace_root
     workspace.chmod(0o700)
     executable = Path("/usr/bin/false").resolve()
-    profile = ChatBirthConfig(
-        harness=Harness.CLAUDE_CODE,
-        executable=executable,
-        workspace_root=workspace,
-        provider_home=provider,
-        node_key_file=request.key_file,
+    configured = node.model_copy(
+        update={
+            "claude": executable,
+            "codex": executable,
+            "antigravity": executable,
+            "workspace_root": workspace,
+            "node_key_file": request.key_file,
+            "enable_sdk": True,
+        }
     )
-    instant = datetime(2026, 12, 13, tzinfo=UTC)
-    permit = ManagedChatPermit(
-        domain="meiva.managed-chat-birth-permit.v1",
-        cluster=node.cluster,
-        genesis_digest=node.genesis_digest,
-        node=node.node,
-        node_public_key=public_key(KEYS["mini"]).hex(),
-        deployment="1" * 40,
-        profile_sha256=managed_profile_digest(profile),
-        generation=0,
-        kind=LinkKind.BIRTH,
-        not_before=instant,
-        expires_at=instant + timedelta(days=1),
-        actions=("submit",),
-        sdk_parents=(AGENT,),
-    )
-    payload = permit.signing_bytes()
-    scope = ScopedChatBirth(
-        profile=profile,
-        permit=SignedDocument(
-            payload=payload.decode(), signature=KEYS[OPERATOR].sign(payload).hex()
-        ),
-    )
-    configured = node.model_copy(update={"claude": executable, "chat_birth_profiles": (scope,)})
     if failure is not None:
-        with pytest.raises(PeerContractError, match=failure):
+        with pytest.raises(ValueError, match=failure):
             _ = prepare_managed_birth(
-                configured, home=request.home, uid=os.geteuid(), deployment="2" * 40
+                configured, home=request.home, uid=os.geteuid(), user_home=tmp_path
             )
         assert not (request.home / "state" / "managed-chat-births.json").exists()
-    else:
-        state = prepare_managed_birth(
-            configured, home=request.home, uid=os.geteuid(), deployment="2" * 40
-        )
-        assert state is not None and state.profiles == ((profile, permit),)
+        return
 
-        trust = verify_document(signed_membership())
-        assert verify_managed_permit(configured, scope, trust, None) == permit
-        for field, value in (
-            ("node", "other-node"),
-            ("node_public_key", "f" * 64),
-            ("profile_sha256", "f" * 64),
-            ("cluster", "other-cluster"),
-            ("genesis_digest", "f" * 64),
-        ):
-            changed_payload = permit.model_copy(update={field: value}).signing_bytes()
-            changed_scope = ScopedChatBirth(
-                profile=profile,
-                permit=SignedDocument(
-                    payload=changed_payload.decode(),
-                    signature=KEYS[OPERATOR].sign(changed_payload).hex(),
-                ),
-            )
-            with pytest.raises(PeerContractError, match="enrolled identity and profile"):
-                _ = verify_managed_permit(configured, changed_scope, trust)
-        invalid_signature = ScopedChatBirth(
-            profile=profile,
-            permit=SignedDocument(
-                payload=payload.decode(), signature=KEYS["mini"].sign(payload).hex()
-            ),
-        )
-        with pytest.raises(PeerContractError, match="enrolled identity and profile"):
-            _ = verify_managed_permit(configured, invalid_signature, trust)
+    state = prepare_managed_birth(
+        configured, home=request.home, uid=os.geteuid(), user_home=tmp_path
+    )
+    assert state is not None
+    expected_profiles = build_local_birth_profiles(
+        configured, home=request.home, user_home=tmp_path
+    )
+    assert state.profiles == expected_profiles
+    assert tuple(profile.harness for profile in state.profiles) == (
+        Harness.CLAUDE_CODE,
+        Harness.CODEX,
+        Harness.ANTIGRAVITY,
+    )
 
 
 @pytest.mark.parametrize("enrolled", [True, False])
@@ -404,9 +358,12 @@ def test_birth_starts_and_reopens_under_normal_provisioning(tmp_path: Path) -> N
     result = configure_birth(request, allocate_agent=lambda: _BIRTH_AGENT, write_json=_commit)
     config = read_config(request.config, home=request.home)
     writes = birth_writer(request, config)
-    active = provision(writes, config, home=request.home).local_agents
+    active = provision(writes, config, home=request.home, user_home=request.home).local_agents
     active_restarted = provision(
-        writes, read_config(request.config, home=request.home), home=request.home
+        writes,
+        read_config(request.config, home=request.home),
+        home=request.home,
+        user_home=request.home,
     ).local_agents
     assert active == active_restarted == {old_agent.agent, _BIRTH_AGENT}
     _, place, evidence = writes.read_route_snapshot(_BIRTH_AGENT)
@@ -488,17 +445,19 @@ def test_claude_legacy_binding_remains_read_only(tmp_path: Path) -> None:
     database = writes.node.agent_state_dir / str(AGENT) / "agent.db"
     assert not database.exists()
     inactive = config.model_copy(update={"agents": [entry.model_copy(update={"activate": False})]})
-    assert not provision(writes, inactive, home=request.home).local_agents
-    _seed_provider_binding(database, entry, config)
+    assert not provision(writes, inactive, home=request.home, user_home=request.home).local_agents
+    _seed_provider_binding(database, entry, config, user_home=request.home)
     before = database.read_bytes()
     authority = AgentAuthorityStore(CLUSTER, AGENT, "mini")
-    assert not provision(writes, config, home=request.home).local_agents
+    assert not provision(writes, config, home=request.home, user_home=request.home).local_agents
     with read_transaction(database, timeout_s=2) as conn:
         assert authority.read(conn).status is AuthorityStatus.RELINQUISHED
     assert database.read_bytes() == before
 
 
-def _seed_provider_binding(database: Path, entry: AgentConfig, config: NodeConfig) -> None:
+def _seed_provider_binding(
+    database: Path, entry: AgentConfig, config: NodeConfig, *, user_home: Path
+) -> None:
     session = "2a38010f-0000-4000-8000-000000000001"
     binding_id = UUID("0198c1a0-0000-7000-8000-000000000001")
     first = _claude_reply_row(session, "head", "original reply")
@@ -508,7 +467,7 @@ def _seed_provider_binding(database: Path, entry: AgentConfig, config: NodeConfi
     gap = json.dumps({"type": "submit-queue", "payload": "a" * (256 * 1024)}).encode() + b"\n"
     data = first_line + gap * 65 + last_line
     assert len(data) > MAX_BLOCK_BYTES
-    _, provider = config.provider_for(entry)
+    _, provider = config.provider_for(entry, user_home=user_home)
     record = project_record_path(provider, entry.workspace, session)
     record.parent.mkdir(parents=True)
     _ = record.write_bytes(data)
@@ -583,14 +542,15 @@ def _codex_import(
     request, entry = birth_fixture(tmp_path.resolve())
     config = read_config(request.config, home=request.home)
     codex = entry.model_copy(update={"harness": Harness.CODEX})
-    provider = request.home / "provider"
-    config = config.model_copy(
-        update={"agents": [codex], "codex": Path("/usr/bin/false"), "codex_home": provider}
-    )
+    provider = request.home / ".codex"
+    config = config.model_copy(update={"agents": [codex], "codex": Path("/usr/bin/false")})
     writes = birth_writer(request, config)
     inactive = codex.model_copy(update={"activate": False})
     assert not provision(
-        writes, config.model_copy(update={"agents": [inactive]}), home=request.home
+        writes,
+        config.model_copy(update={"agents": [inactive]}),
+        home=request.home,
+        user_home=request.home,
     ).local_agents
     database = writes.node.agent_state_dir / str(AGENT) / "agent.db"
     rollout = provider / "sessions" / "2026" / "12" / "12" / f"rollout-legacy-{_CODEX_ID}.jsonl"
@@ -652,7 +612,7 @@ def test_codex_legacy_binding_remains_read_only(tmp_path: Path) -> None:
     request, config, writes, database = _codex_import(tmp_path)
     before = database.read_bytes()
     authority = AgentAuthorityStore(CLUSTER, AGENT, "mini")
-    assert not provision(writes, config, home=request.home).local_agents
+    assert not provision(writes, config, home=request.home, user_home=request.home).local_agents
     with read_transaction(database, timeout_s=2) as conn:
         assert authority.read(conn).status is AuthorityStatus.RELINQUISHED
     assert database.read_bytes() == before
@@ -663,11 +623,11 @@ def test_forward_proof_cannot_activate_agent_or_be_reinterpreted(tmp_path: Path)
     config = read_config(request.config, home=request.home)
     writes = birth_writer(request, config)
     inactive = config.model_copy(update={"agents": [entry.model_copy(update={"activate": False})]})
-    assert not provision(writes, inactive, home=request.home).local_agents
+    assert not provision(writes, inactive, home=request.home, user_home=request.home).local_agents
     database = writes.node.agent_state_dir / str(AGENT) / "agent.db"
     with write_transaction(database, darwin=False, timeout_s=2) as conn:
         _ = conn.execute("CREATE TABLE owner_forward_resume (payload BLOB) STRICT")
         _ = conn.execute("INSERT INTO owner_forward_resume VALUES (x'AA')")
     before = database.read_bytes()
-    assert not provision(writes, config, home=request.home).local_agents
+    assert not provision(writes, config, home=request.home, user_home=request.home).local_agents
     assert database.read_bytes() == before

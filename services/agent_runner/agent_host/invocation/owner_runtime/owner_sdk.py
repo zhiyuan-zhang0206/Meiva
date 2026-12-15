@@ -1,16 +1,12 @@
 import asyncio
 import os
 import stat
-from collections.abc import AsyncGenerator, Callable, Generator, Iterator, Mapping
+from collections.abc import AsyncGenerator, Callable, Generator, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager, suppress
-from dataclasses import dataclass, field
 from functools import partial
-from itertools import count
 from pathlib import Path
 from sqlite3 import Connection, Error
 from tempfile import TemporaryDirectory
-from threading import Lock
-from typing import Literal, Protocol
 from uuid import UUID
 
 import psutil
@@ -27,6 +23,8 @@ from base.agents.incarnation.owner_sdk import (
     OWNER_SDK_READ_LIMIT,
     OWNER_SDK_REQUEST,
     AgentDirectoryRead,
+    AgentLastMessageRead,
+    AgentStatusRead,
     AllocateShellSession,
     AskUser,
     BackgroundShellCompleted,
@@ -72,10 +70,8 @@ from base.native_process.root_control.client import RootClientError, UnixPeerSoc
 from base.paths import run_dir
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.owner_local import OwnerLocalWrites
-from services.agent_runner.agent_host.invocation.owner_turn import require_running_claim
 from services.agent_runner.agent_host.invocation.owner_turn_types import OwnerTurnInput
 from services.agent_runner.agent_host.invocation.provider.agy_mcp_workspace import (
-    PinnedWorkspaceRead,
     read_pinned_workspace_file,
     workspace_read_scopes,
 )
@@ -85,8 +81,17 @@ from services.agent_runner.agent_host.invocation.provider.owner_turn import (
 )
 
 from .birth import ManagedBirthService
+from .interactions.external_mcp_bridge import HostExternalMcpBridge
 from .interactions.owner_shells import OwnerShells, ShellExpiredError, ShellNotFoundError
 from .interactions.questions import OwnerQuestions
+from .interactions.sdk_contracts import (
+    LaunchSession,
+    ScheduleClusterDirectory,
+    ScheduleProcess,
+    UnverifiedCallerError,
+    WorkspaceReadPermit,
+    sdk_allowed,
+)
 from .machine_schedules import MachineScheduleHost
 from .peer.agent_calls import AgentPeerCalls
 
@@ -101,62 +106,19 @@ _SHELL_REQUESTS = (
 type MachineScheduleSender = Callable[[OccurrenceKey, UUID, str, int, str], bool]
 
 
-class _UnverifiedCallerError(PermissionError): ...
-
-
-def _sdk_allowed(disabled: tuple[str, ...], path: str) -> bool:
-    return not any(path == item or path.startswith(item + ".") for item in disabled)
-
-
 def _can_identify(disabled: tuple[str, ...]) -> bool:
-    return all(_sdk_allowed(disabled, name) for name in ("self.AGENT_ID", "self.AGENT_UUID"))
+    return all(sdk_allowed(disabled, name) for name in ("self.AGENT_ID", "self.AGENT_UUID"))
 
 
-@dataclass(slots=True)
-class _WorkspaceReadPermit:
-    scope: PinnedWorkspaceRead
-    session: UUID | None = None
-    used: bool = False
-
-
-class ScheduleClusterDirectory(Protocol):
-    def capabilities(
-        self, owner: str | UUID, slot: OccurrenceKey
-    ) -> frozenset[Literal["agents", "schedules"]]: ...
-
-    async def read(self, request: OwnerSDKRead) -> OwnerSDKResult | OwnerSDKRefusal: ...
-
-    async def read_collaborators(self, request: ReadAgentDirectory) -> AgentDirectoryRead: ...
-
-
-@dataclass(frozen=True, slots=True)
-class _Launch:
-    process: OwnedProcess
-    turn: OwnerTurnInput
-    workspace: Path
-    workspace_reads: Mapping[str, _WorkspaceReadPermit]
-    disabled: tuple[str, ...]
-
-    def require_claim(self, conn: Connection, generation: int) -> None:
-        if generation != self.turn.generation:
-            raise NotCurrentOwnerError("Provider tool belongs to a superseded owner")
-        claim = require_running_claim(conn, self.turn)
-        if claim.cancel_requested:
-            raise _UnverifiedCallerError("Provider turn has a stop request")
-
-
-@dataclass(frozen=True, slots=True)
-class ScheduleProcess:
-    process: OwnedProcess
-    owner: UUID | str
-    slot: OccurrenceKey
-    generation: int
-    targets: Mapping[int, UUID]
-    ordinals: Iterator[int] = field(default_factory=lambda: count(1))
-    calls: dict[tuple[int, str, int | float, int], tuple[UUID, str | None]] = field(
-        default_factory=dict
-    )
-    lock: Lock = field(default_factory=Lock)
+_DispatchRequest = (
+    IdentifyCaller
+    | ReserveScheduleCall
+    | SendFromSchedule
+    | SendToAgent
+    | ReadWorkspace
+    | AskUser
+    | CloseUserQuestion
+)
 
 
 class OwnerSDKServer:
@@ -187,7 +149,11 @@ class OwnerSDKServer:
         self._shells = shells
         self._births: ManagedBirthService | None = None
         self._peer_calls: AgentPeerCalls | None = None
-        self._launched: dict[int, _Launch | ScheduleProcess] = {}
+        self._external_bridge: HostExternalMcpBridge | None = None
+        self._launched: dict[int, LaunchSession | ScheduleProcess] = {}
+
+    def register_external_bridge(self, bridge: HostExternalMcpBridge) -> None:
+        self._external_bridge = bridge
 
     def register_peer_calls(self, service: AgentPeerCalls) -> None:
         if self._peer_calls is not None:
@@ -200,29 +166,29 @@ class OwnerSDKServer:
         self._births = service
 
     @contextmanager
-    def _birth_scope(self, launch: _Launch, peer: OwnedProcess) -> Generator[None]:
+    def _birth_scope(self, launch: LaunchSession, peer: OwnedProcess) -> Generator[None]:
         agent = launch.turn.inbound.receipt.agent
         with self._writes.local_turn_transaction(agent, write=False) as (conn, state):
             if self._authenticate(peer) is not launch or not state.writable:
-                raise _UnverifiedCallerError("Managed birth requires its live caller")
+                raise UnverifiedCallerError("Managed birth requires its live caller")
             launch.require_claim(conn, state.placement.generation)
             yield
 
     def tools(self, turn: OwnerTurnInput, config: OwnerHarnessConfig) -> OwnerToolLaunch:
         disabled = config.sdk_disable
         reads = {
-            name: _WorkspaceReadPermit(scope)
+            name: WorkspaceReadPermit(scope)
             for name, scope in config.antigravity_workspace_reads.items()
-            if _sdk_allowed(disabled, "files.read")
+            if sdk_allowed(disabled, "files.read")
         }
         may_identify = _can_identify(disabled)
-        may_send = _sdk_allowed(disabled, "agents.send_message")
-        may_ask = self._questions is not None and _sdk_allowed(disabled, "ui.ask")
-        may_close = self._questions is not None and _sdk_allowed(disabled, "ui.close_question")
+        may_send = sdk_allowed(disabled, "agents.send_message")
+        may_ask = self._questions is not None and sdk_allowed(disabled, "ui.ask")
+        may_close = self._questions is not None and sdk_allowed(disabled, "ui.close_question")
         births, parent = self._births, turn.inbound.receipt.agent
         may_spawn = (
             births is not None
-            and _sdk_allowed(disabled, "agents.spawn")
+            and sdk_allowed(disabled, "agents.spawn")
             and births.allows_parent(parent)
         )
         return OwnerToolLaunch(
@@ -246,7 +212,7 @@ class OwnerSDKServer:
             name
             for name in ("list_agents", "get_status", "get_last_message", "interrupt")
             if (self._directory is not None if name == "list_agents" else point_calls)
-            and _sdk_allowed(disabled, "agents." + name)
+            and sdk_allowed(disabled, "agents." + name)
         )
 
     @contextmanager
@@ -264,13 +230,13 @@ class OwnerSDKServer:
         self,
         turn: OwnerTurnInput,
         workspace: Path,
-        reads: Mapping[str, _WorkspaceReadPermit],
+        reads: Mapping[str, WorkspaceReadPermit],
         cli_pid: int | None,
         *,
         disabled: tuple[str, ...],
     ) -> Generator[None]:
         provider = self._child_identity(cli_pid)
-        self._launched[provider.pid] = _Launch(provider, turn, workspace, reads, disabled)
+        self._launched[provider.pid] = LaunchSession(provider, turn, workspace, reads, disabled)
         try:
             yield
         finally:
@@ -281,7 +247,7 @@ class OwnerSDKServer:
 
     def _approve_workspace_read(self, name: str, pid: int, session: str) -> bool:
         launch = self._launched.get(pid)
-        if not isinstance(launch, _Launch):
+        if not isinstance(launch, LaunchSession):
             return False
         permit = launch.workspace_reads.get(name)
         if permit is None or permit.session is not None:
@@ -293,7 +259,7 @@ class OwnerSDKServer:
 
     def _approve_current_provider(self, pid: int, session: str) -> bool:
         launch = self._launched.get(pid)
-        if not isinstance(launch, _Launch):
+        if not isinstance(launch, LaunchSession):
             return False
         try:
             if str(UUID(session)) != session or not launch.process.birth_matches(
@@ -305,10 +271,10 @@ class OwnerSDKServer:
             return False
         return True
 
-    def _read_workspace(self, launch: _Launch, request: ReadWorkspace) -> WorkspaceRead:
+    def _read_workspace(self, launch: LaunchSession, request: ReadWorkspace) -> WorkspaceRead:
         permit = launch.workspace_reads.get(request.tool)
         if permit is None or permit.session != request.session or permit.used:
-            raise _UnverifiedCallerError("Workspace read permission is absent or spent")
+            raise UnverifiedCallerError("Workspace read permission is absent or spent")
         self._require_active(launch)
         permit.used = True
         content = read_pinned_workspace_file(launch.workspace, permit.scope)
@@ -317,14 +283,14 @@ class OwnerSDKServer:
 
     def _child_identity(self, pid: int | None) -> OwnedProcess:
         if pid is None or pid in self._launched:
-            raise _UnverifiedCallerError("SDK caller has no distinct local process")
+            raise UnverifiedCallerError("SDK caller has no distinct local process")
         process = psutil.Process(pid)
         owned = OwnedProcess.capture(process)
         if not any(
             parent.pid == self._owner.pid and self._owner.birth_matches(parent)
             for parent in process.parents()
         ):
-            raise _UnverifiedCallerError("SDK process is outside this owner")
+            raise UnverifiedCallerError("SDK process is outside this owner")
         return owned
 
     @contextmanager
@@ -341,17 +307,17 @@ class OwnerSDKServer:
         try:
             yield
         finally:
-            del self._launched[pid]
+            _ = self._launched.pop(pid, None)
 
-    def _authenticate(self, peer: OwnedProcess) -> _Launch | ScheduleProcess:
+    def _authenticate(self, peer: OwnedProcess) -> LaunchSession | ScheduleProcess:
         process = psutil.Process(peer.pid)
         if not peer.birth_matches(process):
-            raise _UnverifiedCallerError("Peer identity changed during the request")
+            raise UnverifiedCallerError("Peer identity changed during the request")
         for candidate in (process, *process.parents()):
             launch = self._launched.get(candidate.pid)
             if launch is not None and launch.process.birth_matches(candidate):
                 return launch
-        raise _UnverifiedCallerError("Peer has no live SDK registration")
+        raise UnverifiedCallerError("Peer has no live SDK registration")
 
     def _resolve_agent_number(self, number: int) -> UUID | None:
         imported = None if self._aliases is None else self._aliases.by_alias.get(number)
@@ -365,17 +331,41 @@ class OwnerSDKServer:
             return imported
         return self._births.number(agent)
 
+    def _dispatch_send(
+        self, launch: LaunchSession, agent: UUID, request: SendToAgent
+    ) -> OwnerSDKResult | OwnerSDKRefusal:
+        if not sdk_allowed(launch.disabled, "agents.send_message"):
+            return OwnerSDKRefusal(reason="unauthorized")
+        if self._delivery is None:
+            raise NotCurrentOwnerError("This owner has no agent delivery configured")
+        target = request.target
+        if isinstance(target, int):
+            resolved = self._resolve_agent_number(target)
+            if resolved is None:
+                if self._external_bridge is not None and self._external_bridge.send_from_internal(
+                    from_agent=agent,
+                    from_alias=self._agent_number(agent),
+                    target_alias=target,
+                    content=request.content,
+                    operation_key=request.operation_key,
+                ):
+                    self._require_active(launch)
+                    return SendAccepted()
+                self._require_active(launch)
+                return OwnerSDKRefusal(reason="unknown_alias")
+            target = resolved
+        _ = self._delivery.enqueue(
+            agent,
+            target,
+            OperationKey(request.operation_key),
+            request.content,
+            kind="chat",
+            authorize_source=launch.require_claim,
+        )
+        return SendAccepted()
+
     def _dispatch(
-        self,
-        launch: _Launch | ScheduleProcess,
-        peer: OwnedProcess,
-        request: IdentifyCaller
-        | ReserveScheduleCall
-        | SendFromSchedule
-        | SendToAgent
-        | ReadWorkspace
-        | AskUser
-        | CloseUserQuestion,
+        self, launch: LaunchSession | ScheduleProcess, peer: OwnedProcess, request: _DispatchRequest
     ) -> OwnerSDKResult | OwnerSDKRefusal:
         if isinstance(launch, ScheduleProcess):
             if isinstance(request, ReserveScheduleCall):
@@ -397,37 +387,19 @@ class OwnerSDKServer:
             return CallerIdentity(
                 agent=agent, workspace=launch.workspace, alias=self._agent_number(agent)
             )
-        if not _sdk_allowed(launch.disabled, "agents.send_message"):
-            return OwnerSDKRefusal(reason="unauthorized")
-        if self._delivery is None:
-            raise NotCurrentOwnerError("This owner has no agent delivery configured")
-        target = request.target
-        if isinstance(target, int):
-            target = self._resolve_agent_number(target)
-            if target is None:
-                self._require_active(launch)
-                return OwnerSDKRefusal(reason="unknown_alias")
-        _ = self._delivery.enqueue(
-            agent,
-            target,
-            OperationKey(request.operation_key),
-            request.content,
-            kind="chat",
-            authorize_source=launch.require_claim,
-        )
-        return SendAccepted()
+        return self._dispatch_send(launch, agent, request)
 
     def _question_action(
-        self, launch: _Launch, peer: OwnedProcess, request: AskUser | CloseUserQuestion
+        self, launch: LaunchSession, peer: OwnedProcess, request: AskUser | CloseUserQuestion
     ) -> OwnerSDKResult | OwnerSDKRefusal:
         questions = self._questions
         sdk_name = "ui.ask" if isinstance(request, AskUser) else "ui.close_question"
-        if questions is None or not _sdk_allowed(launch.disabled, sdk_name):
+        if questions is None or not sdk_allowed(launch.disabled, sdk_name):
             return OwnerSDKRefusal(reason="unauthorized")
 
         def authorize(conn: Connection, generation: int) -> None:
             if self._authenticate(peer) is not launch:
-                raise _UnverifiedCallerError("Questions require their live SDK caller")
+                raise UnverifiedCallerError("Questions require their live SDK caller")
             launch.require_claim(conn, generation)
 
         agent = launch.turn.inbound.receipt.agent
@@ -443,7 +415,7 @@ class OwnerSDKServer:
         return QuestionClosed()
 
     def _shell_action(
-        self, launch: _Launch, peer: OwnedProcess, request: OwnerShellCall
+        self, launch: LaunchSession, peer: OwnedProcess, request: OwnerShellCall
     ) -> OwnerSDKResult | OwnerSDKRefusal:
         shells = self._shells
         if shells is None:
@@ -451,7 +423,7 @@ class OwnerSDKServer:
 
         def authorize() -> None:
             if self._authenticate(peer) is not launch:
-                raise _UnverifiedCallerError("Shell operations require their live SDK caller")
+                raise UnverifiedCallerError("Shell operations require their live SDK caller")
             self._require_active(launch)
 
         agent = launch.turn.inbound.receipt.agent
@@ -494,7 +466,7 @@ class OwnerSDKServer:
     def _require_schedule_read(self, launch: ScheduleProcess) -> None:
         owner = launch.owner
         if self._launched.get(launch.process.pid) is not launch:
-            raise _UnverifiedCallerError("Schedule process no longer has a live SDK registration")
+            raise UnverifiedCallerError("Schedule process no longer has a live SDK registration")
         transaction = (
             self._writes.schedule_transaction(owner, write=False)
             if isinstance(owner, UUID)
@@ -509,10 +481,10 @@ class OwnerSDKServer:
                 != OccurrenceRecord(launch.slot, OccurrenceState.CLAIMED, launch.generation)
                 or authority.owner_generation != launch.generation
             ):
-                raise _UnverifiedCallerError("Schedule has lost its current claimed occurrence")
+                raise UnverifiedCallerError("Schedule has lost its current claimed occurrence")
 
     async def _read_directory(
-        self, launch: _Launch | ScheduleProcess, request: OwnerSDKRead
+        self, launch: LaunchSession | ScheduleProcess, request: OwnerSDKRead
     ) -> OwnerSDKResult | OwnerSDKRefusal:
         directory = self._directory
         if isinstance(launch, ScheduleProcess):
@@ -524,7 +496,7 @@ class OwnerSDKServer:
             require = partial(self._require_schedule_read, launch)
             read = partial(directory.read, request)
         else:
-            if not isinstance(request, ReadAgentDirectory) or not _sdk_allowed(
+            if not isinstance(request, ReadAgentDirectory) or not sdk_allowed(
                 launch.disabled, "agents.list_agents"
             ):
                 return OwnerSDKRefusal(reason="unauthorized")
@@ -533,20 +505,25 @@ class OwnerSDKServer:
             require = partial(self._require_active, launch)
             read = partial(directory.read_collaborators, request)
         await asyncio.to_thread(require)
-        try:
-            result = await read()
-        except (OSError, TimeoutError):
-            return OwnerSDKRefusal(reason="cluster_unavailable")
+        result = await read()
+        if (
+            isinstance(result, AgentDirectoryRead)
+            and isinstance(request, ReadAgentDirectory)
+            and self._external_bridge is not None
+        ):
+            ext_rows = await asyncio.to_thread(self._external_bridge.list_external_directory_rows)
+            if ext_rows and request.before_id is None:
+                result = result.model_copy(update={"agents": (*result.agents, *ext_rows)})
         await asyncio.to_thread(require)
         return result
 
     async def _spawn_child(
-        self, launch: _Launch | ScheduleProcess, peer: OwnedProcess, request: SpawnAgent
+        self, launch: LaunchSession | ScheduleProcess, peer: OwnedProcess, request: SpawnAgent
     ) -> OwnerSDKResult | OwnerSDKRefusal:
         births = self._births
-        if not isinstance(launch, _Launch) or births is None:
+        if not isinstance(launch, LaunchSession) or births is None:
             return OwnerSDKRefusal(reason="unauthorized")
-        if not _sdk_allowed(launch.disabled, "agents.spawn"):
+        if not sdk_allowed(launch.disabled, "agents.spawn"):
             return OwnerSDKRefusal(reason="unauthorized")
         parent = launch.turn.inbound.receipt.agent
         target = births.resolve_machine(request.machine)
@@ -568,16 +545,29 @@ class OwnerSDKServer:
         return SpawnAccepted(alias=alias)
 
     async def _agent_call(
-        self, launch: _Launch | ScheduleProcess, request: OwnerAgentCall
+        self, launch: LaunchSession | ScheduleProcess, request: OwnerAgentCall
     ) -> OwnerSDKResult | OwnerSDKRefusal:
         method = {
             "agent_status": "agents.get_status",
             "agent_last_message": "agents.get_last_message",
             "agent_interrupt": "agents.interrupt",
         }[request.action]
-        if not isinstance(launch, _Launch) or not _sdk_allowed(launch.disabled, method):
+        if not isinstance(launch, LaunchSession) or not sdk_allowed(launch.disabled, method):
             return OwnerSDKRefusal(reason="unauthorized")
         await asyncio.to_thread(self._require_active, launch)
+        if self._external_bridge is not None:
+            if isinstance(request, ReadAgentStatus):
+                ext_status = await asyncio.to_thread(
+                    self._external_bridge.read_external_status, request.target
+                )
+                if ext_status is not None:
+                    return AgentStatusRead(status=ext_status)
+            if isinstance(request, ReadAgentLastMessage):
+                found, text = await asyncio.to_thread(
+                    self._external_bridge.read_external_last_message, request.target
+                )
+                if found:
+                    return AgentLastMessageRead(text=text)
         target = self._resolve_agent_number(request.target)
         if target is None:
             return OwnerSDKRefusal(reason="unknown_alias")
@@ -658,7 +648,7 @@ class OwnerSDKServer:
         )
         return SendAccepted()
 
-    def _require_active(self, launch: _Launch) -> None:
+    def _require_active(self, launch: LaunchSession) -> None:
         agent = launch.turn.inbound.receipt.agent
         with self._writes.local_turn_transaction(agent, write=False) as (conn, state):
             if not state.writable:
@@ -686,11 +676,11 @@ class OwnerSDKServer:
         if isinstance(request, CompleteBackgroundShell):
             try:
                 launch = self._authenticate(peer)
-            except _UnverifiedCallerError:
+            except UnverifiedCallerError:
                 return await asyncio.to_thread(self._complete_background_detached, request)
         else:
             launch = self._authenticate(peer)
-        if not isinstance(launch, _Launch):
+        if not isinstance(launch, LaunchSession):
             return OwnerSDKRefusal(reason="unauthorized")
         return await asyncio.to_thread(self._shell_action, launch, peer, request)
 
@@ -726,7 +716,7 @@ class OwnerSDKServer:
             RootClientError,
             PrincipalNotAuthorizedError,
             PermissionError,
-            _UnverifiedCallerError,
+            UnverifiedCallerError,
         ):
             return OwnerSDKRefusal(reason="unauthorized")
         except ShellNotFoundError:
@@ -741,21 +731,12 @@ class OwnerSDKServer:
             return OwnerSDKRefusal(reason="invalid_request")
 
     async def _dispatch_with_notification(
-        self,
-        launch: _Launch | ScheduleProcess,
-        peer: OwnedProcess,
-        request: IdentifyCaller
-        | ReserveScheduleCall
-        | SendFromSchedule
-        | SendToAgent
-        | ReadWorkspace
-        | AskUser
-        | CloseUserQuestion,
+        self, launch: LaunchSession | ScheduleProcess, peer: OwnedProcess, request: _DispatchRequest
     ) -> OwnerSDKResult | OwnerSDKRefusal:
         result = await asyncio.to_thread(self._dispatch, launch, peer, request)
         if (
             isinstance(result, (QuestionsAsked, QuestionClosed))
-            and isinstance(launch, _Launch)
+            and isinstance(launch, LaunchSession)
             and self._question_changed is not None
         ):
             self._question_changed(launch.turn.inbound.receipt.agent, launch.turn.generation)

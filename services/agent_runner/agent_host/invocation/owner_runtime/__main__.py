@@ -31,7 +31,8 @@ from services.agent_runner.browser_http.server import BrowserListenerConfig, bui
 from ...lifecycle.instance import HeldInstanceLock, take_instance_lock
 from ..provider.owner_turn import OWNER_HARNESS_ENV_KEYS
 from .config import NodeConfig, read_config, read_local_token, require_directory
-from .process import OwnerProcess, digest_local_token, serve_owner
+from .peer.peer_worker import digest_local_token
+from .process import OwnerProcess, serve_owner
 from .provider_settings import linked_file_policy
 from .schedules import ScheduleLaunch
 
@@ -130,12 +131,7 @@ def _managed_projection_summary(
 
 
 def _has_active_claude(config: NodeConfig) -> bool:
-    birth = config.chat_birth
-    if (
-        birth is not None
-        and config.chat_birth_permit is not None
-        and birth.harness is Harness.CLAUDE_CODE
-    ):
+    if config.enable_sdk and config.claude is not None:
         return True
     return any(entry.activate and entry.harness is Harness.CLAUDE_CODE for entry in config.agents)
 
@@ -162,12 +158,12 @@ def _selected_provider_credentials(
 
 def _harness_environment(
     config: NodeConfig,
-    home: Path,
+    user_home: Path,
     environ: Mapping[str, str],
     managed_projection: Mapping[str, str] | None,
 ) -> dict[str, str]:
     environment = {key: value for key, value in environ.items() if key in OWNER_HARNESS_ENV_KEYS}
-    environment["HOME"] = str(home)
+    environment["HOME"] = str(user_home)
     if managed_projection is not None:
         _ = environment.pop(OAUTH_TOKEN_ENV, None)
         if _has_active_claude(config) and (subscription := managed_projection.get(OAUTH_TOKEN_ENV)):
@@ -240,7 +236,7 @@ def main() -> None:
     clock = Clock(ClockConfig("UTC", None, message_timestamp_weekday=False), timers=SYSTEM_TIMERS)
     config = read_config(args.config, home=home)
     managed = args.managed_provider_credentials or args.check_managed_provider_credentials
-    user_home = Path.home()
+    user_home = Path.home().resolve()
     source, projection = (
         _managed_provider_projection(
             config,
@@ -264,7 +260,7 @@ def main() -> None:
         token_digest = digest_local_token(read_local_token(config.local_token_file, home=home))
         browser = _browser_listener(args, home=home, fallback_token_digest=token_digest)
         environment = _harness_environment(
-            config, home, os.environ, projection if managed else None
+            config, user_home, os.environ, projection if managed else None
         )
         schedule_environment = {
             key: value for key, value in environment.items() if key in _LOCAL_ENV
@@ -307,9 +303,10 @@ def main() -> None:
             lambda: secrets.token_hex(32),
             managed_claude_credentials=managed,
             linked_files=linked_file_policy(
-                config, home, user_home.resolve(), args.config, darwin=sys.platform == "darwin"
+                config, home, user_home, args.config, darwin=sys.platform == "darwin"
             ),
             browser=browser,
+            user_home=user_home,
         )
         asyncio.run(_run(instance, process))
     finally:

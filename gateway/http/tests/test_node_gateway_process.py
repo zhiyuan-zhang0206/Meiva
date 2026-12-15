@@ -412,7 +412,7 @@ async def test_node_gateway_cold_boot_resume_and_replay(
     session = first_result["session_id"]
     assert session == second_result["session_id"]
     assert first_result["provider_turn_id"] != second_result["provider_turn_id"]
-    launches = (home / "claude-config" / "launches").read_text(encoding="utf-8").splitlines()
+    launches = (home / ".claude" / "launches").read_text(encoding="utf-8").splitlines()
     assert [line.split()[:2] for line in launches] == [["new", session], ["resume", session]]
     assert (home / "state" / "agents" / str(AGENT) / "agent.db").is_file()
 
@@ -572,7 +572,7 @@ async def test_owner_shutdown_drains_active_turn_without_picking_up_queued_input
     home = tmp_path.resolve()
     owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
     config = configure_node(home, owner_port)
-    provider = home / "claude-config"
+    provider = home / ".claude"
     async with (
         serve_fixture(home, "owner.log", partial(start_owner, home, config)) as owner,
         serve_fixture(home, "gateway.log", partial(start_gateway, home, gateway_port, owner_port)),
@@ -637,7 +637,7 @@ def _turn_fenced(reply: httpx.Response) -> bool:
 async def test_stopping_a_claimed_turn_over_http_survives_cold_boot(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
-    home, provider = tmp_path.resolve(), tmp_path.resolve() / "claude-config"
+    home, provider = tmp_path.resolve(), tmp_path.resolve() / ".claude"
     owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
     owner = partial(start_owner, home, configure_node(home, owner_port))
     timeline, roster = f"{_AGENT_ROUTE}/timeline", "/api/node/agents"

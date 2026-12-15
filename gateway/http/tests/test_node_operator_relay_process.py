@@ -450,7 +450,7 @@ async def _exercise_live_chat(
         async with client.stream("GET", f"{owner}{watch}") as reconnected:
             local_lines = reconnected.aiter_lines()
             assert (await _next_event(local_lines))[0] == "reset"
-            (workspace_dir,) = (target / "claude-config" / "projects").iterdir()
+            (workspace_dir,) = (target / ".claude" / "projects").iterdir()
             (workspace_dir / "release-stream-fixture").touch()
             assert (await _next_event(local_lines))[0] == "timeline_head"
         assert (await _next_event(remote_lines))[0] == "timeline_head"

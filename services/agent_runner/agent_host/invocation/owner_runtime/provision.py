@@ -55,7 +55,12 @@ class ProvisionedNode:
 
 
 def provision(
-    writes: OwnerLocalWrites, config: NodeConfig, *, home: Path, euid: int | None = None
+    writes: OwnerLocalWrites,
+    config: NodeConfig,
+    *,
+    home: Path,
+    user_home: Path,
+    euid: int | None = None,
 ) -> ProvisionedNode:
     documents = tuple(decode_membership_document(*item.evidence()) for item in config.membership)
     placements = [
@@ -98,6 +103,7 @@ def provision(
             config,
             aliases=aliases,
             home=home,
+            user_home=user_home,
             euid=euid,
         ):
             active.add(placement.agent)
@@ -233,6 +239,7 @@ def _open_local_placement(
     *,
     aliases: LegacyAgentAliases | None,
     home: Path,
+    user_home: Path,
     euid: int | None,
 ) -> bool:
     with _agent_snapshot(writes, placement.agent) as conn:
@@ -246,6 +253,7 @@ def _open_local_placement(
                 entry,
                 config,
                 home=home,
+                user_home=user_home,
                 agent_directory=writes.node.agent_state_dir / str(placement.agent),
                 euid=euid,
             )

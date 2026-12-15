@@ -330,9 +330,8 @@ def _switch_to_codex(target: Path, owner: Path, newest: int) -> None:
     agent["harness"] = "codex"
     config["agents"] = [agent]
     config["codex"] = config["claude"]
-    directory = target / "codex-test-home"
-    directory.mkdir()
-    config["codex_home"] = str(directory)
+    directory = target / ".codex"
+    directory.mkdir(exist_ok=True)
     database = target / "state" / "agents" / str(AGENT) / "agent.db"
     with read_transaction(database, timeout_s=3) as conn:
         key = object_of(
@@ -352,7 +351,7 @@ def _switch_to_codex(target: Path, owner: Path, newest: int) -> None:
 
 
 def _compact_prior_reply(target: Path) -> None:
-    [record] = (target / "claude-config" / "projects").glob("*/*.jsonl")
+    [record] = (target / ".claude" / "projects").glob("*/*.jsonl")
     before = record.read_bytes()
     original = b"public fixture reply"
     assert before.count(original) == 1

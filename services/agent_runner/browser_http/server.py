@@ -9,7 +9,7 @@ from ipaddress import ip_address
 from pathlib import Path
 
 import uvicorn
-from fastapi import HTTPException, Response
+from fastapi import APIRouter, HTTPException, Response
 from fastapi.responses import JSONResponse
 
 from base.clock import Clock
@@ -33,6 +33,7 @@ class BrowserListenerConfig:
     live_chat_labels: LiveChatLabels | None = None
     tls_cert_file: Path | None = None
     tls_key_file: Path | None = None
+    extra_routers: tuple[APIRouter, ...] = ()
 
 
 def build_browser_listener(
@@ -46,6 +47,7 @@ def build_browser_listener(
     live_chat_labels: LiveChatLabels | None = None,
     tls_cert_file: Path | None = None,
     tls_key_file: Path | None = None,
+    extra_routers: tuple[APIRouter, ...] = (),
 ) -> BrowserListenerConfig:
     if port < 1 or port > 65535:
         raise ValueError("Browser listener port must be between 1 and 65535")
@@ -64,6 +66,7 @@ def build_browser_listener(
         live_chat_labels=live_chat_labels,
         tls_cert_file=tls_cert_file,
         tls_key_file=tls_key_file,
+        extra_routers=extra_routers,
     )
 
 
@@ -127,6 +130,7 @@ async def maybe_start_browser_server(
         live_chat_labels=browser.live_chat_labels,
         browser_origins=browser.browser_origins,
         session_db_path=browser.session_db_path,
+        extra_routers=browser.extra_routers,
     )
     config = uvicorn.Config(
         app,

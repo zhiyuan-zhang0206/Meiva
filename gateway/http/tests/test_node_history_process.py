@@ -311,7 +311,7 @@ async def test_node_import_history_requires_proof_and_local_ownership(
 
         _ = receipt.write_bytes(proof)
         assert sha256(database.read_bytes()).digest() == before
-        assert not (home / "claude-config" / "launches").exists()
+        assert not (home / ".claude" / "launches").exists()
 
         saved = database.rename(database.with_suffix(".saved"))
         try:
@@ -445,7 +445,7 @@ async def test_blocked_import_has_independent_read_only_history(
             assert response.status_code == 503
     assert sha256(database.read_bytes()).digest() == before
     assert sha256(receipt.read_bytes()).hexdigest() == original_digest
-    assert not (home / "claude-config" / "launches").exists()
+    assert not (home / ".claude" / "launches").exists()
 
 
 async def _assert_blocked_execution(web: httpx.AsyncClient) -> None:

@@ -70,21 +70,12 @@ class RuntimeConflictError(ValueError): ...
 def _entry(config: NodeConfig, base: AgentConfig, harness: Harness) -> AgentConfig:
     if harness is base.harness:
         return base
-    homes = {
-        scope.profile.provider_home
-        for scope in config.birth_scopes()
-        if scope.profile.harness is harness
-    }
-    if not homes and (default := config.default_external_provider_home(harness.value)) is not None:
-        homes.add(default)
-    if len(homes) != 1:
-        raise ValueError("Harness switching requires one enrolled provider home for the target")
+    if config.executable_for(harness) is None:
+        raise ValueError("Harness switching requires a configured executable for the target")
     return AgentConfig.model_validate(
         {
             **base.model_dump(),
             "harness": harness,
-            "provider_home": next(iter(homes)),
-            "claude_config_dir": None,
             "antigravity_workspace_reads": {},
             "codex_workspace_tools": False,
             "external_handoff": None,

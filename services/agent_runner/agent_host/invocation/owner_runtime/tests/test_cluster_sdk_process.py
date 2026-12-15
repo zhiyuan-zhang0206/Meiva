@@ -333,12 +333,14 @@ def test_directory_only_authority_requires_complete_inactive_cut(
     if damage is not None:
         _damage_directory_fixture(database, agent, placement, damage)
         with pytest.raises((PeerContractError, ValueError)):
-            _ = provision(writes, config, home=home, euid=os.geteuid())
+            _ = provision(writes, config, home=home, euid=os.geteuid(), user_home=home)
         with read_transaction(database, timeout_s=3) as conn:
             assert placement.read(conn).status is not AuthorityStatus.DIRECTORY_ONLY
         return
     for _ in range(2):
-        assert not provision(writes, config, home=home, euid=os.geteuid()).local_agents
+        assert not provision(
+            writes, config, home=home, euid=os.geteuid(), user_home=home
+        ).local_agents
     with write_transaction(database, darwin=False, timeout_s=3) as conn:
         assert placement.read(conn).status is AuthorityStatus.DIRECTORY_ONLY
         trust = verify_document(

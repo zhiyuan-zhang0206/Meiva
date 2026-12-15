@@ -249,7 +249,7 @@ async def _exercise_image_and_resume(
         row = _Timeline.model_validate_json(settled.content).entries[0]
         assert row.quote == reference
     assert (target / "workspace" / "uploads" / str(fake_id) / "not-an-image.png").is_file()
-    launches = (target / "claude-config" / "launches").read_text().splitlines()
+    launches = (target / ".claude" / "launches").read_text().splitlines()
     assert len(launches) == 3
     assert len({launch.split()[1] for launch in launches}) == 1
 

@@ -82,7 +82,7 @@ async def _live_transition(
             if _running(row) and len(_outputs(row)) == count:
                 _assert_live_work(response, row)
                 break
-        (project,) = (target / "claude-config" / "projects").iterdir()
+        (project,) = (target / ".claude" / "projects").iterdir()
         (project / "release-work-fixture").touch()
         while True:
             await _head(lines)
@@ -130,13 +130,13 @@ def _agy_fixture(config: dict[str, JsonValue], target: Path, *, record_delayed: 
     _ = executable.write_text(f"#!{sys.executable}\n{fixture.read_text(encoding='utf-8')}")
     executable.chmod(0o700)
     if record_delayed:
-        (home / "delay-agy-work-record").touch()
+        (target / "delay-agy-work-record").touch()
     else:
-        (home / "burst-agy-work").touch()
+        (target / "burst-agy-work").touch()
     (agent,) = _ROWS.validate_python(config["agents"])
     agent.update(harness="antigravity", user_delivery_mode="prefix")
-    config.update(agents=[agent], antigravity=str(executable), antigravity_home=str(home))
-    return home
+    config.update(agents=[agent], antigravity=str(executable))
+    return target
 
 
 async def _agy_state(

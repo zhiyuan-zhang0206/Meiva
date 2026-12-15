@@ -49,6 +49,7 @@ def verify_startup_session(
     config: NodeConfig,
     *,
     home: Path,
+    user_home: Path,
     agent_directory: Path,
     euid: int | None,
 ) -> None:
@@ -59,6 +60,7 @@ def verify_startup_session(
                 entry,
                 config,
                 home=home,
+                user_home=user_home,
                 agent_directory=agent_directory,
                 euid=euid,
             )
@@ -66,7 +68,7 @@ def verify_startup_session(
         if connection is not None:
             if entry.native is not None:
                 _require_local_native_checkpoints(connection)
-            _verify_existing_session(connection, entry, config, home=home)
+            _verify_existing_session(connection, entry, config, home=home, user_home=user_home)
         elif entry.external_handoff is not None:
             raise ResumeEvidenceError("An external handoff requires its committed Owner journal")
     except (OSError, RuntimeError, SQLiteError, ValueError) as exc:
@@ -96,6 +98,7 @@ def _verify_native_import_session(
     config: NodeConfig,
     *,
     home: Path,
+    user_home: Path,
     agent_directory: Path,
     euid: int | None,
 ) -> None:
@@ -117,28 +120,32 @@ def _verify_native_import_session(
     )
     previous = _previous_session(connection)
     if previous is not None:
-        _verify_completed(previous, entry, config, home=home, connection=connection)
+        _verify_completed(
+            previous, entry, config, home=home, user_home=user_home, connection=connection
+        )
     elif native_import_head_digest(connection, native.thread_id, checkpoint) != expected:
         raise ResumeEvidenceError("Native checkpoint differs from its migration receipt")
 
 
 def _verify_existing_session(
-    connection: Connection, entry: AgentConfig, config: NodeConfig, *, home: Path
+    connection: Connection, entry: AgentConfig, config: NodeConfig, *, home: Path, user_home: Path
 ) -> None:
     if entry.external_handoff is not None:
-        _verify_external_handoff(connection, entry, config, home=home)
+        _verify_external_handoff(connection, entry, config, home=home, user_home=user_home)
         return
     previous = _previous_session(connection)
     if previous is not None:
-        _verify_completed(previous, entry, config, home=home, connection=connection)
+        _verify_completed(
+            previous, entry, config, home=home, user_home=user_home, connection=connection
+        )
     elif _has_legacy_external_session(connection):
         raise ResumeEvidenceError("Archived provider sessions require a fresh Agent birth")
 
 
 def _verify_external_handoff(
-    connection: Connection, entry: AgentConfig, config: NodeConfig, *, home: Path
+    connection: Connection, entry: AgentConfig, config: NodeConfig, *, home: Path, user_home: Path
 ) -> None:
-    handoff = resolved_external_handoff(config, home, entry)
+    handoff = resolved_external_handoff(config, home, entry, user_home=user_home)
     if handoff is None or handoff.from_provider_home is None or not has_turn_schema(connection):
         raise ResumeEvidenceError("The external handoff lacks a local source journal")
     anchor, source_result = _verified_handoff_anchor(connection, entry.agent, handoff)
@@ -151,7 +158,9 @@ def _verify_external_handoff(
         return
     if previous is None or previous.result is None or previous.inbox_id <= anchor.inbox_id:
         raise ResumeEvidenceError("The external handoff is not on the current provider boundary")
-    _verify_completed(previous.result, entry, config, home=home, connection=connection)
+    _verify_completed(
+        previous.result, entry, config, home=home, user_home=user_home, connection=connection
+    )
 
 
 def _verified_handoff_anchor(
@@ -189,11 +198,13 @@ def _previous_session(connection: Connection) -> OwnerTurnResult | None:
     return None if record is None else record.result
 
 
-def _record_paths(entry: AgentConfig, config: NodeConfig, *, home: Path) -> tuple[Path, Path]:
-    _, provider = config.provider_for(entry)
+def _record_paths(
+    entry: AgentConfig, config: NodeConfig, *, home: Path, user_home: Path
+) -> tuple[Path, Path]:
+    _, provider = config.provider_for(entry, user_home=user_home)
     return (
         require_external_directory(entry.workspace, home=home),
-        require_external_directory(provider, home=home),
+        require_external_directory(provider, home=home, allow_parent_of_home=True),
     )
 
 
@@ -203,6 +214,7 @@ def _verify_completed(
     config: NodeConfig,
     *,
     home: Path,
+    user_home: Path,
     connection: Connection,
 ) -> None:
     if result.harness != entry.harness.value:
@@ -218,7 +230,7 @@ def _verify_completed(
             )
         verify_native_owner_checkpoint(connection, result)
         return
-    workspace, provider = _record_paths(entry, config, home=home)
+    workspace, provider = _record_paths(entry, config, home=home, user_home=user_home)
     if entry.harness is Harness.CLAUDE_CODE:
         claude = ClaudeOwnerRecord.model_validate_json(result.evidence_ref)
         if (claude.session_id, claude.turn_id) != (result.session_id, result.provider_turn_id):

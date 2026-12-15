@@ -100,6 +100,7 @@ interface Props {
   reveal?: RevealDecision;
   onOpeningShown?: () => void;
   onReadingTail?: (reading: boolean) => void;
+  scrollToBottomSignal?: number;
 }
 
 const DEFAULT_RELOAD_RESTORE: ReloadRestoreConfig = { state: "disabled" };
@@ -130,6 +131,7 @@ export const TimelineView = memo(function TimelineView({
   reveal = DECIDED_NO_REVEAL,
   onOpeningShown,
   onReadingTail,
+  scrollToBottomSignal,
   onQuote,
   quoteAgent,
   footer,
@@ -391,6 +393,13 @@ export const TimelineView = memo(function TimelineView({
   const handleScrollToBottom = useCallback(() => {
     controls.place(TAIL, { smooth: true });
   }, [controls]);
+
+  const lastScrollSignalRef = useRef(scrollToBottomSignal ?? 0);
+  useLayoutEffect(() => {
+    if (scrollToBottomSignal === undefined || scrollToBottomSignal <= lastScrollSignalRef.current) return;
+    lastScrollSignalRef.current = scrollToBottomSignal;
+    controls.place(TAIL, { smooth: true });
+  }, [controls, scrollToBottomSignal]);
 
   const navigateQuote = useCallback((quote: ChatQuote) => {
     if (typeof quote.source_agent_id === "number" && !quote.source_seq && !quote.source_message_id && quote.source_inbound_id == null) {

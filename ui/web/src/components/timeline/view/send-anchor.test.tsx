@@ -250,4 +250,18 @@ describe("bottom overlay slack (grown composer and pending strip)", () => {
     expect(model.max()).toBe(model.naturalEnd());
     view.unmount();
   });
+
+  it("scrolls back to the latest message when scrollToBottomSignal increments after sending", () => {
+    const model = layout();
+    const view = render(<TimelineView items={[earlier, sent]} scrollToBottomSignal={0} />);
+    model.scrollTo(0);
+    expect(model.top()).toBe(0);
+
+    view.rerender(<TimelineView items={[earlier, sent, reply]} scrollToBottomSignal={1} />);
+    expect(model.smoothTarget()).toBe(model.naturalEnd());
+    model.finishSmooth();
+    model.grow("3.0", 500);
+    expect(model.top()).toBe(model.naturalEnd());
+    view.unmount();
+  });
 });

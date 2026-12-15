@@ -3,15 +3,10 @@ import logging
 from collections.abc import Callable, Mapping
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field, replace
-from datetime import datetime
 from functools import partial
-from hashlib import sha256
 from pathlib import Path
 from typing import Protocol
 from uuid import UUID
-
-import httpx
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from base.agents.inbox.owner_write import OriginPrincipal, machine_schedule_principal
 from base.agents.to_user.owner_links import LinkedFilePolicy
@@ -20,7 +15,6 @@ from base.api_contracts.live_chat import RuntimeDraft, TimelineHead
 from base.clock import Clock
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.trust import ClusterTrust
 from base.daemon.health import start_health_server, stop_health_server
 from base.native_process.loaded_commit import LoadedCommit
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
@@ -30,21 +24,16 @@ from services.agent_runner.browser_http.server import (
 )
 
 from ..agent_message_delivery import AgentMessageDelivery
-from ..agent_message_http import (
-    AGENT_MESSAGE_PEER_PATH,
-    MAX_AGENT_MESSAGE_PACKET_BYTES,
-    AgentMessagePeerExchange,
-    agent_message_peer_route,
-    unconfigured_exchange,
-)
+from ..agent_message_http import unconfigured_exchange
 from ..owner_boot import OwnerLocalBoot
 from ..owner_local import OwnerLocalWrites
 from ..owner_turn import OwnerTurnExecutor
 from ..owner_turn_types import OwnerTurnInput, OwnerTurnRecord, OwnerTurnResult
 from ..provider.owner_turn import OwnerHarnessConfig
 from .birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_managed_birth
-from .config import AgentConfig, ManagedBirthFacts, NodeConfig, PeerConfig, read_local_token
+from .config import AgentConfig, ManagedBirthFacts, NodeConfig
 from .interactions.activity import OWNER_ACTIVITY_PATH, LocalOwnerActivity
+from .interactions.external_mcp_bridge import build_external_mcp_router
 from .interactions.owner_shells import OwnerShells
 from .interactions.questions import OwnerQuestions
 from .interactions.runtime_overrides import (
@@ -58,20 +47,12 @@ from .interactions.timeline_turn import timeline_sender_lookup
 from .interactions.usage_ledger import OwnerUsageLedgerService, build_usage_ledger
 from .owner_sdk import OwnerSDKServer, owner_sdk_socket_path, serve_owner_sdk
 from .peer.agent_calls import AgentPeerCalls
-from .peer.endpoint import peer_endpoint, resolve_peer_endpoint
-from .peer.listener import PeerRoute, serve_peer_listener
 from .peer.live_chat import LiveChatWatch
-from .peer.machine_peer import MachineSchedulePeer
-from .peer.machine_peer_wire import (
-    MACHINE_LOOKUP,
-    MACHINE_SUBMIT,
-    MachineScheduleGrant,
-)
 from .peer.operator_activity import OperatorActivity, WorkerIdentity, managed_worker
 from .peer.operator_relay import OperatorRelay, configure_operator_peers
 from .peer.operator_roster import OperatorWorkersPeer
-from .peer.operator_wire import MAX_OPERATOR_REQUEST, OPERATOR_PEER_PATH
-from .peer.owner_status import LiveOwnerStatusPeer, owner_status
+from .peer.owner_status import owner_status
+from .peer.peer_worker import PeerWorker, serve_peer_worker, start_peer_worker
 from .peer.queue_workers import QueueWake, run_outbox, sweep_queues
 from .provider_settings import harness_config, harness_configs_for, initial_known_principals
 from .provision import ProvisionedNode, ensure_placement_directory, provision
@@ -117,6 +98,7 @@ class OwnerProcess:
     managed_claude_credentials: bool = False
     linked_files: LinkedFilePolicy | None = None
     browser: BrowserListenerConfig | None = None
+    user_home: Path = field(kw_only=True)
 
 
 def _owner_turns(
@@ -205,6 +187,7 @@ def _agent_harness(process: OwnerProcess, home: Path, entry: AgentConfig) -> Own
         home,
         entry,
         process.environ,
+        user_home=process.user_home,
         clock=process.clock.now,
         managed_claude_credentials=process.managed_claude_credentials,
     )
@@ -231,6 +214,7 @@ async def serve_owner(
         process.config,
         home=home,
         uid=process.euid,
+        user_home=process.user_home,
     )
     if managed is not None:
         process = replace(process, config=managed.config)
@@ -243,7 +227,11 @@ async def serve_owner(
     remote_machines: set[tuple[OriginPrincipal, UUID]] = set()
 
     def admit(principal: OriginPrincipal, agent: UUID) -> bool:
-        return agent in active and (principal in known or (principal, agent) in remote_machines)
+        return agent in active and (
+            principal in known
+            or (principal, agent) in remote_machines
+            or principal.value.startswith("external:")
+        )
 
     boot = OwnerLocalBoot(
         MembershipLog(config.cluster, bytes.fromhex(config.operator_key), config.genesis_digest),
@@ -256,7 +244,7 @@ async def serve_owner(
     runtime = RuntimeStore(writes, config)
     resume_config = await asyncio.to_thread(runtime.load)
     provisioned = await asyncio.to_thread(
-        provision, writes, resume_config, home=home, euid=process.euid
+        provision, writes, resume_config, home=home, user_home=process.user_home, euid=process.euid
     )
     grants = machine_grants(config, provisioned.trust)
     remote_machines.update(
@@ -276,11 +264,12 @@ async def serve_owner(
         home,
         process.environ,
         active,
+        user_home=process.user_home,
         clock=process.clock.now,
         managed_claude_credentials=process.managed_claude_credentials,
     )
     async with AsyncExitStack() as serving:
-        peer = await _start_peer(
+        peer = await start_peer_worker(
             serving,
             config.peer,
             provisioned.trust,
@@ -289,6 +278,7 @@ async def serve_owner(
             grants=grants,
             owner_uid=process.euid,
             wake_outbox=outbox.wake,
+            timeout_s=_PEER_TIMEOUT_S,
             nonce=process.read_nonce,
             clock=process.clock.now,
         )
@@ -363,7 +353,7 @@ class _BirthWorkers:
     inbox: QueueWake
     outbox: QueueWake
     delivery: AgentMessageDelivery | None
-    peer: "_PeerWorker | None"
+    peer: PeerWorker | None
     harness: RuntimeHarnesses
     turns: OwnerTurnExecutor
     roster: dict[UUID, Harness]
@@ -427,7 +417,7 @@ async def _run_live_services(
     operator: OriginPrincipal,
     delivery: AgentMessageDelivery | None,
     sdk: OwnerSDKServer | None,
-    peer: "_PeerWorker | None",
+    peer: PeerWorker | None,
     harness: RuntimeHarnesses,
     turns: OwnerTurnExecutor,
     provider_roster: dict[UUID, Harness],
@@ -495,6 +485,25 @@ async def _run_live_services(
                 agent, hours=hours, authorize=authorize
             ),
         )
+        mcp_bridge, mcp_router = build_external_mcp_router(
+            state_dir=home / "state",
+            local_node=config.node,
+            darwin=process.darwin,
+            gateway_token_digest=process.local_token_digest
+            if process.browser is None
+            else process.browser.token_digest,
+            clock=process.clock.now,
+            allocate_uuid=partial(fresh_agent, process.clock),
+            mint_secret=process.read_nonce or (lambda: str(fresh_agent(process.clock))),
+            writes=writes,
+            provider_roster=provider_roster,
+            aliases=provisioned.aliases,
+            turns=turns,
+            birth_service=birth_service,
+            loop=asyncio.get_running_loop(),
+        )
+        if sdk is not None:
+            sdk.register_external_bridge(mcp_bridge)
         operator_activity = OperatorActivity(
             writes,
             provider_roster,
@@ -515,8 +524,13 @@ async def _run_live_services(
             now=process.clock.now,
         )
         live_status = owner_status(
-            config, home, process.euid, writes.read_membership_snapshot, process.clock.now,
+            config,
+            home,
+            process.euid,
+            writes.read_membership_snapshot,
+            process.clock.now,
             None if peer is None else peer.status,
+            user_home=process.user_home,
         )
         if peer is not None:
             peer = replace(peer, status=live_status.peer)
@@ -533,12 +547,23 @@ async def _run_live_services(
             **live_status.routes(),
         }
         server = await start_health_server(
-            "agent_host", config.port, home=home, image=process.image,
-            auth_digests=frozenset({process.local_token_digest}), extra_routes=extra_routes,
+            "agent_host",
+            config.port,
+            home=home,
+            image=process.image,
+            auth_digests=frozenset({process.local_token_digest}),
+            extra_routes=extra_routes,
         )
         _ = listeners.push_async_callback(stop_health_server, server)
+        browser_cfg = (
+            None
+            if process.browser is None
+            else replace(
+                process.browser, extra_routers=(*process.browser.extra_routers, mcp_router)
+            )
+        )
         await maybe_start_browser_server(
-            tasks, listeners, process.browser, extra_routes, clock=process.clock
+            tasks, listeners, browser_cfg, extra_routes, clock=process.clock
         )
         _log.info("Agent Host ready on 127.0.0.1:%s", config.port)
         for agent in active:
@@ -547,6 +572,7 @@ async def _run_live_services(
         _ = tasks.create_task(shells.sweep_loop(stop))
         _ = tasks.create_task(harness.monitor(stop, poll_s=config.poll_s))
         _ = tasks.create_task(live_status.sync_loop(stop))
+        _ = tasks.create_task(mcp_bridge.hub.run_webhook_worker(stop))
         start_schedule_tasks(
             tasks,
             writes,
@@ -568,7 +594,7 @@ async def _run_live_services(
 
 def _start_peer_tasks(
     tasks: asyncio.TaskGroup,
-    peer: "_PeerWorker | None",
+    peer: PeerWorker | None,
     home: Path,
     process: OwnerProcess,
     stop: asyncio.Event,
@@ -579,7 +605,7 @@ def _start_peer_tasks(
         return
     poll_s = process.config.poll_s
     _ = tasks.create_task(
-        _serve_peer_listener(
+        serve_peer_worker(
             peer, home, process.image, stop, poll_s=poll_s, operator=operator, workers=workers
         )
     )
@@ -620,7 +646,7 @@ async def _start_sdk(
     serving: AsyncExitStack,
     process: OwnerProcess,
     writes: OwnerLocalWrites,
-    peer: "_PeerWorker | None",
+    peer: PeerWorker | None,
     home: Path,
     aliases: LegacyAgentAliases | None,
     delivery: AgentMessageDelivery | None,
@@ -665,106 +691,17 @@ async def _start_sdk(
     return await serving.enter_async_context(serve_owner_sdk(authority, euid=process.euid))
 
 
-@dataclass(frozen=True, slots=True)
-class _PeerWorker:
-    delivery: AgentMessageDelivery
-    exchange: AgentMessagePeerExchange
-    config: PeerConfig
-    sign: Callable[[bytes], bytes]
-    machine: MachineSchedulePeer | None
-    status: LiveOwnerStatusPeer | None = None
-    agent_calls: AgentPeerCalls | None = None
-
-
-async def _start_peer(
-    serving: AsyncExitStack,
-    peer: PeerConfig | None,
-    trust: ClusterTrust,
-    writes: OwnerLocalWrites,
-    home: Path,
-    *,
-    grants: Mapping[str, MachineScheduleGrant],
-    owner_uid: int,
-    wake_outbox: Callable[[UUID], None],
-    nonce: Callable[[], str] | None = None,
-    clock: Callable[[], datetime] | None = None,
-) -> _PeerWorker | None:
-    if peer is None:
-        return None
-    signer = Ed25519PrivateKey.from_private_bytes(
-        peer.read_enrolled_key(home=home, owner_uid=owner_uid)
-    )
-    if signer.public_key().public_bytes_raw() != trust.require_active(writes.node.local_node):
-        raise ValueError("node private key does not match the node's enrolled public key")
-    endpoints = {node: peer_endpoint(url, peer) for node, url in peer.endpoints.items()}
-    for node in endpoints:
-        _ = trust.require_active(node)
-    delivery = AgentMessageDelivery(writes, signer.sign, wake_outbox)
-    client = await serving.enter_async_context(
-        httpx.AsyncClient(timeout=_PEER_TIMEOUT_S, trust_env=False)
-    )
-    exchange = AgentMessagePeerExchange(
-        client, endpoints.__getitem__, partial(resolve_peer_endpoint, peer)
-    )
-    machine = None if not grants else MachineSchedulePeer(writes, signer.sign, grants)
-    status = None
-    if nonce is not None and clock is not None:
-        status = LiveOwnerStatusPeer(
-            writes.node.local_node,
-            frozenset(endpoints),
-            writes.read_membership_snapshot,
-            exchange,
-            signer.sign,
-            nonce,
-            clock,
-        )
-    return _PeerWorker(delivery, exchange, peer, signer.sign, machine, status)
-
-
-async def _serve_peer_listener(
-    peer: _PeerWorker,
-    home: Path,
-    image: LoadedCommit,
-    stop: asyncio.Event,
-    *,
-    poll_s: float,
-    operator: OperatorRelay | None,
-    workers: OperatorWorkersPeer | None = None,
-) -> None:
-    calls = peer.agent_calls
-    handler = agent_message_peer_route(
-        peer.delivery,
-        additional_receiver=None if peer.machine is None else peer.machine.receive,
-        additional_actions=frozenset({MACHINE_SUBMIT, MACHINE_LOOKUP}),
-        agent_call=None if calls is None else calls.peer_handler(),
-    )
-    routes = (
-        PeerRoute(AGENT_MESSAGE_PEER_PATH, handler, MAX_AGENT_MESSAGE_PACKET_BYTES),
-        None if operator is None else PeerRoute(OPERATOR_PEER_PATH, operator.receive, MAX_OPERATOR_REQUEST),
-        None if workers is None else workers.route(),
-        *(() if peer.status is None else peer.status.routes()),
-    )
-    cluster_token_digest = (
-        None
-        if peer.config.cluster_token_file is None
-        else digest_local_token(read_local_token(peer.config.cluster_token_file, home=home))
-    )
-    await serve_peer_listener(
-        peer.config, home, image, stop, routes, poll_s=poll_s, cluster_token_digest=cluster_token_digest
-    )
-
-
 def _register_agent_calls(
     process: OwnerProcess,
     writes: OwnerLocalWrites,
     turns: OwnerTurnExecutor,
     delivery: AgentMessageDelivery | None,
     sdk: OwnerSDKServer | None,
-    peer: _PeerWorker | None,
+    peer: PeerWorker | None,
     *,
     birth_service: ManagedBirthService | None = None,
     known: set[OriginPrincipal] | None = None,
-) -> _PeerWorker | None:
+) -> PeerWorker | None:
     if sdk is None or not process.config.enable_sdk or process.read_nonce is None:
         return peer
 
@@ -785,7 +722,3 @@ def _register_agent_calls(
     )
     sdk.register_peer_calls(agent_calls)
     return None if peer is None else replace(peer, agent_calls=agent_calls)
-
-
-def digest_local_token(token: str) -> str:
-    return sha256(token.encode("ascii")).hexdigest()

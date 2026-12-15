@@ -463,6 +463,7 @@ function HomeContent({
     return { state: "enabled", session: browser.session, now: wallNow };
   }, [browser.session, reloadReadingRestoreEnabled, userSettingsLoading, wallNow]);
   const [quoteSelection, setQuoteSelection] = useState<{ quote: ChatQuote; revision: number } | null>(null);
+  const [sendScrollSignal, setSendScrollSignal] = useState(0);
   const acceptQuote = useCallback((quote: ChatQuote) => setQuoteSelection((previous) => ({ quote, revision: (previous?.revision ?? 0) + 1 })), []);
 
   const stageSeqRef = useRef(0);
@@ -723,6 +724,7 @@ function HomeContent({
             hasMoreOlder={hasMoreOlder || resumed?.hasMoreOlder}
             loadingOlder={loadingOlder || (resumed?.hasMoreOlder && resumed.loadingOlder)}
             readerLoadingOlder={readerLoadingOlder || resumed?.readerLoadingOlder}
+            scrollToBottomSignal={sendScrollSignal}
             onLoadOlder={pageOlder}
             onLoadAround={timeline.loadAround}
             onCancelBackgroundLoadOlder={cancelBackgroundOlderLoad}
@@ -810,8 +812,12 @@ function HomeContent({
                   emptyConversation={(resumed?.available === true || (activeId !== null && sourceReady && !timeline.historyUnmigrated && !timelineError)) &&
                     !timelineWorking && !hasMoreOlder && displayedItems.length === 0 &&
                     visiblePendingMessages.length === 0 && pendingQuestions.length === 0 && !resumed?.pendingQuestions?.length}
-                  onSend={resumed?.submit ?? ((content, files, key, quote) =>
-                    handleSend(content, files, key, quote && !isOwnerQuote(quote) ? quote : undefined))}
+                  onSend={(content, files, key, quote) => {
+                    setSendScrollSignal((count) => count + 1);
+                    return resumed
+                      ? resumed.submit(content, files, key, quote)
+                      : handleSend(content, files, key, quote && !isOwnerQuote(quote) ? quote : undefined);
+                  }}
                   onStop={resumed?.stop ?? handleStop}
                   stageQueue={stageQueue}
                   onDeliveringBatchChange={setDeliveringBatch}

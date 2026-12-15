@@ -39,7 +39,6 @@ paths for the node being enrolled.
     }
   ],
   "claude": "/absolute/path/to/claude",
-  "claude_config_dir": "/absolute/node-home/claude",
   "port": 6101,
   "local_token_file": "/absolute/node-home/owner-token"
 }
@@ -60,15 +59,13 @@ inbox entries. A provider turn whose outcome remains unknown is held for
 reconciliation. Newly accepted inbox items stay visible in the timeline.
 
 An Agent defaults to `harness: "claude_code"` and uses the node's `claude`
-and `claude_config_dir` paths. Set `harness: "codex"` for an Agent that should
-use the node's `codex` and `codex_home` paths. Set `harness: "antigravity"`
-to select `antigravity` and `antigravity_home`; that home contains
-`.gemini/antigravity-cli`. In a mixed node, configure the executables it uses.
-`agents[].provider_home` overrides the selected provider's default directory.
-Existing Claude configuration may use
-`agents[].claude_config_dir` for that override. Set `agents[].model` to
-choose the model and `agents[].reasoning_effort` to send an explicit effort to
-the provider. Later turns resume from the most recent proved local result.
+executable with OS `$HOME/.claude`. Set `harness: "codex"` for an Agent that
+uses the node's `codex` executable with OS `$HOME/.codex`. Set
+`harness: "antigravity"` to select `antigravity` with OS `$HOME` (`.gemini/`
+and OS home tools). In a mixed node, configure the executables it uses.
+Set `agents[].model` to choose the model and `agents[].reasoning_effort` to
+send an explicit effort to the provider. Later turns resume from the most recent
+proved local result.
 An activation request with a configured initial session stays outside the
 active roster until the session is verified against the Agent's own binding.
 Claude and Codex legacy record checks use the claimed input keys preserved in
@@ -613,17 +610,18 @@ SDK uses the same frozen mapping after authenticating the local tool process.
 
 ## Managed SDK births
 
-A local Agent with a current tool claim and an entry in the signed managed
-birth permit's `sdk_parents` can call `meiva.agents.spawn`. The owner derives
-the parent from the authenticated tool process and selects an authorized
-local provider profile. Configure signed entries using `chat_birth_profiles`,
-the `chat_birth` and `chat_birth_permit` pair, or both. Every fresh SDK spawn
-requires an explicit model. If the caller omits the harness, the Owner filters
-profiles to the parent's harness. A caller can select another harness by naming
-it explicitly. The signed profiles must contain exactly one authorized match
-for the harness, model, and any supplied effort before number reservation.
-Birth uses the existing durable reservation and runner-signed BIRTH placement. The new Agent uses its own workspace and a fresh
-provider session. The default visibility is private to the Agent directory,
+A local active Agent (or any spawned child Agent) with an active tool claim
+(unless `agents.spawn` is in `sdk_disable`) can call `meiva.agents.spawn` or
+`spawn_agent`. The Owner derives local templates directly from configured node
+executables (`claude`, `codex`, `antigravity`), shared `workspace_root`, and
+`node_key_file` (falling back to `peer.node_key_file`). Every fresh SDK spawn
+requires an explicit model. If the caller omits the harness, the Owner infers
+it from known model families (`claude*`, `gpt-*` / `o1*` / `o3*` / `o4*`,
+`gemini*`) or defaults to the parent's harness; a caller can select any
+configured harness explicitly. No birth permit or `sdk_parents` list restricts
+spawning across configured harnesses.
+Birth uses the existing durable reservation and runner-signed BIRTH placement. The new Agent uses its own workspace under `workspace_root` and a fresh
+provider session under OS `$HOME`. The default visibility is private to the Agent directory,
 with operator roster visibility controlled by `display_to_user`.
 
 Membership's `agent_numbering` binds the acknowledged legacy high-water mark
@@ -638,11 +636,11 @@ request using the same key is rejected. An SDK call without a key starts a
 fresh operation. A provider tool must supply its key before submitting a birth.
 
 Managed Codex and Antigravity expose `spawn_agent` through the ordinary Owner
-MCP server only for an approved parent. The tool requires the operation key and
-model. The prompt, label, visibility, harness and effort are optional. The Owner
-derives the parent identity and checks the selected profile before reserving
-anything. Antigravity also checks that profile before granting its single
-ACP tool permission. The MCP tool returns the local numeric Agent alias.
+MCP server whenever child spawning is configured and not disabled. The tool
+requires the operation key and model. The prompt, label, visibility, harness
+and effort are optional. The Owner derives the parent identity from the tool
+claim and creates the child under OS `$HOME`. The MCP tool returns the local
+numeric Agent alias.
 
 The local SDK resolves the new number to its UUID before using the ordinary
 inbox and outbox. An operator may resolve it through the local gateway when the

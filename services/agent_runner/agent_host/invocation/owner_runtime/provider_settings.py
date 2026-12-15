@@ -1,9 +1,9 @@
 import re
-import stat
 from collections.abc import Callable, Mapping, Set
 from datetime import datetime
 from functools import partial
 from pathlib import Path
+from typing import Literal
 from uuid import UUID
 
 from base.agents.inbox.owner_write import OriginPrincipal, machine_schedule_principal
@@ -11,7 +11,6 @@ from base.agents.incarnation.owner_sdk import SpawnAgent
 from base.agents.to_user.owner_links import LinkedFilePolicy
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.status import SubscriptionAccount
-from base.cluster.authority.peer_contract.trust import PeerContractError
 from services.agent_runner.agent_host.invocation.owner_turn_types import ExternalHarnessHandoff
 from services.agent_runner.agent_host.invocation.provider.agy_mcp_workspace import (
     PinnedWorkspaceRead,
@@ -24,14 +23,17 @@ from services.agent_runner.agent_host.invocation.provider.owner_turn import (
 from .config import (
     AgentConfig,
     ChatBirthConfig,
-    ManagedChatPermit,
     NodeConfig,
-    managed_profile_digest,
     require_executable,
     require_external_directory,
 )
 from .peer.operator_wire import LiveOwnerModel
 from .peer.subscription_balances import LocalSubscriptionBalances
+
+
+def default_provider_home(harness: Harness | str, user_home: Path) -> Path:
+    name = harness.value if isinstance(harness, Harness) else harness
+    return NodeConfig.default_external_provider_home(name, user_home)
 
 
 def harness_config(
@@ -40,22 +42,27 @@ def harness_config(
     entry: AgentConfig,
     environ: Mapping[str, str],
     *,
+    user_home: Path,
     clock: Callable[[], datetime],
     managed_claude_credentials: bool = False,
 ) -> OwnerHarnessConfig:
-    executable, provider_home = config.provider_for(entry)
+    executable, provider_home = config.provider_for(entry, user_home=user_home)
+    if entry.harness in (Harness.CLAUDE_CODE, Harness.CODEX) and user_home.is_dir():
+        provider_home.mkdir(mode=0o700, parents=True, exist_ok=True)
     return OwnerHarnessConfig(
         harness=entry.harness,
         workspace=require_external_directory(entry.workspace, home=home),
         environ=environ,
         executable=require_executable(executable),
-        provider_home=require_external_directory(provider_home, home=home),
+        provider_home=require_external_directory(
+            provider_home, home=home, allow_parent_of_home=True
+        ),
         model=entry.model,
         reasoning_effort=entry.reasoning_effort,
         sdk_disable=entry.sdk_disable,
         user_delivery_mode="prefix" if entry.user_delivery_mode == "prefix" else "naive",
         harness_skip_permissions=config.harness_skip_permissions or entry.harness_skip_permissions,
-        external_handoff=resolved_external_handoff(config, home, entry),
+        external_handoff=resolved_external_handoff(config, home, entry, user_home=user_home),
         codex_workspace_tools=entry.codex_workspace_tools,
         managed_claude_credentials=managed_claude_credentials
         and entry.harness is Harness.CLAUDE_CODE,
@@ -70,18 +77,19 @@ def harness_config(
 
 
 def resolved_external_handoff(
-    config: NodeConfig, home: Path, entry: AgentConfig
+    config: NodeConfig, home: Path, entry: AgentConfig, *, user_home: Path
 ) -> ExternalHarnessHandoff | None:
+    del config
     handoff = entry.external_handoff
     if handoff is None:
         return None
-    provider = handoff.from_provider_home or config.default_external_provider_home(
-        handoff.from_harness
-    )
-    if provider is None:
-        raise ValueError("The external handoff has no approved source provider home")
+    provider = handoff.from_provider_home or default_provider_home(handoff.from_harness, user_home)
     return handoff.model_copy(
-        update={"from_provider_home": require_external_directory(provider, home=home)}
+        update={
+            "from_provider_home": require_external_directory(
+                provider, home=home, allow_parent_of_home=True
+            )
+        }
     )
 
 
@@ -91,6 +99,7 @@ def harness_configs_for(
     environ: Mapping[str, str],
     local: Set[UUID],
     *,
+    user_home: Path,
     clock: Callable[[], datetime],
     managed_claude_credentials: bool,
 ) -> dict[UUID, OwnerHarnessConfig]:
@@ -100,6 +109,7 @@ def harness_configs_for(
             home,
             entry,
             environ,
+            user_home=user_home,
             clock=clock,
             managed_claude_credentials=managed_claude_credentials,
         )
@@ -140,24 +150,20 @@ def linked_file_policy(
         config_file,
         config.local_token_file,
     ]
-    provider_roots = [
-        config.claude_config_dir,
-        config.codex_home,
-        config.antigravity_home,
-    ]
+    provider_roots: list[Path | None] = []
     if config.peer is not None:
         protected.append(config.peer.node_key_file)
+    if config.node_key_file is not None:
+        protected.append(config.node_key_file)
     if schedules := config.machine_schedules:
         protected.extend((schedules.node_key_file, *schedules.secret_env_files.values()))
     for entry in config.agents:
-        provider_roots.extend((entry.provider_home, entry.claude_config_dir))
         if entry.external_handoff is not None:
             provider_roots.append(entry.external_handoff.from_provider_home)
         if entry.native is not None:
             protected.append(entry.native.key_file)
-    provider_roots.extend(scope.profile.provider_home for scope in config.birth_scopes())
     account_home = user_home.resolve()
-    shared_homes = (account_home, home.resolve(), account_home / ".codex")
+    shared_homes = (account_home, home.resolve(), account_home / ".codex", account_home / ".claude")
     private_provider_roots = tuple(
         resolved
         for root in provider_roots
@@ -167,80 +173,73 @@ def linked_file_policy(
     return LinkedFilePolicy(account_home, (*private_paths, *private_provider_roots), darwin)
 
 
-def validate_birth_workspace(
-    config: NodeConfig, profile: ChatBirthConfig, home: Path, uid: int
-) -> None:
-    for directory in (profile.workspace_root, profile.provider_home):
-        if require_external_directory(directory, home=home) != directory:
-            raise PeerContractError("Managed birth directories must be canonical")
-        info = directory.stat()
-        shared_agy_home = (
-            profile.harness is Harness.ANTIGRAVITY and directory == config.antigravity_home
-        )
-        if info.st_uid != uid or (not shared_agy_home and stat.S_IMODE(info.st_mode) != 0o700):
-            raise PeerContractError("Managed birth directories must be service-owned and private")
-    if (
-        require_executable(profile.executable) != profile.executable
-        or profile.provider_home.is_relative_to(profile.workspace_root)
-        or profile.workspace_root.is_relative_to(profile.provider_home)
-    ):
-        raise PeerContractError("Managed birth executable and workspace profile are inconsistent")
-
-    executable = {
-        Harness.CLAUDE_CODE: config.claude,
-        Harness.CODEX: config.codex,
-        Harness.ANTIGRAVITY: config.antigravity,
-    }[profile.harness]
-    if executable != profile.executable:
-        raise PeerContractError("Managed birth executable differs from the normal provider")
-
-
-def _is_shared_antigravity_home(config: NodeConfig, profile: ChatBirthConfig) -> bool:
-    return (
-        profile.harness is Harness.ANTIGRAVITY and profile.provider_home == config.antigravity_home
+def build_local_birth_profiles(
+    config: NodeConfig, *, home: Path, user_home: Path
+) -> tuple[ChatBirthConfig, ...]:
+    key_file = config.effective_node_key_file()
+    if key_file is None:
+        return ()
+    workspace_root = config.workspace_root or (user_home / ".meiva" / "workspaces")
+    workspace_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    verified_root = require_external_directory(workspace_root, home=home)
+    for entry in config.agents:
+        if verified_root.is_relative_to(entry.workspace.resolve()):
+            raise ValueError("workspace_root overlaps an existing Agent workspace")
+    profiles: list[ChatBirthConfig] = []
+    candidates: tuple[
+        tuple[Literal[Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY], Path | None], ...
+    ] = (
+        (Harness.CLAUDE_CODE, config.claude),
+        (Harness.CODEX, config.codex),
+        (Harness.ANTIGRAVITY, config.antigravity),
     )
+    for harness, executable in candidates:
+        if executable is None:
+            continue
+        profiles.append(
+            ChatBirthConfig(
+                harness=harness,
+                executable=require_executable(executable),
+                workspace_root=verified_root,
+                node_key_file=key_file,
+                model=None,
+                reasoning_effort=None,
+                codex_workspace_tools=(harness is Harness.CODEX),
+            )
+        )
+    return tuple(profiles)
 
 
-def validate_birth_isolation(config: NodeConfig, profiles: tuple[ChatBirthConfig, ...]) -> None:
-    new_workspaces = {profile.workspace_root for profile in profiles}
-    existing_workspaces = {entry.workspace.resolve() for entry in config.agents}
-    provider_homes = {profile.provider_home for profile in profiles}
-    private_homes = {
-        profile.provider_home
-        for profile in profiles
-        if not _is_shared_antigravity_home(config, profile)
-    }
-    if _any_overlap(new_workspaces, provider_homes) or _any_overlap(
-        existing_workspaces, private_homes
-    ):
-        raise PeerContractError("Managed child workspaces and provider homes must be separate")
-    if _any_overlap(new_workspaces, existing_workspaces):
-        raise PeerContractError("Managed birth root overlaps an existing Agent workspace")
-
-
-def _any_overlap(left: Set[Path], right: Set[Path]) -> bool:
-    return any(_overlaps(one, other) for one in left for other in right)
-
-
-def _overlaps(one: Path, other: Path) -> bool:
-    return one.is_relative_to(other) or other.is_relative_to(one)
-
-
-def select_birth_profile(
-    profiles: tuple[ChatBirthConfig, ...], request: SpawnAgent
-) -> ChatBirthConfig:
-    if not request.model.strip():
-        raise ValueError("SDK child birth requires an explicit model")
+def _narrow_birth_profiles(
+    profiles: tuple[ChatBirthConfig, ...],
+    request: SpawnAgent,
+    default_harness: Harness | None,
+) -> tuple[ChatBirthConfig, ...]:
     candidates = tuple(p for p in profiles if request.harness in (None, p.harness))
     exact = tuple(p for p in candidates if p.model == request.model)
     if exact:
-        candidates = exact
-    elif request.harness is None:
-        candidates = _model_family_profiles(candidates, request.model)
-    if len(candidates) != 1:
-        if request.harness is None:
-            raise ValueError("Cannot infer one enrolled child template; pass an explicit harness")
-        raise ValueError("Select a model that identifies one enrolled template for this harness")
+        return exact
+    if request.harness is not None:
+        return candidates
+    narrowed = _model_family_profiles(candidates, request.model)
+    if len(narrowed) > 1 and default_harness is not None:
+        preferred = tuple(p for p in narrowed if p.harness is default_harness)
+        if preferred:
+            return preferred
+    return narrowed
+
+
+def select_birth_profile(
+    profiles: tuple[ChatBirthConfig, ...],
+    request: SpawnAgent,
+    *,
+    default_harness: Harness | None = None,
+) -> ChatBirthConfig:
+    if not request.model.strip():
+        raise ValueError("SDK child birth requires an explicit model")
+    candidates = _narrow_birth_profiles(profiles, request, default_harness)
+    if not candidates:
+        raise ValueError("The requested child harness is not configured on this node")
     profile = candidates[0]
     _ = ChatBirthConfig.model_validate(
         {
@@ -265,35 +264,6 @@ def initial_known_principals(config: NodeConfig, operator: OriginPrincipal) -> s
     if config.machine_schedules is not None:
         known.add(machine_schedule_principal(config.node))
     return known
-
-
-def with_antigravity_birth_profile(
-    config: NodeConfig,
-    profiles: tuple[tuple[ChatBirthConfig, ManagedChatPermit], ...],
-) -> tuple[tuple[ChatBirthConfig, ManagedChatPermit], ...]:
-    if (
-        not profiles
-        or config.antigravity is None
-        or config.antigravity_home is None
-        or any(profile.harness is Harness.ANTIGRAVITY for profile, _ in profiles)
-    ):
-        return profiles
-    base_profile, base_permit = profiles[0]
-    agy_profile = ChatBirthConfig(
-        harness=Harness.ANTIGRAVITY,
-        executable=config.antigravity,
-        provider_home=config.antigravity_home,
-        workspace_root=base_profile.workspace_root,
-        node_key_file=base_profile.node_key_file,
-        model="gemini-4-neon",
-        reasoning_effort="medium",
-        codex_workspace_tools=False,
-        sdk_disable=base_profile.sdk_disable,
-    )
-    agy_permit = base_permit.model_copy(
-        update={"profile_sha256": managed_profile_digest(agy_profile)}
-    )
-    return (*profiles, (agy_profile, agy_permit))
 
 
 def resolve_target_machine(raw: str | None, *, local_node: str, peer_nodes: Set[str]) -> str:
@@ -333,6 +303,10 @@ def _model_family_profiles(
         "claude": Harness.CLAUDE_CODE,
         "codex": Harness.CODEX,
         "gpt": Harness.CODEX,
+        "o1": Harness.CODEX,
+        "o3": Harness.CODEX,
+        "o4": Harness.CODEX,
         "gemini": Harness.ANTIGRAVITY,
     }.get(prefix)
-    return enrolled or tuple(p for p in profiles if p.harness is family)
+    matched = enrolled or tuple(p for p in profiles if p.harness is family)
+    return matched if (matched or family is not None) else profiles

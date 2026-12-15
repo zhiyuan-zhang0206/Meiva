@@ -541,13 +541,13 @@ def test_supervised_machine_failure_advances_recurrence(tmp_path: Path) -> None:
 
 
 def _configure_wake_target(home: Path) -> None:
-    workspace, provider = home / "target-workspace", home / "provider"
+    workspace = home / "target-workspace"
     workspace.mkdir()
-    provider.mkdir()
+    (home / ".claude").mkdir(exist_ok=True)
     origin = signed_origin(_OWNER)
     path = home / "node.json"
     config = TypeAdapter(dict[str, object]).validate_json(path.read_bytes())
-    config.update(claude="/usr/bin/false", claude_config_dir=str(provider))
+    config.update(claude="/usr/bin/false")
     config["agents"] = [
         {
             "agent": str(AGENT),

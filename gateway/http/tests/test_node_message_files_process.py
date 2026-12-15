@@ -63,7 +63,6 @@ async def _relay(
         actions=actions,
     )
     cfg = _VALUES.validate_json(target.read_bytes())
-    cfg["antigravity_home"] = str(owner)
     [profile] = _AGENTS.validate_python(cfg["agents"])
     profile["user_delivery_mode"] = "prefix"
     cfg["agents"] = [profile]

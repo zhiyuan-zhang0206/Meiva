@@ -3,7 +3,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Final
 
-HOST_SCHEMA_VERSION: Final[int] = 1
+HOST_SCHEMA_VERSION: Final[int] = 2
 
 _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
     """
@@ -179,13 +179,95 @@ _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
         updated_at TEXT NOT NULL
     ) STRICT
     """,
+    """
+    CREATE TABLE IF NOT EXISTS external_agents (
+        alias INTEGER PRIMARY KEY,
+        uuid TEXT NOT NULL UNIQUE,
+        client_name TEXT NOT NULL UNIQUE,
+        label TEXT NOT NULL,
+        harness TEXT NOT NULL,
+        connected_host TEXT NOT NULL,
+        status TEXT NOT NULL,
+        last_seen_at TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        metadata_json TEXT NOT NULL DEFAULT '{}'
+    ) STRICT
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_external_agents_host ON external_agents(connected_host)",
+    """
+    CREATE TABLE IF NOT EXISTS external_agent_inbox (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        agent_uuid TEXT NOT NULL,
+        from_principal TEXT NOT NULL,
+        from_alias INTEGER,
+        content TEXT NOT NULL,
+        operation_key TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        acked_at TEXT,
+        UNIQUE(agent_uuid, operation_key)
+    ) STRICT
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_external_inbox_agent ON external_agent_inbox(agent_uuid, id)",
+    """
+    CREATE TABLE IF NOT EXISTS external_agent_replies (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        agent_uuid TEXT NOT NULL,
+        inbox_id INTEGER,
+        content TEXT NOT NULL,
+        reply_key TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL
+    ) STRICT
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_external_replies_agent ON external_agent_replies(agent_uuid, id)",
+    """
+    CREATE TABLE IF NOT EXISTS external_event_subscriptions (
+        id TEXT PRIMARY KEY,
+        agent_uuid TEXT NOT NULL,
+        event_types_json TEXT NOT NULL,
+        delivery_mode TEXT NOT NULL,
+        webhook_url TEXT,
+        hmac_secret TEXT,
+        created_at TEXT NOT NULL,
+        last_cursor INTEGER NOT NULL DEFAULT 0
+    ) STRICT
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS mcp_oauth_clients (
+        client_id TEXT PRIMARY KEY,
+        client_name TEXT NOT NULL,
+        redirect_uris_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    ) STRICT
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS mcp_oauth_codes (
+        code_hash TEXT PRIMARY KEY,
+        client_id TEXT NOT NULL,
+        redirect_uri TEXT NOT NULL,
+        code_challenge TEXT NOT NULL,
+        code_challenge_method TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        expires_at REAL NOT NULL,
+        used INTEGER NOT NULL DEFAULT 0
+    ) STRICT
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS mcp_oauth_tokens (
+        token_hash TEXT PRIMARY KEY,
+        token_kind TEXT NOT NULL,
+        client_id TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        expires_at REAL NOT NULL,
+        revoked INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+    ) STRICT
+    """,
 )
 
 
 def ensure_host_schema(
     conn: sqlite3.Connection, *, applied_at: str = "1970-01-01T00:00:00Z"
 ) -> int:
-    """Idempotently create all Wave 6 ``host.db`` tables and record the schema version."""
     for statement in _SCHEMA_STATEMENTS:
         _ = conn.execute(statement)
     _ = conn.execute(

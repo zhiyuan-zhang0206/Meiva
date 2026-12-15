@@ -85,14 +85,11 @@ async def test_owner_runtime_changes_live_and_survives_restart(
     raw = read_config(request.config, home=request.home)
     _ = raw.local_token_file.write_text(_TOKEN)
     raw.local_token_file.chmod(0o600)
-    codex = tmp_path / "codex-provider"
-    codex.mkdir()
     config = raw.model_copy(
         update={
             "agents": [entry.model_copy(update={"model": "claude-fixture"})],
             "port": unused_tcp_port,
             "codex": raw.claude,
-            "codex_home": codex,
         }
     )
     original = config.model_dump_json()
@@ -175,7 +172,6 @@ async def test_owner_conflicts_with_runtime_change_during_an_actual_turn(
             "port": unused_tcp_port,
             "claude": executable,
             "codex": raw.claude,
-            "codex_home": raw.claude_config_dir,
             "agents": [entry.model_copy(update={"harness": Harness.CODEX})],
         }
     )

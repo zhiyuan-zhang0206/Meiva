@@ -80,7 +80,7 @@ def configure_node(
     user_delivery_mode: str | None = None,
 ) -> Path:
     workspace = home / "workspace"
-    provider_home = home / "claude-config"
+    provider_home = home / ".claude"
     for directory in (workspace, provider_home):
         directory.mkdir()
     for name, token in (("owner-token", OWNER_TOKEN), ("gateway-token", GATEWAY_TOKEN)):
@@ -132,7 +132,6 @@ def configure_node(
                 ],
                 **sdk_scope,
                 "claude": str(_claude_executable(home)),
-                "claude_config_dir": str(provider_home),
                 "local_token_file": str(home / "owner-token"),
                 "port": port,
                 "poll_s": 0.05,

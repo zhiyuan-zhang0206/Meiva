@@ -3,7 +3,7 @@ import os
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from itertools import count
 from pathlib import Path
 from threading import Lock
@@ -16,7 +16,6 @@ from base.agents.inbox.owner_write import OperationKey, OriginPrincipal
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.placement import LinkKind
 from base.cluster.authority.peer_contract.tests.signing import (
     AGENT,
     CLUSTER,
@@ -42,13 +41,9 @@ from services.agent_runner.agent_host.invocation.owner_runtime.birth import (
 )
 from services.agent_runner.agent_host.invocation.owner_runtime.config import (
     AgentConfig,
-    ChatBirthConfig,
-    ManagedChatPermit,
     NodeConfig,
     PeerConfig,
-    ScopedChatBirth,
     SignedDocument,
-    managed_profile_digest,
 )
 from services.agent_runner.agent_host.invocation.owner_runtime.peer.agent_calls import (
     AgentPeerCalls,
@@ -93,8 +88,8 @@ def birth_fixture(path: Path) -> tuple[BirthRequest, AgentConfig]:
     root.mkdir()
     workspace = root / "prior"
     workspace.mkdir()
-    provider = home / "provider"
-    provider.mkdir()
+    (home / ".claude").mkdir(exist_ok=True)
+    (home / ".codex").mkdir(exist_ok=True)
     genesis = signed_membership()
     placement = signed_origin("mini")
     old_agent = AgentConfig(
@@ -120,7 +115,6 @@ def birth_fixture(path: Path) -> tuple[BirthRequest, AgentConfig]:
         ],
         agents=[old_agent],
         claude=Path("/usr/bin/false"),
-        claude_config_dir=provider,
         port=45678,
         local_token_file=home / "local-token",
     )
@@ -178,15 +172,14 @@ def _make_peer_config(
     include_parent: bool,
     harness: _BirthHarness = Harness.CLAUDE_CODE,
 ) -> tuple[Path, NodeConfig]:
+    del now, harness
     home = root / name
     home.mkdir()
     key_file = home / "node-key"
     _ = key_file.write_text(KEYS[name].private_bytes_raw().hex())
     key_file.chmod(0o600)
-    provider = home / "provider"
-    provider.mkdir(mode=0o700)
-    child_provider = home / "child-provider"
-    child_provider.mkdir(mode=0o700)
+    (home / ".claude").mkdir(mode=0o700)
+    (home / ".codex").mkdir(mode=0o700)
     child_workspaces = home / "child-workspaces"
     child_workspaces.mkdir(mode=0o700)
     agents: list[AgentConfig] = []
@@ -208,30 +201,6 @@ def _make_peer_config(
             )
         )
     executable = Path("/usr/bin/false").resolve()
-    profile = ChatBirthConfig(
-        harness=harness,
-        model="child-model",
-        executable=executable,
-        workspace_root=child_workspaces,
-        provider_home=child_provider,
-        node_key_file=key_file,
-    )
-    permit = ManagedChatPermit(
-        domain="meiva.managed-chat-birth-permit.v1",
-        cluster=CLUSTER,
-        genesis_digest=genesis,
-        node=name,
-        node_public_key=public_key(KEYS[name]).hex(),
-        deployment="1" * 40,
-        profile_sha256=managed_profile_digest(profile),
-        generation=0,
-        kind=LinkKind.BIRTH,
-        not_before=now,
-        expires_at=now + timedelta(days=1),
-        actions=("submit",),
-        sdk_parents=(AGENT,) if include_parent else (),
-    )
-    permit_bytes = permit.signing_bytes()
     config = NodeConfig(
         node=name,
         cluster=CLUSTER,
@@ -245,24 +214,15 @@ def _make_peer_config(
         ],
         agents=agents,
         claude=executable,
-        claude_config_dir=provider,
         codex=executable,
-        codex_home=provider,
+        workspace_root=child_workspaces,
+        node_key_file=key_file,
         port=45678 if name == "mini" else 45679,
         local_token_file=home / "local-token",
         peer=PeerConfig(
             port=46678 if name == "mini" else 46679,
             node_key_file=key_file,
             endpoints={peer_name: "http://127.0.0.1:1"},
-        ),
-        chat_birth_profiles=(
-            ScopedChatBirth(
-                profile=profile,
-                permit=SignedDocument(
-                    payload=permit_bytes.decode(),
-                    signature=KEYS[OPERATOR].sign(permit_bytes).hex(),
-                ),
-            ),
         ),
         enable_sdk=True,
     )
@@ -293,7 +253,7 @@ async def _start_peer_node(
         now=now,
         include_parent=include_parent,
     )
-    state = prepare_managed_birth(config, home=home, uid=os.geteuid())
+    state = prepare_managed_birth(config, home=home, uid=os.geteuid(), user_home=home)
     assert state is not None
     agents_dir = home / "state" / "agents"
     agents_dir.mkdir(parents=True, exist_ok=True)
@@ -315,7 +275,7 @@ async def _start_peer_node(
         lambda principal, agent: agent in active and principal in known,
         _NoWake(),
     )
-    provisioned = provision(writes, state.config, home=home)
+    provisioned = provision(writes, state.config, home=home, user_home=home)
     active.update(provisioned.local_agents)
     roster: dict[UUID, Harness] = {
         entry.agent: entry.harness for entry in state.config.agents if entry.agent in active

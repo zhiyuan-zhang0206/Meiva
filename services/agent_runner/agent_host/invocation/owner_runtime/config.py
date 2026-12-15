@@ -25,15 +25,8 @@ from base.agents.incarnation.owner_sdk import WorkspaceReadName
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.api_contracts.status import SubscriptionAccount, SubscriptionAccountID
-from base.cluster.authority.peer_contract.ed25519 import verify_ed25519
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 from base.cluster.authority.peer_contract.placement import LinkKind, PlacementLink
-from base.cluster.authority.peer_contract.trust import (
-    ClusterTrust,
-    PeerContractError,
-    body_digest,
-    canonical_json,
-)
 from base.cluster.authority.peer_contract.wire import decode_placement_link
 from base.lm.effort import EFFORT_VOCAB
 from services.agent_runner.agent_host.invocation.owner_turn_types import ExternalHarnessHandoff
@@ -134,7 +127,6 @@ class ChatBirthConfig(StrictJSON):
     label: Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")] | None = None
     harness: Literal[Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY]
     executable: Path
-    provider_home: Path
     workspace_root: Path
     node_key_file: Path
     model: Annotated[str, Field(min_length=1)] | None = None
@@ -154,85 +146,6 @@ class ChatBirthConfig(StrictJSON):
         return self
 
 
-class ScopedChatBirth(StrictJSON):
-    profile: ChatBirthConfig
-    permit: SignedDocument
-
-
-class ManagedChatPermit(StrictJSON):
-    domain: Literal["meiva.managed-chat-birth-permit.v1"]
-    cluster: str
-    genesis_digest: HexKey
-    node: str
-    node_public_key: HexKey
-    deployment: Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
-    profile_sha256: HexKey
-    generation: Literal[0]
-    kind: Literal[LinkKind.BIRTH]
-    not_before: AwareDatetime | None = None
-    expires_at: AwareDatetime | None = None
-    actions: Annotated[tuple[Literal["submit", "stop"], ...], Field(min_length=1, max_length=2)]
-    sdk_parents: tuple[UUID7, ...] = ()
-
-    @model_validator(mode="after")
-    def bounded_scope(self) -> ManagedChatPermit:
-        if len(self.actions) != len(set(self.actions)) or len(self.sdk_parents) != len(
-            set(self.sdk_parents)
-        ):
-            raise ValueError("Managed birth permit has duplicate authority")
-        return self
-
-    def signing_bytes(self) -> bytes:
-        return canonical_json(self.model_dump(mode="json", exclude_defaults=True))
-
-
-def managed_profile_digest(profile: ChatBirthConfig | None) -> str:
-    if profile is None:
-        raise PeerContractError("Managed birth has no provider profile")
-    optional: set[str] = set()
-    if profile.label is None:
-        optional.add("label")
-    if profile.reasoning_effort is None:
-        optional.add("reasoning_effort")
-    if not profile.codex_workspace_tools:
-        optional.add("codex_workspace_tools")
-    if not profile.sdk_disable:
-        optional.add("sdk_disable")
-    return body_digest(canonical_json(profile.model_dump(mode="json", exclude=optional)))
-
-
-def verify_managed_permit(
-    config: NodeConfig,
-    scope: ScopedChatBirth,
-    trust: ClusterTrust,
-    deployment: str | None = None,  # noqa: ARG001
-) -> ManagedChatPermit:
-    payload, signature = scope.permit.evidence()
-    permit = ManagedChatPermit.model_validate_json(payload)
-    if (
-        payload != permit.signing_bytes()
-        or not verify_ed25519(trust.operator_key, payload, signature)
-        or (
-            permit.cluster,
-            permit.genesis_digest,
-            permit.node,
-            permit.node_public_key,
-            permit.profile_sha256,
-        )
-        != (
-            config.cluster,
-            config.genesis_digest,
-            config.node,
-            trust.require_active(config.node).hex(),
-            managed_profile_digest(scope.profile),
-        )
-    ):
-        raise PeerContractError(
-            "Managed birth permit differs from the enrolled identity and profile"
-        )
-    return permit
-
-
 class AgentConfig(RouteConfig):
     workspace: Path
     activate: bool
@@ -240,8 +153,6 @@ class AgentConfig(RouteConfig):
         Harness.CLAUDE_CODE
     )
     native: NativeConfig | None = None
-    provider_home: Path | None = None
-    claude_config_dir: Path | None = None
     model: Annotated[str, Field(min_length=1)] | None = None
     reasoning_effort: str | None = None
     sdk_disable: tuple[Annotated[str, Field(pattern=_SDK_PATH)], ...] = ()
@@ -282,12 +193,8 @@ class AgentConfig(RouteConfig):
         return value
 
     @model_validator(mode="after")
-    def validate_provider_home(self) -> Self:
+    def validate_agent_settings(self) -> Self:
         _validate_schedule_targets(self.schedule_message_targets, self.schedule_script_digests)
-        if self.claude_config_dir is not None and (
-            self.harness is not Harness.CLAUDE_CODE or self.provider_home is not None
-        ):
-            raise ValueError("claude_config_dir is an exclusive Claude Code provider-home override")
         if self.migration_references_sha256 is not None and self.migration_receipt_sha256 is None:
             raise ValueError("migration references require a pinned migration receipt")
         if self.harness is not Harness.CODEX and self.reasoning_effort == "ultra":
@@ -380,12 +287,7 @@ class AgentConfig(RouteConfig):
     def _require_native_launch_profile(self) -> None:
         if self.native is None or self.model is None:
             raise ValueError("Native requires an explicit prefix profile and model")
-        if (
-            self.provider_home is not None
-            or self.enable_schedules
-            or self.schedule_script_digests
-            or self.schedule_message_targets
-        ):
+        if self.enable_schedules or self.schedule_script_digests or self.schedule_message_targets:
             raise ValueError("Native prefix profile requires local checkpoint ownership")
         chain = self.chain()
         if self.migration_receipt_sha256 is None:
@@ -455,16 +357,12 @@ class NodeConfig(StrictJSON):
     agents: list[AgentConfig]
     routes: list[RouteConfig] = Field(default_factory=list)
     claude: Path | None = None
-    claude_config_dir: Path | None = None
     codex: Path | None = None
-    codex_home: Path | None = None
     antigravity: Path | None = None
-    antigravity_home: Path | None = None
     port: Port
     local_token_file: Path
-    chat_birth: ChatBirthConfig | None = None
-    chat_birth_permit: SignedDocument | None = None
-    chat_birth_profiles: tuple[ScopedChatBirth, ...] = ()
+    workspace_root: Path | None = None
+    node_key_file: Path | None = None
     peer: PeerConfig | None = None
     machine_schedules: MachineSchedulesConfig | None = None
     machine_schedule_peer_grants: list[SignedDocument] = Field(default_factory=list)
@@ -477,13 +375,17 @@ class NodeConfig(StrictJSON):
     harness_skip_permissions: bool = False
     poll_s: PositiveSeconds = 1.0
 
-    def birth_scopes(self) -> tuple[ScopedChatBirth, ...]:
-        profile, permit = self.chat_birth, self.chat_birth_permit
-        if profile is not None and permit is not None:
-            return (ScopedChatBirth(profile=profile, permit=permit), *self.chat_birth_profiles)
-        if profile is not None or permit is not None:
-            raise ValueError("A managed birth profile and its signed permit must appear together")
-        return self.chat_birth_profiles
+    def effective_node_key_file(self) -> Path | None:
+        return self.node_key_file or (None if self.peer is None else self.peer.node_key_file)
+
+    def executable_for(self, harness: Harness) -> Path | None:
+        if harness is Harness.CODEX:
+            return self.codex
+        if harness is Harness.ANTIGRAVITY:
+            return self.antigravity
+        if harness is Harness.CLAUDE_CODE:
+            return self.claude
+        return None
 
     def approved_schedule_targets(self) -> tuple[ScheduleMessageTarget, ...]:
         bindings = [entry.schedule_message_targets for entry in self.agents]
@@ -516,8 +418,12 @@ class NodeConfig(StrictJSON):
             raise ValueError("Subscription balance accounts must be unique")
         self._validate_claude_balance_source()
         for agent in self.agents:
-            if agent.activate and agent.native is None:
-                _ = self.provider_for(agent)
+            if (
+                agent.activate
+                and agent.native is None
+                and self.executable_for(agent.harness) is None
+            ):
+                raise ValueError(f"{agent.harness.value} requires an executable")
         if not self.enable_sdk and any(agent.antigravity_workspace_reads for agent in self.agents):
             raise ValueError("Antigravity workspace MCP reads require the owner SDK")
         if not self.enable_sdk and any(agent.codex_workspace_tools for agent in self.agents):
@@ -586,30 +492,23 @@ class NodeConfig(StrictJSON):
             if entry.blocked_history_receipt_sha256 is not None
         }
 
-    def provider_for(self, agent: AgentConfig) -> tuple[Path, Path]:
+    def provider_for(self, agent: AgentConfig, *, user_home: Path) -> tuple[Path, Path]:
         if agent.harness is Harness.MEIVA:
             raise ValueError("Native has no external provider launcher")
-        if agent.harness is Harness.CODEX:
-            executable = self.codex
-        elif agent.harness is Harness.ANTIGRAVITY:
-            executable = self.antigravity
-        else:
-            executable = self.claude
-        provider_home = (
-            agent.provider_home
-            or agent.claude_config_dir
-            or self.default_external_provider_home(agent.harness.value)
-        )
-        if executable is None or provider_home is None:
-            raise ValueError(f"{agent.harness.value} requires an executable and a provider home")
-        return executable, provider_home
+        executable = self.executable_for(agent.harness)
+        if executable is None:
+            raise ValueError(f"{agent.harness.value} requires an executable")
+        return executable, self.default_external_provider_home(agent.harness.value, user_home)
 
-    def default_external_provider_home(self, harness: str) -> Path | None:
-        return {
-            Harness.CLAUDE_CODE.value: self.claude_config_dir,
-            Harness.CODEX.value: self.codex_home,
-            Harness.ANTIGRAVITY.value: self.antigravity_home,
-        }.get(harness)
+    @staticmethod
+    def default_external_provider_home(harness: str, user_home: Path) -> Path:
+        if harness == Harness.CLAUDE_CODE.value:
+            return user_home / ".claude"
+        if harness == Harness.CODEX.value:
+            return user_home / ".codex"
+        if harness == Harness.ANTIGRAVITY.value:
+            return user_home
+        raise ValueError(f"Unsupported external harness: {harness}")
 
 
 def read_config(path: Path, *, home: Path) -> NodeConfig:
@@ -681,10 +580,13 @@ def require_directory(path: Path) -> Path:
     return path.resolve()
 
 
-def require_external_directory(path: Path, *, home: Path) -> Path:
+def require_external_directory(
+    path: Path, *, home: Path, allow_parent_of_home: bool = False
+) -> Path:
     directory = require_directory(path)
     if any(
-        directory.is_relative_to(home / name) or (home / name).is_relative_to(directory)
+        directory.is_relative_to(home / name)
+        or (not allow_parent_of_home and (home / name).is_relative_to(directory))
         for name in _PROTECTED_STATE
     ):
         raise ValueError("workspace and provider files must be separate from authority state")

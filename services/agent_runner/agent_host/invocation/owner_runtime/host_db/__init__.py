@@ -1,3 +1,11 @@
+from .external_agents import (
+    ExternalAgentRecord,
+    ExternalAgentStore,
+    ExternalInboxItem,
+    ExternalReplyItem,
+    ExternalSubscription,
+    OAuthClientRecord,
+)
 from .migrate import ensure_host_db, host_db_connection
 from .outbox import (
     DEFAULT_OUTBOX_BATCH_LIMIT,
@@ -38,7 +46,13 @@ __all__ = [
     "MAX_OUTBOX_BATCH_LIMIT",
     "AgentSummaryInput",
     "ClusterAgentSummary",
+    "ExternalAgentRecord",
+    "ExternalAgentStore",
+    "ExternalInboxItem",
+    "ExternalReplyItem",
+    "ExternalSubscription",
     "HostSyncClient",
+    "OAuthClientRecord",
     "OutboxEvent",
     "PeerSyncCursor",
     "PeerSyncTarget",

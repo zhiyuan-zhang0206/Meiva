@@ -146,14 +146,14 @@ def test_cold_provision_preserves_committed_legacy_aliases(tmp_path: Path) -> No
         )
         if agent == AGENT:
             for _ in range(2):
-                index = provision(writes, config, home=home).aliases
+                index = provision(writes, config, home=home, user_home=home).aliases
                 assert index is not None and index.by_alias == {42: AGENT}
         else:
             with pytest.raises(PeerContractError, match="differ from the committed cut"):
-                _ = provision(writes, config, home=home)
+                _ = provision(writes, config, home=home, user_home=home)
     config.legacy_aliases = None
     with pytest.raises(PeerContractError, match="cut is missing"):
-        _ = provision(writes, config, home=home)
+        _ = provision(writes, config, home=home, user_home=home)
 
 
 @pytest.mark.parametrize("state", ["local", "wrong_alias", "mixed_archive", "orphan_checkpoint"])
@@ -208,7 +208,7 @@ def test_native_original_identity_requires_its_alias_and_local_checkpoint_custod
         elif state == "orphan_checkpoint":
             _ = conn.execute("CREATE TABLE native_checkpoints (thread_id TEXT)")
             _ = conn.execute("INSERT INTO native_checkpoints VALUES ('42')")
-    result = provision(writes, config, home=home)
+    result = provision(writes, config, home=home, user_home=home)
     assert result.local_agents == ({AGENT} if state == "local" else set())
 
 

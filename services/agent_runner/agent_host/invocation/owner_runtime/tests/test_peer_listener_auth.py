@@ -3,15 +3,12 @@ import hashlib
 import json
 from collections.abc import Callable
 from contextlib import suppress
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
 import pytest
 
-from base.cluster.authority.peer_contract.placement import LinkKind
 from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
     CLUSTER,
     KEYS,
     public_key,
@@ -21,7 +18,6 @@ from base.cluster.authority.peer_contract.tests.signing import (
 from base.cluster.authority.peer_contract.trust import NodeKey
 from base.native_process.loaded_commit import LoadedCommit
 from services.agent_runner.agent_host.invocation.owner_runtime.config import (
-    ManagedChatPermit,
     NodeConfig,
     PeerConfig,
 )
@@ -107,7 +103,7 @@ async def test_peer_listener_optional_cluster_bearer_auth(
             await asyncio.wait_for(task, timeout=5.0)
 
 
-def test_node_config_ignores_legacy_cluster_read_and_relaxes_permit_expiry(tmp_path: Path) -> None:
+def test_node_config_ignores_legacy_cluster_read(tmp_path: Path) -> None:
     membership = signed_membership(nodes=(NodeKey("mini", public_key(KEYS["mini"])),))
     profile = {
         "node": "mini",
@@ -132,35 +128,3 @@ def test_node_config_ignores_legacy_cluster_read_and_relaxes_permit_expiry(tmp_p
     config = NodeConfig.model_validate_json(json.dumps(profile))
     assert config.node == "mini"
     assert config.operator_peer_grants == []
-    assert config.chat_birth_permit is None
-
-    past = datetime(2020, 1, 1, tzinfo=UTC)
-    expired_permit = ManagedChatPermit(
-        domain="meiva.managed-chat-birth-permit.v1",
-        cluster=CLUSTER,
-        genesis_digest=config.genesis_digest,
-        node="mini",
-        node_public_key=public_key(KEYS["mini"]).hex(),
-        deployment="1" * 40,
-        profile_sha256="2" * 64,
-        generation=0,
-        kind=LinkKind.BIRTH,
-        not_before=past + timedelta(days=1),
-        expires_at=past,
-        actions=("submit",),
-        sdk_parents=(AGENT,),
-    )
-    assert expired_permit.node == "mini"
-    timeless_permit = ManagedChatPermit(
-        domain="meiva.managed-chat-birth-permit.v1",
-        cluster=CLUSTER,
-        genesis_digest=config.genesis_digest,
-        node="mini",
-        node_public_key=public_key(KEYS["mini"]).hex(),
-        deployment="1" * 40,
-        profile_sha256="2" * 64,
-        generation=0,
-        kind=LinkKind.BIRTH,
-        actions=("submit",),
-    )
-    assert timeless_permit.not_before is None and timeless_permit.expires_at is None

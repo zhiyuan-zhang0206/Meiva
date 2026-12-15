@@ -376,7 +376,9 @@ class LocalOwnerStatus:
                 continue
             _collect_node_balances(values, synthetic_agy, entries, now)
         _apply_synthetic_antigravity(values, synthetic_agy, now)
-        all_satisfied = bool(values) and all(_is_fresh_balance(entry, now) for entry in values.values())
+        all_satisfied = bool(values) and all(
+            _is_fresh_balance(entry, now) for entry in values.values()
+        )
         return LiveSubscriptionBalances(
             observed_at=now,
             entries=tuple(value for _, value in sorted(values.items())),
@@ -453,12 +455,10 @@ def owner_status(
     read_trust: Callable[[], ClusterTrust],
     clock: Callable[[], datetime],
     peer: LiveOwnerStatusPeer | None,
+    *,
+    user_home: Path,
 ) -> LocalOwnerStatus:
-    antigravity = (
-        (config.antigravity, config.antigravity_home)
-        if config.antigravity is not None and config.antigravity_home is not None
-        else None
-    )
+    antigravity = (config.antigravity, user_home) if config.antigravity is not None else None
     balances = LocalSubscriptionBalances(
         home, config.node, uid, config.subscription_balances, clock, antigravity=antigravity
     )
