@@ -31,7 +31,7 @@ exports = ["agent_identity.py", "attachment_transport.py", "batch.py", "discover
 "wraps.py" = "applies plugin wrap declarations to (parent, attr) targets that plugins name in the live SDK tree"
 
 [roots]
-"attachment_transport.py" = { kinds = ["environ"], why = "The Node SDK client reads the private owner socket address established by its own provider launch, before any legacy bootstrap" }
+"attachment_transport.py" = { kinds = ["environ"], why = "The Node SDK client reads the private host socket address established by its own provider launch, before any legacy bootstrap" }
 "help.py" = { kinds = ["home"], why = "_home_relative reads Path.home() to normalize user home prefixes in rendered SDK constant defaults" }
 "settings.py" = { kinds = ["settings"], why = "SDK settings facade reads live process settings when no attached-agent context overrides them" }
 

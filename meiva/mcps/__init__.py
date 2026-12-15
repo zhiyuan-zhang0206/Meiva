@@ -89,11 +89,11 @@ def _direct_node_home(environ: Mapping[str, str] | None = None) -> Path | None:
     raw_home = env.get(MEIVA_HOME_ENV)
     if raw_home:
         return Path(raw_home)
-    raw_owner = host_sdk_socket_from(env)
-    if not raw_owner:
+    raw_host = host_sdk_socket_from(env)
+    if not raw_host:
         return None
-    owner_sock = Path(raw_owner)
-    return owner_sock.parent.parent if owner_sock.parent.name == "run" else owner_sock.parent
+    host_sock = Path(raw_host)
+    return host_sock.parent.parent if host_sock.parent.name == "run" else host_sock.parent
 
 
 def _direct_desktop_socket(name: str, environ: Mapping[str, str] | None = None) -> Path | None:
@@ -125,10 +125,10 @@ def _codeact_agent_id(environ: Mapping[str, str] | None = None) -> int | None:
     if raw:
         with suppress(ValueError):
             return int(raw)
-    owner = attachment_transport.node_owner_client()
-    if owner is not None:
+    host = attachment_transport.node_host_client()
+    if host is not None:
         with suppress(OSError, ValueError, RuntimeError):
-            alias = owner.identity().alias
+            alias = host.identity().alias
             if alias is not None:
                 return int(alias)
     return None

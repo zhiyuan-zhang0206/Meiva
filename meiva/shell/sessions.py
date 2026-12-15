@@ -27,7 +27,7 @@ from meiva.shell import session_env, session_plan
 from meiva.shell.session_env import SessionHost
 from meiva.shell.session_plan import validate_ttl
 
-_OWNER_CAPTURE_DEFAULT_LINES = 200
+_HOST_CAPTURE_DEFAULT_LINES = 200
 
 
 # meiva:note
@@ -182,16 +182,16 @@ class ShellSessions:
         return session_plan.session_table(self._names(), self.shell_prefix())
 
 
-class OwnerShellSessions:
-    def __init__(self, owner: HostSDKClient) -> None:
-        self._owner = owner
+class HostShellSessions:
+    def __init__(self, host_client: HostSDKClient) -> None:
+        self._host_client = host_client
 
     @staticmethod
     def _backend(pty_socket: Path) -> PtySessionBackend:
         return PtySessionBackend(PtyClientConfig(socket_path=pty_socket), pty_socket.parent.parent)
 
     def _resolve(self, session_id: int) -> tuple[PtySessionBackend, str]:
-        listed = self._owner.list_shells()
+        listed = self._host_client.list_shells()
         for row in listed.sessions:
             if row.session_id == session_id:
                 backend = self._backend(listed.pty_socket)
@@ -214,8 +214,8 @@ class OwnerShellSessions:
     ) -> tuple[int, str]:
         session_plan.validate_name(name)
         ttl = validate_ttl(ttl, system=system)
-        identity = self._owner.identity()
-        allocated = self._owner.allocate_shell(label=name, cwd=str(cwd), ttl_seconds=ttl)
+        identity = self._host_client.identity()
+        allocated = self._host_client.allocate_shell(label=name, cwd=str(cwd), ttl_seconds=ttl)
         env = session_env.session_environment(
             host,
             activate_venv=cwd_is_inside_checkout(cwd, host.checkout),
@@ -227,11 +227,11 @@ class OwnerShellSessions:
             started = backend.new_session(allocated.pty_name, "", cwd, env=env)
         except Exception:
             with contextlib.suppress(OSError, RuntimeError):
-                self._owner.release_shell(allocated.session_id)
+                self._host_client.release_shell(allocated.session_id)
             raise
         if not started:
             with contextlib.suppress(OSError, RuntimeError):
-                self._owner.release_shell(allocated.session_id)
+                self._host_client.release_shell(allocated.session_id)
             raise RuntimeError(f"failed to create session {allocated.pty_name!r}")
         return allocated.session_id, allocated.pty_name
 
@@ -250,7 +250,7 @@ class OwnerShellSessions:
         return backend.capture_pane(target, lines, scrollback=scrollback)
 
     def kill(self, session_id: int) -> None:
-        listed = self._owner.list_shells()
+        listed = self._host_client.list_shells()
         target = next(
             (row.pty_name for row in listed.sessions if row.session_id == session_id), None
         )
@@ -261,32 +261,32 @@ class OwnerShellSessions:
             ok, _mode = backend.kill_session(target, graceful=False)
             if not ok:
                 raise RuntimeError(f"failed to kill session {session_id}")
-        self._owner.release_shell(session_id)
+        self._host_client.release_shell(session_id)
 
     def kill_all(self) -> int:
-        listed = self._owner.list_shells()
+        listed = self._host_client.list_shells()
         backend = self._backend(listed.pty_socket)
         count = 0
         for row in listed.sessions:
             with contextlib.suppress(RuntimeError):
                 _ = backend.kill_session(row.pty_name, graceful=False)
             with contextlib.suppress(OSError, RuntimeError):
-                self._owner.release_shell(row.session_id)
+                self._host_client.release_shell(row.session_id)
             count += 1
         return count
 
     def renew(self, session_id: int, ttl: float) -> datetime:
         ttl = validate_ttl(ttl)
         _backend, _target = self._resolve(session_id)
-        return self._owner.renew_shell(session_id, ttl).expires_at
+        return self._host_client.renew_shell(session_id, ttl).expires_at
 
     def list(self) -> builtins.dict[int, str | None]:
-        listed = self._owner.list_shells()
+        listed = self._host_client.list_shells()
         live = set(self._backend(listed.pty_socket).list_sessions())
         return {row.session_id: row.label for row in listed.sessions if row.pty_name in live}
 
 
-def owner_python_executable() -> str:
+def host_python_executable() -> str:
     return sys.executable
 
 
@@ -389,16 +389,16 @@ def create_session(
     system: bool = False,
     env_overrides: dict[str, str] | None = None,
 ) -> tuple[int, str]:
-    owner = attachment_transport.node_owner_client()
-    if owner is not None:
-        start = Path(cwd) if cwd is not None else owner.identity().workspace
-        return OwnerShellSessions(owner).create(
+    host_client = attachment_transport.node_host_client()
+    if host_client is not None:
+        start = Path(cwd) if cwd is not None else host_client.identity().workspace
+        return HostShellSessions(host_client).create(
             name,
             cwd=start,
             ttl=ttl,
             system=system,
             env_overrides=env_overrides,
-            host=session_host(attachment_transport.owner_process_environ()),
+            host=session_host(attachment_transport.host_process_environ()),
         )
     shell = shell_sessions()
     start = Path(cwd) if cwd is not None else default_cwd(shell.agent_id)
@@ -426,14 +426,14 @@ def new(name: str, *, cwd: str | Path | None = None, ttl: float) -> int:
     name = coerce_str(name, "name")
     resolved_cwd = coerce_str(cwd, "cwd", allow_none=True, allow_types=(os.PathLike,))
     ttl = coerce_typed(ttl, "ttl", (int, float))
-    owner = attachment_transport.node_owner_client()
-    if owner is not None:
-        start = owner.identity().workspace if resolved_cwd is None else Path(resolved_cwd)
-        session_id, _ = OwnerShellSessions(owner).create(
+    host_client = attachment_transport.node_host_client()
+    if host_client is not None:
+        start = host_client.identity().workspace if resolved_cwd is None else Path(resolved_cwd)
+        session_id, _ = HostShellSessions(host_client).create(
             name,
             cwd=start,
             ttl=ttl,
-            host=session_host(attachment_transport.owner_process_environ()),
+            host=session_host(attachment_transport.host_process_environ()),
         )
         return session_id
     shell = shell_sessions()
@@ -456,9 +456,9 @@ def send(session_id: int, cmd: str, *, enter: bool = True) -> None:
     session_id = coerce_typed(session_id, "session_id", int)
     cmd = coerce_str(cmd, "cmd")
     enter = coerce_typed(enter, "enter", bool)
-    owner = attachment_transport.node_owner_client()
-    if owner is not None:
-        OwnerShellSessions(owner).send(session_id, cmd, enter=enter)
+    host_client = attachment_transport.node_host_client()
+    if host_client is not None:
+        HostShellSessions(host_client).send(session_id, cmd, enter=enter)
         return
     shell_sessions().send(session_id, cmd, enter=enter)
 
@@ -469,9 +469,9 @@ def send_keys(session_id: int, *keys: str) -> None:
     `Enter`, `Space`, `PageUp`."""
     session_id = coerce_typed(session_id, "session_id", int)
     keys = tuple(coerce_str(key, "key") for key in keys)
-    owner = attachment_transport.node_owner_client()
-    if owner is not None:
-        OwnerShellSessions(owner).send_keys(session_id, *keys)
+    host_client = attachment_transport.node_host_client()
+    if host_client is not None:
+        HostShellSessions(host_client).send_keys(session_id, *keys)
         return
     shell_sessions().send_keys(session_id, *keys)
 
@@ -486,10 +486,10 @@ def capture(session_id: int, lines: int | None = None, *, scrollback: bool = Tru
     session_id = coerce_typed(session_id, "session_id", int)
     resolved_lines = None if lines is None else coerce_typed(lines, "lines", int)
     scrollback = coerce_typed(scrollback, "scrollback", bool)
-    owner = attachment_transport.node_owner_client()
-    if owner is not None:
-        count = _OWNER_CAPTURE_DEFAULT_LINES if resolved_lines is None else resolved_lines
-        return OwnerShellSessions(owner).capture(session_id, count, scrollback=scrollback)
+    host_client = attachment_transport.node_host_client()
+    if host_client is not None:
+        count = _HOST_CAPTURE_DEFAULT_LINES if resolved_lines is None else resolved_lines
+        return HostShellSessions(host_client).capture(session_id, count, scrollback=scrollback)
     from meiva.sdk_surface.settings import config_authority
 
     sessions = shell_sessions()
@@ -500,9 +500,9 @@ def capture(session_id: int, lines: int | None = None, *, scrollback: bool = Tru
 
 def kill(session_id: int) -> None:
     session_id = coerce_typed(session_id, "session_id", int)
-    owner = attachment_transport.node_owner_client()
-    if owner is not None:
-        OwnerShellSessions(owner).kill(session_id)
+    host_client = attachment_transport.node_host_client()
+    if host_client is not None:
+        HostShellSessions(host_client).kill(session_id)
         return
     shell_sessions().kill(session_id)
 
@@ -512,9 +512,9 @@ def kill(session_id: int) -> None:
 # NOT reap sessions — they outlive the turn (see services/agent_runner/agent_host/host.py); the agent
 # itself kills sessions one by one via kill(session_id).
 def kill_all() -> int:
-    owner = attachment_transport.node_owner_client()
-    if owner is not None:
-        return OwnerShellSessions(owner).kill_all()
+    host_client = attachment_transport.node_host_client()
+    if host_client is not None:
+        return HostShellSessions(host_client).kill_all()
     return shell_sessions().kill_all()
 
 
@@ -529,15 +529,15 @@ def renew(session_id: int, *, ttl: float) -> datetime:
         The new expiry time."""
     session_id = coerce_typed(session_id, "session_id", int)
     ttl = validate_ttl(coerce_typed(ttl, "ttl", (int, float)))
-    owner = attachment_transport.node_owner_client()
-    if owner is not None:
-        return OwnerShellSessions(owner).renew(session_id, ttl)
+    host_client = attachment_transport.node_host_client()
+    if host_client is not None:
+        return HostShellSessions(host_client).renew(session_id, ttl)
     return shell_sessions().renew(session_id, ttl)
 
 
 def list() -> dict[int, str | None]:
     """Your sessions: id -> display name (None for unnamed)."""
-    owner = attachment_transport.node_owner_client()
-    if owner is not None:
-        return OwnerShellSessions(owner).list()
+    host_client = attachment_transport.node_host_client()
+    if host_client is not None:
+        return HostShellSessions(host_client).list()
     return shell_sessions().list()

@@ -70,9 +70,9 @@ def workspace() -> Path:
 # caller that resolves many paths reads the base once and passes it down. The agent id is typed
 # int but is None until a bootstrap establishes it.
 def workspace_base() -> Path:
-    owner = attachment_transport.node_owner_client()
-    if owner is not None:
-        return owner.identity().workspace
+    host = attachment_transport.node_host_client()
+    if host is not None:
+        return host.identity().workspace
     aid = agent_identity.agent_id()
     if aid is None:  # pyright: ignore[reportUnnecessaryComparison]
         return _home()

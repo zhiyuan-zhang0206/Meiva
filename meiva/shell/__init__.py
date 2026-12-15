@@ -40,9 +40,9 @@ def run(
     # back to $HOME — the same base files.resolve uses, never the process
     # cwd, so the two surfaces agree in every state.
     if cwd is None:
-        owner = attachment_transport.node_owner_client()
-        if owner is not None:
-            cwd = str(owner.identity().workspace)
+        host_client = attachment_transport.node_host_client()
+        if host_client is not None:
+            cwd = str(host_client.identity().workspace)
         elif process_context.in_exec_turn():
             from meiva.files import cwd as _cwd
 
@@ -89,19 +89,19 @@ def run_background(
     raw_notify = coerce_str(notify, "notify", allow_none=True)
     if not cmd.strip():
         raise ValueError("cmd cannot be empty")
-    owner = attachment_transport.node_owner_client()
-    if owner is not None:
-        owner_policy = _owner_notify_policy(raw_notify)
-        start_cwd = owner.identity().workspace if cwd is None else Path(cwd)
-        return background.start_owner(
-            owner,
+    host_client = attachment_transport.node_host_client()
+    if host_client is not None:
+        host_policy = _host_notify_policy(raw_notify)
+        start_cwd = host_client.identity().workspace if cwd is None else Path(cwd)
+        return background.start_host(
+            host_client,
             cmd=cmd,
             name=name,
             cwd=start_cwd,
             timeout=timeout,
-            notify=owner_policy,
-            python_executable=sessions.owner_python_executable(),
-            host=sessions.session_host(attachment_transport.owner_process_environ()),
+            notify=host_policy,
+            python_executable=sessions.host_python_executable(),
+            host=sessions.session_host(attachment_transport.host_process_environ()),
         )
     policy = background_plan.notify_policy(raw_notify)
     aid = agent_identity.require_agent_id()
@@ -125,7 +125,7 @@ def run_background(
     )
 
 
-def _owner_notify_policy(notify: str | None) -> ShellNotifyPolicy | None:
+def _host_notify_policy(notify: str | None) -> ShellNotifyPolicy | None:
     if notify is None:
         return None
     if notify == "always":

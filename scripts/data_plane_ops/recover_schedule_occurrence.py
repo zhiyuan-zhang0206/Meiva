@@ -36,7 +36,7 @@ def _parse_now(raw: str | None) -> datetime:
 
 def main(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(
-        description="Verify process custody and settle stuck owner-local schedule occurrences."
+        description="Verify process custody and settle stuck host-local schedule occurrences."
     )
     _ = parser.add_argument(
         "--db",

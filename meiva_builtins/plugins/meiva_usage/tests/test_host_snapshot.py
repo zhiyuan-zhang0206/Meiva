@@ -9,7 +9,7 @@ import pytest
 
 from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance, SubscriptionProvider
 from base.sessions.pty.screen import PtyScreen
-from meiva_builtins.plugins.meiva_usage.owner_snapshot import build_snapshot, publish_snapshot
+from meiva_builtins.plugins.meiva_usage.host_snapshot import build_snapshot, publish_snapshot
 from meiva_builtins.plugins.meiva_usage.types import UsageProbeError
 from services.agent_runner.agent_host.invocation.owner_runtime.host_db import (
     ensure_host_db,
@@ -127,7 +127,7 @@ def test_antigravity_json_uses_only_subscription_windows(tmp_path: Path) -> None
 
 
 def test_managed_codex_refresh_uses_only_the_bound_app_server(tmp_path: Path) -> None:
-    home = tmp_path.resolve() / "owner"
+    home = tmp_path.resolve() / "host"
     profile = tmp_path.resolve() / "provider"
     home.mkdir()
     profile.mkdir()
@@ -142,7 +142,7 @@ from pathlib import Path
 
 assert sys.argv[1:] == ["app-server"]
 assert not (set(os.environ) & {"OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL"})
-assert Path(os.environ["HOME"]).name == "owner"
+assert Path(os.environ["HOME"]).name == "host"
 profile = Path(os.environ["CODEX_HOME"])
 assert profile.name == "provider"
 methods = []
@@ -164,8 +164,8 @@ for expected in ("initialize", "account/rateLimits/read"):
         [
             sys.executable,
             "-m",
-            "meiva_builtins.plugins.meiva_usage.owner_snapshot",
-            "--owner-home",
+            "meiva_builtins.plugins.meiva_usage.host_snapshot",
+            "--host-home",
             str(home),
             "--node",
             "mini",
@@ -196,8 +196,8 @@ for expected in ("initialize", "account/rateLimits/read"):
     assert observed.expires_at - observed.observed_at == timedelta(minutes=15)
 
 
-def test_owner_snapshot_replicates_to_host_db_and_outbox(tmp_path: Path) -> None:
-    home = tmp_path.resolve() / "owner"
+def test_host_snapshot_replicates_to_host_db_and_outbox(tmp_path: Path) -> None:
+    home = tmp_path.resolve() / "host"
     home.mkdir()
     host_db = ensure_host_db(home / "state")
     account = SubscriptionAccount(account="codex-52", provider="codex")
@@ -213,3 +213,36 @@ def test_owner_snapshot_replicates_to_host_db_and_outbox(tmp_path: Path) -> None
     assert len(events) == 1
     assert events[0].kind == "subscription_balance"
     assert events[0].entity_key == "codex:codex-52"
+
+
+def test_host_snapshot_accepts_legacy_owner_home_alias(tmp_path: Path) -> None:
+    home = tmp_path.resolve() / "host"
+    home.mkdir()
+    result = subprocess.run(  # noqa: S603
+        [
+            sys.executable,
+            "-m",
+            "meiva_builtins.plugins.meiva_usage.host_snapshot",
+            "--owner-home",
+            str(home),
+            "--node",
+            "mini",
+            "--provider",
+            "codex",
+            "--account",
+            "compat",
+            "--observed-at",
+            "2026-12-01T06:00:00Z",
+            "--valid-minutes",
+            "30",
+        ],
+        input=_CODEX,
+        capture_output=True,
+        timeout=15,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr.decode()
+    observed = SubscriptionBalance.model_validate_json(
+        (home / "subscription-balances" / "codex-compat.json").read_bytes()
+    )
+    assert observed.account == "compat"

@@ -131,7 +131,7 @@ def test_render_is_idempotent_and_dry_by_default(
 
 
 def test_status_readsrunning_turns_owner_turns(tmp_path: Path) -> None:
-    database = tmp_path / "owner.sqlite"
+    database = tmp_path / "host.sqlite"
     with closing(sqlite3.connect(database)) as conn:
         _ = conn.execute("CREATE TABLE owner_turns (status TEXT)")
         _ = conn.executemany("INSERT INTO owner_turns VALUES (?)", [("running",), ("completed",)])
@@ -157,7 +157,7 @@ def test_dry_deploy_uses_local_plan(tmp_path: Path, capsys: pytest.CaptureFixtur
     _ = (tmp_path / "REVISION").write_text(commit)
     inventory = tmp_path / "inventory.json"
     record: dict[str, str | list[str]] = dict.fromkeys(
-        ("stage_root", "source_basis", "owner_db", "httpd_conf"), "/unused"
+        ("stage_root", "source_basis", "host_db", "httpd_conf"), "/unused"
     )
     record.update(activate=["/usr/bin/false"], rollback=["/usr/bin/false"])
     _ = inventory.write_text(json.dumps(dict.fromkeys(HOSTS, record)))
@@ -194,7 +194,7 @@ def test_managed_cutover_stops_jobs_before_switching_the_release_pointer(tmp_pat
     current = tmp_path / "current"
     current.symlink_to(original)
     plists: list[str] = []
-    for name in ("owner", "gateway", "web"):
+    for name in ("host", "gateway", "web"):
         path = tmp_path / f"{name}.plist"
         _ = path.write_bytes(plistlib.dumps({"Label": name}))
         plists.append(str(path))
@@ -207,10 +207,10 @@ def test_managed_cutover_stops_jobs_before_switching_the_release_pointer(tmp_pat
 
     switch_launchd(launchd, release, rollback=False, run=run)
     assert [call for call in calls if call[0] == "bootout"] == [
-        ("bootout", f"gui/501/{name}", original) for name in ("owner", "gateway", "web")
+        ("bootout", f"gui/501/{name}", original) for name in ("host", "gateway", "web")
     ]
     assert [call for call in calls if call[0] == "kickstart"] == [
-        ("kickstart", f"gui/501/{name}", release) for name in ("owner", "gateway", "web")
+        ("kickstart", f"gui/501/{name}", release) for name in ("host", "gateway", "web")
     ]
     switch_launchd(launchd, release, rollback=True, run=run)
     assert current.readlink() == original
@@ -223,7 +223,7 @@ def test_consolidated_agent_host_deploy_plan_accepts_two_plists(
     _ = (tmp_path / "REVISION").write_text(commit)
     inventory = tmp_path / "inventory.json"
     record: dict[str, object] = dict.fromkeys(
-        ("stage_root", "source_basis", "owner_db", "httpd_conf"), "/unused"
+        ("stage_root", "source_basis", "host_db", "httpd_conf"), "/unused"
     )
     record["launchd"] = {
         "domain": "gui/501",

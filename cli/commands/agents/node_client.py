@@ -290,10 +290,10 @@ def runtime_arguments(argv: list[str], env: Mapping[str, str], *, user_home: Pat
         return argv
     home = env.get("MEIVA_NODE_HOME")
     path = Path(home).expanduser() if home else user_home / ".meiva-node"
-    return [*argv, "--owner-config", str(path / "node.json")]
+    return [*argv, "--host-config", str(path / "node.json")]
 
 
-class _OwnerConfig(BaseModel):
+class _HostConfig(BaseModel):
     port: int = Field(gt=0, le=65535)
     local_token_file: Path
 
@@ -301,7 +301,7 @@ class _OwnerConfig(BaseModel):
 @dataclass(frozen=True)
 class _RuntimeOptions:
     agent_id: int | UUID
-    owner_config: Path
+    host_config: Path
     model: str | None
     harness: str | None
     reasoning_effort: str | None
@@ -329,8 +329,8 @@ def run_runtime_command(args: argparse.Namespace) -> int:
         }
     )
     try:
-        owner = _OwnerConfig.model_validate_json(opts.owner_config.expanduser().read_bytes())
-        config = _Config(url=f"http://127.0.0.1:{owner.port}", token_file=owner.local_token_file)
+        host = _HostConfig.model_validate_json(opts.host_config.expanduser().read_bytes())
+        config = _Config(url=f"http://127.0.0.1:{host.port}", token_file=host.local_token_file)
         agent = str(opts.agent_id) if isinstance(opts.agent_id, UUID) else opts.agent_id
         with _open_client(config) as client:
             response = client.post(

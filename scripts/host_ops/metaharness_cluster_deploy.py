@@ -29,9 +29,9 @@ from urllib import error, request
 _HELP = """Stage an offline MetaHarness release and coordinate the four Mac cutovers.
 
 The inventory is a JSON object keyed by the four SSH aliases. Each host supplies
-absolute paths for stage_root, source_basis, owner_db, and httpd_conf, and
+absolute paths for stage_root, source_basis, host_db, and httpd_conf, and
 either a launchd object with domain, current (an existing release symlink), and
-plists (the Owner, Node Gateway, and Web plists in startup order), or argv
+plists (the Agent Host, Node Gateway, and Web plists in startup order), or argv
 arrays for activate and rollback. The launchd jobs must use the current symlink.
 Custom lifecycle commands receive the release directory and target commit.
 Each listener must run with a cwd inside the new source or web directory.
@@ -49,7 +49,7 @@ _API_RULE = re.compile(r'^(\s*RewriteRule\s+"\^\(?/api/node\b[^"]*"\s+")http://1
 _ROSTER_RULE = 'RewriteRule "^(/api/node/agents(?:/aliases/[1-9][0-9]{0,18})?)$"'
 _HISTORY_RULE = f'RewriteRule "^(/api/node/agents/{UUID7}/history)$"'
 _API_REVERSE = "ProxyPassReverse /api/node http://127.0.0.1:8280/api/node"
-_SERVICES = {"owner": 18281, "owner_peer": 18282, "gateway": 8280, "web": 8290}
+_SERVICES = {"host": 18281, "host_peer": 18282, "gateway": 8280, "web": 8290}
 _PROBES = (
     *((port, "/healthz", 200) for port in (18281, 18282)),
     (8280, "/api/node/agents", 401),
@@ -143,7 +143,7 @@ class Launchd:
 class Host:
     stage_root: str
     source_basis: str
-    owner_db: str
+    host_db: str
     httpd_conf: str
     activate: list[str]
     rollback: list[str]
@@ -182,10 +182,9 @@ def _string(value: object) -> str:
 def _read_host(data: object, *, consolidated_agent_host: bool = False) -> Host:
     values = _object(data)
     consolidated = consolidated_agent_host or bool(values.get("consolidated_agent_host", False))
-    paths = [
-        _absolute(values.get(key))
-        for key in ("stage_root", "source_basis", "owner_db", "httpd_conf")
-    ]
+    paths = [_absolute(values.get(key)) for key in ("stage_root", "source_basis")]
+    raw_host_db = values["host_db"] if "host_db" in values else values.get("owner_db")
+    paths.extend([_absolute(raw_host_db), _absolute(values.get("httpd_conf"))])
     if not all(re.fullmatch(r"/[A-Za-z0-9_./-]+", path) for path in paths[:2]):
         raise ValueError("rsync stage_root and source_basis require shell-safe absolute paths")
     launchd = _launchd(values.get("launchd"), consolidated=consolidated)
@@ -260,14 +259,14 @@ def _commit(pid: int) -> str | None:
 
 
 def running_turns(host: Host) -> int:
-    url = Path(host.owner_db).as_uri() + "?mode=ro"
+    url = Path(host.host_db).as_uri() + "?mode=ro"
     with closing(sqlite3.connect(url, uri=True, timeout=5)) as db:
         row = _object_of(
             db.execute("SELECT count(*) FROM owner_turns WHERE status = 'running'").fetchone
         )
     if _is_row(row) and len(row) == 1 and isinstance(row[0], int):
         return row[0]
-    raise RuntimeError("unexpected Owner turn count")
+    raise RuntimeError("unexpected Host turn count")
 
 
 @dataclass(frozen=True)
@@ -290,7 +289,7 @@ def _preflight(host: Host, minimum: int) -> Status:
     if state.free_bytes < minimum:
         raise ValueError("disk free guard failed")
     if state.running_turns:
-        raise ValueError(f"{state.running_turns} Owner turns are running")
+        raise ValueError(f"{state.running_turns} Host turns are running")
     return state
 
 
@@ -332,7 +331,7 @@ def verify_listeners(
     pids = {name: listener(port) for name, port in _SERVICES.items()}
     if not all(pid is not None and commit(pid) == revision for pid in pids.values()):
         return False
-    return not (consolidated and pids["gateway"] != pids["owner"])
+    return not (consolidated and pids["gateway"] != pids["host"])
 
 
 def _verify(revision: str, *, consolidated: bool = False) -> None:
@@ -440,7 +439,7 @@ def _switch(host: Host, release: Path, revision: str, minimum: int) -> None:
             raise RuntimeError("missed cutover deadline or host clock differs")
         time.sleep(delay)
         if running_turns(host):
-            raise RuntimeError("Owner became busy at the cutover barrier")
+            raise RuntimeError("Host became busy at the cutover barrier")
         _replace(Path(host.stage_root) / ".active-attempt", release.name, mode=0o600)
         (release / "switch-started").touch()
         if host.launchd is None:

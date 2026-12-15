@@ -114,7 +114,7 @@ def start(shell: ShellSessions, run: BackgroundRun, site: BackgroundSite) -> tup
     return session_id, str(output_path)
 
 
-def _owner_background_line(
+def _host_background_line(
     cmd: str,
     *,
     output_path: Path,
@@ -164,8 +164,8 @@ def _ensure_pty_started(
         raise RuntimeError(f"failed to create session {pty_name!r}")
 
 
-def start_owner(
-    owner: HostSDKClient,
+def start_host(
+    host_client: HostSDKClient,
     *,
     cmd: str,
     name: str,
@@ -177,8 +177,8 @@ def start_owner(
 ) -> tuple[int, str]:
     session_plan.validate_name(name)
     timeout = session_plan.validate_ttl(timeout)
-    identity = owner.identity()
-    allocated = owner.allocate_shell(
+    identity = host_client.identity()
+    allocated = host_client.allocate_shell(
         label=name,
         cwd=str(cwd),
         ttl_seconds=timeout,
@@ -197,7 +197,7 @@ def start_owner(
             if allocated.log_path is not None
             else log_ring.output_dir(identity.workspace)
         )
-        live_ids = frozenset(row.session_id for row in owner.list_shells().sessions)
+        live_ids = frozenset(row.session_id for row in host_client.list_shells().sessions)
         output_path = allocate_output_path(
             allocated.session_id, name, log_dir=log_dir, live=live_ids
         )
@@ -209,12 +209,12 @@ def start_owner(
         )
         _ensure_pty_started(backend, allocated.pty_name, cwd, env)
         pty_started = True
-        line = _owner_background_line(
+        line = _host_background_line(
             cmd,
             output_path=output_path,
             python_executable=python_executable,
             checkout=host.checkout,
-            sdk_socket=owner.path,
+            sdk_socket=host_client.path,
             agent_uuid=str(identity.agent),
             session_id=allocated.session_id,
             completion_token=allocated.completion_token,
@@ -230,6 +230,6 @@ def start_owner(
             with contextlib.suppress(OSError, RuntimeError):
                 _ = backend.kill_session(allocated.pty_name, graceful=False)
         with contextlib.suppress(OSError, RuntimeError):
-            owner.release_shell(allocated.session_id)
+            host_client.release_shell(allocated.session_id)
         raise
     return allocated.session_id, str(output_path)

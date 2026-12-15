@@ -55,7 +55,7 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 class _Arguments(argparse.Namespace):
-    owner_home: Path
+    host_home: Path
     node: str
     account: str
     provider: SubscriptionProvider
@@ -219,7 +219,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="Publish an official subscription reading locally."
     )
-    _ = parser.add_argument("--owner-home", type=Path, required=True)
+    home_group = parser.add_mutually_exclusive_group(required=True)
+    _ = home_group.add_argument("--host-home", dest="host_home", type=Path)
+    _ = home_group.add_argument("--owner-home", dest="host_home", type=Path, help=argparse.SUPPRESS)
     _ = parser.add_argument("--node", required=True)
     _ = parser.add_argument("--account", required=True)
     _ = parser.add_argument("--provider", choices=("codex", "claude", "antigravity"), required=True)
@@ -269,7 +271,7 @@ def _run_managed(
             "Managed Codex collection requires its exact home and executable",
         )
         _collect_codex(
-            args.owner_home,
+            args.host_home,
             account,
             args.node,
             codex_home,
@@ -283,7 +285,7 @@ def _run_managed(
         if args.observed_at is not None or args.antigravity_json:
             raise ValueError("Managed Claude collection does not accept an imported timestamp")
         _collect_claude(
-            args.owner_home,
+            args.host_home,
             account,
             args.node,
             args.managed_claude_home,
@@ -303,7 +305,7 @@ def _run_managed(
             "Managed Antigravity collection requires its exact home and executable",
         )
         _collect_antigravity(
-            args.owner_home,
+            args.host_home,
             account,
             args.node,
             agy_home,
@@ -328,7 +330,7 @@ def _run(
     if args.observed_at is None:
         raise ValueError("An imported capture requires its original observation time")
     publish_snapshot(
-        args.owner_home,
+        args.host_home,
         account,
         args.node,
         read_capture(_MAX_CAPTURE + 1),
@@ -457,7 +459,7 @@ def publish_snapshot(
 
 def _validate_destination(home: Path, valid_minutes: int) -> timedelta:
     if not home.is_absolute() or home.resolve(strict=True) != home:
-        raise ValueError("Invalid Owner home")
+        raise ValueError("Invalid host home")
     if not 1 <= valid_minutes <= 1440:
         raise ValueError("Invalid subscription freshness period")
     return timedelta(minutes=valid_minutes)
