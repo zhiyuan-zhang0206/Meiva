@@ -74,6 +74,7 @@ def harness_config(
         observe_claude_rate_limit=_claude_observer(
             config, home, entry, clock, on_persist=on_persist_balance
         ),
+        meiva_home=home,
         display_to_user=(
             entry.managed_birth.display_to_user
             if entry.managed_birth is not None

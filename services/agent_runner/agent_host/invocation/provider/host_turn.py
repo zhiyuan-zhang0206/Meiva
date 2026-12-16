@@ -147,6 +147,7 @@ class HostHarnessConfig:
     harness_skip_permissions: bool = False
     external_handoff: ExternalHarnessHandoff | None = None
     display_to_user: bool = True
+    meiva_home: Path | None = None
 
     def record_provider_home(self, harness: str) -> Path | None:
         if harness == self.harness.value:

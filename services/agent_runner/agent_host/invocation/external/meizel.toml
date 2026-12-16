@@ -1,8 +1,8 @@
-exports = ["host_agy_background.py", "host_harness.py", "host_turn_interruption.py"]
+exports = ["host_agy_background.py", "host_commands.py", "host_harness.py", "host_turn_interruption.py"]
 
 [uses]
 "host_agy_background.py" = ["reply.py"]
-"host_harness.py" = ["host_agy_background.py", "host_turn_interruption.py", "reply.py"]
+"host_harness.py" = ["host_agy_background.py", "host_commands.py", "host_turn_interruption.py", "reply.py"]
 
 [purity]
 "__init__.py" = "strict"

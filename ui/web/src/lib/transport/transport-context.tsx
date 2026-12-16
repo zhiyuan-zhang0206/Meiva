@@ -2,7 +2,7 @@
 
 import { createContext, useContext, type ReactNode } from "react";
 
-import type { AgentInspectStatistics, AgentStepsSnapshot, AgentUuid, AnswerQuestions, BackendTimelineItem, ChatQuote, ConversationAddress, LiveAgentStatus, LiveChatViewChange, QuestionDisplay, PendingChatMessage, LiveConversationLink, LiveInspectorMetadata, LiveWorkspaceDocument, LiveWorkspaceDocumentKind } from "../contracts/types";
+import type { AgentInspectStatistics, CommandItem, AgentStepsSnapshot, AgentUuid, AnswerQuestions, BackendTimelineItem, ChatQuote, ConversationAddress, LiveAgentStatus, LiveChatViewChange, QuestionDisplay, PendingChatMessage, LiveConversationLink, LiveInspectorMetadata, LiveWorkspaceDocument, LiveWorkspaceDocumentKind } from "../contracts/types";
 
 import type { HostAttachmentUpload, HostWorkspace } from "./frozen-chat/live";
 import type { Api } from "./gateway/api-factory";
@@ -65,6 +65,11 @@ export interface LiveWorkspaceFile {
   readonly via?: readonly string[];
 }
 
+export interface HostCommandCatalog {
+  readonly key: string;
+  readonly load: (signal?: AbortSignal) => Promise<CommandItem[]>;
+}
+
 export interface LiveContinuationView {
   readonly address: ConversationAddress;
   readonly agent: AgentUuid;
@@ -73,6 +78,7 @@ export interface LiveContinuationView {
   readonly inspector?: LiveInspectorMetadata;
   readonly workspace?: HostWorkspace;
   readonly attachmentUploads?: HostAttachmentUpload;
+  readonly hostCommands?: HostCommandCatalog;
   readonly readAttachment?: (id: string, signal: AbortSignal) => Promise<Blob>;
   readonly workspaceFile?: LiveWorkspaceFile;
   readonly workspaceTabs?: readonly LiveWorkspaceFile[];

@@ -48,6 +48,8 @@ _UUID_ALTERNATION = re.compile(rf"\((?:\?:)?{_UUID}(?:\|{_UUID})+\)")
 _API_RULE = re.compile(r'^(\s*RewriteRule\s+"\^\(?/api/node\b[^"]*"\s+")http://127\.0\.0\.1:8290')
 _ROSTER_RULE = 'RewriteRule "^(/api/node/agents(?:/aliases/[1-9][0-9]{0,18})?)$"'
 _HISTORY_RULE = f'RewriteRule "^(/api/node/agents/{UUID7}/history)$"'
+_COMMANDS_RULE = 'RewriteRule "^(/api/node/commands)$"'
+_AGENT_COMMANDS_RULE = f'RewriteRule "^(/api/node/agents/{UUID7}/commands)$"'
 _API_REVERSE = "ProxyPassReverse /api/node http://127.0.0.1:8280/api/node"
 _SERVICES = {"host": 18281, "host_peer": 18282, "gateway": 8280, "web": 8290}
 _PROBES = (
@@ -78,7 +80,11 @@ def render_httpd_conf(config: str) -> str:
     ):
         raise ValueError("expected MetaHarness Node RewriteRule directives")
     rendered: list[str] = []
-    additions = [rule for rule in (_ROSTER_RULE, _HISTORY_RULE) if rule not in config]
+    additions = [
+        rule
+        for rule in (_ROSTER_RULE, _HISTORY_RULE, _COMMANDS_RULE, _AGENT_COMMANDS_RULE)
+        if rule not in config
+    ]
     for line in lines:
         directive = line.lstrip()
         indent = line[: len(line) - len(directive)]

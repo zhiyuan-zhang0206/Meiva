@@ -811,6 +811,7 @@ function HomeContent({
                   quoteSelection={quoteSelection}
                   supportsRichDelivery={resumed === undefined}
                   hostUploads={resumed?.attachmentUploads}
+                  hostCommands={resumed?.hostCommands}
                   canSend={resumed?.canSend}
                   maxWidthCss={composerMaxWidth}
                   mode={composerMode}
