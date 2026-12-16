@@ -187,9 +187,6 @@ LITE_MANIFEST: tuple[LiteField, ...] = (
     ),
     LiteField("gateway_url", "literal", None, "sdk_call_policy / gateway transport"),
     LiteField(
-        "db_pool_acquire_timeout_seconds", "literal", None, "agent/db/__init__.py:28 module level"
-    ),
-    LiteField(
         "user_delivery_mode", "literal", "user_delivery", "exec child protocol surface selection"
     ),
     LiteField("eval_isolation", "literal", None, "process_boot.apply_per_agent_eval_isolation"),
