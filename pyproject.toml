@@ -942,9 +942,6 @@ root = "ops/rpc_schemas/tests"
 root = "ops/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "ops/upload_delivery/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "scripts/ci/helper_smoke/tests"
 
 [[tool.pyright.executionEnvironments]]
