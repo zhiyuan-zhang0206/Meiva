@@ -201,19 +201,14 @@ pattern, these responsibilities are useful:
 
 ## The watcher
 
-`scripts/watch_idle.py` listens for the target's "idle" lifecycle signal and
-messages you (`meiva.agents.send_message`) once when it fires. The send is made
+`scripts/watch_idle.py` polls the target's status through the SDK until it reports
+"idling" and messages you (`meiva.agents.send_message`) once when it does. An
+already-idle target wakes you on the first read. The send is made
 once (the SDK's own bounded retries are the only retry); a wake that lands in a
 gateway / agent restart window is not redelivered. If the send fails the
 watcher exits 2, so the loss surfaces in its exit notice and you re-launch it.
-It is one-shot: re-launch it
-each round you still need to keep watching. It reads its connection settings from
-the launching agent's own configuration, so it always listens on the same stream
-the target reports to. It sets `socket_timeout=None` explicitly (redis-py 8
-defaults 5s, which kills the long blocking read the moment the event stream goes
-quiet). If the stream dies anyway, it falls back to polling the target's status
-(`_watch_via_poll`), which also covers the case where the target is already idle
-when the watcher starts.
+It is one-shot: re-launch it each round you still need to keep watching. A
+failed status read only skips one poll round.
 
 ## Topology
 
