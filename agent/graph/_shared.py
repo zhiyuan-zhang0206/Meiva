@@ -21,7 +21,7 @@ def require_native_harness(harness: Harness) -> None:
     if harness is not Harness.MEIVA:
         raise RuntimeError(
             f"agent.graph only executes native meiva turns, not {harness.value!r}; "
-            "external harnesses run through agent.runtime.external"
+            "external harnesses do not run on this graph"
         )
 
 

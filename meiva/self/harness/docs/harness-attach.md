@@ -119,7 +119,6 @@ revocations take effect on its next SDK call.
 **The External Host owns before-turn plugin state.** The SDK attachment
 binds identity, authorized SDK calls and pinned settings. The Host prepares
 notes and commits durable plugin deltas when the provider accepts input.
-See [External before-turn preparation](../../../../agent/preparation/external/README.md).
 
 **There is no capability gate.** A stored declaration is a record, not a check
 (user ruling, 2026-10-19), so an attached harness agent has the same rights as a
