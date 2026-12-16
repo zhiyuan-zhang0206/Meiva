@@ -95,6 +95,7 @@
   "meiva-ops-main-red-watch-silent",
   "meiva-ops-maintenance-hold-overdue",
   "meiva-ops-pitr-storage-growth",
+  "meiva-ops-plugin-collector-silent",
   "meiva-ops-recovery-drill-failed",
   "meiva-ops-root-diagnostic-brew-pin",
   "meiva-ops-root-diagnostic-browser-reach",
