@@ -48,7 +48,6 @@ from cli.database.tests.cli_tests import operator_pipeline as operator_pipeline
 from cli.database.tests.command_inputs import command_runtime as command_runtime
 
 __all__ = [
-    "LOOPBACK_DB",
     "STUB_DASHBOARD",
     "LgtmUnit",
     "Mirror",
@@ -65,10 +64,6 @@ __all__ = [
 STUB_DASHBOARD = RenderedDashboard(
     '{"uid": "meiva-ops-main", "title": "Meiva Ops", "panels": [{"id": 1}]}\n', ()
 )
-
-# meiva:note
-# The direct database URL of a single box: loopback Postgres on the default cluster port.
-LOOPBACK_DB = "postgresql://reader@127.0.0.1:5433/meiva"
 
 
 @dataclass(frozen=True)
@@ -92,7 +87,6 @@ class LgtmUnit:
         self,
         *,
         settings: LgtmSettings | None = None,
-        direct_db_url: str = LOOPBACK_DB,
         dashboard: DashboardOutcome = STUB_DASHBOARD,
         storage_dir: Path | None = None,
         producer: Callable[[], EventPipeline] | None = None,
@@ -103,7 +97,6 @@ class LgtmUnit:
             self.home,
             settings=settings or lgtm_settings(),
             storage_dir=storage_dir or self.native / "data",
-            direct_db_url=direct_db_url,
             dashboard=dashboard,
             producer=producer or self.producer,
             machine=self.machine,
