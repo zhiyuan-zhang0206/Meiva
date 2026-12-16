@@ -108,8 +108,8 @@ in `FileSessionRegistry`.
 Configuration updates and service shutdown use the same durable restart path as
 Meiva turns: an interrupted harness turn keeps the restart cause, then claim and
 ownership release settle it before continuation. An idle agent gains no automatic
-continuation. The shared deadlines and shutdown fallback are owned by
-[Agent-host graceful exit](../../../services/agent_runner/agent_host/lifecycle/docs/graceful-exit.md).
+continuation. The shared deadlines live in
+[stop timing](../../../base/native_process/stop_timing.py).
 
 An explicit external harness restart or a harness switch delivers its restart
 message as a lifecycle system note on the selected harness. A harness switch writes nothing to
