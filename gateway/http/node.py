@@ -37,7 +37,7 @@ __all__ = [
 ]
 
 
-def _owner_origin(value: str) -> str:
+def _host_origin(value: str) -> str:
     parsed = urlsplit(value)
     if (
         parsed.scheme != "http"
@@ -50,37 +50,37 @@ def _owner_origin(value: str) -> str:
         or parsed.fragment
     ):
         raise ValueError("Agent Host endpoint must be a loopback HTTP origin with an explicit port")
-    return f"http://{parsed.netloc}/owner-local/"
+    return f"http://{parsed.netloc}/host-local/"
 
 
 def create_app(
-    owner_url: str,
+    host_url: str,
     *,
     gateway_token: str,
-    owner_token: str,
+    host_token: str,
     live_chat_labels: LiveChatLabels | None = None,
     browser_origins: tuple[str, ...] = (),
     session_db_path: Path | None = None,
 ) -> FastAPI:
-    if gateway_token == owner_token or not (gateway_token and owner_token):
+    if gateway_token == host_token or not (gateway_token and host_token):
         raise ValueError("The Node gateway and agent host must use distinct, nonempty tokens")
 
     digest = hashlib.sha256(gateway_token.encode("ascii")).hexdigest()
-    owner = httpx.AsyncClient(
-        base_url=_owner_origin(owner_url), headers=bearer_header(owner_token), trust_env=False
+    host = httpx.AsyncClient(
+        base_url=_host_origin(host_url), headers=bearer_header(host_token), trust_env=False
     )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
-        async with owner:
+        async with host:
             yield
 
     async def call_host(path: str, payload: dict[str, object]) -> Response:
         try:
             if path == "operator-live-agents":
-                reply = await owner.post(path, json=payload, timeout=httpx.Timeout(5.0, read=10.0))
+                reply = await host.post(path, json=payload, timeout=httpx.Timeout(5.0, read=10.0))
             else:
-                reply = await owner.post(path, json=payload)
+                reply = await host.post(path, json=payload)
         except httpx.RequestError as exc:
             raise HTTPException(503, "Local agent host is unavailable") from exc
         if reply.status_code == 403 and reply.content == b'{"error":"operator peer proof refused"}':
@@ -116,9 +116,9 @@ def create_app(
 
 class NodeArguments(argparse.Namespace):
     home: Path
-    owner_url: str
+    host_url: str
     token_file: Path
-    owner_token_file: Path
+    host_token_file: Path
     host: str
     port: int
     tls_cert_file: Path | None
@@ -132,12 +132,11 @@ def build_parser() -> argparse.ArgumentParser:
         description="Serve a loopback Agent Host through Node gateway routes"
     )
     _ = parser.add_argument("--home", type=Path, required=True)
-    _ = parser.add_argument("--host-url", "--owner-url", dest="owner_url", required=True)
+    _ = parser.add_argument("--host-url", dest="host_url", required=True)
     _ = parser.add_argument("--token-file", type=Path, required=True)
     _ = parser.add_argument(
         "--host-token-file",
-        "--owner-token-file",
-        dest="owner_token_file",
+        dest="host_token_file",
         type=Path,
         required=True,
     )
@@ -167,9 +166,9 @@ def main() -> None:
             else LiveChatLabels.load(home, args.live_chat_labels_file, euid=os.geteuid())
         )
         app = create_app(
-            args.owner_url,
+            args.host_url,
             gateway_token=read_gateway_token(home, args.token_file),
-            owner_token=read_gateway_token(home, args.owner_token_file),
+            host_token=read_gateway_token(home, args.host_token_file),
             live_chat_labels=labels,
             browser_origins=tuple(args.browser_origin),
             session_db_path=home / "state" / "node-browser-sessions.sqlite3",

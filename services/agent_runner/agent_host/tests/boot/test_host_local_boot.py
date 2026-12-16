@@ -70,15 +70,15 @@ async def test_owner_ports_reopen_committed_inbox_and_wake(tmp_path: Path) -> No
         (tmp_path / "state" / "agents" / str(agent)).mkdir(parents=True)
     async with _serve(tmp_path) as first:
         assert host_serving(tmp_path)
-        installed = await first.post("/owner-local/test-install")
+        installed = await first.post("/host-local/test-install")
         assert installed.status_code == 200
-        accepted = await first.post("/owner-local/test-inbox", content=INBOUND_BODY)
+        accepted = await first.post("/host-local/test-inbox", content=INBOUND_BODY)
         assert accepted.status_code == 200
         assert accepted.json() == {"id": 1, "inserted": True}
     assert not host_serving(tmp_path)
 
     async with _serve(tmp_path) as second:
-        replay = await second.post("/owner-local/test-inbox", content=INBOUND_BODY)
+        replay = await second.post("/host-local/test-inbox", content=INBOUND_BODY)
         assert replay.status_code == 200
         assert replay.json() == {"id": 1, "inserted": False}
     assert (tmp_path / "wakes").read_text().splitlines() == [str(AGENT), str(AGENT)]

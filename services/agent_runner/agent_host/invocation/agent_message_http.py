@@ -23,7 +23,7 @@ from base.host.net.peer_exchange import PeerReplyTooLargeError, post_peer_bytes
 from .agent_message_delivery import AgentMessageDelivery
 from .agent_message_wire import AgentMessagePacket
 
-AGENT_MESSAGE_PEER_PATH = "/owner-local/agent-message"
+AGENT_MESSAGE_PEER_PATH = "/host-local/agent-message"
 MAX_AGENT_MESSAGE_PACKET_BYTES = 1024 * 1024
 
 _JSON = "application/json"

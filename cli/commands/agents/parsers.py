@@ -666,7 +666,6 @@ def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
     configure.add_argument("agent_id", type=_integer_or_uuid)
     configure.add_argument(
         "--host-config",
-        "--owner-config",
         dest="host_config",
         type=Path,
         default=Path("~/.meiva-node/node.json"),

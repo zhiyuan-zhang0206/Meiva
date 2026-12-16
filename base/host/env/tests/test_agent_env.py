@@ -5,8 +5,6 @@ from base.host.env.agent_env import (
     AGENT_ID_ENV,
     HOST_SCHEDULE_SDK_SOCKET_ENV,
     HOST_SDK_SOCKET_ENV,
-    LEGACY_OWNER_SCHEDULE_SDK_SOCKET_ENV,
-    LEGACY_OWNER_SDK_SOCKET_ENV,
     TEMP_DIR_KEYS,
     host_schedule_sdk_socket_from,
     host_sdk_socket_from,
@@ -36,36 +34,20 @@ def test_a_temp_key_holding_nothing_names_no_directory() -> None:
     assert temp_dir_of({"TMPDIR": ""}) == FALLBACK
 
 
-def test_host_sdk_socket_reads_new_env_with_legacy_fallback() -> None:
+def test_host_sdk_socket_reads_only_host_env() -> None:
     assert host_sdk_socket_from({}) is None
     assert host_sdk_socket_from({HOST_SDK_SOCKET_ENV: ""}) is None
-    assert (
-        host_sdk_socket_from({LEGACY_OWNER_SDK_SOCKET_ENV: "/var/run/old.sock"})
-        == "/var/run/old.sock"
-    )
-    assert (
-        host_sdk_socket_from(
-            {
-                HOST_SDK_SOCKET_ENV: "/var/run/new.sock",
-                LEGACY_OWNER_SDK_SOCKET_ENV: "/var/run/old.sock",
-            }
-        )
-        == "/var/run/new.sock"
-    )
+    assert host_sdk_socket_from({"MEIVA_OWNER_SDK_SOCKET": "/var/run/old.sock"}) is None
+    assert host_sdk_socket_from({HOST_SDK_SOCKET_ENV: "/var/run/new.sock"}) == "/var/run/new.sock"
     assert host_schedule_sdk_socket_from({}) is None
     assert host_schedule_sdk_socket_from({HOST_SCHEDULE_SDK_SOCKET_ENV: ""}) == ""
     assert (
         host_schedule_sdk_socket_from(
-            {LEGACY_OWNER_SCHEDULE_SDK_SOCKET_ENV: "/var/run/old-sched.sock"}
+            {"MEIVA_OWNER_SCHEDULE_SDK_SOCKET": "/var/run/old-sched.sock"}
         )
-        == "/var/run/old-sched.sock"
+        is None
     )
     assert (
-        host_schedule_sdk_socket_from(
-            {
-                HOST_SCHEDULE_SDK_SOCKET_ENV: "/var/run/new-sched.sock",
-                LEGACY_OWNER_SCHEDULE_SDK_SOCKET_ENV: "/var/run/old-sched.sock",
-            }
-        )
+        host_schedule_sdk_socket_from({HOST_SCHEDULE_SDK_SOCKET_ENV: "/var/run/new-sched.sock"})
         == "/var/run/new-sched.sock"
     )

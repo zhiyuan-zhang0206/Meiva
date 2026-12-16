@@ -39,7 +39,6 @@ from services.agent_runner.agent_host.invocation.agent_message_delivery import A
 from services.agent_runner.agent_host.invocation.external.host_agy_background import (
     HostAgyBackground,
 )
-from services.agent_runner.agent_host.invocation.host_boot import with_host_local_aliases
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import (
     HostTurnExecutor,
@@ -186,39 +185,37 @@ class LocalRoutes:
     ) -> RouteMap:
         activity = partial(dispatch_activity_query, self.usage_activity, self.require_agent)
         routes = {
-            ("POST", "/owner-local/inbox"): self._routed(
+            ("POST", "/host-local/inbox"): self._routed(
                 "send", OperatorSubmit, self.submit, operator
             ),
-            ("POST", "/owner-local/turns"): _errors(self.read_turn),
-            ("POST", "/owner-local/cancel"): self._routed(
+            ("POST", "/host-local/turns"): _errors(self.read_turn),
+            ("POST", "/host-local/cancel"): self._routed(
                 "cancel", OperatorCancelTurn, self.cancel_turn, operator
             ),
-            ("POST", "/owner-local/roster"): _errors(self.read_roster),
-            ("POST", "/owner-local/timeline"): self._routed(
+            ("POST", "/host-local/roster"): _errors(self.read_roster),
+            ("POST", "/host-local/timeline"): self._routed(
                 "timeline", OperatorTimelinePage, self.read_timeline, operator
             ),
-            ("POST", "/owner-local/activity"): self._routed(
+            ("POST", "/host-local/activity"): self._routed(
                 "activity", OperatorActivityQuery, activity, operator
             ),
-            ("POST", "/owner-local/history"): _errors(self.read_history),
-            ("POST", "/owner-local/background"): _errors(self.read_background),
-            ("POST", "/owner-local/resolve-alias"): _errors(self.resolve_alias),
-            ("POST", "/owner-local/questions"): _errors(
-                partial(self._external_or_404, "questions")
-            ),
-            ("POST", "/owner-local/answer_questions"): _errors(
+            ("POST", "/host-local/history"): _errors(self.read_history),
+            ("POST", "/host-local/background"): _errors(self.read_background),
+            ("POST", "/host-local/resolve-alias"): _errors(self.resolve_alias),
+            ("POST", "/host-local/questions"): _errors(partial(self._external_or_404, "questions")),
+            ("POST", "/host-local/answer_questions"): _errors(
                 partial(self._external_or_404, "answer_questions")
             ),
-            ("POST", "/owner-local/steps"): _errors(partial(self._external_or_404, "steps")),
-            ("POST", "/owner-local/operator-live-agents"): wrap_live_roster_handler(
+            ("POST", "/host-local/steps"): _errors(partial(self._external_or_404, "steps")),
+            ("POST", "/host-local/operator-live-agents"): wrap_live_roster_handler(
                 self.external_bridge, operator_roster or self.empty_operator_roster
             ),
         }
         if self.prove_reconciliation is not None:
-            routes["POST", "/owner-local/reconcile"] = _errors(self.reconcile_turn)
+            routes["POST", "/host-local/reconcile"] = _errors(self.reconcile_turn)
         if delivery is not None:
-            routes["POST", "/owner-local/send"] = _errors(partial(self.send, delivery=delivery))
-        return with_host_local_aliases(routes)
+            routes["POST", "/host-local/send"] = _errors(partial(self.send, delivery=delivery))
+        return routes
 
     def _routed(
         self,
@@ -743,18 +740,14 @@ def local_operator_routes(
     routes: LocalRoutes, delivery: AgentMessageDelivery | None, relay: OperatorRelay | None
 ) -> RouteMap:
     if relay is None:
-        return with_host_local_aliases(
-            {
-                **routes.build(delivery),
-                ("POST", "/owner-local/operator-scoped"): routes.scoped_handler(None),
-            }
-        )
-    return with_host_local_aliases(
-        {
-            **routes.build(delivery, operator=relay.forward, operator_roster=relay.live_roster),
-            ("POST", "/owner-local/operator-scoped"): routes.scoped_handler(relay),
+        return {
+            **routes.build(delivery),
+            ("POST", "/host-local/operator-scoped"): routes.scoped_handler(None),
         }
-    )
+    return {
+        **routes.build(delivery, operator=relay.forward, operator_roster=relay.live_roster),
+        ("POST", "/host-local/operator-scoped"): routes.scoped_handler(relay),
+    }
 
 
 def operator_worker_identities(

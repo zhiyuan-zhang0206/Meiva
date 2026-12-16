@@ -470,9 +470,9 @@ class HostScheduleRunner[Host: UUID | str]:
                 raise HostScheduleConfigurationError("schedule secret environment is incomplete")
             env.update(secrets)
         _ = env.pop("MEIVA_AGENT_ID", None)
-        _ = env.pop("MEIVA_OWNER_AGENT_UUID", None)
+        _ = env.pop("MEIVA_HOST_AGENT_UUID", None)
         if isinstance(host_key, UUID):
-            env["MEIVA_OWNER_AGENT_UUID"] = str(host_key)
+            env["MEIVA_HOST_AGENT_UUID"] = str(host_key)
         env.update(
             MEIVA_CONFIG_FETCH="skip",
             MEIVA_SCHEDULE_ID=key.schedule_id,

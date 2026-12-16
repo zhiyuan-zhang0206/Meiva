@@ -17,7 +17,7 @@ from .outbox import (
     read_outbox_since,
 )
 
-HOST_SYNC_PATH: Final[str] = "/owner-local/host-sync"
+HOST_SYNC_PATH: Final[str] = "/host-local/host-sync"
 HOST_SYNC_MAX_REQUEST_BYTES: Final[int] = 16 * 1024
 HOST_SYNC_MAX_RESPONSE_BYTES: Final[int] = 4 * 1024 * 1024
 _JSON: Final[str] = "application/json"

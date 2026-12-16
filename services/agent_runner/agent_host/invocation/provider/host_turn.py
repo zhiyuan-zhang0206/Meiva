@@ -619,7 +619,7 @@ async def _run_claude(
     work: ProviderWorkSteps | None,
     steering: ProviderChatSteering | None,
 ) -> HostHarnessOutcome:
-    expected = resume or key_uuid(f"owner-session:{input.key}")
+    expected = resume or key_uuid(f"host-session:{input.key}")
     floor = None
     if resume is None:
         record = project_record_path(config.provider_home, config.workspace, expected)

@@ -104,7 +104,7 @@ async def test_node_status_reads_the_live_fleet_without_archive_or_agents(
                 "laptop-air": "unverified",
             }
             refused = await client.post(
-                f"http://127.0.0.1:{remote_peer}/owner-local/status-peer", json={}
+                f"http://127.0.0.1:{remote_peer}/host-local/status-peer", json={}
             )
             assert refused.status_code == 401
         assert _states(await client.get(route)) == {
@@ -197,7 +197,7 @@ async def test_subscription_balances_follow_signed_owners_without_agent_history(
             _assert_balances_payload(result, fixture)
             assert (await client.get(url + "?node=air")).status_code == 400
         refused = await client.post(
-            f"http://127.0.0.1:{air_peer}/owner-local/balances-peer", json={}
+            f"http://127.0.0.1:{air_peer}/host-local/balances-peer", json={}
         )
         assert refused.status_code == 401
 

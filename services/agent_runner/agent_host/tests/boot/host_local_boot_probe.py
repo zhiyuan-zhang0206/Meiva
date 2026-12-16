@@ -92,8 +92,8 @@ def _mount_test_ports(writes: HostLocalWrites) -> dict[tuple[str, str], RouteHan
         )
 
     return {
-        ("POST", "/owner-local/test-install"): install,
-        ("POST", "/owner-local/test-inbox"): inbox,
+        ("POST", "/host-local/test-install"): install,
+        ("POST", "/host-local/test-inbox"): inbox,
     }
 
 

@@ -10,7 +10,6 @@ exports = ["agent_message_delivery.py", "agent_message_http.py", "driver.py", "e
 "host_local.py" = ["agent_message_wire.py", "host_turn_types.py"]
 "host_native.py" = ["host_local.py", "host_native_stop.py", "host_turn.py", "host_turn_store.py", "host_turn_types.py"]
 "host_runtime" = ["agent_message_delivery.py", "agent_message_http.py", "agent_message_wire.py", "external", "host_boot.py", "host_local.py", "host_native.py", "host_native_stop.py", "host_schedules", "host_turn.py", "host_turn_store.py", "host_turn_types.py", "provider"]
-"owner_runtime" = ["host_runtime"]
 "host_turn.py" = ["host_local.py", "host_native_stop.py", "host_turn_store.py", "host_turn_types.py"]
 "host_turn_store.py" = ["host_turn_types.py"]
 "provider" = ["host_turn_types.py"]

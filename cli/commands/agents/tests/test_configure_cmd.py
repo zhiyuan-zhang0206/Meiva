@@ -54,7 +54,7 @@ def test_configure_sends_authenticated_host_request(tmp_path: Path) -> None:
             runner.join(5)
     assert received == [
         (
-            "/owner-local/agents/runtime",
+            "/host-local/agents/runtime",
             "Bearer " + "a" * 40,
             {
                 "agent": 405,
@@ -65,7 +65,7 @@ def test_configure_sends_authenticated_host_request(tmp_path: Path) -> None:
                 },
             },
         ),
-        ("/owner-local/agents/runtime", "Bearer " + "a" * 40, {"agent": 405, "override": None}),
+        ("/host-local/agents/runtime", "Bearer " + "a" * 40, {"agent": 405, "override": None}),
     ]
 
 
@@ -92,22 +92,17 @@ class _HostConfigOptions:
     host_config: Path
 
 
-def test_configure_parser_accepts_host_config_and_owner_config(tmp_path: Path) -> None:
+def test_configure_parser_accepts_host_config_only(tmp_path: Path) -> None:
     parser = argparse.ArgumentParser()
     add_agents_parser(parser.add_subparsers(dest="cmd"))
 
     host_cfg = tmp_path / "host-node.json"
-    owner_cfg = tmp_path / "owner-node.json"
 
     host_args = parser.parse_args(
         ["agents", "configure", "405", "--host-config", str(host_cfg), "--model", "gpt-5"]
     )
-    owner_args = parser.parse_args(
-        ["agents", "configure", "405", "--owner-config", str(owner_cfg), "--model", "gpt-5"]
-    )
 
     assert options(host_args, _HostConfigOptions).host_config == host_cfg
-    assert options(owner_args, _HostConfigOptions).host_config == owner_cfg
 
     preserved = node_connection(
         ["agents", "configure", "405", "--host-config", str(host_cfg), "--model", "gpt-5"],

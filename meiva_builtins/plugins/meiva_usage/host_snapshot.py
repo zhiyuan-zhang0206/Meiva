@@ -219,9 +219,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="Publish an official subscription reading locally."
     )
-    home_group = parser.add_mutually_exclusive_group(required=True)
-    _ = home_group.add_argument("--host-home", dest="host_home", type=Path)
-    _ = home_group.add_argument("--owner-home", dest="host_home", type=Path, help=argparse.SUPPRESS)
+    _ = parser.add_argument("--host-home", dest="host_home", type=Path, required=True)
     _ = parser.add_argument("--node", required=True)
     _ = parser.add_argument("--account", required=True)
     _ = parser.add_argument("--provider", choices=("codex", "claude", "antigravity"), required=True)

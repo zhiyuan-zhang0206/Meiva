@@ -27,10 +27,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
 from base.cluster.authority.peer_contract.trust import NodeKey
 from base.native_process.loaded_commit import LoadedCommit
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
-from services.agent_runner.agent_host.invocation.host_boot import (
-    HostLocalBoot,
-    with_host_local_aliases,
-)
+from services.agent_runner.agent_host.invocation.host_boot import HostLocalBoot
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     NodeConfig,
@@ -187,7 +184,7 @@ def _compat_writes(directory: Path) -> HostLocalWrites:
     return writes
 
 
-def test_owner_boot_mount_expands_host_local_aliases_and_validates_prefixes(
+def test_host_boot_mount_requires_host_local_prefix(
     tmp_path: Path,
 ) -> None:
     (tmp_path / "state" / "agents" / str(AGENT)).mkdir(parents=True)
@@ -199,37 +196,36 @@ def test_owner_boot_mount_expands_host_local_aliases_and_validates_prefixes(
         admit_inbound=lambda _principal, _agent: False,
         waker=_CompatWake(),
         bind_routes=lambda _writes: {
-            ("POST", "/owner-local/ping"): _ok,
             ("POST", "/host-local/direct"): _ok,
         },
     )
     held = take_instance_lock(tmp_path)
     try:
         mounted = boot.mount(held, local_node="mini", darwin=False)
-        assert mounted["POST", "/owner-local/ping"] is _ok
-        assert mounted["POST", "/host-local/ping"] is _ok
         assert mounted["POST", "/host-local/direct"] is _ok
+        assert ("POST", "/owner-local/direct") not in mounted
     finally:
         held.close()
 
-    bad_home = tmp_path / "bad"
-    (bad_home / "state" / "agents" / str(AGENT)).mkdir(parents=True)
-    bad_boot = HostLocalBoot(
-        MembershipLog(CLUSTER, public_key(KEYS["operator"]), trust.revision.digest),
-        timeout_s=0,
-        admit_inbound=lambda _principal, _agent: False,
-        waker=_CompatWake(),
-        bind_routes=lambda _writes: {("POST", "/bad/ping"): _ok},
-    )
-    bad_held = take_instance_lock(bad_home)
-    try:
-        with pytest.raises(ValueError, match="/host-local/"):
-            _ = bad_boot.mount(bad_held, local_node="mini", darwin=False)
-    finally:
-        bad_held.close()
+    for bad_path in ("/bad/ping", "/owner-local/ping"):
+        bad_home = tmp_path / bad_path.strip("/").replace("/", "-")
+        (bad_home / "state" / "agents" / str(AGENT)).mkdir(parents=True)
+        bad_boot = HostLocalBoot(
+            MembershipLog(CLUSTER, public_key(KEYS["operator"]), trust.revision.digest),
+            timeout_s=0,
+            admit_inbound=lambda _principal, _agent: False,
+            waker=_CompatWake(),
+            bind_routes=lambda _writes, path=bad_path: {("POST", path): _ok},
+        )
+        bad_held = take_instance_lock(bad_home)
+        try:
+            with pytest.raises(ValueError, match="/host-local/"):
+                _ = bad_boot.mount(bad_held, local_node="mini", darwin=False)
+        finally:
+            bad_held.close()
 
 
-async def test_local_routes_and_status_routes_accept_host_local_aliases(tmp_path: Path) -> None:
+async def test_local_routes_and_status_routes_serve_host_local_only(tmp_path: Path) -> None:
     now = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
     operator = OriginPrincipal(f"operator:{CLUSTER}")
     writes = _compat_writes(tmp_path)
@@ -279,14 +275,10 @@ async def test_local_routes_and_status_routes_accept_host_local_aliases(tmp_path
         "reconcile",
         "operator-scoped",
     ):
-        assert (
-            route_map["POST", f"/host-local/{suffix}"]
-            is route_map["POST", f"/owner-local/{suffix}"]
-        )
+        assert ("POST", f"/host-local/{suffix}") in route_map
+        assert ("POST", f"/owner-local/{suffix}") not in route_map
 
-    roster_owner = await route_map["POST", "/owner-local/roster"](b"{}")
     roster_host = await route_map["POST", "/host-local/roster"](b"{}")
-    assert roster_owner == roster_host
     assert roster_host[0] == 200
 
     op_uuid = UUID(bytes=blake2s(b"hello host-local", digest_size=16).digest(), version=4)
@@ -298,14 +290,11 @@ async def test_local_routes_and_status_routes_accept_host_local_aliases(tmp_path
         }
     ).encode()
     inbox_host = await route_map["POST", "/host-local/inbox"](inbox_payload)
-    inbox_owner = await route_map["POST", "/owner-local/inbox"](inbox_payload)
-    assert inbox_host[0] == 200 and inbox_owner[0] == 200
-    assert json.loads(inbox_host[1])["inbox_id"] == json.loads(inbox_owner[1])["inbox_id"]
+    assert inbox_host[0] == 200
     assert json.loads(inbox_host[1])["inserted"] is True
-    assert json.loads(inbox_owner[1])["inserted"] is False
 
 
-async def test_status_routes_and_operator_wire_accept_host_local_aliases(tmp_path: Path) -> None:
+async def test_status_routes_and_operator_wire_serve_host_local_only(tmp_path: Path) -> None:
     now = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
     writes = _compat_writes(tmp_path)
     status_svc = HostStatusService(
@@ -315,21 +304,12 @@ async def test_status_routes_and_operator_wire_accept_host_local_aliases(tmp_pat
         peer=None,
     )
     status_routes = status_svc.routes()
-    assert await status_routes["POST", "/host-local/status"](b"{}") == await status_routes[
-        "POST", "/owner-local/status"
-    ](b"{}")
-    assert await status_routes["POST", "/host-local/balances"](b"{}") == await status_routes[
-        "POST", "/owner-local/balances"
-    ](b"{}")
-
-    expanded = with_host_local_aliases(
-        {
-            ("POST", "/owner-local/usage"): status_routes["POST", "/owner-local/status"],
-            ("POST", "/owner-local/agents/runtime"): status_routes["POST", "/owner-local/balances"],
-        }
-    )
-    assert ("POST", "/host-local/usage") in expanded
-    assert ("POST", "/host-local/agents/runtime") in expanded
+    assert set(status_routes) == {
+        ("POST", "/host-local/status"),
+        ("POST", "/host-local/balances"),
+    }
+    assert (await status_routes["POST", "/host-local/status"](b"{}"))[0] == 200
+    assert (await status_routes["POST", "/host-local/balances"](b"{}"))[0] == 200
 
     grant = OperatorPeerGrant(
         domain="meiva.operator-peer-grant.v1",
@@ -340,7 +320,7 @@ async def test_status_routes_and_operator_wire_accept_host_local_aliases(tmp_pat
         generation=0,
         actions=("workspace_document", "workspace_files"),
     )
-    assert permits_operator_payload(
+    assert not permits_operator_payload(
         grant, "workspace_files", {"source_item_id": f"owner-doc:{AGENT}:0:to-user"}
     )
     assert permits_operator_payload(
@@ -351,7 +331,7 @@ async def test_status_routes_and_operator_wire_accept_host_local_aliases(tmp_pat
     )
 
 
-async def test_peer_listener_serves_host_local_and_owner_local_routes(
+async def test_peer_listener_serves_host_local_routes_only(
     tmp_path: Path,
     unused_tcp_port_factory: Callable[[], int],
 ) -> None:
@@ -368,9 +348,7 @@ async def test_peer_listener_serves_host_local_and_owner_local_routes(
     )
     status_peer = HostStatusPeer("mini", frozenset(), exchange, lambda: now)
     assert {r.path for r in status_peer.routes()} == {
-        "/owner-local/status-peer",
         "/host-local/status-peer",
-        "/owner-local/balances-peer",
         "/host-local/balances-peer",
     }
 
@@ -392,14 +370,17 @@ async def test_peer_listener_serves_host_local_and_owner_local_routes(
     try:
         async with httpx.AsyncClient(timeout=2.0, trust_env=False) as client:
             await _wait_ready(client, port)
-            for path in ("/owner-local/status-peer", "/host-local/status-peer"):
-                resp = await client.post(f"http://127.0.0.1:{port}{path}", content=b"{}")
-                assert resp.status_code == 200
-                assert resp.json() == {"ok": True}
-            for path in ("/owner-local/host-sync", "/host-local/host-sync"):
-                resp = await client.post(f"http://127.0.0.1:{port}{path}", content=b"{}")
-                assert resp.status_code == 200
-                assert resp.json()["host"] == "mini"
+            resp = await client.post(
+                f"http://127.0.0.1:{port}/host-local/status-peer", content=b"{}"
+            )
+            assert resp.status_code == 200
+            assert resp.json() == {"ok": True}
+            resp = await client.post(f"http://127.0.0.1:{port}/host-local/host-sync", content=b"{}")
+            assert resp.status_code == 200
+            assert resp.json()["host"] == "mini"
+            for legacy in ("/owner-local/status-peer", "/owner-local/host-sync"):
+                resp = await client.post(f"http://127.0.0.1:{port}{legacy}", content=b"{}")
+                assert resp.status_code == 404
     finally:
         stop.set()
         with suppress(asyncio.CancelledError):

@@ -16,7 +16,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import read
 from .birth_fixture import birth_fixture
 
 _TOKEN = "fixture-only-local-token-aaaaaaaaaaaaaaaa"  # noqa: S105
-_RUNTIME = "/owner-local/agents/runtime"
+_RUNTIME = "/host-local/agents/runtime"
 _HOST = "services.agent_runner.agent_host.invocation.host_runtime"
 
 
@@ -71,7 +71,7 @@ async def _assert_roster(
     model: str,
     effort: str | None,
 ) -> None:
-    reply = await client.post("/owner-local/roster", json={})
+    reply = await client.post("/host-local/roster", json={})
     assert reply.status_code == 200, reply.text
     assert reply.json()["agents"][0]["harness"] == harness.value
     assert reply.json()["agents"][0]["host_model"] == {"model": model, "reasoning_effort": effort}
@@ -184,7 +184,7 @@ async def test_owner_conflicts_with_runtime_change_during_an_actual_turn(
         reply = await client.post(_RUNTIME, json={"agent": agent, "override": pin})
         assert reply.status_code == 200, reply.text
         reply = await client.post(
-            "/owner-local/inbox",
+            "/host-local/inbox",
             json={
                 "agent": agent,
                 "operation_key": "node-send-v2:0190a000-0000-4840-8b4d-71db5a30c58f",
@@ -202,7 +202,7 @@ async def test_owner_conflicts_with_runtime_change_during_an_actual_turn(
             await _assert_roster(client, Harness.CLAUDE_CODE, "claude-hot-override", "high")
         finally:
             cancelled = await client.post(
-                "/owner-local/cancel",
+                "/host-local/cancel",
                 json={
                     "agent": agent,
                     "inbox_id": str(reply_inbox),

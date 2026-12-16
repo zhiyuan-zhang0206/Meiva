@@ -14,9 +14,9 @@ from services.agent_runner.agent_host.invocation.host_turn_store import has_publ
 from services.agent_runner.agent_host.invocation.host_turn_types import HostScopeCheck
 
 _IMPORT_ID = re.compile(r"[0-9a-f]{64}")
-_DOC_PREFIXES = ("owner-doc", "host-doc")
-_PRIOR_PREFIXES = ("owner-prior", "host-prior")
-_LIVE_PREFIXES = ("owner-live", "host-live")
+_DOC_PREFIX = "host-doc"
+_PRIOR_PREFIX = "host-prior"
+_LIVE_PREFIX = "host-live"
 type ReplyReader = Callable[[UUID, int], Awaitable[str | None]]
 
 
@@ -33,14 +33,14 @@ class LinkedReply:
         agent = str(self.agent)
         if (
             len(parts) == 4
-            and parts[0] in _DOC_PREFIXES
+            and parts[0] == _DOC_PREFIX
             and parts[1:3] == [agent, str(self.generation)]
         ):
             kind = parts[3]
             if kind in ("to-user", "ongoing"):
                 return await asyncio.to_thread(self._document, workspace, kind)
             return None
-        if parts[0] in _PRIOR_PREFIXES and parts[1:2] == [agent]:
+        if parts[0] == _PRIOR_PREFIX and parts[1:2] == [agent]:
             return await self._prior_text(parts)
         return await self._live_text(parts)
 
@@ -52,7 +52,7 @@ class LinkedReply:
     async def _live_text(self, parts: list[str]) -> str | None:
         if (
             len(parts) != 5
-            or parts[0] not in _LIVE_PREFIXES
+            or parts[0] != _LIVE_PREFIX
             or parts[1:3] != [str(self.agent), str(self.generation)]
             or parts[4] != "1"
             or not parts[3].isascii()

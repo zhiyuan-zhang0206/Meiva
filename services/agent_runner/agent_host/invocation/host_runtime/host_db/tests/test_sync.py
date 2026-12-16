@@ -307,7 +307,7 @@ def test_post_peer_bytes_optional_bearer_and_peer_host_headers() -> None:
     async def _run() -> None:
         transport = httpx.MockTransport(handler)
         async with httpx.AsyncClient(transport=transport) as client:
-            url = httpx.URL("http://10.0.0.10:18282/owner-local/host-sync")
+            url = httpx.URL("http://10.0.0.10:18282/host-local/host-sync")
             _ = await post_peer_bytes(client, url, b"{}", limit=1024)
             _ = await post_peer_bytes(
                 client,
