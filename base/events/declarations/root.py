@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TypedDict
 
-from base.events.vocabulary import EventSpec, audit_event, telemetry_event
+from base.events.vocabulary import EventSpec, telemetry_event
 
 
 class RootHealthTick(TypedDict):
@@ -160,71 +160,6 @@ class RootDiagnostic(TypedDict):
     consecutive_failures: int
 
 
-class RecoveryDrillFailed(TypedDict):
-    """`recovery_drill_failed` payload — the scheduled logical restore drill.
-
-    ``drill`` identifies the recovery path that needs intervention. ``detail``
-    is the bounded failure diagnostic retained in the event stream; it is not a
-    Prometheus measurement or alert grouping key.
-    """
-
-    drill: str
-    detail: str
-
-
-# meiva:note
-# Latest recovery drill outcome gauge: last_run_ok=1 when healthy or superseded by a newer success
-# marker, and 0 when the latest drill failed.
-class RecoveryDrillStatus(TypedDict):
-    drill: str
-    last_run_ok: int
-
-
-class BackupDumpFailed(TypedDict):
-    """`backup_dump_failed` payload — the scheduled daily logical dump.
-
-    ``detail`` is the bounded failure diagnostic retained in the event stream; it
-    is not a Prometheus measurement or alert grouping key. The scheduler attempts
-    a dump once per cluster day, so each event is one day without a new dump.
-    """
-
-    detail: str
-
-
-# meiva:note
-# Latest scheduled logical dump outcome gauge: last_run_ok=1 when healthy or superseded by a newer
-# managed dump on disk, and 0 when the latest dump failed.
-class BackupDumpStatus(TypedDict):
-    last_run_ok: int
-
-
-class HealthProbeFailing(TypedDict):
-    """`health_probe_failing` payload — cli/commands/cluster/health.py.
-
-    One row per failed check in an unhealthy probe run, repeated on every run
-    while the condition holds. ``check`` names the failed check (the Grafana
-    grouping key); ``failure_class`` is the probe's reading of the cause
-    (``code`` / ``environment`` / ``maintenance``); ``message`` is the bounded
-    diagnostic and not a grouping key.
-    """
-
-    check: str
-    failure_class: str
-    message: str
-
-
-class HealthProbeRan(TypedDict):
-    """`health_probe_ran` payload — cli/commands/cluster/health.py.
-
-    One row per completed probe run, healthy or not: the probe's own heartbeat,
-    so its absence (not any failure) is the signal that the probe stopped
-    running. ``unhealthy_checks`` counts the run's failed checks (0 for a
-    healthy run).
-    """
-
-    unhealthy_checks: int
-
-
 # meiva:note
 # `service_start_unready` payload — cli/commands/lifecycle/start/__init__.py.
 #
@@ -232,19 +167,6 @@ class HealthProbeRan(TypedDict):
 # `meiva start` (the start does not fail on it).
 class ServiceStartUnready(TypedDict):
     service: str
-
-
-class BootRetriesExhausted(TypedDict):
-    """`boot_retries_exhausted` payload — cli/start_intent.py.
-
-    The OS boot job (`meiva start --boot`) spent its attempt budget
-    (`base.host.system.boot_policy`): ``attempts`` boot starts failed and the last
-    one exited ``exit_code``. The scheduler is no longer asked to retry; the cause
-    is in the boot log and an operator runs `meiva start`.
-    """
-
-    attempts: int
-    exit_code: int
 
 
 # meiva:note
@@ -282,30 +204,6 @@ class ConvergeFileOverwritten(TypedDict):
     path: str
     key: str
     surface: str
-
-
-# meiva:note
-# One row per batch of unit-state requests a CLI process is about to send to
-# meiva-root, written before the first request leaves the process so a request
-# that hangs or fails still names its caller. `caller` is the block the wire
-# carries (CallerPayload), so the audit row and the root's intent record name
-# the same pid, argv and host.
-# meiva:link base/native_process/root_control/docs/lifecycle-caller.md
-class LifecycleRequest(TypedDict):
-    verb: str
-    units: list[str]
-    operation_id: str | None
-    caller: dict[str, object]
-    head_sha: str | None
-
-
-class LifecycleResult(TypedDict):
-    verb: str
-    units: list[str]
-    outcome: str
-    seconds: float
-    operation_id: str | None
-    head_sha: str | None
 
 
 EVENTS: dict[str, EventSpec] = {
@@ -457,89 +355,12 @@ EVENTS: dict[str, EventSpec] = {
         payload=RootHealthTick,
         tier="noise",
     ),
-    "postgres_stop_escalated": telemetry_event(
-        "postgres_stop_escalated",
-        "a Postgres fast shutdown did not finish within its budget and was ended by an "
-        "immediate shutdown plus a SIGKILL of the leftover descendants (usually a hung "
-        "archive command)",
-        tier="anomaly",
-        site=(
-            "cli/commands/data_plane/stop_waits.py:report_postgres_stop_escalation "
-            'telemetry.emit("telemetry", ...)'
-        ),
-    ),
-    "backup_dump_failed": telemetry_event(
-        "backup_dump_failed",
-        "the scheduled daily logical dump failed; it is not attempted again before the next backup hour",
-        payload=BackupDumpFailed,
-        tier="anomaly",
-        site="services/backup/scheduler/daemon.py:backup_loop (positional emit)",
-    ),
-    "backup_dump_status": telemetry_event(
-        "backup_dump_status",
-        "latest scheduled logical dump outcome gauge (last_run_ok=1 healthy, 0 failed)",
-        payload=BackupDumpStatus,
-        tier="noise",
-        site="services/backup/scheduler/daemon.py:_emit_dump_status",
-    ),
-    "recovery_drill_failed": telemetry_event(
-        "recovery_drill_failed",
-        "scheduled logical restore drill failed",
-        payload=RecoveryDrillFailed,
-        tier="anomaly",
-        site=("services/backup/scheduler/daemon.py:run_due_local_dump_restore (positional emit)"),
-    ),
-    "recovery_drill_status": telemetry_event(
-        "recovery_drill_status",
-        "latest scheduled recovery drill outcome gauge (last_run_ok=1 healthy, 0 failed)",
-        payload=RecoveryDrillStatus,
-        tier="noise",
-        site="services/backup/scheduler/daemon.py:_emit_restore_status",
-    ),
-    "health_probe_failing": telemetry_event(
-        "health_probe_failing",
-        "the cluster health probe found a failing check; repeated on every unhealthy run",
-        payload=HealthProbeFailing,
-        tier="anomaly",
-        site="cli/commands/cluster/health.py:_report_failing telemetry.emit",
-    ),
-    "health_probe_ran": telemetry_event(
-        "health_probe_ran",
-        "the cluster health probe completed a run, healthy or not (its own heartbeat)",
-        payload=HealthProbeRan,
-        site="cli/commands/cluster/health.py:_report_ran telemetry.emit",
-    ),
     "service_start_unready": telemetry_event(
         "service_start_unready",
         "a non-critical service missed its readiness window at meiva start",
         payload=ServiceStartUnready,
         tier="anomaly",
         site="cli/commands/probe.py:report_non_critical_unready_services telemetry.emit",
-    ),
-    "boot_retries_exhausted": telemetry_event(
-        "boot_retries_exhausted",
-        "the boot-time meiva start failed through its whole attempt budget and is no longer retried",
-        payload=BootRetriesExhausted,
-        tier="anomaly",
-        site="cli/start_intent.py:run_boot_attempt telemetry.emit",
-    ),
-    "lifecycle_request": audit_event(
-        "lifecycle_request",
-        "a CLI process asked meiva-root to change unit state — the verb, the units and the "
-        "caller block (pid/argv/host/operation), recorded when the request is sent rather than "
-        "when it succeeds, so an operator stop or start is attributable after the fact",
-        payload=LifecycleRequest,
-        site="cli/database/lifecycle_audit.py:_record record_audit_reported",
-    ),
-    "lifecycle_result": audit_event(
-        "lifecycle_result",
-        "the operator command that asked meiva-root to change unit state finished — the verb, "
-        "the units, its outcome and how long it held — recorded after the last "
-        "request settled, so a stop that nothing restarted is bracketed by facts (a request "
-        "with no clean result, or a result whose head_sha equals the next start's) instead of "
-        "being inferred from log absence",
-        payload=LifecycleResult,
-        site="cli/database/lifecycle_audit.py:_record_result record_audit_reported",
     ),
     "throwaway_pg_reap": telemetry_event(
         "throwaway_pg_reap",

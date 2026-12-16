@@ -138,8 +138,8 @@ def test_a_state_verb_without_a_caller_is_refused_before_dialing(tmp_path: Path)
 # older root rejects a caller block carrying an unknown key outright — `unknown = set(values) -
 # _CALLER_FIELDS` then `raise ProtocolError` — so a NEW command client meeting the root process
 # the previous release left running would fail the command itself, not merely lose attribution.
-# The trio therefore never leaves the host: `cli.database.lifecycle_audit` reads it from the
-# command's own environment when it writes the audit row.
+# The trio therefore never leaves the host: the operator command that wrote the audit row read it
+# from its own environment.
 def test_the_caller_block_names_no_field_an_older_root_would_reject() -> None:
     environ = {
         "MEIVA_OPERATION_ID": "op-1",

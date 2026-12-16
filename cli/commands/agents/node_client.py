@@ -193,15 +193,16 @@ def select_agent_mode(
 def discover_node_token(
     env: Mapping[str, str], *, user_home: Path, shared: Path = Path("/Users/Shared")
 ) -> Path | None:
-    if not (home_from_env(env, user_home=user_home) / "run/meiva-root/stand-down.json").is_file():
-        return None
     configured = env.get("MEIVA_NODE_HOME")
     if configured:
         home = user_home / configured[2:] if configured.startswith("~/") else Path(configured)
         return _usable_token(home / "node-gateway.token")
-    standard = _usable_token(user_home / ".meiva-node/node-gateway.token")
-    if standard is not None:
-        return standard
+    for candidate in (
+        home_from_env(env, user_home=user_home) / "host/node-gateway.token",
+        user_home / ".meiva-node/node-gateway.token",
+    ):
+        if (standard := _usable_token(candidate)) is not None:
+            return standard
     mounted = [
         token
         for path in shared.glob(

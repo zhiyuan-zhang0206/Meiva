@@ -25,11 +25,6 @@ class Signal(NamedTuple):
 
 
 SIGNALS: dict[str, Signal] = {
-    "meiva-ops-health-probe-warning": Signal("health_probe_failing", "3m", "warning"),
-    "meiva-ops-health-probe-error": Signal("health_probe_failing", "10m", "error"),
-    "meiva-ops-health-probe-silent": Signal("health_probe_ran", "0m", "error"),
-    "meiva-ops-service-start-unready": Signal("service_start_unready", "0m", "warning"),
-    "meiva-ops-boot-retries-exhausted": Signal("boot_retries_exhausted", "0m", "error"),
     "meiva-ops-schedule-verify-failed": Signal("schedule_verify_failed", "0m", "error"),
     "meiva-ops-plugin-collector-silent": Signal("plugin_collector_cycle", "5m", "warning"),
     "meiva-ops-machine-offline-warning": Signal("machine_probe_failed", "3m", "warning"),
@@ -39,17 +34,6 @@ SIGNALS: dict[str, Signal] = {
     "meiva-ops-exec-child-boot-failed": Signal("exec_child_boot_failed", "0s", "warning"),
     "meiva-ops-delivery-stalled": Signal("delivery_stalled", "1m", "warning"),
     "meiva-ops-db-pool-acquire-slow": Signal("db_pool_acquire_slow", "2m", "warning"),
-    "meiva-ops-root-unit-restart-failed": Signal("root_unit_failure_state", "0m", "error"),
-    "meiva-ops-root-unit-absent": Signal("root_unit_failure_state", "0m", "error"),
-    "meiva-ops-root-unit-breaker-open": Signal("root_unit_failure_state", "0m", "critical"),
-    "meiva-ops-root-unit-not-revivable": Signal("root_unit_not_revivable", "0m", "error", 1),
-    "meiva-ops-root-unit-stop-escalated": Signal("root_unit_stop_escalated", "0m", "error"),
-    "meiva-ops-root-diagnostic-venv": Signal("root_diagnostic", "0m", "warning", 0),
-    # meiva:note
-    # The no-verdict debounce: one diagnostic sample per 60s, so three rounds is the three-minute
-    # window the query carries, and a single round of "no verdict" is not worth an alert (2026-10-27).
-    "meiva-ops-root-diagnostic-no-verdict": Signal("root_diagnostic", "0m", "warning", 2),
-    "meiva-ops-root-diagnostic-browser-reach": Signal("root_diagnostic", "0m", "warning", 2),
     # meiva:note
     # Five events the 2026-11-06 audit found declared and unheard. They sit in the
     # group because each is "one occurrence is the signal", and none of them reads `service_name`:
@@ -136,34 +120,11 @@ def test_the_agent_host_down_window_is_shorter_than_its_debounce() -> None:
     assert node["relativeTimeRange"]["from"] == int(window) * 60
 
 
-def test_the_health_rules_label_their_check_for_routing_and_the_window_silence() -> None:
-    for uid in ("meiva-ops-health-probe-warning", "meiva-ops-health-probe-error"):
-        assert "sum by (attributes_check)" in _query(_rules()[uid])
-
-
-def test_the_probe_dead_man_fires_on_an_absent_heartbeat() -> None:
-    rule = _rules()["meiva-ops-health-probe-silent"]
-    assert "absent_over_time(" in _query(rule)
-    assert rule["labels"]["metric"] == "health_probe_silent"
-
-
-def test_the_warning_and_error_tiers_of_one_outage_share_a_query() -> None:
-    for warning, error in (("meiva-ops-health-probe-warning", "meiva-ops-health-probe-error"),):
-        assert _query(_rules()[warning]) == _query(_rules()[error])
-
-
 def test_grafana_owns_five_minute_recovery_and_missing_series_grace() -> None:
     for rule in _rules().values():
         assert rule["keepFiringFor"] == "5m"
         assert rule["missing_series_evals_to_resolve"] == 6
         assert "keep_firing_for" not in rule
-
-
-@pytest.mark.parametrize("diagnostic", ["venv", "browser-reach"])
-def test_root_diagnostics_keep_the_machine_identity(diagnostic: str) -> None:
-    rule = _rules()["meiva-ops-root-diagnostic-" + diagnostic]
-    assert "by (machine)" in _query(rule)
-    assert "{{ $labels.machine }}" in rule["annotations"]["summary"]
 
 
 def test_collector_silence_reads_all_service_identities_and_both_cycle_outcomes() -> None:

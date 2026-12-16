@@ -9,8 +9,6 @@ from typing import Literal
 
 METRIC_DISPOSITION: dict[str, dict[str, Literal["counter", "histogram", "gauge"]]] = {
     "agent_registry": {"max_id": "gauge"},
-    "alerts": {"last_ingest_timestamp_seconds": "gauge"},
-    "backup_dump_status": {"last_run_ok": "gauge"},
     "checkpoint_table_sizes": {
         "blobs_bytes": "gauge",
         "checkpoints_bytes": "gauge",
@@ -24,7 +22,6 @@ METRIC_DISPOSITION: dict[str, dict[str, Literal["counter", "histogram", "gauge"]
     "gateway_latency": {"count": "counter"},
     "llm_usage": {"latency_ms": "histogram"},
     "memory_search_stats": {"last_save_seconds": "gauge", "rows": "gauge"},
-    "recovery_drill_status": {"last_run_ok": "gauge"},
     "retryable_scan": {"oldest_pending_age_seconds": "gauge", "skipped": "counter"},
     "root_health_expected": {"expected_since_timestamp_seconds": "gauge"},
     "root_health_tick": {"last_tick_timestamp_seconds": "gauge"},
@@ -98,8 +95,6 @@ def select_metric_attributes(
     """Select the dimensions Grafana uses. The source collector stamps machine."""
     if event_name in {"event_log_drop", "retryable_scan"}:
         return _queue_metric_attributes(event_name, process, attributes)
-    if event_name == "recovery_drill_status" and attributes.get("drill") == "logical_dump":
-        return {"drill": "logical_dump"}
     if event_name == "claude_auth_keepalive_round" and attributes.get("status") == "failed":
         reason = attributes.get("reason")
         if isinstance(reason, str):

@@ -305,51 +305,6 @@ def test_memory_search_rows_rules() -> None:
             assert "50k" in description
 
 
-def test_recovery_drill_failure_rule_is_immediate_and_names_the_drill() -> None:
-    rules = {r["uid"]: r for r in load_rules()}
-    rule = rules["meiva-ops-recovery-drill-failed"]
-
-    assert rule_query_exprs(rule, "loki") == []
-    assert rule_query_exprs(rule, "prometheus") == [
-        "min by (drill) (meiva_recovery_drill_status_last_run_ok_ratio)"
-    ]
-    assert rule["for"] == "0m"
-    assert rule["noDataState"] == "OK"
-    assert rule["execErrState"] == "OK"
-    assert threshold_params(rule) == [[1]]
-    threshold = next(d for d in rule["data"] if d["model"].get("type") == "threshold")
-    assert threshold["model"]["conditions"][0]["evaluator"]["type"] == "lt"
-    assert rule["labels"] == {
-        "severity": "error",
-        "ruleUID": "meiva-ops-recovery-drill-failed",
-        "metric": "recovery_drill_failure",
-        "team": "meiva-ops",
-    }
-    assert "{{ $labels.drill }}" in rule["annotations"]["summary"]
-
-
-def test_backup_dump_failure_rule_reads_last_run_ok_gauge() -> None:
-    rules = {r["uid"]: r for r in load_rules()}
-    rule = rules["meiva-ops-backup-dump-failed"]
-
-    assert rule_query_exprs(rule, "loki") == []
-    assert rule_query_exprs(rule, "prometheus") == [
-        "min(meiva_backup_dump_status_last_run_ok_ratio)"
-    ]
-    assert rule["for"] == "0m"
-    assert rule["noDataState"] == "OK"
-    assert rule["execErrState"] == "OK"
-    assert threshold_params(rule) == [[1]]
-    threshold = next(d for d in rule["data"] if d["model"].get("type") == "threshold")
-    assert threshold["model"]["conditions"][0]["evaluator"]["type"] == "lt"
-    assert rule["labels"] == {
-        "severity": "error",
-        "ruleUID": "meiva-ops-backup-dump-failed",
-        "metric": "backup_dump_failure",
-        "team": "meiva-ops",
-    }
-
-
 def test_tempo_backend_down_rule_tracks_the_remote_scrape() -> None:
     rules = {r["uid"]: r for r in load_rules()}
     rule = rules["meiva-ops-tempo-backend-down"]

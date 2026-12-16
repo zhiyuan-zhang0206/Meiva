@@ -27,8 +27,6 @@ from cli.commands.observability.tests.converge_otel_collector.collector_harness 
     collector_unit as collector_unit,
 )
 from cli.commands.observability.tests.observability_inputs import TELEMETRY_TOKEN, observability
-from cli.database import OperatorDatabaseFactory
-from cli.database.tests.cli_tests import operator_database as operator_database
 from cli.database.tests.command_inputs import command_runtime as command_runtime
 
 RELAY_EXPORTERS = ("otlphttp/tempo", "otlphttp/loki", "otlphttp/prometheus")
@@ -241,15 +239,10 @@ def test_a_split_topology_fails_closed_when_its_ingress_identity_is_incomplete(
     [pytest.param(None, id="unconfigured"), pytest.param(HYBRID, id="hybrid")],
 )
 def test_a_unit_that_consumes_a_remote_observatory_relays_every_signal_to_its_single_ingress(
-    db_url: str,
-    collector_unit: CollectorUnit,
-    operator_database: OperatorDatabaseFactory,
-    roles: frozenset[str] | None,
+    collector_unit: CollectorUnit, roles: frozenset[str] | None
 ) -> None:
     config = collector_unit.render(
-        roles,
-        observability=observability(observability_url="http://10.0.0.46"),
-        database_factory=operator_database,
+        roles, observability=observability(observability_url="http://10.0.0.46")
     )
 
     bearer = _bearer(collector_unit)
@@ -265,13 +258,11 @@ def test_a_unit_that_consumes_a_remote_observatory_relays_every_signal_to_its_si
 
 
 def test_a_remote_observatory_without_a_telemetry_token_cannot_authenticate_its_relay(
-    db_url: str, collector_unit: CollectorUnit, operator_database: OperatorDatabaseFactory
+    collector_unit: CollectorUnit,
 ) -> None:
     collector_unit.retract_token()
 
     with pytest.raises(RuntimeError, match="telemetry token"):
         collector_unit.render(
-            HYBRID,
-            observability=observability(observability_url="http://10.0.0.46"),
-            database_factory=operator_database,
+            HYBRID, observability=observability(observability_url="http://10.0.0.46")
         )

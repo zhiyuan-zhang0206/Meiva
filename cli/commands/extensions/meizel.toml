@@ -1,4 +1,4 @@
-exports = ["external_skills.py", "materialize.py", "memory.py", "parsers", "plugins.py", "skill.py", "skills_sync.py"]
+exports = ["external_skills.py", "memory.py", "parsers", "plugins.py", "skill.py", "skills_sync.py"]
 
 [uses]
 "external_skills.py" = ["external_skill_host"]
@@ -9,7 +9,7 @@ exports = ["external_skills.py", "materialize.py", "memory.py", "parsers", "plug
 "plugins.py" = ["_claude_code_plugin.py", "_manifest_gate.py", "_pkg_source.py", "plans", "skill_package.py", "skills_sync.py"]
 "skill.py" = ["_manifest_gate.py", "_pkg_source.py", "plans", "skill_package.py", "skills_sync.py"]
 "skills_sync.py" = ["plans", "skill_package.py"]
-"tests" = ["_pkg_source.py", "external_skill_host", "external_skills.py", "materialize.py", "mcp.py", "packages", "plans", "plugins.py", "plugins_inspect.py", "skill.py", "skill_package.py", "skills_sync.py"]
+"tests" = ["_pkg_source.py", "external_skill_host", "external_skills.py", "mcp.py", "packages", "plans", "plugins.py", "plugins_inspect.py", "skill.py", "skill_package.py", "skills_sync.py"]
 
 [external]
 "_plugin_scaffold.py" = "loads discovered plugins, built-in or user-installed; core does not depend on them"

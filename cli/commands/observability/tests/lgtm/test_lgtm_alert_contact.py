@@ -275,9 +275,11 @@ def test_agent_policy_example_preserves_the_builtin_policy() -> None:
     (receiver,) = agent_receiver["receivers"]
     assert receiver["disableResolveMessage"] is False
     assert receiver["settings"]["url"] == "$__env{MEIVA_ALERTS_WEBHOOK_URL}/agents/1234"
-    assert example["policies"][0]["routes"].pop(0) == {
-        "receiver": agent_receiver["name"],
-        "object_matchers": [["severity", "=~", "critical|error"]],
-        "continue": True,
-    }
+    assert example["policies"][0].pop("routes") == [
+        {
+            "receiver": agent_receiver["name"],
+            "object_matchers": [["severity", "=~", "critical|error"]],
+            "continue": True,
+        }
+    ]
     assert example == default

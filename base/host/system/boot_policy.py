@@ -35,8 +35,7 @@ dependency, an unreachable gateway that never comes back) must not be hidden
 behind an endless restart loop, and meiva-root already gives each service a
 finite restart budget; the boot job is the same kind of supervisor and gets the
 same kind of bound. Ten attempts cover about ten minutes of ordinary boot-time
-dependency lag. The failing attempt that spends the budget emits
-`boot_retries_exhausted` (alert `meiva-ops-boot-retries-exhausted`) and leaves the
+dependency lag. The failing attempt that spends the budget leaves the
 cause in the boot log; a human then runs `meiva start`. The first successful start
 ends the boot attempt; later service health belongs to meiva-root. Repeating start
 reconciles persisted identity and owned services; it must not replace a healthy

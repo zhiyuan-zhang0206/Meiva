@@ -36,8 +36,6 @@ _EXPECTED_UIDS = {
     "meiva-ops-retryable-scan-backlog",
     "meiva-ops-claude-keepalive-failed",
     "meiva-ops-claude-keepalive-expiring",
-    "meiva-ops-alert-pipeline-watchdog",
-    "meiva-ops-alert-pipeline-silent",
     "meiva-ops-grafana-rule-evaluation-failed",
     "meiva-ops-warning-error-spike",
     "meiva-ops-llm-rate-limit",
@@ -48,7 +46,6 @@ _EXPECTED_UIDS = {
     "meiva-ops-events-freshness",
     "meiva-ops-events-low-water",
     "meiva-ops-gateway-metrics-silent",
-    "meiva-ops-root-health-stale",
     "meiva-ops-checkpoint-blobs-freshness",
     "meiva-ops-checkpoint-blobs-growth",
     "meiva-ops-inbound-consumed-unknown",
@@ -80,8 +77,6 @@ _EXPECTED_UIDS = {
     "meiva-ops-prom-too-old-samples",
     "meiva-ops-memory-search-rows-warning",
     "meiva-ops-memory-search-rows-critical",
-    "meiva-ops-recovery-drill-failed",
-    "meiva-ops-backup-dump-failed",
     "meiva-ops-tempo-backend-down",
     "meiva-ops-schedule-process-lost",
     "meiva-ops-schedule-stalled",
@@ -227,22 +222,6 @@ def test_gateway_metrics_silence_rule_uses_heartbeat_counter() -> None:
     assert rule_query_exprs(rule, "prometheus") == [
         "absent_over_time(meiva_gateway_latency_count_total[5m])"
     ]
-    assert threshold_params(rule) == [[0]]
-    assert rule["for"] == "5m"
-    assert rule["noDataState"] == "OK"
-    assert rule["execErrState"] == "OK"
-
-
-def test_root_health_tick_staleness_tracks_each_recent_root_home() -> None:
-    rules = {r["uid"]: r for r in load_rules()}
-    rule = rules["meiva-ops-root-health-stale"]
-    expr = rule_query_exprs(rule, "prometheus")[0]
-    assert "meiva_root_health_tick_last_tick_timestamp_seconds" in expr
-    assert "max_over_time" in expr
-    assert "meiva_root_health_expected_expected_since_timestamp_seconds[24h]" in expr
-    assert "[3m]" in expr
-    assert "unless on(machine, home_id, process)" in expr
-    assert "max by (machine, home_id, process)" in expr
     assert threshold_params(rule) == [[0]]
     assert rule["for"] == "5m"
     assert rule["noDataState"] == "OK"
@@ -400,32 +379,6 @@ def test_inbound_consumed_unknown_rule_counts_the_event_over_15m() -> None:
         "metric": "inbound_consumed_unknown",
         "team": "meiva-ops",
     }
-
-
-# meiva:note
-# The dead-man pair is judged as a pair: the watchdog's period (5m, its route's
-# repeat_interval) is the N the silence rule multiplies by three, and the gauge it
-# reads is the one the gateway's alert webhook refreshes. Pinning only one half lets the
-# other drift into a switch that never fires -- or fires on a quiet night. The silent
-# rule's no-data state stays OK because the gauge rides the gateway's own OTLP push: a
-# stopped gateway takes it along, so absence would report the gateway (the metrics-silent
-# rule's subject) and would page on every collector restart and fresh install.
-def test_alert_pipeline_watchdog_and_silence_rule_agree_on_the_period() -> None:
-    rules = {rule["uid"]: rule for rule in load_rules()}
-    watchdog = rules["meiva-ops-alert-pipeline-watchdog"]
-    silent = rules["meiva-ops-alert-pipeline-silent"]
-    assert watchdog["labels"]["metric"] == "alert_pipeline_watchdog"
-    assert watchdog["labels"]["notify_im"] == "false"
-    assert watchdog["for"] == "0m"
-    assert rule_query_exprs(watchdog, "prometheus") == ["vector(1)"]
-    assert silent["labels"]["metric"] == "alert_pipeline_silent"
-    assert rule_query_exprs(silent, "prometheus") == [
-        "time() - max(meiva_alerts_last_ingest_timestamp_seconds)"
-    ]
-    assert silent["noDataState"] == "OK"
-    assert silent["execErrState"] == "OK"
-    (threshold,) = threshold_params(silent)
-    assert threshold == [900]
 
 
 # meiva:note

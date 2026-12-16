@@ -36,9 +36,9 @@ def test_canary_distinguishes_browser_failure_from_unknown(
 
 # meiva:note
 # The canary answers *about the browser*, never "no verdict": its own timeout is a finding (DOWN
-# when the host path answered, UNAVAILABLE when the host baseline failed too). That is why
-# `meiva-ops-root-diagnostic-browser-reach` reads down/unavailable/port-taken over a 16-minute window
-# — three samples at its 300s cadence — and excludes INCONCLUSIVE entirely. A diagnostic that could
+# when the host path answered, UNAVAILABLE when the host baseline failed too). That is why the
+# retired browser-reach rule read down/unavailable/port-taken over a 16-minute window (three
+# samples at its 300s cadence) and excluded INCONCLUSIVE entirely. A diagnostic that could
 # answer without a verdict would need a no-verdict window matched to that cadence, so the vocabulary
 # is pinned here rather than left to a comment (2026-10-27, an earlier task).
 @pytest.mark.parametrize("outcome", ["ok", "timeout", "error", "skip"])

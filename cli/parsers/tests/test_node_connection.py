@@ -15,7 +15,7 @@ def test_explicit_connection_wins(tmp_path: Path) -> None:
     assert parse_args(argv).node_config == Path("explicit.json")
 
 
-def test_environment_connection_is_used_without_stand_down(tmp_path: Path) -> None:
+def test_environment_connection_is_used(tmp_path: Path) -> None:
     argv = ["agents", "timeline", "0190a000-0000-7bfc-84bd-d69b4186f240", "--after-id", "2"]
     selected = node_connection(
         argv, {"MEIVA_NODE_CLIENT_CONFIG": "~/node.json"}, user_home=tmp_path
@@ -31,15 +31,9 @@ def test_environment_connection_is_used_without_stand_down(tmp_path: Path) -> No
     "argv",
     [["ls"], ["timeline", "2"], ["send", "2", "hello", "--source", "user", "--new-operation"]],
 )
-def test_stood_down_host_uses_local_node(tmp_path: Path, argv: list[str]) -> None:
-    legacy = tmp_path / "legacy"
-    marker = legacy / "run/meiva-root/stand-down.json"
-    marker.parent.mkdir(parents=True)
-    _ = marker.write_text("{}")
-    token = tmp_path / "node-gateway.token"
-    _ = token.write_text("a" * 40)
-    token.chmod(0o600)
-    env = {"MEIVA_HOME": str(legacy), "MEIVA_NODE_HOME": str(tmp_path)}
+def test_a_configured_node_home_uses_local_node(tmp_path: Path, argv: list[str]) -> None:
+    token = _token(tmp_path / "node-gateway.token")
+    env = {"MEIVA_NODE_HOME": str(tmp_path)}
 
     command = ["agents", *argv]
     assert node_connection(command, env, user_home=tmp_path) == (command, token)
@@ -49,26 +43,30 @@ def test_stood_down_host_uses_local_node(tmp_path: Path, argv: list[str]) -> Non
 
 
 def test_no_node_token_retains_legacy_dispatch(tmp_path: Path) -> None:
-    marker = tmp_path / ".meiva/run/meiva-root/stand-down.json"
-    marker.parent.mkdir(parents=True)
-    marker.touch()
     env = {"MEIVA_NODE_HOME": str(tmp_path)}
     argv = ["agents", "ls"]
     assert node_connection(argv, env, user_home=tmp_path) is None
     assert parse_args(argv).func.__name__ == "_h_agents_ls"
 
 
-def test_standard_token_requires_stand_down(tmp_path: Path) -> None:
-    token = tmp_path / ".meiva-node/node-gateway.token"
-    token.parent.mkdir()
-    _ = token.write_text("a" * 40)
-    token.chmod(0o600)
+def _token(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _ = path.write_text("a" * 40)
+    path.chmod(0o600)
+    return path
+
+
+def test_the_standard_node_home_token_is_found(tmp_path: Path) -> None:
+    token = _token(tmp_path / ".meiva-node/node-gateway.token")
     argv = ["agents", "ls"]
-    assert node_connection(argv, {}, user_home=tmp_path) is None
-    marker = tmp_path / ".meiva/run/meiva-root/stand-down.json"
-    marker.parent.mkdir(parents=True)
-    marker.touch()
     assert node_connection(argv, {}, user_home=tmp_path) == (argv, token)
+
+
+def test_the_agent_host_home_token_wins_over_the_standard_node_home(tmp_path: Path) -> None:
+    host = _token(tmp_path / ".meiva/host/node-gateway.token")
+    _ = _token(tmp_path / ".meiva-node/node-gateway.token")
+    argv = ["agents", "ls"]
+    assert node_connection(argv, {}, user_home=tmp_path) == (argv, host)
 
 
 def test_explicit_node_config_on_unsupported_command_remains_an_error() -> None:

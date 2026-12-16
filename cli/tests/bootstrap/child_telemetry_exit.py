@@ -34,7 +34,11 @@ def dispatch(args: argparse.Namespace) -> int:
             telemetry.init_telemetry(
                 home=resolve_meiva_home(), process="cli-health-probe", pipeline=args.producer()
             )
-            telemetry.emit("telemetry", "health_probe_ran", attributes={"unhealthy_checks": 0})
+            telemetry.emit(
+                "telemetry",
+                "schedule_verify_failed",
+                attributes={"checked": 0, "red": 0, "tool_error": None, "detail": ""},
+            )
             time.sleep(HOLD_S)
         if sys.argv[1] == "exception":
             raise RuntimeError("handler failure")

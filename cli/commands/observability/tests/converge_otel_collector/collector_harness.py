@@ -22,7 +22,6 @@ from typing import NoReturn
 import pytest
 import yaml
 
-from base.agents.context.clients import DatabaseFactory
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.deploy.release.collector import plan as collector_plan
 from base.host.boundary.json_values import is_object_dict, is_object_list
@@ -173,7 +172,6 @@ class CollectorUnit:
         host: str = "10.0.0.10",
         observability: ObservabilityConfig | None = None,
         data_plane: DataPlaneInputs | None = None,
-        database_factory: DatabaseFactory = never_dialed,
     ) -> str:
         self.machine.set(host=host)
         rendered = oc.generate_config(
@@ -184,7 +182,6 @@ class CollectorUnit:
                 observability=observability or observability_inputs.observability(),
                 data_plane=data_plane or observability_inputs.data_plane(),
             ),
-            database_factory=database_factory,
             machine=self.machine,
         )
         assert _UNFILLED_PLACEHOLDER.search(rendered) is None
@@ -199,16 +196,9 @@ class CollectorUnit:
         host: str = "10.0.0.10",
         observability: ObservabilityConfig | None = None,
         data_plane: DataPlaneInputs | None = None,
-        database_factory: DatabaseFactory = never_dialed,
     ) -> ConfigMapping:
         return config_of(
-            self.text(
-                roles,
-                host=host,
-                observability=observability,
-                data_plane=data_plane,
-                database_factory=database_factory,
-            )
+            self.text(roles, host=host, observability=observability, data_plane=data_plane)
         )
 
     # meiva:note
@@ -233,7 +223,6 @@ class CollectorUnit:
                 observability=observability or observability_inputs.observability(),
                 data_plane=data_plane or observability_inputs.data_plane(),
             ),
-            database_factory=never_dialed,
             machine=self.machine,
             timers=self.runtime.timers,
             open_url=self.open_url,

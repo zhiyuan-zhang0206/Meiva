@@ -72,10 +72,6 @@ def test_state_alert_gauges_payload_and_metric_dispositions() -> None:
     from base.events.contract import payload_keys
     from base.telemetry.otlp.telemetry_otlp import METRIC_DISPOSITION
 
-    assert payload_keys("backup_dump_status") == ("last_run_ok",)
-    assert METRIC_DISPOSITION["backup_dump_status"]["last_run_ok"] == "gauge"
-    assert payload_keys("recovery_drill_status") == ("drill", "last_run_ok")
-    assert METRIC_DISPOSITION["recovery_drill_status"]["last_run_ok"] == "gauge"
     assert payload_keys("schedule_manager_state") == (
         "stalled",
         "process_lost",

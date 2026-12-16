@@ -95,7 +95,7 @@ def test_a_venv_leg_that_outlives_the_deadline_is_inconclusive_not_down(tmp_path
 # A leg the host could not even start is the busy-host shape this check has to survive: the binary
 # resolves but does not exec (EAGAIN/ENOMEM under load, ENOENT for a moved interpreter), which is
 # "never read", so the check answers INCONCLUSIVE and the run of those samples — three rounds in
-# three minutes — is what `meiva-ops-root-diagnostic-no-verdict` reports (2026-10-27, an earlier task).
+# three minutes — is what the retired no-verdict rule reported (2026-10-27, an earlier task).
 def test_a_venv_leg_the_host_could_not_start_is_no_verdict(tmp_path: Path) -> None:
     environment = _fake_uv(_fake_checkout(tmp_path), "exit 0")
     unstartable = tmp_path / "uv"
@@ -117,9 +117,9 @@ def test_a_venv_leg_the_host_could_not_start_is_no_verdict(tmp_path: Path) -> No
 
 # meiva:note
 # A no-verdict sample neither resolves nor multiplies the episode it belongs to: it extends the
-# streak, it never reaches the alert reporter, and it reports at INFO. The rows are what
-# `meiva-ops-root-diagnostic-no-verdict` counts, so a host that stays too busy to measure for three
-# rounds is still reported — the failure rules stay quiet, the run itself does not (2026-10-27).
+# streak, it never reaches the alert reporter, and it reports at INFO, so a host that stays too busy
+# to measure for three rounds is still reported: the failure rules stay quiet, the run itself does
+# not (2026-10-27).
 async def test_consecutive_no_verdict_rounds_are_reported_without_a_verdict(
     loguru_records: LogRecords,
 ) -> None:
