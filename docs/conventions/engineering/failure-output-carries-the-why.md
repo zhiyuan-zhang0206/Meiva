@@ -91,8 +91,8 @@ assert child.returncode == 3, (
 
 ### Counter-example: the same day, one file over
 
-`base/agents/history/tests/test_checkpoint_postgres_walks.py` (`#7919`) pins a real refusal — a
-checkpoint-postgres release that changes the private surface must refuse at saver construction — but
+A checkpoint-saver test file (`#7919`) pins a real refusal — a
+checkpoint-saver release that changes the private surface must refuse at saver construction — but
 stated it as `pytest.raises(RuntimeError, match="stage-2 row changed")`. Delete the refusal and the
 report is `DID NOT RAISE <class 'RuntimeError'>`: no behaviour, no motive, no consequence.
 
@@ -104,7 +104,7 @@ first application, not an exception to it.
 
 ### When the behaviour cannot be asserted without breaking another rule
 
-`base/cluster/postgres.py::boot_id` returns the boot scope a receipt is compared against. Until
+A `boot_id` helper returns the boot scope a receipt is compared against. Until
 2026-10-31 (`a979b0315`) it began with a platform read whose only job was to refuse an unsupported
 system; the read was removed as a duplicate — `native_boot_id()` refuses there
 (`base/native_process/kernel_identity.py`) — and the refusal therefore still holds, one layer down.

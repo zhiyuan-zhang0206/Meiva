@@ -42,7 +42,7 @@ The permitted exception classes, with real sites:
 |---|---|---|
 | Protocol / format specs | the number is the format; changing it breaks the wire | msgpack ext-header bytes (`base/agents/history/checkpoint.py`); short-SHA display width 7 (`base/deploy/git/source_tree_guard.py`) |
 | External platform caps | the platform dictates it; any other value fails | a provider's payload length limit |
-| Self-imposed transport / payload guards | bounds one request or read so a single call cannot park unbounded bytes | message content ceiling (`gateway/agents/state.py` — self-imposed, not an external protocol limit); attach ceilings (`base/lm/attach/constants.py`); pty capture clamp (`base/sessions/pty/paths.py`); events `le=1000` / `offset` 10 000 (`gateway/events/router.py`) |
+| Self-imposed transport / payload guards | bounds one request or read so a single call cannot park unbounded bytes | attach ceilings (`base/lm/attach/constants.py`); pty capture clamp (`base/sessions/pty/paths.py`) |
 | Protective security / resource bounds | memory or abuse guard, not a tuning knob | labeler poll batch (`services/derived/labeler/daemon.py`); heartbeat check-in jitter (`services/wake/heartbeat/selection.py`) |
 | UI micro-details | rendering density or truncation; a design decision per surface | timeline item previews and label clipping |
 | Reference-script / tool defaults | these scripts run standalone; their knobs ARE their parameters — they never read cluster config | skill script defaults such as the gmail/sms query pages (`meiva_builtins/skills/`) |
@@ -77,8 +77,8 @@ request-changes. Ask the three limit questions:
    distribution. "It looked round" is not a reason.
 2. **Can it be tuned?** If yes and it is user-visible: it is config. If no: say
    what fixes it, and mark it.
-3. **Who aligns it?** The same semantic on two ends (gateway / CLI / frontend /
-   host) converges on one key or one constant with a single source — never two
+3. **Who aligns it?** The same semantic on two ends (host API / CLI / frontend /
+   peer host) converges on one key or one constant with a single source — never two
    copies kept in sync by hand.
 
 Do not add a switch "for symmetry" to a number no operator should move; an

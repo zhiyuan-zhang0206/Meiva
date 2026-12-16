@@ -7,7 +7,7 @@ have a `trace_id`.
 **Check the trace's scope first.** The root span (`base/telemetry/tracing.py:turn_span`)
 wraps one graph invocation in `services/agent_runner/agent_host/host.py`. The host admits
 work before invoking the graph, so an idle agent has no parked graph invocation.
-The claim node returns at idle; waiting for a Redis wake happens in the host
+The claim node returns at idle; waiting for a wake happens in the host
 scheduler outside the turn span.
 
 Historical traces can have different boundaries. The retired process runner
@@ -24,13 +24,13 @@ Two sources, in the order you should reach for them:
 
 Traces are telemetry: Tempo keeps them for 7 days and there is no other copy. A span
 the collector could not deliver (its queue is bounded and in memory) is lost, and a
-trace older than the retention is gone; the checkpoint and the event river
+trace older than the retention is gone; the agent timeline and the event river
 ([find-the-run](find-the-run.md), [event-stream](event-stream.md)) are what outlive it.
 
 Spans are **metadata-only**. Prompts, completions, tool arguments and results
 are stripped at record time (`base/telemetry/tracing.py`) — nothing you do to Tempo will
-produce them. Content comes from the checkpoint
-([find-the-run](find-the-run.md)).
+produce them. Content comes from the agent's
+timeline ([find-the-run](find-the-run.md)).
 
 **Tempo's address is per-cluster config** (`MEIVA_TELEMETRY_TEMPO_ENDPOINT` for intake,
 `MEIVA_TELEMETRY_TEMPO_QUERY_URL` for queries; see `deploy/lgtm/README.md`) and is a loopback
@@ -64,8 +64,7 @@ and `meiva.turn` (the per-process turn counter); children carry
 `gen_ai.operation.name`. The root records the turn's duration, input
 span links and, when available, `meiva.checkpoint_id`. If the process dies
 mid-turn, children can reach Tempo before the root is exported.
-`read_trace.py --with-content` resolves the checkpoint through
-`checkpoints.metadata.trace_id` using the gateway trace endpoint. Check a real
+Check a real
 span before querying auto-instrumentation attributes, since a library upgrade
 can rename them.
 
@@ -91,27 +90,12 @@ machine, point `--tempo-url` at it or at the Grafana datasource proxy
 
 ```bash
 .venv/bin/python <scripts>/read_trace.py trace_raw.json --out trace_read.json \
-  [--with-content] [--with-events] [--gateway http://localhost:8000]
 ```
 
 Produces the span tree (parent/child, ordered), per-span offsets and durations,
 the LLM span list (names ending `.chat`), the langgraph node sequence, and the
-root's `session.id`. `checkpoint_id` comes from the root's `meiva.checkpoint_id`
-on pre-#1964 traces; on newer traces the root no longer carries it — pass
-`--with-content` to resolve it from the checkpoints table via the gateway.
-
-- `--with-content` fetches the messages from
-  `GET /api/agents/{agent}/traces/{trace_id}/messages` — the checkpoint's full
-  message list, system prompt included. `pruned: true` is the expected shape
-  for an old run whose checkpoint was trimmed, not an error.
-- `--with-events` fetches the correlated event rows via
-  `GET /api/events?trace_id=<hex>&from=<ISO>` (`events`, with `events_total`): every telemetry
-  and log event of the turn within Loki's 7-day window (the gateway reads them from Loki) and
-  its audit events, which Postgres keeps permanently. A trace older than seven days has only its
-  audit events; nothing else covers what Loki missed.
-- Gateway auth: bearer `MEIVA_API_TOKEN` (a launched process's machine token),
-  else `MEIVA_CLUSTER_SECRET` from the environment or the gateway's
-  `$MEIVA_HOME/.env`. The gateway is port **8000** (8100 is an unrelated service).
+root's `session.id`. Message content is not in the trace; read it with
+`meiva agents timeline <agent_id>` ([find-the-run](find-the-run.md)).
 
 ## Render
 
@@ -121,7 +105,7 @@ on pre-#1964 traces; on newer traces the root no longer carries it — pass
 
 Writes a self-contained `report/index.html` — inline CSS/JS, no CDN, no build
 step, opens offline. Header, waterfall timeline, node sequence, LLM span table,
-events, message content when present, and a Grafana Explore link. Hand over the
+and a Grafana Explore link. Hand over the
 `report/index.html` path.
 
 The report and Grafana are complements: Grafana is the interactive browser, the

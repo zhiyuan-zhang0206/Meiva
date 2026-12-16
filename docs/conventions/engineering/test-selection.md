@@ -9,7 +9,7 @@ nightly verdict.
 Backend CI has one layer. A pull request runs the full suite only when its
 impact cannot be computed (a global path, an unmapped path, a deleted path
 without base facts) and otherwise, when the workflow is in enforce mode (the
-default), an owner-rule-selected subset in its place. Nothing re-runs the full
+default), an authority-rule-selected subset in its place. Nothing re-runs the full
 suite on the tree a pull request would create: the Trunk merge queue that did
 was retired on 2026-11-01
 ([decision](../../decisions/engineering/tooling/2026-11-01-release-train-and-channels.md)).
@@ -39,7 +39,7 @@ nested conftests, literal `pytest_plugins` of any conftest below the root, and t
 Each path-scoped binding retains its TOML source as an input, including removed base
 declarations; a missing first-party fixture module reports incomplete impact at that source.
 Relative imports, finite dynamic imports, literal Python subprocess modules/code and
-recognized repository-rooted resource paths use that same evidence owner and module resolver.
+recognized repository-rooted resource paths use that same evidence authority and module resolver.
 Finite dynamic imports include the module's own `__name__` and subscripts of, or loops
 over, an unmutated literal table bound in the same module. Literal file anchors include
 `with_name`/`with_suffix` siblings; proven literal absolute reads outside the checkout
@@ -111,7 +111,7 @@ matching row decides.
 | 7a | `.github/`, `.agents/`, `.meiva/`, `.claude/skills` | TREE_SCAN_ONLY | tree-scan tests plus every collectable test whose source names that top-level directory (below) |
 | 7b | `demos/`, `tests/e2e/`, `.pre-commit-config.yaml`, `.gitignore`, `.gitattributes`, `.gitleaks.toml`, `LICENSE`, `NOTICE`, and Markdown under a global prefix (below) | TREE_SCAN_ONLY | tree-scan tests plus recognized runtime consumers |
 | 8 | A non-Python file under `ui/` | FRONTEND | recognized backend resource consumers, when backend selection runs; the frontend job also owns it |
-| 9 | Any other file under agent/, meiva/, meiva_builtins/, base/, cli/, gateway/, ops/, schedules/, scripts/, services/, tests/ or ui/ | PACKAGE | transitive runtime consumers plus the owning package's tests |
+| 9 | Any other file under agent/, meiva/, meiva_builtins/, base/, cli/, ops/, schedules/, scripts/, services/, tests/ or ui/ | PACKAGE | transitive runtime consumers plus the owning package's tests |
 | 10 | Anything else | UNMAPPED | full suite (impact unknown: no rule owns the path) |
 
 The root meizel manifests are declarations: `[roles]` names the top-level packages the
@@ -154,7 +154,7 @@ nearest `tests` directory that holds at least one collectable test owns it, and
 every collectable test below that directory is the package's test set. The
 directory itself counts when the path is already inside a `tests` directory,
 otherwise a `tests` directory beside an ancestor counts. A path with no nearer
-owner falls back to the top-level tests/ directory. A file's transitive runtime consumers are
+authority falls back to the top-level tests/ directory. A file's transitive runtime consumers are
 added to its package tests.
 
 ### No interface cutoff in selection
@@ -219,7 +219,7 @@ adding it there is the whole fix, and the tests pin the behavior behind it.
 | 5 | A path is GLOBAL | FULL (impact unknown; `global-path:<first path>`, the payload lists every global path) |
 | 6 | A path is UNMAPPED | FULL (impact unknown; unmapped, the payload lists the paths) |
 | 7 | A deleted path without base facts | FULL (impact unknown; incomplete-impact with diagnostic locations and reasons) |
-| 8 | Otherwise, union the contribution of every path, the tree-scan tests and every test reaching an opaque input in either tree | SELECTED (owner-tests) |
+| 8 | Otherwise, union the contribution of every path, the tree-scan tests and every test reaching an opaque input in either tree | SELECTED (authority-tests) |
 
 Both rules apply to such a branch only, and they are the whole difference
 between a batch and a pull request. A batch's synthetic pull request listed the
@@ -241,7 +241,7 @@ not pretend to detect it.
 
 A batch branch that spans the frontend and the backend
 keeps the full suite too: the two sides meet in a contract — a route, a payload,
-a generated type — that no owner rule crosses, so a subset built from each side
+a generated type — that no authority rule crosses, so a subset built from each side
 alone can miss the test that reads both.
 
 A change that no test consumes still selects the tree-scan tests, so rule 8
@@ -257,7 +257,7 @@ the selector before it can merge.
 Tree-scan tests join every candidate subset, including one whose changed paths
 reach no test: every `test_lint_*.py` under `tests/` (any depth, non-e2e) and the repo-level
 CI/governance checks pinned in `scripts/ci/test_selector.py`
-(`TREE_SCAN_TESTS`). The owner rules cannot reach a repo-wide scan
+(`TREE_SCAN_TESTS`). The authority rules cannot reach a repo-wide scan
 test from a changed source file, and a green subset must not miss a
 tree-wide gate (task #4183: PR #3020's subset passed while the full
 population was red on tests/contracts/test_lint_event_kinds.py). Name a new scan test
@@ -278,7 +278,7 @@ is a tree-scan pin, and it also runs in the static lane on every backend change.
 harness's production dependencies is covered by the post-merge full runs, as for every subset.
 
 The documentation predicate reuses base.deploy.git.repo_change.is_doc_path, the same
-owner as CI's frontend/backend classifier. It recognizes the existing project doc
+authority as CI's frontend/backend classifier. It recognizes the existing project doc
 axes and top-level Markdown, plus Markdown files in a component's `docs/`
 layer, including under scripts/ and ui/web/. Test data in a `tests/` directory
 does not qualify as a component document. Other nested Markdown, including
@@ -294,7 +294,7 @@ PRs too.
 
 Tests live in the top-level `tests/` or beside the code they prove in
 `<pkg>/**/tests/`. The host directories come from
-`tool.pytest.ini_options.testpaths` in `pyproject.toml`, the same owner used by
+`tool.pytest.ini_options.testpaths` in `pyproject.toml`, the same authority used by
 pytest collection, the pyright test-environment generator and the fixture-scope lint.
 Supported entries are the literal `tests` and `<host>/**/tests`; missing configuration
 or unsupported patterns fail rather than silently narrowing a tool's scope. A unit test sits in the `tests/` directory of the package it tests; an
@@ -526,7 +526,7 @@ routing expression keys off it.
 - Review any false green immediately and close a real rule gap; no false
   green is accepted as a known exception.
 - Keep selector unit tests focused on observable decisions, AST resolution,
-  current-test filtering, duration estimates, batch branch shapes, per-class owner
+  current-test filtering, duration estimates, batch branch shapes, per-class authority
   rules, the tracked-tree completeness guard, and deterministic JSON.
 - The daily workflow keeps the timings current; nothing to refresh by hand after
   material suite changes.
@@ -557,7 +557,7 @@ recorded here as history, and the false-green rate remains the review signal
 while enforce is live.
 
 The synthetic checkouts in `scripts/tests/test_test_selector*.py` need no timing file
-for owner selection: durations only feed the estimates, and
+for authority selection: durations only feed the estimates, and
 `scripts/tests/test_test_selector.py` pins that a subset above 80% of the full estimate, or over
 half of a suite larger than the subset job, is still SELECTED.
 

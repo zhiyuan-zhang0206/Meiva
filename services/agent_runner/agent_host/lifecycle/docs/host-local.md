@@ -4,8 +4,8 @@ The standalone host-local host runs Claude Code, Codex and Antigravity from
 explicit node configuration. It takes the same per-home `run/agent_host.lock`
 as the existing agent host. It
 uses the node's signed membership log and each local Agent's SQLite authority.
-It opens its own listeners without starting the legacy gateway, PostgreSQL,
-or Redis. Use Python 3.12 with the [SQLite writer](../../../../../base/db/sqlite/write.py)'s
+It opens its own listeners and needs no external database or cache service.
+State lives in SQLite WAL files. Use Python 3.12 with the [SQLite writer](../../../../../base/db/sqlite/write.py)'s
 minimum linked SQLite version.
 
 ## Startup configuration
@@ -40,7 +40,7 @@ paths for the node being enrolled.
   ],
   "claude": "/absolute/path/to/claude",
   "port": 6101,
-  "local_token_file": "/absolute/node-home/owner-token"
+  "local_token_file": "/absolute/node-home/node-gateway.token"
 }
 ```
 
@@ -69,11 +69,11 @@ proved local result.
 An activation request with a configured initial session stays outside the
 active roster until the session is verified against the Agent's own binding.
 Claude and Codex legacy record checks use the claimed input keys preserved in
-the frozen migration archive. The owner verifies the original fact digests and
+the frozen migration archive. The host verifies the original fact digests and
 uses the same provider wire IDs as the legacy transcript reader. These archived
 facts supply historical attribution and do not enter the live inbox.
 `poll_s` defaults to one second. An admitted Claude Code, Codex, Antigravity,
-or Native turn has no Owner wall-clock deadline. Owner Native also leaves
+or Native turn has no host wall-clock deadline. host-local Native also leaves
 turn-level no-progress cancellation disabled so a quiet model or tool step
 can settle through its own protocol. Individual RPC, model, tool, interrupt,
 and process-cleanup safeguards still apply.
@@ -84,15 +84,15 @@ managed configuration digest from the staged file when the deployment pins
 it. A configuration that omitted the key requires no edit.
 
 A lifecycle signal closes the incoming listeners and lets already claimed
-turns settle. Work queued before shutdown waits for another Owner start. Use
-Chat Stop while the Owner is serving to request cancellation of a specific
+turns settle. Work queued before shutdown waits for another host start. Use
+Chat Stop while the host is serving to request cancellation of a specific
 claim. A forced process stop can leave an admitted turn in reconciliation
 after restart.
 
 ### Per-Agent runtime policy
 
 An Agent can set `sdk_disable` to a list of SDK paths. A namespace restriction
-also covers its descendants. The Owner enforces the restriction on the live
+also covers its descendants. The host enforces the restriction on the live
 process binding before identity, message sending, managed birth, or a configured
 workspace read can make use of the SDK socket. Other Agents retain their own
 policy. An SDK restriction covers Meiva SDK capabilities. Native provider
@@ -108,25 +108,25 @@ for ordinary final replies. Existing profiles retain their established behavior
 when the field is absent. Prefix replies that ask to be hidden, or lack a valid
 display marker, remain in the provider record and have no public reply. This
 also applies to Antigravity background replies. A committed display choice
-survives an Owner restart.
+survives a host restart.
 
-`harness_skip_permissions` is an optional boolean on the Owner Node config
+`harness_skip_permissions` is an optional boolean on the host node config
 and on each Agent entry, defaulting to `false`. Setting it at either level
 activates the corresponding provider permission profile for normal starts,
 resumes, and resident sessions. Managed births inherit the Node setting.
-Established Owner SDK grants, placement, and publication rules still apply.
+Established host SDK grants, placement, and publication rules still apply.
 Native execution keeps its own policy.
 
 Claude Code normally uses `bypassPermissions` for this profile. With
 [offline managed provider credentials](#offline-managed-provider-credentials),
-Claude's credential isolation forces `default` mode. The Owner then uses
+Claude's credential isolation forces `default` mode. The host then uses
 Claude's explicit tool approvals for Bash, Edit, Glob, Grep, NotebookEdit,
 Read, WebFetch, WebSearch, and Write. Claude's deny and ask rules, tool
 sandbox, and platform safeguards still apply. Meiva MCP approvals are limited
 to the Agent's enabled tools.
 
 Antigravity uses its `--dangerously-skip-permissions` option. ACP requests
-that the provider delegates to the Owner still require a current ACP session,
+that the provider delegates to the host still require a current ACP session,
 an active process and turn, and an exact configured tool and option.
 
 Codex uses `danger-full-access`, `never` for approval, and live web search
@@ -136,7 +136,7 @@ scoped Meiva MCP server and verifies its full permissions profile at startup.
 
 A profile requesting SDK publication or external evaluation isolation stays
 inactive while other profiles continue to start. SDK publication and questions
-need an Owner capability that supports them.
+need a host capability that supports them.
 
 ### Native prefix profile
 
@@ -164,7 +164,7 @@ workspace under the Node account.
 
 An approved runner launcher can supply the existing catalog model credentials
 in its managed launch environment. Set `native.model_credentials_from_runner`
-on the intended Agents and omit `native.key_file`. The Owner requires the
+on the intended Agents and omit `native.key_file`. The host requires the
 runner launcher profile and uses only the selected catalog model's credential.
 This option consumes the launcher's delivery and does not perform configuration
 bootstrap or read another home. Credential values stay with the Native model
@@ -195,8 +195,8 @@ checkpoint evidence.
 Start from the selected checkout and pass the node home explicitly.
 
 Claude Code uses the login in its configured provider home, or the Claude
-subscription token supplied to the owner process by its service launcher as
-`CLAUDE_CODE_OAUTH_TOKEN`. The owner captures the launch environment and keeps
+subscription token supplied to the host process by its service launcher as
+`CLAUDE_CODE_OAUTH_TOKEN`. The host captures the launch environment and keeps
 the token in memory for the Claude session launcher. The SDK's version probe,
 other providers, and scheduled processes inherit a credential-free environment.
 Supply the subscription token through the service's credential delivery.
@@ -210,10 +210,10 @@ MEIVA_HOME="$NODE_HOME" uv run --frozen --no-sync python \
 ### Offline managed provider credentials
 
 Use the same local service account and the existing installed Meiva
-configuration home. Keep the new Owner home separate. Installed gateways read
+configuration home. Keep the new host home separate. Installed gateways read
 their normal local configuration. Pure runners use the existing signed mirror
 for their locally installed unit capability. The existing node name and runner
-role must match the new Owner profile. This choice never contacts the old
+role must match the new host profile. This choice never contacts the old
 gateway or starts old services.
 
 Before starting the selected candidate, check the configured credentials:
@@ -227,11 +227,11 @@ MEIVA_HOME="$HOME/.meiva" MEIVA_CONFIG_FETCH=skip "$REPO/.venv/bin/python" \
 
 This prints the authority source and credential availability by model, then
 exits. It makes no provider request. Run the same command with
-`--managed-provider-credentials` to use that authority at normal Owner startup.
+`--managed-provider-credentials` to use that authority at normal host startup.
 Native entries opting in set `native.model_credentials_from_runner: true`.
 Active managed Claude entries require the installed subscription setting.
 Claude uses the provider's child-process isolation and requires the provider's
-platform isolation support. The ordinary Owner launch is unchanged.
+platform isolation support. The ordinary host launch is unchanged.
 
 A pure runner needs its same-machine signed configuration mirror to remain
 current. Use the existing fleet-update mirror staging flow while the authorized
@@ -242,7 +242,7 @@ mismatch blocks the managed startup.
 
 A signed node configuration may begin with an empty `agents` list. Install
 the current operator-signed membership and the enrolled node private key first.
-While the owner process is stopped, allocate an Agent using an existing workspace
+While the host process is stopped, allocate an Agent using an existing workspace
 parent directory outside the node's authority and run directories.
 
 ```bash
@@ -266,13 +266,13 @@ configuration update. An interruption during directory allocation can leave an
 empty, unconfigured directory. The command prints the committed workspace and a
 signed `route` object. An operator can add that object to the `routes` array
 on another enrolled node and restart it to recognize the new Agent. Configure
-the peer endpoint and the new owner's remote routes separately for bilateral
+the peer endpoint and the new host's remote routes separately for bilateral
 delivery.
 
 ## Local API
 
 The authenticated routes are on `127.0.0.1`. Set
-`Authorization: Bearer <owner-token>` on each POST, and send a JSON body.
+`Authorization: Bearer <node-gateway.token contents>` on each POST, and send a JSON body.
 The Node gateway uses this token on its internal requests.
 
 | Route | Fields | Committed result |
@@ -290,7 +290,7 @@ that Agent when read, and operator commands resolve current custody independentl
 
 The live Chat roster expands subagent activity with one signed membership
 snapshot per local batch. Each child contributes activity from its own committed
-read snapshot only while its placement is writable on that Owner. A missing or
+read snapshot only while its placement is writable on that host. A missing or
 unreadable child leaves the other rows available.
 
 The scoped live Chat timeline with `before_prior_id=latest` caps each page at
@@ -304,7 +304,7 @@ For an offline import, place its reviewed reconciled receipt at
 regular file owned by the service account and pin its SHA-256 as
 \`migration_receipt_sha256\` in the local Agent configuration. The history reader
 checks the receipt against the Agent's committed import and signed placement.
-Keep the receipt and pin with the Agent when provisioning the next owner.
+Keep the receipt and pin with the Agent when provisioning the next host.
 
 The local \`/host-local/history\` POST accepts \`agent\`, an optional decimal
 string \`after_id\` and an optional integer \`limit\`. It returns the imported
@@ -324,7 +324,7 @@ this cluster's operator authority. The operator can stop that one running turn. 
 request before signaling the live execution and checks the current placement
 generation, Agent scope, and inbox receipt. A request for a queued or unknown
 turn returns 404. A mismatched generation returns 409. A transferred or frozen
-owner refuses the request.
+host refuses the request.
 
 A repeated stop request reports the same durable flag and the current status.
 A verified completed result wins a race with the stop. Otherwise the recorded
@@ -334,8 +334,8 @@ next turn. A daemon restart preserves the stop request and applies the
 ordinary cold recovery fence. Provider timeout and graceful shutdown follow
 their existing paths.
 
-The loopback Owner API lets an operator check a fenced Codex or Claude turn
-against the native record retained on that Owner. Preview with `dry_run: true`
+The loopback host API lets an operator check a fenced Codex or Claude turn
+against the native record retained on that host. Preview with `dry_run: true`
 and check the session, turn, and reply visibility before applying. Applying
 with `dry_run: false` seals the same proof and releases the inbox fence. The
 inbox worker can then claim queued input immediately. Antigravity completion
@@ -346,7 +346,7 @@ Re-submit the same operation key and content after a lost response to obtain
 the original receipt. Reusing the key for different content returns HTTP 409.
 `GET /healthz` reports the loaded image and listener identity.
 
-The loopback owner inbox attributes its authenticated operator to the stable
+The loopback host inbox attributes its authenticated operator to the stable
 `operator:{cluster}` principal. This preserves the inbox operation key and its
 receipt when a retry reaches another node serving the same cluster operator.
 
@@ -369,7 +369,7 @@ file's SHA-256 as `migration_references_sha256` in the Agent configuration.
 Create this sidecar from the same frozen cut by matching each publication to
 its visible reply in the original active stream, its provider binding, and the
 original file containing the sealed locator. Keep references whose binding
-belongs to the frozen Agent's owner and placement revision.
+belongs to the frozen Agent's host and placement revision.
 
 The sidecar contains version `1`, the `agent_uuid`, the
 `migration_receipt_sha256`, and the frozen Agent placement row's
@@ -386,7 +386,7 @@ the original publication's visibility mode, and bounds the bytes read by the
 page. Missing, moved, invalid, or over-budget evidence leaves that reference's
 body unavailable while preserving the publication ID, timestamp and seen flag.
 The existing inline history remains readable. Provider file checks and
-ownership do not require a provider login or a legacy gateway connection.
+placement do not require a provider login or a legacy gateway connection.
 
 For an execution-blocked import, keep the original migration receipt and its
 `inactive_blocked` status. Configure `activate: false`, the existing migration
@@ -406,11 +406,11 @@ its original sealed file proof. Missing or changed body evidence preserves
 the publication marker with unavailable content. The blocked migration
 receipt continues to govern execution, retries, schedules and Native resume.
 
-## Owner SDK
+## Host SDK
 
 Set `enable_sdk` in Node configuration to grant tools launched by a running
 Native, Claude, Codex, or Antigravity turn a local SDK attachment. For Native,
-the Owner directly registers each `execute_code` process during the running
+the host directly registers each `execute_code` process during the running
 claim. Its supported SDK includes verified identity and Agent message sending.
 External harnesses receive a Unix socket address and the `MEIVA_PYTHON`
 launcher. Use CodeAct from the harness's command tool:
@@ -423,7 +423,7 @@ launcher. Use CodeAct from the harness's command tool:
 - `meiva.files.read("relative/path")` resolves relative to the registered
   agent workspace through the existing file SDK.
 - `meiva.agents.send_message(target, content, operation_key=key)` accepts a UUID
-  or a verified legacy Agent number. Peer delivery is required. The owner
+  or a verified legacy Agent number. Peer delivery is required. The host
   resolves a number once and records the UUID in the signed Agent outbox. Reuse
   the same operation key and content to retry a send, including when switching
   from a number to its UUID.
@@ -437,8 +437,8 @@ and Codex. The turn prompt describes the enabled SDK capabilities.
 The socket derives the peer PID from the kernel. A request must come from the
 live provider process or one of its descendants and match the provider's
 registered native process birth, the exact running inbox claim, and the active
-owner generation. The registration ends with delivery and provider observation
-and is discarded on owner restart. A stop request or transfer revokes authority
+host generation. The registration ends with delivery and provider observation
+and is discarded on host restart. A stop request or transfer revokes authority
 for later requests. A failed Node call reports the refusal without falling
 back to the legacy gateway. SDK functions that require a legacy runtime context
 are outside this interface.
@@ -453,14 +453,14 @@ opt-in applies to the Agent's normal starts and cold resumes. Explicit session
 imports and forward-resume entries cannot select it. With full permissions
 off, the official command tools can modify one admitted workspace and the
 profile denies command networking and extra write roots.
-The Owner checks the app-server's effective configuration and chosen thread
+The host checks the app-server's effective configuration and chosen thread
 before submitting input. It keeps the existing Codex configuration and login
 storage. Existing launch paths continue to use their established settings.
 
 The managed Codex profile explicitly delivers the SDK launcher, interpreter and
 socket path to command tools. A restricted profile grants the required Python
 runtime reads and the socket directory. Its limited network proxy allows the
-specific SDK socket. The Owner checks the kernel caller, running claim and
+specific SDK socket. The host checks the kernel caller, running claim and
 placement for each invocation.
 See the [managed shell policy](../../../../../base/lm/harness/codex/docs/execution-policy.md#managed-profiles-and-explicit-full-access).
 
@@ -473,7 +473,7 @@ Per-Agent `sdk_disable` applies to these methods. Isolated Native Agents
 cannot read another Agent's output. External harnesses call their enabled operations through the Python SDK.
 
 `list_agents` uses the numbered collaboration roster configured on the existing
-signed peers. The Owner uses the configured routes and active profiles to bind
+signed peers. The host uses the configured routes and active profiles to bind
 the roster, and verifies every enrolled node and the placement of each returned
 row. `scope="configured"` identifies this view and `uncovered_legacy_count`
 counts legacy aliases outside it. Each peer filters its in-memory metadata
@@ -485,9 +485,9 @@ legacy directory for approved schedule readers remains separately configured.
 Point reads and interrupts use the existing enrolled peer
 listener, membership, numeric aliases, and signed Agent routes. The
 destination applies its existing Agent admission scope. Missing or unavailable
-owners fail the call. A reachable Agent with no running claim is idling. A
+hosts fail the call. A reachable Agent with no running claim is idling. A
 reachable Agent with no verified reply returns `None`. The last-message read
-uses sealed Owner turn output, or the most recent imported assistant message
+uses sealed host turn output, or the most recent imported assistant message
 if there has been no local reply. Provider drafts stay in the live Chat path.
 
 An interrupt pins the target turn and generation before sending. The target
@@ -513,7 +513,7 @@ Authorize each schedule SDK reader by approved schedule ID in `machine_readers`,
 Agent UUID and approved schedule ID in `agent_readers`. Each grant lists
 `agents`, `schedules`, or both. The private socket requires the original
 schedule process or its live descendant and the current occurrence claim. The
-owner rechecks the claim before returning a cluster read. Read grants confer
+host rechecks the claim before returning a cluster read. Read grants confer
 no operator credentials and do not confer permission to send messages.
 
 Seed the schedule read projection in each machine and each numbered Agent
@@ -522,7 +522,7 @@ prove complete coverage. For Agent directory rows, install reviewed
 `directory_facts` or pin the reviewed `agents` and `agents_meta` row digests
 with `directory_source_sha256` and the migration receipt. The source pin is
 the SHA-256 of the canonical JSON object with `agents` and `agents_meta` keys
-and their respective row digests as values. The current owner reads activity
+and their respective row digests as values. The current host reads activity
 from the committed turn journal.
 
 Use `directory_only: true` for an approved, already staged legacy directory
@@ -545,11 +545,11 @@ origin for a previously unassigned archived identity is outside this path.
 `meiva.schedules.list()` includes paused, completed, cancelled, and disabled
 rows. `meiva.schedules.get(id)` resolves the ID from the same complete view.
 Schedule reads carry public metadata and sanitized error categories. Script
-bodies, the secret environment, and provider credentials stay in owner custody.
+bodies, the secret environment, and provider credentials stay in host custody.
 An unavailable, stale, or conflicting source causes the whole SDK read to
 report cluster unavailability.
 
-### Live operator relay between owner Nodes
+### Live operator relay between host nodes
 
 An existing Node gateway operator can use the same inbox, timeline and turn
 cancellation paths from an enrolled ingress Node. Install the same reviewed
@@ -564,9 +564,9 @@ unchanged.
 
 The existing gateway operator can read `GET /api/chat/live/agents`. An
 Agent enters that view only with a signed timeline grant and current runnable
-owner authority. A remote Node returns a fresh signed capability reply for
+host authority. A remote Node returns a fresh signed capability reply for
 its own Agent. Roster reads use committed membership and placement snapshots,
-so an active turn writer can keep writing while Chat refreshes. The owner gives
+so an active turn writer can keep writing while Chat refreshes. The host gives
 each peer its own concurrency allowance and returns the verified rows within a
 3.5-second budget. It lists unreachable peers in the optional `incomplete_nodes`
 field so Chat can keep their previously verified rows during an outage. Changed
@@ -575,7 +575,7 @@ validates the grant and local Agent authority when handling each request.
 
 Each request carries the committed membership revision, signed placement head,
 request time and nonce. The destination checks the grant and current placement
-in the owner database transaction. A relayed send uses the same
+in the host database transaction. A relayed send uses the same
 `operator:<cluster>` principal and operation key as a local operator send. The
 destination signs the exact receipt, bound to the specific attempt. A remote
 failure returns an unconfirmed outcome. The ingress issues at most one attempt,
@@ -583,7 +583,7 @@ without writing locally. An operator can retry the same operation key and conten
 to retrieve an earlier committed receipt.
 
 Cancellation remains tied to the exact destination turn and generation. Timeline
-reads come from the current execution owner. A frozen Chat or directory identity
+reads come from the current execution host. A frozen Chat or directory identity
 adds no operator relay or execution grant.
 
 ## Imported legacy Agent numbers
@@ -612,10 +612,10 @@ SDK uses the same frozen mapping after authenticating the local tool process.
 
 A local active Agent (or any spawned child Agent) with an active tool claim
 (unless `agents.spawn` is in `sdk_disable`) can call `meiva.agents.spawn` or
-`spawn_agent`. The Owner derives local templates directly from configured node
+`spawn_agent`. The host derives local templates directly from configured node
 executables (`claude`, `codex`, `antigravity`), shared `workspace_root`, and
 `node_key_file` (falling back to `peer.node_key_file`). Every fresh SDK spawn
-requires an explicit model. If the caller omits the harness, the Owner infers
+requires an explicit model. If the caller omits the harness, the host infers
 it from known model families (`claude*`, `gpt-*` / `o1*` / `o3*` / `o4*`,
 `gemini*`) or defaults to the parent's harness; a caller can select any
 configured harness explicitly. No birth permit or `sdk_parents` list restricts
@@ -627,7 +627,7 @@ with operator roster visibility controlled by `display_to_user`.
 Membership's `agent_numbering` binds the acknowledged legacy high-water mark
 and disjoint slots. A wholly new cluster declares the empty source's SHA-256
 and maximum zero. A cluster carrying forward a signed legacy maximum may use
-it without attaching legacy history or alias data to the active owner. When
+it without attaching legacy history or alias data to the active host. When
 present, the full alias map's source must match membership and its greatest
 number must fit within the signed maximum. The local node persists the number
 and UUID before creating the workspace. Retrying the same parent and operation
@@ -635,10 +635,10 @@ key returns the same number and delivers the initial prompt once. A different
 request using the same key is rejected. An SDK call without a key starts a
 fresh operation. A provider tool must supply its key before submitting a birth.
 
-Managed Codex and Antigravity expose `spawn_agent` through the ordinary Owner
+Managed Codex and Antigravity expose `spawn_agent` through the ordinary host
 MCP server whenever child spawning is configured and not disabled. The tool
 requires the operation key and model. The prompt, label, visibility, harness
-and effort are optional. The Owner derives the parent identity from the tool
+and effort are optional. The host derives the parent identity from the tool
 claim and creates the child under OS `$HOME`. The MCP tool returns the local
 numeric Agent alias.
 
@@ -662,7 +662,7 @@ Add `routes` with `agent` and `placement` for each remote Agent the node needs
 to route to or admit as an origin. The optional `peer` section has a separate
 `port`, `node_key_file`, and `endpoints`. The peer listener binds
 `127.0.0.1` by default. The Node private key file contains 32 bytes as lowercase
-hex and is owner-only inside the node home. Its public key must match the signed
+hex and is private to the service account inside the node home. Its public key must match the signed
 membership. Each `endpoints` key is a node ID, and its value is that node's
 peer listener base HTTP(S) URL.
 
@@ -671,14 +671,14 @@ To reuse an existing enrollment after moving the node state, set
 The custody directory is separate from the node home, belongs to the daemon
 user, and has mode `0700`. Set `peer.node_key_file` to that directory's
 `node-key.hex` regular, nonsymlinked file with mode `0600`. The daemon checks
-the file owner and validates its public key against the current enrolled node
+the file's account and validates its public key against the current enrolled node
 before starting its peer listener.
 
 For direct peer HTTP, set `protected_peer_network` to the protected segment's
 CIDR and set `host` to this node's specific address on that segment. DNS
 endpoints resolve at send time. The sender connects to an approved address
 inside the declared segment. A missing peer interface is retried in the
-background while the local owner continues to serve its loopback API and
+background while the local host continues to serve its loopback API and
 process inbox entries. When the single validated bind address is missing,
 Python's asyncio may report the address failure as an unnumbered OSError
 after dropping the unavailable socket.
@@ -703,7 +703,7 @@ Enable an Agent's runner with `agents[].enable_schedules: true`. In the same
 entry, `schedule_script_digests` maps each approved local schedule ID (a decimal
 string) to the lowercase SHA-256 of its reviewed script. This config admits
 only the reviewed script bytes. Schedules use the interpreter that launched
-the owner host and a node-local environment. They run independently of the
+the host host and a node-local environment. They run independently of the
 chat inbox and use the Agent's SQLite occurrence journal to settle once.
 
 Machine-owned schedules use the named node's `state/host.db` (migrated automatically on boot from legacy `state/node.db` when present). During offline
@@ -711,7 +711,7 @@ staging, bind the database to its signed cluster and original node with
 `MachineScheduleScope` and import definitions, exact cursors and occurrence
 keys in one transaction. A machine schedule profile can reuse the enrolled
 peer key outside the node home when it names the exact same `node_key_file`.
-The configured custody directory, file owner and mode, and enrolled public key
+The configured custody directory, file account and mode, and enrolled public key
 are checked before the runner starts. An `at` definition keeps its configured `run_at` even
 if a legacy manual launch changed the next cursor. The cursor is the occurrence
 identity. Keep unknown claims in the journal and leave the legacy runner
@@ -722,7 +722,7 @@ Agent and machine profiles admit only exact ID and approval-digest matches
 before checking or reconciling occurrences. Other definitions and their read
 status remain as staged, including past cursors and old completed claims.
 
-Seed each Agent or machine schedule read scope in its owner staging transaction
+Seed each Agent or machine schedule read scope in its host staging transaction
 with `seed_host_schedule_reads` and the verified legacy metadata. The seed
 covers every definition and can attest an empty scope. Keep the verified
 numeric aliases and frozen cursor. Import an existing error as the fixed
@@ -741,7 +741,7 @@ Scripts, environment names and values, and subprocess output stay outside it.
 Set `machine_schedules` to an object with the original `workspace` schedules
 directory, the enrolled `node_key_file` inside the node home, and
 `script_digests` containing the approved decimal schedule IDs and SHA-256
-digests. The owner process checks the committed membership, matching node key
+digests. The host process checks the committed membership, matching node key
 and database scope before starting the machine scheduler. A machine schedule
 runs in its original `<workspace>/<schedule-id>` directory without Agent
 identity variables. Its process claim and outcome live under
@@ -775,46 +775,46 @@ schedule ID to exact `alias` and `agent` pairs. Add it under the local Agent
 profile or `machine_schedules`. The node verifies these pairs against the
 operator-signed legacy alias document and requires the target on this node.
 
-The same owner SDK Unix socket authenticates the runner's registered native
+The same host SDK Unix socket authenticates the runner's registered native
 process and its descendants. The child receives the socket address. Its live
 schedule claim, current source authority, and matching target are checked
 before the inbox commit. Each call uses a key derived from the occurrence
 and the caller's native birth and ordinal, so retrying a call after a lost
 response reuses the committed inbox receipt. Machine rounds use the original
-node's schedule principal. Other owner SDK operations use their own caller
+node's schedule principal. Other host SDK operations use their own caller
 authorization.
 
-For a machine schedule that sends to a remote owner, both nodes must configure
+For a machine schedule that sends to a remote host, both nodes must configure
 the same operator-signed `machine_schedule_peer_grants` entry alongside their
 enrolled peer configuration. The grant binds the original node and schedule,
-reviewed script SHA-256, target UUID and exact destination node and ownership
+reviewed script SHA-256, target UUID and exact destination node and placement
 generation. The source reserves the call in its machine SQLite database before
 its first signed peer submission. The SDK returns success only after verifying
 the signed receipt of the destination inbox transaction.
 
 When the first submission has an uncertain result, subsequent attempts and
-owner restart use the signed receipt lookup action. An absent receipt keeps
+host restart use the signed receipt lookup action. An absent receipt keeps
 the effect unresolved and holds the occurrence. The lookup never inserts an
 inbox message or reruns the Python script. A different target placement needs
 a newly approved route and leaves the original ambiguous occurrence held.
 
 An external Agent's first turn opens a new provider session. On restart or
-handoff, the owner verifies the most recent completed turn and its provider
+handoff, the host verifies the most recent completed turn and its provider
 record before resuming its session. A conflicting harness, missing evidence,
 or a different provider record prevents activation. Imported external
 provider bindings and legacy forward-resume proofs remain in the archive for
 read-only history. An Agent database with only those legacy markers remains
 inactive and requires a fresh Agent birth for execution.
 
-Before resuming a completed Codex turn, the owner checks that the app-server
+Before resuming a completed Codex turn, the host checks that the app-server
 opens the verified rollout. The rollout must be in the configured sessions
-directory and its owner receipt must match the recorded reply.
+directory and its host receipt must match the recorded reply.
 
 
 An operator can change the external harness of one active Agent through its
 managed Agent configuration. Pause admissions for that Agent, drain its queue,
-and stop its Owner and provider before installing the configuration. Under
-exclusive Owner custody, verify the current signed placement, a completed source
+and stop its host and provider before installing the configuration. Under
+exclusive host custody, verify the current signed placement, a completed source
 turn, and the absence of a retained provider writer or later inbox entries.
 Keep a backup of the configuration and the Agent journal.
 
@@ -822,7 +822,7 @@ Configure the target `harness`, explicit `model`, and applicable
 `reasoning_effort`. Set `external_handoff` on the same Agent entry with:
 
 - `from_harness` and, for a custom source profile, its exact
-  `from_provider_home`. Otherwise the Owner uses the existing Node default for
+  `from_provider_home`. Otherwise the host uses the existing Node default for
   the source harness.
 - `generation`, `inbox_id`, `session_id`, and `provider_turn_id` from the
   committed source turn and its receipt.
@@ -832,7 +832,7 @@ Configure the target `harness`, explicit `model`, and applicable
 
 Keep the existing Agent placement, workspace, and common SDK authorization.
 Use the target provider profile and remove source-only options such as
-`codex_workspace_tools` when leaving Codex. The Owner verifies the old turn
+`codex_workspace_tools` when leaving Codex. The host verifies the old turn
 and its native record before the first target invocation. The next new chat
 accepted under existing delivery rules opens a fresh target session and gives
 the Agent a short instruction to continue in its existing workspace. This
@@ -852,13 +852,13 @@ its `provider_status` while preserving the resume identity. An unproved
 result stays pending reconciliation. Detached background work is outside the
 foreground receipt. Read proved background publications through
 `POST /host-local/background` with the Agent ID and a publication cursor.
-The local owner keeps one persistent provider writer reservation while the
+The local host keeps one persistent provider writer reservation while the
 ACP session is open. Frozen Agents drain that producer before the handoff
 can be exported. The source export checks the reservation in Agent SQLite
 even when its caller supplies a drain confirmation. Graceful shutdown
 records unresolved background work without replaying it. If foreground
 delivery may have started without a proved terminal provider outcome, the
-owner keeps the writer reservation across shutdown and restart. This also
+host keeps the writer reservation across shutdown and restart. This also
 covers a provider that exits before its descendants can be observed, even
 when no foreground turn is running. The resident does not open another
 provider transport after that loss of custody. Source handoff remains
@@ -866,7 +866,7 @@ fenced until isolation is independently established.
 
 Offline maintenance can close the latest unresolved Antigravity turn when the
 operator accepts that the provider outcome and its effects may remain unknown.
-Keep the previous Owner and provider stopped under exclusive local custody.
+Keep the previous host and provider stopped under exclusive local custody.
 Retain a verified backup of the Agent database and pin the operator decision
 and isolation evidence in the maintenance audit. Have the isolation verifier
 recheck the old process and writer scope while exclusive custody is held.
@@ -877,7 +877,7 @@ confirmed Antigravity session. Unconfirmed background work blocks this action.
 The function upgrades a legacy turn journal in the selected Agent database as
 needed, verifies SQLite integrity, and records `failed / interrupted` while
 releasing that writer in the same transaction. The interruption describes the
-Owner-side execution and preserves the provider record and original inbox
+host-side execution and preserves the provider record and original inbox
 receipt. The next input uses the usual previous completed session and inbox
 cursor. Reusing the original operation key still returns its original receipt.
 
@@ -891,15 +891,15 @@ workspace documents. The source must contain the requested link. A nested
 Markdown file resolves its own relative links, and each download window
 rechecks the full chain.
 
-The current Owner resolves a reply's relative names against its configured
+The current host resolves a reply's relative names against its configured
 Agent working directory and a leading tilde against its service account
 home. A line fragment changes the frontend selection only. Published links
 can name ordinary local files in other workspaces, hidden directories and
-system directories. For a symbolic link the Owner checks the published path
+system directories. For a symbolic link the host checks the published path
 and the resolved target before opening the canonical regular single-link file
 with the service account's permissions. Credential stores, private provider
-state, Owner configuration and runtime secrets, and special files remain
+state, host configuration and runtime secrets, and special files remain
 outside the read scope. The workspace tree stays inside the configured
 workspace. A file opened without a source may follow a link within that
-workspace. The same Owner handles every read, including requests that enter
+workspace. The same host handles every read, including requests that enter
 through a different cluster Gateway.

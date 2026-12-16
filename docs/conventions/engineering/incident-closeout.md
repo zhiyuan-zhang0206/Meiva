@@ -104,7 +104,7 @@ A minimal **runnable** case that failed before the fix:
    the `closing-gate:` verdict line to its **narrative review comment** and
    validates the red battery / red-green pair. An incident PR without a valid
    guard line does not get sign-off.
-2. **Task surface**: the closeout note's owner writes the same line; incidents —
+2. **Task surface**: the closeout note's authority writes the same line; incidents —
    405 verifies it before closing (guard only); non-incidents — spot-checked by
    the reviewer/405, not verified per item.
 3. **Report surface**: incident closeout reports include a "Recurrence evidence"

@@ -5,10 +5,10 @@ first-time agent-runner enrollment flow and development in a worktree. The
 runbook stays role-agnostic; this doc covers the per-developer setup steps.
 
 A specific deployment's concrete machine roster, SSH access pattern, cloud-host
-access, gateway-host layout, and which local files hold which credentials are
+access, host layout, and which local files hold which credentials are
 operator-specific and not generic — they belong in your own private deployment
-notes, not here. The placeholders to fill in: a gateway is reached at
-`http://<gateway-host>:8000`, secrets live in per-machine `~/.meiva/.env` +
+notes, not here. The placeholders to fill in: a host is reached at
+`http://<host>:8280` over the tailnet, secrets live in per-machine `~/.meiva/.env` +
 `~/.meiva/secrets/*.env`, and SSH keys are per dev machine.
 
 ## Tool caches
@@ -18,23 +18,11 @@ Every tool's cache lives under `.cache/<tool>/` (`.cache/pytest`,
 `/.cache/` line in `.gitignore`. Configure a newly added tool the same way
 instead of letting it drop a cache dir at the repo root.
 
-## Heavy jobs on a shared host
-
-If the machine you develop on also runs a deployment (a gateway, a data plane,
-or another cluster), an unconfined job can take that deployment down. On
-2026-10-18 one Python job reached 27.9 GB on the gateway host, pushed the kernel
-into global OOM and stalled the cluster's writes for 18 minutes. Run anything
-that may exceed a couple of GB in a capped transient scope —
-`systemd-run --user --scope -p MemoryMax=12G -- <command>` — and read the
-[runbook](runbook.md#heavy-ad-hoc-jobs-on-a-data-plane-host) before capping a
-scope that already holds a service.
-
 ## Joining a runner
 
 Acquire the checkout's dependencies using the
 [deployment procedure](../../meiva_builtins/skills/platform/meiva-guide/deploy/SKILL.md). The
-legacy cluster lifecycle CLI that joined a runner host to a split gateway with a capability
-bundle was retired. A host now runs the agent host, deployed by the agent-host deployer
+legacy cluster lifecycle CLI that joined a runner host to a split gateway was retired. A host now runs the agent host, deployed by the agent-host deployer
 (`python -m scripts.host_ops.host_deploy`): `host stage` / `host activate` / `host rollback` on
 one host, `fleet` across the hosts named in the fleet deploy config; see the
 [runbook](runbook.md).
@@ -116,11 +104,11 @@ read production with the host's bare `meiva`.
 **The convention: a development tool that imports application code runs in a home of
 its own.** Any script, test run or subagent that imports application code, run in a
 development checkout, sets a temporary `MEIVA_HOME` first, once, at the top of the process
-tree (or runs inside the Docker or Tart verification boundary). Left unset, the home is
+tree (or runs inside the Docker verification boundary). Left unset, the home is
 `~/.meiva`, and on a host that runs production that is production:
 
 ```bash
-export MEIVA_HOME="$(mktemp -d)" MEIVA_CONFIG_FETCH=skip   # a throwaway home: no .env, no gateway fetch
+export MEIVA_HOME="$(mktemp -d)" MEIVA_CONFIG_FETCH=skip   # a throwaway home: no .env, no config fetch
 ```
 
 Code enforces this in one place only, where the convention is sure to be broken by
@@ -137,22 +125,19 @@ it is not a production update mechanism.
 
 **Choose the check that proves the change:**
 
-- Targeted tests need no running cluster. The test harness uses private native
-  Postgres/Redis and isolated configuration. Never use a real cluster home for
+- Targeted tests need no running cluster. The test harness uses temporary SQLite
+  homes and isolated configuration. Never use a real cluster home for
   test imports or a production endpoint as a test fixture.
-- A DB/SDK script needs a home that has been started and explicitly named with
-  `MEIVA_HOME`. A throwaway home carries no `.env`: its `MEIVA_DB_URL` is the
-  placeholder URL, so a connection fails fast with `PlaceholderDbUrlError`.
-  Imports, lint scripts and codegen hooks work there as they do in CI.
-- End-to-end agent/frontend behavior runs in CI's e2e job (a real gateway, agent
-  subprocess and browser against throwaway Postgres and Redis).
-- A preview someone looks at (a frontend build, a gateway route) is a whole cluster
-  of its own: a fresh `MEIVA_HOME` with that home's own data plane, gateway and
+- A DB/SDK script needs a home that has been explicitly named with
+  `MEIVA_HOME`; a throwaway home starts with empty SQLite state. Imports, lint
+  scripts and codegen hooks work there as they do in CI.
+- End-to-end agent/frontend behavior runs in CI's e2e job (a real agent-host
+  subprocess and browser against throwaway SQLite homes).
+- A preview someone looks at (a frontend build, an API route) is a whole host
+  of its own: a fresh `MEIVA_HOME` with that home's own SQLite state, agent host and
   frontend (the legacy cluster lifecycle CLI that brought one up was retired). One frontend talks to one backend. Never proxy a
-  preview's `/api` to a production gateway, start a preview with a production home
-  or its database credentials, or start a second gateway against a production
-  database: a gateway's start raises the cluster's minimum code version, and every
-  production process below it exits (seen 2026-10-20).
+  preview's `/api` to a production host, or start a preview with a production home
+  or its state databases.
 
 See [AGENTS.md](../../AGENTS.md) for the worktree and PR workflow.
 

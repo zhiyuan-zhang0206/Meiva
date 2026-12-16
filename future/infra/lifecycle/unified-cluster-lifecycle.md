@@ -185,8 +185,7 @@ launcher delivers each service its class token (`MEIVA_API_TOKEN`) only while th
 API is authenticated. Remote units never hold the human secret (bootstrap does
 not serve it); their OTLP relay uses a telemetry token derived from it
 ([API tokens](../../../base/host/db_authority/docs/api-tokens.md)).
-A home born before this model is refused; no conversion exists
-([credential split](../../../docs/conventions/data/data-plane-secret-split.md#homes-born-before-this-model)).
+A home born before this model is refused; no conversion exists.
 
 ## Verification and recovery policy
 
