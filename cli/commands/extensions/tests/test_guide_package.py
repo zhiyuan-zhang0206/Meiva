@@ -54,8 +54,8 @@ def test_converged_namespaces_load_real_task_instructions(
 
     guide = meiva.skills.meiva_guide
     expected = (
-        (guide.agents, "external_agent:claude_code"),
-        (guide.deploy, "meiva init"),
+        (guide.agents, "Switching Harnesses"),
+        (guide.deploy, "Deploy, update and roll back"),
         (guide.operations, "Alert review"),
         (guide.modification_layers, "L4"),
         (guide.packages.install, "Find candidates"),

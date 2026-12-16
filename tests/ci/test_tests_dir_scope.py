@@ -49,7 +49,7 @@ def test_async_lint_exempts_a_package_tests_directory(
     from scripts.lint import async_no_sync_blocking as lint
 
     body = "import time\n\nasync def handler() -> None:\n    time.sleep(1)\n"
-    _write(tmp_path, "gateway/agents/tests/test_handler.py", body)
+    _write(tmp_path, "ops/agents/tests/test_handler.py", body)
     _write(tmp_path, "ops/tests/test_ops.py", body)
     (tmp_path / "base").mkdir()
     assert (
@@ -62,7 +62,7 @@ def test_async_lint_exempts_a_package_tests_directory(
         == 0
     )
 
-    _write(tmp_path, "gateway/agents/handler.py", body)
+    _write(tmp_path, "ops/agents/handler.py", body)
     assert (
         lint.main(
             [],
