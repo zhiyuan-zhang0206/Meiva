@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import logging
 import shutil
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -76,6 +77,10 @@ class CoreWebDeployer:
     spawn_detached: DetachedSpawner = default_spawn_detached
     graceful_timeout_s: float = 30.0
     python_executable: Path | None = None
+    stage_scope: Callable[[str], AbstractContextManager[dict[str, object]]] | None = None
+
+    def _stage(self, name: str) -> AbstractContextManager[dict[str, object]]:
+        return nullcontext({}) if self.stage_scope is None else self.stage_scope(name)
 
     @property
     def web_dir(self) -> Path:
@@ -182,6 +187,7 @@ class CoreWebDeployer:
             sleep=self.sleep,
             monotonic=self.monotonic,
             graceful_timeout_s=self.graceful_timeout_s,
+            phase=lambda name: self._stage(f"web_{name}"),
         )
 
     def _wait_healthy(self, timeout_s: float, *, poll_s: float = 0.25) -> bool:
@@ -289,7 +295,10 @@ class CoreWebDeployer:
 
         try:
             self._restart_service()
-            healthy = self._wait_healthy(health_timeout_s, poll_s=poll_s)
+            with self._stage("web_healthz") as healthz_meta:
+                healthy = self._wait_healthy(health_timeout_s, poll_s=poll_s)
+                if not healthy:
+                    healthz_meta["status"] = "failed"
         except Exception as exc:
             _log.warning("Web activation health check failed for %s: %s", release_id, exc)
             healthy = False
@@ -314,6 +323,31 @@ class CoreWebDeployer:
         if write_status:
             self._write_status(active)
         return active
+
+    def reuse_active(self, release_id: str, *, health_timeout_s: float = 30.0) -> DeployResult:
+        """Keep serving the active web release when it is byte-identical to ``release_id``.
+
+        Links stay untouched: the running process serves the active directory, so repointing
+        ``current`` without a restart would let a later prune delete files it still reads. The
+        service is restarted in place only when it is not already answering.
+        """
+        active = read_symlink_target(self.current_link)
+        if active is None:
+            raise FileNotFoundError(f"No active web release to reuse for {release_id}")
+        _ = validate_web_release(active)
+        url_ok = self._wait_healthy(0.0)
+        if not url_ok:
+            self._restart_service()
+            if not self._wait_healthy(health_timeout_s):
+                raise RuntimeError(f"Active web release {active.name} is unhealthy after restart")
+        return DeployResult(
+            release_id=release_id,
+            status="active",
+            current_target=str(active),
+            previous_target=None,
+            backup_dir=None,
+            message=f"Web unchanged; kept active release {active.name} ({'restarted' if not url_ok else 'no restart'})",
+        )
 
     def rollback(self, *, health_timeout_s: float = 30.0, poll_s: float = 0.25) -> DeployResult:
         previous_target = read_symlink_target(self.previous_link)

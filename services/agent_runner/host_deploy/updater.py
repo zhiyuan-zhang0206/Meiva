@@ -7,6 +7,7 @@ import os
 import sys
 import time
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,12 +26,17 @@ from .contracts import (
     SubprocessRunner,
     UrlProbe,
 )
+from .deploy_prune import PruneFn, prune_superseded, run_post_active_prune
+from .deploy_timings import (
+    EchoSink,
+    StageRecorder,
+    configure_deploy_logging,
+    install_otlp_exporter_if_configured,
+)
 from .fs_ops import (
     default_health_probe,
     default_probe_url,
     default_run_subprocess,
-    prune_backups,
-    prune_releases,
     read_symlink_target,
     write_deploy_status,
 )
@@ -72,6 +78,7 @@ def _run_backend_leg(
     run_subprocess: SubprocessRunner,
     probe_health: HealthProbe,
     probe_url: UrlProbe,
+    recorder: StageRecorder,
 ) -> tuple[DeployResult | None, dict[str, object]]:
     deployer = CoreNodeDeployer(
         home=layout.host_home,
@@ -89,6 +96,7 @@ def _run_backend_leg(
         probe_health=probe_health,
         backup_host_db=spec.backup_host_db,
         darwin=spec.darwin,
+        stage_scope=recorder.stage,
     )
     prior = read_symlink_target(layout.current_link)
     try:
@@ -121,7 +129,7 @@ def _run_backend_leg(
         )
 
 
-def _run_web_leg(
+def _web_deployer(
     spec: ActivateSpec,
     *,
     layout: HostLayout,
@@ -130,15 +138,11 @@ def _run_web_leg(
     sleep: Sleep,
     run_subprocess: SubprocessRunner,
     probe_url: UrlProbe,
-) -> dict[str, object]:
+    recorder: StageRecorder,
+) -> CoreWebDeployer:
     if spec.web_label is None:
-        return _component_dict(
-            component="web",
-            status="skipped",
-            ok=True,
-            message="web_label is not configured",
-        )
-    deployer = CoreWebDeployer(
+        raise ValueError("web_label is not configured")
+    return CoreWebDeployer(
         home=layout.host_home,
         user_home=Path(spec.user_home),
         clock=clock,
@@ -150,15 +154,51 @@ def _run_web_leg(
         label=spec.web_label,
         run_subprocess=run_subprocess,
         probe_url=probe_url,
+        stage_scope=recorder.stage,
+    )
+
+
+def _run_web_leg(
+    spec: ActivateSpec,
+    *,
+    layout: HostLayout,
+    clock: Clock,
+    monotonic: Monotonic,
+    sleep: Sleep,
+    run_subprocess: SubprocessRunner,
+    probe_url: UrlProbe,
+    recorder: StageRecorder,
+) -> dict[str, object]:
+    if spec.web_label is None:
+        return _component_dict(
+            component="web",
+            status="skipped",
+            ok=True,
+            message="web_label is not configured",
+        )
+    deployer = _web_deployer(
+        spec,
+        layout=layout,
+        clock=clock,
+        monotonic=monotonic,
+        sleep=sleep,
+        run_subprocess=run_subprocess,
+        probe_url=probe_url,
+        recorder=recorder,
     )
     prior = read_symlink_target(layout.web_current_link)
     try:
-        res = deployer.activate(
-            spec.release_id,
-            health_timeout_s=spec.web_health_timeout_s,
-            write_status=False,
-        )
-        return _component_dict(
+        with recorder.stage("web_activate", skipped_unchanged=spec.web_unchanged):
+            res = (
+                deployer.reuse_active(spec.release_id, health_timeout_s=spec.web_health_timeout_s)
+                if spec.web_unchanged
+                else deployer.activate(
+                    spec.release_id,
+                    health_timeout_s=spec.web_health_timeout_s,
+                    write_status=False,
+                )
+            )
+        info = _component_dict(
             component="web",
             status=res.status,
             ok=True,
@@ -166,6 +206,8 @@ def _run_web_leg(
             previous_target=res.previous_target,
             message=res.message,
         )
+        info["skipped_unchanged"] = spec.web_unchanged
+        return info
     except Exception as exc:
         rolled_back = "rolled back" in str(exc).lower()
         return _component_dict(
@@ -179,26 +221,114 @@ def _run_web_leg(
         )
 
 
-def _prune_on_success(spec: ActivateSpec, layout: HostLayout) -> None:
-    if "backend" in spec.components:
-        _ = prune_releases(
-            layout.releases_dir,
-            current_link=layout.current_link,
-            previous_link=layout.previous_link,
-            keep=spec.keep_releases,
+def _compensate_web(
+    spec: ActivateSpec,
+    web_info: dict[str, object],
+    *,
+    layout: HostLayout,
+    clock: Clock,
+    monotonic: Monotonic,
+    sleep: Sleep,
+    run_subprocess: SubprocessRunner,
+    probe_url: UrlProbe,
+    recorder: StageRecorder,
+) -> dict[str, object]:
+    """Undo a web switch that ran concurrently with a backend leg that then failed."""
+    if not web_info["ok"] or web_info.get("skipped_unchanged") or web_info["status"] != "active":
+        return web_info
+    deployer = _web_deployer(
+        spec,
+        layout=layout,
+        clock=clock,
+        monotonic=monotonic,
+        sleep=sleep,
+        run_subprocess=run_subprocess,
+        probe_url=probe_url,
+        recorder=recorder,
+    )
+    try:
+        with recorder.stage("web_compensate"):
+            _ = deployer.rollback(health_timeout_s=spec.web_health_timeout_s)
+    except Exception as exc:
+        return _component_dict(
+            component="web",
+            status="failed",
+            ok=False,
+            release_id=spec.release_id,
+            message=f"Backend rollout failed and web rollback also failed: {exc}",
         )
-        _ = prune_backups(
-            layout.backups_dir,
-            keep=spec.keep_releases,
-            protected_names={spec.release_id},
+    return _component_dict(
+        component="web",
+        status="rolled_back",
+        ok=True,
+        release_id=spec.release_id,
+        rolled_back=True,
+        message="Rolled back web because backend rollout failed",
+    )
+
+
+def _run_legs(
+    spec: ActivateSpec,
+    *,
+    layout: HostLayout,
+    clock: Clock,
+    monotonic: Monotonic,
+    sleep: Sleep,
+    run_subprocess: SubprocessRunner,
+    probe_health: HealthProbe,
+    probe_url: UrlProbe,
+    recorder: StageRecorder,
+) -> tuple[DeployResult | None, dict[str, object] | None, dict[str, object] | None]:
+    """Run the backend and web legs concurrently; they restart independent launchd services."""
+
+    def backend_leg() -> tuple[DeployResult | None, dict[str, object]]:
+        return _run_backend_leg(
+            spec,
+            layout=layout,
+            clock=clock,
+            monotonic=monotonic,
+            sleep=sleep,
+            run_subprocess=run_subprocess,
+            probe_health=probe_health,
+            probe_url=probe_url,
+            recorder=recorder,
         )
-    if "web" in spec.components and spec.web_label is not None:
-        _ = prune_releases(
-            layout.web_releases_dir,
-            current_link=layout.web_current_link,
-            previous_link=layout.web_previous_link,
-            keep=spec.keep_releases,
+
+    def web_leg() -> dict[str, object]:
+        return _run_web_leg(
+            spec,
+            layout=layout,
+            clock=clock,
+            monotonic=monotonic,
+            sleep=sleep,
+            run_subprocess=run_subprocess,
+            probe_url=probe_url,
+            recorder=recorder,
         )
+
+    backend_res: DeployResult | None = None
+    backend_info: dict[str, object] | None = None
+    web_info: dict[str, object] | None = None
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        backend_future = pool.submit(backend_leg) if "backend" in spec.components else None
+        web_future = pool.submit(web_leg) if "web" in spec.components else None
+        if backend_future is not None:
+            backend_res, backend_info = backend_future.result()
+        if web_future is not None:
+            web_info = web_future.result()
+    if backend_info is not None and not backend_info["ok"] and web_info is not None:
+        web_info = _compensate_web(
+            spec,
+            web_info,
+            layout=layout,
+            clock=clock,
+            monotonic=monotonic,
+            sleep=sleep,
+            run_subprocess=run_subprocess,
+            probe_url=probe_url,
+            recorder=recorder,
+        )
+    return backend_res, backend_info, web_info
 
 
 def _failure_summary(
@@ -222,7 +352,6 @@ def _summarize_update(
     infos = (backend_info, web_info)
     all_ok = all(info is None or bool(info["ok"]) for info in infos)
     if all_ok:
-        _prune_on_success(spec, layout)
         final_status = "active"
         final_message = f"Activated {', '.join(spec.components)} for release {spec.release_id}"
     else:
@@ -251,10 +380,20 @@ def run_transient_update(
     probe_health: HealthProbe = default_health_probe,
     probe_url: UrlProbe = default_probe_url,
     spec_path: Path | None = None,
+    echo: EchoSink | None = None,
+    prune: PruneFn = prune_superseded,
 ) -> DeployResult:
     layout = HostLayout(Path(spec.host_home).resolve())
     status_path = layout.deploy_runs_dir / f"{spec.release_id}.json"
     plist_path = Path(spec.plist_path)
+    recorder = StageRecorder(
+        release_id=spec.release_id,
+        leg="activate",
+        clock=clock,
+        monotonic=monotonic,
+        status_path=status_path,
+        echo=echo,
+    )
     cur = read_symlink_target(layout.current_link)
     prev = read_symlink_target(layout.previous_link)
     write_deploy_status(
@@ -271,41 +410,22 @@ def run_transient_update(
         extra={"commit_sha": spec.commit_sha, "components": list(spec.components)},
     )
 
-    backend_res: DeployResult | None = None
-    backend_info: dict[str, object] | None = None
-    web_info: dict[str, object] | None = None
     try:
-        if "backend" in spec.components:
-            backend_res, backend_info = _run_backend_leg(
-                spec,
-                layout=layout,
-                clock=clock,
-                monotonic=monotonic,
-                sleep=sleep,
-                run_subprocess=run_subprocess,
-                probe_health=probe_health,
-                probe_url=probe_url,
-            )
-        if "web" in spec.components:
-            if backend_info is not None and not backend_info["ok"]:
-                web_info = _component_dict(
-                    component="web",
-                    status="skipped",
-                    ok=True,
-                    message="Skipped because backend rollout failed",
-                )
-            else:
-                web_info = _run_web_leg(
-                    spec,
-                    layout=layout,
-                    clock=clock,
-                    monotonic=monotonic,
-                    sleep=sleep,
-                    run_subprocess=run_subprocess,
-                    probe_url=probe_url,
-                )
-
+        backend_res, backend_info, web_info = _run_legs(
+            spec,
+            layout=layout,
+            clock=clock,
+            monotonic=monotonic,
+            sleep=sleep,
+            run_subprocess=run_subprocess,
+            probe_health=probe_health,
+            probe_url=probe_url,
+            recorder=recorder,
+        )
         all_ok, final_result = _summarize_update(spec, layout, backend_res, backend_info, web_info)
+        # Health checks have passed: publish the terminal status before any cleanup runs so the
+        # controller stops polling now. Pruning old releases happens afterwards.
+        recorder.flush()
         write_deploy_status(
             status_path,
             final_result,
@@ -314,10 +434,15 @@ def run_transient_update(
                 "commit_sha": spec.commit_sha,
                 "components": list(spec.components),
                 "ok": all_ok,
+                "prune_pending": all_ok,
                 **({"backend": backend_info} if backend_info is not None else {}),
                 **({"web": web_info} if web_info is not None else {}),
             },
         )
+        if all_ok:
+            run_post_active_prune(
+                spec, layout, recorder=recorder, status_path=status_path, prune=prune
+            )
         return final_result
     finally:
         plist_path.unlink(missing_ok=True)
@@ -349,8 +474,13 @@ class _UpdaterArgs(argparse.Namespace):
     spec: Path
 
 
+def _echo_event(line: str) -> None:
+    _ = sys.stdout.write(line + "\n")
+    _ = sys.stdout.flush()
+
+
 def main(argv: Sequence[str]) -> int:
-    logging.basicConfig(level=logging.INFO)
+    configure_deploy_logging()
     parser = argparse.ArgumentParser(description="Transient launchd release updater.")
     _ = parser.add_argument("--spec", type=Path, required=True)
     args = _UpdaterArgs()
@@ -358,14 +488,19 @@ def main(argv: Sequence[str]) -> int:
 
     # Ensure minimal environment fallback is set without mutating external settings.
     _ = os.environ.setdefault("PATH", DEFAULT_EXTRA_PATH)
+    flush_telemetry = install_otlp_exporter_if_configured(os.environ)
     spec = load_activate_spec(args.spec)
-    result = run_transient_update(
-        spec,
-        clock=lambda: datetime.now(UTC),
-        monotonic=time.monotonic,
-        sleep=time.sleep,
-        spec_path=args.spec,
-    )
+    try:
+        result = run_transient_update(
+            spec,
+            clock=lambda: datetime.now(UTC),
+            monotonic=time.monotonic,
+            sleep=time.sleep,
+            spec_path=args.spec,
+            echo=_echo_event,
+        )
+    finally:
+        flush_telemetry()
     _ = sys.stdout.write(json.dumps(asdict(result), indent=2) + "\n")
     return 0 if result.status == "active" else 1
 

@@ -167,6 +167,7 @@ class ActivateSpec:
     backup_host_db: bool = True
     force: bool = False
     darwin: bool = True
+    web_unchanged: bool = False
 
 
 def validate_node_name(node_name: str) -> str:

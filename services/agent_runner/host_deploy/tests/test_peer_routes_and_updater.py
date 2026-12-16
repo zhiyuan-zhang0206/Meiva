@@ -464,6 +464,7 @@ def test_transient_updater_rolls_back_on_sha_mismatch_and_reaps_stale_plists(
     _seed_staged_release(layout, "rel-v1", _COMMIT_V1)
     _seed_staged_release(layout, "rel-v2", _COMMIT_V2)
     atomic_symlink(layout.current_link, layout.releases_dir / "rel-v1")
+    atomic_symlink(layout.web_current_link, layout.web_releases_dir / "rel-v1")
 
     plist_path = agents_dir / f"{deploy_plist_label('mini', 'rel-v2')}.plist"
     _ = plist_path.write_bytes(b"<plist/>")
@@ -517,7 +518,9 @@ def test_transient_updater_rolls_back_on_sha_mismatch_and_reaps_stale_plists(
     backend_doc = _OBJ.validate_python(doc["backend"])
     web_doc = _OBJ.validate_python(doc["web"])
     assert backend_doc["rolled_back"] is True
-    assert web_doc["status"] == "skipped"
+    # The web leg runs concurrently with the backend leg, so a backend rollback undoes it too.
+    assert web_doc["status"] == "rolled_back"
+    assert layout.web_current_link.resolve() == (layout.web_releases_dir / "rel-v1").resolve()
 
     # Reap stale deploy plists, preserving an actively running scheduled updater
     stale = agents_dir / f"{deploy_plist_label('mini', 'rel-stale')}.plist"
