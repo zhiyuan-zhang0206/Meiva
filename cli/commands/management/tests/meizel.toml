@@ -1,2 +1,0 @@
-[uses]
-"test_schedules_verify_foreign_checkout.py" = ["child_schedules_verify.py"]

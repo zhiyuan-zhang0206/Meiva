@@ -23,30 +23,17 @@ def _h_computer_release(args: argparse.Namespace) -> int:
 
 
 def _h_computer_list(args: argparse.Namespace) -> int:
-    from base.cluster.machine import gateway_auth_headers
-    from base.cluster.machine.boot import gateway_access_from_boot
-    from base.cluster.machines import list_all_with_description
     from base.paths import chrome_mcp_socket
     from cli.commands.agents.computer import cmd_computer_list
-    from cli.database import database_factory_of
     from cli.database.runtime import runtime_of
-    from services.desktop.browser.routing.remote_rpc import call_browser_socket, probe_browser_peer
-    from services.desktop.remote.cluster_rpc import probe_cluster_computer_status
+    from services.desktop.browser.routing.remote_rpc import call_browser_socket
 
     runtime = runtime_of(args)
-    cluster_rows: list[tuple[str, str | None, str | None]] = []
-    headers: dict[str, str] = {}
     local_machine: str | None = None
     local_description: str | None = None
     with suppress(OSError, RuntimeError, ValueError):
         local_machine = runtime.machine.name()
         local_description = runtime.machine.description()
-    with suppress(OSError, RuntimeError, ValueError):
-        db = database_factory_of(args)()
-        cluster_rows = list_all_with_description(db)
-    with suppress(OSError, RuntimeError, ValueError):
-        access = gateway_access_from_boot(runtime.config)
-        headers = gateway_auth_headers(access)
 
     local_browser_available = False
     with suppress(OSError, RuntimeError, ValueError):
@@ -60,9 +47,6 @@ def _h_computer_list(args: argparse.Namespace) -> int:
         platform_system=runtime.host.platform.system,
         local_machine=local_machine,
         local_description=local_description,
-        cluster_machines=cluster_rows,
-        cluster_status_probe=lambda url: probe_cluster_computer_status(url, headers=headers),
-        browser_status_probe=lambda url: probe_browser_peer(url, headers=headers),
         local_browser_available=local_browser_available,
         json_output=bool(getattr(args, "json", False)),
     )

@@ -113,13 +113,9 @@ Commands use the legacy runtime when there is no stand-down marker or local toke
   ([MCP](../../../meiva/mcps/docs/mcps.md)).
 - `meiva plugins ...`
 - `meiva skill install/update/upgrade/enable/disable/register/scan`
-- `meiva schedules ls/get/create/update/delete/provision/start/stop/restart/logs/runs`:
-  provision creates the built-in schedules from `schedules/manifest.json` and
-  also runs at every schedule-manager start;
-  it creates missing rows and resyncs a built-in row whose script differs from the template.
+- `meiva schedules ls/get/create/update/delete/start/stop/restart/logs/runs`.
   `meiva schedules verify` reads each stored script through the gateway (which must be
-  reachable; `--rows-file` and `--check-file` read none, and `--rows-file` overlays
-  `schedules/manifest.json` templates for built-in rows that `up` resyncs) and checks its imports, the names
+  reachable; `--check-file` reads none) and checks its imports, the names
   it reads and its calls into repo code in this checkout. Each script is checked by its own child
   interpreter; half this host's CPUs of them run at once and the verdicts keep the stored order.
 - `meiva observability status/render` (short alias `meiva obs`; the former `lgtm`

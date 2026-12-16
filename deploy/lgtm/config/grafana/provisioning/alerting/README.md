@@ -445,8 +445,6 @@ counter. The meta-alert reports increments within five minutes as one error
 instance, so a datasource outage affecting many rules produces one alert. With
 the station's agent inbox policy installed, this error reaches the on-call agent.
 Grafana gives a query failure a DatasourceError state for this one meta-alert.
-The external sentinel has an independent agent-message path when it cannot
-query Prometheus or when the watchdog heartbeat disappears.
 
 ## The alert pipeline's own dead-man pair
 
@@ -463,19 +461,15 @@ rule. The watchdog sends a heartbeat to make failures visible on a quiet night.
 - `meiva-ops-alert-pipeline-silent` reads the gauge the gateway refreshes
   (`alerts_last_ingest_timestamp_seconds`, emitted by `gateway/alerts/router.py:receive_alert_webhook`
   for every accepted POST that carries a firing watchdog) and fires when it is older than 900 s — three
-  missed periods — for 5 minutes. The outside-Grafana sentinel uses the existing agent message path and judges the
-  age of the newest heartbeat over the last hour (`max_over_time(...[1h])`), so a gateway restart that
-  replaces the series is not silence; it fires when that age passes 1800 s.
+  missed periods — for 5 minutes.
 
 The judgment is on the *age of the last accepted heartbeat*, not on how many alerts fired: a quiet night
 cannot trip it and a broken token cannot hide behind one. The period (5 m) and the threshold (3 × 5 m)
 are asserted together in `tests/scripts/test_alert_notification_policy.py`, so one cannot drift from the
 other.
 
-The host sentinel runs every 15 minutes (task #6220) and can observe a stopped
-Grafana engine. When the gateway stops, the ingest gauge can disappear with it.
-Grafana's silent-pipeline rule leaves an empty query in the OK state, while the
-sentinel checks for the loss of a previously observed series. The separate
+When the gateway stops, the ingest gauge can disappear with it, and Grafana's
+silent-pipeline rule leaves an empty query in the OK state. The separate
 `meiva-ops-gateway-metrics-silent` rule tracks gateway metric freshness.
 
 ## Notifications — the policy, the webhook, the window silence
@@ -485,8 +479,7 @@ firing, silenced or recovering. The policy (`contact.yml`) is the one place merg
 are decided: instances of one rule are one group (`group_by: [alertname]`, 30s wait, 5m
 interval, 4h repeat). The built-in policy has one receiver, the gateway's `POST /api/alerts`,
 which stores nothing — it only counts the watchdog heartbeat (its route repeats every 5m). The
-direct Telegram contact point is retired. The host sentinel retains a separate observation loop and
-agent-queue submission, but no external Bot API delivery path remains.
+direct Telegram contact point is retired, and no external Bot API delivery path remains.
 
 The gateway keeps no copy of alert state. `GET /api/alerts/firing` counts active, unsilenced,
 uninhibited instances, excluding the synthetic watchdog heartbeat. The Web UI badge sums

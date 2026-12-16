@@ -6,10 +6,9 @@ from cli.parsers import build_parser
 
 
 def test_observability_render_parser_flags() -> None:
-    args = build_parser().parse_args(["observability", "render", "--force", "--repo-only"])
+    args = build_parser().parse_args(["observability", "render", "--force"])
     assert args.observability_cmd == "render"
     assert args.force is True
-    assert args.repo_only is True
     assert args.func.__name__ == "_h_observability"
 
 

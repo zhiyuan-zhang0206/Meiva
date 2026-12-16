@@ -2,8 +2,8 @@
 # `meiva observability render` — the meiva-ops dashboard render, from the metric registries.
 #
 # `base.telemetry.metrics.grafana_dashboard` renders the dashboard from the registered
-# `MetricSpec` set and `base.packages.dashboard_supply` collects the plugin side (checkout plugins
-# plus enabled installed ones). This command is the operator surface for that render: it diffs the
+# `MetricSpec` set and `base.packages.dashboard_supply` collects the plugin side (the checkout's
+# plugins). This command is the operator surface for that render: it diffs the
 # render against THIS host's native Grafana provisioning copy (the live `meiva-ops-main.json`) or
 # writes the render with `--force`. Converge reuses the same render path, where the render replaces
 # the checkout copy as the provisioning source.
@@ -16,7 +16,6 @@ import sys
 from pathlib import Path
 from typing import TypeGuard
 
-from base.agents.context.clients import DatabaseFactory
 from base.host.atomic_io import write_text_atomic
 from base.paths.scratch import ScratchSpace
 from cli.boundary.json_text import loads
@@ -105,32 +104,27 @@ def _report_diff(target: Path, current: str, rendered: str) -> None:
 # meiva:note
 # Render the meiva-ops dashboard and diff it (default) or write it (`--force`).
 #
-# The spec set is the checkout's plugins plus, unless `--repo_only`, the enabled installed-plugin
-# registry rows: the same dual supplier converge uses. Exit code: 0 when the provisioning copy
+# The spec set is the checkout's plugins, the same supplier converge uses. Exit code: 0 when the provisioning copy
 # already matches (or was written), 1 when it differs (diff preview) or the render cannot run on
 # this host.
 def cmd_grafana_render(
     *,
     home: Path,
     force: bool,
-    repo_only: bool,
-    database_factory: DatabaseFactory,
     scratch: ScratchSpace,
 ) -> int:
     target = provisioning_dashboard(home)
     if not target.parent.is_dir():
         print(
             f"no native Grafana provisioning tree at {target.parent} — this host does not "
-            "run the LGTM observability stack (`meiva observability on` or converge installs it)",
+            "run the LGTM observability stack (the agent-host deployer installs it)",
             file=sys.stderr,
         )
         return 1
 
     from base.packages.dashboard_supply import render_dashboard_json
 
-    rendered, failed = render_dashboard_json(
-        database_factory(), repo_only=repo_only, scratch=scratch
-    )
+    rendered, failed = render_dashboard_json(scratch=scratch)
     if failed:
         print(
             f"plugin load failures (skipped, panels missing from this render): {', '.join(failed)}",

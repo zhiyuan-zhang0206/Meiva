@@ -1,5 +1,5 @@
 # meiva:note
-# `meiva schedules verify [--check-file PATH | --rows-file PATH] [--no-notify]` — the dry-import
+# `meiva schedules verify [--check-file PATH] [--no-notify]` — the dry-import
 # and call-signature sweep.
 #
 # Read-only one-shot check of every in-store script (stopped rows included), read through the
@@ -15,8 +15,6 @@
 # The line contract is `sweep_outcome`'s: one `RESULT ts=... checked=... green=... red=... rc=...`
 # line, one `RED id=... name=... missing=...` per red, `TOOL-ERROR ...` on rc=2; exit codes 0 all
 # clean / 1 red / 2 tool error. `--check-file` checks one file off-DB (the falsification hook);
-# `--rows-file` sweeps a JSON dump of the table (`[[id, name, script], ...]`) instead of reading it,
-# so this checkout never dials the gateway, and never signals (the signal reports the live table);
 # otherwise a non-clean sweep emits a `schedule_verify_failed` event unless `--no-notify`.
 # meiva:link cli/docs/operator-surfaces/operator-surfaces.md
 
@@ -81,11 +79,6 @@ class CheckFile:
 
 
 @dataclass(frozen=True)
-class RowsFromFile:
-    path: str
-
-
-@dataclass(frozen=True)
 class RowsFromGateway:
     access: GatewayAccess
 
@@ -100,7 +93,7 @@ class GatewayUnresolved:
     message: str
 
 
-SweepSource = CheckFile | RowsFromFile | RowsFromGateway | GatewayUnresolved
+SweepSource = CheckFile | RowsFromGateway | GatewayUnresolved
 
 
 # meiva:note
@@ -142,7 +135,6 @@ class _Detail(BaseModel):
 
 
 _SUMMARIES = TypeAdapter(list[_Summary])
-_ROW_LIST = TypeAdapter(list[tuple[int, str, str]])
 
 
 # meiva:note
@@ -174,43 +166,8 @@ def _builtin_templates() -> dict[str, str]:
     }
 
 
-# meiva:note
-# The rows `read_schedule_rows` returned, dumped as a JSON list of `[id, name, script]`.
-# Built-in schedules (`schedules/manifest.json`) are resynced to this checkout's templates
-# at gateway startup (`provision_builtin_schedules`), so an offline pre-update sweep checks
-# the template that `up` will install rather than the previous release's stored snapshot;
-# non-manifest (agent-created) schedules keep their exact stored script.
-def _read_rows_file(path: str) -> list[tuple[int, str, str]]:
-    from base.daemon.schedules.builtin_schedules import (
-        MANIFEST_PATH,
-        load_manifest,
-        template_for_schedule_name,
-    )
-
-    data = _ROW_LIST.validate_json(Path(path).read_text(encoding="utf-8"))
-    manifest = load_manifest(MANIFEST_PATH)
-    schedules_dir = MANIFEST_PATH.parent
-    rows: list[tuple[int, str, str]] = []
-    for row_id, name, script in data:
-        template = template_for_schedule_name(name, manifest)
-        resolved_script = (
-            (schedules_dir / template.script).read_text(encoding="utf-8")
-            if template is not None
-            else script
-        )
-        rows.append((row_id, name, resolved_script))
-    return rows
-
-
-def _read_rows(source: RowsFromFile | RowsFromGateway) -> tuple[StoredSchedule, ...]:
-    match source:
-        case RowsFromFile(path):
-            rows = _read_rows_file(path)
-        case RowsFromGateway(access):
-            rows = read_schedule_rows(access)
-        case _:
-            assert_never(source)
-    return tuple(StoredSchedule(*row) for row in rows)
+def _read_rows(source: RowsFromGateway) -> tuple[StoredSchedule, ...]:
+    return tuple(StoredSchedule(*row) for row in read_schedule_rows(source.access))
 
 
 def check_rows(
@@ -226,7 +183,7 @@ def check_rows(
 # meiva:note
 # Run the dry-import and call-signature sweep over every in-store script and print its lines.
 def _sweep(
-    source: RowsFromFile | RowsFromGateway | GatewayUnresolved,
+    source: RowsFromGateway | GatewayUnresolved,
     *,
     stamp: str,
     python: str,
@@ -281,11 +238,6 @@ def cmd_schedules_verify(
     match source:
         case CheckFile(path):
             return _verify_file(path, python=python)
-        case RowsFromFile():
-            notify = False
-            outcome = _sweep(
-                source, stamp=now.isoformat(timespec="seconds"), python=python, children=children
-            )
         case RowsFromGateway() | GatewayUnresolved():
             outcome = _sweep(
                 source, stamp=now.isoformat(timespec="seconds"), python=python, children=children
@@ -331,7 +283,6 @@ def stamped_instant(runtime: CommandRuntime) -> datetime:
 @dataclass(frozen=True)
 class _VerifyOptions:
     check_file: str | None
-    rows_file: str | None
     no_notify: bool
 
 
@@ -341,8 +292,6 @@ def h_schedules_verify(args: argparse.Namespace) -> int:
     source: SweepSource
     if opts.check_file is not None:
         source = CheckFile(opts.check_file)
-    elif opts.rows_file is not None:
-        source = RowsFromFile(opts.rows_file)
     else:
         # meiva:note
         # An unresolvable gateway identity is the tool-error path, not a traceback.

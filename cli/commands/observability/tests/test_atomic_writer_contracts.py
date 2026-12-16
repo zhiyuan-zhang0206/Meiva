@@ -12,16 +12,14 @@ from pathlib import Path
 
 import pytest
 
-from base.agents.context.clients import DatabaseFactory
 from base.paths.tests.fake_scratch import FakeScratch
 from cli.commands.converge.rendered_file import write_rendered_guarded
 from cli.commands.observability import grafana_render
-from cli.database.tests.cli_tests import operator_database as operator_database
 from cli.database.tests.command_inputs import command_runtime as command_runtime
 
 
 def test_lgtm_render_publishes_a_public_utf8_file_without_leaving_temporaries(
-    tmp_path: Path, operator_database: DatabaseFactory
+    tmp_path: Path,
 ) -> None:
     target = tmp_path / "lgtm/native/config/dashboards/meiva-ops-main.json"
     target.parent.mkdir(parents=True)
@@ -30,8 +28,6 @@ def test_lgtm_render_publishes_a_public_utf8_file_without_leaving_temporaries(
         rc = grafana_render.cmd_grafana_render(
             home=tmp_path,
             force=True,
-            repo_only=True,
-            database_factory=operator_database,
             scratch=FakeScratch(tmp_path / "scratch"),
         )
     finally:

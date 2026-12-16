@@ -19,7 +19,7 @@
 # `--check-file PATH` checks one script file without the database, which is the falsification
 # control for the sweep itself.
 #
-# This file is the repository template; `meiva schedules provision` writes its text into the stored
+# This file is the repository template; built-in provisioning writes its text into the stored
 # row, and the runner materializes that copy into the schedule's own directory.
 # meiva:link schedules/README.md
 

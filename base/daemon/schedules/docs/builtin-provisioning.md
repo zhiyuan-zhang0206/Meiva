@@ -23,9 +23,8 @@ row per entry:
 
 The checkout is the source of truth — a hand edit of the stored script is
 replaced at the next provision, so change the template instead. Agent-created
-schedules are not in the manifest and are never read or written here. Both call
-sites (the gateway lifespan and `meiva schedules provision`) pass their own
-connection, and provisioning is idempotent against an unchanged checkout.
+schedules are not in the manifest and are never read or written here. The call
+site (the gateway lifespan) passes its own connection, and provisioning is idempotent against an unchanged checkout.
 
 The operator-facing table and the deploy procedure live in `schedules/README.md`;
 the start-time seeding flag lives in `gateway/schedules/docs/schedules.md`.
