@@ -5,8 +5,7 @@
 from dataclasses import dataclass
 from typing import Literal
 
-from agent.db import ClaimedInbound
-from base.agents.messages.inbound import InboundKind
+from base.agents.messages.inbound import ClaimedInbound, InboundKind
 
 # meiva:link agent/graph/docs/graph.md
 ClaimGoto = Literal["before_turn", "claim", "__end__", "init_context"]

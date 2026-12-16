@@ -27,7 +27,6 @@ from base.agents.tests.langgraph_views import command_update
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.events.live.publisher import AgentEventPublisher
@@ -156,11 +155,9 @@ def llm_runtime(
 ) -> Runtime[MeivaContext]:
     return Runtime(
         context=MeivaContext(
-            ops_pool=None,
             llm=llm,
             event_publisher=event_publisher or sink_publisher(),
             agent=fixture_slices(pins, default_reader=defaults()),
-            db=Database.from_settings(gate=database_gate),
             bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
             catalog=model_catalog,
             clock_factory=Clock.from_settings,

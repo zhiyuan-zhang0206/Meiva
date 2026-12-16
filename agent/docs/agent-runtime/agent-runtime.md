@@ -17,8 +17,7 @@ exact checkpoint cut and reads current state through the same fenced saver.
 Native sessions share one compiled graph and the logical
 `agent/runtime/native/checkpoint.py` saver. Each cursor leases its own pool
 connection. Final checkpoint writes, pending writes and exact verdicts share
-the saver's fenced transaction. The N-step wrapper in `agent/startup/__init__.py`
-serializes writes and flushes for the same thread. The host lazily loads these
+the saver's fenced transaction. The host lazily loads these
 dependencies for Native work. The External path continues through its bridge.
 Native shell sessions are owned by the shell service and survive the end of a
 foreground admission.
@@ -73,12 +72,6 @@ context for compaction and to END for idle or lifecycle control. Routing uses
   stops ownership renewal, then releases settled ownership before closing pools.
   A background failure, including plugin-triggered `KeyboardInterrupt`, cannot
   skip the remaining cleanup stages and is propagated after cleanup.
-- `agent/ownership/hosted.py` can replace a local owner before its lease expires
-  only when the same locked row proves its exact host process has exited and
-  its managed resource set is empty and unfrozen. A living host, another machine,
-  unknown process identity or unclosed resources retain the admission fences.
-  A legacy NULL-resource row has no stored process to prove: it waits for its
-  lease to expire like any other row of a host that cannot be proven gone.
 - `services/agent_runner/agent_host/db_recovery.py` retains the original turn during a database
   or checkpoint failure. A 5s exact-owner probe precedes repair stages with
   independent 30s budgets: flush retained checkpoint writes, reconcile claimed

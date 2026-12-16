@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import NotRequired, TypedDict
 
-from base.events.vocabulary import EventSpec, audit_event, telemetry_audit_event
+from base.events.vocabulary import EventSpec, audit_event
 
 # Functional TypedDict: the producer writes the literal key ``"from"`` (a
 # Python keyword, unusable in class-syntax TypedDict fields). The class-syntax
@@ -221,9 +221,9 @@ EVENTS: dict[str, EventSpec] = {
         payload=RecordRecoveryAmbiguousDigest,
         tier="anomaly",
     ),
-    "status_change": telemetry_audit_event(
+    "status_change": audit_event(
         "status_change",
-        "agent status transition — both telemetry (loguru) and audit (audit_events) sides emit this name",
+        "agent status transition, as the audit rows written before the Native host recorded it",
         payload=StatusChange,
     ),
     "exit": audit_event("exit", "agent process exited"),

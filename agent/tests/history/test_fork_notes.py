@@ -3,25 +3,22 @@ from __future__ import annotations
 from pathlib import Path
 from typing import cast
 
-import psycopg
 import pytest
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
-from psycopg_pool import AsyncConnectionPool
 
 from agent.graph.claim.node import claim_node
-from agent.graph.claim.tests.claim_support import insert_inbound_kind, make_runtime, thread_config
+from agent.graph.claim.tests.claim_support import make_runtime, queue_inbound, thread_config
 from agent.state import AgentState
-from base.agents.tests.units import spawn_agent
-from base.cluster.machine import MachineIdentityReader
+from base.agents.messages.inbound import ClaimedInbound
 from base.cluster.machine.tests.identity import MachineIdentitySetter
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
-from base.config.service_read import ConfigAuthority
 from base.db.code_version_gate import ProcessDbGate
-from base.lm.catalog import ModelCatalog
 from base.packages.extensions import install_registry
 from base.packages.extensions.install_registry import InstalledPackage
 from base.paths import meiva_home, skills_dir
 from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
+
+_TID = 7
 
 
 @pytest.fixture
@@ -33,14 +30,8 @@ def skills_unit(unit_home: Path, set_machine_identity: MachineIdentitySetter) ->
 
 @pytest.mark.usefixtures("skills_unit")
 async def test_fork_tail_grafts_delta_skills_from_inbound_payload(
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
     database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
 ) -> None:
     """Scenario 2b: a skill the fork's config added (source never had it) rides
     the fork inbound payload and lands as a full-body note at the TAIL — after
@@ -56,23 +47,21 @@ async def test_fork_tail_grafts_delta_skills_from_inbound_payload(
 
     install_registry.register(InstalledPackage(name="extra", type="skill"), home=meiva_home())
 
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    with db_conn.cursor() as cur:
-        cur.execute(
-            "INSERT INTO inbound_messages (agent_id, content, kind, source, payload) "
-            "VALUES (%s, '', 'fork', 'agent:7', %s::jsonb)",
-            (tid, '{"tail_skills": ["extra"]}'),
+    tid = _TID
+    rows = [
+        ClaimedInbound(
+            id=1,
+            agent_id=tid,
+            content="",
+            kind="fork",
+            source="agent:7",
+            payload={"tail_skills": ["extra"]},
         )
-    db_conn.commit()
+    ]
 
     cmd = await claim_node(
         AgentState(messages=[SystemMessage(content="sys"), HumanMessage(content="inherited tail")]),
-        make_runtime(ops_pool=aops_pool, database_gate=database_gate),
+        make_runtime(inbox=rows, database_gate=database_gate),
         thread_config(tid),
     )
     from agent.messages.guard import guarded_add_messages
@@ -100,27 +89,17 @@ async def test_fork_tail_grafts_delta_skills_from_inbound_payload(
 
 
 async def test_fork_without_payload_grafts_nothing(
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
     database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
 ) -> None:
     """Legacy fork rows (payload NULL) keep the pre-ruling behavior: no delta
     note."""
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    insert_inbound_kind(db_conn, tid, "", "fork", source="agent:7")
+    tid = _TID
+    rows: list[ClaimedInbound] = []
+    queue_inbound(rows, tid, "", "fork", source="agent:7")
     cmd = await claim_node(
         AgentState(messages=[SystemMessage(content="sys")]),
-        make_runtime(ops_pool=aops_pool, database_gate=database_gate),
+        make_runtime(inbox=rows, database_gate=database_gate),
         thread_config(tid),
     )
     msgs = cast(list[BaseMessage], (cmd.update or {})["messages"])

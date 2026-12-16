@@ -1,13 +1,11 @@
 from collections.abc import Iterator
 from pathlib import Path
 from typing import LiteralString, cast
-from uuid import uuid4
 
 import psycopg
 import pytest
 from psycopg_pool import AsyncConnectionPool
 
-from agent.ownership.hosted import apply_hosted_lifecycle
 from base.agents.recovery.breaker import admit_pending_wake
 from base.deploy.schema.forward_apply import apply_forward_sql
 from base.deploy.schema.forward_markers import (
@@ -25,7 +23,6 @@ from base.deploy.schema.migrations import (
     check_schema_version,
 )
 from base.deploy.schema.tests.migration_support import throwaway_database
-from base.native_process.runtime_incarnation import RuntimeIncarnation
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _RETIRE_TERMINATED = "20261205T051025_retire-terminated-agent-schema"
@@ -213,41 +210,3 @@ async def test_retirement_preserves_halt_for_background_wake(
     assert conn.execute(
         "SELECT status FROM inbound_messages WHERE agent_id=%s AND kind='chat'", (aid,)
     ).fetchone() == ("pending",)
-
-
-async def test_retirement_allows_claimed_restart_to_finish(
-    pre_retirement_db: tuple[str, psycopg.Connection],
-) -> None:
-    url, conn = pre_retirement_db
-    aid = 96101
-    incarnation = RuntimeIncarnation(aid, uuid4(), uuid4())
-    _ = conn.execute("INSERT INTO agents (id) VALUES (%s)", (aid,))
-    _ = conn.execute(
-        "INSERT INTO agents_meta (id, status, machine, runtime_generation, runtime_owner) "
-        "VALUES (%s, 'running', 'test-runner', %s, %s)",
-        (aid, incarnation.generation, incarnation.owner),
-    )
-    _ = conn.execute(
-        "INSERT INTO inbound_messages (agent_id, content, kind, source, status, claimed_at) VALUES "
-        "(%s, 'claimed restart', 'restart', 'user', 'claimed', now()), "
-        "(%s, '', 'terminate', 'user', 'done', now())",
-        (aid, aid),
-    )
-    assert _apply_migrations(conn) == [_RETIRE_TERMINATED]
-    async with AsyncConnectionPool[psycopg.AsyncConnection](url) as pool:
-        result = await apply_hosted_lifecycle(pool, incarnation, resume_turn=True)
-
-    assert result is not None and result.kind == "restart"
-    assert conn.execute(
-        "SELECT status, payload->>'lifecycle_release' FROM inbound_messages "
-        "WHERE agent_id=%s AND kind='restart'",
-        (aid,),
-    ).fetchone() == ("done", "true")
-    assert conn.execute(
-        "SELECT status, runtime_owner, runtime_generation FROM agents_meta WHERE id=%s", (aid,)
-    ).fetchone() == ("idling", None, None)
-    assert conn.execute(
-        "SELECT status, payload->>'note_tag' FROM inbound_messages "
-        "WHERE agent_id=%s AND kind='system_note'",
-        (aid,),
-    ).fetchone() == ("pending", "lifecycle_restart")

@@ -17,5 +17,5 @@ events remain visible in the transcript.
 
 ## Related contracts
 
-- [Hosted Runtime Admission](../startup/docs/admission.md) covers ownership fencing.
+- [Host-local Runtime](../../services/agent_runner/agent_host/lifecycle/docs/host-local.md) covers the Native host that owns each agent.
 - [Agent Sessions](sessions.md) covers persistent shell resources.

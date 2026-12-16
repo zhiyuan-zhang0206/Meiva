@@ -5,7 +5,7 @@ schedules agent turns as asyncio tasks. The per-agent process launcher, process
 restarter, boot-attempt recovery and runtime-mode selector are removed.
 
 The implemented contracts live in [Agent Runtime](../../../agent/docs/agent-runtime/agent-runtime.md),
-[Hosted Runtime Admission](../../../agent/startup/docs/admission.md) and
+[Host-local Runtime](../../../services/agent_runner/agent_host/lifecycle/docs/host-local.md) and
 [Graceful Maintenance](../../../docs/conventions/operations/graceful-maintenance.md).
 
 ## Resource boundaries

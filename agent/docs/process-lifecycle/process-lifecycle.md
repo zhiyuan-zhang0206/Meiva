@@ -12,4 +12,4 @@ of an arbitrary in-flight external effect.
 
 The authoritative contracts are [Agent Lifecycle](../lifecycle.md),
 [Re-entry Paths](reentry-paths.md) and
-[Hosted Runtime Admission](../../startup/docs/admission.md).
+[Host-local Runtime](../../../services/agent_runner/agent_host/lifecycle/docs/host-local.md).

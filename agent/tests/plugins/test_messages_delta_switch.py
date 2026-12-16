@@ -152,8 +152,6 @@ def _message_ids(state: Mapping[str, object]) -> list[str | None]:
 
 
 async def test_flipped_channel_writes_delta_and_resumes_folded() -> None:
-    from agent.startup import delta_evidence
-
     saver = InMemorySaver()
     graph = _build(saver)
     cfg: RunnableConfig = {"configurable": {"thread_id": "switch-rt"}}
@@ -164,7 +162,6 @@ async def test_flipped_channel_writes_delta_and_resumes_folded() -> None:
 
     tup = await saver.aget_tuple(cfg)
     assert tup is not None
-    assert "messages" in delta_evidence(tup.checkpoint, tup.metadata)
 
     final2 = object_mapping(await graph.ainvoke({"n": 6, "target": 6}, cfg))
     ids2 = _message_ids(final2)

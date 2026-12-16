@@ -39,7 +39,7 @@ Validation ownership across hooks and CI: [Test CI integration](test-ci.md).
 
 ## Key dependencies
 
-- [Database Layer](../../agent/db/docs/db.md) — tests use isolated Postgres/Redis
+- [Database Layer](../../base/db/docs/db.md) — tests use isolated Postgres/Redis
 - [Agent Turn Loop](../../agent/docs/loop.md) — system under test
 
 ## Entry points

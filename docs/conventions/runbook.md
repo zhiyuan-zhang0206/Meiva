@@ -9,7 +9,7 @@ Current topology and authority have component owners:
 | Native PostgreSQL custody and admin authority | [PostgreSQL owner](../../base/cluster/docs/postgres.md) |
 | Runtime DB/API delivery and remote runner bootstrap | [Authority wiring](../../base/cluster/authority/docs/wiring.md) |
 | Sealed unit bundle exposure and compromise boundary | [Unit bundle](../../base/host/db_authority/docs/unit-bundle.md) |
-| Agent checkpoint persistence and crash replay | [Agent startup](../../agent/startup/docs/startup.md) |
+| Agent checkpoint persistence and crash replay | [Agent Runtime](../../agent/docs/agent-runtime/agent-runtime.md) |
 
 The legacy cluster lifecycle CLI that initialized and started homes was retired.
 Hosts are deployed by the agent-host deployer
@@ -231,7 +231,7 @@ while per-agent model/runtime caches remain bounded.
   cluster's Postgres so the connection count does not scale 1:1 with fleet
   size (hosted mode replaces per-agent pools with one bounded workload pool and
   one fixed four-connection control pool for the runner).
-  [`agent/db/docs/db.md`](../../agent/db/docs/db.md).
+  [`base/db/docs/db.md`](../../base/db/docs/db.md).
 
 None of this claims memory stops mattering — it is the honest current floor.
 The next limit is the rate and cost of model turns driven by actual work.

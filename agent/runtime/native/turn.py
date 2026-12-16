@@ -7,13 +7,13 @@ from langchain_core.runnables import RunnableConfig
 from psycopg import OperationalError
 from psycopg_pool import PoolTimeout
 
+from agent.checkpoint import CHECKPOINT_INTERVAL_KEY
 from agent.runtime.native.seal import (
     NATIVE_TIMELINE_TURN,
     NATIVE_TIMELINE_TURN_STARTED_AT,
     with_final_checkpoint_writes,
 )
 from agent.runtime.native_contract import NativeStopAuthority
-from agent.startup import CHECKPOINT_INTERVAL_KEY
 from base.agents.context import MeivaContext
 from base.api_contracts.agent_contract import Harness
 from base.log import logger

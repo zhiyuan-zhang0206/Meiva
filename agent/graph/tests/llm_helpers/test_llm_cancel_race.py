@@ -4,13 +4,11 @@ import asyncio
 import random
 from collections.abc import Sequence
 
-import psycopg
 from langchain_core.messages import AIMessageChunk, HumanMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.types import Command
-from psycopg_pool import AsyncConnectionPool
 
-from agent.graph.interrupt.tests.queued_commands import queue_command
+from agent.graph.interrupt.tests.native_stops import ScriptedStops
 from agent.graph.llm.node import llm_node
 from agent.graph.llm.tests.llm_support import ScriptedModel, sink_publisher
 from agent.graph.tests.node_output import messages_of, typed_events
@@ -18,10 +16,9 @@ from agent.graph.tests.test_llm_helpers import make_runtime
 from agent.state import AgentState
 from base.agents.tests.langgraph_views import command_update
 from base.db.code_version_gate import ProcessDbGate
-from base.db.tests.identity_rows import create_agent
 from base.events.live.projection import Cancelled, Event
 from base.events.live.tests.live_capture import LiveEvents
-from base.native_process.stop_timing import RESTART_INTERRUPT_GRACE_S
+from base.native_process.runtime_incarnation import StopKind
 from base.native_process.turn_identity import HostedTurnResources
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 
@@ -40,16 +37,14 @@ def _has_cancelled(events: Sequence[Event], agent_id: int) -> bool:
     return any(isinstance(e, Cancelled) and e.agent_id == agent_id for e in events)
 
 
-async def _queue_later(
-    db_conn: psycopg.Connection, agent_id: int, delay: float, kind: str, *, waited_s: float = 0.0
-) -> None:
+async def _queue_later(stops: ScriptedStops, delay: float, kind: StopKind) -> None:
     await asyncio.sleep(delay)
-    queue_command(db_conn, agent_id, kind, waited_s=waited_s)
+    stops.queue(kind)
 
 
 # meiva:note
-# A queued cancel is noticed by the watcher on its poll, so the stream hangs until then: the
-# node is genuinely mid-stream when the command lands, and the cancel branch is the only way out.
+# A queued stop is noticed by the watcher on its poll, so the stream hangs until then: the
+# node is genuinely mid-stream when the stop lands, and the cancel branch is the only way out.
 # cancel arriving during the LLM stream → llm_node detects it via asyncio.wait
 # race → discards the entire partial generation: Command(halted=True,
 # goto=after_exec) commits no messages (generation has no side effects,
@@ -57,8 +52,6 @@ async def _queue_later(
 async def test_llm_node_cancel_event_race_discards_partial(
     redis_url: str,
     hosted_resources: HostedTurnResources,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     live_events: LiveEvents,
     database_gate: ProcessDbGate,
 ) -> None:
@@ -72,16 +65,16 @@ async def test_llm_node_cancel_event_race_discards_partial(
             ]
         ]
     )
-    agent_id = create_agent(db_conn)
+    agent_id = 1
+    stops = ScriptedStops(agent_id)
     state = AgentState(messages=[HumanMessage(content="hi")], halted=False)
 
-    trigger = asyncio.create_task(_queue_later(db_conn, agent_id, 0.1, "interrupt"))
+    trigger = asyncio.create_task(_queue_later(stops, 0.1, "interrupt"))
     runtime = make_runtime(
-        resources=hosted_resources,
+        resources=stops.bind(hosted_resources),
         llm=fake_llm,
         event_publisher=live_events.publisher,
         database_gate=database_gate,
-        ops_pool=aops_pool,
     )
     result = await llm_node(state, runtime, _config(agent_id), rng=_rng())
     await trigger
@@ -101,8 +94,6 @@ async def test_llm_node_cancel_event_race_discards_partial(
 async def test_llm_node_restart_interrupt_discards_partial_and_marks_the_turn_unfinished(
     redis_url: str,
     hosted_resources: HostedTurnResources,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     database_gate: ProcessDbGate,
 ) -> None:
 
@@ -114,18 +105,16 @@ async def test_llm_node_restart_interrupt_discards_partial_and_marks_the_turn_un
             ]
         ]
     )
-    agent_id = create_agent(db_conn)
+    agent_id = 1
+    stops = ScriptedStops(agent_id)
     state = AgentState(messages=[HumanMessage(content="hi")], halted=False)
 
-    trigger = asyncio.create_task(
-        _queue_later(db_conn, agent_id, 0.1, "restart", waited_s=RESTART_INTERRUPT_GRACE_S + 1)
-    )
+    trigger = asyncio.create_task(_queue_later(stops, 0.1, "restart"))
     runtime = make_runtime(
-        resources=hosted_resources,
+        resources=stops.bind(hosted_resources),
         llm=fake_llm,
         event_publisher=sink_publisher(),
         database_gate=database_gate,
-        ops_pool=aops_pool,
     )
     result = await llm_node(state, runtime, _config(agent_id), rng=_rng())
     await trigger
@@ -146,8 +135,6 @@ async def test_llm_node_restart_interrupt_discards_partial_and_marks_the_turn_un
 async def test_llm_node_cancel_event_race_discards_partial_tool_call(
     redis_url: str,
     hosted_resources: HostedTurnResources,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     live_events: LiveEvents,
     database_gate: ProcessDbGate,
 ) -> None:
@@ -180,16 +167,16 @@ async def test_llm_node_cancel_event_race_discards_partial_tool_call(
             ]
         ]
     )
-    agent_id = create_agent(db_conn)
+    agent_id = 1
+    stops = ScriptedStops(agent_id)
     state = AgentState(messages=[HumanMessage(content="hi")], halted=False)
 
-    trigger = asyncio.create_task(_queue_later(db_conn, agent_id, 0.1, "interrupt"))
+    trigger = asyncio.create_task(_queue_later(stops, 0.1, "interrupt"))
     runtime = make_runtime(
-        resources=hosted_resources,
+        resources=stops.bind(hosted_resources),
         llm=fake_llm,
         event_publisher=live_events.publisher,
         database_gate=database_gate,
-        ops_pool=aops_pool,
     )
     result = await llm_node(state, runtime, _config(agent_id), rng=_rng())
     await trigger
@@ -210,8 +197,6 @@ async def test_llm_node_cancel_event_race_discards_partial_tool_call(
 async def test_llm_node_cancel_event_race_no_partial_returns_halted(
     redis_url: str,
     hosted_resources: HostedTurnResources,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     live_events: LiveEvents,
     database_gate: ProcessDbGate,
 ) -> None:
@@ -223,16 +208,16 @@ async def test_llm_node_cancel_event_race_no_partial_returns_halted(
             ]
         ]
     )
-    agent_id = create_agent(db_conn)
+    agent_id = 1
+    stops = ScriptedStops(agent_id)
     state = AgentState(messages=[HumanMessage(content="hi")], halted=False)
 
-    queue_command(db_conn, agent_id, "interrupt")
+    stops.queue("interrupt")
     runtime = make_runtime(
-        resources=hosted_resources,
+        resources=stops.bind(hosted_resources),
         llm=fake_llm,
         event_publisher=live_events.publisher,
         database_gate=database_gate,
-        ops_pool=aops_pool,
     )
     result = await llm_node(state, runtime, _config(agent_id), rng=_rng())
     assert _has_cancelled(await typed_events(live_events), agent_id)

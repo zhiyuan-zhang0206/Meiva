@@ -9,13 +9,13 @@ from typing import Any
 import pytest
 from langchain_core.messages import AnyMessage, BaseMessage, HumanMessage, SystemMessage
 
-from agent.db import ClaimedInbound
 from agent.messages import NoteTag
 from agent.messages.guard import guarded_add_messages
 from agent.preparation.inbound import prepare_external_inbound
 from agent.preparation.prompt.context_notes import FRAMEWORK_NOTES
 from base.agents.context import MeivaContext, NativeOwnerPrompt
 from base.agents.context.identity import AgentIdentity
+from base.agents.messages.inbound import ClaimedInbound
 from base.agents.questions.model import OpenQuestion
 from base.clock import Clock
 from base.cluster.machine import MachineIdentityReader

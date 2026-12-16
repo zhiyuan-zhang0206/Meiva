@@ -22,7 +22,7 @@ whole-fleet digest (`/api/metrics`), the per-agent `/api/agents/{id}/inspect/met
 
 ## Key Dependencies
 
-- [Database Layer](../../../../agent/db/docs/db.md) — Postgres pool (the usage ledger the rollups read)
+- [Database Layer](../../../db/docs/db.md) — Postgres pool (the usage ledger the rollups read)
 - [Logging](../../../log/docs/log.md) — the event stream is written by the unified emitter (`base/telemetry/emitter.py`), fed by `base/log/process.py`
 
 ## SDK event collection

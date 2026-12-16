@@ -1,5 +1,5 @@
-exports = ["queued_commands.py"]
+exports = ["native_owner.py", "native_stops.py"]
 
 [uses]
-"test_owner.py" = ["parked_pool.py", "queued_commands.py"]
-"test_watch.py" = ["queued_commands.py"]
+"test_owner.py" = ["native_stops.py"]
+"test_watch.py" = ["native_stops.py"]

@@ -32,7 +32,6 @@ from base.agents.messages.kwargs import read_meiva_kwargs
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.events.live.publisher import AgentEventPublisher
@@ -228,7 +227,6 @@ def _runtime(
             meiva_home=resolve_meiva_home(),
             event_publisher=idle_publisher(),
             agent=agent or fixture_slices(default_reader=defaults()),
-            db=Database.from_settings(gate=database_gate),
             bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
             clients=snapshot_clients(),
             identity=AgentIdentity(agent_id=7, owns_loop=True),

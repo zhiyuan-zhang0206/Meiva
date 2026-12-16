@@ -48,7 +48,6 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import REMOVE_ALL_MESSAGES, add_messages
 from langgraph.runtime import Runtime
-from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel, Field
 
 import meiva
@@ -78,7 +77,6 @@ from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.host.boundary.json_values import is_object_list
@@ -491,18 +489,15 @@ def make_runtime_and_config(
     pins: Mapping[str, object] | None = None,
     *,
     database_gate: ProcessDbGate,
-    ops_pool: AsyncConnectionPool | None = None,
     agent_id: int = 42,
     hosted_resources: HostedTurnResources | None = None,
 ) -> tuple[Runtime[MeivaContext], RunnableConfig]:
     ctx = MeivaContext(
         meiva_home=resolve_meiva_home(),
-        ops_pool=ops_pool,
         hosted_resources=hosted_resources,
         llm=MagicMock(),
         event_publisher=MagicMock(),
         agent=fixture_slices(pins, default_reader=defaults()),
-        db=Database.from_settings(gate=database_gate),
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         clients=snapshot_clients(),
         identity=AgentIdentity(agent_id=agent_id, owns_loop=True),

@@ -51,7 +51,6 @@ Environment variables propagate along two paths:
 ## Key Dependencies
 
 - [Agent Sessions](sessions.md) — sessions receive env through the forward allowlists (`base/sessions/env_forwarding.py`), not inherited from the launcher
-- [Agent Startup](../startup/docs/startup.md) — At startup, environment variables are read and used for initialization
 
 ## Notes
 

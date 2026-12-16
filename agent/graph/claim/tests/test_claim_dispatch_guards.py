@@ -1,95 +1,72 @@
-"""The claim node refuses an unknown inbound kind, and a pending newer inbound vetoes a terminate."""
+"""The claim node refuses an unknown inbound kind and an external harness, and orders a stop's note."""
 
+from dataclasses import replace
 from typing import cast
 
-import psycopg
 import pytest
 from langchain_core.messages import AnyMessage, HumanMessage, SystemMessage
-from psycopg_pool import AsyncConnectionPool
+from langgraph.runtime import Runtime
 
-from agent.db import ClaimedInbound
 from agent.graph.claim.node import claim_node, settle_claimed_batch
-from agent.graph.claim.tests.claim_support import (
-    await_inbound_visible,
-    insert_inbound_kind,
-    make_runtime,
-    scalar_int,
-    thread_config,
-)
+from agent.graph.claim.tests.claim_support import make_runtime, scripted_inbox, thread_config
 from agent.state import AgentState
-from base.agents.inbox.insert import insert_inbound_message
+from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.lifecycle_text import interrupt_note
 from base.agents.tests.langgraph_views import command_update
-from base.agents.tests.units import spawn_agent
-from base.cluster.machine import MachineIdentityReader
-from base.cluster.machine.tests.identity import machine_identity as machine_identity
-from base.config.service_read import ConfigAuthority
-from base.db import Database
+from base.api_contracts.agent_contract import Harness
 from base.db.code_version_gate import ProcessDbGate
-from base.events.live.bus import EventBus
 from base.host.boundary.json_values import is_object_list
-from base.lm.catalog import ModelCatalog
+
+_TID = 7
+
+
+def _row(row_id: int, content: str, kind: str, source: str, **payload: object) -> ClaimedInbound:
+    return ClaimedInbound(
+        id=row_id,
+        agent_id=_TID,
+        content=content,
+        kind=kind,
+        source=source,
+        payload=dict(payload) if payload else None,
+    )
+
+
+def _stop_note(row_id: int, source: str, *, with_message: bool) -> ClaimedInbound:
+    extra: dict[str, object] = {} if with_message else {"passive": True}
+    return _row(
+        row_id,
+        interrupt_note(source, with_message=with_message),
+        "system_note",
+        source,
+        note_tag="lifecycle_interrupt",
+        **extra,
+    )
 
 
 # meiva:note
 # Unrecognized inbound kind = framework / DB schema desync: raise at once, never silently default
-# to chat processing. The DB CHECK constraint keeps an unknown kind out of production rows, so the
+# to chat processing. The inbox keeps an unknown kind out of production batches, so the
 # test hands the dispatch a claimed batch by value to reach its `case _:` fallback.
-async def test_claim_unknown_kind_raises(
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-):
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    runtime = make_runtime(ops_pool=aops_pool, database_gate=database_gate)
-    batch = [ClaimedInbound(id=99, agent_id=tid, content="x", kind="bogus", source="system")]
+async def test_claim_unknown_kind_raises(*, database_gate: ProcessDbGate) -> None:
+    runtime = make_runtime(agent_id=_TID, database_gate=database_gate)
+    batch = [_row(99, "x", "bogus", "system")]
 
     with pytest.raises(ValueError, match="Unknown inbound kind"):
-        await settle_claimed_batch(runtime.context, AgentState(), tid, batch)
+        await settle_claimed_batch(runtime.context, AgentState(), _TID, batch)
 
 
 @pytest.mark.parametrize("harness_name", ["claude_code", "codex", "antigravity"])
 async def test_claim_rejects_external_harness(
-    harness_name: str,
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-):
-    from dataclasses import replace
-
-    from langgraph.runtime import Runtime
-
-    from base.api_contracts.agent_contract import Harness
-
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    runtime = make_runtime(ops_pool=aops_pool, database_gate=database_gate)
+    harness_name: str, *, database_gate: ProcessDbGate
+) -> None:
+    runtime = make_runtime(agent_id=_TID, database_gate=database_gate)
     ext_ctx = replace(runtime.context, harness=Harness(harness_name))
     initial_state = AgentState(messages=[SystemMessage(content="sys")])
 
     with pytest.raises(RuntimeError, match="native meiva"):
-        _ = await settle_claimed_batch(ext_ctx, initial_state, tid, [])
+        _ = await settle_claimed_batch(ext_ctx, initial_state, _TID, [])
     with pytest.raises(RuntimeError, match="native meiva"):
-        _ = await claim_node(initial_state, Runtime(context=ext_ctx), thread_config(tid))
+        _ = await claim_node(initial_state, Runtime(context=ext_ctx), thread_config(_TID))
 
 
 # meiva:note
@@ -97,40 +74,22 @@ async def test_claim_rejects_external_harness(
 # follows the cancelled turn reads them as its first input, so the agent knows who interrupted it
 # and why before it reads anything that arrived later, a heartbeat included.
 async def test_the_note_naming_the_interrupter_comes_before_its_message_and_a_heartbeat(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database: Database,
-    event_bus: EventBus,
-    *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
+    *, database_gate: ProcessDbGate
 ) -> None:
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
+    runtime = scripted_inbox(
+        [
+            _stop_note(1, "agent:7", with_message=True),
+            _row(2, "do Y instead", "chat", "agent:7"),
+            _row(3, "Heartbeat. Review.", "heartbeat", "system"),
+        ],
+        agent_id=_TID,
         database_gate=database_gate,
-        machine=machine_identity,
     )
-    with db_conn.cursor() as cur:
-        cur.execute(
-            "INSERT INTO inbound_messages (agent_id, content, kind, source, payload) "
-            "VALUES (%s, %s, 'system_note', 'agent:7', "
-            '\'{"note_tag": "lifecycle_interrupt"}\'::jsonb)',
-            (tid, interrupt_note("agent:7", with_message=True)),
-        )
-    db_conn.commit()
-    insert_inbound_message(
-        db_conn, tid, "do Y instead", source="agent:7", bus=event_bus, database=database
-    )
-    heartbeat_id = insert_inbound_kind(db_conn, tid, "Heartbeat. Review.", "heartbeat", "system")
-    await await_inbound_visible(aops_pool, heartbeat_id)
 
     cmd = await claim_node(
         AgentState(messages=[SystemMessage(content="sys"), HumanMessage(content="earlier")]),
-        make_runtime(ops_pool=aops_pool, database_gate=database_gate),
-        thread_config(tid),
+        runtime,
+        thread_config(_TID),
     )
 
     assert cmd.goto == "before_turn"
@@ -147,35 +106,16 @@ async def test_the_note_naming_the_interrupter_comes_before_its_message_and_a_he
 # puts the note into the message list and idles again: no model turn, and the row is consumed, so the
 # agent's next input does not carry it a second time.
 async def test_a_stops_passive_note_enters_the_history_and_the_agent_stays_idle(
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
+    *, database_gate: ProcessDbGate
 ) -> None:
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
+    runtime = scripted_inbox(
+        [_stop_note(1, "user", with_message=False)], agent_id=_TID, database_gate=database_gate
     )
-    with db_conn.cursor() as cur:
-        cur.execute(
-            "INSERT INTO inbound_messages (agent_id, content, kind, source, payload) "
-            "VALUES (%s, %s, 'system_note', 'user', "
-            '\'{"note_tag": "lifecycle_interrupt", "passive": true}\'::jsonb) RETURNING id',
-            (tid, interrupt_note("user", with_message=False)),
-        )
-        inbound_id = scalar_int(cur.fetchone())
-    db_conn.commit()
-    await await_inbound_visible(aops_pool, inbound_id)
-    runtime = make_runtime(ops_pool=aops_pool, database_gate=database_gate)
     earlier: list[AnyMessage] = [SystemMessage(content="sys"), HumanMessage(content="earlier")]
 
-    first = await claim_node(AgentState(messages=earlier, halted=True), runtime, thread_config(tid))
+    first = await claim_node(
+        AgentState(messages=earlier, halted=True), runtime, thread_config(_TID)
+    )
 
     assert first.goto == "claim", "no model turn"
     first_update = command_update(first)
@@ -187,7 +127,7 @@ async def test_a_stops_passive_note_enters_the_history_and_the_agent_stays_idle(
     assert len(noted) == 1 and "interrupted by user." in str(noted[0].content)
 
     second = await claim_node(
-        AgentState(messages=[*earlier, *noted], halted=True), runtime, thread_config(tid)
+        AgentState(messages=[*earlier, *noted], halted=True), runtime, thread_config(_TID)
     )
 
     assert second.goto == "__end__"
@@ -198,36 +138,21 @@ async def test_a_stops_passive_note_enters_the_history_and_the_agent_stays_idle(
 # A stop's note is quiet only on its own: a heartbeat in the same batch has something to answer, so the
 # batch goes on to the model by the existing rule, and the note is in the history once, ahead of it.
 async def test_a_passive_note_beside_a_heartbeat_goes_on_to_the_model(
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
+    *, database_gate: ProcessDbGate
 ) -> None:
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
+    runtime = scripted_inbox(
+        [
+            _stop_note(1, "user", with_message=False),
+            _row(2, "Heartbeat. Review.", "heartbeat", "system"),
+        ],
+        agent_id=_TID,
         database_gate=database_gate,
-        machine=machine_identity,
     )
-    with db_conn.cursor() as cur:
-        cur.execute(
-            "INSERT INTO inbound_messages (agent_id, content, kind, source, payload) "
-            "VALUES (%s, %s, 'system_note', 'user', "
-            '\'{"note_tag": "lifecycle_interrupt", "passive": true}\'::jsonb)',
-            (tid, interrupt_note("user", with_message=False)),
-        )
-    db_conn.commit()
-    heartbeat_id = insert_inbound_kind(db_conn, tid, "Heartbeat. Review.", "heartbeat", "system")
-    await await_inbound_visible(aops_pool, heartbeat_id)
 
     cmd = await claim_node(
         AgentState(messages=[SystemMessage(content="sys")], halted=True),
-        make_runtime(ops_pool=aops_pool, database_gate=database_gate),
-        thread_config(tid),
+        runtime,
+        thread_config(_TID),
     )
 
     assert cmd.goto == "before_turn"
@@ -241,40 +166,18 @@ async def test_a_passive_note_beside_a_heartbeat_goes_on_to_the_model(
 # The recovery path: the wake or the host was lost between the cancel and the claim, so the passive
 # note is still pending when the next real input arrives. It rides in that claim, once, ahead of it.
 async def test_an_unclaimed_passive_note_rides_in_the_next_real_inputs_claim(
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database: Database,
-    event_bus: EventBus,
-    *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
+    *, database_gate: ProcessDbGate
 ) -> None:
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
+    runtime = scripted_inbox(
+        [_stop_note(1, "user", with_message=False), _row(2, "carry on", "chat", "user")],
+        agent_id=_TID,
         database_gate=database_gate,
-        machine=machine_identity,
     )
-    with db_conn.cursor() as cur:
-        cur.execute(
-            "INSERT INTO inbound_messages (agent_id, content, kind, source, payload) "
-            "VALUES (%s, %s, 'system_note', 'user', "
-            '\'{"note_tag": "lifecycle_interrupt", "passive": true}\'::jsonb)',
-            (tid, interrupt_note("user", with_message=False)),
-        )
-    db_conn.commit()
-    chat_id = insert_inbound_message(
-        db_conn, tid, "carry on", source="user", bus=event_bus, database=database
-    )
-    await await_inbound_visible(aops_pool, chat_id)
 
     cmd = await claim_node(
         AgentState(messages=[SystemMessage(content="sys")], halted=True),
-        make_runtime(ops_pool=aops_pool, database_gate=database_gate),
-        thread_config(tid),
+        runtime,
+        thread_config(_TID),
     )
 
     assert cmd.goto == "before_turn"
@@ -282,3 +185,44 @@ async def test_an_unclaimed_passive_note_rides_in_the_next_real_inputs_claim(
     texts = [str(m.content) for m in cast("list[AnyMessage]", cmd.update["messages"])]
     assert len(texts) == 2
     assert "interrupted by user." in texts[0] and "carry on" in texts[1]
+
+
+async def test_claim_system_note_kind_appends_system_note_and_continues(
+    *, database_gate: ProcessDbGate
+) -> None:
+    """A system-note inbound retains its content and tag when claimed."""
+    runtime = scripted_inbox(
+        [_row(1, "Context from a peer.", "system_note", "agent:405", note_tag="context")],
+        agent_id=_TID,
+        database_gate=database_gate,
+    )
+
+    cmd = await claim_node(
+        AgentState(messages=[SystemMessage(content="sys")]), runtime, thread_config(_TID)
+    )
+
+    assert cmd.goto == "before_turn"
+    msgs = command_update(cmd)["messages"]
+    assert is_object_list(msgs)
+    assert len(msgs) == 1
+    note = msgs[0]
+    assert isinstance(note, HumanMessage)
+    assert "Context from a peer." in str(note.content)
+    assert note.additional_kwargs.get("meiva_msg_type") == "system_note"
+    assert note.additional_kwargs.get("meiva_note_tag") == "context"
+
+
+# meiva:note
+# A system_note inbound carrying a non-NoteTag payload fails loud: a writer bug must not silently
+# render as the wrong timeline chip.
+async def test_claim_system_note_unknown_tag_fails_loud(*, database_gate: ProcessDbGate) -> None:
+    runtime = scripted_inbox(
+        [_row(1, "boom", "system_note", "system", note_tag="not_a_tag")],
+        agent_id=_TID,
+        database_gate=database_gate,
+    )
+
+    with pytest.raises(ValueError, match="not a NoteTag value"):
+        await claim_node(
+            AgentState(messages=[SystemMessage(content="sys")]), runtime, thread_config(_TID)
+        )
