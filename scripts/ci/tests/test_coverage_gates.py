@@ -27,7 +27,7 @@ def _files(classes: dict[str, tuple[int, int]]) -> dict[str, object]:
     }
 
 
-_CORE = ("agent", "meiva", "cli", "gateway", "base", "ui")
+_CORE = ("agent", "meiva", "cli", "base", "ui")
 
 
 def _core_classes(covered: int = 9, valid: int = 10) -> dict[str, tuple[int, int]]:
@@ -41,7 +41,7 @@ def test_core_gate_passes_and_prints_table(capsys: pytest.CaptureFixture[str]) -
     )
     assert gates.check(files, threshold=85.0, floors=floors) == 0
     out = capsys.readouterr().out
-    assert "core domains agent+meiva+cli+gateway+base+ui: 90.0%" in out
+    assert "core domains agent+meiva+cli+base+ui: 90.0%" in out
     assert "ops" in out and "services" in out and "meiva_builtins" in out
 
 

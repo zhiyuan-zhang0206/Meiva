@@ -66,7 +66,7 @@ Native templates in `native/config/` are rendered on every converge into
 and launch script. Native backend listen hosts are config
 knobs (`MEIVA_LGTM_LISTEN_HOST`, `MEIVA_LGTM_GRAFANA_LISTEN_HOST`): Loki,
 Prometheus, and Tempo default to loopback, Grafana defaults to all interfaces, and native
-Grafana dials Loki, Prometheus, and Postgres on the host loopback.
+Grafana dials Loki and Prometheus on the host loopback.
 
 **Plugin policy:** the native deployment needs no preinstalled plugins (every
 shipped datasource and dashboard panel is a Grafana-core one), so the rendered
@@ -323,7 +323,6 @@ Copy `.env.example` to `.env` only when an override is needed.
 | `GRAFANA_ROOT_URL` | `http://localhost:3003` | Grafana redirect URL |
 | `GRAFANA_PROVISIONING_PATH` | checkout provisioning directory | Rendered by converge for native Grafana; do not set it in `.env` |
 | `MEIVA_TELEMETRY_LOKI_URL` / `MEIVA_TELEMETRY_PROMETHEUS_URL` | `http://127.0.0.1:3100` / `http://127.0.0.1:9090` | Datasource URLs, expanded by Grafana from `$__env{}` references in the provisioning files. Native converge renders the two-state values (observatory base when `MEIVA_OBSERVABILITY_URL` is set) |
-| `MEIVA_PG_URL` | Derived from the direct DB URL (legacy default `127.0.0.1:5433`) | Native converge renders the cluster data plane's scheme-less host:port, resolving a local registered PgBouncer port to PostgreSQL; it never follows the observatory host. A remote pooler with no local registry mapping retains the configured endpoint with the existing direct-URL warning. |
 | `MEIVA_ALERTS_WEBHOOK_URL` | Loopback plus `MEIVA_GATEWAY_PORT` and `/api/alerts` (default port 8000) | Native converge keeps local Grafana traffic on loopback. With `MEIVA_OBSERVABILITY_URL` set, it uses `MEIVA_GATEWAY_URL`, preserving scheme, port and proxy path; a legacy empty URL uses the gateway's reachable host and configured bind port. |
 | `MEIVA_TELEMETRY_TEMPO_ENDPOINT` | `http://127.0.0.1:14318` | Tempo OTLP intake URL for trace export and the source of the station listener port |
 | `MEIVA_TELEMETRY_TEMPO_QUERY_URL` | `http://127.0.0.1:3200` | Tempo query/metrics URL for Grafana and Prometheus and the source of the station HTTP port |

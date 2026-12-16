@@ -90,8 +90,6 @@ Emit sites and consumers: see the comments at each emit point.
 | `env_unauthorized_write` | out-of-band .env modification detected (no official write recorded) | anomaly | — | events |
 | `computer_session_start` | computer-use task session opened (first action with a task_id) | business | task_id, first_tool, first_action_at | events |
 | `computer_session_end` | computer-use task session closed (idle timeout) | business | task_id, action_count, first_action_at, last_action_at, outcome | events |
-| `lifecycle_request` | a CLI process asked meiva-root to change unit state — the verb, the units and the caller block (pid/argv/host/operation), recorded when the request is sent rather than when it succeeds, so an operator stop or start is attributable after the fact | business | verb, units, operation_id, caller, head_sha | events |
-| `lifecycle_result` | the operator command that asked meiva-root to change unit state finished — the verb, the units, its outcome and how long it held — recorded after the last request settled, so a stop that nothing restarted is bracketed by facts (a request with no clean result, or a result whose head_sha equals the next start's) instead of being inferred from log absence (task #5464) | business | verb, units, outcome, seconds, operation_id, head_sha | events |
 
 ## 3. Telemetry events (category=telemetry)
 
@@ -151,7 +149,6 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 | `text` | LLM text output | noise | — | — | events |
 | `frontend_interaction` | tracked frontend interaction (click / page view / settings change) | noise | page, element, session_id, key, value, geometry_incident, geometry_phase, geometry_reason, geometry_elapsed_ms, geometry_layout_height, geometry_visual_height, geometry_visual_scale, geometry_html_inline_height, geometry_html_height, geometry_body_height, geometry_shell_height, geometry_shell_bottom, geometry_composer_height, geometry_composer_bottom | — | events |
 | `sse_drop` | SSE event dropped | anomaly | kind, n | — | events |
-| `alerts` | alert webhook heartbeat — epoch seconds of the last watchdog alert the webhook accepted | noise | last_ingest_timestamp_seconds | — | events |
 | `gateway_latency` | gateway endpoint latency — 60s aggregate per route (p50/p95/p99/max/count) | noise | route, p50_ms, p95_ms, p99_ms, max_ms, count | — | events |
 | `staged_upload_received` | one staged-upload request finished: body bytes, body receive time, entry path (Cloudflare colo or direct), status | noise | route, status, body_bytes, content_length, receive_ms, after_ms, total_ms, via_cloudflare, cf_colo, cf_connecting_ip, host | — | events |
 | `workspace_file_served` | one workspace file raw read finished: status, range, bytes, time to headers and to the last body byte, forwarded or local, entry path | noise | status, range, conditional, remote, body_bytes, content_length, completed, ttfb_ms, upstream_ms, body_ms, total_ms, via_cloudflare, cf_colo, host | — | events |
@@ -329,15 +326,7 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 | `root_health_expected` | root health observation rounds expected, including before the first sample | noise | home_id, expected_since_timestamp_seconds | — | events |
 | `root_diagnostic` | root diagnostic sampled a failing verdict (every sample while it persists, WARNING), reached no verdict -- ran out of its observation deadline or could not inspect at all (inconclusive / unavailable, INFO) -- or recovered (once, INFO); observation only, no recovery authority | anomaly | diagnostic, verdict, detail, consecutive_failures | — | events |
 | `root_health_tick` | root completed one service health and diagnostic observation round | noise | home_id, last_tick_timestamp_seconds | — | events |
-| `postgres_stop_escalated` | a Postgres fast shutdown did not finish within its budget and was ended by an immediate shutdown plus a SIGKILL of the leftover descendants (usually a hung archive command) | anomaly | — | — | events |
-| `backup_dump_failed` | the scheduled daily logical dump failed; it is not attempted again before the next backup hour | anomaly | detail | — | events |
-| `backup_dump_status` | latest scheduled logical dump outcome gauge (last_run_ok=1 healthy, 0 failed) | noise | last_run_ok | — | events |
-| `recovery_drill_failed` | scheduled logical restore drill failed | anomaly | drill, detail | — | events |
-| `recovery_drill_status` | latest scheduled recovery drill outcome gauge (last_run_ok=1 healthy, 0 failed) | noise | drill, last_run_ok | — | events |
-| `health_probe_failing` | the cluster health probe found a failing check; repeated on every unhealthy run | anomaly | check, failure_class, message | — | events |
-| `health_probe_ran` | the cluster health probe completed a run, healthy or not (its own heartbeat) | observation | unhealthy_checks | — | events |
 | `service_start_unready` | a non-critical service missed its readiness window at meiva start | anomaly | service | — | events |
-| `boot_retries_exhausted` | the boot-time meiva start failed through its whole attempt budget and is no longer retried | anomaly | attempts, exit_code | — | events |
 | `throwaway_pg_reap` | pg_ctl stop failed for an orphaned throwaway Postgres whose data directory is deleted next; a surviving postmaster would keep writing into the removed directory | anomaly | — | — | events |
 | `schedule_recovery_gated` | the serving-receipt gate has refused schedule relaunches for longer than the configured window — the published receipt does not name the live root (a helper-reseeded root publishes none); one event per episode | anomaly | held_for_s | — | events |
 | `schedule_launch_refused` | a schedule needed a (re)launch and was refused or did not take — once per schedule per gate episode, carrying the reason | anomaly | schedule_id, reason | — | events |

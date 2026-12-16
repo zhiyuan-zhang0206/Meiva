@@ -24,15 +24,10 @@ from tests.path_scoped.cli_tests import operator_pipeline as operator_pipeline
 
 _STUB_RENDER = '{"title": "Meiva Ops", "panels": []}\n'
 
-# meiva:note
-# The deployment these cases render for: a loopback Postgres on 5433, whose host:port the Grafana
-# SQL datasource carries.
-_DIRECT_DB_URL = "postgresql://reader@127.0.0.1:5433/meiva"
-
 
 # meiva:note
 # Render the native configs for the observability values these cases pin, over the default gateway
-# (no base URL, port 8000) and the loopback database.
+# (no base URL, port 8000).
 def _render_configs(
     repo: Path,
     native_dir: Path,
@@ -48,7 +43,6 @@ def _render_configs(
         home,
         settings=settings,
         storage_dir=storage_dir(home, LocalLgtmSettings.from_fields(config.get_field)),
-        direct_db_url=_DIRECT_DB_URL,
         dashboard=RenderedDashboard(_STUB_RENDER, ()),
         producer=producer,
         machine=machine,
@@ -225,7 +219,6 @@ def test_native_grafana_renders_from_the_repo_and_host_setting(
         template,
         "$__env{MEIVA_TELEMETRY_LOKI_URL}",
         "$__env{MEIVA_TELEMETRY_PROMETHEUS_URL}",
-        "$__env{MEIVA_PG_URL}",
         "$__env{MEIVA_TELEMETRY_TEMPO_QUERY_URL}",
     )
     # The rendered provisioning tree keeps the $__env{} references verbatim;
@@ -242,7 +235,6 @@ def test_native_grafana_renders_from_the_repo_and_host_setting(
         rendered_runtime_env,
         "MEIVA_TELEMETRY_LOKI_URL=http://127.0.0.1:3100",
         "MEIVA_TELEMETRY_PROMETHEUS_URL=http://127.0.0.1:9090",
-        "MEIVA_PG_URL=127.0.0.1:5433",
         "MEIVA_ALERTS_WEBHOOK_URL=http://127.0.0.1:8000/api/alerts",
     )
     _assert_rendered_provisioning(native_dir, loki="$__env{MEIVA_TELEMETRY_LOKI_URL}")

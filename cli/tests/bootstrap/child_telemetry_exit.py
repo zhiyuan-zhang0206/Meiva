@@ -19,7 +19,7 @@ from base import telemetry
 from base.cluster.machine import MachineIdentityReader
 from base.paths.home import resolve_meiva_home
 from cli import main
-from cli.database import OperatorEventPipeline, open_operator_database
+from cli.database import OperatorEventPipeline
 from cli.database.runtime import CommandRuntime
 
 FLUSH_INTERVAL_S = 60
@@ -34,7 +34,11 @@ def dispatch(args: argparse.Namespace) -> int:
             telemetry.init_telemetry(
                 home=resolve_meiva_home(), process="cli-health-probe", pipeline=args.producer()
             )
-            telemetry.emit("telemetry", "health_probe_ran", attributes={"unhealthy_checks": 0})
+            telemetry.emit(
+                "telemetry",
+                "schedule_verify_failed",
+                attributes={"checked": 0, "red": 0, "tool_error": None, "detail": ""},
+            )
             time.sleep(HOLD_S)
         if sys.argv[1] == "exception":
             raise RuntimeError("handler failure")
@@ -62,7 +66,6 @@ try:
         argparse.Namespace(func=dispatch),
         declared=resolve_meiva_home(),
         producer_factory=_producer,
-        open_database=open_operator_database,
     )
 except RuntimeError as exc:
     assert str(exc) == "handler failure"

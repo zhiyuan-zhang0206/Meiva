@@ -49,7 +49,6 @@ runtime. When using `interrupt` across an uncertain response, retain the same
 ## Key Dependencies
 - [Agent State](../../../agent/docs/state.md) — agent state storage
 - [Agent Lifecycle](../../../agent/docs/lifecycle.md) — process lifecycle
-- [Gateway & CLI](../../../gateway/docs/gateway.md) — gateway is the actual entry point for agent spawn
 
 ## Notes
 
