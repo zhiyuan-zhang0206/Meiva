@@ -108,8 +108,6 @@ exclude = ["**/tests/**"]
 [tool.hatch.build.targets.wheel.force-include]
 # Existing consumers resolve these siblings of base/. Keep their relative
 # layout in the installed application; no Git checkout is needed to read them.
-"db/schema.sql" = "db/schema.sql"
-"migrations" = "migrations"
 "schedules" = "schedules"
 "deploy/otel-collector/otel-collector.yaml" = "deploy/otel-collector/otel-collector.yaml"
 "deploy/lgtm/config" = "deploy/lgtm/config"
@@ -140,7 +138,6 @@ dev = [
     # The locality checker, pinned to a release of its own repository; its rule data (`meizel.toml`,
     # `meizel.policy.toml`, `meizel.timing_baseline.json`) stays here.
     "meizel @ git+https://github.com/zhiyuan-zhang0206/meizel@80a977f48e9c74843918e77e5a4bc64041a6f4a7",
-    "pglast>=7.25,<8",
 ]
 
 [tool.ruff]
