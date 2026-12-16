@@ -437,3 +437,48 @@ def test_expand_is_source_neutral():
     commands = [_file_command("recap", "Recap it."), *_skill_catalog(_fake_skill("goal"))]
     for raw in ("/recap context", "/goal context"):
         assert "User" not in composer_commands.expand_command(raw, commands)
+
+
+def test_expand_for_external_reads_skill_md_and_strips_frontmatter(
+    tmp_path: Path, command_inputs: CommandInputs
+):
+    skill_dir = tmp_path / "skills" / "demo-skill"
+    _write(
+        skill_dir,
+        "SKILL.md",
+        "---\nname: demo-skill\ndescription: Demo skill\n---\n\n# Demo\n\nFollow these steps.\n",
+    )
+    _write(tmp_path, "recap.md", "---\ndescription: Recap\n---\nSummarize the thread.\n")
+    _write(tmp_path, "compact.md", "---\ndescription: Compact\n---\nCompact now.\n")
+    skill: Skill = {
+        "name": "demo-skill",
+        "description": "Demo skill",
+        "path": str(skill_dir),
+        "namespace": (),
+    }
+    catalog = CommandCatalog(skills=lambda: [skill], environment=command_inputs)
+
+    expanded_skill = catalog.expand_for_external("/demo-skill focus on tests")
+    assert (
+        f"/demo-skill invokes the demo-skill skill (skill directory: {skill_dir}):"
+        in expanded_skill
+    )
+    assert "# Demo\n\nFollow these steps." in expanded_skill
+    assert "description: Demo skill" not in expanded_skill
+    assert "meiva.help(" not in expanded_skill
+    assert "Additional message: focus on tests" in expanded_skill
+
+    expanded_cmd = catalog.expand_for_external("/recap just the PRs")
+    assert (
+        expanded_cmd == "Command /recap:\nSummarize the thread.\nAdditional message: just the PRs"
+    )
+
+    # /compact is excluded by default for external harnesses
+    assert catalog.expand_for_external("/compact") == "/compact"
+    assert catalog.expand_for_external("/compact please") == "/compact please"
+
+    # Chaining file command + skill works
+    chained = catalog.expand_for_external("/recap week /demo-skill check")
+    assert "Command /recap:\nSummarize the thread.\nAdditional message: week" in chained
+    assert f"skill directory: {skill_dir}" in chained
+    assert "Additional message: check" in chained

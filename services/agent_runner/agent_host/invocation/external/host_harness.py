@@ -93,6 +93,8 @@ from services.agent_runner.agent_host.invocation.provider.reply_stream import (
 from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 
 from .host_agy_background import HostAgyBackground
+from .host_commands import SkillLoader
+from .host_commands import expand_external_slash_input as _expand_slash
 from .host_turn_interruption import (
     AgyTurnInterruption,
     agy_isolation_digest,
@@ -121,12 +123,14 @@ class HostHarnessAdapter:
         clock: SessionClock,
         register_tools: Callable[[HostTurnInput, HostHarnessConfig], HostToolLaunch] | None = None,
         background: HostAgyBackground | None = None,
+        load_skills: SkillLoader | None = None,
     ) -> None:
         self._configs = dict(configs)
         self._writes = writes
         self._clock = clock
         self._register_tools = register_tools
         self._background = background
+        self._load_skills = load_skills
         self._residents: dict[UUID, _Resident] = {}
         self._active_sessions: dict[UUID, tuple[int, BackgroundWorkReporting]] = {}
         self._provider_tasks: asyncio.TaskGroup | None = None
@@ -251,7 +255,8 @@ class HostHarnessAdapter:
         fresh_session: bool = False,
     ) -> HarnessInput:
         inbound = request.inbound
-        content = with_attachment_note(inbound.content, inbound.payload_json)
+        raw_content = await _expand_slash(inbound.content, inbound.kind, config, self._load_skills)
+        content = with_attachment_note(raw_content, inbound.payload_json)
         if inbound.kind != "chat" or not content.strip():
             raise HostTurnNotSubmittedError("Owner harness accepts text chat input")
         files = inbound_attachments(inbound.payload_json)
@@ -784,12 +789,8 @@ def read_external_reply_blocks(
 
 
 def _external_handoff_context(handoff: ExternalHarnessHandoff) -> str:
-    identity = "the same Agent" if handoff.alias is None else f"Agent #{handoff.alias}"
-    return (
-        f"Continue as {identity} in a new provider session. "
-        "Use the existing workspace and memory for any background needed by the new request below. "
-        "Earlier turns are already recorded. Do not repeat them."
-    )
+    who = "the same Agent" if handoff.alias is None else f"Agent #{handoff.alias}"
+    return f"Continue as {who} in a new provider session. Use the existing workspace and memory for any background needed by the new request below. Earlier turns are already recorded. Do not repeat them."
 
 
 def _check_identity(result: HostTurnResult, session_id: str, turn_id: str) -> None:

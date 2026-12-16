@@ -39,6 +39,12 @@ from services.agent_runner.agent_host.invocation.agent_message_delivery import A
 from services.agent_runner.agent_host.invocation.external.host_agy_background import (
     HostAgyBackground,
 )
+from services.agent_runner.agent_host.invocation.external.host_commands import (
+    HostCommands,
+    apply_operator_commands,
+    read_host_commands,
+    wrap_scoped_commands,
+)
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import (
     HostTurnExecutor,
@@ -187,6 +193,7 @@ class LocalRoutes:
     usage_activity: ActivityReader | None = None
     external_bridge: ExternalHttpBridge | None = None
     on_user_send: UserSendObserver | None = None
+    commands: HostCommands | None = None
 
     def build(
         self,
@@ -219,6 +226,16 @@ class LocalRoutes:
                 partial(self._external_or_404, "answer_questions")
             ),
             ("POST", "/host-local/steps"): _errors(partial(self._external_or_404, "steps")),
+            ("POST", "/host-local/commands"): _errors(
+                partial(
+                    read_host_commands,
+                    self.commands,
+                    self.agents,
+                    self.require_agent,
+                    resolve_external=self._ext_resolver(),
+                    operator=operator,
+                )
+            ),
             ("POST", "/host-local/operator-live-agents"): wrap_live_roster_handler(
                 self.external_bridge, operator_roster or self.empty_operator_roster
             ),
@@ -274,7 +291,13 @@ class LocalRoutes:
             self.refuse_scoped_operator if relay is None else relay.scoped,
             _errors,
         )
-        return wrap_scoped_send_observer(base, self.on_user_send)
+        observed = wrap_scoped_send_observer(base, self.on_user_send)
+        return wrap_scoped_commands(
+            self.commands, self.agents, observed, resolve_external=self._ext_resolver()
+        )
+
+    def _ext_resolver(self) -> Callable[[str], object | None] | None:
+        return None if self.external_bridge is None else self.external_bridge.resolve_external
 
     async def apply_operator(
         self,
@@ -304,6 +327,13 @@ class LocalRoutes:
                     self.require_agent,
                     expected_agent=agent,
                     authorize=authorize,
+                )
+            )(body)
+
+        if action == "commands":
+            return await _errors(
+                lambda raw: apply_operator_commands(
+                    self.commands, self.agents, self.require_agent, agent=agent, body=raw
                 )
             )(body)
 

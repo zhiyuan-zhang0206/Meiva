@@ -43,6 +43,7 @@ from base.native_process.turn_identity import HostedServiceResources
 from base.packages.composer_commands import CommandCatalog
 from base.packages.plugin_providers import build_model_catalog
 from base.packages.plugins.extensions import EMPTY
+from meiva import skills as meiva_skills
 from services.agent_runner.agent_host.invocation.host_native import HostNativeTurn
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
@@ -166,7 +167,14 @@ class NativeGraph:
             native_owner_prompt=replace(self.prompt, open_questions=open_questions),
             agent=self.slices,
             extensions=EMPTY,
-            commands=CommandCatalog.system(skills=list, home=home),
+            commands=CommandCatalog.system(
+                skills=(
+                    tuple
+                    if "skills" in self.slices.prompt.sdk_disable
+                    else partial(meiva_skills.names_under, home=home, environ=self.parent.environ)
+                ),
+                home=home,
+            ),
             catalog=self.catalog,
             identity=AgentIdentity(self.thread_id, owns_loop=True),
             clients=ClientSet(gateway_url=_DISCONNECTED_GATEWAY),

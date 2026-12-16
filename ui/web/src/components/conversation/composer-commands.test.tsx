@@ -425,4 +425,41 @@ describe("Composer slash commands", () => {
       expect(onSend).toHaveBeenCalledWith("read /etc/hosts", [], expect.any(String), undefined),
     );
   });
+
+  it("loads slash commands via hostCommands even when supportsRichDelivery is false", async () => {
+    const load = vi.fn(() => Promise.resolve([
+      { name: "meiva-workflow:plan", description: "Plan work", instruction_hint: "goal" },
+      recap,
+    ]));
+    const onSend = vi.fn(() => Promise.resolve(true));
+    renderComposerTree(
+      <Composer
+        {...baseProps}
+        mode="idle"
+        supportsRichDelivery={false}
+        hostCommands={{ key: "air:agent-1:0:codex", load }}
+        onSend={onSend}
+      />,
+    );
+    const ta = input();
+    typeInto(ta, "/plan");
+    await screen.findByTestId("slash-option-meiva-workflow:plan");
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(getCommandsMock).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(ta, { key: "Enter" });
+    expect(ta.value).toBe("/meiva-workflow:plan ");
+    expect(screen.getByText("goal")).toBeTruthy();
+
+    typeInto(ta, "/meiva-workflow:plan ship slash skills");
+    fireEvent.keyDown(ta, { key: "Enter" });
+    await waitFor(() =>
+      expect(onSend).toHaveBeenCalledWith(
+        "/meiva-workflow:plan ship slash skills",
+        [],
+        expect.any(String),
+        undefined,
+      ),
+    );
+  });
 });
