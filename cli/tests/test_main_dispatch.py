@@ -102,7 +102,10 @@ def test_every_leaf_subcommand_binds_a_handler_from_its_parser_module() -> None:
         assert callable(func), f"{leaf.prog!r} has no callable 'func' bound"
         module = getattr(func, "__module__", "")
         if leaf.prog.startswith(("meiva agents ", "meiva questions ")):
-            assert module == "cli.commands.agents.parsers", (leaf.prog, module)
+            assert module in {
+                "cli.commands.agents.parsers",
+                "cli.commands.agents.host_parsers",
+            }, (leaf.prog, module)
         elif leaf.prog.startswith(
             ("meiva mcp ", "meiva memory ", "meiva packages ", "meiva plugins ", "meiva skill ")
         ):
