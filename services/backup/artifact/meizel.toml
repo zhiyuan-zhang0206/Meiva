@@ -1,7 +1,0 @@
-exports = ["passphrase.py", "tests"]
-
-[uses]
-"tests" = ["passphrase.py"]
-
-[roots]
-"passphrase.py" = { kinds = ["random"], why = "Mints a random 256-bit logical-backup passphrase at home birth" }

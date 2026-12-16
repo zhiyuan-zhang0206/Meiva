@@ -346,7 +346,6 @@ config-readers = [
 "base.events.contract.family_events" = "a tuple over the static event registry"
 "base.events.loader.load_events" = "merges the static per-domain event declarations"
 "base.packages.skills.scan._rx" = "compiles a regex from a literal pattern"
-"services.backup.artifact.passphrase.derive" = "a key derivation of a literal: a fixed value"
 
 # Exact sites let through, `path::rule:name`: a memoized pure function or a namespace built once.
 # A site that stops being reported fails as stale.
