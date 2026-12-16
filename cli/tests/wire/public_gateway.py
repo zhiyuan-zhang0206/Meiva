@@ -21,9 +21,8 @@ from base.host.proc import run_bounded
 WIRE_CREDENTIAL = "cli-wire-fixture"
 _CHILD = Path(__file__).with_name("child_public_commands.py")
 _ROUTES = {
-    "GET": r"/api/(agents(?:/\d+/timeline/v2)?|schedules(?:/\d+(?:/(?:logs|runs))?)?)",
-    "POST": r"/api/(agents/\d+/(?:messages|restart|resurrect|terminate|release|interrupt|compact|transfer(?:/scheduled-attempt)?)|schedules(?:/\d+/(?:start|stop|restart|enable|disable|cancel|run-now))?)",
-    "PATCH": r"/api/agents/\d+/visibility",
+    "GET": r"/api/schedules(?:/\d+(?:/(?:logs|runs))?)?",
+    "POST": r"/api/schedules(?:/\d+/(?:start|stop|restart|enable|disable|cancel|run-now))?",
     "PUT": r"/api/schedules/\d+",
     "DELETE": r"/api/schedules/\d+",
 }
@@ -142,7 +141,7 @@ class PublicGateway:
         *argv: str,
         input: str | None = None,
         mode: str = "parser",
-        expect: Literal["", "http", "value", "provenance"] = "",
+        expect: Literal["", "http", "value"] = "",
         status: int = 0,
         path: str = "",
         match: str = "",

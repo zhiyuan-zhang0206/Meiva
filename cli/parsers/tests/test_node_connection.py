@@ -29,7 +29,13 @@ def test_environment_connection_is_used(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "argv",
-    [["ls"], ["timeline", "2"], ["send", "2", "hello", "--source", "user", "--new-operation"]],
+    [
+        ["ls"],
+        ["timeline", "2"],
+        ["send", "2", "hello", "--new-operation"],
+        ["questions", "2"],
+        ["answer", "2", "--skip-all"],
+    ],
 )
 def test_a_configured_node_home_uses_local_node(tmp_path: Path, argv: list[str]) -> None:
     token = _token(tmp_path / "node-gateway.token")
@@ -39,14 +45,21 @@ def test_a_configured_node_home_uses_local_node(tmp_path: Path, argv: list[str])
     assert node_connection(command, env, user_home=tmp_path) == (command, token)
     args = parse_args(command, node_token_file=token)
     assert args.node_token_file == token
-    assert args.func.__name__ == "run_node_command"
+    assert args.func.__name__ == "_h_node"
 
 
-def test_no_node_token_retains_legacy_dispatch(tmp_path: Path) -> None:
+# meiva:note
+# The Node gateway is the only server of these verbs, so a command with no connection is refused at
+# parse time with how to name one, instead of falling back to a client of a retired server.
+def test_no_node_token_is_a_usage_error_that_names_the_connection(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     env = {"MEIVA_NODE_HOME": str(tmp_path)}
     argv = ["agents", "ls"]
     assert node_connection(argv, env, user_home=tmp_path) is None
-    assert parse_args(argv).func.__name__ == "_h_agents_ls"
+    with pytest.raises(SystemExit, match="2"):
+        _ = parse_args(argv)
+    assert "--node-config" in capsys.readouterr().err
 
 
 def _token(path: Path) -> Path:
@@ -69,13 +82,17 @@ def test_the_agent_host_home_token_wins_over_the_standard_node_home(tmp_path: Pa
     assert node_connection(argv, {}, user_home=tmp_path) == (argv, host)
 
 
-def test_explicit_node_config_on_unsupported_command_remains_an_error() -> None:
+@pytest.mark.parametrize("verb", ["get", "inbox", "restart", "transfer", "interrupt", "release"])
+def test_the_retired_gateway_verbs_no_longer_parse(verb: str) -> None:
     with pytest.raises(SystemExit, match="2"):
-        _ = parse_args(["agents", "--node-config", "explicit.json", "get", "2"])
+        _ = parse_args(["agents", "--node-config", "explicit.json", verb, "2"])
 
 
-def test_env_does_not_intercept_other_agents_commands(tmp_path: Path) -> None:
-    argv = ["agents", "get", "2"]
-    assert (
-        node_connection(argv, {"MEIVA_NODE_CLIENT_CONFIG": "node.json"}, user_home=tmp_path) is None
+def test_env_does_not_intercept_the_local_host_verbs(tmp_path: Path) -> None:
+    argv = ["agents", "configure", "2", "--model", "m"]
+    connection = node_connection(
+        argv, {"MEIVA_NODE_CLIENT_CONFIG": "node.json"}, user_home=tmp_path
     )
+    assert connection is not None
+    assert connection[1] is None
+    assert "--node-config" not in connection[0]

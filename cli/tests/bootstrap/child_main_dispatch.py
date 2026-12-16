@@ -23,9 +23,8 @@ def _defer_logging() -> None:
     assert not any(
         name in sys.modules
         for name in (
-            "cli.commands.agents.control",
-            "cli.commands.agents.questions",
-            "cli.commands.agents.timeline",
+            "cli.commands.agents.node_client",
+            "cli.commands.agents.node_questions",
             "cli.commands.agents.impersonation",
             "cli.commands.agents.impersonation_relay",
             "cli.commands.agents.impersonation_adapters",
@@ -45,14 +44,15 @@ class _DenyConfig(importlib.abc.MetaPathFinder):
 # inside the scenario: this module checks what a fresh interpreter imports, so nothing
 # first-party loads at module import.
 @dataclass(frozen=True)
-class _AgentRestart:
+class _AgentAnswer:
     agent_id: int
-    config: str
+    answer: list[str]
 
 
 @dataclass(frozen=True)
-class _QuestionsList:
-    agent: int
+class _AgentConfigure:
+    agent_id: int
+    model: str
 
 
 def _parse_real_subcommands() -> None:
@@ -61,14 +61,16 @@ def _parse_real_subcommands() -> None:
     from cli.parsers import build_parser
 
     parser = build_parser()
-    restart = options(
-        parser.parse_args(["agents", "restart", "7", "--config", "{}", "-m", "restarting"]),
-        _AgentRestart,
+    answer = options(
+        parser.parse_args(["agents", "answer", "7", "--answer", "3=yes"]), _AgentAnswer
     )
-    assert restart.agent_id == 7
-    assert restart.config == "{}"
-    questions = options(parser.parse_args(["questions", "list", "--agent", "7"]), _QuestionsList)
-    assert questions.agent == 7
+    assert answer.agent_id == 7
+    assert answer.answer == ["3=yes"]
+    configure = options(
+        parser.parse_args(["agents", "configure", "7", "--model", "m"]), _AgentConfigure
+    )
+    assert configure.agent_id == 7
+    assert configure.model == "m"
     loaded = {name for name in sys.modules if name.startswith("cli.commands.")}
     assert loaded == {
         "cli.commands.agents",

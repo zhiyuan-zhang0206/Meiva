@@ -29,9 +29,7 @@ from cli import parsers as _parsers
 from cli.commands.agents import parsers as _agents
 from cli.commands.extensions.parsers import mcp as _mcp
 from cli.commands.extensions.parsers import plugins as _plugins
-from cli.commands.observability.tests.gateway_server import Reply, serving
 from cli.database import OperatorEventPipeline
-from cli.database.runtime import CommandRuntime
 from cli.database.tests.command_inputs import command_runtime as command_runtime
 from cli.parsers import build_parser
 from cli.parsers import firewall as _firewall
@@ -89,7 +87,7 @@ def test_every_leaf_subcommand_binds_a_handler_from_its_parser_module() -> None:
         func = leaf.get_default("func")
         assert callable(func), f"{leaf.prog!r} has no callable 'func' bound"
         module = getattr(func, "__module__", "")
-        if leaf.prog.startswith(("meiva agents ", "meiva questions ")):
+        if leaf.prog.startswith("meiva agents "):
             assert module in {
                 "cli.commands.agents.parsers",
                 "cli.commands.agents.host_parsers",
@@ -135,10 +133,8 @@ _HANDLERS: tuple[tuple[list[str], types.ModuleType, str], ...] = (
     (["firewall", "sync"], _firewall, "_h_firewall_sync"),
     (["plugins", "update"], _plugins, "_h_plugins_update"),
     (["plugins", "verify"], _plugins, "_h_plugins_verify"),
-    (["agents", "ls"], _agents, "_h_agents_ls"),
-    (["agents", "interrupt", "1", "-m", "stop"], _agents, "_h_agents_interrupt"),
-    (["agents", "restart", "1", "-m", "restarting"], _agents, "_h_agents_restart"),
-    (["agents", "send", "1", "hi", "--source", "user"], _agents, "h_agents_send"),
+    (["agents", "--node-config", "node.json", "ls"], _agents, "_h_node"),
+    (["agents", "--node-config", "node.json", "send", "1", "hi"], _agents, "_h_node"),
     (["memory", "search", "context"], _mcp, "h_memory_search"),
     (["logs", "retention"], _logs, "_h_logs_retention"),
     (["logs", "rotate"], _logs, "_h_logs_rotate"),
@@ -186,31 +182,6 @@ def test_cli_discards_an_inherited_process_profile() -> None:
     _main.normalize_profile_env(env)
     assert "MEIVA_PROCESS_PROFILE" not in env
     assert env[LAUNCHER_PROFILE_ENV_KEY] == "agent"
-
-
-def test_restart_handler_forwards_the_parsed_config_overlay(
-    command_runtime: CommandRuntime,
-) -> None:
-    """The restart parser keeps the JSON string intact for its HTTP command."""
-    args = _main.parse_command_args(
-        ["agents", "restart", "8", "--config", '{"llm_model":"gpt-5.6-sol"}', "-m", "restarting"]
-    )
-    assert args.agent_id == 8
-    assert args.config == '{"llm_model":"gpt-5.6-sol"}'
-    assert args.source is None
-    assert args.message == "restarting"
-    with serving({("POST", "/api/agents/8/restart"): Reply(body={"status": "restarted"})}) as gw:
-        command_runtime.config.set_field("gateway_url", gw.url)
-        command_runtime.config.set_field("cluster_secret", "test-secret")
-        args.runtime = command_runtime
-        assert args.func(args) == 0
-    assert [(req.method, req.target, req.body) for req in gw.requests] == [
-        (
-            "POST",
-            "/api/agents/8/restart",
-            {"config_overlay": {"llm_model": "gpt-5.6-sol"}, "message": "restarting"},
-        )
-    ]
 
 
 def test_migrations_subcommand_removed() -> None:
