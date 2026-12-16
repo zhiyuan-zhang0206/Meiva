@@ -6,7 +6,7 @@ import { ChatMarkdown } from "@/components/content/markdown";
 import { OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 import { quoteExcluded, selectionMarkdown } from "./selection-markdown";
-import { messageCardConfig } from "../../card";
+import { inboundChatAuthor, messageCardConfig } from "../../card";
 import { useBrowser } from "@/lib/browser/browser-provider";
 import type { BackendTimelineItem, ChatQuote, ConversationAddress } from "@/lib/contracts/types";
 
@@ -87,7 +87,7 @@ export function quoteFromRange(range: Range, scope: Element, items: readonly Bac
     }),
     source_item_id: item.item_id,
     ...(item.runtimeSeq ? { source_seq: item.runtimeSeq } : {}),
-    author: item.kind === "inbound_chat" ? (messageCardConfig(item)?.title ?? item.source ?? "User") : "Agent",
+    author: item.kind === "inbound_chat" ? (inboundChatAuthor(item) ?? messageCardConfig(item)?.title ?? item.source ?? "User") : "Agent",
     created_at: item.created_at ?? "", text,
     source_message_id: item.source_message_id, source_inbound_id: item.source_inbound_id ?? item.inbound_id,
     source_block_idx: item.source_block_idx,

@@ -306,4 +306,28 @@ describe("live conversation UUID quotes", () => {
     expect(quoteFromRange(range, root, [{ ...item, kind: "system_marker", runtimeQuoteEligible: false }], agentUuid)).toBeNull();
     expect(quoteFromRange(range, root, [{ ...item, partial: true, runtimeQuoteEligible: false }], agentUuid)).toBeNull();
   });
+
+  it("uses clean sender identity without Message from prefix when quoting an inbound agent message", () => {
+    const root = document.createElement("div");
+    const inboundId = `host-live:${agentUuid}:0:7:0`;
+    root.innerHTML = `<div class="timeline-item" data-item-id="${inboundId}"><div data-quote-body>hello exact selection</div></div>`;
+    const text = root.querySelector("[data-quote-body]")!.firstChild!;
+    const range = document.createRange();
+    range.setStart(text, 6);
+    range.setEnd(text, 11);
+    const inboundItem: BackendTimelineItem = {
+      ...item,
+      item_id: inboundId,
+      kind: "inbound_chat",
+      source: "agent:42?label=Claude+Duet&alias=17",
+      runtimeQuoteEligible: true,
+    };
+    expect(quoteFromRange(range, root, [inboundItem], agentUuid)).toMatchObject({
+      source_agent_id: agentUuid,
+      source_item_id: inboundId,
+      source_role: "user",
+      author: "Claude Duet (#17)",
+      text: "exact",
+    });
+  });
 });
