@@ -39,7 +39,6 @@ class TestLoadManifest:
             "harness-cli-update": "product",
             "claude-auth-keepalive": "product",
             "attention-report": "product",
-            "sched-dry-import-weekly": "operator",
             "log-cred-mask-monthly": "operator",
             "qa-keepalive": "operator",
         }

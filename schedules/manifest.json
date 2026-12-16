@@ -111,17 +111,6 @@
       "timeout_seconds": 300
     },
     {
-      "name": "sched-dry-import-weekly",
-      "class": "operator",
-      "default_enabled": false,
-      "description": "Operator sentinel for the schedules themselves: every Monday 09:00 cluster time it syntax-checks and imports-only executes every stored schedule script in the runner's venv, stopped rows included, then wakes the cluster operator with the exact module or syntax error of each red. It catches the drift class that broke seven in-store scripts in one wave (2026-10-25): the repository moves a module and the database-embedded copies do not roll. `--once` runs a sweep now; `--check-file` is the falsification control.",
-      "script": "sched-dry-import-weekly-schedule.py",
-      "command": "python sched-dry-import-weekly-schedule.py",
-      "trigger_kind": "cron",
-      "cron_expr": "0 9 * * 1",
-      "timeout_seconds": 7200
-    },
-    {
       "name": "log-cred-mask-monthly",
       "class": "operator",
       "default_enabled": false,
