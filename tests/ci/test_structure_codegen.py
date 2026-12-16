@@ -369,6 +369,9 @@ def test_required_job_identity_and_unconditional_lint() -> None:
     assert "continue-on-error" not in JOB
     assert "continue-on-error" not in LINT
     assert "continue-on-error" not in INCREMENTAL_LINT
+
+
+def test_lint_steps_run_both_hook_stages() -> None:
     lint_lines = [line.strip() for line in LINT["run"].splitlines() if line.strip()]
     assert lint_lines == [
         "env -u VIRTUAL_ENV uv run pre-commit run --all-files",
@@ -720,7 +723,7 @@ def test_selector_import_failure_defaults_to_run() -> None:
     assert "::warning::Codegen selector failed (ModuleNotFoundError)" in log
 
 
-def test_prepush_migration_keeps_direct_ci_owners(tmp_path: Path) -> None:
+def test_prepush_migration_moves_branch_hooks_to_the_manual_stage() -> None:
     assert {
         hook_id for hook_id, hook in HOOKS.items() if hook.get("stages") == ["pre-push"]
     } == set()
@@ -729,6 +732,9 @@ def test_prepush_migration_keeps_direct_ci_owners(tmp_path: Path) -> None:
     assert manual_hooks >= PREPUSH_MANUAL | PREPUSH_MANUAL_LOCAL_ONLY | PREPUSH_LOCAL_ONLY
     for hook_id in PREPUSH_LOCAL_ONLY | PREPUSH_MANUAL_LOCAL_ONLY:
         assert HOOKS[hook_id]["always_run"] is True
+
+
+def test_prepush_migration_keeps_direct_ci_owners(tmp_path: Path) -> None:
     backend = WORKFLOW["jobs"]["backend-static"]["steps"]
     frontend = WORKFLOW["jobs"]["frontend"]["steps"]
     command = next(step["run"] for step in backend if step.get("name") == "Run pyright")

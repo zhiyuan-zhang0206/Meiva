@@ -14,6 +14,7 @@ from pydantic import TypeAdapter
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from services.external_bridge.core import (
+    BridgeState,
     BridgeStateStore,
     ExternalBridgeConfig,
     ExternalBridgeService,
@@ -46,6 +47,14 @@ def _append_jsonl(path: Path, row: dict[str, object]) -> None:
     line = json.dumps(row) + "\n"
     with path.open("a", encoding="utf-8") as handle:
         _ = handle.write(line)
+
+
+def _assert_cursor(state: BridgeState, path: Path, offset: int, inode: int | None) -> None:
+    assert (state.transcript_path, state.transcript_offset, state.transcript_inode) == (
+        str(path),
+        offset,
+        inode,
+    )
 
 
 @dataclass(slots=True)
@@ -382,9 +391,7 @@ async def test_external_bridge_from_end_skips_history_only_on_fresh_state(tmp_pa
             start_from_end=True,
         )
         boot_state = await service.bootstrap()
-        assert boot_state.transcript_path == str(transcript_path)
-        assert boot_state.transcript_offset == historical_size
-        assert boot_state.transcript_inode == expected_ino
+        _assert_cursor(boot_state, transcript_path, historical_size, expected_ino)
         assert state_store.load().transcript_path == str(transcript_path)
         assert state_store.load().transcript_offset == historical_size
 
@@ -616,9 +623,7 @@ async def test_external_bridge_from_end_path_change_seeks_to_eof(tmp_path: Path)
             start_from_end=True,
         )
         switched_boot = await switched_service.bootstrap()
-        assert switched_boot.transcript_path == str(new_transcript)
-        assert switched_boot.transcript_offset == new_eof_size
-        assert switched_boot.transcript_inode == new_inode
+        _assert_cursor(switched_boot, new_transcript, new_eof_size, new_inode)
         assert state_store.load().transcript_path == str(new_transcript)
         assert await switched_service.project_once() == (0, 0)
         assert backend.reported_batches == []
@@ -720,9 +725,7 @@ async def test_external_bridge_from_end_legacy_state_without_transcript_path(
             start_from_end=True,
         )
         same_boot = await same_service.bootstrap()
-        assert same_boot.transcript_path == str(old_transcript)
-        assert same_boot.transcript_offset == old_size
-        assert same_boot.transcript_inode == old_inode
+        _assert_cursor(same_boot, old_transcript, old_size, old_inode)
         assert await same_service.project_once() == (0, 1)
         assert [r["content"] for r in backend.displayed_replies] == ["Tail reply before upgrade"]
 
@@ -741,9 +744,7 @@ async def test_external_bridge_from_end_legacy_state_without_transcript_path(
             start_from_end=True,
         )
         switched_boot = await switched_service.bootstrap()
-        assert switched_boot.transcript_path == str(new_transcript)
-        assert switched_boot.transcript_offset == new_eof_size
-        assert switched_boot.transcript_inode == new_inode
+        _assert_cursor(switched_boot, new_transcript, new_eof_size, new_inode)
         assert await switched_service.project_once() == (0, 0)
         assert backend.reported_batches == []
         assert backend.displayed_replies == []
