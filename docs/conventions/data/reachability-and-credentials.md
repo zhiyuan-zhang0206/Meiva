@@ -40,15 +40,13 @@ Three rules:
    Prometheus 9090 / Grafana 3003) have no advertised url; they stay
    loopback-bound unless an operator widens the listen host,
    and they are never dialed cross-machine.
-   Collector rendering and the station probe share `base.telemetry.station_endpoint`:
-   they select the live pure-station advertisement on the configured
-   `MEIVA_OBSERVABILITY_URL` host and preserve its port. Gateway/station and
-   runner/station hybrids advertise gateway/ops URLs, so they are excluded by
-   capability. Without a matching pure station, both consumers append
-   `MEIVA_OBSERVABILITY_OTLP_PORT` (default 4318), which the operator must set to
-   the remote station's actual ingress port. The consumer's local port never
-   selects a remote target. Ambiguous advertisements fail rendering; discovery
-   failure aborts rendering and makes the watchdog skip its probe round.
+   Collector rendering reads no advertisement: it appends
+   `MEIVA_OBSERVABILITY_OTLP_PORT` (default 4318) to the configured
+   `MEIVA_OBSERVABILITY_URL` host, and the operator must set that port to the
+   remote station's actual ingress port. The consumer's local port never
+   selects a remote target. The legacy station probe in
+   `base.telemetry.station_endpoint` still selects a live pure-station
+   advertisement and skips its round when discovery fails.
 
 
 ## Credentials
