@@ -150,18 +150,6 @@ EVENTS: dict[str, EventSpec] = {
         payload=LlmUsageMeteringFailed,
         tier="anomaly",
     ),
-    "llm_usage_ledger_write_failed": telemetry_event(
-        "llm_usage_ledger_write_failed",
-        "synchronous LLM usage commit failed",
-        payload=LlmUsageLedgerWriteFailed,
-        tier="anomaly",
-    ),
-    "runtime_usage_receipt_conflict": telemetry_event(
-        "runtime_usage_receipt_conflict",
-        "two usage reports for the same runtime call disagree with its frozen evidence",
-        payload=RuntimeUsageReceiptConflict,
-        tier="anomaly",
-    ),
     "llm_usage_unpriced": telemetry_event(
         "llm_usage_unpriced",
         "a completed LLM call had no price in the catalog (unknown model or a missing cache-write rate)",

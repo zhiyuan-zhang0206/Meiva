@@ -336,10 +336,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "scans every production module against the event registry",
     ),
-    "tests/contracts/test_lint_fixture_scope_contract.py": (
-        "contract",
-        "the fixture-scope lint reads the real tests/e2e/conftest.py: flags it in its pre-fix shape and when its package init is deleted, and matches its fixture body's env keys",
-    ),
     "tests/contracts/test_lint_fixture_secret_prefix.py": (
         "contract",
         "scans every test tree in the repository for a credential fixture a secret scanner would report",

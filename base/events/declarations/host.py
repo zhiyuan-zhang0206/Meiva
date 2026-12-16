@@ -13,13 +13,6 @@ EVENTS: dict[str, EventSpec] = {
         "created, and the response carries the receipt (requested, resolved)",
         tier="anomaly",
     ),
-    "spawn_overlay_model_normalized": telemetry_event(
-        "spawn_overlay_model_normalized",
-        "the spawn row INSERT settled a withdrawn llm_model in the overlay to "
-        "its registered fallback — the last-mile guard for client paths that "
-        "compose the map outside the gateway preflight",
-        tier="anomaly",
-    ),
     "host_turn_stall_timeout": telemetry_event(
         "host_turn_stall_timeout",
         "the hosted stall guard aborted a graph.ainvoke whose turn clock "

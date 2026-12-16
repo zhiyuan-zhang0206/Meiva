@@ -112,22 +112,7 @@ EVENTS: dict[str, EventSpec] = {
         payload=Halt,
         tier="noise",
     ),
-    "agent_spawned": telemetry_event(
-        "agent_spawned",
-        "agent process started",
-        payload=AgentSpawned,
-    ),
     # agent lifecycle / state
-    "wake_degraded": telemetry_event(
-        "wake_degraded",
-        "RedisInboundListener wake path degraded (instant pub/sub wake off)",
-        tier="anomaly",
-    ),
-    "wake_restored": telemetry_event(
-        "wake_restored",
-        "RedisInboundListener wake path recovered (clean consume restored instant wake)",
-        tier="noise",
-    ),
     "launch_failures": telemetry_event(
         "launch_failures",
         "this start could not read the launch-failure report, so the unlaunched sessions it "

@@ -318,12 +318,6 @@ EVENTS: dict[str, EventSpec] = {
     "screen_capture_notify_failed": telemetry_event(
         "screen_capture_notify_failed", "screenshot notify failed", tier="anomaly"
     ),
-    "delta_message_suffix": telemetry_event(
-        "delta_message_suffix",
-        "message history write-body transfer and retained suffix counts; excludes snapshot seed",
-        payload=DeltaMessageSuffix,
-        tier="noise",
-    ),
     "db_pool_restore_timeout": telemetry_event(
         "db_pool_restore_timeout",
         "db pool restore timeout; host-level, no agent_id: the restore runs on a pooled "
