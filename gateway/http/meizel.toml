@@ -1,8 +1,2 @@
-[uses]
-"tests" = ["node.py", "node_session.py"]
-
 [purity]
 "__init__.py" = "strict"
-
-[roots]
-"node.py" = { kinds = ["argv", "clock", "pid", "random"], why = "the standalone Node gateway reads its listener options, loopback agent host and effective account" }

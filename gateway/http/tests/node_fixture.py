@@ -193,60 +193,28 @@ def _sdk_config(home: Path, port: int | None) -> tuple[dict[str, object], list[d
     return {"enable_sdk": True, "peer": peer}, [target]
 
 
-async def delayed_owner_roster_reply(
-    reader: asyncio.StreamReader, writer: asyncio.StreamWriter
-) -> None:
-    try:
-        request = await reader.readuntil(b"\r\n\r\n")
-        await asyncio.sleep(5.25)
-        assert request.startswith(b"POST ")
-        body = b'{"agents":[],"incomplete_nodes":["mini"]}'
-        writer.write(
-            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n"
-            + f"Content-Length: {len(body)}\r\n\r\n".encode()
-            + body
-        )
-        await writer.drain()
-    finally:
-        writer.close()
-        await writer.wait_closed()
-
-
-async def start_gateway(
+async def start_host(
     home: Path,
-    port: int,
-    owner_port: int,
+    config: Path,
     env: dict[str, str],
     log: BinaryIO,
     *,
+    browser_port: int | None = None,
     browser_origin: str | None = None,
     live_chat_labels_file: str | None = None,
 ) -> asyncio.subprocess.Process:
-    return await asyncio.create_subprocess_exec(
-        sys.executable,
-        "-m",
-        "gateway.http.node",
-        "--home",
-        str(home),
-        "--port",
-        str(port),
-        "--host-url",
-        f"http://127.0.0.1:{owner_port}",
-        "--host-token-file",
-        "owner-token",
-        "--token-file",
-        "gateway-token",
-        *(("--browser-origin", browser_origin) if browser_origin else ()),
-        *(("--live-chat-labels-file", live_chat_labels_file) if live_chat_labels_file else ()),
-        env=env,
-        stdout=log,
-        stderr=asyncio.subprocess.STDOUT,
+    browser = (
+        ()
+        if browser_port is None
+        else (
+            "--browser-port",
+            str(browser_port),
+            "--browser-token-file",
+            "gateway-token",
+            *(("--browser-origin", browser_origin) if browser_origin else ()),
+            *(("--live-chat-labels-file", live_chat_labels_file) if live_chat_labels_file else ()),
+        )
     )
-
-
-async def start_host(
-    home: Path, config: Path, env: dict[str, str], log: BinaryIO
-) -> asyncio.subprocess.Process:
     return await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
@@ -255,6 +223,7 @@ async def start_host(
         str(home),
         "--config",
         str(config),
+        *browser,
         env=env,
         stdout=log,
         stderr=asyncio.subprocess.STDOUT,

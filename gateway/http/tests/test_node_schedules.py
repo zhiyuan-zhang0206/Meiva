@@ -23,7 +23,6 @@ from gateway.http.tests.node_fixture import (
     configure_node,
     get_when,
     serve_fixture,
-    start_gateway,
     start_host,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
@@ -246,11 +245,8 @@ async def _run_node_schedules_scenario(
     route = "/api/schedules"
     async with AsyncExitStack() as stack:
         mini_proc = await stack.enter_async_context(
-            serve_fixture(mini, "owner.log", partial(start_host, mini, mini_cfg))
-        )
-        gw_proc = await stack.enter_async_context(
             serve_fixture(
-                mini, "gateway.log", partial(start_gateway, mini, gateway_port, mini_port)
+                mini, "owner.log", partial(start_host, mini, mini_cfg, browser_port=gateway_port)
             )
         )
         air_stack = await stack.enter_async_context(AsyncExitStack())
@@ -262,7 +258,6 @@ async def _run_node_schedules_scenario(
         )
         watched = (
             (mini_proc, mini / "owner.log"),
-            (gw_proc, mini / "gateway.log"),
             (air_proc, air / "owner.log"),
         )
         _ = await _wait_processes_and_get(client, route, lambda r: r.status_code == 401, watched)

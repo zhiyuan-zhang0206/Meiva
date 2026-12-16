@@ -19,7 +19,6 @@ from gateway.http.tests.node_fixture import (
     get_when,
     lease_fixture_ports,
     serve_fixture,
-    start_gateway,
     start_host,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
@@ -80,9 +79,10 @@ async def test_node_status_reads_the_live_fleet_without_archive_or_agents(tmp_pa
     remote_config = _owner_profile(remote, "air", remote_port, remote_peer, {})
     route = "/api/status/live"
     async with (
-        serve_fixture(local, "owner.log", partial(start_host, local, local_config)),
         serve_fixture(
-            local, "gateway.log", partial(start_gateway, local, gateway_port, owner_port)
+            local,
+            "owner.log",
+            partial(start_host, local, local_config, browser_port=gateway_port),
         ),
         httpx.AsyncClient(base_url=f"http://127.0.0.1:{gateway_port}", trust_env=False) as client,
     ):
@@ -176,10 +176,8 @@ async def test_subscription_balances_follow_signed_owners_without_agent_history(
     )
     route = "/api/status/balances"
     async with (
-        serve_fixture(mini, "owner.log", partial(start_host, mini, mc)),
-        serve_fixture(air, "owner.log", partial(start_host, air, ac)),
-        serve_fixture(mini, "gateway.log", partial(start_gateway, mini, mini_gateway, mini_port)),
-        serve_fixture(air, "gateway.log", partial(start_gateway, air, air_gateway, air_port)),
+        serve_fixture(mini, "owner.log", partial(start_host, mini, mc, browser_port=mini_gateway)),
+        serve_fixture(air, "owner.log", partial(start_host, air, ac, browser_port=air_gateway)),
         httpx.AsyncClient(trust_env=False) as client,
     ):
         urls = tuple(f"http://127.0.0.1:{port}{route}" for port in (mini_gateway, air_gateway))
@@ -206,8 +204,7 @@ async def test_cluster_usage_and_replicated_balances_sync_via_host_db(tmp_path: 
     _quota_config(ac, (("antigravity-388", "antigravity"),))
 
     async with (
-        serve_fixture(air, "owner.log", partial(start_host, air, ac)),
-        serve_fixture(air, "gateway.log", partial(start_gateway, air, air_gateway, air_port)),
+        serve_fixture(air, "owner.log", partial(start_host, air, ac, browser_port=air_gateway)),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{air_gateway}",
             headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
@@ -302,10 +299,8 @@ async def test_attention_focus_ingests_and_replicates_to_peer_live_usage(tmp_pat
     ac = _owner_profile(air, "air", air_port, air_peer, {"mini": f"http://127.0.0.1:{mini_peer}"})
 
     async with (
-        serve_fixture(mini, "owner.log", partial(start_host, mini, mc)),
-        serve_fixture(air, "owner.log", partial(start_host, air, ac)),
-        serve_fixture(mini, "gateway.log", partial(start_gateway, mini, mini_gateway, mini_port)),
-        serve_fixture(air, "gateway.log", partial(start_gateway, air, air_gateway, air_port)),
+        serve_fixture(mini, "owner.log", partial(start_host, mini, mc, browser_port=mini_gateway)),
+        serve_fixture(air, "owner.log", partial(start_host, air, ac, browser_port=air_gateway)),
         httpx.AsyncClient(trust_env=False) as client,
     ):
         mini_focus = f"http://127.0.0.1:{mini_gateway}/api/attention/focus"

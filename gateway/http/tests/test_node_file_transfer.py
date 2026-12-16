@@ -18,11 +18,12 @@ from gateway.http.tests.node_fixture import (
     get_when,
     operator_key,
     serve_fixture,
-    start_gateway,
     start_host,
 )
 from gateway.http.tests.node_operator_fixture import configure_operator_relay
-from gateway.http.tests.test_node_operator_relay_process import seed_prior_chat
+from gateway.http.tests.test_node_operator_relay_process import (
+    seed_prior_chat,
+)
 
 _AGENT = f"/api/agents/{AGENT}"
 _FILE = UUID("0190a000-0000-4000-9000-00000000f007")
@@ -277,9 +278,8 @@ async def test_files_and_chat_attachments_follow_the_signed_owner_over_real_http
         actions=["timeline", "send", "workspace_files", "attachment"],
     )
     async with (
-        serve_fixture(air, "ingress.log", partial(start_host, air, ingress)),
+        serve_fixture(air, "ingress.log", partial(start_host, air, ingress, browser_port=gateway)),
         serve_fixture(mini, "owner.log", partial(start_host, mini, target)),
-        serve_fixture(air, "gateway.log", partial(start_gateway, air, gateway, air_port)),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway}",
             trust_env=False,
