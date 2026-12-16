@@ -28,7 +28,9 @@ _AGY_FRESHNESS = timedelta(minutes=30)
 _CODEX_FRESHNESS = timedelta(minutes=30)
 _AGY_REFRESH_AGE = timedelta(minutes=5)
 _AGY_FAILURE_COOLDOWN = timedelta(seconds=60)
+ANTIGRAVITY_CLI_TIMEOUT_S = 15.0
 _CODEX_RPC_TIMEOUT_S = 10.0
+_DEFAULT_PROBE_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _CLAUDE_WINDOWS: dict[str, tuple[Literal["session", "weekly"], int]] = {
     "five_hour": ("session", 300),
@@ -62,6 +64,8 @@ class LocalSubscriptionBalances:
     clock: Callable[[], datetime]
     antigravity: tuple[Path, Path] | None = None
     codex: tuple[Path, Path] | None = None
+    claude: Path | None = None
+    environ: Mapping[str, str] = field(default_factory=dict[str, str])
     on_persist: Callable[[SubscriptionBalance], None] | None = None
     _agy_cache: _ProbeCache = field(
         default_factory=_ProbeCache, init=False, repr=False, compare=False
@@ -69,6 +73,18 @@ class LocalSubscriptionBalances:
     _codex_cache: _ProbeCache = field(
         default_factory=_ProbeCache, init=False, repr=False, compare=False
     )
+
+    def _synthetic_account(
+        self, provider: Literal["antigravity", "codex", "claude"]
+    ) -> SubscriptionAccount | None:
+        if any(account.provider == provider for account in self.accounts):
+            return None
+        enabled = (
+            self.antigravity is not None
+            if provider == "antigravity"
+            else (self.codex is not None if provider == "codex" else self.claude is not None)
+        )
+        return SubscriptionAccount(provider=provider, account=provider) if enabled else None
 
     def read(self) -> tuple[SubscriptionBalance, ...]:
         now = self.clock()
@@ -80,23 +96,33 @@ class LocalSubscriptionBalances:
                 rows.append(self._read_codex(account, now))
             else:
                 rows.append(self._read(account, now))
-        if self.antigravity is not None and not any(
-            account.provider == "antigravity" for account in self.accounts
-        ):
-            synthetic = self._read_antigravity(
-                SubscriptionAccount(provider="antigravity", account="antigravity"), now
-            )
+        for provider in ("antigravity", "codex", "claude"):
+            synthetic_account = self._synthetic_account(provider)
+            if synthetic_account is None:
+                continue
+            if provider == "antigravity":
+                synthetic = self._read_antigravity(synthetic_account, now)
+            elif provider == "codex":
+                synthetic = self._read_codex(synthetic_account, now)
+            else:
+                synthetic = self._read(synthetic_account, now)
             if synthetic.windows and synthetic.observed_at is not None:
                 rows.append(synthetic)
         return tuple(rows)
 
     def _antigravity_targets(self) -> list[SubscriptionAccount]:
-        return [account for account in self.accounts if account.provider == "antigravity"] or [
-            SubscriptionAccount(provider="antigravity", account="antigravity")
-        ]
+        explicit = [account for account in self.accounts if account.provider == "antigravity"]
+        if explicit:
+            return explicit
+        synthetic = self._synthetic_account("antigravity")
+        return [synthetic] if synthetic is not None else []
 
     def _codex_targets(self) -> list[SubscriptionAccount]:
-        return [account for account in self.accounts if account.provider == "codex"]
+        explicit = [account for account in self.accounts if account.provider == "codex"]
+        if explicit:
+            return explicit
+        synthetic = self._synthetic_account("codex")
+        return [synthetic] if synthetic is not None else []
 
     def refresh_antigravity_once(self) -> bool:
         if self.antigravity is None:
@@ -130,14 +156,24 @@ class LocalSubscriptionBalances:
     async def refresh_loop(self, stop: asyncio.Event) -> None:
         if self.antigravity is None and self.codex is None:
             return
-        interval_s = _AGY_REFRESH_AGE.total_seconds()
         while not stop.is_set():
             if self.antigravity is not None:
                 _ = await asyncio.to_thread(self.refresh_antigravity_once)
             if self.codex is not None:
                 _ = await asyncio.to_thread(self.refresh_codex_once)
+            interval_s = self._next_refresh_delay_s(self.clock())
             if not await self._wait_refresh_interval(stop, interval_s):
                 return
+
+    def _next_refresh_delay_s(self, now: datetime) -> float:
+        delay = _AGY_REFRESH_AGE.total_seconds()
+        for cache in (self._agy_cache, self._codex_cache):
+            with cache.lock:
+                failed = cache.last_failure
+            if failed is not None and failed <= now:
+                remaining = (_AGY_FAILURE_COOLDOWN - (now - failed)).total_seconds()
+                delay = min(delay, max(1.0, remaining))
+        return delay
 
     async def _wait_refresh_interval(self, stop: asyncio.Event, interval_s: float) -> bool:
         deadline = asyncio.get_running_loop().time() + interval_s
@@ -260,27 +296,56 @@ class LocalSubscriptionBalances:
             with self._codex_cache.lock:
                 self._codex_cache.refreshing = False
 
+    def _probe_path(self, executable: Path) -> str:
+        raw_path = self.environ.get("PATH") or _DEFAULT_PROBE_PATH
+        exe_dir = str(executable.parent)
+        parts = raw_path.split(os.pathsep)
+        return raw_path if exe_dir in parts else f"{exe_dir}{os.pathsep}{raw_path}"
+
     def _probe_antigravity_cli(self, now: datetime) -> tuple[SubscriptionWindow, ...]:
         if self.antigravity is None:
             return ()
         executable, provider_home = self.antigravity
+        env: dict[str, str] = {
+            "HOME": str(provider_home),
+            "PATH": self._probe_path(executable),
+        }
+        for key in ("TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"):
+            if value := self.environ.get(key):
+                env[key] = value
         try:
             proc = subprocess.run(  # noqa: S603 - configured local Antigravity binary with fixed /usage argv
                 [str(executable), "-p", "/usage", "--output-format", "json", "--mode", "plan"],
                 capture_output=True,
                 text=True,
-                timeout=4.0,
+                timeout=ANTIGRAVITY_CLI_TIMEOUT_S,
                 check=False,
-                env={
-                    "HOME": str(provider_home),
-                    "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
-                },
+                env=env,
             )
-        except (OSError, subprocess.SubprocessError):
+        except subprocess.TimeoutExpired:
+            logger.warning(
+                "Antigravity balance probe timed out after {:.1f}s", ANTIGRAVITY_CLI_TIMEOUT_S
+            )
+            return ()
+        except (OSError, subprocess.SubprocessError) as exc:
+            logger.warning("Antigravity balance probe failed ({})", type(exc).__name__)
             return ()
         if proc.returncode != 0:
+            lines = proc.stderr.strip().splitlines() if proc.stderr else []
+            detail = lines[-1][:200] if lines else ""
+            if detail:
+                logger.warning(
+                    "Antigravity balance probe exited with status {}: {}",
+                    proc.returncode,
+                    detail,
+                )
+            else:
+                logger.warning("Antigravity balance probe exited with status {}", proc.returncode)
             return ()
-        return parse_antigravity_usage_json(proc.stdout, now)
+        windows = parse_antigravity_usage_json(proc.stdout, now)
+        if not windows:
+            logger.warning("Antigravity balance probe returned no usable quota windows")
+        return windows
 
     def _probe_codex_rpc(self, now: datetime) -> tuple[SubscriptionWindow, ...]:
         if self.codex is None:
@@ -290,16 +355,21 @@ class LocalSubscriptionBalances:
             return ()
         result = _query_codex_rate_limits(
             executable=executable,
-            owner_home=self.home,
+            host_home=self.home,
             codex_home=provider_home,
             timeout_s=_CODEX_RPC_TIMEOUT_S,
+            path_env=self._probe_path(executable),
         )
         if result is None:
+            logger.warning("Codex balance probe failed or returned no rate limits")
             return ()
         return parse_codex_rate_limits_json(result, now)
 
     async def observe_claude(self, account: SubscriptionAccount, event: RateLimitObserved) -> None:
-        if account.provider != "claude" or account not in self.accounts:
+        if account.provider != "claude":
+            return
+        synthetic = self._synthetic_account("claude")
+        if account not in self.accounts and account != synthetic:
             return
         try:
             await asyncio.to_thread(self._write_claude, account, event, self.clock())
@@ -338,13 +408,7 @@ class LocalSubscriptionBalances:
             expires_at=expires_at,
             windows=windows,
         )
-        path = self.home / "subscription-balances" / f"claude-{account.account}.json"
-        write_private_bytes(path, reading.model_dump_json().encode())
-        if self.on_persist is not None:
-            try:
-                self.on_persist(reading)
-            except Exception:
-                logger.warning("Unable to store Claude subscription window in host_db")
+        self._persist_reading(reading, "Claude")
 
     def _read(self, account: SubscriptionAccount, now: datetime) -> SubscriptionBalance:
         try:
@@ -418,14 +482,15 @@ def _read_rpc_json(
 def _query_codex_rate_limits(
     *,
     executable: Path,
-    owner_home: Path,
+    host_home: Path,
     codex_home: Path,
     timeout_s: float,
+    path_env: str = _DEFAULT_PROBE_PATH,
 ) -> Mapping[str, object] | None:
     env = {
-        "HOME": str(owner_home),
+        "HOME": str(host_home),
         "CODEX_HOME": str(codex_home),
-        "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+        "PATH": path_env,
         "LANG": "C",
         "LC_ALL": "C",
     }
@@ -558,6 +623,7 @@ def _is_recent(reading: SubscriptionBalance, now: datetime) -> bool:
         and reading.expires_at is not None
         and reading.expires_at > now
         and now - reading.observed_at < _AGY_REFRESH_AGE
+        and all(window.resets_at is None or window.resets_at > now for window in reading.windows)
     )
 
 

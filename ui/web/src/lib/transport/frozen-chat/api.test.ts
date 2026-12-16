@@ -101,7 +101,7 @@ describe("Node Status adapter", () => {
     await expect(api.checkAuth()).resolves.toEqual({ authenticated: false });
   });
 
-  it("accepts populated cluster usage metrics in LiveHostUsage", async () => {
+  it("accepts populated cluster usage metrics and attention in LiveHostUsage", async () => {
     const populated = {
       ...usage,
       tokens: { input: 1000, output: 200, cache_read: 500, cache_hit_pct: 50 },
@@ -110,10 +110,31 @@ describe("Node Status adapter", () => {
       openai_cost_usd: 0.42,
       anthropic_cost_usd: 0,
       google_cost_usd: 0,
+      attention: {
+        switches: 2,
+        looks: 3,
+        glances: 1,
+        looks_without_message: 2,
+        focused_seconds: 360,
+        mean_look_seconds: 120,
+        quiet_seconds: null,
+        messages: 1,
+      },
     };
     const { api } = setup(() => Promise.resolve(Response.json(populated)));
     await api.login("operator", "fixture");
     await expect(api.nodeStatus.usage(0)).resolves.toEqual(populated);
+  });
+
+  it("posts attention focus updates to /api/node/attention/focus with keepalive support", async () => {
+    const { api, fetch } = setup(() => Promise.resolve(Response.json({ accepted: true }, { status: 202 })));
+    await api.login("operator", "fixture");
+    await api.recordAttentionFocus({ client_id: "tab-1", agent_id: 405 });
+    await api.recordAttentionFocus({ client_id: "tab-1", agent_id: null }, { keepalive: true });
+    expect(fetch.mock.calls.map(([path, init]) => [path, init.method, init.keepalive])).toEqual([
+      ["/api/node/attention/focus", "POST", undefined],
+      ["/api/node/attention/focus", "POST", true],
+    ]);
   });
 });
 

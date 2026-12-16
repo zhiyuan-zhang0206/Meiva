@@ -1,3 +1,5 @@
+import type { components } from "./types-generated";
+
 export type NodeObservationState = "responding" | "unavailable" | "unverified";
 export type NodeServiceKind = "entry_gateway" | "local_agent_host" | "agent_host_peer";
 
@@ -46,6 +48,7 @@ export interface LiveHostUsage {
   readonly openai_cost_usd?: number | null;
   readonly anthropic_cost_usd?: number | null;
   readonly google_cost_usd?: number | null;
+  readonly attention?: components["schemas"]["StatsAttention"] | null;
 }
 
 export interface SubscriptionWindow {

@@ -32,6 +32,7 @@ from services.agent_runner.agent_host.invocation.provider.usage_record import Ho
 
 from ..config import ManagedBirthFacts, NodeConfig
 from ..host_db import (
+    HostAttentionService,
     TurnActivityHourlyInput,
     UsageHourlyInput,
     ensure_host_db,
@@ -52,6 +53,7 @@ from .runtime_overrides import RuntimeHarnesses
 from .usage_ledger import HostUsageLedgerService
 
 HOST_ACTIVITY_PATH = "/host-local/usage"
+HOST_ATTENTION_FOCUS_PATH = "/host-local/attention-focus"
 _TIMEOUT_S = 0.25
 _RETENTION = timedelta(days=30)
 _SCHEMA = """
@@ -117,7 +119,19 @@ class LocalHostActivity:
     darwin: bool
     clock: Callable[[], datetime]
     host_db: Path | None = None
+    mint_span_id: Callable[[], str] | None = None
     _available: bool = field(default=False, init=False)
+    _attention: HostAttentionService = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self._attention = HostAttentionService(
+            self.database,
+            self.host_db,
+            self.node,
+            self.darwin,
+            self.clock,
+            self.mint_span_id,
+        )
 
     def initialize(self) -> None:
         try:
@@ -149,8 +163,26 @@ class LocalHostActivity:
             _ = conn.execute(
                 "DELETE FROM turn_activity WHERE observed_at < ?", (_utc(now - _RETENTION),)
             )
+            self._attention.init_user_sends(conn, _utc(now - _RETENTION))
         if self.host_db is not None and self.host_db.is_file():
             self._seed_host_db(now)
+
+    def _turn_activity_input(
+        self, turn_conn: Connection, hour_start: datetime, updated_at: str
+    ) -> TurnActivityHourlyInput:
+        agents, started, completed, failed, unknown = _hour_turn_stats(
+            turn_conn, hour_start=hour_start
+        )
+        return TurnActivityHourlyInput(
+            host=self.node,
+            hour_utc=hour_utc_str(hour_start),
+            agent_ids=agents,
+            started_count=started,
+            completed_count=completed,
+            failed_count=failed,
+            reconciliation_required_count=unknown,
+            updated_at=updated_at,
+        )
 
     def _seed_host_db(self, now: datetime) -> None:
         if self.host_db is None:
@@ -160,35 +192,22 @@ class LocalHostActivity:
                 raw_ts = object_sequence(
                     turn_conn.execute("SELECT observed_at FROM turn_activity").fetchall()
                 )
-                hours: set[str] = set()
-                for row in raw_ts:
-                    if isinstance(row, tuple) and row and isinstance(row[0], str):
-                        parsed = parse_utc_iso(row[0])
-                        if parsed is not None:
-                            hours.add(hour_utc_str(parsed))
+                hours = {
+                    hour_utc_str(parsed)
+                    for row in raw_ts
+                    if isinstance(row, tuple)
+                    and row
+                    and isinstance(row[0], str)
+                    and (parsed := parse_utc_iso(row[0])) is not None
+                }
                 if not hours:
                     return
                 now_str = format_utc_us(now)
-                items: list[TurnActivityHourlyInput] = []
-                for h_str in sorted(hours):
-                    h_dt = parse_utc_iso(h_str)
-                    if h_dt is None:
-                        continue
-                    agents, started, completed, failed, unknown = _hour_turn_stats(
-                        turn_conn, hour_start=h_dt
-                    )
-                    items.append(
-                        TurnActivityHourlyInput(
-                            host=self.node,
-                            hour_utc=h_str,
-                            agent_ids=agents,
-                            started_count=started,
-                            completed_count=completed,
-                            failed_count=failed,
-                            reconciliation_required_count=unknown,
-                            updated_at=now_str,
-                        )
-                    )
+                items = [
+                    self._turn_activity_input(turn_conn, h_dt, now_str)
+                    for h_str in sorted(hours)
+                    if (h_dt := parse_utc_iso(h_str)) is not None
+                ]
             with host_db_connection(self.host_db, darwin=self.darwin) as host_conn:
                 for item in items:
                     _ = upsert_local_turn_activity_hour(host_conn, item)
@@ -216,31 +235,25 @@ class LocalHostActivity:
     def _sync_hour_to_host_db(self, at: datetime) -> None:
         if self.host_db is None:
             return
-        h_str = hour_utc_str(at)
-        h_dt = parse_utc_iso(h_str)
+        h_dt = parse_utc_iso(hour_utc_str(at))
         if h_dt is None:
             return
         try:
             with read_transaction(self.database, timeout_s=_TIMEOUT_S) as turn_conn:
-                agents, started, completed, failed, unknown = _hour_turn_stats(
-                    turn_conn, hour_start=h_dt
-                )
+                item = self._turn_activity_input(turn_conn, h_dt, format_utc_us(at))
             with host_db_connection(self.host_db, darwin=self.darwin) as host_conn:
-                _ = upsert_local_turn_activity_hour(
-                    host_conn,
-                    TurnActivityHourlyInput(
-                        host=self.node,
-                        hour_utc=h_str,
-                        agent_ids=agents,
-                        started_count=started,
-                        completed_count=completed,
-                        failed_count=failed,
-                        reconciliation_required_count=unknown,
-                        updated_at=format_utc_us(at),
-                    ),
-                )
+                _ = upsert_local_turn_activity_hour(host_conn, item)
         except (OSError, SQLiteError, WriteConnectionRejectedError, ValueError):
             logger.warning("Unable to sync Owner turn activity to host_db")
+
+    def record_user_send(
+        self, agent_id: int, at: datetime | None = None, *, operation_key: str | None = None
+    ) -> None:
+        if self._available:
+            self._attention.record_user_send(agent_id, at, operation_key=operation_key)
+
+    async def record_focus(self, raw: bytes) -> tuple[int, bytes, str]:
+        return await self._attention.record_focus(raw)
 
     def _read_cluster_slice(
         self,
@@ -348,6 +361,7 @@ class LocalHostActivity:
         )
         agents, started, completed, failed, unknown = counts
         tokens, cost_usd, subscription_cost_usd, openai_cost, anthropic_cost, google_cost = metrics
+        attention = self._attention.summarize(now, duration)
         activity = (
             HostTurnActivity(
                 agents=agents,
@@ -372,6 +386,7 @@ class LocalHostActivity:
             openai_cost_usd=openai_cost,
             anthropic_cost_usd=anthropic_cost,
             google_cost_usd=google_cost,
+            attention=attention,
         )
 
     async def read(self, raw: bytes, running: int) -> tuple[int, bytes, str]:
@@ -697,10 +712,20 @@ class HostUsageServices:
     usage_ledger: HostUsageLedgerService
     usage_sync: HostUsageSync
     births: dict[UUID, ManagedBirthFacts]
+    aliases: LegacyAgentAliases | None = None
 
     def observe_turn(self, agent: UUID, record: HostTurnRecord) -> None:
         self.activity.record(agent, record)
         self.usage_ledger.record_turn(agent, record)
+
+    def observe_user_send(self, agent: UUID, *, operation_key: str | None = None) -> None:
+        alias: int | None = None
+        if (birth := self.births.get(agent)) is not None:
+            alias = birth.alias
+        elif self.aliases is not None:
+            alias = self.aliases.by_agent.get(agent)
+        if alias is not None:
+            self.activity.record_user_send(alias, operation_key=operation_key)
 
     def query_activity(
         self, agent: UUID, hours: int | None, authorize: HostScopeCheck | None = None
@@ -732,10 +757,16 @@ def prepare_usage_services(
     darwin: bool,
     user_home: Path,
     list_agents: Callable[[], tuple[UUID, ...]],
+    mint_span_id: Callable[[], str] | None = None,
 ) -> HostUsageServices:
     births = {e.agent: facts for e in config.agents if (facts := e.managed_birth) is not None}
     activity = LocalHostActivity(
-        home / "turn-activity.sqlite3", config.node, darwin, now, host_db=balances.host_db
+        home / "turn-activity.sqlite3",
+        config.node,
+        darwin,
+        now,
+        host_db=balances.host_db,
+        mint_span_id=mint_span_id,
     )
     activity.initialize()
     usage_ledger = build_usage_ledger(
@@ -757,4 +788,5 @@ def prepare_usage_services(
         usage_ledger=usage_ledger,
         usage_sync=usage_sync,
         births=births,
+        aliases=aliases,
     )

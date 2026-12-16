@@ -73,9 +73,7 @@ def harness_config(
         },
         observe_claude_rate_limit=_claude_observer(
             config, home, entry, clock, on_persist=on_persist_balance
-        )
-        if managed_claude_credentials
-        else None,
+        ),
         display_to_user=(
             entry.managed_birth.display_to_user
             if entry.managed_birth is not None
@@ -151,10 +149,13 @@ def _claude_observer(
     claude_accounts = [a for a in config.subscription_balances if a.provider == "claude"]
     source = config.claude_balance_source
     account: SubscriptionAccount | None = None
-    if source is not None and source.agent == entry.agent:
-        account = SubscriptionAccount(provider="claude", account=source.account)
+    if source is not None:
+        if source.agent == entry.agent:
+            account = SubscriptionAccount(provider="claude", account=source.account)
     elif len(claude_accounts) == 1:
         account = claude_accounts[0]
+    elif not claude_accounts:
+        account = SubscriptionAccount(provider="claude", account="claude")
     if account is None:
         return None
     balances = LocalSubscriptionBalances(
@@ -163,6 +164,7 @@ def _claude_observer(
         home.stat().st_uid,
         config.subscription_balances,
         clock,
+        claude=config.claude,
         on_persist=on_persist,
     )
     return partial(balances.observe_claude, account)

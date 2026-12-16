@@ -303,3 +303,70 @@ async def test_cluster_usage_and_replicated_balances_sync_via_host_db(
             [entry] = [e for e in balances.entries if e.account == "antigravity-388"]
             assert entry.node == "mini"
             assert entry.windows[0].remaining_percent == 62.5
+
+
+async def test_attention_focus_ingests_and_replicates_to_peer_live_usage(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    mini, air = tmp_path.resolve() / "mini", tmp_path.resolve() / "air"
+    mini.mkdir()
+    air.mkdir()
+    mini_port, mini_peer, air_port, air_peer, mini_gateway, air_gateway = (
+        unused_tcp_port_factory() for _ in range(6)
+    )
+    mc = _owner_profile(mini, "mini", mini_port, mini_peer, {"air": f"http://127.0.0.1:{air_peer}"})
+    ac = _owner_profile(air, "air", air_port, air_peer, {"mini": f"http://127.0.0.1:{mini_peer}"})
+
+    async with (
+        serve_fixture(mini, "owner.log", partial(start_host, mini, mc)),
+        serve_fixture(air, "owner.log", partial(start_host, air, ac)),
+        serve_fixture(mini, "gateway.log", partial(start_gateway, mini, mini_gateway, mini_port)),
+        serve_fixture(air, "gateway.log", partial(start_gateway, air, air_gateway, air_port)),
+        httpx.AsyncClient(trust_env=False) as client,
+    ):
+        mini_focus = f"http://127.0.0.1:{mini_gateway}/api/node/attention/focus"
+        unauth = await get_when(
+            client,
+            f"http://127.0.0.1:{mini_gateway}/api/node/status/live",
+            lambda r: r.status_code == 401,
+        )
+        assert unauth.status_code == 401
+        assert (
+            await client.post(mini_focus, json={"client_id": "tab-1", "agent_id": 10})
+        ).status_code == 401
+
+        client.headers["Authorization"] = f"Bearer {GATEWAY_TOKEN}"
+        _ = await get_when(
+            client,
+            f"http://127.0.0.1:{mini_gateway}/api/node/status/usage?hours=1",
+            lambda r: r.status_code == 200,
+        )
+        _ = await get_when(
+            client,
+            f"http://127.0.0.1:{air_gateway}/api/node/status/usage?hours=1",
+            lambda r: r.status_code == 200,
+        )
+        first = await client.post(mini_focus, json={"client_id": "tab-1", "agent_id": 10})
+        assert first.status_code == 202
+        second = await client.post(mini_focus, json={"client_id": "tab-1", "agent_id": 20})
+        assert second.status_code == 202
+
+        def _has_synced_attention(response: httpx.Response) -> bool:
+            if response.status_code != 200:
+                return False
+            parsed = LiveHostUsage.model_validate_json(response.content)
+            return (
+                parsed.attention is not None
+                and parsed.attention.looks >= 2
+                and parsed.attention.switches >= 1
+            )
+
+        air_usage = await get_when(
+            client,
+            f"http://127.0.0.1:{air_gateway}/api/node/status/usage?hours=1",
+            _has_synced_attention,
+        )
+        parsed = LiveHostUsage.model_validate_json(air_usage.content)
+        assert parsed.attention is not None
+        assert parsed.attention.switches == 1
+        assert parsed.attention.looks == 2

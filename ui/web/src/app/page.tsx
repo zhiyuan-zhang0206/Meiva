@@ -17,7 +17,7 @@ import { TimelineView } from "@/components/timeline";
 import { useAgent, useAgents, useArchivedConversationId } from "@/lib/agents/use-agents";
 import { useSidebarCollapsed } from "@/lib/agents/sidebar";
 import { useContextPanelOpen } from "@/lib/context/context-panel-open";
-import type { AgentRow, ConversationAddress } from "@/lib/contracts/types";
+import { legacyConversationId, type AgentRow, type ConversationAddress } from "@/lib/contracts/types";
 import { useInspectorOpen } from "@/lib/inspector/inspector-panel-store";
 import { useTokenUsage } from "@/lib/inspector/use-token-usage";
 import { useBreakpoint } from "@/lib/layout/breakpoint";
@@ -48,16 +48,27 @@ export default function HomePage() {
 
 export function HomePageRoot({ bfcacheId }: { bfcacheId: string }) {
   const frozenChat = useFrozenChat();
+  const live = useLiveChatView();
   const selectedId = useStore((state) => state.activeId);
   const pool = useRuntimeTimelinePool();
   const archiveId = useArchivedConversationId(selectedId);
   const agentId = useConversationAgent(archiveId, pool);
   const agent = useAgent(agentId).data;
   const pinnedHiddenId = agent?.display_to_user === false ? agentId : null;
+  const frozenAgentId = useMemo(() => {
+    if (!frozenChat || selectedId === null) return null;
+    const numeric = legacyConversationId(selectedId);
+    if (numeric !== null) return numeric;
+    const matched = live?.agents.find((row) => row.agent === selectedId);
+    if (matched?.alias == null) return null;
+    const parsed = Number(matched.alias);
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+  }, [frozenChat, selectedId, live?.agents]);
+  const presentedAgentId = frozenChat ? frozenAgentId : agentId;
   return (
     <AgentEventStreamProvider timeline visible pinnedAgentId={pinnedHiddenId} presentedAgentId={agentId}>
       <ViewportAnomalyDiagnostic />
-      {!frozenChat && <FocusReporter presentedAgentId={agentId} />}
+      <FocusReporter presentedAgentId={presentedAgentId} />
       <PresentedAgentContext value={agentId}>
         <HomePageWiring
           bfcacheId={bfcacheId}

@@ -686,3 +686,47 @@ def test_activity_snapshot_merges_local_turns_and_host_db_cluster_usage(tmp_path
     assert snap.tokens is not None and snap.tokens.input > 0
     assert snap.subscription_cost_usd is not None and snap.subscription_cost_usd > 0
     assert snap.cost_usd == 0.0
+
+
+async def test_local_host_activity_tracks_and_summarizes_attention(tmp_path: Path) -> None:
+    now = _NOW
+    host_db = prepare_host_usage_db(
+        tmp_path / "home", local_node="mini", uid=0, now=now, darwin=False
+    )
+    seq = iter(("span-1", "span-2", "span-3"))
+    activity = LocalHostActivity(
+        tmp_path / "home" / "turn-activity.sqlite3",
+        "mini",
+        False,
+        lambda: now,
+        host_db=host_db,
+        mint_span_id=lambda: next(seq),
+    )
+    activity.initialize()
+
+    status, _, _ = await activity.record_focus(b'{"client_id":"tab-a","agent_id":405}')
+    assert status == 202
+    now += timedelta(seconds=20)
+    activity.record_user_send(405, now - timedelta(seconds=5), operation_key="op-send-1")
+    activity.record_user_send(405, now - timedelta(seconds=5), operation_key="op-send-1")
+    status, _, _ = await activity.record_focus(b'{"client_id":"tab-a","agent_id":406}')
+    assert status == 202
+    now += timedelta(minutes=2)
+    status, _, _ = await activity.record_focus(b'{"client_id":"tab-a","agent_id":null}')
+    assert status == 202
+
+    bad_status, _, _ = await activity.record_focus(b'{"client_id":"","agent_id":0}')
+    assert bad_status == 400
+
+    snap = activity.snapshot(1, running=0)
+    assert snap.attention is not None
+    assert (
+        snap.attention.switches,
+        snap.attention.looks,
+        snap.attention.glances,
+        snap.attention.looks_without_message,
+        snap.attention.messages,
+    ) == (1, 2, 1, 1, 1)
+    assert snap.attention.focused_seconds == 140.0
+    assert snap.attention.mean_look_seconds == 70.0
+    assert snap.attention.quiet_seconds is None

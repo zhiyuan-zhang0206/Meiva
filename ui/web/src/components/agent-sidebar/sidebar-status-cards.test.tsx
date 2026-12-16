@@ -52,16 +52,14 @@ describe("StatusCards attention block", () => {
     openStatus();
     const block = await screen.findByTestId("status-attention");
     await waitFor(() =>
-      expect([...block.querySelectorAll("[title]")].map((card) => card.textContent)).toEqual([
+      expect([...block.querySelectorAll(".grid > div")].map((card) => card.textContent)).toEqual([
         "Switches14",
         "Glances6",
         "Mean look2m",
         "Quiet-hours looking25m",
       ]),
     );
-    expect(screen.getByText("Switches").closest("div")?.getAttribute("title")).toContain(
-      "20 looks, 11 without a message from you",
-    );
+    expect(block.querySelectorAll("[title]")).toHaveLength(0);
   });
 
   it("distinguishes no prior look and an unset time zone from measured zero", async () => {
@@ -115,12 +113,11 @@ describe("StatusCards tri-state (loading / data / error)", () => {
     expect(await screen.findByText("$5.67")).toBeTruthy();
     expect(await screen.findByText("$1.15")).toBeTruthy();
     const googleCard = screen.getByText("Google API").closest("div");
-    expect(googleCard?.getAttribute("title")).toBe(
-      "Metered Google API spend over the past 24h (excludes subscription harnesses): $1.15",
-    );
+    expect(googleCard?.getAttribute("title")).toBeNull();
     const usageGrid = googleCard?.parentElement;
     expect(usageGrid?.className).toContain("grid-cols-2");
     expect(usageGrid?.children).toHaveLength(7);
+    expect(usageGrid?.querySelectorAll("[title]")).toHaveLength(0);
     expect(document.querySelector(".grid-cols-3")).toBeNull();
     expect(screen.queryByTestId("status-live-alerts")).toBeNull();
     expect(screen.queryByTestId("status-diagnostics-card")).toBeNull();
@@ -407,7 +404,7 @@ describe("StatusCards window selector", () => {
     openStatus();
     expect(await screen.findByText("$42.80")).toBeTruthy();
     expect(await screen.findAllByText("…")).toHaveLength(11);
-    expect(await screen.findAllByTitle("Updating for 1h…")).toHaveLength(11);
+    expect(screen.queryAllByTitle("Updating for 1h…")).toHaveLength(0);
   });
 
   it("renders all seven window options including 30d with the persisted value selected", async () => {
@@ -474,9 +471,8 @@ describe("StatusCards window selector", () => {
     const subCard = screen.getByText("Cost (subscription)").closest("div");
     await waitFor(() => expect(apiCard?.textContent).toBe(`Cost (API)${api}`));
     expect(subCard?.textContent).toBe(`Cost (subscription)${sub}`);
-    expect(apiCard?.getAttribute("title")).toContain(`: ${api}`);
-    expect(subCard?.getAttribute("title")).toContain("not money owed");
-    expect(subCard?.getAttribute("title")).toContain(`: ${sub}`);
+    expect(apiCard?.getAttribute("title")).toBeNull();
+    expect(subCard?.getAttribute("title")).toBeNull();
   });
 
   it("renders the seven Usage cards", async () => {
@@ -509,7 +505,7 @@ describe("current Host Usage popover", () => {
       return Promise.resolve({
         scope: "live_host_usage", node: "mini", window_hours: hours,
         as_of: "2026-12-13T08:25:14Z", recording_since: "2026-12-13T07:10:12Z",
-        activity: { agents: 2, started: 6, completed: hours === 24 ? 4 : 2,
+        activity: { agents: hours === 24 ? 2 : 5, started: 6, completed: hours === 24 ? 4 : 2,
           failed: 1, reconciliation_required: 1 },
         running: 1, tokens: null, cost_usd: null, subscription_cost_usd: null,
       });
@@ -527,7 +523,12 @@ describe("current Host Usage popover", () => {
     expect(screen.queryByText("$0.00")).toBeNull();
     fireEvent.click(retry);
     expect(await screen.findByText(/Observed on mini since/)).toBeTruthy();
-    expect(screen.getByText("Turns completed").closest("div")?.textContent).toBe("Turns completed4");
+    expect(screen.getByText("Agents with activity").closest("div")?.textContent).toBe("Agents with activity2");
+    expect(screen.queryByText("Turns started")).toBeNull();
+    expect(screen.queryByText("Turns completed")).toBeNull();
+    expect(screen.queryByText("Turns failed")).toBeNull();
+    expect(screen.queryByText("Turns needing review")).toBeNull();
+    expect(screen.queryByText("Running now")).toBeNull();
     expect(screen.queryByText("$0.00")).toBeNull();
     expect(screen.getByText("OpenAI API").closest("div")?.textContent).toBe("OpenAI API—");
     expect(screen.getByText("Subscription balances are unavailable.")).toBeTruthy();
@@ -537,12 +538,12 @@ describe("current Host Usage popover", () => {
     expect(select.value).toBe("24");
     expect(Array.from(select.options).map(({ text }) => text)).toEqual(["5m", "1h", "6h", "24h", "3d", "7d", "30d"]);
     fireEvent.change(select, { target: { value: "6" } });
-    await waitFor(() => expect(screen.getByText("Turns completed").closest("div")?.textContent).toBe("Turns completed2"));
+    await waitFor(() => expect(screen.getByText("Agents with activity").closest("div")?.textContent).toBe("Agents with activity5"));
     fireEvent.keyDown(select, { key: "Escape" });
     await waitFor(() => expect(screen.queryByText("Usage")).toBeNull());
     openStatus();
     expect(await screen.findByText("Current Agent Host usage is unavailable.")).toBeTruthy();
-    expect(screen.queryByText("Turns completed")).toBeNull();
+    expect(screen.queryByText("Agents with activity")).toBeNull();
     expect(usage.mock.calls.map(([hours]) => hours)).toEqual([24, 24, 6, 6]);
     expect(transport.getStatsDashboard).not.toHaveBeenCalled();
     expect(transport.putSetting).not.toHaveBeenCalled();
@@ -716,5 +717,49 @@ describe("current Host Usage popover", () => {
     expect(screen.getByText("$0.00")).toBeTruthy();
     expect(screen.getByText(/Cluster usage since/)).toBeTruthy();
     expect(screen.queryByText(/Provider tokens and costs are unavailable/)).toBeNull();
+  });
+
+  it("renders live attention metrics in frozenChat when LiveHostUsage.attention is populated", async () => {
+    const usage = vi.fn((hours: LiveHostUsage["window_hours"]): Promise<LiveHostUsage> =>
+      Promise.resolve({
+        scope: "live_host_usage",
+        node: "main-mini",
+        window_hours: hours,
+        as_of: "2026-12-15T18:25:14Z",
+        recording_since: "2026-12-15T00:00:00Z",
+        activity: { agents: 2, started: 4, completed: 4, failed: 0, reconciliation_required: 0 },
+        running: 1,
+        tokens: null,
+        cost_usd: null,
+        subscription_cost_usd: null,
+        attention: {
+          switches: 5,
+          looks: 7,
+          glances: 2,
+          looks_without_message: 3,
+          focused_seconds: 840,
+          mean_look_seconds: 120,
+          quiet_seconds: 300,
+          messages: 4,
+        },
+      }),
+    );
+    wrap(
+      <ApiProvider frozenChat api={{ ...transport, nodeStatus: { read: vi.fn(), usage } }}>
+        <AgentSidebar {...handlers} />
+      </ApiProvider>,
+    );
+    openStatus();
+    const block = await screen.findByTestId("status-attention");
+    await waitFor(() =>
+      expect([...block.querySelectorAll(".grid > div")].map((card) => card.textContent)).toEqual([
+        "Switches5",
+        "Glances2",
+        "Mean look2m",
+        "Quiet-hours looking5m",
+      ]),
+    );
+    expect(block.querySelectorAll("[title]")).toHaveLength(0);
+    expect(screen.queryByText("Attention history is unavailable.")).toBeNull();
   });
 });

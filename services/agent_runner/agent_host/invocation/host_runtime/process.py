@@ -34,6 +34,7 @@ from .config import AgentConfig, ManagedBirthFacts, NodeConfig
 from .host_sdk import HostSDKServer, host_sdk_socket_path, serve_host_sdk
 from .interactions.activity import (
     HOST_ACTIVITY_PATH,
+    HOST_ATTENTION_FOCUS_PATH,
     HostUsageServices,
     prepare_host_balances,
     prepare_usage_services,
@@ -324,6 +325,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             darwin=process.darwin,
             user_home=process.user_home,
             list_agents=lambda: tuple(active),
+            mint_span_id=lambda: str(fresh_agent(process.clock)),
         )
         turns, provider_roster = _host_turns(
             writes, process, home, active, harness, sdk, watch, usage
@@ -486,6 +488,7 @@ async def _run_live_services(
             process.clock.now,
             None if peer is None else peer.status,
             user_home=process.user_home,
+            environ=process.environ,
             on_persist_balance=usage.balances.persist_balance,
             local_host_balances=usage.balances.local_host_balances,
             cluster_balances=usage.balances.cluster_balances,
@@ -554,6 +557,7 @@ async def _run_live_services(
             interrupt_reconciliation=harness.reconcile_agy_turn,
             usage_activity=usage.query_activity,
             external_bridge=mcp_bridge,
+            on_user_send=usage.observe_user_send,
         )
         operator_activity = OperatorActivity(
             writes,
@@ -596,6 +600,7 @@ async def _run_live_services(
         extra_routes = {
             **local_operator_routes(local_routes, delivery, op_relay),
             ("POST", HOST_ACTIVITY_PATH): read_usage,
+            ("POST", HOST_ATTENTION_FOCUS_PATH): usage.activity.record_focus,
             ("POST", RUNTIME_PATH): runtime_route(
                 harness, provider_roster, worker_identities, provisioned.aliases, birth_service
             ),
