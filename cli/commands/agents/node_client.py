@@ -382,18 +382,26 @@ def _load_config(path: Path) -> _Config:
     return config
 
 
-def _connection_config(connection: _Connection) -> _Config:
-    if connection.node_config is not None:
-        return _load_config(connection.node_config)
-    if connection.node_token_file is not None:
-        return _Config(url="http://127.0.0.1:8280", token_file=connection.node_token_file)
+def _connection_config(node_config: Path | None, node_token_file: Path | None) -> _Config:
+    if node_config is not None:
+        return _load_config(node_config)
+    if node_token_file is not None:
+        return _Config(url="http://127.0.0.1:8280", token_file=node_token_file)
     raise ValueError("Node gateway connection is required")
+
+
+# meiva:note
+# An authenticated client of the Node gateway named by `--node-config` or a discovered local token,
+# for the other Node verb groups (`meiva schedules`). Configuration errors raise `ValueError` or
+# `ValidationError`; the caller owns the error text.
+def open_node_gateway(node_config: Path | None, node_token_file: Path | None) -> httpx.Client:
+    return _open_client(_connection_config(node_config, node_token_file))
 
 
 def run_node_command(args: argparse.Namespace) -> int:
     connection = options(args, _Connection)
     try:
-        config = _connection_config(connection)
+        config = _connection_config(connection.node_config, connection.node_token_file)
         with _open_client(config) as client:
             match connection.agents_cmd:
                 case "ls":

@@ -99,18 +99,10 @@ available. Commands use the legacy runtime when no local token is found.
   ([MCP](../../../meiva/mcps/docs/mcps.md)).
 - `meiva plugins ...`
 - `meiva skill install/update/upgrade/enable/disable/register/scan`
-- `meiva schedules ls/get/create/update/delete/start/stop/restart/logs/runs`.
-  `meiva schedules verify` reads each stored script through the gateway (which must be
-  reachable; `--check-file` reads none) and checks its imports, the names
-  it reads and its calls into repo code in this checkout. Each script is checked by its own child
-  interpreter; half this host's CPUs of them run at once and the verdicts keep the stored order.
+- `meiva schedules ls/get/start/stop/run-now/delete/runs/logs`: a client of the Node gateway's
+  `/api/schedules`, connected the same way as `meiva agents`. Every verb but `ls` takes the
+  `host:scope:scope_agent:id` key that `ls` prints; `delete` takes external schedules only.
 - `meiva observability status/render` (short alias `meiva obs`; the former `lgtm`
   verb and the `on`/`off` toggle are retired): reads this host's observability stack (its
   marker, containers and readiness probes) and renders the meiva-ops dashboard. The runtime
   tree stays `$MEIVA_HOME/lgtm/`.
-
-## Public client wire proof
-
-[Public client wire contracts](public-client-wire.md)
-own the client test layout, actual gateway profile and HTTP listener, lexical
-resource lifetime, parser/provenance errors and retained native verification.

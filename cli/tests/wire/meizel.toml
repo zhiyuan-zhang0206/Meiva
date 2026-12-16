@@ -1,3 +1,0 @@
-[uses]
-"public_gateway.py" = ["child_public_commands.py"]
-"test_schedules_cmd.py" = ["public_gateway.py"]

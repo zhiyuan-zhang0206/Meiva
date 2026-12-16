@@ -25,7 +25,6 @@ class Signal(NamedTuple):
 
 
 SIGNALS: dict[str, Signal] = {
-    "meiva-ops-schedule-verify-failed": Signal("schedule_verify_failed", "0m", "error"),
     "meiva-ops-plugin-collector-silent": Signal("plugin_collector_cycle", "5m", "warning"),
     "meiva-ops-machine-offline-warning": Signal("machine_probe_failed", "3m", "warning"),
     "meiva-ops-machine-offline-error": Signal("machine_probe_failed", "10m", "error"),
