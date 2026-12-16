@@ -230,7 +230,6 @@ def render_pg_free_config(spec: RenderSpec, *, dry_run: bool = False) -> tuple[P
         spec.node_home,
         roles,
         settings=settings,
-        database_factory=None,
         machine=machine,
         pg_enabled=False,
         bearer_override=token,

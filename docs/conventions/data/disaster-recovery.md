@@ -17,10 +17,9 @@ The gateway-owned `pg-backup` scheduler runs the weekly logical drill only after
 a successful daily dump. It writes an owner-only success marker, so a previous
 success does not suppress a later week's proof.
 
-A failed drill emits the typed `recovery_drill_failed` telemetry event with the
-drill name. Grafana alerts immediately on that event's one-hour window. A failed
-daily logical dump emits `backup_dump_failed` and is not attempted again before
-the next backup hour; its Grafana rule keeps firing for 24 hours. Every
+A failed daily logical dump is not attempted again before the next backup hour.
+The drill and dump failure events and their Grafana rules were retired in
+December 2026 with the last code that emitted them. Every
 scheduled backup worker uses private staging and bounded stop, without durable
 custody or blocked-kind retirement. Failures remain failures in scheduler
 health/logs and never advance backup/drill success markers. If cleanup fails,

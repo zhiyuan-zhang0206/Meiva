@@ -1,7 +1,7 @@
 # Optional site policy. Copy to $MEIVA_HOME/lgtm/alerting/contact.yml and
 # replace 1234 with the on-duty agent's ID before converging.
-# Keep the agent route first and continuing, so the watchdog heartbeat route below still
-# runs. The gateway webhook receiver keeps no alert state: it only counts the watchdog heartbeat.
+# The agent route forwards error and critical alerts; everything else reaches the default
+# gateway webhook receiver, which keeps no alert state.
 # Retired direct receivers are tombstoned.
 apiVersion: 1
 contactPoints:
@@ -43,20 +43,6 @@ policies:
       - =~
       - critical|error
     continue: true
-  - receiver: meiva-alerts-webhook
-    object_matchers:
-    - - metric
-      - '='
-      - alert_pipeline_watchdog
-    continue: false
-    group_by:
-    - alertname
-    group_wait: 0s
-    # Alertmanager only re-sends on a group_interval tick once repeat_interval has elapsed; with the
-    # two equal, a tick landing just short of 5m skips a beat (measured 600 s in production). A 1m
-    # tick keeps the heartbeat at five to six minutes.
-    group_interval: 1m
-    repeat_interval: 5m
 deleteContactPoints:
 - orgId: 1
   uid: meiva-alerts-telegram

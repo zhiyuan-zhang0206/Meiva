@@ -4,12 +4,10 @@ Grafana Alerting rules for the Meiva event system, provisioned as code. Since
 the LGTM cutover (Task #1224) they evaluate against the **LGTM read side**:
 R1-R2, R5-R6, R13, R17, and R19 query **Loki** (every event is one OTLP log
 line under `{service_name="unknown_service"}`, body = the full event JSON, so
-`| json` flattens each line to labels), while R4, the gateway-metrics silence
-rule and the root-health round freshness rule query **Prometheus** (the
+`| json` flattens each line to labels), while R4 and the gateway-metrics silence
+rule query **Prometheus** (the
 `meiva_llm_usage_latency_milliseconds` histogram,
-`meiva_gateway_latency_count_total` heartbeat,
-`meiva_root_health_tick_last_tick_timestamp_seconds` and
-`meiva_root_health_expected_expected_since_timestamp_seconds` gauges, and R18 turn-duration
+`meiva_gateway_latency_count_total` heartbeat, and R18 turn-duration
 histogram); R24 queries Prometheus's own too-old-samples counter. The retired
 Postgres events read path (#1197) is gone — nothing
 queries the `ops` datasource from these rules.
@@ -175,7 +173,6 @@ Application layer — the Loki event stream plus the LLM latency histogram:
 | `meiva-ops-delivery-stalled-backlog` | delivery_stalled fresh backlog | fresh (age_s<600) count in 10m > 50 (Loki); summary adds the distinct agent count | 5m | warning |
 | `meiva-ops-inbound-consumed-unknown` | inbound consumed without execution evidence | `inbound_consumed_unknown` count in 15m > 2 (Loki); summary adds the distinct agent count | 10m | warning |
 | `meiva-ops-events-freshness` | event stream stalled | no events in Loki for 5m (absent_over_time) | 5m | error |
-| `meiva-ops-root-health-stale` | root health round freshness | a machine+home+process expecting rounds within 24h has its last completed round >3m stale, or none since startup (Prometheus) | 0m | error |
 | `meiva-ops-gateway-metrics-silent` | gateway_latency heartbeat | no samples in Prometheus for 5m (absent_over_time) | 5m | error |
 | `meiva-ops-llm-billing-quota` | LLM key out of credit / quota | llm_provider_error with billing=true in 15m > 0 (Loki) | 0m | critical |
 | `meiva-ops-gateway-latency-route-warning` | Gateway latency: fast route p95 | p95 > 3s for 5m (Loki, LLM-bound + inherently-slow routes excluded) | 5m | warning |
@@ -186,8 +183,6 @@ Application layer — the Loki event stream plus the LLM latency histogram:
 | `meiva-ops-tempo-backend-down` | Tempo backend reachable | up{job="tempo"}=0 for 1h (Prometheus) | 1h | warning |
 | `meiva-ops-events-low-water` | event stream below low-water mark | count in 5m < 150 (Loki) | 10m | warning |
 | `meiva-ops-telemetry-queue-loss` | telemetry queue lost events | a machine+process+queue's last drop < 300s old (Prometheus) | 0s | error |
-| `meiva-ops-recovery-drill-failed` | scheduled recovery drill failed | `recovery_drill_failed` (level=error) by drill in 1h > 0 (Loki) | 0m | error |
-| `meiva-ops-backup-dump-failed` | scheduled logical dump failed | `backup_dump_failed` (level=error) in 24h > 0 (Loki) | 0m | error |
 | `meiva-ops-llm-rate-limit` | LLM provider rate-limit burst | HTTP 429s by vendor in 5m > 5 (Loki) | 0m | warning |
 | `meiva-ops-claude-keepalive-failed` | Claude Code keepalive failure | newest round per machine in 7h failed (Prometheus) | 0m | error |
 | `meiva-ops-claude-keepalive-expiring` | Claude Code login expiry | newest round per machine in 7h reported an expiry less than 48h away, with an explicit expired-login failure handled by the error rule (Prometheus) | 0m | warning |
@@ -399,10 +394,6 @@ and trailing window carry the debounce. A condition that stops resolves itself w
 
 | uid | Event | `for` | Severity | Replaces |
 |-----|-------|-------|----------|----------|
-| `meiva-ops-health-probe-warning` / `-error` | `health_probe_failing` per `attributes_check` | 3m / 10m | warning / error | the probe's time-graded owner alert |
-| `meiva-ops-health-probe-silent` | absent `health_probe_ran` for 15m | 0m | error | nothing: a stopped probe was silent  |
-| `meiva-ops-service-start-unready` | `service_start_unready` | 0m | warning | start-readiness alert rows |
-| `meiva-ops-boot-retries-exhausted` | `boot_retries_exhausted` | 0m | error | nothing: the boot job's endless retry never reported a permanent failure |
 | `meiva-ops-schedule-verify-failed` | `schedule_verify_failed` | 0m | error | the verify sweep's direct post |
 | `meiva-ops-schedule-stalled` | `schedule_stalled` (24h) | 0m | warning | the event had no rule |
 | `meiva-ops-schedule-convergence-abandoned` | `schedule_convergence_abandoned` (24h) | 0m | warning | nothing: the manager's reap and sync retries had no bound and no report |
@@ -412,12 +403,6 @@ and trailing window carry the debounce. A condition that stops resolves itself w
 | `meiva-ops-exec-child-boot-failed` | `exec_child_boot_failed` | 0s | warning | the exec child's direct post and 600s limit |
 | `meiva-ops-delivery-stalled` | `delivery_stalled` per agent | 1m | warning | the deploy-window hold and settle grace |
 | `meiva-ops-db-pool-acquire-slow` | `db_pool_acquire_slow` per machine (the agent host's shared pools; a borrow carries no agent) | 2m | warning | the per-host cooldown marker |
-| `meiva-ops-root-unit-restart-failed` / `-absent` / `-breaker-open` | `root_unit_failure_state` per `attributes_kind`, per machine and unit | 0m | error / error / critical | the root unit episode store and its posts; `-absent` adds the state nothing recorded a cause for (task #6345) |
-| `meiva-ops-root-unit-not-revivable` | `root_unit_not_revivable` >1 in 2m | 0m | error | `terminal_escalate_rounds` |
-| `meiva-ops-root-unit-stop-escalated` | `root_unit_stop_escalated` >0 in 10m | 0m | error | nothing: a stop that outlived its window gave up silently and left a half-dead unit (2026-10-18) |
-| `meiva-ops-root-diagnostic-venv` | `root_diagnostic` verdict `down` / `port-taken`, >0 samples in 3m (a measured finding alerts on the first sample) | 0m | warning | the per-probe consecutive-failure thresholds |
-| `meiva-ops-root-diagnostic-no-verdict` | `root_diagnostic` verdict `inconclusive` / `unavailable` per machine and diagnostic, >2 samples in 3m (three rounds at the 60s cadence) | 0m | warning | nothing: a host busy enough to starve a read-only check reported itself as a broken venv or brew pin set instead (2026-10-27, #5656). No-verdict samples are excluded from the failure rules above, so the run needs its own rule |
-| `meiva-ops-root-diagnostic-browser-reach` | `root_diagnostic` verdict `down` / `unavailable` / `port-taken`, >2 samples in 16m | 0m | warning | the per-probe consecutive-failure thresholds; its cadence (300s) is why one debounce covers both classes over ~10-15 minutes |
 | `meiva-ops-record-recovery-stalled` | `record_recovery_stalled` (10m) | 0m | warning | Record recovery deferred for five minutes or quarantined historical body locations. The alert identifies the binding. |
 | `meiva-ops-agy-input-binding-unproven` | `antigravity_input_binding_unproven` (10m) | 0m | warning | An input association lacked row proof, or unpublished input locations blocked a transfer. |
 | `meiva-ops-schedule-not-progressing` | `schedule_not_progressing` (10m) | 0m | warning | nothing: the schedule's own next-round deadline is the FIRST level of a stall, and only `schedule_stalled` (two hours later) ever had a rule (#6400) |
@@ -426,17 +411,13 @@ and trailing window carry the debounce. A condition that stops resolves itself w
 | `meiva-ops-llm-usage-unpriced` | `llm_usage_unpriced` per model and cause (15m) | 0m | error | the per-call `[llm usage] ... is unpriced` warning, which only a log reader saw; the same alert covers a model the catalog does not know and a cache-write class it has no rate for |
 | `meiva-ops-exec-node-timeout` | `exec_node_timeout` per agent (30m) | 0m | warning | nothing: the node timeout killed the call and no rule read the event (#6400) |
 | `meiva-ops-exec-subprocess-killed` | `exec_subprocess_killed` per agent (1h) | 0m | warning | nothing: a child that outlived the signal grace may have left partial output behind (#6400) |
-| `meiva-ops-alert-pipeline-watchdog` | Prometheus `vector(1)` — always firing | 0s | warning | synthetic heartbeat: it exists only so R28 has something whose absence means something. Its route repeats every 5m and does not fall through, so it costs one webhook POST per period |
-| `meiva-ops-alert-pipeline-silent` | `time() - meiva_alerts_last_ingest_timestamp_seconds` > 900 (three watchdog periods) | 5m | error | nothing: a rotated webhook token or a misrouted contact point silences **every** rule at once, and no rule rode a path that could report it (2026-11-04) |
 | `meiva-ops-grafana-rule-evaluation-failed` | At least one terminal Grafana rule evaluation failure in 5m, aggregated across rules | 0m | error | rule evaluation health in Grafana and its alerting logs |
 
 Unhealthy-for-3-minutes and unhealthy-for-10-minutes are two coexisting rules per condition
 (Grafana's file provisioning has no inhibition rules), so a long outage holds a warning and an
 error instance; the machine-offline pair hands off through the `consecutive_failures` filter instead.
 The observatory station's own reachability has no rule: Loki and Grafana live on the station and
-the events travel the very path it would watch. An ingress that rejects events and a station that is
-down both surface as the health probe's `health_probe_ran` going absent; a whole-machine outage is the
-out-of-band probe's.
+the events travel the very path it would watch. A whole-machine outage is the out-of-band probe's.
 
 ## Rule evaluation failures
 
@@ -445,28 +426,6 @@ counter. The meta-alert reports increments within five minutes as one error
 instance, so a datasource outage affecting many rules produces one alert. With
 the station's agent inbox policy installed, this error reaches the on-call agent.
 Grafana gives a query failure a DatasourceError state for this one meta-alert.
-
-## The alert pipeline's own dead-man pair
-
-Grafana delivers the watchdog to the gateway at `POST /api/alerts`. A webhook token
-rotation, stopped gateway, or wrong contact point can break that path for every
-rule. The watchdog sends a heartbeat to make failures visible on a quiet night.
-
-- `meiva-ops-alert-pipeline-watchdog` fires unconditionally (`vector(1)`) every evaluation. It asserts
-  nothing about the system; its only job is to walk the whole path and refresh one gauge. Its route
-  repeats every 5 minutes (`repeat_interval: 5m` checked on a `group_interval: 1m` tick, so the
-  measured period is five to six minutes; with the two intervals equal Alertmanager skips every other
-  beat) and carries `continue: false`, so the heartbeat costs one POST per period
-  and never reaches the catch-all.
-- `meiva-ops-alert-pipeline-silent` reads the gauge the gateway refreshes
-  (`alerts_last_ingest_timestamp_seconds`, emitted by `gateway/alerts/router.py:receive_alert_webhook`
-  for every accepted POST that carries a firing watchdog) and fires when it is older than 900 s — three
-  missed periods — for 5 minutes.
-
-The judgment is on the *age of the last accepted heartbeat*, not on how many alerts fired: a quiet night
-cannot trip it and a broken token cannot hide behind one. The period (5 m) and the threshold (3 × 5 m)
-are asserted together in `tests/scripts/test_alert_notification_policy.py`, so one cannot drift from the
-other.
 
 When the gateway stops, the ingest gauge can disappear with it, and Grafana's
 silent-pipeline rule leaves an empty query in the OK state. The separate
@@ -478,7 +437,7 @@ Rules evaluate in Grafana, and Grafana's embedded Alertmanager owns the alert st
 firing, silenced or recovering. The policy (`contact.yml`) is the one place merging and repetition
 are decided: instances of one rule are one group (`group_by: [alertname]`, 30s wait, 5m
 interval, 4h repeat). The built-in policy has one receiver, the gateway's `POST /api/alerts`,
-which stores nothing — it only counts the watchdog heartbeat (its route repeats every 5m). The
+which stores nothing: every alert is acknowledged and dropped. The
 direct Telegram contact point is retired, and no external Bot API delivery path remains.
 
 The gateway keeps no copy of alert state. `GET /api/alerts/firing` counts active, unsilenced,
@@ -525,7 +484,7 @@ Alertmanager. Replaced, with what is *not* covered:
 | swap watchers (`swap-guard-v15`, `cm-pool-watch`, `cm-mem-watch`) | `host-swap-used-high`, `host-swap-used-critical` (swap in use, from the agent host's own gauge because the host_metrics `paging` scraper reads 0 on macOS) | kernel vm-pressure level and jetsam kills (not swap-pool signals); the page-out rate and the swap-pool growth steps have no signal here |
 | `db-write-stall-watch` (#39) | `pgbouncer-write-stall` | none: same 3-minute judgement over the same stats line |
 | `cm-4318-probe` (#149) | `otelcol-receiver-refused`, `otelcol-host-silent` | the :4318 empty-POST reachability probe |
-| host-liveness watchers (`company-air-probe`, `mba-probe`, `monsora-sre-host-liveness-crosscheck` and its watchdogs) | `machine-offline-*`, `machine-stopped-too-long`, `health-probe-*` | an agent host that is dead while its machine's ops endpoint still answers (the heartbeat records `agent_host_online`; no rule reads it) |
+| host-liveness watchers (`company-air-probe`, `mba-probe`, `monsora-sre-host-liveness-crosscheck` and its watchdogs) | `machine-offline-*`, `machine-stopped-too-long` | an agent host that is dead while its machine's ops endpoint still answers (the heartbeat records `agent_host_online`; no rule reads it) |
 
 The retryable-scan backlog rule groups the newest oldest-pending age sample by
 worker queue and machine. It warns above five minutes. Inspect the queue's

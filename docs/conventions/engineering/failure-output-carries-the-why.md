@@ -76,8 +76,8 @@ coverage — a rewrite, a gate, or nothing (and then why nothing).
 
 ### Worked example: the caller identity refusal
 
-`cli/database/tests/test_lifecycle_audit.py::test_a_command_that_cannot_name_its_caller_is_refused`
-(2026-10-31, `#7920`). Every assertion carries the fact and the consequence, and the test's note names
+The lifecycle audit's caller identity refusal test (2026-10-31, `#7920`; retired in December 2026
+with the lifecycle verbs it guarded). Every assertion carries the fact and the consequence, and the test's note names
 the ruling that owns the decision:
 
 ```python

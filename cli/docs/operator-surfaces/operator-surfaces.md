@@ -82,13 +82,13 @@ meiva agents --node-config /absolute/path/to/connection.json send 42 "Check in" 
   result, repeat the same message and key using the agent's current host;
   the JSON receipt reports the original inbox entry on replay.
 
-Without a connection file, these three commands look for
-`run/meiva-root/stand-down.json` in the legacy `MEIVA_HOME` (default `~/.meiva`).
-On a stood-down host, a local `node-gateway.token` selects the Node gateway at
+Without a connection file, these three commands look for a local
+`node-gateway.token` and, when one is found, use the Node gateway at
 `http://127.0.0.1:8280`. Set `MEIVA_NODE_HOME` to select the token directory.
-Otherwise the CLI looks in `~/.meiva-node` and then on mounted macOS cutover
-volumes. Choose an explicit home if several mounted Node homes are available.
-Commands use the legacy runtime when there is no stand-down marker or local token.
+Otherwise the CLI looks in the agent host's home (`host/` under `MEIVA_HOME`,
+default `~/.meiva/host`), then in `~/.meiva-node`, and then on mounted macOS
+cutover volumes. Choose an explicit home if several mounted Node homes are
+available. Commands use the legacy runtime when no local token is found.
 
 ## Harness attachment
 

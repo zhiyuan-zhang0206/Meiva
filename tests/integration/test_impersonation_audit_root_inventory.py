@@ -24,7 +24,6 @@ _INVENTORY: dict[str, str] = {
     "base/agents/inbox/control_delivery.py::insert_compact_in_transaction": "ineligible",
     "services/agent_runner/agent_host/scheduling/record_recovery/store.py::RecordStore.audit_ambiguous_digest": "ineligible",
     "services/agent_runner/agent_host/scheduling/record_recovery/store.py::_stage_repair": "ineligible",
-    "cli/database/lifecycle_audit.py::_record": "local",
 }
 
 

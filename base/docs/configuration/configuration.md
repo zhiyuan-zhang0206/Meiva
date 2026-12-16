@@ -102,11 +102,9 @@ field. Pure-runner collectors and trace replay consume it while retaining
 independent local listeners. The relay still requires the telemetry token
 (derived from the gateway's human secret, carried in a runner's capability).
 
-Remote station ingress resolution lives in `base/telemetry/station_endpoint.py` and is
-shared by collector rendering and station health probing. Pure stations on the
-configured host supply their own ingress URL through `machine_units`; hybrid
-units advertise gateway/ops URLs and use the host-scoped
-`MEIVA_OBSERVABILITY_OTLP_PORT` projection (default 4318) instead. Local collector
+Collector rendering reaches the remote station at the configured host and the
+host-scoped `MEIVA_OBSERVABILITY_OTLP_PORT` projection (default 4318); it reads
+no `machine_units` advertisement. Local collector
 liveness always uses `telemetry_otlp_port` on loopback, while an explicit
 `telemetry_otlp_endpoint` remains a producer export override.
 
