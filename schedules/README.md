@@ -190,7 +190,7 @@ system rows default to the gateway when no machine is explicit.
 - **The DB is authoritative.** The manager materializes each schedule's script
   from the `schedules` table to its system or host-local schedule directory; editing
   only the on-disk copy is overwritten at the next launch/restart. Change a
-  schedule through `meiva schedules update` / the API, never by editing the
+  schedule through its definition or the SDK, never by editing the
   materialized file.
 - **Cron expressions are cluster wall clock.** Provisioning resolves an omitted
   manifest timezone to `MEIVA_TIMEZONE`, so `0 4 * * *` means 04:00 cluster
@@ -219,40 +219,11 @@ system rows default to the gateway when no machine is explicit.
 - **A template change reaches a running cluster at the next gateway startup**
   (see "How built-ins get created"). A resynced declarative schedule uses the new
   script on its next fire. A
-  disabled row keeps its operator-selected state. `meiva schedules get <name>`
-  shows which script the row holds. A
-  one-off change to a single schedule that is not in the manifest still goes
-  through `meiva schedules update <name> --script-file <file>`.
-- **Verify in-store scripts when repo code moves.** `meiva schedules verify`
-  (needs the gateway: it reads the scripts through `GET /api/schedules`)
-  checks every schedule's DB-embedded script — stopped rows included, built-in
-  and agent-created alike — against the checkout it runs from: `py_compile`, a
-  top-level-imports-only execution in the checkout's runner venv, a name-read
-  check (every name the script reads, any scope, must be one it binds — the
-  rename leftover the imports alone cannot see; conservative: any binding
-  counts, annotations are not read, `from x import *` disables it), and an
-  `inspect.signature().bind` of every call the script makes into repo code
-  (`inputs.database()`, job entry calls;
-  the argument shape only, so a call it cannot bind statically — `*args`, an
-  instance method, a rebound name, the plugin-wrapped `meiva.*` SDK — is skipped,
-  never guessed). Nothing is started, stopped, or written. The drift classes that
-  bit (a module move — e.g. the watcher module's move to `base.daemon.schedules.watcher`
-  — leaving stale in-store imports, task #4800; a `shared` -> `base` rename leaving a
-  top-level statement reading a name nothing imports — 2026-10-01 audit, three of 16
-  copies; a changed signature — `catch_up()` gaining a required `db`, 2026-10-03 —
-  leaving calls that raise `TypeError` on the first fire) are caught by its
-  `RED id=<id> name=<name> missing=<module|compile-error:<l>:<m>|undefined-name:<l> <name>|call-signature:<l> <call>(): <why>|...>`
-  lines before they can fire. Exit codes: 0 clean / 1 red / 2 tool error. Run it on the
-  host that runs the schedules, or from a dev worktree to check the same table
-  against in-development code. `--check-file PATH` checks one script file
-  instead of the table (the falsification hook); a non-clean sweep of the live table emits one `schedule_verify_failed`
-  event for the Grafana rule to read (`--no-notify` suppresses that for a dry run).
-- Deploy a one-off system schedule with:
-
-```bash
-meiva schedules create --name <name> --at <iso-instant> \
-  --script-file <script.py> [--description "..."]
-```
+  disabled row keeps its operator-selected state. `meiva schedules get <key>`
+  shows the row's state. A one-off change to a single schedule that is not in the
+  manifest goes through its definition or the SDK.
+- Deploy a one-off system schedule with the SDK: `meiva.schedules.at(...)` with
+  `owner_agent_id=None` (see the meiva-guide schedules skill).
 
 The materialized copy lives under the schedule's system or agent workspace. The
 database remains authoritative; never edit only the running copy.

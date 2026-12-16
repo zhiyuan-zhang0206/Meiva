@@ -8,7 +8,7 @@ runner with its conversation intact.
 Restart and harness switch are durable inbox commands applied under the
 admitted runtime's owner lock. The host settles the turn and releases its
 generation at the turn boundary. Interrupt requests the active turn to stop.
-The CLI's `meiva agents release` drains the agent's owned resources and keeps
+Release drains the agent's owned resources and keeps
 the agent available for future work.
 
 A fatal turn returns to `idling` and retains its fatal timestamp. Historical

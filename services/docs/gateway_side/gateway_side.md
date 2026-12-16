@@ -10,7 +10,6 @@ Source of truth = services in `build_services()` of `services/supervision/roster
 
 | Service | Responsibility | File |
 |---------|----------------|------|
-| schedule-manager | Keeps one resident session alive per enabled schedule (reconcile + crash backoff/breaker, API sync requests) | [Schedule Manager — resident schedule sessions](schedule_manager.md) |
 | memory-indexer | memory pool vector index | [Memory Indexer](memory_indexer/memory_indexer.md) |
 
 ## Also Owned by Gateway Capability, Documented Elsewhere
