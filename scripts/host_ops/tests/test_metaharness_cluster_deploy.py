@@ -56,6 +56,15 @@ def _proxy_rules() -> Iterator[tuple[str, str, str]]:
         ("GET", "/api/auth/check"),
         ("POST", "/api/auth/login"),
         ("POST", "/api/auth/logout"),
+        ("GET", "/api/schedules"),
+        ("GET", "/api/schedules/item"),
+        ("GET", "/api/schedules/runs"),
+        ("GET", "/api/schedules/logs"),
+        ("POST", "/api/schedules/start"),
+        ("POST", "/api/schedules/stop"),
+        ("POST", "/api/schedules/run-now"),
+        ("POST", "/api/schedules/delete"),
+        ("POST", "/api/attention/focus"),
         *[
             ("GET", f"/api/agents/{_AGENT}/{route}")
             for route in (
@@ -65,6 +74,8 @@ def _proxy_rules() -> Iterator[tuple[str, str, str]]:
                 "workspace/to-user",
                 "questions",
                 "commands",
+                "steps",
+                "activity",
                 "files/list",
                 "files/content",
                 "files/raw",
