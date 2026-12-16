@@ -5,10 +5,10 @@ import type { InspectorActivitySection } from "@/lib/state/store";
 import * as Popover from "@radix-ui/react-popover";
 import { Eye, EyeOff, Mail } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 
 import { AGENT_ROW_SELECTION_CLASS, AgentRowPill, CurrentAgentHoverCard, useAgentRowHover } from "@/components/agents/agent-row";
-import { RowActivity } from "@/components/agents/row-activity";
+import { activeLiveSubagents, RowActivity } from "@/components/agents/row-activity";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { useSyncedShimmer } from "@/components/ui/use-synced-shimmer";
 import {
@@ -136,7 +136,6 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
   const t = useTranslations("agentRow");
   const updateView = useLiveChatView()?.updateView;
   const showToast = useStore((s) => s.showToast);
-  const [updating, setUpdating] = useState(false);
   const link = node.link;
   const address = link === undefined ? null : liveConversationAddress(link);
   const selected = link !== undefined && (active === address || active === link.agent);
@@ -151,14 +150,14 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
   const unreadLabel = view?.manual_unread_revision ? t("statusManualUnread") : t("statusUnread");
   async function change(change: LiveChatViewChange) {
     if (!link || !updateView) return;
-    setUpdating(true);
     try {
       await updateView(link.agent, change);
     } catch (error: unknown) {
       showToast(change.action === "set_chat_visibility"
-        ? t("visibilityFailed", { error: String(error) }) : t("markUnreadFailed"));
-    } finally {
-      setUpdating(false);
+        ? t("visibilityFailed", { error: String(error) })
+        : change.action === "clear_chat_unread"
+          ? t("clearUnreadFailed")
+          : t("markUnreadFailed"));
     }
   }
   return (
@@ -176,6 +175,9 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
                       onClick={() => {
                         dismissHover();
                         onSelect(address);
+                        if (selected && view?.manual_unread_revision && link.capabilities?.clear_chat_unread) {
+                          void change({ action: "clear_chat_unread", observed_revision: view.manual_unread_revision });
+                        }
                       }}
                       onMouseEnter={onMouseEnter}
                       onMouseLeave={onMouseLeave}
@@ -194,7 +196,7 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
                     <RowActivity agent={{
                       active_shells_count: link.active_shells_count ?? link.shells?.length,
                       active_schedules_count: link.active_schedules?.length,
-                      active_workers_count: link.active_workers_count ?? link.subagents?.length,
+                      active_workers_count: link.active_workers_count ?? (link.subagents ? activeLiveSubagents(link.subagents).length : undefined),
                     }} onInspect={(section) => {
                       dismissHover();
                       onInspectActivity(address, link.agent, section);
@@ -215,12 +217,12 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
           </Popover.Anchor>
           <ContextMenuContent>
             {mayMark && (
-              <ContextMenuItem onSelect={() => void change({ action: "mark_chat_unread" })} disabled={updating}>
+              <ContextMenuItem onSelect={() => void change({ action: "mark_chat_unread" })}>
                 <Mail /> {t("menuMarkUnread")}
               </ContextMenuItem>
             )}
             {mayHide && (
-              <ContextMenuItem onSelect={() => void change({ action: "set_chat_visibility", hidden: !view.hidden })} disabled={updating}>
+              <ContextMenuItem onSelect={() => void change({ action: "set_chat_visibility", hidden: !view.hidden })}>
                 {view.hidden ? <Eye /> : <EyeOff />} {view.hidden ? t("unhide") : t("hide")}
               </ContextMenuItem>
             )}

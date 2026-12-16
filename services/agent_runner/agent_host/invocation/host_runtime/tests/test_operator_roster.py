@@ -317,3 +317,93 @@ async def test_operator_activity_caches_unchanged_worker_snapshots(tmp_path: Pat
         assert third == ()
     finally:
         child_db.chmod(0o600)
+
+
+def test_visible_roster_keeps_active_workers_count_strictly_equal_to_active_subagents() -> None:
+    from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_roster import (
+        visible_roster,
+    )
+    from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_wire import (
+        LiveOperations,
+        LiveOperatorAgent,
+        LiveSubagent,
+        WorkerObservation,
+    )
+
+    root_stale = UUID("0190a000-0000-7000-8000-000000002101")
+    root_mixed = UUID("0190a000-0000-7000-8000-000000000305")
+    child_active = UUID("0190a000-0000-7000-8000-000000009694")
+    caps = LiveOperations(submit=True, stop=True)
+    entries = {
+        root_stale: LiveOperatorAgent(
+            agent=root_stale,
+            generation=1,
+            harness=Harness.ANTIGRAVITY,
+            node="mini",
+            capabilities=caps,
+            status="running",
+            alias="2697",
+            active_workers_count=2,
+            subagents=(
+                LiveSubagent(
+                    source="harness",
+                    agent=None,
+                    external_id="idle-harness",
+                    label="Finished task",
+                    status="idling",
+                    harness=Harness.ANTIGRAVITY,
+                    node="mini",
+                    display_to_user=False,
+                ),
+            ),
+        ),
+        root_mixed: LiveOperatorAgent(
+            agent=root_mixed,
+            generation=1,
+            harness=Harness.ANTIGRAVITY,
+            node="mini",
+            capabilities=caps,
+            status="running",
+            alias="405",
+            subagents=(
+                LiveSubagent(
+                    source="harness",
+                    agent=None,
+                    external_id="active-harness",
+                    label="Codebase Researcher",
+                    status="running",
+                    harness=Harness.ANTIGRAVITY,
+                    node="mini",
+                    display_to_user=False,
+                ),
+            ),
+            worker_observations=(
+                WorkerObservation(
+                    parent=root_mixed,
+                    worker=LiveSubagent(
+                        source="platform",
+                        agent=child_active,
+                        alias="9694",
+                        label="Worker",
+                        status="running",
+                        harness=Harness.CODEX,
+                        node="mini",
+                        display_to_user=False,
+                    ),
+                ),
+            ),
+        ),
+    }
+
+    rows = {row["agent"]: row for row in visible_roster(entries, ())}
+    stale_row = rows[str(root_stale)]
+    assert stale_row.get("subagents") is None
+    assert stale_row.get("active_workers_count") == 0
+
+    mixed_row = rows[str(root_mixed)]
+    from base.host.boundary.json_values import is_object_list
+
+    mixed_subagents = mixed_row.get("subagents")
+    assert is_object_list(mixed_subagents)
+    assert len(mixed_subagents) == 2
+    assert mixed_row.get("active_workers_count") == 2

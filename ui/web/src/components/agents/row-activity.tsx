@@ -1,7 +1,7 @@
 import { Bot, Clock, SquareTerminal } from "lucide-react";
 import { useTranslations } from "next-intl";
 
-import type { AgentRow } from "@/lib/contracts/types";
+import type { AgentRow, LiveSubagent } from "@/lib/contracts/types";
 import type { InspectorActivitySection } from "@/lib/state/store";
 
 export const AGENT_ACTIVITIES = {
@@ -70,4 +70,11 @@ export function RowActivity({ agent, onInspect }: {
       </button>
     );
   });
+}
+
+export function activeLiveSubagents(workers: readonly LiveSubagent[] | undefined): LiveSubagent[] {
+  if (!workers) return [];
+  return workers.filter((worker) => !worker.display_to_user &&
+    (worker.status === "running" || worker.active_shells_count > 0 ||
+      worker.active_schedules_count > 0 || worker.active_workers_count > 0));
 }

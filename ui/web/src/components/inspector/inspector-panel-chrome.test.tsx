@@ -504,7 +504,8 @@ it("focuses current Subagents and renders background activity on idling hidden a
   const section = container.querySelector('[data-inspector-section="subagents"]');
   expect(section).toBe(document.activeElement);
   expect(focused).toHaveBeenCalledOnce();
-  expect(screen.getByText("#9694 · Running checks").closest("a")).toBeNull();
+  const runningLink = screen.getByText("#9694 · Running checks").closest("a");
+  expect(runningLink?.getAttribute("href")).toBe("/?agent_id=9694");
   expect(screen.queryByText(/Visible checks|Finished checks/)).toBeNull();
   expect(screen.getByText("#9102 · Background checks")).toBeTruthy();
   expect(screen.getByTitle("1 running shell")).toBeTruthy();
@@ -570,4 +571,37 @@ it("renders harness-internal subagents and active shells in CurrentInspector", (
   expect(within(subagentsRegion).getByText("Explore repo").closest("a")).toBeNull();
   expect(within(subagentsRegion).getByText("Claude Code session")).toBeTruthy();
   expect(within(subagentsRegion).getByTitle("1 active sub-agent")).toBeTruthy();
+});
+
+it("navigates to live platform subagent UUID when alias is absent", () => {
+  const workerUuid = "0190a000-0000-7000-8000-000000000099";
+  render(
+    <WallClockProvider wallNow={() => 0}>
+      <CurrentInspector
+        metadata={{
+          node: "mini",
+          harness: "codex",
+          subagents: [{
+            source: "platform",
+            agent: workerUuid,
+            external_id: null,
+            alias: null,
+            label: "Unnamed worker",
+            status: "running",
+            harness: "codex",
+            node: "mini",
+            model: "worker-model",
+            started_at: null,
+            last_active_at: null,
+            display_to_user: false,
+            active_shells_count: 0,
+            active_schedules_count: 0,
+            active_workers_count: 0,
+          }],
+        }}
+      />
+    </WallClockProvider>,
+  );
+  const link = screen.getByText("Unnamed worker").closest("a");
+  expect(link?.getAttribute("href")).toBe(`/?agent_id=${workerUuid}`);
 });

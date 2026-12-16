@@ -4,7 +4,7 @@ import { ChevronDown, ChevronRight, SquareTerminal } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useId, useState } from "react";
 
-import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
+import { activeLiveSubagents, AGENT_ACTIVITIES } from "@/components/agents/row-activity";
 import { Section } from "@/components/inspector/inspector-section";
 import { useSyncedShimmer } from "@/components/ui/use-synced-shimmer";
 import type { AgentInspectLive, BackgroundTask, LiveShell, LiveSubagent } from "@/lib/contracts/types";
@@ -25,10 +25,9 @@ export function SubagentsSection({ inspect, workers: liveWorkers, onWorkerNaviga
 }) {
   const t = useTranslations("inspector");
   const now = useNow(1_000, useWallNow());
-  const workers = (liveWorkers?.filter((worker) => !worker.display_to_user &&
-    (worker.status === "running" || worker.active_shells_count > 0 ||
-      worker.active_schedules_count > 0 || worker.active_workers_count > 0)) ??
-    inspect?.background_work.meiva_workers ?? [])
+  const workers = (liveWorkers !== undefined
+    ? activeLiveSubagents(liveWorkers)
+    : (inspect?.background_work.meiva_workers ?? []))
     .toSorted((a, b) => Number(b.status === "running") - Number(a.status === "running"));
   if (workers.length === 0) return null;
   const { Icon, section, title } = AGENT_ACTIVITIES.subagents;

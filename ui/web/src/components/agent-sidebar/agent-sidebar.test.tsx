@@ -176,6 +176,79 @@ it("shows live unread state and can unhide a parent without losing its visible c
   expect(updateView).toHaveBeenCalledWith(parent, { action: "set_chat_visibility", hidden: false });
 });
 
+it("allows immediate repeated optimistic context-menu actions and clears manual unread when clicking an already-selected live row", async () => {
+  const agent = "0190a000-0000-7000-8000-000000002101" as const;
+  const pending = new Promise<void>(() => undefined);
+  const updateView = vi.fn().mockReturnValue(pending);
+  const roster = [{
+    agent,
+    alias: "2697",
+    chat_view: { hidden: false, unread: true, seen_id: "0", manual_unread_revision: "19" },
+    capabilities: { set_chat_visibility: true, mark_chat_unread: true, clear_chat_unread: true },
+  }] as const;
+
+  wrap(
+    <LiveChatViewProvider value={{ agents: roster, updateView, loading: false }}>
+      <AgentSidebar {...handlers} agents={[]} liveAgents={roster} />
+    </LiveChatViewProvider>,
+    {},
+    { activeId: 2697 },
+  );
+
+  // Clicking an already-selected manually-unread live row immediately clears manual unread.
+  fireEvent.click(screen.getByRole("button", { name: "#2101" }));
+  expect(updateView).toHaveBeenNthCalledWith(1, agent, {
+    action: "clear_chat_unread",
+    observed_revision: "19",
+  });
+
+  // Even while the first request is still pending, context-menu actions remain enabled and dispatch immediately.
+  fireEvent.contextMenu(screen.getByRole("button", { name: "#2101" }));
+  const markUnread = await screen.findByRole("menuitem", { name: "Mark as unread" });
+  expect(markUnread.getAttribute("aria-disabled")).toBeNull();
+  fireEvent.click(markUnread);
+  expect(updateView).toHaveBeenNthCalledWith(2, agent, { action: "mark_chat_unread" });
+
+  fireEvent.contextMenu(screen.getByRole("button", { name: "#2101" }));
+  const hide = await screen.findByRole("menuitem", { name: "Hide" });
+  expect(hide.getAttribute("aria-disabled")).toBeNull();
+  fireEvent.click(hide);
+  expect(updateView).toHaveBeenNthCalledWith(3, agent, { action: "set_chat_visibility", hidden: true });
+});
+
+it("counts only active hidden subagents in live sidebar fallback badge to match Inspector", () => {
+  const agent = "0190a000-0000-7000-8000-000000002102" as const;
+  const inspect = vi.fn();
+  wrap(
+    <AgentSidebar
+      {...handlers}
+      agents={[]}
+      onInspectLiveActivity={inspect}
+      liveAgents={[{
+        agent,
+        alias: "2698",
+        subagents: [
+          {
+            source: "harness", agent: null, external_id: "active-1", alias: null,
+            label: "Active task", status: "running", harness: "antigravity", node: "mini",
+            model: null, started_at: null, last_active_at: null, display_to_user: false,
+            active_shells_count: 0, active_schedules_count: 0, active_workers_count: 0,
+          },
+          {
+            source: "harness", agent: null, external_id: "idle-1", alias: null,
+            label: "Finished task", status: "idling", harness: "antigravity", node: "mini",
+            model: null, started_at: null, last_active_at: null, display_to_user: false,
+            active_shells_count: 0, active_schedules_count: 0, active_workers_count: 0,
+          },
+        ],
+      }]}
+    />,
+  );
+
+  const bot = screen.getByRole("button", { name: "1 active sub-agent" });
+  expect(bot.textContent).toBe("1");
+});
+
 it("omits External badge while rendering unread bar, search row, and hover metadata for external agents", async () => {
   vi.useFakeTimers();
   try {
