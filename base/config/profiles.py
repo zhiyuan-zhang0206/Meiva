@@ -34,7 +34,6 @@ PROCESS_PROFILES: dict[ProcessProfile, frozenset[str]] = {
             "lm",
             "observability",
             "display",
-            "to_user",
             "transfer",
         }
     ),

@@ -102,7 +102,7 @@ def _settings_field_alias(domain: str, field: str) -> str | None:
 
 
 def _scan_floor() -> int:
-    return 41
+    return 35
 
 
 def test_gateway_services_dont_read_agent_runner_cluster_keys() -> None:
