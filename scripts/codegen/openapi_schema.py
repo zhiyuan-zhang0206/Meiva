@@ -1,3 +1,5 @@
+from typing import TypeAliasType
+
 from fastapi.encoders import jsonable_encoder
 from pydantic import TypeAdapter
 from pydantic.json_schema import JsonSchemaMode
@@ -32,6 +34,17 @@ from base.api_contracts.config import (
     ResolvedFieldView,
 )
 from base.api_contracts.launch_retry import RetryLaunchAccepted
+from base.api_contracts.live_chat import (
+    ActiveSchedule,
+    ChatViewState,
+    ChatViewWrite,
+    LiveHostModel,
+    LiveOperations,
+    LiveOperatorAgent,
+    LiveShell,
+    LiveSubagent,
+    WorkerObservation,
+)
 from base.api_contracts.question import QuestionAnswer
 from base.api_contracts.runtime_event import (
     ImageDimensions,
@@ -40,7 +53,20 @@ from base.api_contracts.runtime_event import (
     SdkCall,
     TimelineUploadFile,
 )
-from base.api_contracts.status import AgentMachineRow, MachineStatus
+from base.api_contracts.status import (
+    AgentMachineRow,
+    HostTurnActivity,
+    LiveHostPeerObservation,
+    LiveHostStatus,
+    LiveHostUsage,
+    LiveSubscriptionBalances,
+    MachineStatus,
+    NodeStatusObservation,
+    NodeStatusService,
+    NodeStatusSnapshot,
+    SubscriptionBalance,
+    SubscriptionWindow,
+)
 from base.api_contracts.user_delivery import (
     AdvancePublicationSeen,
     ClearPublicationUnread,
@@ -69,6 +95,9 @@ from base.api_contracts.web.inventory import (
 from base.api_contracts.web.memory import MemoryNoteResponse
 from base.api_contracts.web.publications import UserMessageFeed
 from base.api_contracts.web.schedules import (
+    HostScheduleEntry,
+    HostSchedulesSnapshot,
+    HostScheduleTarget,
     ScheduleCreate,
     ScheduleLogsView,
     ScheduleRunView,
@@ -128,6 +157,7 @@ from scripts.codegen.web_schemas.uploads import UploadSendRequest
 
 _RESPONSE_MODELS: tuple[type[object], ...] = (
     Acceptance,
+    ActiveSchedule,
     AgentCard,
     AgentCost,
     AgentDirectoryPage,
@@ -144,6 +174,7 @@ _RESPONSE_MODELS: tuple[type[object], ...] = (
     AttentionCounts,
     BackgroundTask,
     BackgroundTaskUnavailable,
+    ChatViewState,
     ClusterPanel,
     ClusterPluginSaved,
     ClusterPluginsView,
@@ -161,6 +192,9 @@ _RESPONSE_MODELS: tuple[type[object], ...] = (
     HarnessAvailability,
     HarnessCapabilities,
     HarnessModelOption,
+    HostScheduleEntry,
+    HostSchedulesSnapshot,
+    HostTurnActivity,
     ImageDimensions,
     InspectorScheduleInfo,
     InterruptAgentResponse,
@@ -169,10 +203,22 @@ _RESPONSE_MODELS: tuple[type[object], ...] = (
     InventoryItemHostState,
     InventoryItemWriteResult,
     InventoryWriteResult,
+    LiveHostModel,
+    LiveHostPeerObservation,
+    LiveHostStatus,
+    LiveHostUsage,
+    LiveOperations,
+    LiveOperatorAgent,
+    LiveShell,
+    LiveSubagent,
+    LiveSubscriptionBalances,
     MachineStatus,
     MeivaWorker,
     MemoryNoteResponse,
     ModelsResponse,
+    NodeStatusObservation,
+    NodeStatusService,
+    NodeStatusSnapshot,
     Object,
     OngoingDocument,
     OpenQuestion,
@@ -208,6 +254,8 @@ _RESPONSE_MODELS: tuple[type[object], ...] = (
     StatsAttention,
     StatsDashboard,
     StatsTokens,
+    SubscriptionBalance,
+    SubscriptionWindow,
     SuggestionFeedback,
     SystemStatus,
     TimelinePage,
@@ -218,14 +266,17 @@ _RESPONSE_MODELS: tuple[type[object], ...] = (
     UiStatContribution,
     UserMessage,
     UserMessageFeed,
+    WorkerObservation,
     WorkspaceDirListing,
     WorkspaceFileResponse,
 )
-_REQUEST_MODELS: tuple[type[object], ...] = (
+_REQUEST_MODELS: tuple[type[object] | TypeAliasType, ...] = (
     SpawnAgentRequest,
     AdvancePublicationSeen,
     AttentionFocusIn,
+    ChatViewWrite,
     ClearPublicationUnread,
+    HostScheduleTarget,
     MarkPublicationUnread,
     MarkSeen,
     QuestionAnswer,
@@ -237,12 +288,12 @@ _REQUEST_MODELS: tuple[type[object], ...] = (
 
 
 def openapi_schema(version: str) -> dict[str, object]:
-    model_groups: tuple[tuple[JsonSchemaMode, tuple[type[object], ...]], ...] = (
+    model_groups: tuple[tuple[JsonSchemaMode, tuple[type[object] | TypeAliasType, ...]], ...] = (
         ("serialization", _RESPONSE_MODELS),
         ("validation", _REQUEST_MODELS),
     )
     adapters: list[tuple[str, JsonSchemaMode, TypeAdapter[object]]] = [
-        (model.__name__, mode, TypeAdapter[object](model))
+        (model.__name__, mode, TypeAdapter(model))
         for mode, models in model_groups
         for model in models
     ]

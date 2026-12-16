@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from collections.abc import AsyncGenerator, Callable, Mapping
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator, Callable, Generator, Mapping
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
@@ -32,7 +32,7 @@ from base.lm.harness.antigravity.transcript.input_store import MAX_SCAN_BYTES
 from base.lm.harness.base_session import SessionClock
 from base.lm.harness.claude import OAUTH_TOKEN_ENV
 from base.lm.harness.delivery import IMAGE_MIME_TYPES, MAX_IMAGE_BYTES, MAX_INPUT_IMAGE_BYTES
-from base.lm.harness.session import BackgroundItem
+from base.lm.harness.session import BackgroundItem, BackgroundWorkReporting
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from base.log import logger
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
@@ -127,6 +127,7 @@ class HostHarnessAdapter:
         self._register_tools = register_tools
         self._background = background
         self._residents: dict[UUID, _Resident] = {}
+        self._active_sessions: dict[UUID, tuple[int, BackgroundWorkReporting]] = {}
         self._provider_tasks: asyncio.TaskGroup | None = None
 
     @asynccontextmanager
@@ -382,7 +383,22 @@ class HostHarnessAdapter:
             draft=draft,
             work=work,
             steering=self._steering(request, config),
+            on_session=partial(
+                self._track_session, request.inbound.receipt.agent, request.generation
+            ),
         )
+
+    @contextmanager
+    def _track_session(
+        self, agent: UUID, generation: int, session: BackgroundWorkReporting
+    ) -> Generator[None]:
+        self._active_sessions[agent] = (generation, session)
+        try:
+            yield
+        finally:
+            current = self._active_sessions.get(agent)
+            if current is not None and current[1] is session:
+                _ = self._active_sessions.pop(agent, None)
 
     async def _run_resident(
         self,
@@ -445,11 +461,14 @@ class HostHarnessAdapter:
                 raise
 
     def schedule_work(self, agent: UUID, generation: int) -> tuple[BackgroundItem, ...]:
-        resident = self._residents.get(agent)
-        if resident is None or resident.generation != generation:
-            return ()
         now = self._clock.now().timestamp()
-        return tuple(item for item in resident.process.schedule_work() if item.pending_at(now))
+        resident = self._residents.get(agent)
+        if resident is not None and resident.generation == generation:
+            return tuple(item for item in resident.process.schedule_work() if item.pending_at(now))
+        active = self._active_sessions.get(agent)
+        if active is not None and active[0] == generation:
+            return active[1].background_work().pending_at(now).items
+        return ()
 
     async def quiesce_frozen(self, agent: UUID) -> None:
         resident = self._residents.get(agent)

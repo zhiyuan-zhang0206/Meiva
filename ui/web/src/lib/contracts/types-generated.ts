@@ -24,6 +24,24 @@ export interface components {
             browser_send_id?: string | null;
             is_error?: boolean | null;
         };
+        ActiveSchedule: {
+            id: number | null;
+            external_id: string | null;
+            source: "platform" | "harness";
+            name: string;
+            status: "scheduled" | "running" | "stopped" | "error";
+            trigger_kind: "at" | "cron" | "every";
+            cron_expr: string | null;
+            interval_seconds: number | null;
+            run_at: string | null;
+            timezone: string | null;
+            next_launch_at: string | null;
+        };
+        AdvanceChatSeen: {
+            operation_key: string;
+            action: "advance_chat_seen";
+            up_to_id: string;
+        };
         AdvancePublicationSeen: {
             action: "advance_seen";
             up_to_id: number;
@@ -227,11 +245,23 @@ export interface components {
             kind: "unavailable";
             reason: "expired" | "offline";
         };
+        ChatViewState: {
+            hidden: boolean;
+            unread: boolean;
+            seen_id: string;
+            manual_unread_revision: string | null;
+        };
+        ChatViewWrite: components["schemas"]["SetChatVisibility"] | components["schemas"]["AdvanceChatSeen"] | components["schemas"]["MarkChatUnread"] | components["schemas"]["ClearChatUnread"];
         ChoiceQuestion: {
             note_suggestion?: string | null;
             type: "multi_select" | "single_select";
             options: components["schemas"]["QuestionOption"][];
             allow_other: boolean;
+        };
+        ClearChatUnread: {
+            operation_key: string;
+            action: "clear_chat_unread";
+            observed_revision: string;
         };
         ClearPublicationUnread: {
             action: "clear";
@@ -377,6 +407,65 @@ export interface components {
             reasoning_effort_options?: string[];
             reasoning_effort_default?: string | null;
         };
+        HostAttentionSummary: {
+            switches: number;
+            looks: number;
+            glances: number;
+            looks_without_message: number;
+            focused_seconds: number;
+            mean_look_seconds: number | null;
+            quiet_seconds: number | null;
+            messages: number;
+        };
+        HostScheduleEntry: {
+            schedule_key: string;
+            host: string;
+            scope: components["schemas"]["HostScheduleScope"];
+            scope_agent?: string | null;
+            id: number;
+            name: string;
+            description?: string | null;
+            command: string;
+            enabled: boolean;
+            status: string;
+            last_error?: string | null;
+            created_at?: string | null;
+            updated_at?: string | null;
+            machine: string;
+            agent_id?: number | null;
+            created_by_agent_id?: number | null;
+            plugin_name?: string | null;
+            managed: boolean;
+            trigger_kind: components["schemas"]["TriggerKind"];
+            run_at?: string | null;
+            cron_expr?: string | null;
+            interval_seconds?: number | null;
+            timezone: string;
+            timeout_seconds: number;
+            next_launch_at?: string | null;
+            placement_status: "ok" | "unregistered" | "paused" | "stopped" | "offline";
+            placement_reason?: string | null;
+        };
+        HostScheduleScope: "machine" | "local_agent" | "external";
+        HostScheduleTarget: {
+            host: string;
+            scope: components["schemas"]["HostScheduleScope"];
+            id: number;
+            scope_agent?: string | null;
+        };
+        HostSchedulesSnapshot: {
+            observed_at: string;
+            schedules: components["schemas"]["HostScheduleEntry"][];
+            unavailable_nodes: string[];
+        };
+        HostTurnActivity: {
+            agents: number;
+            started: number;
+            completed: number;
+            failed: number;
+            reconciliation_required: number;
+        };
+        HostUsageWindow: 0 | 1 | 6 | 24 | 72 | 168 | 720;
         ImageDimensions: {
             width: number;
             height: number;
@@ -442,6 +531,106 @@ export interface components {
                 [key: string]: components["schemas"]["InventoryItemWriteResult"];
             };
         };
+        LiveGeneration: number;
+        LiveHostModel: {
+            model: components["schemas"]["_DisplayText"];
+            reasoning_effort: components["schemas"]["_DisplayText"] | null;
+        };
+        LiveHostPeerObservation: {
+            node: string;
+            state: components["schemas"]["LiveHostState"];
+        };
+        LiveHostState: "responding" | "unavailable" | "unverified";
+        LiveHostStatus: {
+            node: string;
+            observed_at: string;
+            peers: components["schemas"]["LiveHostPeerObservation"][];
+        };
+        LiveHostUsage: {
+            scope: "live_host_usage";
+            node: string;
+            as_of: string;
+            window_hours: components["schemas"]["HostUsageWindow"];
+            recording_since: string;
+            activity: components["schemas"]["HostTurnActivity"] | null;
+            running: number;
+            tokens?: components["schemas"]["StatsTokens"] | null;
+            cost_usd?: number | null;
+            subscription_cost_usd?: number | null;
+            openai_cost_usd?: number | null;
+            anthropic_cost_usd?: number | null;
+            google_cost_usd?: number | null;
+            attention?: components["schemas"]["HostAttentionSummary"] | null;
+        };
+        LiveNodeID: string;
+        LiveOperations: {
+            submit: boolean;
+            stop: boolean;
+            set_chat_visibility?: true | null;
+            advance_chat_seen?: true | null;
+            mark_chat_unread?: true | null;
+            clear_chat_unread?: true | null;
+            attachments?: true | null;
+            workspace_files?: true | null;
+        };
+        LiveOperatorAgent: {
+            agent: string;
+            generation: components["schemas"]["LiveGeneration"];
+            harness: components["schemas"]["Harness"];
+            node: components["schemas"]["LiveNodeID"];
+            capabilities: components["schemas"]["LiveOperations"];
+            alias?: string | null;
+            status?: ("running" | "idling") | null;
+            chat_view?: components["schemas"]["ChatViewState"] | null;
+            active_schedules?: components["schemas"]["ActiveSchedule"][] | null;
+            host_model?: components["schemas"]["LiveHostModel"] | null;
+            subagents?: components["schemas"]["LiveSubagent"][] | null;
+            shells?: components["schemas"]["LiveShell"][] | null;
+            worker_observations?: components["schemas"]["WorkerObservation"][] | null;
+            active_shells_count: number;
+            active_workers_count?: number | null;
+            parent_alias?: string | null;
+            worker_parent?: string | null;
+            worker?: components["schemas"]["LiveSubagent"] | null;
+            kind?: ("cluster" | "external") | null;
+            client_name?: string | null;
+            last_seen_at?: string | null;
+        };
+        LiveShell: {
+            task_id: string;
+            kind: "shell";
+            source: "platform" | "harness";
+            harness?: components["schemas"]["Harness"] | null;
+            status: "running";
+            label?: string | null;
+            started_at?: string | null;
+            inspectable: boolean;
+            uptime_seconds?: number | null;
+            shell_session_id?: number | null;
+            expires_at?: string | null;
+        };
+        LiveSubagent: {
+            source: "platform" | "harness";
+            agent?: string | null;
+            external_id?: string | null;
+            alias?: string | null;
+            label?: string | null;
+            status: "running" | "idling";
+            harness: components["schemas"]["Harness"];
+            node: string;
+            model?: string | null;
+            started_at?: string | null;
+            last_active_at?: string | null;
+            display_to_user: boolean;
+            active_shells_count: number;
+            active_schedules_count: number;
+            active_workers_count: number;
+        };
+        LiveSubscriptionBalances: {
+            observed_at: string;
+            entries: components["schemas"]["SubscriptionBalance"][];
+            unavailable_nodes: string[];
+        };
         LivenessState: "online" | "offline" | "unknown";
         MachineStatus: {
             name: string;
@@ -470,6 +659,10 @@ export interface components {
                 [key: string]: unknown;
             }[];
             resource?: components["schemas"]["ResourceSample"] | null;
+        };
+        MarkChatUnread: {
+            operation_key: string;
+            action: "mark_chat_unread";
         };
         MarkPublicationUnread: {
             action: "mark";
@@ -525,6 +718,28 @@ export interface components {
             models: {
                 [key: string]: components["schemas"]["ModelInfo"];
             };
+        };
+        NodeObservationState: "responding" | "unavailable" | "unverified";
+        NodeServiceKind: "entry_gateway" | "local_agent_host" | "agent_host_peer";
+        NodeServiceState: "responding" | "degraded" | "unavailable" | "unverified";
+        NodeStatusObservation: {
+            node: string;
+            state: components["schemas"]["NodeObservationState"];
+            observed_at: string | null;
+            services: components["schemas"]["NodeStatusService"][];
+            agent_count?: null;
+            up_since_at?: null;
+        };
+        NodeStatusService: {
+            service: components["schemas"]["NodeServiceKind"];
+            state: components["schemas"]["NodeServiceState"];
+            observed_at: string | null;
+        };
+        NodeStatusSnapshot: {
+            scope: "live_node_hosts";
+            observed_at: string;
+            nodes: components["schemas"]["NodeStatusObservation"][];
+            full_cluster_status: "unavailable";
         };
         Object: {
             ordinal: number;
@@ -915,6 +1130,11 @@ export interface components {
         ServicesStatus: {
             items: components["schemas"]["ServiceItem"][];
         };
+        SetChatVisibility: {
+            operation_key: string;
+            action: "set_chat_visibility";
+            hidden: boolean;
+        };
         ShellCaptureResponse: {
             agent_id: number;
             session_id: number;
@@ -1006,6 +1226,23 @@ export interface components {
             cache_hit_pct: number | null;
         };
         StatsWindowHours: 0 | 1 | 6 | 24 | 72 | 168 | 720;
+        SubscriptionAccountID: string;
+        SubscriptionBalance: {
+            account: components["schemas"]["SubscriptionAccountID"];
+            provider: components["schemas"]["SubscriptionProvider"];
+            node: string;
+            observed_at?: string | null;
+            expires_at?: string | null;
+            windows: components["schemas"]["SubscriptionWindow"][];
+        };
+        SubscriptionProvider: "codex" | "claude" | "antigravity";
+        SubscriptionWindow: {
+            group: "default" | "gemini" | "claude_gpt";
+            name: "primary" | "secondary" | "session" | "weekly";
+            remaining_percent: number;
+            duration_minutes?: number | null;
+            resets_at?: string | null;
+        };
         SuggestionFeedback: {
             offer_id: number;
             candidate_index: number;
@@ -1113,6 +1350,10 @@ export interface components {
             seen_id: number;
             items: components["schemas"]["UserMessage"][];
         };
+        WorkerObservation: {
+            parent: string;
+            worker: components["schemas"]["LiveSubagent"];
+        };
         WorkspaceDirEntry: {
             name: string;
             path: string;
@@ -1137,6 +1378,7 @@ export interface components {
             binary: boolean;
             modified_at: string;
         };
+        _DisplayText: string;
     };
     responses: never;
     parameters: never;

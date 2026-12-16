@@ -19,17 +19,20 @@ export function MeivaWorkerRow({ worker, now, onNavigate }: {
   const tInspector = useTranslations("inspector");
   const working = worker.status === "running";
   const titleRef = useSyncedShimmer(working);
-  const live = "agent" in worker;
-  const isHarness = !live && (worker.source === "harness" || worker.id == null);
+  const legacyId = "id" in worker ? worker.id : undefined;
+  const isHarness = worker.source === "harness" || (!("agent" in worker) && legacyId == null);
+  const live = !isHarness && "agent" in worker && worker.agent != null;
   const harnessName = harnessLabel(worker.harness);
   const harnessScope = tInspector("harnessSessionScope", { harness: harnessName });
-  const label = live ? liveConversationLabel(worker) : isHarness
-    ? (worker.label ?? tInspector("unnamed"))
-    : (worker.label ? `#${worker.id} · ${worker.label}` : `#${worker.id}`);
+  const label = live && worker.agent != null
+    ? liveConversationLabel({ agent: worker.agent, alias: worker.alias, label: worker.label })
+    : isHarness || legacyId == null
+      ? (worker.label ?? tInspector("unnamed"))
+      : (worker.label ? `#${legacyId} · ${worker.label}` : `#${legacyId}`);
   const subtitle = live
     ? [harnessName, worker.model, worker.node].filter(Boolean).join(" · ")
     : isHarness ? harnessScope : harnessName;
-  const timestamp = worker.last_active_at ?? (live ? null : worker.started_at) ?? null;
+  const timestamp = worker.last_active_at ?? worker.started_at ?? null;
   const rowClass = cn(
     FLEX,
     MIN_W_0,
@@ -66,7 +69,7 @@ export function MeivaWorkerRow({ worker, now, onNavigate }: {
     </>
   );
 
-  const address = live || isHarness ? undefined : worker.id;
+  const address = live || isHarness || legacyId == null ? undefined : legacyId;
   if (address == null) {
     return (
       <li>

@@ -1,6 +1,6 @@
 import { HARNESSES } from "@/lib/contracts/models";
 
-import { isAgentUuid, type BackendTimelineItem, type HostQuoteInput, type LiveChatCapabilities, type LiveConversationLink, type LiveSchedule, type LiveSubagent, type LiveWorkspaceDocument } from "@/lib/contracts/types";
+import { isAgentUuid, type BackendTimelineItem, type HostQuoteInput, type LiveChatCapabilities, type LiveConversationLink, type LiveSchedule, type LiveShell, type LiveSubagent, type LiveWorkspaceDocument } from "@/lib/contracts/types";
 
 import { isChatView } from "./view-wire";
 import { isBrowserSendId, isChatAttachment, type ChatAttachment } from "./inbox-wire";
@@ -143,20 +143,51 @@ function schedule(value: unknown): value is LiveSchedule {
 }
 
 function subagent(value: unknown): boolean {
-  return record(value) && isAgentUuid(value.agent) &&
-    (value.alias === null || positiveInt64(value.alias)) &&
-    (value.label === null || typeof value.label === "string") &&
+  if (!record(value)) return false;
+  const source = value.source;
+  const identity = source === "harness"
+    ? (value.agent === undefined || value.agent === null) &&
+      typeof value.external_id === "string" && value.external_id.length > 0 && value.external_id.length <= 128 &&
+      (value.alias === undefined || value.alias === null) &&
+      value.display_to_user === false
+    : (source === undefined || source === "platform") &&
+      isAgentUuid(value.agent) &&
+      (value.external_id === undefined || value.external_id === null) &&
+      (value.alias === null || positiveInt64(value.alias)) &&
+      typeof value.display_to_user === "boolean";
+  return identity &&
+    (value.label === undefined || value.label === null || typeof value.label === "string") &&
     (value.status === "running" || value.status === "idling") &&
     HARNESSES.some((harness) => harness === value.harness) &&
     typeof value.node === "string" && value.node.length > 0 &&
-    (value.model === null || typeof value.model === "string") &&
-    scheduleInstant(value.last_active_at) && typeof value.display_to_user === "boolean" &&
+    (value.model === undefined || value.model === null || typeof value.model === "string") &&
+    (value.started_at === undefined || scheduleInstant(value.started_at)) &&
+    (value.last_active_at === undefined || scheduleInstant(value.last_active_at)) &&
     [value.active_shells_count, value.active_schedules_count, value.active_workers_count]
       .every((count) => count === undefined || integer(count, 0));
 }
 
-type ActivityCount = "active_shells_count" | "active_schedules_count" | "active_workers_count";
-type LiveSubagentWire = Omit<LiveSubagent, ActivityCount> & Partial<Pick<LiveSubagent, ActivityCount>>;
+function shell(value: unknown): value is LiveShell {
+  if (!record(value) || value.kind !== "shell" || value.status !== "running" ||
+      typeof value.inspectable !== "boolean") return false;
+  const identity = value.source === "platform"
+    ? typeof value.task_id === "string" && /^shell:[A-Za-z0-9_.:-]{1,128}$/.test(value.task_id) &&
+      (value.harness === undefined || value.harness === null) &&
+      integer(value.shell_session_id, 0)
+    : value.source === "harness" &&
+      typeof value.task_id === "string" && /^harness:[A-Za-z0-9_.:-]{1,128}$/.test(value.task_id) &&
+      (value.harness === undefined || value.harness === null || HARNESSES.some((harness) => harness === value.harness)) &&
+      (value.shell_session_id === undefined || value.shell_session_id === null) &&
+      !value.inspectable;
+  return identity &&
+    (value.label === undefined || value.label === null || typeof value.label === "string") &&
+    (value.started_at === undefined || scheduleInstant(value.started_at)) &&
+    (value.uptime_seconds === undefined || value.uptime_seconds === null || integer(value.uptime_seconds, 0)) &&
+    (value.expires_at === undefined || scheduleInstant(value.expires_at));
+}
+
+type OptionalSubagentField = "source" | "active_shells_count" | "active_schedules_count" | "active_workers_count";
+type LiveSubagentWire = Omit<LiveSubagent, OptionalSubagentField> & Partial<Pick<LiveSubagent, OptionalSubagentField>>;
 type LiveRosterRow = Omit<LiveChatAgent, "subagents"> & {
   readonly host_model?: unknown;
   readonly subagents?: readonly LiveSubagentWire[];
@@ -176,6 +207,8 @@ function agent(value: unknown): value is LiveRosterRow {
     (value.spawned_at === undefined || (typeof value.spawned_at === "string" &&
       /(?:Z|\+00:00)$/.test(value.spawned_at) && Number.isFinite(Date.parse(value.spawned_at)))) &&
     (value.active_schedules === undefined || (Array.isArray(value.active_schedules) && value.active_schedules.every(schedule))) &&
+    (value.active_shells_count === undefined || integer(value.active_shells_count, 0)) &&
+    (value.shells === undefined || (Array.isArray(value.shells) && value.shells.every(shell))) &&
     (value.active_workers_count === undefined || integer(value.active_workers_count, 0)) &&
     (value.subagents === undefined || (Array.isArray(value.subagents) && value.subagents.every(subagent))) &&
     lineage(value) && (value.chat_view == null || isChatView(value.chat_view)) &&
@@ -194,6 +227,7 @@ function liveAgent(row: LiveRosterRow): LiveChatAgent {
     ...fields,
     subagents: subagents.map((worker) => ({
       ...worker,
+      source: worker.source ?? "platform",
       active_shells_count: worker.active_shells_count ?? 0,
       active_schedules_count: worker.active_schedules_count ?? 0,
       active_workers_count: worker.active_workers_count ?? 0,

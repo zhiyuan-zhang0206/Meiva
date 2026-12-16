@@ -207,8 +207,8 @@ class HostAttentionSummary(BaseModel):
     glances: Annotated[int, Field(ge=0)]
     looks_without_message: Annotated[int, Field(ge=0)]
     focused_seconds: Annotated[float, Field(ge=0, allow_inf_nan=False)]
-    mean_look_seconds: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
-    quiet_seconds: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
+    mean_look_seconds: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None
+    quiet_seconds: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None
     messages: Annotated[int, Field(ge=0)]
 
 
@@ -298,3 +298,36 @@ class LiveSubscriptionBalances(BaseModel):
         if len(set(self.unavailable_nodes)) != len(self.unavailable_nodes):
             raise ValueError("Subscription balances repeat an unavailable node")
         return self
+
+
+type NodeObservationState = LiveHostState
+type NodeServiceState = Literal["responding", "degraded", "unavailable", "unverified"]
+type NodeServiceKind = Literal["entry_gateway", "local_agent_host", "agent_host_peer"]
+
+
+class NodeStatusService(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    service: NodeServiceKind
+    state: NodeServiceState
+    observed_at: AwareDatetime | None
+
+
+class NodeStatusObservation(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    node: str
+    state: NodeObservationState
+    observed_at: AwareDatetime | None
+    services: tuple[NodeStatusService, ...]
+    agent_count: None = None
+    up_since_at: None = None
+
+
+class NodeStatusSnapshot(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    scope: Literal["live_node_hosts"] = "live_node_hosts"
+    observed_at: AwareDatetime
+    nodes: tuple[NodeStatusObservation, ...]
+    full_cluster_status: Literal["unavailable"] = "unavailable"

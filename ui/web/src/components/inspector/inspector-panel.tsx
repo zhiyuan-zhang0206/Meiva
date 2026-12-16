@@ -267,8 +267,9 @@ export function CurrentInspector({ metadata, focusSection, onSectionFocused }: C
   return (
     <ScrollArea viewportRef={scrollRef} data-testid="shared-inspector" className={cn("text-[11.5px]", MIN_H_0, FLEX_1)}>
       <div className="space-y-3.5 px-4 py-3">
-        <SchedulesSection schedules={schedules} currentHost />
+        <ShellsSection shells={metadata.shells} />
         <SubagentsSection workers={metadata.subagents} />
+        <SchedulesSection schedules={schedules} currentHost />
         <ConfigurationSection
           machine={metadata.node}
           harness={harness ?? metadata.harness}

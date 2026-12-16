@@ -11,8 +11,6 @@ from typing import Literal, Protocol
 from uuid import UUID
 
 from pydantic import (
-    UUID7,
-    AwareDatetime,
     BaseModel,
     ConfigDict,
     Field,
@@ -21,7 +19,22 @@ from pydantic import (
 )
 
 from base.api_contracts.web.placement import PlacementStatus
-from base.api_contracts.web.schedules import ScheduleRunView, TriggerKind
+from base.api_contracts.web.schedules import (
+    HostScheduleEntry as HostScheduleEntry,
+)
+from base.api_contracts.web.schedules import (
+    HostScheduleScope as HostScheduleScope,
+)
+from base.api_contracts.web.schedules import (
+    HostSchedulesSnapshot as HostSchedulesSnapshot,
+)
+from base.api_contracts.web.schedules import (
+    HostScheduleTarget as HostScheduleTarget,
+)
+from base.api_contracts.web.schedules import (
+    ScheduleRunView,
+    TriggerKind,
+)
 from base.daemon.schedules.host_definition import HostScheduleDefinition, read_host_schedules
 from base.daemon.schedules.host_read import ScheduleReadRow, read_local_schedule_rows
 from base.daemon.schedules.host_read_store import (
@@ -45,7 +58,6 @@ JSON_MEDIA = "application/json"
 _LOG_TAIL_MAX_BYTES = 512 * 1024
 _RUNS_ADAPTER = TypeAdapter(tuple[ScheduleRunView, ...])
 
-type HostScheduleScope = Literal["machine", "local_agent", "external"]
 type HostScheduleAction = Literal[
     "list", "get", "start", "stop", "run_now", "delete", "runs", "logs"
 ]
@@ -77,65 +89,6 @@ def format_schedule_key(
     host: str, scope: HostScheduleScope, schedule_id: int, scope_agent: str | None = None
 ) -> str:
     return f"{host}:{scope}:{scope_agent or ''}:{schedule_id}"
-
-
-class HostScheduleEntry(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
-
-    schedule_key: str
-    host: str
-    scope: HostScheduleScope
-    scope_agent: str | None = None
-    id: int
-    name: str
-    description: str | None = None
-    command: str = "python schedule.py"
-    enabled: bool
-    status: str
-    last_error: str | None = None
-    created_at: AwareDatetime | None = None
-    updated_at: AwareDatetime | None = None
-    machine: str
-    agent_id: int | None = None
-    created_by_agent_id: int | None = None
-    plugin_name: str | None = None
-    managed: bool
-    trigger_kind: TriggerKind
-    run_at: AwareDatetime | None = None
-    cron_expr: str | None = None
-    interval_seconds: int | None = None
-    timezone: str
-    timeout_seconds: int
-    next_launch_at: AwareDatetime | None = None
-    placement_status: PlacementStatus = "ok"
-    placement_reason: str | None = None
-
-
-class HostSchedulesSnapshot(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
-
-    observed_at: AwareDatetime
-    schedules: tuple[HostScheduleEntry, ...]
-    unavailable_nodes: tuple[str, ...] = ()
-
-
-class HostScheduleTarget(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
-
-    host: str = Field(min_length=1, max_length=128)
-    scope: HostScheduleScope
-    id: int = Field(gt=0, le=2**63 - 1)
-    scope_agent: UUID7 | None = None
-
-    @model_validator(mode="after")
-    def _validate_scope(self) -> HostScheduleTarget:
-        if self.host.strip() != self.host:
-            raise ValueError("host must not contain outer whitespace")
-        if self.scope == "local_agent" and self.scope_agent is None:
-            raise ValueError("local_agent schedules require scope_agent")
-        if self.scope != "local_agent" and self.scope_agent is not None:
-            raise ValueError("only local_agent schedules accept scope_agent")
-        return self
 
 
 class HostScheduleRunsQuery(HostScheduleTarget):

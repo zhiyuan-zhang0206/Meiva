@@ -366,14 +366,10 @@ export type TimelineUploadFile = Schemas["TimelineUploadFile"];
 
 // --- Schedules (GET /api/schedules & /api/node/schedules) ---
 
-export type NodeScheduleScope = "machine" | "local_agent" | "external";
-
-export interface NodeScheduleTarget {
-  readonly host: string;
-  readonly scope: NodeScheduleScope;
-  readonly id: number;
-  readonly scope_agent: string | null;
-}
+export type NodeScheduleScope = Schemas["HostScheduleScope"];
+export type NodeScheduleTarget = Schemas["HostScheduleTarget"];
+export type HostScheduleEntry = Schemas["HostScheduleEntry"];
+export type HostSchedulesSnapshot = Schemas["HostSchedulesSnapshot"];
 
 export type ScheduleSummary = Schemas["ScheduleSummary"] & {
   readonly schedule_key?: string;
@@ -413,4 +409,4 @@ export type ClusterPluginSaved = Schemas["ClusterPluginSaved"];
 
 export { type ChatQuote, type HostQuote, type HostQuoteInput, type Quote, isChatQuote, isHostQuote, isQuote, quoteRequest } from "./types-quote";
 
-export { isAgentUuid, isExternalAgent, legacyConversationId, liveConversationAddress, liveConversationLabel, type AgentKind, type AgentUuid, type ConversationAddress, type LiveAgentStatus, type LiveChatCapabilities, type LiveChatViewChange, type LiveChatViewState, type LiveConversationLink, type LiveInspectorMetadata, type LiveSchedule, type LiveSubagent, type LiveWorkspaceDocument, type LiveWorkspaceDocumentKind } from "./chat-address";
+export { isAgentUuid, isExternalAgent, legacyConversationId, liveConversationAddress, liveConversationLabel, type AgentKind, type AgentUuid, type ConversationAddress, type LiveAgentStatus, type LiveChatCapabilities, type LiveChatViewChange, type LiveChatViewState, type LiveConversationLink, type LiveInspectorMetadata, type LiveSchedule, type LiveShell, type LiveSubagent, type LiveWorkspaceDocument, type LiveWorkspaceDocumentKind } from "./chat-address";

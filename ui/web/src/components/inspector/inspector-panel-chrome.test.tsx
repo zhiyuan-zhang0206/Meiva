@@ -484,6 +484,7 @@ it("renders the five issued Activity windows through the original metrics withou
 
 it("focuses current Subagents and renders background activity on idling hidden agents", () => {
   const common = {
+    source: "platform",
     harness: "codex", node: "mini", model: "worker-model", last_active_at: null,
     active_shells_count: 0, active_schedules_count: 0, active_workers_count: 0,
     status: "idling", display_to_user: false,
@@ -514,4 +515,59 @@ it("focuses current Subagents and renders background activity on idling hidden a
   expect(within(configuration).getByText("Codex")).toBeTruthy();
   expect(screen.queryByText("Liveness")).toBeNull();
   expect(screen.queryByText("Created")).toBeNull();
+});
+
+it("renders harness-internal subagents and active shells in CurrentInspector", () => {
+  render(
+    <WallClockProvider wallNow={() => Date.parse("2026-12-16T00:05:00Z")}>
+      <CurrentInspector
+        metadata={{
+          node: "mini",
+          harness: "antigravity",
+          shells: [
+            {
+              task_id: "shell:0", kind: "shell", source: "platform", harness: null,
+              status: "running", label: "dev-box", started_at: "2026-12-16T00:00:00Z",
+              inspectable: false, uptime_seconds: null, shell_session_id: 0, expires_at: null,
+            },
+            {
+              task_id: "harness:task-1", kind: "shell", source: "harness", harness: "claude_code",
+              status: "running", label: "pnpm test --watch", started_at: "2026-12-16T00:03:00Z",
+              inspectable: false, uptime_seconds: null, shell_session_id: null, expires_at: null,
+            },
+          ],
+          subagents: [
+            {
+              source: "harness", agent: null, external_id: "conv-abc", alias: null,
+              label: "Codebase Researcher", status: "running", harness: "antigravity", node: "mini",
+              model: null, started_at: "2026-12-16T00:04:00Z", last_active_at: "2026-12-16T00:04:00Z",
+              display_to_user: false, active_shells_count: 0, active_schedules_count: 0, active_workers_count: 1,
+            },
+            {
+              source: "harness", agent: null, external_id: "task-2", alias: null,
+              label: "Explore repo", status: "running", harness: "claude_code", node: "mini",
+              model: null, started_at: "2026-12-16T00:04:30Z", last_active_at: "2026-12-16T00:04:30Z",
+              display_to_user: false, active_shells_count: 0, active_schedules_count: 0, active_workers_count: 0,
+            },
+          ],
+        }}
+      />
+    </WallClockProvider>,
+  );
+
+  const shellsRegion = screen.getByRole("region", { name: "Background Shells" });
+  expect(within(shellsRegion).getByText("2")).toBeTruthy();
+  expect(within(shellsRegion).getByText("dev-box")).toBeTruthy();
+  expect(within(shellsRegion).getByText("Shell · #0")).toBeTruthy();
+  expect(within(shellsRegion).getByText("pnpm test --watch")).toBeTruthy();
+  expect(within(shellsRegion).getByText("Shell · Claude Code")).toBeTruthy();
+  expect(within(shellsRegion).queryAllByRole("button")).toHaveLength(0);
+
+  const subagentsRegion = screen.getByRole("region", { name: "Sub-Agents" });
+  expect(within(subagentsRegion).getByText("2")).toBeTruthy();
+  expect(within(subagentsRegion).getByText("Codebase Researcher").closest("a")).toBeNull();
+  expect(within(subagentsRegion).getByText("Antigravity session")).toBeTruthy();
+  expect(within(subagentsRegion).getByText("Explore repo").closest("a")).toBeNull();
+  expect(within(subagentsRegion).getByText("Claude Code session")).toBeTruthy();
+  expect(within(subagentsRegion).getByTitle("1 active sub-agent")).toBeTruthy();
 });

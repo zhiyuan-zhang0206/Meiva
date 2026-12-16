@@ -231,11 +231,14 @@ async def _assert_worker_schedule(
             "agent": str(OTHER_AGENT),
             "alias": "43",
             "display_to_user": False,
+            "external_id": None,
             "harness": "claude_code",
             "label": "Migrated checks",
             "last_active_at": "2099-12-13T17:00:00Z",
             "model": None,
             "node": worker_node,
+            "source": "platform",
+            "started_at": None,
             "status": "idling",
         }
     ]

@@ -78,7 +78,7 @@ export interface LiveContinuationView {
   readonly workspaceTabs?: readonly LiveWorkspaceFile[];
   readonly closeWorkspaceTab?: (file: LiveWorkspaceFile) => void;
   readonly openWorkspaceFile?: (path: string | undefined, lineRange?: string, sourceItemId?: string, via?: readonly string[]) => void;
-  readonly readDocument: (kind: LiveWorkspaceDocumentKind, signal: AbortSignal) => Promise<LiveWorkspaceDocument>;
+  readonly readDocument?: (kind: LiveWorkspaceDocumentKind, signal: AbortSignal) => Promise<LiveWorkspaceDocument>;
   readonly readActivity?: (hours: number | null, signal: AbortSignal) => Promise<AgentInspectStatistics>;
   readonly available: boolean;
   readonly loading: boolean;

@@ -185,7 +185,7 @@ function targetQuery(
     scope: target.scope,
     id: String(target.id),
   });
-  if (target.scope_agent !== null) query.set("scope_agent", target.scope_agent);
+  if (target.scope_agent != null) query.set("scope_agent", target.scope_agent);
   if (extra) {
     for (const [k, v] of Object.entries(extra)) query.set(k, v);
   }

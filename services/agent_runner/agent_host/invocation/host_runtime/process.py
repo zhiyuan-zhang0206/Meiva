@@ -567,6 +567,7 @@ async def _run_live_services(
             harness.models,
             worker_identities,
             shells.active_count,
+            shells.active_rows,
         )
         op_workers, op_relay = configure_operator_peers(
             config,

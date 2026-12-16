@@ -1,15 +1,26 @@
 from __future__ import annotations
 
-from typing import Annotated, Literal, get_args
+from typing import Annotated, Literal, Self, get_args
 
-from pydantic import UUID7, AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import UUID7, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from .agent_contract import Harness
 from .runtime_event import MAX_SEQ, ConfirmedSeq, Seq
 
 type LiveCursor = Annotated[str, Field(pattern=r"^[0-9a-f]{32}:(0|[1-9][0-9]{0,18})$")]
+type LiveNodeID = Annotated[str, Field(min_length=1, max_length=128)]
+type LiveGeneration = Annotated[int, Field(ge=0, le=2**63 - 1)]
+type _DisplayText = Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")]
 MAX_DRAFT_CHARS = 2_048
 MAX_WATCH_EVENTS = 16
+
+
+def _unset(value: object) -> bool:
+    return value is None
+
+
+def _zero(value: int) -> bool:
+    return value == 0
 
 
 class _Wire(BaseModel):
@@ -17,18 +28,106 @@ class _Wire(BaseModel):
 
 
 class LiveSubagent(_Wire):
-    agent: UUID7
-    alias: ConfirmedSeq | None
-    label: str | None
+    source: Literal["platform", "harness"] = "platform"
+    agent: UUID7 | None = None
+    external_id: Annotated[str, Field(min_length=1, max_length=128)] | None = None
+    alias: ConfirmedSeq | None = None
+    label: str | None = None
     status: Literal["running", "idling"]
     harness: Harness
     node: str
-    model: str | None
-    last_active_at: AwareDatetime | None
-    display_to_user: bool
+    model: str | None = None
+    started_at: AwareDatetime | None = None
+    last_active_at: AwareDatetime | None = None
+    display_to_user: bool = False
     active_shells_count: int = Field(default=0, ge=0)
     active_schedules_count: int = Field(default=0, ge=0)
     active_workers_count: int = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def validate_identity(self) -> Self:
+        if (self.source == "platform", self.source == "harness") != (
+            self.agent is not None,
+            self.external_id is not None,
+        ):
+            raise ValueError("live subagent identity differs from its source")
+        if self.source == "harness" and (self.alias is not None or self.display_to_user):
+            raise ValueError("harness subagent cannot carry a platform alias or be user-facing")
+        return self
+
+
+class LiveShell(_Wire):
+    task_id: Annotated[str, Field(pattern=r"^(?:shell|harness):[A-Za-z0-9_.:-]{1,128}$")]
+    kind: Literal["shell"] = "shell"
+    source: Literal["platform", "harness"] = "platform"
+    harness: Harness | None = None
+    status: Literal["running"] = "running"
+    label: str | None = None
+    started_at: AwareDatetime | None = None
+    inspectable: bool = False
+    uptime_seconds: Annotated[int, Field(ge=0)] | None = None
+    shell_session_id: Annotated[int, Field(ge=0)] | None = None
+    expires_at: AwareDatetime | None = None
+
+    @model_validator(mode="after")
+    def validate_identity(self) -> Self:
+        if self.source == "platform":
+            if self.shell_session_id is None or not self.task_id.startswith("shell:"):
+                raise ValueError("platform shell requires shell_session_id and shell: task_id")
+            if self.harness is not None:
+                raise ValueError("platform shell cannot carry harness provenance")
+        elif self.source == "harness":
+            if (
+                self.shell_session_id is not None
+                or self.inspectable
+                or not self.task_id.startswith("harness:")
+            ):
+                raise ValueError("harness shell must use harness: task_id and be non-inspectable")
+        return self
+
+
+class LiveOperations(_Wire):
+    submit: bool
+    stop: bool
+    set_chat_visibility: Literal[True] | None = Field(default=None, exclude_if=_unset)
+    advance_chat_seen: Literal[True] | None = Field(default=None, exclude_if=_unset)
+    mark_chat_unread: Literal[True] | None = Field(default=None, exclude_if=_unset)
+    clear_chat_unread: Literal[True] | None = Field(default=None, exclude_if=_unset)
+    attachments: Literal[True] | None = Field(default=None, exclude_if=_unset)
+    workspace_files: Literal[True] | None = Field(default=None, exclude_if=_unset)
+
+
+class ActiveSchedule(_Wire):
+    id: Annotated[int, Field(gt=0, le=2**63 - 1)] | None
+    external_id: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None
+    source: Literal["platform", "harness"]
+    name: Annotated[str, Field(min_length=1, max_length=1024)]
+    status: Literal["scheduled", "running", "stopped", "error"]
+    trigger_kind: Literal["at", "cron", "every"]
+    cron_expr: Annotated[str, Field(max_length=1024)] | None
+    interval_seconds: Annotated[int, Field(gt=0)] | None
+    run_at: AwareDatetime | None
+    timezone: Annotated[str, Field(max_length=128)] | None
+    next_launch_at: AwareDatetime | None
+
+    @model_validator(mode="after")
+    def validate_identity(self) -> Self:
+        if (self.source == "platform", self.source == "harness") != (
+            self.id is not None,
+            self.external_id is not None,
+        ):
+            raise ValueError("active schedule identity differs from its source")
+        return self
+
+
+class LiveHostModel(_Wire):
+    model: _DisplayText
+    reasoning_effort: _DisplayText | None
+
+
+class WorkerObservation(_Wire):
+    parent: UUID7
+    worker: LiveSubagent
 
 
 class LiveWatch(_Wire):
@@ -103,3 +202,29 @@ type ChatViewWrite = Annotated[
     SetChatVisibility | AdvanceChatSeen | MarkChatUnread | ClearChatUnread,
     Field(discriminator="action"),
 ]
+
+
+class LiveOperatorAgent(_Wire):
+    agent: UUID7
+    generation: LiveGeneration
+    harness: Harness
+    node: LiveNodeID
+    capabilities: LiveOperations
+    alias: ConfirmedSeq | None = None
+    status: Literal["running", "idling"] | None = Field(default=None, exclude_if=_unset)
+    chat_view: ChatViewState | None = Field(default=None, exclude_if=_unset)
+    active_schedules: tuple[ActiveSchedule, ...] | None = Field(default=None, exclude_if=_unset)
+    host_model: LiveHostModel | None = Field(default=None, exclude_if=_unset)
+    subagents: tuple[LiveSubagent, ...] | None = Field(default=None, exclude_if=_unset)
+    shells: tuple[LiveShell, ...] | None = Field(default=None, exclude_if=_unset)
+    worker_observations: tuple[WorkerObservation, ...] | None = Field(
+        default=None, exclude_if=_unset
+    )
+    active_shells_count: int = Field(default=0, ge=0, exclude_if=_zero)
+    active_workers_count: int | None = Field(default=None, ge=0, exclude_if=_unset)
+    parent_alias: ConfirmedSeq | None = Field(default=None, exclude_if=_unset)
+    worker_parent: UUID7 | None = Field(default=None, exclude_if=_unset)
+    worker: LiveSubagent | None = Field(default=None, exclude_if=_unset)
+    kind: Literal["cluster", "external"] | None = Field(default=None, exclude_if=_unset)
+    client_name: str | None = Field(default=None, exclude_if=_unset)
+    last_seen_at: AwareDatetime | None = Field(default=None, exclude_if=_unset)

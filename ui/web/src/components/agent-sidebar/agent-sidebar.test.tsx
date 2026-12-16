@@ -59,11 +59,11 @@ it("keeps the signed numeric bookmark when selecting a live-only sidebar row", (
   expect(transport.writePublicationReadState).not.toHaveBeenCalled();
 });
 
-it("routes the Bot count and Clock to their Inspector sections", () => {
+it("routes the Shell, Bot count and Clock to their Inspector sections", () => {
   const agent = "0190a000-0000-7000-8000-000000000001";
   const inspect = vi.fn();
   wrap(<AgentSidebar {...handlers} agents={[]} onInspectLiveActivity={inspect} liveAgents={[{
-    agent, alias: "405", active_workers_count: 2,
+    agent, alias: "405", active_shells_count: 1, active_workers_count: 2,
     active_schedules: [{
       id: 17, external_id: null, source: "platform", name: "Planning", status: "scheduled",
       trigger_kind: "at", cron_expr: null, interval_seconds: null, run_at: null,
@@ -71,10 +71,12 @@ it("routes the Bot count and Clock to their Inspector sections", () => {
     }],
   }]} />);
 
+  fireEvent.click(screen.getByRole("button", { name: "1 running shell" }));
+  expect(useStore.getState().activeId).toBe(405);
+  expect(inspect).toHaveBeenLastCalledWith(agent, "shells");
   const bot = screen.getByRole("button", { name: "2 active sub-agents" });
   expect(bot.textContent).toBe("2");
   fireEvent.click(bot);
-  expect(useStore.getState().activeId).toBe(405);
   expect(inspect).toHaveBeenLastCalledWith(agent, "subagents");
   fireEvent.click(screen.getByRole("button", { name: /active schedule/ }));
   expect(inspect).toHaveBeenLastCalledWith(agent, "schedules");

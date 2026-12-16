@@ -121,9 +121,10 @@ class _Roster(TypedDict):
 
 
 def _worker_observations(parent: UUID) -> tuple[WorkerObservation, ...]:
+    worker_ids = [UUID(f"0190b000-0000-7000-8000-{index:012x}") for index in range(5)]
     workers = [
         LiveSubagent(
-            agent=UUID(f"0190b000-0000-7000-8000-{index:012x}"),
+            agent=worker_id,
             node="mini",
             display_to_user=False,
             harness=Harness.MEIVA,
@@ -136,11 +137,11 @@ def _worker_observations(parent: UUID) -> tuple[WorkerObservation, ...]:
             active_schedules_count=int(index == 3),
             active_workers_count=int(index == 4),
         )
-        for index in range(5)
+        for index, worker_id in enumerate(worker_ids)
     ]
     return (
         WorkerObservation(parent=parent, worker=workers[0]),
-        WorkerObservation(parent=workers[0].agent, worker=workers[1]),
+        WorkerObservation(parent=worker_ids[0], worker=workers[1]),
         *(WorkerObservation(parent=parent, worker=worker) for worker in workers[2:]),
     )
 
