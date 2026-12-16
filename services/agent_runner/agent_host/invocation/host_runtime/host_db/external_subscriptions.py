@@ -3,11 +3,16 @@ from __future__ import annotations
 import json
 import sqlite3
 from dataclasses import dataclass
+from typing import Final
 
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of, object_sequence
 
 from .outbox import append_sync_event
+
+ALLOWED_SUBSCRIPTION_EVENTS: Final[frozenset[str]] = frozenset(
+    {"inbox_message", "inbox.message_received"}
+)
 
 
 def _decode_str_tuple(raw: str) -> tuple[str, ...]:
@@ -126,6 +131,10 @@ def create_subscription(
     expires_at: str | None = None,
     prev_secret_until: str | None = None,
 ) -> ExternalSubscription:
+    if not event_types or any(ev not in ALLOWED_SUBSCRIPTION_EVENTS for ev in event_types):
+        raise ValueError(
+            "External subscriptions only support inbox_message / inbox.message_received events"
+        )
     types_json = json.dumps(list(event_types), separators=(",", ":"))
     prev_hmac_secret, effective_prev_until = _resolve_secret_rotation(
         conn,

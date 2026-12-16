@@ -544,7 +544,7 @@ class McpService:
             res = await self.backend.claim_identity(
                 McpArgs.req_str(args, "client_name"),
                 McpArgs.req_str(args, "label"),
-                McpArgs.opt_str(args, "harness") or "external_mcp",
+                McpArgs.external_harness(McpArgs.opt_str(args, "harness")),
                 principal=ctx.principal,
             )
             if ctx.session_id and isinstance(raw_uuid := res.get("uuid"), str) and raw_uuid:

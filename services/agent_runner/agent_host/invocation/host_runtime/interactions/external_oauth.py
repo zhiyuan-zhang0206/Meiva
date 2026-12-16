@@ -120,3 +120,16 @@ class HostOAuthMixin:
 
     async def resolve_client_name_identity(self, client_name: str) -> str | None:
         return await asyncio.to_thread(self._resolve_client_name_sync, client_name)
+
+
+def assert_oauth_principal_claim(
+    store: ExternalAgentStore, conn: Connection, *, principal: str | None, client_name: str
+) -> None:
+    if not principal or not principal.startswith("oauth:"):
+        return
+    bound_uuid = store.get_principal_identity(conn, principal)
+    if bound_uuid is None:
+        return
+    existing_target = store.get_by_client_name(conn, client_name)
+    if existing_target is None or existing_target.uuid != bound_uuid:
+        raise ValueError("OAuth principal is already bound to a different external agent identity")

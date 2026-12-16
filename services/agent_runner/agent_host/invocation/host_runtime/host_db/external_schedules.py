@@ -98,6 +98,26 @@ class ExternalScheduleRecord:
     created_at: str
     updated_at: str
 
+    def to_live_wire(self) -> dict[str, object]:
+        sched_status = (
+            self.status
+            if self.status in {"scheduled", "running", "stopped", "error"}
+            else "scheduled"
+        )
+        return {
+            "source": "platform",
+            "id": self.id,
+            "external_id": None,
+            "name": self.name,
+            "status": sched_status,
+            "trigger_kind": self.trigger_kind,
+            "cron_expr": self.cron_expr,
+            "interval_seconds": self.interval_seconds,
+            "timezone": self.timezone,
+            "run_at": self.run_at,
+            "next_launch_at": self.next_launch_at,
+        }
+
     @classmethod
     def from_row(cls, raw_row: object) -> ExternalScheduleRecord:
         row = _row(raw_row)

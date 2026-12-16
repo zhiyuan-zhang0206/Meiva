@@ -9,6 +9,7 @@ from threading import Lock
 from uuid import UUID
 
 import httpx
+import pytest
 from fastapi import FastAPI
 from pydantic import TypeAdapter
 
@@ -235,3 +236,66 @@ async def _assert_update_and_clear(
     page3 = await bridge.external_watch.wait(ext_uuid, 0, page2.cursor)
     assert len(page3.events) == 1
     assert json.loads(json.dumps({"ok": True})) == {"ok": True}
+
+
+async def test_antigravity_bridge_oauth_immutability_status_transitions_and_subscription_guard(
+    tmp_path: Path,
+) -> None:
+    now_box = [datetime(2026, 12, 16, 10, 0, tzinfo=UTC)]
+    bridge, _app = _setup_bridge(tmp_path, now_box)
+    claimed = await bridge.claim_identity(
+        "agy-oauth-client",
+        "AGY OAuth",
+        "antigravity",
+        principal="oauth:agy-client-1",
+    )
+    agent_uuid = str(claimed["uuid"])
+    assert claimed["harness"] == "antigravity"
+    assert claimed["status"] == "online"
+
+    refreshed = await bridge.claim_identity(
+        "agy-oauth-client",
+        "AGY OAuth Updated",
+        "antigravity",
+        principal="oauth:agy-client-1",
+    )
+    assert refreshed["uuid"] == agent_uuid
+
+    with pytest.raises(ValueError, match="already bound"):
+        _ = await bridge.claim_identity(
+            "someone-else",
+            "Hijack",
+            "antigravity",
+            principal="oauth:agy-client-1",
+        )
+
+    _ = await bridge.report_work_steps(
+        agent_uuid,
+        [
+            {
+                "item_id": "step-1",
+                "kind": "agent_reasoning",
+                "payload": "Investigating",
+                "activity_pending": True,
+            }
+        ],
+        turn_key="turn-1",
+    )
+    assert bridge.list_node_roster(live=True)[0]["status"] == "running"
+
+    _ = await bridge.display_to_user(
+        agent_uuid, "Finished investigating", operation_key="disp-done"
+    )
+    assert bridge.list_node_roster(live=True)[0]["status"] == "online"
+
+    with pytest.raises(ValueError, match="inbox_message"), bridge.open_db() as conn:
+        _ = bridge.store.create_subscription(
+            conn,
+            subscription_id="sub-bad",
+            agent_uuid=agent_uuid,
+            event_types=("agent_reply",),
+            delivery_mode="webhook",
+            webhook_url="https://chatgpt.com/hook",
+            hmac_secret="whsec_" + ("A" * 44),
+            now="2026-12-16T10:00:00Z",
+        )
