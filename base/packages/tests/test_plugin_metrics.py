@@ -12,186 +12,45 @@ from base.telemetry.metrics.plugin_metrics import (
     render_query,
     render_targets,
     render_title,
-    validate_metric_sql,
-    validate_spec_sql,
+    validate_spec_queries,
 )
 
-
-def _good_sqls() -> list[str]:
-    return [
-        "SELECT count(*) AS calls FROM agents_meta WHERE event_name='llm_usage' "
-        "AND category IN ('telemetry','log')",
-        "SELECT 100.0 * count(*) FILTER (WHERE attributes->>'ok' = 'true') "
-        '/ NULLIF(count(*), 0) AS "successful %" FROM agents_meta '
-        "WHERE event_name = 'exec' AND category = 'telemetry' AND attributes ? 'ok'",
-        'SELECT agent_id, max(ratio) AS "max agent" FROM ('
-        "SELECT agent_id, SUM((attributes->>'cache_read')::bigint)::numeric "
-        "/ NULLIF(SUM((attributes->>'in_total')::bigint), 0) AS ratio "
-        "FROM agents_meta WHERE event_name = 'llm_usage' AND category = 'telemetry' "
-        "AND agent_id IS NOT NULL GROUP BY 1) per_agent "
-        "GROUP BY 1 ORDER BY 1",
-        "SELECT count(*) FROM agents_meta WHERE event_name = 'llm_usage';",
-        "SELECT count(*) FROM agents_meta WHERE agent_id IS NULL LIMIT 10 OFFSET 5",
-        "SELECT count(*) FILTER (WHERE CASE WHEN event_name = 'a' THEN 1 ELSE 0 END = 1) FROM agents_meta",
-        "SELECT percentile_cont(0.5) WITHIN GROUP "
-        "(ORDER BY (attributes->>'duration_seconds')::float8) AS p50 FROM agents_meta",
-        "SELECT count(*) AS \"live agents\" FROM agents_meta WHERE status IN ('running','idling')",
-        "select count(*) from agents_meta where event_name = 'llm_usage' "
-        "and category in ('telemetry', 'log')",
-    ]
-
-
-@pytest.mark.parametrize("sql", _good_sqls())
-def test_validate_accepts_whitelisted_templates(sql: str) -> None:
-    validate_metric_sql(sql)
-
-
-def _bad_sqls() -> list[tuple[str, str]]:
-    return [
-        ("INSERT INTO agents_meta (event_name) VALUES ('x')", "single SELECT"),
-        ("UPDATE agents_meta SET event_name='x'", "single SELECT"),
-        ("DELETE FROM agents_meta", "single SELECT"),
-        ("SELECT 1; SELECT 2", "multi-statement"),
-        ("SELECT count(*) FROM agents_meta; DROP TABLE agents_meta", "multi-statement"),
-        ("SELECT count(*) FROM events", "only the `agents_meta` table"),
-        ("SELECT count(*) FROM agent_events", "only the `agents_meta` table"),
-        ("SELECT count(*) FROM agents_meta, agent_events", "only the `agents_meta` table"),
-        ("SELECT count(*) FROM (SELECT 1 FROM agent_events) x", "only the `agents_meta`"),
-        ("SELECT count(*) FROM information_schema.tables", "only the `agents_meta`"),
-        ("SELECT version()", "not on the whitelist"),
-        ("SELECT pg_sleep(1)", "not on the whitelist"),
-        ("SELECT count(*) FROM agents_meta WHERE ts > now()", "not on the whitelist"),
-        ("SELECT max(percentile_disc(0.5)) FROM agents_meta", "not on the whitelist"),
-        ("SELECT string_agg(event_name, ',') FROM agents_meta", "not on the whitelist"),
-        ("SELECT count(*) FROM agents_meta -- comment", "comments are not allowed"),
-        ("SELECT count(*) FROM agents_meta /* c */", "comments are not allowed"),
-        ("SELECT current_user", "not allowed"),
-        ("SELECT current_date", "not allowed"),
-        ("SELECT count(*) FROM agents_meta WHERE event_name = 'x' UNION SELECT 1", "not allowed"),
-        ("WITH x AS (SELECT 1 FROM agents_meta) SELECT count(*) FROM x", "single SELECT"),
-        ("SELECT count(*) FROM agents_meta HAVING count(*) > 1", "not allowed"),
-        ("SELECT count(*) FROM agents_meta e WHERE event_name = 'x'", "alias"),
-        ("SELECT $$dollar$$", "unrecognized"),
-        ("EXPLAIN SELECT count(*) FROM agents_meta", "single SELECT"),
-        ("SELECT count(*) FROM agents_meta WHERE event_name = 'x' OR 1=1 -- x", "comments"),
-        ("SELECT count(*) FROM agents_meta WHERE $__timeFilter(ts)", "Grafana time macros"),
-        (
-            "SELECT $__timeGroup(ts, $__interval) AS time, count(*) FROM agents_meta GROUP BY 1",
-            "Grafana time macros",
-        ),
-        (
-            "SELECT count(*) FROM agents_meta WHERE event_name = {event_name}",
-            "template placeholders",
-        ),
-        ("SELECT count(*) FROM agents_meta WHERE category = {category}", "template placeholders"),
-        ("SELECT count(*) FROM agents_meta WHERE {{agent_id}}", "template placeholders"),
-        (
-            "SELECT count(*) FROM agents_meta WHERE event_name = {event_named}",
-            "template placeholders",
-        ),
-    ]
-
-
-@pytest.mark.parametrize(("sql", "fragment"), _bad_sqls())
-def test_validate_rejects_malicious_templates(sql: str, fragment: str) -> None:
-    with pytest.raises(InvalidMetricQuery, match=fragment):
-        validate_metric_sql(sql)
-
-
-def test_validate_accepts_core_migration_sql() -> None:
-    validate_metric_sql(
-        "SELECT g.time AS time, coalesce(d.n, 0) AS n "
-        "FROM generate_series(1, 10) AS g(time) "
-        "LEFT JOIN ("
-        "SELECT extract(epoch FROM ts)::bigint AS time, count(*) AS n FROM agents_meta "
-        "WHERE event_name = 'delivery_stalled' GROUP BY 1"
-        ") d ON d.time = g.time "
-        "ORDER BY 1"
-    )
-    validate_metric_sql(
-        "SELECT count(*) AS \"live agents\" FROM agents_meta WHERE status IN ('running','idling')"
-    )
-    validate_metric_sql(
-        "SELECT count(*) FROM agents_meta, agents_meta WHERE agents_meta.agent_id = agents_meta.id"
-    )
-
-
-@pytest.mark.parametrize(
-    ("sql", "fragment"),
-    [
-        (
-            "SELECT count(*) FROM generate_series(1, 10) LEFT JOIN agents_meta "
-            "ON agents_meta.id = generate_series.generate_series",
-            "LEFT JOIN must reference a subquery",
-        ),
-        (
-            "SELECT count(*) FROM agents_meta LEFT JOIN agents_meta ON agents_meta.id = agents_meta.id",
-            "LEFT JOIN must reference a subquery",
-        ),
-        (
-            "SELECT count(*) FROM generate_series((SELECT 1 FROM pg_class))",
-            "only the `agents_meta`",
-        ),
-        (
-            "SELECT coalesce((SELECT count(*) FROM pg_class), 0) FROM agents_meta",
-            "only the `agents_meta`",
-        ),
-        (
-            "SELECT NULLIF((SELECT max(oid) FROM pg_class), 0) FROM agents_meta",
-            "only the `agents_meta`",
-        ),
-    ],
+_TURNS = (
+    'sum(count_over_time({service_name="unknown_service", event_name={event_name}} '
+    "| json [$__range]))"
 )
-def test_validate_rejects_bad_joins(sql: str, fragment: str) -> None:
-    with pytest.raises(InvalidMetricQuery, match=fragment):
-        validate_metric_sql(sql)
-
-
-def test_validate_accepts_scalar_subquery_over_agents_meta() -> None:
-    validate_metric_sql(
-        "SELECT coalesce((SELECT count(*) FROM agents_meta), 0) FROM agents_meta "
-        "WHERE event_name = 'llm_usage'"
-    )
-    validate_metric_sql("SELECT extract(epoch FROM ts) AS t FROM agents_meta")
-
-
-def test_validate_rejects_unknown_from_function() -> None:
-    with pytest.raises(InvalidMetricQuery, match="only the `agents_meta`"):
-        validate_metric_sql("SELECT count(*) FROM unnest(ARRAY(1,2))")
+_OTHER_STREAM = 'sum(count_over_time({job="other"} | json [$__range]))'
 
 
 def test_render_targets_renders_query_and_targets() -> None:
-    spec = MetricSpec(
+    spec = _spec(
         name="multi",
-        title="Multi",
-        event_name="turn_end",
-        category="telemetry",
-        query="SELECT count(*) FROM agents_meta WHERE event_name = 'turn_end'",
-        targets=[
-            "SELECT count(*) FROM agents_meta WHERE category = 'telemetry'",
-            "SELECT count(*) FROM agents_meta WHERE agent_id = 7",
-        ],
+        targets=[_TURNS.replace("count_over_time", "rate"), _TURNS],
+        target_names=["a", "b", "c"],
     )
     rendered = render_targets(spec)
-    assert rendered == [
-        "SELECT count(*) FROM agents_meta WHERE event_name = 'turn_end'",
-        "SELECT count(*) FROM agents_meta WHERE category = 'telemetry'",
-        "SELECT count(*) FROM agents_meta WHERE agent_id = 7",
-    ]
+    literal = _TURNS.replace("{event_name}", '"turn_end"')
+    assert rendered == [literal, literal.replace("count_over_time", "rate"), literal]
 
 
-def test_validate_spec_sql_checks_all_targets() -> None:
-    with pytest.raises(InvalidMetricQuery, match="not on the whitelist"):
-        validate_spec_sql(
-            MetricSpec(
-                name="bad_target",
-                title="Bad",
-                event_name="x",
-                category="log",
-                query="SELECT count(*) FROM agents_meta",
-                targets=["SELECT pg_sleep(1)"],
-            )
-        )
+def test_validate_spec_queries_checks_all_targets() -> None:
+    with pytest.raises(InvalidMetricQuery, match="stream"):
+        validate_spec_queries(_spec(targets=[_OTHER_STREAM], target_names=["a", "b"]))
+
+
+def test_a_spec_must_name_a_live_dialect() -> None:
+    # The Postgres datasource is retired, so the SQL dialect is refused and no dialect is implied.
+    with pytest.raises(ValidationError, match="query_type"):
+        _spec(query_type="sql")
+    base: dict[str, Any] = {
+        "name": "no_dialect",
+        "title": "No dialect",
+        "event_name": "turn_end",
+        "category": "telemetry",
+        "query": _TURNS,
+    }
+    with pytest.raises(ValidationError, match="query_type"):
+        MetricSpec(**base)
 
 
 def _spec(**overrides: Any) -> MetricSpec:
@@ -200,8 +59,9 @@ def _spec(**overrides: Any) -> MetricSpec:
         "title": "Test Metric",
         "event_name": "turn_end",
         "category": "telemetry",
-        "query": "SELECT count(*) FROM agents_meta WHERE event_name = 'turn_end' "
-        "AND category = 'telemetry'",
+        "query": _TURNS,
+        "query_type": "logql",
+        "target_names": ["n"],
     }
     base.update(overrides)
     return MetricSpec(**base)
@@ -240,7 +100,7 @@ def test_duplicate_name_within_one_plugin_is_refused() -> None:
 
 
 def test_a_refused_plugin_leaves_no_metrics_and_spares_the_others() -> None:
-    bad = _spec(name="bad_target", targets=["SELECT pg_sleep(1)"])
+    bad = _spec(name="bad_target", targets=[_OTHER_STREAM], target_names=["a", "b"])
     admitted, refused = _admit(
         ("meiva_good", [_spec(name="good")]),
         ("meiva_bad", [_spec(name="first_ok"), bad]),
@@ -264,7 +124,7 @@ def test_admission_hyphenated_event_name_accepted() -> None:
     assert refused == []
     (ok,) = admitted
     assert ok.event_name == "recall-filter"
-    assert "event_name = 'turn_end'" in render_query(ok)
+    assert 'event_name="recall-filter"' in render_query(ok)
 
 
 def test_spec_bad_category_rejected() -> None:
@@ -272,13 +132,13 @@ def test_spec_bad_category_rejected() -> None:
         _spec(category="metrics")
 
 
-def test_admission_rejects_template_placeholders() -> None:
+def test_admission_rejects_a_hand_written_event_filter() -> None:
     spec = _spec(
-        query="SELECT count(*) FROM agents_meta WHERE event_name = {event_name} "
-        "AND category = {category} AND {{agent_id}}"
+        query='sum(count_over_time({service_name="unknown_service"} | json '
+        '| event_name="turn_end" [$__range]))'
     )
-    with pytest.raises(InvalidMetricQuery, match="template placeholders"):
-        validate_spec_sql(spec)
+    with pytest.raises(InvalidMetricQuery, match="placeholders"):
+        validate_spec_queries(spec)
     admitted, refused = _admit(("meiva_demo", [spec]))
     assert (admitted, refused) == ([], ["meiva_demo"])
 
@@ -293,15 +153,9 @@ def test_spec_empty_output_rejected() -> None:
         _spec(output=[])
 
 
-def test_render_static_sql_passes_through() -> None:
+def test_render_substitutes_the_registry_event_name() -> None:
     (spec,) = _admit(("meiva_demo", [_spec()]))[0]
-    assert render_query(spec) == _spec().query
-
-
-def test_render_escapes_quotes_defensively() -> None:
-    from base.telemetry.metrics.plugin_metrics import sql_literal
-
-    assert sql_literal("a'b") == "'a''b'"
+    assert render_query(spec) == _TURNS.replace("{event_name}", '"turn_end"')
 
 
 def _bucket(window: str) -> str:
@@ -312,7 +166,7 @@ def _bucket(window: str) -> str:
 
 
 def _logql_spec(**overrides: Any) -> MetricSpec:
-    base: dict[str, Any] = {"query_type": "logql", "query": _bucket("5m")}
+    base: dict[str, Any] = {"query": _bucket("5m")}
     base.update(overrides)
     return _spec(**base)
 
@@ -365,8 +219,3 @@ def test_time_basis_refuses_a_hand_spelled_or_unrenderable_spec(
 ) -> None:
     with pytest.raises(ValidationError, match=re.escape(message)):
         _logql_spec(**overrides)
-
-
-def test_per_minute_needs_a_bucketed_dialect() -> None:
-    with pytest.raises(ValidationError, match="logql or promql"):
-        _spec(time_basis="per_minute")

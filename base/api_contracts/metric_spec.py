@@ -1,10 +1,10 @@
-"""The plugin metric spec: one declared metric over the event stream or a permitted SQL source.
+"""The plugin metric spec: one declared metric over the Loki event stream or a Prometheus series.
 
 A plugin declares its metrics as `MetricSpec` values (its `metrics.py` exports `contribute()`
 returning a `PluginContributions` with `metrics`). The spec is plain data: fields, their
 patterns and the cross-field checks that need no query dialect. This module imports pydantic and
 nothing first-party, so every layer that only names the type (the plugin contribution value, the
-SDK installation) can import it without loading the telemetry stack. Query safety (SQL, LogQL,
+SDK installation) can import it without loading the telemetry stack. Query safety (LogQL,
 PromQL), rendering and registration live in `base.telemetry.metrics.plugin_metrics`, which
 re-exports `MetricSpec` and `ThresholdStep` as the plugin-author entry point.
 """
@@ -52,7 +52,7 @@ class ThresholdStep(BaseModel):
 
 
 # meiva:note
-# One plugin or core metric over the live event stream or a permitted SQL source.
+# One plugin or core metric over the Loki event stream or a static Prometheus series.
 # meiva:link deploy/lgtm/config/grafana/provisioning/dashboards/README.md
 class MetricSpec(BaseModel):
     model_config = ConfigDict(frozen=True)
@@ -65,17 +65,16 @@ class MetricSpec(BaseModel):
     unit: str = "short"
     panel: PanelType = "timeseries"
     query: str = Field(min_length=1)
-    # Query dialect: "sql" (postgres datasource over live state tables such
-    # as `agents_meta`), "logql" (Loki event stream, #1280), or static "promql"
-    # (Prometheus gauges/counters; Grafana-only).
-    query_type: Literal["sql", "logql", "promql"] = "sql"
+    # Query dialect: "logql" (Loki event stream, #1280) or static "promql"
+    # (Prometheus gauges/counters; Grafana-only). No default: a spec names its
+    # datasource, and the retired Postgres "sql" dialect is refused.
+    query_type: Literal["logql", "promql"]
     # Additional query targets (refIds B/C/...) for multi-series panels —
     # each target is validated and rendered exactly like `query`.
     targets: list[str] | None = None
     # Legend names for the rendered targets (refIds A, B, ...), one per
     # series. LogQL/PromQL aggregates carry no labels, so Grafana targets
-    # render these as legendFormat values; SQL targets are named by their
-    # column aliases and must not combine with target_names.
+    # render these as legendFormat values.
     target_names: list[str] | None = None
     # meiva:note
     # Raw-log tables need the latest bounded records, not an instant metric
@@ -128,11 +127,6 @@ class MetricSpec(BaseModel):
     def _target_names_consistent(self) -> MetricSpec:
         if self.target_names is None:
             return self
-        if self.query_type not in ("logql", "promql"):
-            raise ValueError(
-                "target_names requires query_type='logql' or 'promql' (SQL targets are "
-                "named by their column aliases)"
-            )
         expected = 1 + len(self.targets or [])
         if len(self.target_names) != expected:
             raise ValueError(
@@ -163,8 +157,6 @@ class MetricSpec(BaseModel):
                     "time_basis='window' needs every query part to aggregate over $__range"
                 )
             return self
-        if self.query_type == "sql":
-            raise ValueError("time_basis='per_minute' needs a logql or promql query")
         for part in parts:
             bucket_minutes(part)
         return self

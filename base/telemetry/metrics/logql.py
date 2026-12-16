@@ -1,9 +1,8 @@
 """LogQL template validation for metric registries.
 
-The metric registry (``base/telemetry/metrics/plugin_metrics.py``) validates its SQL
-templates against a whitelist; the migrated core panels query
-the event stream in Loki instead, and their LogQL templates are validated
-here instead — a lightweight contract rather than a grammar whitelist:
+The metric registry (``base/telemetry/metrics/plugin_metrics.py``) validates LogQL
+templates here — the core panels and plugin metrics query the event stream in Loki
+ — with a lightweight contract rather than a grammar whitelist:
 
 - every template must select the event stream
   (``{service_name="unknown_service"}`` — the unified emitter's OTLP
@@ -30,7 +29,7 @@ It also owns the template-building vocabulary every metric definition
 ``CATEGORY_MATCH`` and ``CATEGORY_OR_LOG``.
 
 Imports stay one-directional: this module raises the registry's `InvalidMetricQuery` (from
-`plugin_metrics_sql`) and never imports `plugin_metrics`, which calls
+`plugin_metric_errors`) and never imports `plugin_metrics`, which calls
 `validate_logql_template` for logql specs.
 """
 
@@ -38,7 +37,7 @@ from __future__ import annotations
 
 from base.api_contracts.agent_contract import SUBSCRIPTION_HARNESSES, Harness
 from base.telemetry.loki_index_labels import EVENT_STREAM_SERVICE_NAME
-from base.telemetry.metrics.plugin_metrics_sql import InvalidMetricQuery
+from base.telemetry.metrics.plugin_metric_errors import InvalidMetricQuery
 
 HARNESS_ORDER: tuple[str, ...] = tuple(h.value for h in Harness)
 SUBSCRIPTION_HARNESS_RE = "|".join(SUBSCRIPTION_HARNESSES)

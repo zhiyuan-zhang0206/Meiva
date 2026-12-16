@@ -21,7 +21,7 @@ from base.telemetry.metrics.core import (
 from base.telemetry.metrics.plugin_metrics import (
     DuplicateMetric,
     MetricSpec,
-    validate_spec_sql,
+    validate_spec_queries,
 )
 
 # Definition modules collected (in registration order across modules). The
@@ -43,13 +43,13 @@ CORE_DEFINITION_MODULES: tuple[ModuleType, ...] = (
 def validate_core_metric(spec: MetricSpec) -> MetricSpec:
     """One core metric (first-party observability surface) as the registry holds it.
 
-    Query safety for every template (``validate_spec_sql`` — the same checks
+    Query safety for every template (``validate_spec_queries`` — the same checks
     plugin metrics go through); the ``plugin`` field is ``core``.
 
     Raises:
         InvalidMetricQuery: any template failed validation.
     """
-    validate_spec_sql(spec)
+    validate_spec_queries(spec)
     return spec.model_copy(update={"plugin": "core"})
 
 

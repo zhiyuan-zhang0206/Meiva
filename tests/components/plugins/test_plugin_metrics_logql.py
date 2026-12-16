@@ -98,13 +98,6 @@ def _assert_no_dashboard_panel_overlap(panels: list[dict[str, Any]]) -> None:
             )
 
 
-def _assert_sql_panel_matches_spec(panel: dict[str, Any], expected: list[str]) -> None:
-    targets = panel["targets"]
-    assert panel["datasource"] == {"type": "postgres", "uid": "ops"}
-    assert [target["rawSql"] for target in targets] == expected
-    assert all("queryType" not in target for target in targets)
-
-
 def _assert_promql_panel_matches_spec(
     panel: dict[str, Any], spec: MetricSpec, expected: list[str]
 ) -> None:
@@ -139,9 +132,7 @@ def _assert_loki_panel_matches_spec(
 
 def _assert_dashboard_panel_matches_spec(panel: dict[str, Any], spec: MetricSpec) -> None:
     expected = render_targets(spec)
-    if spec.query_type == "sql":
-        _assert_sql_panel_matches_spec(panel, expected)
-    elif spec.query_type == "promql":
+    if spec.query_type == "promql":
         _assert_promql_panel_matches_spec(panel, spec, expected)
     else:
         _assert_loki_panel_matches_spec(panel, spec, expected)

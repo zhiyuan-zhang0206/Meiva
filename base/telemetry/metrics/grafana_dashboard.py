@@ -55,8 +55,7 @@ _DEFAULT_RANGE = {"from": "now-24h", "to": "now"}
 
 _LOKI = {"type": "loki", "uid": "loki"}
 _PROMETHEUS = {"type": "prometheus", "uid": "prometheus"}
-_POSTGRES = {"type": "postgres", "uid": "ops"}
-_DATASOURCE = {"logql": _LOKI, "promql": _PROMETHEUS, "sql": _POSTGRES}
+_DATASOURCE = {"logql": _LOKI, "promql": _PROMETHEUS}
 
 
 class DashboardRenderError(Exception):
@@ -292,26 +291,15 @@ def _is_instant(spec: MetricSpec, first_query: str) -> bool:
 def _targets(spec: MetricSpec) -> list[dict[str, object]]:
     rendered = render_targets(spec)
     names = spec.target_names
-    if spec.query_type != "sql" and names is None:
+    if names is None:
         raise DashboardRenderError(
             f"metric {spec.name!r} renders {spec.query_type} targets but has no target_names"
         )
     targets: list[dict[str, object]] = []
     for index, expr in enumerate(rendered):
         ref_id = chr(ord("A") + index)
-        legend = None if names is None else names[index]
-        if spec.query_type == "sql":
-            targets.append(
-                {
-                    "datasource": dict(_POSTGRES),
-                    "editorMode": "code",
-                    "format": "table",
-                    "rawSql": expr,
-                    "refId": ref_id,
-                    "sql": {"columns": [], "groupBy": [], "orderBy": []},
-                }
-            )
-        elif spec.query_type == "promql":
+        legend = names[index]
+        if spec.query_type == "promql":
             target: dict[str, object] = {
                 "datasource": dict(_PROMETHEUS),
                 "editorMode": "code",

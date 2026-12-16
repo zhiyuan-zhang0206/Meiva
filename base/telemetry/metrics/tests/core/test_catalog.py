@@ -15,6 +15,8 @@ from base.telemetry.metrics.plugin_metrics import (
     render_query,
 )
 
+_TURN_COUNT = 'sum(count_over_time({service_name="unknown_service", event_name={event_name}} | json [$__range]))'
+
 
 def _spec(
     name: str = "core_test",
@@ -23,16 +25,16 @@ def _spec(
     targets: list[str] | None = None,
     output: list[OutputSurface] | None = None,
 ) -> MetricSpec:
-    query = query or (
-        "SELECT count(*) AS n FROM agents_meta WHERE event_name = 'turn_end' AND category = 'telemetry'"
-    )
+    query = query or _TURN_COUNT
     return MetricSpec(
         name=name,
         title="Core Test",
         event_name="turn_end",
         category="telemetry",
         query=query,
+        query_type="logql",
         targets=targets,
+        target_names=["n", *(f"t{index}" for index, _ in enumerate(targets or []))],
         output=["grafana"] if output is None else output,
     )
 
@@ -49,30 +51,13 @@ def test_collect_core_metrics_rejects_duplicates() -> None:
         catalog.collect_core_metrics((module,))
 
 
-def test_validate_core_metric_validates_sql_like_plugins() -> None:
-    # unknown function -> rejected at admission time (same validator as plugins)
-    with pytest.raises(InvalidMetricQuery, match="not on the whitelist"):
-        catalog.validate_core_metric(
-            _spec(name="core_bad", query="SELECT version() FROM agents_meta")
-        )
-    # multi-target specs are validated per target
-    with pytest.raises(InvalidMetricQuery, match="not on the whitelist"):
+def test_validate_core_metric_validates_every_target_like_plugins() -> None:
+    # multi-target specs are validated per target, with the same validator as plugins
+    with pytest.raises(InvalidMetricQuery, match="stream"):
         catalog.validate_core_metric(
             _spec(
                 name="core_bad_target",
-                targets=["SELECT pg_sleep(1)"],
-            )
-        )
-
-
-def test_validate_core_metric_agent_placeholder_rule() -> None:
-    # The template era is over (an earlier task PR C): {{agent_id}} in a SQL query
-    # is rejected outright.
-    with pytest.raises(InvalidMetricQuery, match="template placeholders"):
-        catalog.validate_core_metric(
-            _spec(
-                name="core_agent",
-                query="SELECT count(*) FROM agents_meta WHERE {{agent_id}}",
+                targets=['sum(count_over_time({job="other"} | json [$__range]))'],
             )
         )
 
@@ -120,7 +105,7 @@ def _logql_spec(name: str = "core_loki", **overrides: Any) -> MetricSpec:
 
 def test_validate_core_metric_validates_logql() -> None:
     """LogQL templates are validated against the stream-selector / | json /
-    placeholder contract, not the SQL whitelist."""
+    placeholder contract."""
     with pytest.raises(InvalidMetricQuery, match="stream"):
         catalog.validate_core_metric(
             _logql_spec(
