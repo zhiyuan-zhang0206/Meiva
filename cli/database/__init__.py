@@ -1,4 +1,4 @@
-"""Operator database composition, without a process-wide exemption switch."""
+"""The operator command's event pipeline owner and the parsed-command accessors."""
 
 from __future__ import annotations
 
@@ -6,132 +6,20 @@ import argparse
 import random
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from threading import Lock
-from typing import TYPE_CHECKING, NoReturn
 
 from base.cluster.machine import MachineIdentityReader
 from base.host.boundary.options import attribute, options
-from base.host.exit_codes import hard_exit
 from base.telemetry import DrainResult, EventPipeline
 
-if TYPE_CHECKING:
-    from base.cluster.dataplane.direct_url import ClusterDirectUrl
-    from base.db import Database
-    from base.db.code_version_gate import ProcessDbGate
-    from base.db.config import DbConfig
-
 __all__ = [
-    "OpenDatabase",
-    "OperatorDatabaseFactory",
     "OperatorEventPipeline",
-    "database_factory_of",
-    "open_operator_database",
-    "operator_database_factory",
     "operator_event_pipeline",
     "pipeline_owner_of",
     "producer_of",
 ]
-
-# meiva:note
-# `open_database(config, gate, direct_url)`: builds one handle. The types are imported for the
-# checker only, because `meiva --help` must not load the configuration chain.
-type OpenDatabase = Callable[[DbConfig, ProcessDbGate, ClusterDirectUrl], Database]
-
-
-class OperatorDatabaseFactory:
-    """One operator gate for normal handles and URL-specific recovery handles."""
-
-    def __init__(
-        self,
-        *,
-        local_host: Callable[[], str],
-        home: Path,
-        open_database: OpenDatabase,
-    ) -> None:
-        self._local_host = local_host
-        self._home = home
-        self._open_database = open_database
-        self._lock = Lock()
-        self._gate: ProcessDbGate | None = None
-        self._adopted_url: str | None = None
-
-    def adopt_login(self, db_url: str) -> None:
-        """Dial `db_url` (the gateway login of a just-born or just-admitted generation) from now on.
-
-        A start that births the database authority runs its boot before the ledger exists, so the
-        process holds no login until the data-plane step has made one. Every handle this factory
-        gives out afterwards, and the command's event writer built on it, dials the adopted URL;
-        handles given out earlier keep the URL they were built with.
-
-        The transition happens once: adopting the URL already adopted is a no-op, a different one
-        raises, because a process whose login changes twice has lost track of which generation it
-        acts as."""
-        if self._adopted_url is not None and self._adopted_url != db_url:
-            raise RuntimeError("this operator process already adopted a different gateway login")
-        self._adopted_url = db_url
-
-    def db_url(self) -> str:
-        """The access URL a handle from this factory dials: the adopted login, else the settings'."""
-        return self._config().db_url
-
-    def _config(self) -> DbConfig:
-        from base.db.config import db_config_from_settings
-
-        config = db_config_from_settings()
-        if self._adopted_url is None:
-            return config
-        return replace(config, db_url=self._adopted_url)
-
-    def _admission_gate(self) -> ProcessDbGate:
-        from base.db.code_version_gate import ProcessDbGate
-
-        with self._lock:
-            if self._gate is None:
-                self._gate = ProcessDbGate(
-                    version=_unavailable_version, process="cli", exempt=True, end_process=hard_exit
-                )
-        return self._gate
-
-    def __call__(self) -> Database:
-        return self._open(self._config())
-
-    def for_url(self, url: str) -> Database:
-        return self._open(replace(self._config(), db_url=url))
-
-    def _open(self, config: DbConfig) -> Database:
-        from base.cluster.dataplane.direct_url import ClusterDirectUrl
-
-        return self._open_database(
-            config,
-            self._admission_gate(),
-            ClusterDirectUrl(self._local_host, home=self._home),
-        )
-
-
-def _unavailable_version() -> NoReturn:
-    raise RuntimeError("an exempt operator database must not resolve a code version")
-
-
-def open_operator_database(
-    config: DbConfig, gate: ProcessDbGate, direct_url: ClusterDirectUrl
-) -> Database:
-    """The real handle: a `Database` over `config`, admitted by the operator `gate`."""
-    from base.db import Database
-
-    return Database(config, gate=gate, direct_url=direct_url)
-
-
-def operator_database_factory(
-    *,
-    local_host: Callable[[], str],
-    home: Path,
-    open_database: OpenDatabase,
-) -> OperatorDatabaseFactory:
-    """Construct without configuration or Git; each handle reads live settings."""
-    return OperatorDatabaseFactory(local_host=local_host, home=home, open_database=open_database)
 
 
 class OperatorEventPipeline:
@@ -292,13 +180,6 @@ def operator_event_pipeline(
         otlp_endpoint=otlp_endpoint,
         rng=rng,
     )
-
-
-# meiva:note
-# The database factory `cli.main` bound to the parsed command (`args.database_factory`), as the
-# class it is.
-def database_factory_of(args: argparse.Namespace) -> OperatorDatabaseFactory:
-    return attribute(args, "database_factory", OperatorDatabaseFactory)
 
 
 @dataclass(frozen=True)
