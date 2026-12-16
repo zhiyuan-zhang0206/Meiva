@@ -2,9 +2,9 @@ exports = ["activity.py", "external_http.py", "external_mcp_bridge.py", "externa
 
 [uses]
 "activity.py" = ["runtime_overrides.py", "usage_ledger.py"]
-"external_host_state.py" = ["external_http.py", "external_mcp_ops.py"]
-"external_http.py" = ["operator_contracts.py"]
-"external_mcp_bridge.py" = ["external_host_state.py", "external_http.py", "external_mcp_ops.py", "external_oauth.py"]
+"external_host_state.py" = ["external_http.py", "external_mcp_ops.py", "quote_admission.py"]
+"external_http.py" = ["operator_contracts.py", "quote_admission.py"]
+"external_mcp_bridge.py" = ["external_host_state.py", "external_http.py", "external_mcp_ops.py", "external_oauth.py", "quote_admission.py"]
 "file_routes.py" = ["linked_reply.py", "operator_contracts.py", "quote_admission.py"]
 "prior_timeline.py" = ["operator_contracts.py"]
 "questions.py" = ["operator_contracts.py"]

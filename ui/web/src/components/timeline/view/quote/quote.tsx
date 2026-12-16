@@ -74,8 +74,7 @@ export function quoteFromRange(range: Range, scope: Element, items: readonly Bac
   const item = items.find((candidate) => candidate.item_id === row?.getAttribute("data-item-id"));
   if (!item || item.partial || (item.runtimeSeq && !item.runtimeQuoteEligible)) return null;
   if (!["inbound_chat", "agent_chat", "agent_code", "agent_reasoning", "code_output", "system_marker"].includes(item.kind)) return null;
-  if (typeof agentId === "string" && (!item.runtimeQuoteEligible ||
-      (item.kind !== "inbound_chat" && item.kind !== "agent_chat"))) return null;
+  if (typeof agentId === "string" && item.runtimeQuoteEligible === false) return null;
   const text = selectionMarkdown(range, body);
   if (!text) return null;
   // meiva:note

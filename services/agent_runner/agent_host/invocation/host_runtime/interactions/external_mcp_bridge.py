@@ -72,6 +72,7 @@ from .external_mcp_ops import (
     memory_search as ops_memory_search,
 )
 from .external_oauth import HostOAuthMixin, assert_oauth_principal_claim
+from .quote_admission import format_external_inbox_content
 
 
 def _spawn_op_key(allocate_uuid: Callable[[], UUID], prefix: str) -> str:
@@ -345,7 +346,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
                     "id": i.id,
                     "from_principal": i.from_principal,
                     "from_alias": i.from_alias,
-                    "content": i.content,
+                    "content": format_external_inbox_content(i.content, i.quote_json),
                     "operation_key": i.operation_key,
                     "created_at": i.created_at,
                     "acked_at": i.acked_at,

@@ -47,7 +47,7 @@ def test_v10_to_v11_migration_and_external_steps_roundtrip(tmp_path: Path) -> No
     db_path = state_dir / "host.db"
     _seed_v10_db(db_path)
 
-    assert HOST_SCHEMA_VERSION == 11
+    assert HOST_SCHEMA_VERSION == 12
     _ = ensure_host_db(state_dir, applied_at="2026-12-15T12:00:00Z")
     _ = ensure_host_db(state_dir, applied_at="2026-12-15T12:05:00Z")
 
@@ -56,7 +56,7 @@ def test_v10_to_v11_migration_and_external_steps_roundtrip(tmp_path: Path) -> No
     with host_db_connection(db_path) as conn:
         assert conn.execute(
             "SELECT version FROM schema_migrations ORDER BY version"
-        ).fetchall() == [(10,), (11,)]
+        ).fetchall() == [(10,), (HOST_SCHEMA_VERSION,)]
         assert store.read_steps(conn, agent_uuid) == EMPTY_STEPS
 
         snap1 = store.write_steps(

@@ -13,6 +13,7 @@ from uuid import UUID
 from pydantic import TypeAdapter
 
 from base.agents.inbox.host_write import OperationKey
+from base.agents.messages.quote import quoted_context
 from base.api_contracts.live_chat import (
     MAX_WATCH_EVENTS,
     LiveChatEvent,
@@ -46,6 +47,7 @@ from .operator_contracts import (
     OperatorTimelinePage,
     operator_json,
 )
+from .quote_admission import check_external_send_quote, parse_external_quote
 
 _WATCH_SECONDS = 3.0
 _RETAINED_EVENTS = 2 * MAX_WATCH_EVENTS
@@ -199,10 +201,7 @@ def _parse_prefixed_int(turn_key: str, prefix: str) -> int | None:
     if not turn_key.startswith(prefix):
         return None
     suffix = turn_key.removeprefix(prefix)
-    if suffix.isdigit():
-        val = int(suffix)
-        return val if val >= 1 else None
-    return None
+    return int(suffix) if suffix.isdigit() and int(suffix) >= 1 else None
 
 
 def _resolve_inbox_target(
@@ -332,6 +331,8 @@ def _build_inbox_timeline_entry(
         entry["input_origin"] = record.from_principal
         if record.from_alias is not None and record.from_alias > 0:
             entry["input_sender_alias"] = str(record.from_alias)
+    if (parsed_quote := parse_external_quote(record.quote_json)) is not None:
+        entry["quote"] = parsed_quote.model_dump(mode="json")
     if attached:
         entry.update(_work_span_fields(attached, active=is_running))
     return entry
@@ -384,25 +385,13 @@ def external_timeline_entries(
 ) -> tuple[list[dict[str, object]], dict[int, int]]:
     inbox_rows = object_sequence(
         conn.execute(
-            """
-            SELECT id, agent_uuid, from_principal, from_alias, content,
-                   operation_key, created_at, acked_at
-            FROM external_agent_inbox
-            WHERE agent_uuid = ?
-            ORDER BY id ASC
-            """,
+            "SELECT id, agent_uuid, from_principal, from_alias, content, operation_key, created_at, acked_at, quote_json FROM external_agent_inbox WHERE agent_uuid = ? ORDER BY id ASC",
             (agent_uuid,),
         ).fetchall()
     )
     reply_rows = object_sequence(
         conn.execute(
-            """
-            SELECT id, agent_uuid, inbox_id, content, reply_key,
-                   created_at, suggestions_json, read_at
-            FROM external_agent_replies
-            WHERE agent_uuid = ?
-            ORDER BY id ASC
-            """,
+            "SELECT id, agent_uuid, inbox_id, content, reply_key, created_at, suggestions_json, read_at FROM external_agent_replies WHERE agent_uuid = ? ORDER BY id ASC",
             (agent_uuid,),
         ).fetchall()
     )
@@ -690,9 +679,17 @@ async def handle_external_http_action(
             raise ValueError("operator input targets a different Agent")
         op_key = OperationKey(msg.operation_key).value
         now_iso = bridge.now_iso()
+        quote_json = msg.quote.model_dump_json() if msg.quote is not None else None
 
-        def enqueue() -> tuple[int, int, bool]:
+        def enqueue() -> tuple[int, int, bool] | None:
             with bridge.open_db() as conn:
+                if msg.quote is not None:
+                    entries_before, id_map_before = external_timeline_entries(conn, ext.uuid)
+                    checked = check_external_send_quote(
+                        conn, entries_before, id_map_before, ext.uuid, op_key, msg.quote
+                    )
+                    if checked is None or isinstance(checked, tuple):
+                        return checked
                 item, inserted = bridge.store.enqueue_inbox(
                     conn,
                     agent_uuid=ext.uuid,
@@ -701,18 +698,24 @@ async def handle_external_http_action(
                     content=msg.content,
                     operation_key=op_key,
                     now=now_iso,
+                    quote_json=quote_json,
                 )
                 _, id_map = external_timeline_entries(conn, ext.uuid)
             return item.id, id_map.get(item.id, item.id), inserted
 
-        db_id, seq_id, inserted = await asyncio.to_thread(enqueue)
+        result = await asyncio.to_thread(enqueue)
+        if result is None:
+            return operator_json(
+                409, {"code": "quote_unavailable", "error": "The quoted message is unavailable"}
+            )
+        db_id, seq_id, inserted = result
         if inserted:
             _publish_inbox_event(
                 bridge,
                 ext,
                 db_inbox_id=db_id,
                 from_principal="user",
-                content=msg.content,
+                content=quoted_context(msg.content, msg.quote),
                 operation_key=op_key,
                 created_at=now_iso,
             )

@@ -18,6 +18,7 @@ from base.api_contracts.question import (
     QuestionType,
     TextQuestion,
 )
+from base.db.sqlite.write import write_transaction
 from base.host.boundary.untyped import object_sequence
 from services.agent_runner.agent_host.invocation.host_runtime.host_db.external_agents import (
     AmbiguousAgentAliasError,
@@ -33,6 +34,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.host_db.outbox imp
 )
 from services.agent_runner.agent_host.invocation.host_runtime.host_db.schema import (
     HOST_SCHEMA_VERSION,
+    ensure_host_schema,
 )
 
 
@@ -271,7 +273,7 @@ def test_v2_to_v3_migration_adds_reply_columns_and_question_tables(tmp_path: Pat
     agent_uuid = str(UUID("0190a000-0000-7000-8000-000000009010"))
     _create_legacy_v2_db(db_path, agent_uuid)
 
-    assert HOST_SCHEMA_VERSION == 11
+    assert HOST_SCHEMA_VERSION == 12
     assert ensure_host_db(state_dir, applied_at="2026-12-15T12:00:00Z") == db_path
     assert ensure_host_db(state_dir, applied_at="2026-12-15T12:05:00Z") == db_path
 
@@ -710,3 +712,83 @@ def test_principal_identity_binding_upsert_and_lookup(tmp_path: Path) -> None:
             conn, principal="oauth:client-1", agent_uuid="uuid-2", now="2026-12-15T12:05:00Z"
         )
         assert store.get_principal_identity(conn, "oauth:client-1") == "uuid-2"
+
+
+def test_v11_to_v12_migration_adds_inbox_quote_json_and_syncs(tmp_path: Path) -> None:
+    db_a = tmp_path / "a.db"
+    db_b = ensure_host_db(tmp_path / "b")
+    with write_transaction(db_a, darwin=False, timeout_s=5.0) as conn:
+        _ = conn.execute(
+            "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL) STRICT"
+        )
+        _ = conn.execute(
+            "INSERT INTO schema_migrations(version, applied_at) VALUES (11, '2026-12-15T00:00:00Z')"
+        )
+        _ = conn.execute(
+            """
+            CREATE TABLE external_agent_inbox (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                agent_uuid TEXT NOT NULL,
+                from_principal TEXT NOT NULL,
+                from_alias INTEGER,
+                content TEXT NOT NULL,
+                operation_key TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                acked_at TEXT,
+                UNIQUE(agent_uuid, operation_key)
+            ) STRICT
+            """
+        )
+        version = ensure_host_schema(conn, applied_at="2026-12-16T00:00:00Z")
+        assert version == HOST_SCHEMA_VERSION == 12
+        cols: set[str] = set()
+        for row in object_sequence(
+            conn.execute("SELECT name FROM pragma_table_info('external_agent_inbox')").fetchall()
+        ):
+            match row:
+                case (str() as name,):
+                    cols.add(name)
+                case _:
+                    pass
+        assert "quote_json" in cols
+
+    store = ExternalAgentStore()
+    quote_json = (
+        '{"source_item_id":"host-live:ext-q-1:0:1:1","role":"assistant","text":"Earlier reply"}'
+    )
+    with host_db_connection(db_a) as conn_a:
+        ext = store.claim_identity(
+            conn_a,
+            client_name="claude-quote",
+            label="Duet",
+            harness="claude_duet",
+            connected_host="mini",
+            now="2026-12-16T00:00:00Z",
+            allocate_uuid=lambda: "ext-q-1",
+            used_aliases=set(),
+        )
+        item, created = store.enqueue_inbox(
+            conn_a,
+            agent_uuid=ext.uuid,
+            from_principal="user",
+            from_alias=None,
+            content="Follow up",
+            operation_key="op-quote-1",
+            now="2026-12-16T00:01:00Z",
+            quote_json=quote_json,
+        )
+        assert created is True
+        assert item.quote_json == quote_json
+        events, latest_seq = read_outbox_since(conn_a, since_seq=0, limit=50)
+
+    with host_db_connection(db_b) as conn_b:
+        _ = apply_peer_sync_batch(
+            conn_b,
+            peer_host="mini",
+            events=events,
+            latest_seq=latest_seq,
+            observed_at="2026-12-16T00:02:00Z",
+        )
+        synced_items = store.read_inbox(conn_b, ext.uuid, unread_only=False)
+        assert len(synced_items) == 1
+        assert synced_items[0].quote_json == quote_json

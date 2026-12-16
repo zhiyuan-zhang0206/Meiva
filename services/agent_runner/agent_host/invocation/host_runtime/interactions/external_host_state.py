@@ -48,6 +48,7 @@ from ..peer.listener import PeerRoute
 from ..peer.peer_worker import PeerWorker
 from .external_http import ExternalWatch, format_utc
 from .external_mcp_ops import run_schedule_loop_once
+from .quote_admission import format_external_inbox_content
 
 _log = logging.getLogger(__name__)
 
@@ -759,7 +760,7 @@ class HostSyncMixin:
                 "agent_alias": None if ext is None else ext.alias,
                 "from_principal": item.from_principal,
                 "from_alias": item.from_alias,
-                "content": item.content,
+                "content": format_external_inbox_content(item.content, item.quote_json),
                 "operation_key": item.operation_key,
                 "created_at": item.created_at,
             }
