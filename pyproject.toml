@@ -888,6 +888,9 @@ root = "scripts/ci/pull_requests/tests"
 root = "scripts/ci/tests"
 
 [[tool.pyright.executionEnvironments]]
+root = "scripts/host_ops/onboarding/tests"
+
+[[tool.pyright.executionEnvironments]]
 root = "scripts/host_ops/release/tests"
 
 [[tool.pyright.executionEnvironments]]

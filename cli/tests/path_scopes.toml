@@ -2,6 +2,7 @@
 # directory itself, otherwise the test files named here (tests/fixtures/path_scopes.py).
 "cli.database.tests.cli_tests" = [
     "test_cli_groups.py",
+    "test_lite_verbs.py",
     "test_logs_rotate.py",
     "test_main_dispatch.py",
     "test_main_log_init.py",
@@ -16,10 +17,12 @@
 "meiva.tests.fixtures.sdk" = [
     "bootstrap/test_checkout_guard.py",
     "bootstrap/test_dotenv_boot_launcher_context_cli.py",
+    "extensions/test_memory_cmd.py",
     "extensions/test_mirror_profile.py",
     "extensions/test_settings_failure.py",
     "extensions/test_skill_install.py",
     "test_cli_groups.py",
+    "test_lite_verbs.py",
     "test_logs_rotate.py",
     "test_main_dispatch.py",
     "test_main_log_init.py",
