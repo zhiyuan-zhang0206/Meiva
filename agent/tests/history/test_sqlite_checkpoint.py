@@ -379,7 +379,7 @@ def test_frozen_absences_require_exact_read_only_evidence(tmp_path: Path, failur
             assert restored is not None and restored.checkpoint["channel_values"] == {
                 "messages": [message]
             }
-            assert data.execute("SELECT count(*) FROM native_checkpoint_blobs").fetchone() == (1,)
+            assert data.execute("SELECT count() FROM native_checkpoint_blobs").fetchone() == (1,)
         elif failure in {"proof_changed", "source_changed", "now_present"}:
             with pytest.raises(NativeAbsenceProofError, match=r"differ|conflicts"):
                 _ = read_frozen_native_checkpoint(data, proof, expected=expected)

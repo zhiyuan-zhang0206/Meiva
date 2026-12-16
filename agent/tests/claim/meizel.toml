@@ -1,1 +1,3 @@
 [uses]
+"test_claim_compact.py" = ["claim_status_support.py"]
+"test_claim_compact_failure.py" = ["claim_status_support.py"]
