@@ -11,7 +11,6 @@ _INVENTORY: dict[str, str] = {
     "meiva/self/__init__.py::compact": "local",
     "meiva/skills/__init__.py::_record_skill_invoked": "local",
     "base/agents/birth/transaction.py::record_birth_event": "local",
-    "services/desktop/computer/session.py::emit_audit_event": "local",
     "base/agents/inbox/chat_delivery.py::insert_chat_inbound_in_transaction": "local",
     "base/agents/inbox/insert.py::insert_inbound_message_in_transaction": "local",
     "base/agents/inbox/insert.py::insert_spawn_prompt_in_transaction": "local",
