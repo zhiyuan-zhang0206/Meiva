@@ -90,6 +90,13 @@ Both were checked on macbook-air, where the user had previously copied
 
 ## Not supported
 
+- **Cloud MCP clients** (`claude_duet`, `chatgpt`, and any other `/mcp` client
+  that runs in a vendor's cloud). They have no skill directory on a cluster
+  machine to publish into, and they cannot read the host's filesystem. They reach
+  Meiva only through `/mcp` (see [the remote MCP guide](external-mcp.md)) and pass
+  files by the Drive handoff in the sub-skill's
+  [file handoff protocol](../SKILL.md#cloud-personal-agent---cluster-file-handoff-protocol).
+  Every row in the matrix above is a local CLI or desktop app.
 - **Antigravity legacy global directory.** `~/.gemini/antigravity/skills/` is
   still read by the IDE as a compatibility path, but it is not where current
   releases point; Meiva writes the supported location only.
