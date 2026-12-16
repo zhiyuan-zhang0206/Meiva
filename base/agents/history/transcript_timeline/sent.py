@@ -144,8 +144,6 @@ class Found:
     scanned: int
 
 
-
-
 def load_sent_rows_with(
     agent_id: int,
     *,
@@ -181,18 +179,6 @@ def load_sent_rows_with(
         mine, key=lambda row: (row.created_at or datetime.min.replace(tzinfo=UTC), row.id)
     )
     return Found(ordered, scanned)
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def _matched_rows(
@@ -234,8 +220,6 @@ def _forget_beyond_reach(pending: dict[str, InputRow], found: Sequence[SentRow])
     for key, held in list(pending.items()):
         if held.stamp < oldest - CLAIM_EARLY:
             del pending[key]
-
-
 
 
 def _row(values: tuple[object, ...]) -> SentRow:

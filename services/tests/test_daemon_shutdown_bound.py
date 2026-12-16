@@ -270,9 +270,7 @@ def test_sigterm_bounded_exit_with_wedged_executor(tmp_path: Path, slug: str) ->
 
 
 @pytest.mark.parametrize("slug", sorted(_CASES.keys() - {"memory_search"}))
-def test_sigterm_during_health_detach_reaches_cleanup(
-    tmp_path: Path, slug: str
-) -> None:
+def test_sigterm_during_health_detach_reaches_cleanup(tmp_path: Path, slug: str) -> None:
     child = _spawn_child(tmp_path, slug, health_detach=True)
     try:
         port = next(

@@ -114,25 +114,3 @@ class MeivaWorker(BaseModel):
     active_shells_count: NonNegativeInt = 0
     active_schedules_count: NonNegativeInt = 0
     active_workers_count: NonNegativeInt = 0
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

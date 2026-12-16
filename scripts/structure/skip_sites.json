@@ -14,6 +14,9 @@
   "base/tests/test_qwen_live_smoke.py": [
     "skipif(not _LIVE_KEY)"
   ],
+  "cli/commands/extensions/tests/test_external_skills_adversarial.py": [
+    "skipif(not hasattr(Path, 'chmod'))"
+  ],
   "cli/commands/extensions/tests/test_mcp_install.py": [
     "skipif(shutil.which('uv') is None)",
     "skipif(shutil.which('uv') is None)"

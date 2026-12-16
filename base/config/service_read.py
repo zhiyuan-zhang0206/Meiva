@@ -332,4 +332,3 @@ def bootstrap_config_values(
     return authority.bootstrap_config_values(
         provider_key_envs=provider_key_envs, plugin_cluster_config=plugin_cluster_config
     )
-

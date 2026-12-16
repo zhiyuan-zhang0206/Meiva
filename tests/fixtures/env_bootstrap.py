@@ -451,11 +451,7 @@ for _provider_key_env in _TEST_PROVIDER_KEY_ENVS:
             *(f"{key}={os.environ[key]}" for key in _TEST_PROVIDER_KEY_ENVS),
             # Host binary selections are file-owned. Preserve an explicit test
             # override through Settings refresh without importing a real home.
-            *(
-                f"{key}={os.environ[key]}"
-                for key in ("MEIVA_PG_BIN_DIR",)
-                if key in os.environ
-            ),
+            *(f"{key}={os.environ[key]}" for key in ("MEIVA_PG_BIN_DIR",) if key in os.environ),
             f"MEIVA_TELEMETRY_OTLP_ENABLED={os.environ['MEIVA_TELEMETRY_OTLP_ENABLED']}",
             f"MEIVA_TELEMETRY_TEMPO_QUERY_URL={os.environ['MEIVA_TELEMETRY_TEMPO_QUERY_URL']}",
             f"MEIVA_TELEMETRY_TEMPO_ENDPOINT={os.environ['MEIVA_TELEMETRY_TEMPO_ENDPOINT']}",

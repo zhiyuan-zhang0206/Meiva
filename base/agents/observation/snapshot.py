@@ -204,19 +204,3 @@ def _model_of_pins(pins: Mapping[str, object], *, catalog: ModelCatalog) -> str 
     if not isinstance(pinned, str) or not pinned.strip():
         return None
     return resolve_available_model(pinned, models=catalog.models)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
