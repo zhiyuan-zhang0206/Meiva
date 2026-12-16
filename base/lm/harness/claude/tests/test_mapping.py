@@ -128,6 +128,50 @@ def test_rate_limit_maps_to_quota_signal() -> None:
     ]
 
 
+def test_rate_limit_maps_unified_windows_when_top_level_utilization_is_absent() -> None:
+    message = fake.RateLimitEvent(
+        rate_limit_info=fake.RateLimitInfo(
+            status="allowed",
+            utilization=None,
+            resets_at=1797861600,
+            rate_limit_type="seven_day",
+            raw={
+                "status": "allowed",
+                "resetsAt": 1797861600,
+                "rateLimitType": "seven_day",
+                "unifiedWindows": {
+                    "five_hour": {
+                        "utilization": 0.0,
+                        "resetsAt": 1797800000,
+                        "status": "allowed",
+                    },
+                    "seven_day": {
+                        "utilization": 0.02,
+                        "resetsAt": 1797861600,
+                        "status": "allowed",
+                    },
+                },
+            },
+        )
+    )
+    assert map_message(message, turn_id=None) == [
+        RateLimitObserved(
+            status="allowed",
+            utilization=0.0,
+            resets_at=1797800000,
+            rate_limit_type="five_hour",
+            session_id="session-1",
+        ),
+        RateLimitObserved(
+            status="allowed",
+            utilization=0.02,
+            resets_at=1797861600,
+            rate_limit_type="seven_day",
+            session_id="session-1",
+        ),
+    ]
+
+
 def test_result_fields_carry_usage_cost_and_denials() -> None:
     fields = parse_result(
         fake.ResultMessage(

@@ -106,6 +106,7 @@ class RateLimitInfo:
     resets_at: int | None = None
     rate_limit_type: str | None = None
     utilization: float | None = None
+    raw: dict[str, object] = field(default_factory=dict[str, object])
 
 
 @dataclass

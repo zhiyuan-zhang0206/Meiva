@@ -343,7 +343,33 @@ def _assert_inline_image(prompt: str, images: tuple[object, ...]) -> None:
 
 
 def _emit_rate_limits(prompt: str, session: str) -> None:
-    if prompt != "fixture quotas":
+    if prompt not in ("fixture quotas", "fixture unified quotas"):
+        return
+    if prompt == "fixture unified quotas":
+        _emit(
+            {
+                "type": "rate_limit_event",
+                "uuid": "fixture-unified",
+                "session_id": session,
+                "rate_limit_info": {
+                    "status": "allowed",
+                    "resetsAt": 1797861600,
+                    "rateLimitType": "seven_day",
+                    "unifiedWindows": {
+                        "five_hour": {
+                            "utilization": 0.15,
+                            "resetsAt": 1797800000,
+                            "status": "allowed",
+                        },
+                        "seven_day": {
+                            "utilization": 1.0,
+                            "resetsAt": 1797861600,
+                            "status": "rejected",
+                        },
+                    },
+                },
+            }
+        )
         return
     for session_id, limit, utilization in [
         ("different-session", "weekly", 1),
