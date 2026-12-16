@@ -19,7 +19,6 @@ __all__ = [
     "PrintServiceRows",
     "ProbeDataPlane",
     "ProbeLgtm",
-    "ProbeRedisBridge",
     "ReadGateway",
     "ReadHostResources",
     "ReadRelease",
@@ -34,7 +33,6 @@ _INFRA = "infra (pg/redis):"
 _INFRA_SKIPPED = "infra (pg/redis): skipped (agent-runner uses central node)"
 _HOST = "host (live cpu/memory/disk):"
 _LGTM = "lgtm (observability backend):"
-_REDIS_BRIDGE = "redis bridge (private-network ingress):"
 
 
 # meiva:note
@@ -91,12 +89,6 @@ class ProbeLgtm: ...
 
 
 # meiva:note
-# Print the private-network relay's end-to-end PING.
-@dataclass(frozen=True)
-class ProbeRedisBridge: ...
-
-
-# meiva:note
 # Print the prod source checkout's branch state, when it is not on `main`.
 @dataclass(frozen=True)
 class ReadSourceDrift: ...
@@ -122,7 +114,6 @@ StatusStep = (
     | ProbeDataPlane
     | ReadHostResources
     | ProbeLgtm
-    | ProbeRedisBridge
     | ReadSourceDrift
     | ReadRelease
     | ReadGateway
@@ -130,8 +121,8 @@ StatusStep = (
 
 
 # meiva:note
-# The sections for this host. A pure agent-runner has no local pg/redis and no relay
-# to report; the host reading and the release always show; the lgtm section shows only
+# The sections for this host. A pure agent-runner has no local pg/redis to report; the
+# host reading and the release always show; the lgtm section shows only
 # on the designated host (a host singleton, so the marker, not the role, decides).
 def plan_status(facts: StatusFacts) -> tuple[StatusStep, ...]:
     runner_only = (
@@ -150,8 +141,6 @@ def plan_status(facts: StatusFacts) -> tuple[StatusStep, ...]:
     steps += [PrintLines(("", _HOST)), ReadHostResources()]
     if facts.lgtm_host:
         steps += [PrintLines(("", _LGTM)), ProbeLgtm()]
-    if not runner_only:
-        steps += [PrintLines(("", _REDIS_BRIDGE)), ProbeRedisBridge()]
     if facts.roles:
         steps.append(ReadSourceDrift())
     steps += [PrintLines(("",)), ReadRelease(facts.repo), ReadGateway()]

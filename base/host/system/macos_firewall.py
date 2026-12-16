@@ -339,9 +339,7 @@ FIREWALL_MANIFEST: tuple[ManifestEntry, ...] = (
         "Accepts Postgres clients when the Homebrew binary is active",
     ),
     # Redis always binds loopback-only, so it serves no off-box port
-    # and needs no ALF rule. The private-network :6380 listener is the
-    # `redis-bridge` unit running as `/usr/bin/python3 relay.py`; that
-    # Apple-signed built-in interpreter is auto-allowed and needs no manifest entry.
+    # and needs no ALF rule.
     ManifestEntry(
         "pgbouncer",
         (

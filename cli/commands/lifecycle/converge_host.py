@@ -69,7 +69,6 @@ from cli.commands.converge.plans.split_host_checks import (
     probes_cross_machine_transfer,
     requires_github_pr,
 )
-from cli.commands.converge.redis_bridge import retire_launchd_redis_bridge
 from cli.commands.converge.runner import (
     record_incomplete as record_incomplete,
 )
@@ -474,15 +473,6 @@ CONVERGE_STEPS: tuple[ConvergeStep, ...] = (
             "root runs the data plane listens where it was launched, so the rewrite would point "
             "every new process at a port nothing serves until a full stop and start"
         ),
-    ),
-    # Redis itself stays loopback-only. The off-box relay is the root-supervised
-    # `redis-bridge` unit; this step only removes the standalone launchd job and
-    # installed copy an earlier layout left, so one supervisor owns the listener.
-    ConvergeStep(
-        "retire the standalone Redis bridge LaunchAgent",
-        retire_launchd_redis_bridge,
-        roles=frozenset({"gateway"}),
-        host_global=True,
     ),
     # The frontend session (and its `npm run build`) runs on gateway hosts, so
     # the guard gates exactly the hosts whose bundle could go stale.

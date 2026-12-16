@@ -12,7 +12,6 @@ from cli.commands.lifecycle.status.plan import (
     PrintServiceRows,
     ProbeDataPlane,
     ProbeLgtm,
-    ProbeRedisBridge,
     ReadGateway,
     ReadHostResources,
     ReadRelease,
@@ -68,8 +67,6 @@ def test_a_gateway_host_prints_every_section_in_order() -> None:
         ProbeDataPlane(),
         PrintLines(("", "host (live cpu/memory/disk):")),
         ReadHostResources(),
-        PrintLines(("", "redis bridge (private-network ingress):")),
-        ProbeRedisBridge(),
         ReadSourceDrift(),
         PrintLines(("",)),
         ReadRelease("/repo"),
@@ -77,13 +74,11 @@ def test_a_gateway_host_prints_every_section_in_order() -> None:
     )
 
 
-def test_a_pure_agent_runner_has_no_local_data_plane_and_no_relay_to_report() -> None:
+def test_a_pure_agent_runner_has_no_local_data_plane_to_report() -> None:
     plan = plan_status(_facts(frozenset({"agent-runner"})))
 
     assert PrintLines(("", "infra (pg/redis): skipped (agent-runner uses central node)")) in plan
     assert ProbeDataPlane() not in plan
-    assert ProbeRedisBridge() not in plan
-    assert PrintLines(("", "redis bridge (private-network ingress):")) not in plan
     # meiva:note
     # The host reading, the drift check and the release still show.
     assert ReadHostResources() in plan
@@ -95,14 +90,12 @@ def test_a_single_box_serving_gateway_and_agent_runner_keeps_the_data_plane() ->
     plan = plan_status(_facts(frozenset({"gateway", "agent-runner"})))
 
     assert ProbeDataPlane() in plan
-    assert ProbeRedisBridge() in plan
 
 
 def test_a_station_only_host_is_not_a_runner_only_host() -> None:
     plan = plan_status(_facts(frozenset({"observability-station"})))
 
     assert ProbeDataPlane() in plan
-    assert ProbeRedisBridge() in plan
 
 
 def test_an_unresolved_role_shows_the_data_plane_but_skips_the_drift_check() -> None:
@@ -110,7 +103,6 @@ def test_an_unresolved_role_shows_the_data_plane_but_skips_the_drift_check() -> 
 
     assert plan[0] == PrintLines(("[meiva status] cwd = /repo  roles = unknown", ""))
     assert ProbeDataPlane() in plan
-    assert ProbeRedisBridge() in plan
     assert ReadSourceDrift() not in plan
 
 
@@ -121,9 +113,9 @@ def test_the_lgtm_section_shows_only_on_the_designated_host() -> None:
     assert ProbeLgtm() in on
     assert ProbeLgtm() not in off
     # meiva:note
-    # It sits between the host reading and the relay.
+    # It sits between the host reading and the drift check.
     assert _kinds(on).index("ProbeLgtm") > _kinds(on).index("ReadHostResources")
-    assert _kinds(on).index("ProbeLgtm") < _kinds(on).index("ProbeRedisBridge")
+    assert _kinds(on).index("ProbeLgtm") < _kinds(on).index("ReadSourceDrift")
 
 
 def test_the_lgtm_section_shows_on_a_pure_agent_runner_when_it_is_the_designated_host() -> None:

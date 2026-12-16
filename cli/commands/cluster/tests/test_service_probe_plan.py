@@ -15,8 +15,6 @@ from cli.commands.cluster.plans.service_probe_plan import (
     ProbeOutcome,
     RosterGate,
     Unavailable,
-    bridge_failure,
-    expects_redis_bridge,
     failing_services,
     launch_scope,
     sessions_to_probe,
@@ -85,30 +83,3 @@ def test_a_failing_probe_carries_the_fact_that_failed() -> None:
 def test_nothing_failing_is_an_empty_tuple() -> None:
     assert failing_services([]) == ()
     assert failing_services([ProbeOutcome("gateway", True, "ready")]) == ()
-
-
-def test_only_a_gateway_host_has_a_redis_bridge_to_certify() -> None:
-    assert expects_redis_bridge(frozenset({"gateway"}))
-    assert expects_redis_bridge(frozenset({"gateway", "agent-runner"}))
-    assert not expects_redis_bridge(frozenset({"agent-runner"}))
-    assert not expects_redis_bridge(None)
-
-
-def test_a_relay_whose_ping_path_is_dead_is_reported_even_when_its_process_is_up() -> None:
-    assert (
-        bridge_failure(
-            required=True, serving=False, endpoint="10.64.0.7:6380", detail="connection refused"
-        )
-        == "Redis bridge 10.64.0.7:6380 failed authenticated PING (connection refused)"
-    )
-
-
-def test_a_relay_without_an_endpoint_still_fails_without_the_address() -> None:
-    assert bridge_failure(required=True, serving=False, endpoint=None, detail="refused") == (
-        "Redis bridge failed authenticated PING (refused)"
-    )
-
-
-def test_a_serving_or_not_required_relay_is_healthy() -> None:
-    assert bridge_failure(required=True, serving=True, endpoint="x", detail="PING ok") is None
-    assert bridge_failure(required=False, serving=False, endpoint=None, detail="") is None

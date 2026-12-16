@@ -29,8 +29,8 @@
 #
 # Bind posture — authenticated Postgres, PgBouncer and Linux Redis bind loopback and this host's
 # declared reachable address (`MEIVA_MACHINE_HOST`), never all interfaces; a host that declares
-# none (`localhost`) binds loopback only. macOS Redis retains its loopback-only workaround and
-# the root-supervised `redis-bridge` relay.
+# none (`localhost`) binds loopback only. macOS Redis retains its loopback-only workaround
+# and serves no off-box clients.
 #
 # POSIX only (macOS brew / Linux postgres + redis-server).
 

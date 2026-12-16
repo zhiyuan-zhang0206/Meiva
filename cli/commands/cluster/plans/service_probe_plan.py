@@ -14,7 +14,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 __all__ = [
@@ -26,8 +26,6 @@ __all__ = [
     "ProbeOutcome",
     "RosterGate",
     "Unavailable",
-    "bridge_failure",
-    "expects_redis_bridge",
     "failing_services",
     "launch_scope",
     "sessions_to_probe",
@@ -117,25 +115,3 @@ def failing_services(outcomes: Sequence[ProbeOutcome]) -> tuple[str, ...]:
         for outcome in outcomes
         if outcome.alive is not True
     )
-
-
-# meiva:note
-# The Redis bridge is a gateway-host listener; a host whose role is unresolved or that does
-# not serve the gateway has nothing to certify.
-def expects_redis_bridge(roles: Collection[str] | None) -> bool:
-    return roles is not None and "gateway" in roles
-
-
-# meiva:note
-# End-to-end Redis relay failure text, or None when healthy or not required.
-#
-# Alert-only: a failed host listener is an infrastructure outage, not evidence that rolling
-# application code back is safe or useful. The probe authenticates and PINGs through the
-# off-box endpoint; an open TCP port alone cannot certify the forwarding path.
-def bridge_failure(
-    *, required: bool, serving: bool, endpoint: str | None, detail: str
-) -> str | None:
-    if not required or serving:
-        return None
-    where = f" {endpoint}" if endpoint else ""
-    return f"Redis bridge{where} failed authenticated PING ({detail})"
