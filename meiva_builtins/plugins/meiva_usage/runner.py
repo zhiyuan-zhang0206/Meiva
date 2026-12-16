@@ -15,16 +15,14 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from base.daemon.schedules.inputs import ScheduleInputs
-from base.db import Database
-from base.db.rows import query_one
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.log import logger
 from base.packages.plugins.config_view import disk_image_path, read_plugin_config
 from base.packages.plugins.plugin_errors import InvalidConfigData, SchemaDriftError
-from base.packages.plugins.surface import stats
 from base.packages.plugins.surface.stats_types import StatReset
 from meiva_builtins.plugins.meiva_usage.backoff import judge_cycle, next_interval_s
+from meiva_builtins.plugins.meiva_usage.card_store import CardStore, PluginStatsCards
 from meiva_builtins.plugins.meiva_usage.default_config import CollectorConfig, UsageConfig
 from meiva_builtins.plugins.meiva_usage.probes import (
     CodexRpcRunner,
@@ -92,30 +90,13 @@ def _save_pacing_state(path: Path, state: _PacingState) -> None:
     temporary.replace(path)
 
 
-# meiva:note
-# The cached card row, selected by its primary key. Every column is NOT NULL in `plugin_stats`, so
-# a found row carries the reading snapshot; only a missing row means "nothing cached".
-@dataclass(frozen=True)
-class _CachedCard:
-    status: str
-    updated_at: datetime
-    value: str
-    resets: list[dict[str, str]]
-
-
 def _resolve_error_hysteresis(
-    db: Database,
+    cards: CardStore,
     card_id: str,
     reading: CardReading,
     now: datetime,
 ) -> tuple[CardReading, bool, bool]:
-    with db.write_transaction() as conn:
-        cached = query_one(
-            conn,
-            _CachedCard,
-            "SELECT status, updated_at, value, resets FROM plugin_stats WHERE plugin = %s AND id = %s",
-            ("meiva_usage", card_id),
-        )
+    cached = cards.cached(card_id)
     existing_status = None if cached is None else cached.status
     existing_updated_at = None if cached is None else cached.updated_at
     existing_value = cached.value if cached is not None and cached.value else None
@@ -152,17 +133,11 @@ def _resolve_error_hysteresis(
 # names the as-of instant, because a stamp alone would read as "refreshed just now" in a log line.
 # With no earlier reading there is nothing to keep, so the placeholder reading is written as is.
 def _rate_limited_reading(
-    db: Database,
+    cards: CardStore,
     card_id: str,
     reading: CardReading,
 ) -> tuple[CardReading, bool]:
-    with db.write_transaction() as conn:
-        cached = query_one(
-            conn,
-            _CachedCard,
-            "SELECT status, updated_at, value, resets FROM plugin_stats WHERE plugin = %s AND id = %s",
-            ("meiva_usage", card_id),
-        )
+    cached = cards.cached(card_id)
     if cached is None or not cached.value or cached.value == _NO_READING:
         return reading, False
     as_of = cached.updated_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
@@ -179,7 +154,7 @@ def _rate_limited_reading(
 
 
 def _upsert_card_reading(
-    db: Database,
+    cards: CardStore,
     *,
     card_id: str,
     reading: CardReading,
@@ -188,24 +163,13 @@ def _upsert_card_reading(
 ) -> CardReading:
     keep_stamp = False
     if reading.rate_limited:
-        reading, keep_stamp = _rate_limited_reading(db, card_id, reading)
+        reading, keep_stamp = _rate_limited_reading(cards, card_id, reading)
     elif reading.status == "error":
-        reading, should_upsert, keep_stamp = _resolve_error_hysteresis(db, card_id, reading, now)
+        reading, should_upsert, keep_stamp = _resolve_error_hysteresis(cards, card_id, reading, now)
         if not should_upsert:
             return reading
 
-    stats.upsert(
-        db,
-        plugin="meiva_usage",
-        id=card_id,
-        value=reading.value,
-        detail=reading.detail,
-        status=reading.status,
-        updated_by=machine_name,
-        detail_cap=500,
-        refresh_stamp=not keep_stamp,
-        resets=reading.resets,
-    )
+    cards.write(card_id, reading, updated_by=machine_name, refresh_stamp=not keep_stamp)
     return reading
 
 
@@ -219,7 +183,7 @@ def _error_detail(exc: Exception) -> str:
 def refresh_collector_once(
     collector: CollectorConfig,
     *,
-    db: Database,
+    cards: CardStore,
     user_home: Path,
     environ: Mapping[str, str],
     now: datetime,
@@ -264,7 +228,7 @@ def refresh_collector_once(
                 status="error",
             )
         persisted = _upsert_card_reading(
-            db,
+            cards,
             card_id=card.id,
             reading=reading,
             now=now,
@@ -393,7 +357,7 @@ def _report_backoff(collector_id: str, rate_limited_cycles: int, interval_s: flo
 
 
 # meiva:note
-# The loop, with its two effects handed in as required parameters. The public entry point below
+# The loop, with its three effects handed in as required parameters. The public entry point below
 # supplies the real ones; a test supplies its own, which is why they carry no defaults — a default
 # reaching the real implementation is a seam no caller sees.
 def run_collector_cycles(
@@ -401,6 +365,7 @@ def run_collector_cycles(
     *,
     refresh: Callable[..., Mapping[str, CardReading]],
     sleep: Callable[[float], None],
+    cards: CardStore,
     collector_id: str,
     stop_after_cycles: int | None = None,
     initial_rate_limited_cycles: int = 0,
@@ -415,7 +380,6 @@ def run_collector_cycles(
         raise ValueError("run_from_schedule requires ScheduleInputs (MEIVA_SCHEDULE_INPUTS)")
     _bind_schedule_telemetry(borrowed, collector_id)
     home = borrowed.home
-    db = borrowed.database()
     machine_name = borrowed.machine.name()
 
     effective_home = Path.home() if user_home is None else user_home
@@ -444,7 +408,7 @@ def run_collector_cycles(
         try:
             readings = refresh(
                 collector,
-                db=db,
+                cards=cards,
                 user_home=effective_home,
                 environ=effective_environ,
                 now=now,
@@ -498,6 +462,7 @@ def run_declarative_cycle(
     state_path: Path,
     clock: Callable[[], datetime],
     refresh: Callable[..., Mapping[str, CardReading]] = refresh_collector_once,
+    cards: CardStore | None = None,
     environ: Mapping[str, str] | None = None,
     user_home: Path | None = None,
     platform: str | None = None,
@@ -529,6 +494,7 @@ def run_declarative_cycle(
         borrowed,
         refresh=refresh,
         sleep=time.sleep,
+        cards=PluginStatsCards(borrowed.database()) if cards is None else cards,
         collector_id=collector_id,
         stop_after_cycles=1,
         initial_rate_limited_cycles=state.consecutive_rate_limits,

@@ -26,6 +26,14 @@ from schedules.jobs.harness.harness_cli_update import execute_round
 from schedules.plans.harness.update_plan import decide_round
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+# meiva:note
+# These rounds never open the database their schedule inputs could lend; one that does fails here.
+def _no_database() -> Database:
+    raise AssertionError("the round opened a database handle")
+
+
 _SLOT = datetime(2026, 11, 3, 4, 30, tzinfo=UTC)
 
 
@@ -82,14 +90,13 @@ def test_decide_round_failure() -> None:
 
 
 def test_execute_round_skips_on_non_production(
-    database: Database,
     machine_identity: MachineIdentityReader,
     emitted_events: EmittedEvents,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     inputs = ScheduleInputs(
-        lambda: database,
+        _no_database,
         emitted_events.producer,
         LoadedCommit(_REPO_ROOT, None),
         machine=machine_identity,
@@ -122,7 +129,6 @@ def test_execute_round_skips_on_non_production(
 
 
 def test_execute_round_runs_and_emits_telemetry_on_production(
-    database: Database,
     machine_identity: MachineIdentityReader,
     emitted_events: EmittedEvents,
     tmp_path: Path,
@@ -138,7 +144,7 @@ def test_execute_round_runs_and_emits_telemetry_on_production(
     fake_claude.chmod(0o755)
 
     inputs = ScheduleInputs(
-        lambda: database,
+        _no_database,
         emitted_events.producer,
         LoadedCommit(_REPO_ROOT, None),
         machine=machine_identity,
@@ -174,7 +180,6 @@ def test_execute_round_runs_and_emits_telemetry_on_production(
 
 
 def test_execute_round_raises_on_failure(
-    database: Database,
     machine_identity: MachineIdentityReader,
     emitted_events: EmittedEvents,
     tmp_path: Path,
@@ -189,7 +194,7 @@ def test_execute_round_raises_on_failure(
     fake_claude.chmod(0o755)
 
     inputs = ScheduleInputs(
-        lambda: database,
+        _no_database,
         emitted_events.producer,
         LoadedCommit(_REPO_ROOT, None),
         machine=machine_identity,

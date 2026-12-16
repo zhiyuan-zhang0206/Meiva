@@ -28,13 +28,6 @@ METRIC_DISPOSITION: dict[str, dict[str, Literal["counter", "histogram", "gauge"]
     "retryable_scan": {"oldest_pending_age_seconds": "gauge", "skipped": "counter"},
     "root_health_expected": {"expected_since_timestamp_seconds": "gauge"},
     "root_health_tick": {"last_tick_timestamp_seconds": "gauge"},
-    "runtime_invariant_watch_round": {
-        "rounds": "counter",
-        "confirmed_i4_count": "gauge",
-        "confirmed_i6a_count": "gauge",
-        "confirmed_i6b_count": "gauge",
-        "confirmed_i7_count": "gauge",
-    },
     "schedule_manager_state": {
         "convergence_abandoned": "gauge",
         "process_lost": "gauge",

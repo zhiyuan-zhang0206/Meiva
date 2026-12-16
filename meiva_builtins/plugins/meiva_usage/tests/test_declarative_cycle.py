@@ -5,33 +5,26 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Generator
-from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
-
-import psycopg
 
 from base.daemon.schedules.inputs import ScheduleInputs
 from base.native_process.loaded_commit import LoadedCommit
 from meiva_builtins.plugins.meiva_usage.default_config import CollectorConfig, UsageConfig
 from meiva_builtins.plugins.meiva_usage.runner import run_declarative_cycle
+from meiva_builtins.plugins.meiva_usage.tests.card_memory import MemoryCards
 from meiva_builtins.plugins.meiva_usage.types import CardReading
 
 
-class _FakeDatabase:
-    def __init__(self, conn: psycopg.Connection[Any]) -> None:
-        self.conn = conn
-
-    @contextmanager
-    def write_transaction(self) -> Generator[psycopg.Connection[Any], None, None]:
-        yield self.conn
-        self.conn.commit()
+# meiva:note
+# The cycle is handed its card store, so the schedule input's database handle is never opened here;
+# one that is opened fails the test.
+def _no_database() -> object:
+    raise AssertionError("the declarative cycle opened a database handle")
 
 
 def _declarative_harness(
-    db_conn: psycopg.Connection[Any],
     tmp_path: Path,
     *,
     collector_id: str = "paced",
@@ -56,7 +49,7 @@ def _declarative_harness(
             return "gateway"
 
     inputs = ScheduleInputs(
-        database=cast(Any, lambda: _FakeDatabase(db_conn)),
+        database=cast(Any, _no_database),
         producer=cast(Any, lambda: None),
         image=LoadedCommit(source_root=tmp_path, sha="test-sha"),
         machine=cast(Any, FakeMachine()),
@@ -67,6 +60,7 @@ def _declarative_harness(
         "borrowed": inputs,
         "collector_id": collector_id,
         "state_path": state_path,
+        "cards": MemoryCards(),
         "environ": {"DEEPSEEK_API_KEY": "test"},
         "user_home": tmp_path,
         "platform": "darwin",
@@ -74,10 +68,8 @@ def _declarative_harness(
     return state_path, common
 
 
-def test_declarative_cycle_persists_rate_limit_backoff(
-    db_conn: psycopg.Connection[Any], tmp_path: Path
-) -> None:
-    state_path, common = _declarative_harness(db_conn, tmp_path, interval_minutes=1)
+def test_declarative_cycle_persists_rate_limit_backoff(tmp_path: Path) -> None:
+    state_path, common = _declarative_harness(tmp_path, interval_minutes=1)
     first = datetime(2026, 11, 17, 0, 0, tzinfo=UTC)
     calls: list[str] = []
 
@@ -136,10 +128,8 @@ def test_declarative_cycle_persists_rate_limit_backoff(
     assert calls == ["limited", "limited", "ok", "ok"]
 
 
-def test_declarative_cycle_does_not_hold_normal_or_error_cycles(
-    db_conn: psycopg.Connection[Any], tmp_path: Path
-) -> None:
-    state_path, common = _declarative_harness(db_conn, tmp_path, interval_minutes=30)
+def test_declarative_cycle_does_not_hold_normal_or_error_cycles(tmp_path: Path) -> None:
+    state_path, common = _declarative_harness(tmp_path, interval_minutes=30)
     t0 = datetime(2026, 11, 17, 0, 0, tzinfo=UTC)
     calls: list[str] = []
 
@@ -192,9 +182,9 @@ def test_declarative_cycle_does_not_hold_normal_or_error_cycles(
 
 
 def test_declarative_cycle_ignores_stale_not_before_when_rate_limit_count_is_zero(
-    db_conn: psycopg.Connection[Any], tmp_path: Path
+    tmp_path: Path,
 ) -> None:
-    state_path, common = _declarative_harness(db_conn, tmp_path, interval_minutes=30)
+    state_path, common = _declarative_harness(tmp_path, interval_minutes=30)
     t0 = datetime(2026, 11, 17, 0, 0, tzinfo=UTC)
     state_path.parent.mkdir(parents=True, exist_ok=True)
     state_path.write_text(

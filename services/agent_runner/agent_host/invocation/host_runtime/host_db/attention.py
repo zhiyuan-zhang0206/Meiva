@@ -11,9 +11,13 @@ from sqlite3 import Error as SQLiteError
 from typing import TypeGuard
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from base.agents.inbox.attention.host_store import (
+    read_host_focus_events as read_attention_focus_events,
+)
+from base.agents.inbox.attention.host_store import (
+    read_host_user_sends as read_user_send_rows,
+)
 from base.agents.inbox.attention.model import (
-    LOOKBACK,
-    FocusEvent,
     QuietHours,
     UserSend,
     segments,
@@ -28,7 +32,7 @@ from base.log import logger
 
 from .migrate import host_db_connection
 from .outbox import append_sync_event
-from .usage_balances import format_utc_us, parse_utc_iso
+from .usage_balances import format_utc_us
 
 
 def _is_row_tuple(value: object) -> TypeGuard[tuple[object, ...]]:
@@ -44,14 +48,6 @@ def _row_tuple(row: object) -> tuple[object, ...]:
 def _cell_str(value: object) -> str:
     if not isinstance(value, str):
         raise TypeError(f"expected string SQLite cell, got {type(value).__name__}")
-    return value
-
-
-def _cell_opt_int(value: object) -> int | None:
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise TypeError(f"expected int or None SQLite cell, got {type(value).__name__}")
     return value
 
 
@@ -97,40 +93,6 @@ def record_attention_focus(
         return
     with conn:
         _write()
-
-
-def read_attention_focus_events(
-    conn: sqlite3.Connection, *, since: datetime, until: datetime
-) -> list[FocusEvent]:
-    """Read replicated operator attention spans into FocusEvents covering [since - LOOKBACK, until]."""
-    cutoff = format_utc_us(since - LOOKBACK)
-    upper = format_utc_us(until)
-    rows = object_sequence(
-        conn.execute(
-            """
-            SELECT client_id, agent_id, started_at, ended_at
-            FROM operator_attention_spans
-            WHERE ended_at >= ? AND started_at <= ?
-            ORDER BY started_at ASC, span_id ASC
-            """,
-            (cutoff, upper),
-        ).fetchall()
-    )
-    events: list[FocusEvent] = []
-    for raw in rows:
-        row = _row_tuple(raw)
-        client_id = _cell_str(row[0])
-        agent_id = _cell_opt_int(row[1])
-        started = parse_utc_iso(_cell_str(row[2]))
-        ended = parse_utc_iso(_cell_str(row[3]))
-        if started is None:
-            continue
-        if ended is not None and ended > started and agent_id is not None:
-            events.append(FocusEvent(at=started, client_id=client_id, agent_id=agent_id))
-            events.append(FocusEvent(at=ended, client_id=client_id, agent_id=None))
-        else:
-            events.append(FocusEvent(at=started, client_id=client_id, agent_id=agent_id))
-    return events
 
 
 def _valid_timezone(raw: object) -> str | None:
@@ -215,29 +177,6 @@ def summarize_host_attention(
         quiet_seconds=(None if quiet.timezone is None else round(summary.quiet_seconds, 3)),
         messages=summary.sends,
     )
-
-
-def read_user_send_rows(
-    conn: sqlite3.Connection, *, since: datetime, until: datetime
-) -> list[UserSend]:
-    """Read operator chat send timestamps from the local turn-activity database."""
-    rows = object_sequence(
-        conn.execute(
-            "SELECT sent_at, agent_id FROM user_sends "
-            "WHERE sent_at >= ? AND sent_at <= ? ORDER BY sent_at, id",
-            (format_utc_us(since - LOOKBACK), format_utc_us(until)),
-        ).fetchall()
-    )
-    out: list[UserSend] = []
-    for raw in rows:
-        row = _row_tuple(raw)
-        if len(row) < 2:
-            continue
-        parsed = parse_utc_iso(_cell_str(row[0]))
-        agent_id = _cell_opt_int(row[1])
-        if parsed is not None and agent_id is not None:
-            out.append(UserSend(at=parsed, agent_id=agent_id))
-    return out
 
 
 _ATTENTION_TIMEOUT_S = 0.25

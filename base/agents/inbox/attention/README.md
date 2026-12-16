@@ -36,6 +36,12 @@ The user's own sends are not recorded twice. `store.read_user_sends` reads the
 `kind = 'chat' AND source = 'user'` rows of `inbound_messages` through a partial
 index on `created_at`.
 
+A host runtime keeps the same facts on its own disk. Focus posts land as spans in
+`operator_attention_spans` in `state/host.db`, replicated between peers, and the
+operator's chat sends as rows of `user_sends` in `turn-activity.sqlite3`.
+`host_store.py` reads both back as the model's events; the host's status summary and
+the hourly report use those readers.
+
 ## How rows become numbers
 
 `model.py` holds every decision as a pure function. Nothing in it reads a clock,
@@ -61,7 +67,9 @@ host system's own time zone when no operator override is configured; when a
 snapshot omits `quiet_seconds` (null), the panel shows “—.”
 
 **The hourly report.** The built-in `attention-report` schedule
-(`schedules/jobs/attention/`) runs at the top of every hour. It sends the hour's
+(`schedules/jobs/attention/`) runs at the top of every hour. It reads the host
+runtime's attention data under the home it runs in (`host_store.py`); a home with no
+`state/host.db` has nothing to report and sends nothing. It sends the hour's
 summary, today so far, the switch counts of the last 5 hours and 7 days and the
 median of the previous seven days to every agent in `attention_report_agents`, such as a PMO or wellbeing
 agent. Subscription belongs to the schedule's setting, not to the agents. An

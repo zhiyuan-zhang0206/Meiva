@@ -2,36 +2,29 @@
 
 from __future__ import annotations
 
-from contextlib import closing
-from dataclasses import replace
-from typing import Any, cast
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
 
-import psycopg
 import pytest
-from langchain_core.messages import (
-    AnyMessage,
-    BaseMessage,
-    HumanMessage,
-    SystemMessage,
-)
-from langgraph.runtime import Runtime
-from psycopg_pool import AsyncConnectionPool
+from langchain_core.messages import AnyMessage, BaseMessage, HumanMessage, SystemMessage
 
-from agent.graph.claim.node import claim_node
-from agent.graph.claim.tests.claim_support import insert_inbound_kind, make_runtime, thread_config
+from agent.db import ClaimedInbound
 from agent.messages import NoteTag
+from agent.messages.guard import guarded_add_messages
+from agent.preparation.inbound import prepare_external_inbound
 from agent.preparation.prompt.context_notes import FRAMEWORK_NOTES
-from agent.state import AgentState
-from base.agents.tests.units import spawn_agent
+from base.agents.context import MeivaContext, NativeOwnerPrompt
+from base.agents.context.identity import AgentIdentity
+from base.agents.questions.model import OpenQuestion
+from base.clock import Clock
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
-from base.config.service_read import ConfigAuthority
-from base.db import Database
-from base.db.code_version_gate import ProcessDbGate
-from base.lm.catalog import ModelCatalog
+from base.config.tests.configuration import defaults, fixture_slices
 from base.packages.plugins.extensions import ContextNote, ExtensionRegistry
 from base.paths.home import resolve_meiva_home
-from meiva.tests.fixtures.pin_agent import snapshot_clients_over
+
+_FORKED_ID = 42
 
 
 @pytest.fixture(autouse=True)
@@ -69,33 +62,48 @@ def test_cluster_memory_index_is_not_on_fork(memory_plugin: Any) -> None:
     assert _entry_by_name(memory_plugin, "memory_index_note").on_fork is False
 
 
-async def test_fork_end_to_end_keeps_source_notes_and_grafts_own(
-    redis_url: str,
-    memory_plugin: Any,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-) -> None:
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
+# meiva:note
+# The fork's own notes are what the host prepends to the forked agent's next turn: the lifecycle
+# marker, then every on_fork note rendered for the new agent. The inherited prefix is never edited,
+# so the provider's prompt cache over it survives the fork. The host hands the new agent its own
+# label and workspace (`NativeOwnerPrompt`), so no note reads a database; the ancestor chain the
+# inherited-memory note reads from the gateway is switched off, as the source had none.
+async def _no_questions() -> Sequence[OpenQuestion]:
+    return ()
+
+
+def _fork_graft(
+    memory_plugin: Any, machine: MachineIdentityReader, home: Path
+) -> list[BaseMessage]:
+    ctx = MeivaContext(
+        identity=AgentIdentity(agent_id=_FORKED_ID, owns_loop=True),
+        machine=machine,
+        agent=fixture_slices({"memory_inherit_depth": 0}, default_reader=defaults()),
+        clock_factory=Clock.from_settings,
+        meiva_home=resolve_meiva_home(),
+        user_home=home,
+        environ={},
+        extensions=_registry(memory_plugin),
+        native_owner_prompt=NativeOwnerPrompt(home / "workspace", "forked", _no_questions),
     )
-    insert_inbound_kind(db_conn, tid, "", "fork", source="agent:7")
+    fork = ClaimedInbound(
+        id=1, agent_id=_FORKED_ID, content="", kind="fork", source="agent:7", payload=None
+    )
+    return prepare_external_inbound(ctx, fork)
 
-    def _tagged(tag: NoteTag, content: str, id: str) -> HumanMessage:
-        return HumanMessage(
-            content=f"<system_note>\n{content}\n</system_note>",
-            id=id,
-            additional_kwargs={"meiva_msg_type": "system_note", "meiva_note_tag": tag.value},
-        )
 
-    inherited = [
+def _tagged(tag: NoteTag, content: str, id: str) -> HumanMessage:
+    return HumanMessage(
+        content=f"<system_note>\n{content}\n</system_note>",
+        id=id,
+        additional_kwargs={"meiva_msg_type": "system_note", "meiva_note_tag": tag.value},
+    )
+
+
+def test_a_fork_keeps_the_source_notes_and_grafts_its_own(
+    memory_plugin: Any, machine_identity: MachineIdentityReader, tmp_path: Path
+) -> None:
+    inherited: list[AnyMessage] = [
         SystemMessage(content="sys"),
         _tagged(NoteTag.AGENT_ID, "old agent id", "note-old-id"),
         _tagged(NoteTag.AGENT_MEMORY, "source's memory", "note-old-mem"),
@@ -104,89 +112,32 @@ async def test_fork_end_to_end_keeps_source_notes_and_grafts_own(
         _tagged(NoteTag.MEMORY, "shared pool index", "note-cluster-index"),
     ]
 
-    with closing(
-        snapshot_clients_over(lambda: Database.from_settings(gate=database_gate))
-    ) as clients:
-        runtime = make_runtime(
-            ops_pool=aops_pool,
-            extensions=_registry(memory_plugin),
-            agent_id=tid,
-            database_gate=database_gate,
-        )
-        cmd = await claim_node(
-            AgentState(messages=list(inherited)),
-            Runtime(
-                context=replace(runtime.context, clients=clients, meiva_home=resolve_meiva_home())
-            ),
-            thread_config(tid),
-        )
+    msgs = guarded_add_messages(
+        list(inherited), _fork_graft(memory_plugin, machine_identity, tmp_path)
+    )
 
-    assert cmd.goto == "before_turn"
-    update = cast(dict[str, object], cmd.update or {})
-    from agent.messages.guard import guarded_add_messages
-
-    delta = cast(list[BaseMessage], update["messages"])
-    msgs = guarded_add_messages(list(inherited), delta)
     assert [m.id for m in msgs[: len(inherited)]] == [m.id for m in inherited]
     assert [m.content for m in msgs[: len(inherited)]] == [m.content for m in inherited]
     tags = [m.additional_kwargs.get("meiva_note_tag") for m in msgs[len(inherited) :]]
     assert tags == ["lifecycle_fork", "agent_id", "agent_memory"]
 
 
-def _fake_note(tag: NoteTag, content: str, id: str) -> HumanMessage:
-    return HumanMessage(
-        content=f"<system_note>\n{content}\n</system_note>",
-        id=id,
-        additional_kwargs={"meiva_msg_type": "system_note", "meiva_note_tag": tag.value},
-    )
-
-
-async def test_fork_keeps_the_whole_inherited_prefix(
-    redis_url: str,
-    memory_plugin: Any,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
+def test_a_fork_keeps_the_whole_inherited_prefix(
+    memory_plugin: Any, machine_identity: MachineIdentityReader, tmp_path: Path
 ) -> None:
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    insert_inbound_kind(db_conn, tid, "", "fork", source="agent:7")
     inherited: list[AnyMessage] = [
         SystemMessage(content="sys"),
-        _fake_note(NoteTag.MEMORY, "shared pool index (kept)", "note-cluster"),
-        _fake_note(NoteTag.AGENT_ID, "old agent id", "note-old-id"),
-        _fake_note(NoteTag.AGENT_MEMORY, "source's memory", "note-old-mem"),
-        _fake_note(NoteTag.PRELOADED_SKILLS, "source's preloaded skills", "note-old-preload"),
+        _tagged(NoteTag.MEMORY, "shared pool index (kept)", "note-cluster"),
+        _tagged(NoteTag.AGENT_ID, "old agent id", "note-old-id"),
+        _tagged(NoteTag.AGENT_MEMORY, "source's memory", "note-old-mem"),
+        _tagged(NoteTag.PRELOADED_SKILLS, "source's preloaded skills", "note-old-preload"),
         HumanMessage(content="conversation tail"),
     ]
-    with closing(
-        snapshot_clients_over(lambda: Database.from_settings(gate=database_gate))
-    ) as clients:
-        runtime = make_runtime(
-            ops_pool=aops_pool,
-            extensions=_registry(memory_plugin),
-            agent_id=tid,
-            database_gate=database_gate,
-        )
-        cmd = await claim_node(
-            AgentState(messages=list(inherited)),
-            Runtime(
-                context=replace(runtime.context, clients=clients, meiva_home=resolve_meiva_home())
-            ),
-            thread_config(tid),
-        )
-    from agent.messages.guard import guarded_add_messages
 
-    delta = cast(list[BaseMessage], (cmd.update or {})["messages"])
-    msgs = guarded_add_messages(list(inherited), delta)
+    msgs = guarded_add_messages(
+        list(inherited), _fork_graft(memory_plugin, machine_identity, tmp_path)
+    )
+
     assert [m.id for m in msgs[: len(inherited)]] == [m.id for m in inherited]
     assert [m.content for m in msgs[: len(inherited)]] == [m.content for m in inherited]
     grafted_tags = [m.additional_kwargs.get("meiva_note_tag") for m in msgs[len(inherited) :]]
