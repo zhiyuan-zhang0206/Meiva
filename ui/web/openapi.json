@@ -5194,52 +5194,6 @@
         "title": "Object",
         "type": "object"
       },
-      "OngoingDocument": {
-        "additionalProperties": false,
-        "properties": {
-          "content": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Content"
-          },
-          "version": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Version"
-          },
-          "modified_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Modified At"
-          }
-        },
-        "required": [
-          "content",
-          "version",
-          "modified_at"
-        ],
-        "title": "OngoingDocument",
-        "type": "object"
-      },
       "OpenQuestion": {
         "properties": {
           "id": {

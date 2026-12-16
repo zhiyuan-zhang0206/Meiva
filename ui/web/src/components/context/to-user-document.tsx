@@ -11,7 +11,7 @@ import { InlineError } from "@/components/ui/inline-error";
 import { Spinner } from "@/components/ui/spinner";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { ZoomableImage } from "@/components/content/zoomable-image";
-import type { LiveWorkspaceDocument, OngoingDocument, ToUserDocument } from "@/lib/contracts/types";
+import type { LiveWorkspaceDocument, ToUserDocument } from "@/lib/contracts/types";
 import { fileQuery } from "@/lib/context/reference-url";
 import { cn } from "@/lib/format/utils";
 import { BAR_DIVIDER_CLASS, FLEX, FLEX_1, FLEX_COL, MIN_H_0 } from "@/lib/layout/layout";
@@ -52,12 +52,11 @@ function refusalOf(error: unknown, frozenChat: boolean): { text: RefusalText; ra
 // another file of the workspace opens that file as a tab (Markdown included), so every file is a
 // browser history entry and the document itself is the one place Home leads to.
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-export function ToUserDocumentView({ agentId, document, failure, pending, bodyHidden = false, onViewportMount, operator, onOpenFile, ongoing = false }: {
+export function ToUserDocumentView({ agentId, document, failure, pending, bodyHidden = false, onViewportMount, operator, onOpenFile }: {
   agentId: number | null;
   operator?: OperatorImages;
   onOpenFile?: (path: string, lineRange?: string) => void;
-  document: OngoingDocument | ToUserDocument | LiveWorkspaceDocument | undefined;
-  ongoing?: boolean;
+  document: ToUserDocument | LiveWorkspaceDocument | undefined;
   failure: unknown;
   pending: boolean;
   bodyHidden?: boolean;
@@ -73,7 +72,7 @@ export function ToUserDocumentView({ agentId, document, failure, pending, bodyHi
   }, [onViewportMount]);
   const refusal = failure != null ? refusalOf(failure, frozenChat) : null;
   const current = refusal?.text === "frozenContextChanged" ? undefined : document;
-  const loading = pending || (frozenChat && ongoing && current === undefined && refusal === null);
+  const loading = pending;
   const content = current?.content;
   const resources = new Map(Object.entries(!fixedDocument && document && "resources" in document ? document.resources ?? {} : {}).map(([href, resource]) => {
     const version = resource.version ? `&v=${resource.version}` : "";
@@ -82,7 +81,7 @@ export function ToUserDocumentView({ agentId, document, failure, pending, bodyHi
   }));
   const byUrl = new Map([...resources.values()].map((resource) => [resource.url, resource]));
   return (
-    <section className={cn(FLEX, MIN_H_0, FLEX_COL, bodyHidden ? "shrink-0" : FLEX_1)} aria-label={t(ongoing ? "ongoing" : "sharedContext")}>
+    <section className={cn(FLEX, MIN_H_0, FLEX_COL, bodyHidden ? "shrink-0" : FLEX_1)} aria-label={t("sharedContext")}>
       {!bodyHidden && current && refusal ? (
         <InlineError data-testid="document-stale" className={cn("relative shrink-0 px-5 py-2", BAR_DIVIDER_CLASS)} detail={t(refusal.text)}>
           {t("stale")}
@@ -97,11 +96,11 @@ export function ToUserDocumentView({ agentId, document, failure, pending, bodyHi
                   <div data-testid="document-failure" className="space-y-1">
                     <InlineError>{t(refusal.text)}</InlineError>
                   </div>
-                ) : current && "legacy_html" in current && current.legacy_html ? t("legacyHtml") : t(ongoing ? "ongoingEmpty" : "empty")}
+                ) : current && "legacy_html" in current && current.legacy_html ? t("legacyHtml") : t("empty")}
               </DocumentEmpty>
             ) : (
               <div data-testid="document-content" className="px-5 py-3.5 text-[13px] leading-[21px] text-foreground/90 dark:text-[#dfdcd6] [&>.chat-md>:first-child]:mt-0">
-                <ChatMarkdown content={content} operatorImages={operator} onOpenFile={onOpenFile} resolveUrl={operator ? undefined : fixedDocument ? fixedDocumentLink : ongoing ? undefined : (href) => {
+                <ChatMarkdown content={content} operatorImages={operator} onOpenFile={onOpenFile} resolveUrl={operator ? undefined : fixedDocument ? fixedDocumentLink : (href) => {
                   const resource = resources.get(href);
                   return resource?.url ?? (/^(https?:|mailto:|#)/i.test(href) ? href : "about:blank");
                 }} components={operator ? undefined : {

@@ -5,8 +5,6 @@ from pathlib import Path
 from base.agents.to_user.limits import ToUserLimits
 from base.agents.to_user.models import (
     DOCUMENT_FILENAME,
-    ONGOING_FILENAME,
-    OngoingDocument,
     ToUserDocument,
     WorkspaceDocumentKind,
 )
@@ -55,19 +53,6 @@ def read_document(
     )
 
 
-def read_ongoing(workspace: Path, *, limits: ToUserLimits) -> OngoingDocument:
-    try:
-        raw, info = read_regular_file(workspace / ONGOING_FILENAME, limits.document_bytes)
-    except FileNotFoundError:
-        return OngoingDocument(content=None, version=None, modified_at=None)
-    content = raw.decode("utf-8")
-    return OngoingDocument(
-        content=content if content.strip() else None,
-        version=hashlib.sha256(raw).hexdigest(),
-        modified_at=datetime.fromtimestamp(info.st_mtime, UTC),
-    )
-
-
 def ensure_document(workspace: Path) -> None:
     path = workspace / DOCUMENT_FILENAME
     if not path.exists():
@@ -80,8 +65,6 @@ def read_workspace_document(
     match kind:
         case "to-user":
             name = DOCUMENT_FILENAME
-        case "ongoing":
-            name = ONGOING_FILENAME
     with open_workspace_directory(workspace) as directory:
         try:
             content, info = read_regular_at(directory, name, max_bytes, single_link=True)

@@ -12,7 +12,6 @@ import pytest
 from psycopg_pool import AsyncConnectionPool
 
 from agent.preparation.external_context import build_grounded_handoff
-from agent.preparation.prompt.context_notes import ongoing_context
 from base import paths
 from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity
@@ -98,13 +97,8 @@ def test_external_harness_handoff_includes_plugin_sections_ongoing_and_updates_o
     )
     ctx = _context(aops_pool, registry, harness=harness, agent_id=tid, database_gate=database_gate)
     workspace = paths.workspace_dir(tid, home=meiva_home())
-    ongoing = "Check the persisted cold-start work."
-    _ = (workspace / "ongoing.md").write_text(f"## Doing\n- {ongoing}")
 
     handoff = build_grounded_handoff(ctx, agent_id=tid)
-    ongoing_text = ongoing_context(ctx, tid)
-    assert ongoing_text is not None
-    handoff = replace(handoff, instruction=f"{handoff.instruction}\n\n{ongoing_text}")
     head_text = handoff.render()
     assert all(
         s in head_text
@@ -112,7 +106,6 @@ def test_external_harness_handoff_includes_plugin_sections_ongoing_and_updates_o
             f"# Role & Operating Context — Agent #{tid}",
             "meiva.self",
             "# Custom Plugin Section",
-            ongoing,
         )
     )
 
@@ -122,7 +115,6 @@ def test_external_harness_handoff_includes_plugin_sections_ongoing_and_updates_o
     )
     _ = build_grounded_handoff(updated_ctx, agent_id=tid)
     on_disk = instructions_path(workspace).read_text()
-    assert ongoing not in on_disk
     assert "one brief visible confirmation" in on_disk
     assert "Skip low-information opening acknowledgements" not in on_disk
 

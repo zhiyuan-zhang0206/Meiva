@@ -392,15 +392,13 @@ describe("live Chat transport", () => {
       return Promise.resolve(Response.json({ content: null, modified_at: null }));
     });
     const [first] = await client.roster(signalled);
-    expect(await client.workspaceDocument(first, "ongoing", signalled)).toEqual({ content: null, modified_at: null });
     const oldRead = client.workspaceDocument(first, "to-user", signalled);
     row = { ...live, generation: 4, node: "node-new" };
     await client.roster(signalled);
     finishRead?.(Response.json({ content: "previous host", modified_at: "2026-09-15T00:00:00Z" }));
     await expect(oldRead).rejects.toMatchObject({ status: 409 });
-    await expect(client.workspaceDocument(first, "ongoing", signalled)).rejects.toMatchObject({ status: 409 });
+    await expect(client.workspaceDocument(first, "to-user", signalled)).rejects.toMatchObject({ status: 409 });
     expect(fetch.mock.calls.map(([path]) => path).filter((path) => path.includes("/workspace/"))).toEqual([
-      `/api/node/agents/${live.agent}/workspace/ongoing?generation=3`,
       `/api/node/agents/${live.agent}/workspace/to-user?generation=3`,
     ]);
   });

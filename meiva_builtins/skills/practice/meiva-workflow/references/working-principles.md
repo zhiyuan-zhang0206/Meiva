@@ -86,7 +86,7 @@ and authority constraints when choosing the shortest useful feedback path.
 Keep this reasoning short in the alignment/plan or working notes: **larger
 purpose; causal evidence; intervention; current consumers; next checkpoint**.
 Preserve reusable tools in the project and durable handoff state using
-`ongoing.md` or personal memory.
+personal memory.
 Explicit user constraints and resource limits still govern. New spending,
 external effects and changes beyond existing authorization need the appropriate
 authority; technical depth alone does not require another ceremonial approval.

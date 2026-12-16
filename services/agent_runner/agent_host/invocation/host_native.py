@@ -47,10 +47,8 @@ from base.native_process.stop_timing import CANCEL_UNWIND_TIMEOUT_S
 from base.native_process.turn_identity import NativeTurn
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_native_stop import NativeStopJournal
-from services.agent_runner.agent_host.invocation.host_turn import (
-    HostTurnExecutor,
-    require_running_claim,
-)
+from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
+from services.agent_runner.agent_host.invocation.host_turn_claims import require_running_claim
 from services.agent_runner.agent_host.invocation.host_turn_store import has_turn_schema, read_turn
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnInput,

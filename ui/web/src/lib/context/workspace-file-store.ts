@@ -60,32 +60,15 @@ export const sameFile = (a: WorkspaceFileTarget | null, b: WorkspaceFileTarget) 
 // meiva:note
 // A machine that is the conversation's own is not named, so one file has one form.
 function plain(target: WorkspaceFileTarget): WorkspaceFileTarget {
-  if (isOngoingTab(target, target.agentId)) return ongoingTab(target.agentId);
   if (target.machineAgentId !== target.agentId) return target;
   return { agentId: target.agentId, path: target.path, ...(target.lineRange ? { lineRange: target.lineRange } : {}) };
 }
 
-export const ongoingTab = (agentId: number): WorkspaceFileTarget => ({
-  agentId,
-  path: `~/.meiva/workspaces/${agentId}/ongoing.md`,
-});
-
-export function isOngoingPath(target: WorkspaceFileTarget | null, agentId: number): boolean {
-  return target !== null && target.agentId === agentId && machineOf(target) === agentId
-    && target.path.endsWith(ongoingTab(agentId).path.slice(1));
-}
-
-export function isOngoingTab(target: WorkspaceFileTarget | null, agentId: number): boolean {
-  return isOngoingPath(target, agentId) && !target?.lineRange;
-}
-
 function sameTab(active: WorkspaceFileTarget | null, target: WorkspaceFileTarget): boolean {
-  return sameFile(active, target)
-    && isOngoingTab(active, target.agentId) === isOngoingTab(target, target.agentId);
+  return sameFile(active, target);
 }
 
 function withTab(tabs: Record<number, WorkspaceFileTarget[]>, target: WorkspaceFileTarget) {
-  if (isOngoingTab(target, target.agentId)) return tabs;
   const list = tabs[target.agentId] ?? [];
   const index = list.findIndex((tab) => sameFile(tab, target));
   const next = index < 0 ? [...list, target] : list.map((tab, i) => (i === index ? target : tab));

@@ -392,7 +392,6 @@ same origin as persistent events but uses an independent schema.
 | `label_updated` | ✓ |
 | `llm_done` | — |
 | `notification` | ✓ |
-| `ongoing_changed` | ✓ |
 | `question_asked` | ✓ |
 | `question_resolved` | ✓ |
 | `reasoning_delta` | — |

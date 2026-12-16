@@ -47,8 +47,8 @@ or operations.
 
 The title and sidebar show current labels and approved parent links when
 configured. The title bar opens Shared context. Its own controls switch
-between Shared context, Ongoing, and Inspector even with an empty conversation.
-The two document tabs read `to_user.md` and `ongoing.md` from the active,
+between Shared context and Inspector even with an empty conversation.
+The document tab reads `to_user.md` from the active,
 authorized Host for the selected Agent. The visible document refreshes when
 the panel or tab opens, when the window regains focus, and when live Chat
 reports changes. A short refresh interval while the document is visible also

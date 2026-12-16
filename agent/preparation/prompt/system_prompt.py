@@ -5,7 +5,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from base.agents.to_user import DOCUMENT_FILENAME, ONGOING_FILENAME
+from base.agents.to_user import DOCUMENT_FILENAME
 from base.api_contracts.agent_contract import Harness
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
@@ -284,12 +284,6 @@ def agent_workspace_pointer(slices: AgentSlices, *, agent_id: int | None) -> str
         "Keep the panel within its soft limit "
         f"({slices.prompt.to_user_soft_limit_words} words, counted CJK-aware). "
         "Use the panel as the user's entry point and link to detailed reports or artifacts."
-        f"\n\nFor long-running, multi-step, or coordination work, maintain `{ONGOING_FILENAME}` "
-        "at your workspace root. The Ongoing tab displays it beside your messages. "
-        "Under `## Doing`, write what you are moving forward and remove completed items. "
-        "Under `## Waiting`, write what is paused, what prerequisite or hard constraint you "
-        "are waiting for, and why it prevents progress. Use any Markdown that makes this clear. "
-        "A short, one-step task can leave the file absent."
     )
 
 
@@ -304,7 +298,7 @@ def _long_running_operation_section(_inputs: SectionInputs) -> str:
         "- Run mechanical or periodic checks as a Python `script` in `meiva.schedules`. "
         "Call `meiva.agents.send_message` only when the result needs judgment or action. "
         "Run one-off long commands through `meiva.shell.run_background` or `meiva.shell.sessions`.\n"
-        "- Record progress and waiting conditions in `ongoing.md` or personal memory "
+        "- Record progress and waiting conditions in personal memory "
         "when they must survive a turn or compaction."
     )
 
