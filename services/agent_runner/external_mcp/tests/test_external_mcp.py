@@ -731,3 +731,39 @@ def test_webhook_ssrf_validation() -> None:
                 allow_fake_ip=True,
                 resolve_host=lambda _h, ip=blocked_resolved: (ip,),
             )
+
+
+async def test_send_message_requires_bound_caller_identity() -> None:
+    app, _now, _backend = make_unit_app()
+    hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
+    async with httpx.AsyncClient(
+        base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
+    ) as client:
+        session_hdrs = await _init_session(client, hdrs)
+        unbound = await call_tool(
+            client,
+            201,
+            "send_message",
+            {"to": 405, "content": "hello without claim"},
+            session_hdrs,
+        )
+        assert unbound["isError"] is True
+        assert "claim_identity" in str(unbound)
+
+        claimed = await call_tool(
+            client,
+            202,
+            "claim_identity",
+            {"client_name": "bound-sender", "label": "Bound Sender", "harness": "claude_duet"},
+            session_hdrs,
+        )
+        assert claimed.get("isError") is not True
+
+        sent = await call_tool(
+            client,
+            203,
+            "send_message",
+            {"to": 405, "content": "hello after claim"},
+            session_hdrs,
+        )
+        assert sent.get("isError") is not True

@@ -26,6 +26,9 @@ from services.agent_runner.agent_host.invocation.host_runtime.interactions.linke
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.quote_admission import (
     valid_host_quote,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.interactions.timeline_turn import (
+    input_origin,
+)
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_store import write_work_step
 from services.agent_runner.agent_host.invocation.host_turn_types import (
@@ -377,3 +380,8 @@ async def test_quote_admission_admits_work_items_inter_agent_inputs_and_imported
         )
         is False
     )
+
+
+def testinput_origin_maps_legacy_external_mcp_to_external_agent() -> None:
+    assert input_origin(OriginPrincipal("external:mcp")) == "external_agent:mcp"
+    assert input_origin(OriginPrincipal(f"external:{AGENT}")) == f"agent:{AGENT}"

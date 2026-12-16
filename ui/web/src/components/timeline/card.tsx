@@ -26,7 +26,7 @@ import { useTranslations } from "next-intl";
 import { memo, useContext, type ReactNode } from "react";
 
 import { usePythonCodeHighlighter } from "@/components/content/python-code";
-import { isAgentUuid, type BackendTimelineItem } from "@/lib/contracts/types";
+import type { BackendTimelineItem } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 
 import { markerVisual } from "./markers";
@@ -99,8 +99,7 @@ export function inboundChatAuthor(
     const { id, label, alias } = inboundAgentSender(item.source ?? "", roster);
     if (label) return alias ? `${label} (#${alias})` : label;
     const displayId = alias ? `#${alias}` : id;
-    const unknown = !alias && isAgentUuid(id);
-    return unknown ? "Agent" : `Agent ${displayId}`;
+    return `Agent ${displayId}`;
   }
   if (kind === "external_agent") {
     return `External agent ${externalAgentName(item.source ?? "")}`;
@@ -177,18 +176,6 @@ export function messageCardConfig(
       if (kind === "agent") {
         const { id, label, alias } = inboundAgentSender(item.source ?? "", roster);
         const displayId = alias ? `#${alias}` : id;
-        const unknown = !alias && !label && isAgentUuid(id);
-        if (unknown) {
-          return {
-            rich: null,
-            icon: Mail,
-            title: "Message from another agent",
-            titleKey: "timeline.unknownAgent",
-            fixedDefault: false,
-            showTimestamp: true,
-            copy: true,
-          };
-        }
         const sender = label ? (alias ? `${label} (#${alias})` : label) : `Agent ${displayId}`;
         return {
           rich: null,

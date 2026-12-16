@@ -156,8 +156,9 @@ describe("messageCardConfig", () => {
 
     const unknownCfg = messageCardConfig(inbound);
     expect(unknownCfg?.icon).toBe(Mail);
-    expect(unknownCfg?.title).toBe("Message from another agent");
-    expect(unknownCfg?.titleKey).toBe("timeline.unknownAgent");
+    expect(unknownCfg?.title).toBe(`Message from Agent ${id}`);
+    expect(unknownCfg?.titleKey).toBe("timeline.agent");
+    expect(unknownCfg?.titleValues).toEqual({ sender: `Agent ${id}` });
 
     const aliasCfg = messageCardConfig(inbound, new Map([[id, { alias: "9934" }]]));
     expect(aliasCfg?.icon).toBe(Mail);
