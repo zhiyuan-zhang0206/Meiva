@@ -63,9 +63,7 @@ locally in one file observation outside the write transaction (`max_prefix_bytes
 = None`, streaming in 512 KiB memory chunks) before reading the bounded tail,
 so appending to a large transcript never persists intermediate prefix checkpoints
 across remote database commits. Callers that pass an explicit finite
-`max_prefix_bytes` (such as offline activation `activate_runtime_timeline`,
-which loops up to 1024 `MAX_BLOCK_BYTES` passes for a 16 GiB safety bound, or
-checkpoint-resumption tests) still checkpoint and resume prefix verification
+`max_prefix_bytes` (such as checkpoint-resumption tests) still checkpoint and resume prefix verification
 across passes under an exact revision stamp. If the file changes while a
 bounded prefix check is pending, the reader verifies the required prefix again
 in streaming chunks during one file observation. That fallback reads through
@@ -220,27 +218,3 @@ publication effect using the existing event's source key. The publication
 worker reconciles that effect through the normal durable idempotency key.
 Turn end reports unresolved rows by agent, count, and byte range. The stored
 report flag deduplicates warnings while later evidence can still resolve a row.
-
-## Recovering a record stranded by a placement change
-
-Run the preview on the machine that now owns the idle agent, from an operator
-checkout with the data-plane DSN in `MEIVA_DB_URL`. Preview is the default and
-writes its proof to stdout. When the provider record was rewritten, supply the
-old transcript preserved byte-for-byte outside the provider's session directory,
-its verified SHA-256, and its original workspace path. The resume point is the
-same unique provider row in both files. An earlier archive cut requires a
-committed witness at that cut and an explicit approval for any unavailable
-non-reply rows. Pending usage blocks the split until it is settled.
-
-```sh
-python -m scripts.data_plane_ops.rebind_runtime_record "$agent" --to "$machine" \
-  --meiva-home "$meiva_home" --evidence "$original_record" \
-  --evidence-sha256 "$original_sha256" --old-cwd "$original_workspace" > review.json
-```
-
-For a byte-identical prefix the evidence options can be omitted. For a split,
-deploy the archive-capable reader before applying. After review, repeat the same
-command with the same proof arguments and `--apply review.json`. If the agent
-or either file has changed, get a fresh preview. After application, the idle
-scanner indexes the suffix into the existing epoch. Verify that the earlier
-bodies still hydrate and the final recovered reply matches the live transcript.

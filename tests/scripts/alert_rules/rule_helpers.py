@@ -6,7 +6,7 @@ from typing import Any
 import yaml
 
 RULES = (
-    Path(__file__).resolve().parents[4]
+    Path(__file__).resolve().parents[3]
     / "deploy/lgtm/config/grafana/provisioning/alerting/rules.yml"
 )
 

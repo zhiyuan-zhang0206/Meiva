@@ -17,8 +17,7 @@ write cluster fields locally because its cluster configuration is fetched from
 the gateway.
 
 Keys that decide who authenticates to the cluster are read-only on every config write path (the API, the ops op and
-`--local`): `MEIVA_CLUSTER_SECRET` rotates only through
-`scripts/data_plane_ops/rotate_cluster_secret.py`, and
+`--local`): `MEIVA_CLUSTER_SECRET` and
 `MEIVA_ALERTS_WEBHOOK_TOKEN` change only by editing the gateway `.env` on its host.
 Otherwise any authenticated caller, a machine token included, could pick
 a credential that outlives its own admission. Writable secrets are outbound

@@ -38,8 +38,6 @@ Dry-run still resolves the commit through a read-only Git query.
 
 ### Startup / Deployment / Multi-host
 - `entrypoints/agent.py` submits a root-agent spawn request to the configured API.
-- `data_plane_ops/rotate_cluster_secret.py` — the human-bearer `MEIVA_CLUSTER_SECRET` rotation on the gateway (`advance`): journaled as fingerprints, it verifies the pinned logical-backup passphrase (pinning `sha256(secret)` only on a home without a pin) before writing the new secret; default dry run (`--execute` performs it); it does not change the data plane
-- `data_plane_ops/rotate_data_plane_secrets.py` — gateway-host rotation of the Redis credentials (`--scope admin` for the `requirepass` password, `runner` for the runtime ACL password, `both` by default); default dry run (`--execute` performs it), resumable from a 0600 state file; PostgreSQL has no rotatable password here
 
 ## Key Dependencies
 
