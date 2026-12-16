@@ -88,7 +88,6 @@ REPO_BLOCKING_HELPERS = {
     "insert_inbound_message",
     "insert_inbound_message_in_transaction",
     "publish_agent_updated_sync",
-    "agent_exists",
     "latest_checkpoint_id",
     "lookup_role",
     "process_provider_keys",

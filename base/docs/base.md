@@ -38,7 +38,7 @@ The base-layer public entry points: [Base Library Entry Points](entry-points.md)
 ## Notes
 
 - **Notifications** (`base/events/notifications/`): one delivery decision behind every
-  transport; see [Notification spine](../events/notifications/README.md).
+  transport.
 - `base/host/system/macos_firewall.py` — declarative macOS Application Firewall manifest,
   audit, status renderer, and rootless-first reconciliation with bounded
   `sudo -n` / manual-command fallback; see

@@ -14,10 +14,6 @@
   "base/sessions/tests/test_daemon_venv_activation.py": [
     "skipif(shutil.which('bash') is None)"
   ],
-  "base/tests/test_pgbouncer_wire.py": [
-    "skip('127.0.0.2 needs an lo0 alias on macOS')",
-    "skipif(not pgbouncer_available())"
-  ],
   "base/tests/test_qwen_live_smoke.py": [
     "skipif(not _LIVE_KEY)"
   ],
