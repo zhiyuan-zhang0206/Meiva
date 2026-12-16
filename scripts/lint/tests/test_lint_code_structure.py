@@ -444,7 +444,6 @@ def test_explicit_repository_root_reaches_budget_scope(
         "agent",
         "meiva",
         "meiva_builtins",
-        "gateway",
         "base",
         "services",
         "ops",

@@ -141,11 +141,11 @@ def test_skip_flags_suppresses_an_invalid_flag(tmp_path: Path) -> None:
 def test_live_cli_options_reject_wrong_command(tmp_path: Path) -> None:
     doc = tmp_path / "doc.md"
     doc.write_text(
-        "Use `meiva stop --keep-infra` or `meiva agents timeline 7 --limit 8`.\n"
-        "Wrong: `meiva start --keep-infra`.\n"
+        "Use `meiva agents send <id> hello --source user` or `meiva agents timeline 7 --limit 8`.\n"
+        "Wrong: `meiva agents ls --source user`.\n"
     )
     assert check_doc(doc, check_doc_references.meiva_flags()) == [
-        (2, "`meiva start --keep-infra` — no such flag")
+        (2, "`meiva agents ls --source` — no such flag")
     ]
 
 
