@@ -360,10 +360,6 @@ def probe_config_from_settings(*, home: Path) -> ProbeConfig:
         redis_url=text(setting("redis_url"), "redis_url"),
         db_url=text(setting("db_url"), "db_url"),
         pgbouncer_enabled=flag(setting("pgbouncer_enabled"), "pgbouncer_enabled"),
-        observability_url=text(setting("observability_url"), "observability_url"),
-        observability_otlp_port=whole(
-            setting("observability_otlp_port"), "observability_otlp_port"
-        ),
         gateway_health_url=text(setting("gateway_health_url"), "gateway_health_url"),
         browser_cdp_port=whole(setting("browser_cdp_port"), "browser_cdp_port"),
         browser_profile=profile_dir(home),
@@ -453,7 +449,6 @@ def build_wiring(
     resolved_diagnostics = (
         build_diagnostics(
             requested,
-            database=database,
             machine=machine,
             config=probe_config_from_settings(home=home) if probe_config is None else probe_config,
             clock=clock,

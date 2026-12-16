@@ -1086,9 +1086,6 @@ root = "services/supervision/meiva_root_glue/tests"
 root = "services/supervision/roster/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "services/wake/heartbeat/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "services/wake/schedule_manager/tests"
 
 # END GENERATED pyright tests environments

@@ -15,7 +15,6 @@ import tempfile
 import threading
 from collections.abc import Sequence
 from pathlib import Path
-from typing import NoReturn
 
 import psutil
 
@@ -36,28 +35,22 @@ from services.supervision.meiva_root_glue.tests.slices import (
 )
 
 
-def _unused_database() -> NoReturn:
-    raise AssertionError("this diagnostic must not construct a database")
-
-
 def test_every_diagnostic_the_roster_builds_has_all_its_required_arguments_bound(
     *, machine_identity: ConfiguredMachineIdentity
 ) -> None:
     machine_identity.set(role="gateway")
     checks = checks_for(
         {"browser", "loki"},
-        database=_unused_database,
         machine=machine_identity,
         macos=True,
         clock=system_clock(),
-        config=probe_config(pgbouncer_enabled=True, observability_url="http://127.0.0.1:3000"),
+        config=probe_config(pgbouncer_enabled=True),
     )
     assert {check.name for check in checks} == {
         "venv",
         "permissions-helper",
         "redis-acl",
         "pgbouncer",
-        "observatory-station",
         "browser-reach",
         "lgtm-write-path",
     }
@@ -74,8 +67,6 @@ def test_the_root_reads_each_diagnostic_setting_by_its_registered_name(tmp_path:
     assert config.redis_url == str(get_field("redis_url"))
     assert config.db_url == str(get_field("db_url"))
     assert config.pgbouncer_enabled is bool(get_field("pgbouncer_enabled"))
-    assert config.observability_url == str(get_field("observability_url"))
-    assert config.observability_otlp_port == int(str(get_field("observability_otlp_port")))
     assert config.gateway_health_url == str(get_field("gateway_health_url"))
     assert config.browser_cdp_port == int(str(get_field("browser_cdp_port")))
     assert config.browser_profile == profile_dir(tmp_path)
@@ -129,7 +120,6 @@ def test_the_helper_diagnostic_dials_the_configured_socket_and_watches_the_wired
                 for check in checks_for(
                     set(),
                     root=OwnedProcess.capture(psutil.Process(sleeper.pid)),
-                    database=_unused_database,
                     machine=machine_identity,
                     macos=True,
                     clock=system_clock(),
@@ -174,7 +164,6 @@ def test_the_helper_diagnostic_reads_the_launchd_job_of_the_wired_account_and_ho
             set(),
             launchd=facts,
             run=runner_from(launchctl),
-            database=_unused_database,
             machine=machine_identity,
             macos=True,
             clock=system_clock(),

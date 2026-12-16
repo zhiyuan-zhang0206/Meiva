@@ -18,12 +18,9 @@ from base.cluster.machine import MachineIdentityReader
 from base.cluster.record import ClusterRecord
 from base.daemon.health import DaemonProbe
 from base.db import Database
-from base.host.db_authority.api import read_telemetry_token
-from base.host.net.ports import SYSTEM_URL_OPENER, UrlOpener
 from base.host.net.url_secret import names_foreign_host
 from base.host.proc import CommandRunner
 from base.native_process.ownership import OwnedProcess
-from base.telemetry.station_endpoint import StationEndpointConfig
 from services.desktop.browser.probe import probe_browser as _default_probe_browser
 from services.desktop.permissions_helper.launchd_job import LaunchdFacts
 from services.supervision.healthchecks.browser_reach import (
@@ -57,8 +54,6 @@ class ProbeConfig:
     redis_url: str = field(repr=False)
     db_url: str = field(repr=False)
     pgbouncer_enabled: bool
-    observability_url: str
-    observability_otlp_port: int
     gateway_health_url: str
     browser_cdp_port: int
     browser_profile: Path
@@ -274,40 +269,6 @@ def database_recovery_probe(database: Callable[[], Database]) -> Callable[[], Da
     return probe
 
 
-class StationProbe:
-    """Gateway-only remote protocol observation."""
-
-    def __init__(
-        self,
-        *,
-        database: Callable[[], Database],
-        config: StationEndpointConfig,
-        home: Path,
-        open_url: UrlOpener,
-    ) -> None:
-        from services.wake.heartbeat import station_probe
-
-        self._module = station_probe
-        self._database = database
-        self._config = config
-        self._home = home
-        self._open_url = open_url
-
-    def probe(self) -> DaemonProbe:
-        token = read_telemetry_token(self._home)
-        if token is None:
-            return DaemonProbe.unavailable("station probe lacks its authentication credential")
-        target = self._module.resolve_target(database=self._database, config=self._config)
-        if target is None:
-            return DaemonProbe.unavailable("configured station target could not be resolved")
-        answer = self._module.station_answers(target.url, token=token, open_url=self._open_url)
-        if answer is None:
-            return DaemonProbe.unavailable("station probe lacks its authentication credential")
-        if answer:
-            return DaemonProbe.up("remote station authenticated OTLP request accepted")
-        return DaemonProbe.down("remote station OTLP ingress failed")
-
-
 def lgtm_write_path(*, loki_url: str, clock: Clock) -> DaemonProbe:
     from services.supervision.healthchecks import lgtm
 
@@ -361,7 +322,6 @@ class LokiReport:
 def build_diagnostics(
     requested: set[str],
     *,
-    database: Callable[[], Database],
     machine: MachineIdentityReader,
     config: ProbeConfig,
     clock: Clock,
@@ -416,18 +376,6 @@ def build_diagnostics(
                 checks.append(
                     Diagnostic("pgbouncer", partial(pgbouncer, machine=machine, home=config.home))
                 )
-        obs_url = config.observability_url.strip()
-        if obs_url:
-            station = StationProbe(
-                database=database,
-                config=StationEndpointConfig(
-                    observability_url=obs_url,
-                    otlp_port=config.observability_otlp_port,
-                ),
-                home=config.home,
-                open_url=SYSTEM_URL_OPENER,
-            )
-            checks.append(Diagnostic("observatory-station", station.probe))
     if "browser" in requested:
         timeout_s = config.browser_reach_timeout_s
         checks.append(
