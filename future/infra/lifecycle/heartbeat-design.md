@@ -3,8 +3,8 @@
 > Historical proposal. Meiva retired idle-agent check-ins and uses explicit schedules and delivery events for follow-up.
 
 **Current ownership:** this original proposal is archived; its rejected
-backoff/escalation design is not pending work. Current behavior belongs to
-[heartbeat](../../../services/docs/gateway_side/heartbeat.md), and the adopted
+backoff/escalation design is not pending work. The gateway heartbeat daemon
+it describes is retired with the PG gateway, and the adopted
 choice is [opt-out over escalation](../../../docs/decisions/runtime/processes/health/2026-06-22-heartbeat-opt-out-over-escalation.md).
 The original research and partial-landing notes below are preserved as evidence.
 
@@ -157,8 +157,8 @@ anything the fleet lead should know?"
 > The original process-reaper proposal is superseded by agent-host ownership,
 > durable pending-work scans and host health checks. Idle has no task or
 > per-agent process to probe. The escalation proposal below is historical
-> research, not the current heartbeat implementation; see
-> `services/docs/gateway_side/heartbeat.md` for the implemented contract.
+> research; the gateway heartbeat that implemented a simpler contract is
+> retired with the PG gateway.
 
 #### Trigger
 

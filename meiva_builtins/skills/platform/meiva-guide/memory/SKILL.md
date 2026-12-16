@@ -35,9 +35,8 @@ you would record, where, and why it will still matter. Then:
   ([design](references/design.md#note-format)), after a search so you update an
   existing canonical note instead of adding a duplicate. Do not widen the edit
   beyond what was approved.
-- Or the user hands it to a Meiva agent: send the user's wording of what to
-  record with `meiva agents send <id> <text> --source external_agent:<subject>`
-  (`meiva agents ls` lists the agents; the Memory Arbiter owns the pool).
+- Or the user hands it to a Meiva agent, sending their own wording of what to
+  record (`meiva agents ls` lists the agents; the Memory Arbiter owns the pool).
 
 Your own memory (Claude Code's `~/.claude/projects/*/memory` and `CLAUDE.md`,
 Codex's equivalents) is a different system. It does not replace Meiva Memory,
