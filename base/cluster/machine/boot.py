@@ -19,7 +19,7 @@ def gateway_access_from_boot(config: ConfigBoot) -> GatewayAccess:
     return GatewayAccess(
         gateway_url=view.gateway.gateway_url,
         cluster_secret=view.data_plane.cluster_secret,
-        remote_plane=view.data_plane.is_remote,
+        remote_plane=False,
         machine_token=facts.machine_token,
         launcher_profile=facts.launcher_profile,
         gateway_home=facts.gateway_home,

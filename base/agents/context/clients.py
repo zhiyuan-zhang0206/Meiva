@@ -12,6 +12,7 @@ __all__ = ["ClientSet"]
 
 if TYPE_CHECKING:
     import httpx
+
     from base.telemetry.delivery.pipeline import EventPipeline
     from base.telemetry.delivery.receipts import DrainResult
 

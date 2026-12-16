@@ -192,7 +192,6 @@ _IDENTITY_FIELDS = frozenset(
         "machine_description",
         "gateway_url",
         "memory_remote",
-        "redis_bin_dir",
     }
 )
 # The derive_env() surface (base/cluster/derive.py): the cluster-isolation

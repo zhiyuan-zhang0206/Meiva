@@ -48,13 +48,13 @@ class EventBus:
 
     def __init__(
         self,
-        config: EventBusConfig = EventBusConfig(),
+        config: EventBusConfig | None = None,
         *,
         rng: random.Random | None = None,
         timers: Timers | None = None,
     ) -> None:
         del rng, timers
-        self._config = config
+        self._config = config or EventBusConfig()
         self._subscribers: set[asyncio.Queue[str]] = set()
 
     @classmethod

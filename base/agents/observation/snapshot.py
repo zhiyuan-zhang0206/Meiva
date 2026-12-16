@@ -28,7 +28,6 @@ from base.api_contracts.question import QuestionSpec
 from base.lm.catalog import ModelCatalog
 
 
-
 # meiva:note
 # One open question (`meiva.ui.ask`). The agent snapshot's `questions_awaiting_response` carries
 # only the unresolved rows (the "needs response" worklist); this model also serves the per-agent

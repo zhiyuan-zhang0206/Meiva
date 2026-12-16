@@ -11,8 +11,7 @@ __all__ = ["settings_failure_text"]
 # meiva:note
 # The text to print for a Pydantic Settings ValidationError: a copy-paste env template.
 #
-# Hit on a fresh host (no ~/.meiva/.env, or missing required fields like
-# MEIVA_DB_URL / MEIVA_REDIS_URL). `meiva start` resolves these; this words the
+# Hit on a fresh host (no ~/.meiva/.env, or missing required fields). `meiva start` resolves these; this words the
 # minimum env template for the manual path.
 def settings_failure_text(e: ValidationError) -> str:
     missing: list[str] = []

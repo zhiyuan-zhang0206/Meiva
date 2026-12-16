@@ -39,8 +39,6 @@ from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from typing import Protocol
 
-from base.host.boundary.json_values import is_object_list
-
 from ...log import logger
 from .bus import EventBus
 
