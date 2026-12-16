@@ -14,6 +14,7 @@ from base.api_contracts.live_chat import (
     MarkChatUnread,
     SetChatVisibility,
 )
+from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.host_runtime.host_db.external_agents import (
     ExternalAgentStore,
 )
@@ -349,3 +350,50 @@ def test_cross_host_synced_displays_with_divergent_autoincrement_ids_clear_unrea
         )
         assert cleared.unread is False
         assert cleared.seen_id == "2"
+
+
+def test_pre_upgrade_legacy_seen_id_above_latest_is_clamped_on_read_and_advance(
+    tmp_path: Path,
+) -> None:
+    db_path = ensure_host_db(tmp_path / "mini" / "state")
+    store = ExternalAgentStore()
+    agent_uuid = str(UUID("0190a000-0000-7000-8000-000000009048"))
+
+    with host_db_connection(db_path) as conn:
+        for idx in range(1, 3):
+            _ = store.display_to_user(
+                conn,
+                agent_uuid=agent_uuid,
+                content=f"Reply {idx}",
+                reply_key=f"pre-r{idx}",
+                now=f"2026-12-16T11:0{idx}:00Z",
+            )
+        _ = conn.execute(
+            """
+            INSERT INTO external_chat_view (
+                agent_uuid, hidden, seen_id, manual_unread_revision, next_revision, updated_at
+            ) VALUES (?, 0, 48, NULL, 1, '2026-12-16T11:05:00Z')
+            """,
+            (agent_uuid,),
+        )
+        # Before any new display is inserted, read clamps effective_seen to latest_reply (2).
+        assert store.read_chat_view(conn, agent_uuid) == ChatViewState(
+            hidden=False, unread=False, seen_id="2", manual_unread_revision=None
+        )
+        # AdvanceChatSeen also clamps the stored legacy seen_id from 48 down to pos (2).
+        advanced = store.write_chat_view(
+            conn,
+            agent_uuid,
+            AdvanceChatSeen(action="advance_chat_seen", operation_key="clamp-adv", up_to_id="2"),
+            now="2026-12-16T11:06:00Z",
+        )
+        assert advanced == ChatViewState(
+            hidden=False, unread=False, seen_id="2", manual_unread_revision=None
+        )
+        stored_row = object_of(
+            conn.execute(
+                "SELECT seen_id FROM external_chat_view WHERE agent_uuid = ?",
+                (agent_uuid,),
+            ).fetchone
+        )
+        assert stored_row == (2,)

@@ -245,10 +245,11 @@ def _read_chat_view_row(
 def read_external_chat_view(conn: sqlite3.Connection, agent_uuid: str) -> ChatViewState:
     hidden, seen_id, manual_rev, _ = _read_chat_view_row(conn, agent_uuid)
     latest_reply = _latest_publication_id(conn, agent_uuid)
+    effective_seen = min(seen_id, latest_reply)
     return ChatViewState(
         hidden=bool(hidden),
-        unread=manual_rev is not None or latest_reply > seen_id,
-        seen_id=str(seen_id),
+        unread=manual_rev is not None or latest_reply > effective_seen,
+        seen_id=str(effective_seen),
         manual_unread_revision=None if manual_rev is None else str(manual_rev),
     )
 
@@ -280,10 +281,13 @@ def _mutate_external_chat_view(
                     agent_uuid, hidden, seen_id, manual_unread_revision, next_revision, updated_at
                 ) VALUES (?, 0, ?, NULL, 1, ?)
                 ON CONFLICT(agent_uuid) DO UPDATE SET
-                    seen_id = MAX(external_chat_view.seen_id, excluded.seen_id),
+                    seen_id = CASE
+                        WHEN external_chat_view.seen_id > ? THEN excluded.seen_id
+                        ELSE MAX(external_chat_view.seen_id, excluded.seen_id)
+                    END,
                     updated_at = excluded.updated_at
                 """,
-                (agent_uuid, pos, now),
+                (agent_uuid, pos, now, latest_reply),
             )
         case MarkChatUnread():
             _ = conn.execute(
