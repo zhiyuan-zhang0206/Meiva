@@ -96,3 +96,32 @@ def test_env_does_not_intercept_the_local_host_verbs(tmp_path: Path) -> None:
     assert connection is not None
     assert connection[1] is None
     assert "--node-config" not in connection[0]
+
+
+@pytest.mark.parametrize("argv", [["ls"], ["get", "mac:machine::3"], ["runs", "mac:machine::3"]])
+def test_schedules_use_the_same_node_connection(tmp_path: Path, argv: list[str]) -> None:
+    token = _token(tmp_path / "node-gateway.token")
+    command = ["schedules", *argv]
+    assert node_connection(command, {"MEIVA_NODE_HOME": str(tmp_path)}, user_home=tmp_path) == (
+        command,
+        token,
+    )
+    args = parse_args(command, node_token_file=token)
+    assert args.node_token_file == token
+    assert args.func.__name__ == "_h_schedules"
+
+
+def test_schedules_without_a_node_connection_is_a_usage_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["schedules", "ls"]
+    assert node_connection(argv, {"MEIVA_NODE_HOME": str(tmp_path)}, user_home=tmp_path) is None
+    with pytest.raises(SystemExit, match="2"):
+        _ = parse_args(argv)
+    assert "meiva schedules needs a Node gateway connection" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("verb", ["create", "update", "verify", "restart", "enable", "cancel"])
+def test_the_retired_schedule_verbs_no_longer_parse(verb: str) -> None:
+    with pytest.raises(SystemExit, match="2"):
+        _ = parse_args(["schedules", "--node-config", "explicit.json", verb, "x"])

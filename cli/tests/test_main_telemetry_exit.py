@@ -82,7 +82,7 @@ def test_cli_first_event_reaches_otlp_before_exit(
     if mode in ("empty", "unavailable"):
         assert not bodies
     else:
-        assert "schedule_verify_failed" in names, child.stderr
+        assert "converge_file_overwritten" in names, child.stderr
 
 
 def _log_names(bodies: list[bytes]) -> list[str]:

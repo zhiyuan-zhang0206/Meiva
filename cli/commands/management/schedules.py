@@ -1,699 +1,242 @@
 # meiva:note
-# `meiva schedules` is the thin CLI over the declarative schedule API; `verify` is the local
-# dry-import sweep in `schedules_verify.py`.
+# `meiva schedules` is a thin client of the Node gateway's /api/schedules surface
+# (services/agent_runner/browser_http/schedules.py). Every schedule is addressed by the key the
+# listing prints, `host:scope:scope_agent:id`, which is the Node's own `schedule_key`; the gateway
+# forwards each verb to the host that owns the schedule. Creating or editing a schedule is the
+# host's declarative definition, not a verb here.
 
 from __future__ import annotations
 
 import argparse
-import contextlib
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
+from uuid import UUID
 
 import httpx
-from pydantic import BaseModel, TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 
-from base.cluster.machine import GatewayAccess
+from base.api_contracts.web.schedules import (
+    HostScheduleEntry,
+    HostSchedulesSnapshot,
+    HostScheduleTarget,
+    ScheduleLogsView,
+    ScheduleRunView,
+)
 from base.host.boundary.options import options
-from cli.boundary.json_body import response_object
-from cli.database.runtime import runtime_of
+from cli.commands.agents.node_client import open_node_gateway
 
-_TIMEOUT_S = 15.0
+_SCHEDULES = "/api/schedules"
+_RUNS = TypeAdapter(tuple[ScheduleRunView, ...])
+_ERROR = TypeAdapter(dict[str, object])
 
 # meiva:note
-# `schedules.status` is the manager's launch/exit bookkeeping, never a liveness answer: the runner
-# records its own death in `last_error` without touching `status` (services/wake/schedule_manager/
-# engine.py `record_error`), so `running` with an error beside it is the designed shape of "the
-# process died inside a live session". The two lines are printed adjacent for that reason, and the
-# status line says what it is, because 2026-11-04 an operator read `running` and a scheduled job
-# that had already died went unattended.
+# `status` is the host's launch/exit bookkeeping, never a liveness answer: a runner that dies inside
+# a live session records the death in `last_error` and leaves `status` alone, so `running` with an
+# error beside it is the designed shape of "the process died". The two lines are printed adjacent
+# and the status line says what it is, because 2026-11-04 an operator read `running` and a
+# scheduled job that had already died went unattended.
 _STATUS_NOTE = "launch/exit record, not a liveness check"
 
+type _Control = Literal["start", "stop", "run-now", "delete"]
+type _Verb = Literal["ls", "get", "start", "stop", "run-now", "delete", "runs", "logs"]
 
-# meiva:note
-# One schedule as the gateway lists it, with the fields the CLI prints. `script` is present only
-# on the single-schedule read. Other fields of the answer are ignored.
-class ScheduleRow(BaseModel):
-    id: int
-    name: str
-    command: str | None = None
-    enabled: bool
-    status: str
-    description: str | None = None
-    machine: str | None = None
-    owner_plugin: str | None = None
-    placement_status: str | None = None
-    placement_reason: str | None = None
-    last_error: str | None = None
-    script: str | None = None
-    trigger_kind: Literal["at", "cron", "every"]
-    next_launch_at: str | None = None
-    owner_agent_id: int | None = None
+
+class _RefusedError(Exception):
+    pass
 
 
 # meiva:note
-# One row of `GET /api/schedules/{id}/runs`.
-class _Run(BaseModel):
-    ran_at: str
-    ok: bool | None
-    agent_id: int | None
-    note: str | None
-
-
-_SCHEDULES = TypeAdapter(list[ScheduleRow])
-_RUNS = TypeAdapter(list[_Run])
-
-
-# meiva:note
-# The answer of `GET /api/schedules/{id}/logs`.
-class _LogsView(BaseModel):
-    source: str
-    lines: list[str] = []
-
-
-def _schedule(resp: httpx.Response) -> ScheduleRow:
-    return ScheduleRow.model_validate_json(resp.content)
-
-
-def _schedules(resp: httpx.Response) -> list[ScheduleRow]:
-    return _SCHEDULES.validate_json(resp.content)
-
-
-def _gateway_base(access: GatewayAccess) -> str:
-    from base.cluster.machine import gateway_api_base
-
-    return gateway_api_base(access.gateway_url)
-
-
-def _headers(access: GatewayAccess) -> dict[str, str]:
-    from base.cluster.machine import gateway_auth_headers
-
-    return gateway_auth_headers(access)
-
-
-def _mutation_headers(access: GatewayAccess, idempotency_key: str) -> dict[str, str]:
-    from base.api_contracts.idempotency import keyed_headers
-
-    return {**_headers(access), **keyed_headers(idempotency_key)}
-
-
-# ── list ──
-
-
-def cmd_schedules_ls(access: GatewayAccess) -> int:
-    from base.host.net.http_dial import get as dial_get
-
-    resp = dial_get(
-        f"{_gateway_base(access)}/api/schedules", timeout=_TIMEOUT_S, headers=_headers(access)
-    )
-    resp.raise_for_status()
-    rows = _schedules(resp)
-
-    if not rows:
-        print("(no schedules)")
-        return 0
-
-    id_w = max(len("id"), *(len(str(r.id)) for r in rows))
-    status_w = max(len("status"), *(len(r.status) for r in rows))
-    machine_w = max(len("machine"), *(len(r.machine or "") for r in rows))
-    trigger_w = max(len("trigger"), *(len(r.trigger_kind) for r in rows))
-    print(
-        f"{'id'.rjust(id_w)}  {'on':<3}  {'status'.ljust(status_w)}  "
-        f"{'trigger'.ljust(trigger_w)}  {'machine'.ljust(machine_w)}  next  name"
-    )
-    for r in rows:
-        on = "yes" if r.enabled else "no"
-        m_str = r.machine or ""
-        next_at = r.next_launch_at or "-"
-        print(
-            f"{str(r.id).rjust(id_w)}  {on:<3}  {r.status.ljust(status_w)}  "
-            f"{r.trigger_kind.ljust(trigger_w)}  {m_str.ljust(machine_w)}  {next_at}  {r.name}"
-        )
-    return 0
-
-
-# ── get ──
-
-
-def cmd_schedules_get(access: GatewayAccess, identifier: str) -> int:
-    """`meiva schedules get <name-or-id>` — the full schedule including its script."""
-    row = _fetch(access, identifier)
-    if row is None:
-        return 1
-    print_schedule(row, with_script=True)
-    return 0
-
-
-# ── create ──
-
-
-# meiva:note
-# Create one at, cron, or every schedule from a script or wake message.
-#
-# ``--script-file -`` reads stdin. The gateway validates the trigger and
-# compiles scripts before accepting them. Enabled schedules become eligible at
-# their declared next fire; ``at`` catches up once after downtime.
-def cmd_schedules_create(
-    access: GatewayAccess,
-    name: str,
-    script: str | None,
-    script_file: str | None,
-    description: str | None,
-    *,
-    run_at: str | None,
-    cron_expr: str | None,
-    interval_seconds: int | None,
-    message: str | None,
-    target_agent_id: int | None,
-    owner_agent_id: int | None,
-    timezone: str | None,
-    timeout_seconds: int,
-    machine: str | None = None,
-    disabled: bool = False,
-    idempotency_key: str,
-) -> int:
-    from base.host.net.http_dial import post as dial_post
-
-    source = None if message is not None else _read_script(script, script_file)
-    if message is None and source is None:
-        return 1
-    trigger_kind = "at" if run_at is not None else ("cron" if cron_expr is not None else "every")
-    body: dict[str, object] = {
-        "name": name,
-        "trigger_kind": trigger_kind,
-        "enabled": not disabled,
-        "timeout_seconds": timeout_seconds,
-    }
-    if source is not None:
-        body["script"] = source
-    if message is not None:
-        body["message"] = message
-    for key, value in (
-        ("run_at", run_at),
-        ("cron_expr", cron_expr),
-        ("interval_seconds", interval_seconds),
-        ("target_agent_id", target_agent_id),
-        ("owner_agent_id", owner_agent_id),
-        ("timezone", timezone),
-    ):
-        if value is not None:
-            body[key] = value
-    if description is not None:
-        body["description"] = description
-    if machine is not None:
-        body["machine"] = machine
-
-    resp = dial_post(
-        f"{_gateway_base(access)}/api/schedules",
-        json=body,
-        timeout=_TIMEOUT_S,
-        headers=_mutation_headers(access, idempotency_key),
-    )
-    if resp.status_code == 409:
-        print(f"schedule named {name!r} already exists", file=sys.stderr)
-        return 1
-    if resp.status_code == 400:
-        print(_detail(resp), file=sys.stderr)
-        return 1
-    _die_on_unexpected_error(resp)
-    row = _schedule(resp)
-    print(f"  ✓ created schedule #{row.id} ({row.name})")
-    print_schedule(row, with_script=False)
-    return 0
-
-
-# ── update ──
-
-
-# meiva:note
-# Partial update: only the flags passed change. Script and command changes are
-# versioned and apply on the next fire. Each run uses a fresh single-round process.
-def cmd_schedules_update(
-    access: GatewayAccess,
-    identifier: str,
-    name: str | None,
-    script: str | None,
-    script_file: str | None,
-    command: str | None,
-    description: str | None,
-    *,
-    machine: str | None = None,
-    enabled: bool | None,
-    idempotency_key: str,
-) -> int:
-    from base.host.net.http_dial import put as dial_put
-
-    schedule_id = _resolve_id(access, identifier)
-    if schedule_id is None:
-        return 1
-
-    body: dict[str, object] = {}
-    if name is not None:
-        body["name"] = name
-    if script is not None or script_file is not None:
-        source = _read_script(script, script_file)
-        if source is None:
-            return 1
-        body["script"] = source
-    if command is not None:
-        body["command"] = command
-    if description is not None:
-        body["description"] = description
-    if machine is not None:
-        body["machine"] = machine
-    if enabled is not None:
-        body["enabled"] = enabled
-
-    if not body:
-        print(
-            "at least one of --name / --script / --script-file / --command / "
-            "--description / --machine / --enable / --disable is required",
-            file=sys.stderr,
-        )
-        return 1
-
-    resp = dial_put(
-        f"{_gateway_base(access)}/api/schedules/{schedule_id}",
-        json=body,
-        timeout=_TIMEOUT_S,
-        headers=_mutation_headers(access, idempotency_key),
-    )
-    if resp.status_code in (400, 404, 409):
-        print(_detail(resp), file=sys.stderr)
-        return 1
-    _die_on_unexpected_error(resp)
-    row = _schedule(resp)
-    print(f"  ✓ updated schedule #{row.id} ({row.name})")
-    print_schedule(row, with_script=False)
-    return 0
-
-
-# ── delete ──
-
-
-# meiva:note
-# Delete prompts unless forced. The gateway accepts deletion once the current run finishes
-# and removes the schedule workspace.
-def cmd_schedules_delete(access: GatewayAccess, identifier: str, *, force: bool = False) -> int:
-    from base.host.net.http_dial import delete as dial_delete
-
-    schedule_id = _resolve_id(access, identifier)
-    if schedule_id is None:
-        return 1
-
-    if not force:
-        answer = input(f"Delete schedule {identifier!r} (id={schedule_id})? [y/N] ")
-        if answer.strip().lower() not in ("y", "yes"):
-            print("cancelled")
-            return 0
-
-    resp = dial_delete(
-        f"{_gateway_base(access)}/api/schedules/{schedule_id}",
-        timeout=_TIMEOUT_S,
-        headers=_headers(access),
-    )
-    if resp.status_code == 404:
-        print(f"schedule {schedule_id} not found", file=sys.stderr)
-        return 1
-    resp.raise_for_status()
-    print(f"  ✓ deleted schedule #{schedule_id}")
-    return 0
-
-
-# ── control ──
-
-
-# meiva:note
-# Every lifecycle POST returns the same schedule projection.
-def _control(access: GatewayAccess, identifier: str, verb: str, idempotency_key: str) -> int:
-    from base.host.net.http_dial import post as dial_post
-
-    schedule_id = _resolve_id(access, identifier)
-    if schedule_id is None:
-        return 1
-
-    resp = dial_post(
-        f"{_gateway_base(access)}/api/schedules/{schedule_id}/{verb}",
-        timeout=_TIMEOUT_S,
-        headers=_mutation_headers(access, idempotency_key),
-    )
-    if resp.status_code in (404, 409):
-        print(_detail(resp), file=sys.stderr)
-        return 1
-    _die_on_unexpected_error(resp)
-    row = _schedule(resp)
-    print(f"  ✓ schedule #{row.id} {verb}: enabled={row.enabled} status={row.status}")
-    return 0
-
-
-def cmd_schedules_start(access: GatewayAccess, identifier: str, *, idempotency_key: str) -> int:
-    return _control(access, identifier, "start", idempotency_key)
-
-
-def cmd_schedules_stop(access: GatewayAccess, identifier: str, *, idempotency_key: str) -> int:
-    return _control(access, identifier, "stop", idempotency_key)
-
-
-def cmd_schedules_restart(access: GatewayAccess, identifier: str, *, idempotency_key: str) -> int:
-    return _control(access, identifier, "restart", idempotency_key)
-
-
-# ── observation ──
-
-
-# meiva:note
-# Log reads use ``latest.log`` and fall back to ``last_error``.
-def cmd_schedules_logs(access: GatewayAccess, identifier: str, lines: int) -> int:
-    from base.host.net.http_dial import get as dial_get
-
-    schedule_id = _resolve_id(access, identifier)
-    if schedule_id is None:
-        return 1
-
-    resp = dial_get(
-        f"{_gateway_base(access)}/api/schedules/{schedule_id}/logs",
-        params={"lines": lines},
-        timeout=_TIMEOUT_S,
-        headers=_headers(access),
-    )
-    if resp.status_code == 404:
-        print(f"schedule {schedule_id} not found", file=sys.stderr)
-        return 1
-    resp.raise_for_status()
-    view = _LogsView.model_validate_json(resp.content)
-    if view.source == "none":
-        print("(no output yet — no completed fire, live session, or recorded error)")
-        return 0
-    print(f"── source: {view.source} ──")
+# Parse the `host:scope:scope_agent:id` key the listing prints. The host is split off last, so a
+# host name is never cut by the three fields that follow it.
+def schedule_target(key: str) -> HostScheduleTarget:
+    parts = key.rsplit(":", 3)
+    if len(parts) != 4 or not parts[3].isdecimal():
+        raise ValueError(f"schedule key {key!r} is not host:scope:scope_agent:id")
+    host, scope, agent, schedule_id = parts
+    match scope:
+        case "machine" | "local_agent" | "external":
+            return HostScheduleTarget(
+                host=host,
+                scope=scope,
+                id=int(schedule_id),
+                scope_agent=UUID(agent) if agent else None,
+            )
+        case _:
+            raise ValueError(f"schedule key {key!r} names an unknown scope {scope!r}")
+
+
+def schedule_key(target: HostScheduleTarget) -> str:
+    agent = "" if target.scope_agent is None else str(target.scope_agent)
+    return f"{target.host}:{target.scope}:{agent}:{target.id}"
+
+
+def _params(target: HostScheduleTarget, **extra: int) -> dict[str, str | int]:
+    params: dict[str, str | int] = {"host": target.host, "scope": target.scope, "id": target.id}
+    if target.scope_agent is not None:
+        params["scope_agent"] = str(target.scope_agent)
+    return {**params, **extra}
+
+
+def _checked(resp: httpx.Response) -> httpx.Response:
+    if resp.status_code < 400:
+        return resp
+    try:
+        body = _ERROR.validate_json(resp.content)
+    except ValidationError:
+        body = {}
+    reason = body.get("error", body.get("detail"))
+    suffix = f" ({reason})" if reason else ""
+    raise _RefusedError(f"Node gateway returned HTTP {resp.status_code}{suffix}")
+
+
+def _trigger(entry: HostScheduleEntry) -> str:
+    match entry.trigger_kind:
+        case "cron":
+            detail = entry.cron_expr
+        case "every":
+            detail = f"{entry.interval_seconds}s"
+        case "at":
+            detail = None if entry.run_at is None else entry.run_at.isoformat()
+    return f"{entry.trigger_kind} {detail} ({entry.timezone})"
+
+
+def print_schedule(entry: HostScheduleEntry) -> None:
+    print(f"  key:         {entry.schedule_key}")
+    print(f"  name:        {entry.name}")
+    if entry.description:
+        print(f"  description: {entry.description}")
+    print(f"  command:     {entry.command}")
+    print(f"  enabled:     {entry.enabled}")
+    print(f"  status:      {entry.status}  ({_STATUS_NOTE})")
+    if entry.last_error:
+        print(f"  last_error:  {entry.last_error.splitlines()[-1]}")
+    print(f"  trigger:     {_trigger(entry)}")
+    if entry.next_launch_at:
+        print(f"  next:        {entry.next_launch_at.isoformat()}")
+    print(f"  machine:     {entry.machine}")
+    if entry.plugin_name:
+        print(f"  plugin:      {entry.plugin_name}")
+    placement = entry.placement_status
+    if entry.placement_reason:
+        placement += f" ({entry.placement_reason})"
+    print(f"  placement:   {placement}")
+
+
+def _ls(client: httpx.Client) -> None:
+    snapshot = HostSchedulesSnapshot.model_validate_json(_checked(client.get(_SCHEDULES)).content)
+    print("key\tname\tenabled\tstatus\tnext")
+    for entry in snapshot.schedules:
+        nxt = "-" if entry.next_launch_at is None else entry.next_launch_at.isoformat()
+        print(entry.schedule_key, entry.name, entry.enabled, entry.status, nxt, sep="\t")
+    if snapshot.unavailable_nodes:
+        unreachable = ", ".join(snapshot.unavailable_nodes)
+        print(f"meiva schedules: not listed, unreachable: {unreachable}", file=sys.stderr)
+
+
+def _get(client: httpx.Client, target: HostScheduleTarget) -> None:
+    resp = _checked(client.get(f"{_SCHEDULES}/item", params=_params(target)))
+    print_schedule(HostScheduleEntry.model_validate_json(resp.content))
+
+
+def _control(client: httpx.Client, target: HostScheduleTarget, verb: _Control) -> None:
+    resp = _checked(client.post(f"{_SCHEDULES}/{verb}", json=target.model_dump(mode="json")))
+    if verb == "delete":
+        print(f"deleted {schedule_key(target)}")
+        return
+    print_schedule(HostScheduleEntry.model_validate_json(resp.content))
+
+
+def _runs(client: httpx.Client, target: HostScheduleTarget, limit: int) -> None:
+    resp = _checked(client.get(f"{_SCHEDULES}/runs", params=_params(target, limit=limit)))
+    print("ran_at\tok\tagent\tnote")
+    for run in _RUNS.validate_json(resp.content):
+        ok = "-" if run.ok is None else str(run.ok)
+        agent = "-" if run.agent_id is None else str(run.agent_id)
+        print(run.ran_at.isoformat(), ok, agent, run.note or "", sep="\t")
+
+
+def _logs(client: httpx.Client, target: HostScheduleTarget, lines: int) -> None:
+    resp = _checked(client.get(f"{_SCHEDULES}/logs", params=_params(target, lines=lines)))
+    view = ScheduleLogsView.model_validate_json(resp.content)
+    print(f"source: {view.source}")
     for line in view.lines:
         print(line)
-    return 0
-
-
-def cmd_schedules_runs(access: GatewayAccess, identifier: str, limit: int) -> int:
-    """`meiva schedules runs <name-or-id> [--limit N]` — run history, newest first."""
-    from base.host.net.http_dial import get as dial_get
-
-    schedule_id = _resolve_id(access, identifier)
-    if schedule_id is None:
-        return 1
-
-    resp = dial_get(
-        f"{_gateway_base(access)}/api/schedules/{schedule_id}/runs",
-        params={"limit": limit},
-        timeout=_TIMEOUT_S,
-        headers=_headers(access),
-    )
-    if resp.status_code == 404:
-        print(f"schedule {schedule_id} not found", file=sys.stderr)
-        return 1
-    resp.raise_for_status()
-    rows = _RUNS.validate_json(resp.content)
-    if not rows:
-        print("(no runs yet)")
-        return 0
-    print(f"{'ran_at':<28}  {'ok':<5}  {'agent':<6}  note")
-    for r in rows:
-        ok = "-" if r.ok is None else ("yes" if r.ok else "no")
-        agent = "-" if r.agent_id is None else str(r.agent_id)
-        head, *rest = (r.note or "").splitlines() or [""]
-        print(f"{r.ran_at:<28}  {ok:<5}  {agent:<6}  {head}")
-        for line in rest:  # a crashed run's traceback follows its first line
-            print(f"    {line}")
-    return 0
-
-
-# ── helpers ──
-
-
-def _read_script(script: str | None, script_file: str | None) -> str | None:
-    """Resolve the script body from --script / --script-file (`-` = stdin).
-
-    Exactly one source must be given; returns None + prints to stderr otherwise
-    (or if the file is unreadable)."""
-    if (script is None) == (script_file is None):
-        print("exactly one of --script / --script-file is required", file=sys.stderr)
-        return None
-    if script is not None:
-        return script
-    assert script_file is not None  # noqa: S101 — narrowed by the XOR check above
-    if script_file == "-":
-        return sys.stdin.read()
-    try:
-        return Path(script_file).read_text(encoding="utf-8")
-    except OSError as e:
-        print(f"cannot read script file: {e}", file=sys.stderr)
-        return None
-
-
-def _resolve_id(access: GatewayAccess, identifier: str) -> int | None:
-    """Resolve a name-or-id string to a numeric schedule id. Returns None +
-    prints to stderr when the name matches nothing."""
-    from base.host.net.http_dial import get as dial_get
-
-    with contextlib.suppress(ValueError):
-        return int(identifier)
-
-    resp = dial_get(
-        f"{_gateway_base(access)}/api/schedules", timeout=_TIMEOUT_S, headers=_headers(access)
-    )
-    resp.raise_for_status()
-    match = next((r for r in _schedules(resp) if r.name == identifier), None)
-    if match is None:
-        print(f"schedule named {identifier!r} not found", file=sys.stderr)
-        return None
-    return match.id
-
-
-def _fetch(access: GatewayAccess, identifier: str) -> ScheduleRow | None:
-    """GET one full schedule (with script) by name or id."""
-    from base.host.net.http_dial import get as dial_get
-
-    schedule_id = _resolve_id(access, identifier)
-    if schedule_id is None:
-        return None
-    resp = dial_get(
-        f"{_gateway_base(access)}/api/schedules/{schedule_id}",
-        timeout=_TIMEOUT_S,
-        headers=_headers(access),
-    )
-    if resp.status_code == 404:
-        print(f"schedule {schedule_id} not found", file=sys.stderr)
-        return None
-    resp.raise_for_status()
-    return _schedule(resp)
-
-
-def _detail(resp: httpx.Response) -> str:
-    """The gateway's `detail` string, falling back to the raw body — the
-    actionable part of a 400/404/409 (syntax error line, name clash, ...)."""
-    with contextlib.suppress(ValueError, TypeError):
-        payload = response_object(resp)
-        if "detail" in payload:
-            return str(payload["detail"])
-    return str(resp.text)
-
-
-def _die_on_unexpected_error(resp: httpx.Response) -> None:
-    """Print the body of an error the caller did not classify, then raise.
-
-    The verbs handle the statuses the router documents (400/404/409); anything
-    else — a 422 body-validation failure, a 5xx — would otherwise surface as a
-    bare httpx traceback with the response body swallowed. Printing first keeps
-    the gateway's reason visible while still failing loudly."""
-    if resp.status_code >= 400:
-        print(resp.text, file=sys.stderr)
-    resp.raise_for_status()
-
-
-# meiva:note
-# `with_script` includes the (potentially large) script body -- on for `get`, off for the
-# create/update echo.
-def print_schedule(row: ScheduleRow, *, with_script: bool) -> None:
-    print(f"  id:          {row.id}")
-    print(f"  name:        {row.name}")
-    if row.description:
-        print(f"  description: {row.description}")
-    print(f"  command:     {row.command}")
-    print(f"  enabled:     {row.enabled}")
-    print(f"  status:      {row.status}  ({_STATUS_NOTE})")
-    if row.last_error:
-        print(f"  last_error:  {row.last_error.splitlines()[-1]}")
-    print(f"  trigger:     {row.trigger_kind}")
-    if row.next_launch_at:
-        print(f"  next:        {row.next_launch_at}")
-    if row.machine:
-        print(f"  machine:     {row.machine}")
-    if row.owner_plugin:
-        print(f"  owner_plugin: {row.owner_plugin}")
-    if row.placement_status:
-        p_str = row.placement_status
-        if row.placement_reason:
-            p_str += f" ({row.placement_reason})"
-        print(f"  placement:   {p_str}")
-    if with_script:
-        print("  script:")
-        for line in (row.script or "").splitlines():
-            print(f"    {line}")
-
-
-# ── argparse handlers (wired by the cli/parsers tree) ──
 
 
 @dataclass(frozen=True)
-class _Identifier:
-    identifier: str
+class _Connection:
+    node_config: Path | None
+    node_token_file: Path | None
+    schedules_cmd: Literal["ls", "get", "start", "stop", "run-now", "delete", "runs", "logs"]
 
 
 @dataclass(frozen=True)
-class _ControlOptions:
-    identifier: str
-    control_verb: str
-
-
-@dataclass(frozen=True)
-class _CreateOptions:
-    name: str
-    script: str | None
-    script_file: str | None
-    description: str | None
-    machine: str | None
-    disabled: bool
-    run_at: str | None
-    cron_expr: str | None
-    interval_seconds: int | None
-    message: str | None
-    target_agent_id: int | None
-    owner_agent_id: int | None
-    timezone: str | None
-    timeout_seconds: int
-
-
-@dataclass(frozen=True)
-class _UpdateOptions:
-    identifier: str
-    name: str | None
-    script: str | None
-    script_file: str | None
-    command: str | None
-    description: str | None
-    machine: str | None
-    enable: bool
-    disable: bool
-
-
-@dataclass(frozen=True)
-class _DeleteOptions:
-    identifier: str
-    force: bool
-
-
-@dataclass(frozen=True)
-class _LogsOptions:
-    identifier: str
-    lines: int
+class _Keyed:
+    key: str
 
 
 @dataclass(frozen=True)
 class _RunsOptions:
-    identifier: str
+    key: str
     limit: int
 
 
-def _access(args: argparse.Namespace) -> GatewayAccess:
-    from base.cluster.machine.boot import gateway_access_from_boot
-
-    return gateway_access_from_boot(runtime_of(args).config)
-
-
-def h_schedules_ls(args: argparse.Namespace) -> int:
-    return cmd_schedules_ls(_access(args))
+@dataclass(frozen=True)
+class _LogsOptions:
+    key: str
+    lines: int
 
 
-def h_schedules_get(args: argparse.Namespace) -> int:
-    return cmd_schedules_get(_access(args), options(args, _Identifier).identifier)
+def _command(args: argparse.Namespace, verb: _Verb) -> Callable[[httpx.Client], None]:
+    match verb:
+        case "ls":
+            return _ls
+        case "get":
+            target = schedule_target(options(args, _Keyed).key)
+            return lambda client: _get(client, target)
+        case "start" | "stop" | "run-now" | "delete":
+            target = schedule_target(options(args, _Keyed).key)
+            return lambda client: _control(client, target, verb)
+        case "runs":
+            runs = options(args, _RunsOptions)
+            target = schedule_target(runs.key)
+            return lambda client: _runs(client, target, runs.limit)
+        case "logs":
+            logs = options(args, _LogsOptions)
+            target = schedule_target(logs.key)
+            return lambda client: _logs(client, target, logs.lines)
 
 
-def h_schedules_create(args: argparse.Namespace) -> int:
-    opts = options(args, _CreateOptions)
-    return cmd_schedules_create(
-        _access(args),
-        opts.name,
-        opts.script,
-        opts.script_file,
-        opts.description,
-        run_at=opts.run_at,
-        cron_expr=opts.cron_expr,
-        interval_seconds=opts.interval_seconds,
-        message=opts.message,
-        target_agent_id=opts.target_agent_id,
-        owner_agent_id=opts.owner_agent_id,
-        timezone=opts.timezone,
-        timeout_seconds=opts.timeout_seconds,
-        machine=opts.machine,
-        disabled=opts.disabled,
-        idempotency_key=runtime_of(args).new_id(),
-    )
+type NodeGateway = Callable[[Path | None, Path | None], httpx.Client]
 
 
-def h_schedules_update(args: argparse.Namespace) -> int:
-    opts = options(args, _UpdateOptions)
-    # --enable / --disable are one tri-state: None = leave the flag alone.
-    enabled = True if opts.enable else (False if opts.disable else None)
-    return cmd_schedules_update(
-        _access(args),
-        opts.identifier,
-        opts.name,
-        opts.script,
-        opts.script_file,
-        opts.command,
-        opts.description,
-        machine=opts.machine,
-        enabled=enabled,
-        idempotency_key=runtime_of(args).new_id(),
-    )
+def h_schedules(args: argparse.Namespace) -> int:
+    return run_schedules(args, open_node_gateway)
 
 
-def h_schedules_delete(args: argparse.Namespace) -> int:
-    opts = options(args, _DeleteOptions)
-    return cmd_schedules_delete(_access(args), opts.identifier, force=opts.force)
-
-
-def h_schedules_start(args: argparse.Namespace) -> int:
-    return cmd_schedules_start(
-        _access(args),
-        options(args, _Identifier).identifier,
-        idempotency_key=runtime_of(args).new_id(),
-    )
-
-
-def h_schedules_stop(args: argparse.Namespace) -> int:
-    return cmd_schedules_stop(
-        _access(args),
-        options(args, _Identifier).identifier,
-        idempotency_key=runtime_of(args).new_id(),
-    )
-
-
-def h_schedules_restart(args: argparse.Namespace) -> int:
-    return cmd_schedules_restart(
-        _access(args),
-        options(args, _Identifier).identifier,
-        idempotency_key=runtime_of(args).new_id(),
-    )
-
-
-def h_schedules_control(args: argparse.Namespace) -> int:
-    opts = options(args, _ControlOptions)
-    return _control(_access(args), opts.identifier, opts.control_verb, runtime_of(args).new_id())
-
-
-def h_schedules_logs(args: argparse.Namespace) -> int:
-    opts = options(args, _LogsOptions)
-    return cmd_schedules_logs(_access(args), opts.identifier, opts.lines)
-
-
-def h_schedules_runs(args: argparse.Namespace) -> int:
-    opts = options(args, _RunsOptions)
-    return cmd_schedules_runs(_access(args), opts.identifier, opts.limit)
+# meiva:note
+# Run one parsed `meiva schedules` verb against the gateway `gateway` opens from the connection the
+# entry bound (`--node-config`, or a discovered local token).
+def run_schedules(args: argparse.Namespace, gateway: NodeGateway) -> int:
+    connection = options(args, _Connection)
+    try:
+        command = _command(args, connection.schedules_cmd)
+        with gateway(connection.node_config, connection.node_token_file) as client:
+            command(client)
+    except ValidationError:
+        print(
+            "meiva schedules: invalid schedule key, Node connection configuration or gateway "
+            "response",
+            file=sys.stderr,
+        )
+        return 1
+    except httpx.RequestError:
+        print("meiva schedules: Node gateway is unreachable", file=sys.stderr)
+        return 1
+    except (_RefusedError, OSError, ValueError) as exc:
+        print(f"meiva schedules: {exc}", file=sys.stderr)
+        return 1
+    return 0

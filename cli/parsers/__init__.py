@@ -26,7 +26,7 @@ import argparse
 from pathlib import Path
 from typing import TypeGuard
 
-from cli.commands.agents.parsers import add_agents_parser, node_connection, select_agent_mode
+from cli.commands.agents.parsers import add_agents_parser, node_connection, select_node_mode
 from cli.commands.extensions.parsers.mcp import add_mcp_parser, add_memory_parser
 from cli.commands.extensions.parsers.packages import add_packages_parser
 from cli.commands.extensions.parsers.plugins import add_plugins_parser, add_skill_parser
@@ -83,7 +83,7 @@ def parse_args(
     # argparse's output and SystemExit codes.
     parser = build_parser()
     args = parser.parse_args(argv)
-    select_agent_mode(parser, args, node_token_file=node_token_file)
+    select_node_mode(parser, args, node_token_file=node_token_file)
     return args
 
 

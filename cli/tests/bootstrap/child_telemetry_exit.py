@@ -36,8 +36,8 @@ def dispatch(args: argparse.Namespace) -> int:
             )
             telemetry.emit(
                 "telemetry",
-                "schedule_verify_failed",
-                attributes={"checked": 0, "red": 0, "tool_error": None, "detail": ""},
+                "converge_file_overwritten",
+                attributes={"path": "/dev/null", "key": "probe", "surface": "cli"},
             )
             time.sleep(HOLD_S)
         if sys.argv[1] == "exception":

@@ -1,255 +1,60 @@
-"""`meiva schedules` — gateway-API schedule management verbs.
+"""`meiva schedules` — the Node gateway's schedule verbs.
 
-Builders plus their `_h_*` handlers; `_add_script_args` is the shared
-`--script` / `--script-file` pair used by `schedules create` and `update`.
-Handlers lazy-import their `cmd_*` implementation from ``cli.commands`` so
-parser building never loads Settings (see ``cli.main`` module docstring)."""
+Every verb but `ls` takes the `host:scope:scope_agent:id` key that `ls` prints. The handler
+lazy-imports its implementation so parser building never loads Settings (see ``cli.main`` module
+docstring); the Node connection is bound the same way as `meiva agents`
+(``cli.commands.agents.parsers.node_connection``)."""
 
 from __future__ import annotations
 
 import argparse
-import sys
-from dataclasses import dataclass
-
-from base.host.boundary.options import options
+from pathlib import Path
 
 
-@dataclass(frozen=True)
-class _ScheduleUpdateFields:
-    name: str | None
-    script: str | None
-    script_file: str | None
-    command: str | None
-    description: str | None
-    machine: str | None
-    enable: bool
-    disable: bool
+def _h_schedules(args: argparse.Namespace) -> int:
+    from cli.commands.management.schedules import h_schedules
 
-
-def _h_schedules_ls(args: argparse.Namespace) -> int:
-    from cli.commands.management.schedules import h_schedules_ls
-
-    return h_schedules_ls(args)
-
-
-def _h_schedules_get(args: argparse.Namespace) -> int:
-    from cli.commands.management.schedules import h_schedules_get
-
-    return h_schedules_get(args)
-
-
-def _h_schedules_create(args: argparse.Namespace) -> int:
-    from cli.commands.management.schedules import h_schedules_create
-
-    return h_schedules_create(args)
-
-
-def _h_schedules_update(args: argparse.Namespace) -> int:
-    from cli.commands.management.schedules import h_schedules_update
-
-    fields = options(args, _ScheduleUpdateFields)
-    if (
-        fields.name is None
-        and fields.script is None
-        and fields.script_file is None
-        and fields.command is None
-        and fields.description is None
-        and fields.machine is None
-        and not fields.enable
-        and not fields.disable
-    ):
-        print(
-            "meiva: pass at least one of --name / --script / --script-file / --command / "
-            "--description / --machine / --enable / --disable "
-            "— a partial update needs at least one field",
-            file=sys.stderr,
-        )
-        return 2
-    return h_schedules_update(args)
-
-
-def _h_schedules_delete(args: argparse.Namespace) -> int:
-    from cli.commands.management.schedules import h_schedules_delete
-
-    return h_schedules_delete(args)
-
-
-def _h_schedules_start(args: argparse.Namespace) -> int:
-    from cli.commands.management.schedules import h_schedules_start
-
-    return h_schedules_start(args)
-
-
-def _h_schedules_stop(args: argparse.Namespace) -> int:
-    from cli.commands.management.schedules import h_schedules_stop
-
-    return h_schedules_stop(args)
-
-
-def _h_schedules_restart(args: argparse.Namespace) -> int:
-    from cli.commands.management.schedules import h_schedules_restart
-
-    return h_schedules_restart(args)
-
-
-def _h_schedules_control(args: argparse.Namespace) -> int:
-    from cli.commands.management.schedules import h_schedules_control
-
-    return h_schedules_control(args)
-
-
-def _h_schedules_logs(args: argparse.Namespace) -> int:
-    from cli.commands.management.schedules import h_schedules_logs
-
-    return h_schedules_logs(args)
-
-
-def _h_schedules_runs(args: argparse.Namespace) -> int:
-    from cli.commands.management.schedules import h_schedules_runs
-
-    return h_schedules_runs(args)
-
-
-def _h_schedules_verify(args: argparse.Namespace) -> int:
-    from cli.commands.management.schedules_verify import h_schedules_verify
-
-    return h_schedules_verify(args)
-
-
-def _add_create_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    parser = sub.add_parser("create", help="create an at, cron, or every schedule")
-    parser.add_argument("--name", required=True, help="unique schedule name")
-    payload = parser.add_mutually_exclusive_group(required=True)
-    payload.add_argument("--script", default=None, help="ordinary Python payload")
-    payload.add_argument("--script-file", default=None, help="read Python payload from PATH")
-    payload.add_argument("--message", default=None, help="wake text sent to the target agent")
-    trigger = parser.add_mutually_exclusive_group(required=True)
-    trigger.add_argument("--at", dest="run_at", default=None, help="timezone-aware ISO instant")
-    trigger.add_argument("--cron", dest="cron_expr", default=None, help="five-field cron")
-    trigger.add_argument("--every", dest="interval_seconds", type=int, default=None)
-    parser.add_argument("--description", default=None, help="what this schedule does")
-    parser.add_argument("--owner-agent-id", type=int, default=None)
-    parser.add_argument("--target-agent-id", type=int, default=None)
-    parser.add_argument("--timezone", default=None, help="IANA timezone; defaults to cluster zone")
-    parser.add_argument("--timeout-seconds", type=int, default=600)
-    parser.add_argument(
-        "--machine", default=None, help="host machine (default: owner machine, else gateway)"
-    )
-    parser.add_argument(
-        "--disabled",
-        action="store_true",
-        help="create without launching it (enabled by default)",
-    )
-    parser.set_defaults(func=_h_schedules_create)
+    return h_schedules(args)
 
 
 def add_schedules_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    # `meiva schedules` — manage gateway-supervised schedules (thin client over
-    # /api/schedules). Every verb takes a name or a numeric id.
     schedules_p = sub.add_parser(
         "schedules",
-        help="manage gateway-supervised schedules "
-        "(ls / get / create / update / delete / verify / start / stop / restart / "
-        "enable / disable / cancel / run-now / logs / runs)",
+        help="read and control host schedules through the Node gateway "
+        "(ls / get / start / stop / run-now / delete / runs / logs)",
+        allow_abbrev=False,
     )
+    schedules_p.add_argument(
+        "--node-config", type=Path, help="explicit Node gateway connection JSON"
+    )
+    schedules_p.set_defaults(node_token_file=None)
     schedules_sub = schedules_p.add_subparsers(dest="schedules_cmd", required=True)
 
-    schedules_ls_p = schedules_sub.add_parser("ls", help="list all schedules")
-    schedules_ls_p.set_defaults(func=_h_schedules_ls)
-
-    schedules_get_p = schedules_sub.add_parser(
-        "get", help="show one schedule with its script (by name or id)"
-    )
-    schedules_get_p.add_argument("identifier", help="schedule name or numeric id")
-    schedules_get_p.set_defaults(func=_h_schedules_get)
-
-    schedules_verify_p = schedules_sub.add_parser(
-        "verify",
-        help="dry-import every in-store schedule script, read-only "
-        "(rc 0 clean / 1 red / 2 tool error)",
-    )
-    schedules_verify_p.add_argument(
-        "--check-file",
-        default=None,
-        metavar="PATH",
-        help="check one script file instead of the table (falsification hook; no signal)",
-    )
-    schedules_verify_p.add_argument(
-        "--no-notify",
-        action="store_true",
-        help="suppress the red-path `schedule_verify_failed` event for this run (self-tests)",
-    )
-    schedules_verify_p.set_defaults(func=_h_schedules_verify)
-
-    _add_create_parser(schedules_sub)
-
-    schedules_update_p = schedules_sub.add_parser(
-        "update", help="partial-update a schedule (by name or id) — only passed fields change"
-    )
-    schedules_update_p.add_argument("identifier", help="schedule name or numeric id")
-    schedules_update_p.add_argument("--name", default=None, help="new unique name")
-    _add_script_args(schedules_update_p)
-    schedules_update_p.add_argument("--command", default=None, help="new run command")
-    schedules_update_p.add_argument("--description", default=None, help="new description")
-    schedules_update_p.add_argument(
-        "--machine", default=None, help="reassign schedule to host machine"
-    )
-    enabled_group = schedules_update_p.add_mutually_exclusive_group()
-    enabled_group.add_argument(
-        "--enable", action="store_true", help="set enabled=true (does not force a relaunch)"
-    )
-    enabled_group.add_argument("--disable", action="store_true", help="set enabled=false")
-    schedules_update_p.set_defaults(func=_h_schedules_update)
-
-    schedules_delete_p = schedules_sub.add_parser(
-        "delete", help="delete a schedule (by name or id)"
-    )
-    schedules_delete_p.add_argument("identifier", help="schedule name or numeric id")
-    schedules_delete_p.add_argument(
-        "--force", "-f", action="store_true", help="skip the confirmation prompt"
-    )
-    schedules_delete_p.set_defaults(func=_h_schedules_delete)
-
+    ls_p = schedules_sub.add_parser("ls", help="list every host's schedules with their keys")
+    ls_p.set_defaults(func=_h_schedules)
     for verb, helptext in (
+        ("get", "show one schedule"),
         ("start", "enable the next fire"),
         ("stop", "disable future fires"),
-        ("restart", "run now"),
-        ("enable", "enable and calculate the next fire"),
-        ("disable", "disable future fires"),
-        ("cancel", "cancel unfinished work"),
         ("run-now", "make one fire immediately eligible"),
+        ("delete", "delete an external schedule"),
     ):
-        control_p = schedules_sub.add_parser(verb, help=helptext)
-        control_p.add_argument("identifier", help="schedule name or numeric id")
-        control_p.set_defaults(func=_h_schedules_control, control_verb=verb)
+        verb_p = schedules_sub.add_parser(verb, help=helptext)
+        verb_p.add_argument("key", help="schedule key from `meiva schedules ls`")
+        verb_p.set_defaults(func=_h_schedules)
 
-    schedules_logs_p = schedules_sub.add_parser("logs", help="recent latest.log or last error")
-    schedules_logs_p.add_argument("identifier", help="schedule name or numeric id")
-    # Presentation bound — the capture window
-    # for a human reader; larger values only widen the output.
-    schedules_logs_p.add_argument(
-        "--lines", type=int, default=200, help="how many lines to capture (default 200)"
-    )
-    schedules_logs_p.set_defaults(func=_h_schedules_logs)
-
-    schedules_runs_p = schedules_sub.add_parser("runs", help="run history, newest first")
-    schedules_runs_p.add_argument("identifier", help="schedule name or numeric id")
+    runs_p = schedules_sub.add_parser("runs", help="run history, newest first")
+    runs_p.add_argument("key", help="schedule key from `meiva schedules ls`")
     # Presentation bound — the run-history
     # window; larger values only widen the output.
-    schedules_runs_p.add_argument(
-        "--limit", type=int, default=50, help="how many rows to show (default 50)"
-    )
-    schedules_runs_p.set_defaults(func=_h_schedules_runs)
+    runs_p.add_argument("--limit", type=int, default=50, help="rows to show, 1..200 (default 50)")
+    runs_p.set_defaults(func=_h_schedules)
 
-
-def _add_script_args(parser: argparse.ArgumentParser, *, required: bool = False) -> None:
-    """The --script / --script-file pair, shared by `schedules create` and
-    `update`. Mutually exclusive; `--script-file -` reads stdin (the heredoc form).
-    `create` passes `required=True` — exactly one supplies the body, a parse-layer
-    gate; `update` leaves the group optional: both-absent means "leave the script
-    alone" and other fields carry the change."""
-    group = parser.add_mutually_exclusive_group(required=required)
-    group.add_argument("--script", default=None, help="script body as a literal string")
-    group.add_argument(
-        "--script-file", default=None, help="read the script body from PATH ('-' = stdin)"
+    logs_p = schedules_sub.add_parser("logs", help="the tail of the latest run's log")
+    logs_p.add_argument("key", help="schedule key from `meiva schedules ls`")
+    # Presentation bound — the capture window
+    # for a human reader; larger values only widen the output.
+    logs_p.add_argument(
+        "--lines", type=int, default=200, help="lines to capture, 1..2000 (default 200)"
     )
+    logs_p.set_defaults(func=_h_schedules)

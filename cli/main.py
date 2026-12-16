@@ -164,12 +164,12 @@ def parse_command_args(args_in: list[str]) -> argparse.Namespace:
 
 
 def _node_command_args(argv: list[str]) -> argparse.Namespace | None:
-    if not argv or argv[0] != "agents":
+    if not argv or argv[0] not in {"agents", "schedules"}:
         return None
     try:
         connection = parsers.node_connection(argv, os.environ, user_home=Path.home())
     except (OSError, ValueError) as exc:
-        print(f"meiva agents: {exc}", file=sys.stderr)
+        print(f"meiva {argv[0]}: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
     if connection is None:
         return None

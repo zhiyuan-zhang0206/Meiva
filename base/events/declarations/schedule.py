@@ -89,18 +89,6 @@ class ScheduleConvergenceAbandoned(TypedDict):
 
 
 # meiva:note
-# `schedule_verify_failed` payload — cli/commands/management/schedules_verify.py.
-# One row per non-clean `meiva schedules verify` sweep of the live table:
-# ``red`` in-store scripts failed out of ``checked``; ``tool_error`` is set
-# when the sweep itself could not run; ``detail`` lists the failures.
-class ScheduleVerifyFailed(TypedDict):
-    checked: int
-    red: int
-    tool_error: str | None
-    detail: str
-
-
-# meiva:note
 # Current per-machine counts of schedules in stalled, process-lost, or custody-blocked state.
 class ScheduleManagerState(TypedDict):
     stalled: int
@@ -150,14 +138,6 @@ EVENTS: dict[str, EventSpec] = {
         payload=ScheduleConvergenceAbandoned,
         tier="anomaly",
         site="services/wake/schedule_manager/manager.py:_give_up telemetry.emit",
-    ),
-    "schedule_verify_failed": telemetry_event(
-        "schedule_verify_failed",
-        "meiva schedules verify found in-store schedule scripts that fail dry-import, an "
-        "undefined-name read or call-signature binding, or the sweep itself failed",
-        payload=ScheduleVerifyFailed,
-        tier="anomaly",
-        site="cli/commands/management/schedules_verify.py:_report_verify telemetry.emit",
     ),
     "schedule_manager_state": telemetry_event(
         "schedule_manager_state",

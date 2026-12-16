@@ -35,18 +35,21 @@ def _integer_or_uuid(value: str) -> int | UUID:
 _NODE_COMMANDS = {"ls", "send", "timeline", "questions", "answer"}
 
 
+# meiva:note
+# The Node connection of a command the Node gateway serves: the `meiva agents` Node verbs and every
+# `meiva schedules` verb. `configure` and `reconcile` get the local Agent Host's config instead.
 def node_connection(
     argv: list[str], env: Mapping[str, str], *, user_home: Path
 ) -> tuple[list[str], Path | None] | None:
-    if len(argv) < 2 or argv[0] != "agents":
+    if len(argv) < 2 or argv[0] not in {"agents", "schedules"}:
         return None
     if argv[1].partition("=")[0] == "--node-config":
         return argv, None
-    if argv[1] in {"configure", "reconcile"}:
+    if argv[0] == "agents" and argv[1] in {"configure", "reconcile"}:
         from cli.commands.agents.node_client import runtime_arguments
 
         return runtime_arguments(argv, env, user_home=user_home), None
-    if argv[1] not in _NODE_COMMANDS:
+    if argv[0] == "agents" and argv[1] not in _NODE_COMMANDS:
         return None
     from cli.commands.agents.node_client import discover_node_connection
 
@@ -54,16 +57,20 @@ def node_connection(
 
 
 # meiva:note
-# Bind the Node connection to a parsed `meiva agents` command. The Node gateway is the only server
-# of these verbs, so a command with no connection is a usage error that says how to name one.
-def select_agent_mode(
+# Bind the Node connection to a parsed Node command (`meiva agents` but its local-host verbs, and
+# `meiva schedules`). The Node gateway is the only server of these verbs, so a command with no
+# connection is a usage error that says how to name one.
+def select_node_mode(
     parser: argparse.ArgumentParser, args: argparse.Namespace, *, node_token_file: Path | None
 ) -> None:
-    if raw(args, "cmd") != "agents" or raw(args, "agents_cmd") in {"configure", "reconcile"}:
+    command = raw(args, "cmd")
+    if command == "agents" and raw(args, "agents_cmd") in {"configure", "reconcile"}:
+        return
+    if command not in {"agents", "schedules"}:
         return
     if raw(args, "node_config") is None and node_token_file is None:
         parser.error(
-            "meiva agents needs a Node gateway connection: pass --node-config, set "
+            f"meiva {command} needs a Node gateway connection: pass --node-config, set "
             "MEIVA_NODE_CLIENT_CONFIG, or set MEIVA_NODE_HOME to a home with node-gateway.token"
         )
     if node_token_file is not None:
