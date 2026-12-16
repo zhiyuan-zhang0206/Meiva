@@ -55,30 +55,6 @@ class ExecSubprocessKilled(TypedDict):
     grace: float
 
 
-class ExecMemoryGuardKilled(TypedDict):
-    """`exec_memory_guard_killed` payload — the host memory guard killed the largest
-    exec process domain at critical system memory pressure."""
-
-    agent_id: int | None
-    pid: int
-    footprint_bytes: int
-    running: int
-    pressure: str
-
-
-# meiva:note
-# `exec_memory_guard_skipped` payload — critical pressure found the largest exec at or
-# below the relief floor, so the guard killed nothing and said so.
-class ExecMemoryGuardSkipped(TypedDict):
-    agent_id: int | None
-    pid: int
-    footprint_bytes: int
-    floor_bytes: int
-    running: int
-    pressure: str
-    free_swap_bytes: int
-
-
 EVENTS: dict[str, EventSpec] = {
     # exec lifecycle
     "exec": telemetry_event("exec", "execute_code succeeded", payload=ExecPayload),
@@ -113,19 +89,6 @@ EVENTS: dict[str, EventSpec] = {
         "exec child survived the signal grace period and was SIGKILLed",
         payload=ExecSubprocessKilled,
         tier="anomaly",
-    ),
-    "exec_memory_guard_killed": telemetry_event(
-        "exec_memory_guard_killed",
-        "the host memory guard killed the largest exec process domain at critical "
-        "system memory pressure",
-        payload=ExecMemoryGuardKilled,
-        tier="anomaly",
-    ),
-    "exec_memory_guard_skipped": telemetry_event(
-        "exec_memory_guard_skipped",
-        "the host memory guard found critical pressure but the largest exec sat at or "
-        "below the relief floor, so it killed nothing",
-        payload=ExecMemoryGuardSkipped,
     ),
     "code": telemetry_event("code", "LLM generated code block", payload=ExecPayload, tier="noise"),
     "text": telemetry_event("text", "LLM text output", tier="noise"),
