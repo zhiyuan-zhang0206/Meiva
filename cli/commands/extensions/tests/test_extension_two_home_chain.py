@@ -5,7 +5,6 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 from functools import partial
 from pathlib import Path
-from typing import Any
 
 import psycopg
 
@@ -17,20 +16,21 @@ from base.packages.extensions import registry as reg
 from base.paths.tests.fake_scratch import FakeScratch
 from cli.commands.extensions.skill import cmd_skill_install
 from cli.database.runtime import CommandRuntime
-from cli.database.tests.cli_tests import operator_database as operator_database
 from cli.database.tests.command_inputs import command_runtime as command_runtime
 
 ENVIRON = dict(os.environ)
 
 
 class _DbGateway:
-    def __init__(self, database_factory: Callable[[], Any]) -> None:
-        self._database_factory = database_factory
+    def __init__(self, gate: ProcessDbGate) -> None:
+        self._gate = gate
 
     def put_extension(
         self, *, kind: reg.ExtensionKind, name: str, root: Path, source: str, source_ref: str | None
     ) -> None:
-        with self._database_factory().pool() as pool:
+        from base import db as base_db
+
+        with base_db.pool(gate=self._gate) as pool:
             reg.register_tree(
                 pool, root=root, name=name, kind=kind, source=source, source_ref=source_ref
             )
@@ -61,7 +61,7 @@ def test_install_on_home_a_materializes_on_home_b(
     tmp_path: Path,
     as_machine: _AsMachine,
     db_conn: psycopg.Connection,
-    operator_database: Callable[[], Any],
+    database_gate: ProcessDbGate,
     *,
     command_runtime: CommandRuntime,
 ) -> None:
@@ -74,7 +74,7 @@ def test_install_on_home_a_materializes_on_home_b(
                 str(src),
                 None,
                 None,
-                gateway=_DbGateway(operator_database),
+                gateway=_DbGateway(database_gate),
                 machine=installing_machine,
                 home=home_a,
                 now=command_runtime.clock.now(),
@@ -109,7 +109,7 @@ def test_home_b_is_idempotent_on_a_second_pass(
     tmp_path: Path,
     as_machine: _AsMachine,
     db_conn: psycopg.Connection,
-    operator_database: Callable[[], Any],
+    database_gate: ProcessDbGate,
     *,
     command_runtime: CommandRuntime,
 ) -> None:
@@ -122,7 +122,7 @@ def test_home_b_is_idempotent_on_a_second_pass(
                 str(src),
                 None,
                 None,
-                gateway=_DbGateway(operator_database),
+                gateway=_DbGateway(database_gate),
                 machine=installing_machine,
                 home=home_a,
                 now=command_runtime.clock.now(),
@@ -153,7 +153,7 @@ def test_the_row_records_the_installing_machine(
     tmp_path: Path,
     as_machine: _AsMachine,
     db_conn: psycopg.Connection,
-    operator_database: Callable[[], Any],
+    database_gate: ProcessDbGate,
     *,
     command_runtime: CommandRuntime,
 ) -> None:
@@ -166,7 +166,7 @@ def test_the_row_records_the_installing_machine(
                 str(src),
                 None,
                 None,
-                gateway=_DbGateway(operator_database),
+                gateway=_DbGateway(database_gate),
                 machine=installing_machine,
                 home=home_a,
                 now=command_runtime.clock.now(),
@@ -187,7 +187,7 @@ def test_disabling_on_the_cluster_stops_new_machines_getting_it(
     tmp_path: Path,
     as_machine: _AsMachine,
     db_conn: psycopg.Connection,
-    operator_database: Callable[[], Any],
+    database_gate: ProcessDbGate,
     *,
     command_runtime: CommandRuntime,
 ) -> None:
@@ -200,7 +200,7 @@ def test_disabling_on_the_cluster_stops_new_machines_getting_it(
                 str(src),
                 None,
                 None,
-                gateway=_DbGateway(operator_database),
+                gateway=_DbGateway(database_gate),
                 machine=installing_machine,
                 home=home_a,
                 now=command_runtime.clock.now(),
@@ -228,7 +228,6 @@ def test_home_b_keeps_its_own_edit_when_the_cluster_moves(
     tmp_path: Path,
     as_machine: _AsMachine,
     db_conn: psycopg.Connection,
-    operator_database: Callable[[], Any],
     database_gate: ProcessDbGate,
     *,
     command_runtime: CommandRuntime,
@@ -242,7 +241,7 @@ def test_home_b_keeps_its_own_edit_when_the_cluster_moves(
                 str(src),
                 None,
                 None,
-                gateway=_DbGateway(operator_database),
+                gateway=_DbGateway(database_gate),
                 machine=installing_machine,
                 home=home_a,
                 now=command_runtime.clock.now(),
