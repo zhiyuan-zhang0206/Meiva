@@ -99,9 +99,6 @@ from base.cluster.record import (
 from base.cluster.record import (
     get_record as get_record,
 )
-from base.cluster.redis_acl import (
-    ensure_cluster_redis_acl as ensure_cluster_redis_acl,
-)
 from base.host.env.port_table import (
     FIXED_PORTS as FIXED_PORTS,
 )
