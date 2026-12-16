@@ -5,8 +5,6 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-import pytest
-
 from base.paths.home import resolve_meiva_home
 
 
@@ -65,23 +63,3 @@ def test_data_plane_and_gateway_urls_are_not_the_real_ones() -> None:
 # the guard that the pin stays.
 def test_config_fetch_is_skipped() -> None:
     assert os.environ.get("MEIVA_CONFIG_FETCH") == "skip"
-
-
-# meiva:note
-# `tests/components/lifecycle/native_root/conftest.py` rewrites os.environ when it is
-# registered, unless it finds the repo-root conftest already registered. It finds it by
-# path, so moving or renaming the root conftest silently turns the rewrite on for every
-# run that collects `tests/`.
-def test_the_native_root_conftest_defers_to_the_repo_root_conftest(
-    pytestconfig: pytest.Config,
-) -> None:
-    from tests.components.lifecycle.native_root import conftest as native_root
-
-    repo_conftest = Path(native_root.__file__ or "").parents[4] / "conftest.py"
-    assert repo_conftest.is_file()
-    assert pytestconfig.pluginmanager.get_plugin(str(repo_conftest)) is not None
-
-    before = dict(os.environ)
-    native_root.pytest_configure(pytestconfig)
-
-    assert dict(os.environ) == before, "native_root's configure hook rewrote the environment"

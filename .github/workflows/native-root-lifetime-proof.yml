@@ -10,7 +10,6 @@ on:
       - 'base/native_process/ownership.py'
       - 'base/sessions/backend.py'
       - 'base/native_process/root_control/**'
-      - 'tests/components/lifecycle/native_root/**'
       - 'services/supervision/meiva_root/tests/daemon/test_meiva_root_daemon.py'
       - 'conftest.py'
       - 'tests/fixtures/*.py'

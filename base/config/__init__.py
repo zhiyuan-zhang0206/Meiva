@@ -261,7 +261,7 @@ if TYPE_CHECKING:
     # Names the lite latch installs into this module's globals at upgrade
     # (`_full._facade_exports`) or serves settings-free in `__getattr__`:
     # declared so `from base.config import X` / `from . import X` consumers
-    # (`base/config/admin/editing.py`, the gateway config router, ops.host_config, tests)
+    # (tests)
     # keep resolving statically after the split.
     from base.config.admin.metadata import (
         CONFIG_UNCHANGED_SENTINEL as CONFIG_UNCHANGED_SENTINEL,

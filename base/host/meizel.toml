@@ -1,7 +1,6 @@
-exports = ["atomic_io.py", "boundary", "config_validators.py", "converge", "db_authority", "env", "exit_codes.py", "git", "net", "permissions_helper", "private_storage.py", "proc.py", "remote_hosts", "resource", "runtime_interpreter.py", "system", "tests", "tool_pins.py"]
+exports = ["atomic_io.py", "boundary", "converge", "db_authority", "env", "exit_codes.py", "git", "net", "permissions_helper", "private_storage.py", "proc.py", "remote_hosts", "resource", "runtime_interpreter.py", "system", "tests", "tool_pins.py"]
 
 [uses]
-"config_validators.py" = ["system"]
 "converge" = ["boundary", "system"]
 "db_authority" = ["net", "private_storage.py"]
 "env" = ["atomic_io.py", "boundary", "db_authority", "net", "private_storage.py", "proc.py"]
@@ -11,7 +10,7 @@ exports = ["atomic_io.py", "boundary", "config_validators.py", "converge", "db_a
 "private_storage.py" = ["atomic_io.py"]
 "remote_hosts" = ["boundary"]
 "system" = ["atomic_io.py", "boundary", "env", "proc.py", "runtime_interpreter.py", "tool_pins.py"]
-"tests" = ["atomic_io.py", "config_validators.py", "env", "private_storage.py", "proc.py", "remote_hosts", "resource", "system"]
+"tests" = ["atomic_io.py", "env", "private_storage.py", "proc.py", "remote_hosts", "resource", "system"]
 
 [roots]
 "private_storage.py" = { kinds = ["pid"], why = "open_private_file checks ownership against the current effective user at the file-open boundary before chmod or truncation" }
