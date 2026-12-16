@@ -65,11 +65,8 @@ import os
 import sys
 from pathlib import Path
 
-from pydantic import ValidationError
-
 import meiva
 from base.clock import Clock
-from base.config.domains.storage.data_plane import AgentProfileOwnerDbUrlRefusedError
 from base.host.system.hostport import Host
 from base.paths import workspace_dir
 from base.paths.home import resolve_meiva_home
@@ -95,13 +92,8 @@ from scripts.ci.pull_requests.status import CIStatus, check_ci, repo_has_workflo
 
 
 def persistent_config_cause(exc: Exception) -> str | None:
-    """Recognize the owner-URL guard through Pydantic's ValidationError wrapper."""
-    if not isinstance(exc, ValidationError):
-        return None
-    for issue in exc.errors(include_input=False):
-        cause = issue.get("ctx", {}).get("error")
-        if isinstance(cause, AgentProfileOwnerDbUrlRefusedError):
-            return str(cause)
+    """A cause that retrying cannot clear; none remain now that settings carry no DB guard."""
+    del exc
     return None
 
 

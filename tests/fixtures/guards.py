@@ -22,12 +22,7 @@ from functools import wraps
 from types import ModuleType
 from typing import Any, cast
 
-import psycopg
 import pytest
-import redis
-import redis.asyncio
-from redis.asyncio.connection import AbstractConnection as AsyncRedisConnection
-from redis.connection import AbstractConnection as RedisConnection
 
 from base.log.tests.stdlib_logging import stdlib_logging_isolated
 from tests.fixtures.loaded_modules import loaded_attribute
@@ -35,7 +30,6 @@ from tests.fixtures.loaded_modules import loaded_attribute
 __all__ = [
     "HelperDoorGuard",
     "refuse_external_network",
-    "refuse_native_data_plane",
     "stub_boundaries",
     "stub_everywhere",
 ]
@@ -524,54 +518,6 @@ def _release_process_logging() -> Iterator[None]:
         release_event_sink()
 
 
-# Save each public/class descriptor before monkeypatching, preserving classmethod
-# binding when a resource fixture restores it in its own monkeypatch window.
-_POSTGRES_BOUNDARIES: list[tuple[Any, str]] = [(psycopg, "connect")]
-for _connection in (psycopg.Connection, psycopg.AsyncConnection):
-    _POSTGRES_BOUNDARIES.extend((_connection, name) for name in ("connect", "cursor", "execute"))
-for _cursor in (psycopg.Cursor, psycopg.AsyncCursor):
-    _POSTGRES_BOUNDARIES.extend((_cursor, name) for name in ("execute", "executemany"))
-_REDIS_BOUNDARIES: list[tuple[Any, str]] = [
-    (client, "execute_command") for client in (redis.Redis, redis.asyncio.Redis)
-]
-for _transport in (RedisConnection, AsyncRedisConnection):
-    _REDIS_BOUNDARIES.extend((_transport, name) for name in ("connect", "send_packed_command"))
-
-Boundary = tuple[Any, str, Any, Any]
-
-
-def _save(boundaries: list[tuple[Any, str]]) -> list[Boundary]:
-    return [(owner, name, vars(owner)[name], getattr(owner, name)) for owner, name in boundaries]
-
-
-def _refusal(resource: str, *, reason: str | None = None) -> Callable[..., Any]:
-    def forbidden(*_args: object, **_kwargs: object) -> Any:
-        pytest.fail(
-            reason
-            or (
-                f"Unrequested {resource} access: request the corresponding resource fixture "
-                "(db_url/db_conn/database or redis_url/event_bus) on the real consumer."
-            )
-        )
-
-    return forbidden
-
-
-def refuse_native_data_plane(patch: pytest.MonkeyPatch, *, reason: str | None = None) -> None:
-    """Install the same driver boundary for an entire static process or a test."""
-    stub_boundaries(
-        patch,
-        tuple(
-            (owner, name, _refusal(resource, reason=reason))
-            for boundaries, resource in (
-                (_POSTGRES_BOUNDARIES, "Postgres"),
-                (_REDIS_BOUNDARIES, "Redis"),
-            )
-            for owner, name in boundaries
-        ),
-    )
-
-
 def _is_local_host(host: object) -> bool:
     if not host:
         return True
@@ -645,49 +591,3 @@ def refuse_external_network(patch: pytest.MonkeyPatch) -> None:
             (socket, "getaddrinfo", guarded_getaddrinfo),
         ),
     )
-
-
-@pytest.fixture(autouse=True)
-def native_data_plane_guard(
-    monkeypatch: pytest.MonkeyPatch,
-    pytestconfig: pytest.Config,
-) -> tuple[list[Boundary], list[Boundary]]:
-    """Refuse both drivers until an explicit resource dependency admits one."""
-    postgres, redis_driver = _save(_POSTGRES_BOUNDARIES), _save(_REDIS_BOUNDARIES)
-    reason = (
-        "Static tests cannot use Postgres or Redis; use the native test environment."
-        if pytestconfig.getoption("test_environment", default="native") == "static"
-        else None
-    )
-    refuse_native_data_plane(monkeypatch, reason=reason)
-    return postgres, redis_driver
-
-
-@pytest.fixture
-def postgres_access(
-    native_data_plane_guard: tuple[list[Boundary], list[Boundary]],
-    process_config: object,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The database fixture's access window; teardown restores the refusal first."""
-    stub_boundaries(
-        monkeypatch,
-        tuple((owner, name, bound) for owner, name, _original, bound in native_data_plane_guard[0]),
-    )
-    for owner, name, original, _bound in native_data_plane_guard[0]:
-        monkeypatch.setattr(owner, name, original)
-
-
-@pytest.fixture
-def redis_access(
-    native_data_plane_guard: tuple[list[Boundary], list[Boundary]],
-    process_config: object,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The Redis fixture's access window, independent of database access."""
-    stub_boundaries(
-        monkeypatch,
-        tuple((owner, name, bound) for owner, name, _original, bound in native_data_plane_guard[1]),
-    )
-    for owner, name, original, _bound in native_data_plane_guard[1]:
-        monkeypatch.setattr(owner, name, original)

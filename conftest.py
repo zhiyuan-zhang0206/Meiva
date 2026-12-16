@@ -58,41 +58,15 @@ from tests.fixtures.env_bootstrap import (  # noqa: E402 -- isolation first: no 
     process_config,
     session_ports,
 )
-from tests.fixtures.guards import (  # noqa: E402
-    homes_get_their_own_ports,
-    postgres_access,
-    redis_access,
-)
-from tests.fixtures.provisioning import (  # noqa: E402
-    adb_conn,
-    aops_pool,
-    database,
-    database_gate,
-    db_conn,
-    db_url,
-    event_bus,
-    gateway_data_plane,
-    redis_url,
-    throwaway_config,
-)
+from tests.fixtures.guards import homes_get_their_own_ports  # noqa: E402
+from tests.fixtures.provisioning import event_bus  # noqa: E402
 
 __all__ = [
-    "adb_conn",
-    "aops_pool",
-    "database",
-    "database_gate",
-    "db_conn",
-    "db_url",
     "distinct_free_ports",
     "event_bus",
-    "gateway_data_plane",
     "homes_get_their_own_ports",
-    "postgres_access",
     "process_config",
-    "redis_access",
-    "redis_url",
     "session_ports",
-    "throwaway_config",
 ]
 
 pytest_plugins = [

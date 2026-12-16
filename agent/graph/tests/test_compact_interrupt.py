@@ -33,7 +33,6 @@ from base.agents.tests.langgraph_views import command_update, update_messages
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.events.live.publisher import AgentEventPublisher
 from base.events.live.tests.live_capture import LiveEvents
@@ -82,7 +81,6 @@ def _runtime(
     *,
     hosted_resources: HostedTurnResources,
     event_publisher: AgentEventPublisher,
-    database_gate: ProcessDbGate,
     inbox: Sequence[list[ClaimedInbound]] = (),
 ) -> Runtime[MeivaContext]:
     pending = deque(inbox)
@@ -122,7 +120,6 @@ def _runtime(
 async def test_auto_compaction_cancels_at_llm_node_without_replacing_context(
     hosted_resources: HostedTurnResources,
     live_events: LiveEvents,
-    database_gate: ProcessDbGate,
     kind: StopKind,
     expected: dict[str, bool],
 ) -> None:
@@ -138,7 +135,6 @@ async def test_auto_compaction_cancels_at_llm_node_without_replacing_context(
         model,
         hosted_resources=stops.bind(hosted_resources),
         event_publisher=live_events.publisher,
-        database_gate=database_gate,
     )
     invocation = asyncio.create_task(
         llm_node(
@@ -195,8 +191,6 @@ async def test_compaction_returns_through_claim_then_generates_before_compacting
     hosted_resources: HostedTurnResources,
     live_events: LiveEvents,
     marker: str,
-    *,
-    database_gate: ProcessDbGate,
 ) -> None:
     model = ScriptedModel(
         AIMessage(content="the retained summary is still above the ceiling " * 30),
@@ -212,7 +206,6 @@ async def test_compaction_returns_through_claim_then_generates_before_compacting
         model,
         hosted_resources=hosted_resources,
         event_publisher=live_events.publisher,
-        database_gate=database_gate,
         inbox=[[_interrupt_note(1, tid)], [_chat(2, tid, "continue")]],
     )
     state = AgentState(messages=[HumanMessage(content="old work " * 100)], halted=False)

@@ -208,40 +208,28 @@ def _record_skill_invoked(skill: Skill) -> None:
     except RuntimeError:
         return
     _note_skill_read(identifier(skill))
-    # meiva:note
-    # The durable audit row needs a database handle factory a root handed this context; the SDK boot
-    # builds none, so a context without one keeps only the in-process read note above.
-    if context is None or not context.clients.has_database:
+    if context is None:
         return
 
-    # Function-local: meiva.sdk_surface.settings is the composition root and pulls the shell stack; only
-    # recording needs it, and the gateway's import closure must not (test_gateway_consumer_guard).
-    from base.telemetry.audit_events import (
-        SkillInvokedPayload,
-        prepare_event_log,
-        record_audit_reported,
-    )
-    from meiva.sdk_surface.settings import database
+    from base.telemetry import emit_prepared
+    from base.telemetry.audit_events import SkillInvokedPayload, prepare_event_log
 
     capture_owner = context.sdk_capture
-    producer = context.clients.event_producer()
     machine = context.machine
-    record_audit_reported(
-        database(),
-        prepare_event_log(
-            event_type="skill_invoked",
-            agent_id=agent,
-            source="self",
-            machine_reader=None if machine is None else machine.name,
-            payload=SkillInvokedPayload(
-                skill=skill["name"],
-                identifier=identifier(skill),
-                invocation_depth="loaded",
-            ).model_dump(),
-        ),
-        producer=producer,
-        **({"capture": capture_owner.capture_local_event} if capture_owner is not None else {}),
+    event = prepare_event_log(
+        event_type="skill_invoked",
+        agent_id=agent,
+        source="self",
+        machine_reader=None if machine is None else machine.name,
+        payload=SkillInvokedPayload(
+            skill=skill["name"],
+            identifier=identifier(skill),
+            invocation_depth="loaded",
+        ).model_dump(),
     )
+    if capture_owner is not None:
+        capture_owner.capture_local_event(event)
+    emit_prepared(event, producer=context.clients.event_producer())
 
 
 def __getattr__(name: str) -> SkillProxy | Namespace:

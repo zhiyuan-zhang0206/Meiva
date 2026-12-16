@@ -227,16 +227,6 @@ def test_dotenv_boot_mode_is_not_honored(tmp_path: Path) -> None:
     assert proc.stdout.startswith("DOTENV lite eager"), proc.stdout
 
 
-def test_required_fields_fail_fast_for_a_local_source(tmp_path: Path) -> None:
-    """W1: the local-source branch keeps the eager boot's fail-fast for
-    no-default fields; the unit's own `.env` must carry the serve flag (the env
-    authority pass drops inherited machine-identity keys)."""
-    (tmp_path / ".env").write_text("MEIVA_MACHINE_SERVE_GATEWAY=true\n", encoding="utf-8")
-    proc = _spawn(_CHILD, "import_config", default_home=tmp_path, env={"MEIVA_HOME": str(tmp_path)})
-    assert proc.returncode != 0
-    assert "required config missing" in proc.stderr and "MEIVA_DB_URL" in proc.stderr, proc.stderr
-
-
 def test_overlay_writes_stay_pending_and_never_upgrade(_isolated_boot_home: Path) -> None:
     proc = _spawn(
         _CHILD,

@@ -159,7 +159,6 @@ def test_capability_assignment_is_pinned_for_load_bearing_fields(
     cap = {m.name: m.capability for m in get_config_metadata(authority=authority)}
     expected = {
         "gateway_port": "gateway",  # gateway domain default, no override
-        "db_url": "gateway",  # cluster-pinned data-plane field, still gateway-owned
         "exec_timeout_seconds": "agent-runner",
         "ops_concurrency": "agent-runner",  # services domain (default gateway) override
         "host_max_concurrent_turns": "agent-runner",  # daemon domain (default gateway) override
@@ -182,16 +181,6 @@ def test_build_registry_rejects_bad_capability() -> None:
 
     with pytest.raises(RuntimeError, match="capability='gatway'"):
         config_registry.validate_domain_models((("alerts", "Alerts", "AlertsSettings", "gatway"),))
-
-
-def test_identity_fields_are_read_only() -> None:
-    """Cluster-identity connection strings must not be UI-writable (footgun)."""
-    from base.config import FIELD_INFOS
-
-    for name in ("db_url", "redis_url"):
-        extra = FIELD_INFOS[name].json_schema_extra
-        assert isinstance(extra, dict)
-        assert extra["writable"] is False, f"{name} must be writable=False"
 
 
 def test_host_identity_fields_are_read_only() -> None:
@@ -227,7 +216,7 @@ def test_bootstrap_fields_derived_from_scope() -> None:
     assert set(BOOTSTRAP_FIELDS) == derived
     # cluster identity + a behavior knob both present (the intended delta);
     # host / agent fields excluded.
-    assert {"db_url", "labeler_model", "exec_timeout_seconds"} <= set(BOOTSTRAP_FIELDS)
+    assert {"labeler_model", "exec_timeout_seconds"} <= set(BOOTSTRAP_FIELDS)
     assert not ({"db_admin_password", "redis_admin_password"} & set(BOOTSTRAP_FIELDS))
     assert not ({"machine_name", "gateway_pidfile", "sdk_disable"} & set(BOOTSTRAP_FIELDS))
 
@@ -237,7 +226,7 @@ def test_bootstrap_distributes_a_behavior_knob(authority: ConfigAuthority) -> No
     """A non-default agent-behavior knob is now distributed to agent-runners."""
     from base import config as cfg
 
-    authority.env_path.write_text(f"MEIVA_DB_URL={cfg.settings.data_plane.db_url}\n")
+    authority.env_path.write_text("")
     runtime = cfg.settings.model_copy(deep=True)
     runtime.sandbox.exec_timeout_seconds = 123.0
     local_authority = ConfigAuthority(runtime, runtime, authority.env_path)

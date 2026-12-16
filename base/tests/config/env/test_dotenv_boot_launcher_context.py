@@ -16,8 +16,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from base.host.env import dotenv_boot
 from base.tests.config.env.test_dotenv_boot import home_without_db_url
 
@@ -32,21 +30,6 @@ def _home_without_data_plane_urls(tmp_path: Path) -> Path:
     home.mkdir(exist_ok=True)
     (home / ".env").write_text("MEIVA_AGENT_HOST_HEALTH_PORT=18035\n")
     return home
-
-
-def test_recorded_launcher_profile_drops_undeclared_owner_url(tmp_path: Path) -> None:
-    # meiva:note
-    # The recorded context keeps the live one's runner-shape gate: an
-    # inherited OWNER url on an undeclared unit still drops — recording the
-    # profile must not widen the exemption.
-    env = {
-        _RECORDED: "agent",
-        "MEIVA_DB_URL": "postgresql://meiva_main:owner-password@127.0.0.1:5433/meiva",
-    }
-
-    dotenv_boot.enforce_cluster_env_authority(env, home_without_db_url(tmp_path))
-
-    assert "MEIVA_DB_URL" not in env
 
 
 def test_recorded_launcher_profile_keeps_undeclared_runner_url(tmp_path: Path) -> None:
@@ -67,27 +50,3 @@ def test_recorded_launcher_profile_keeps_a_hosted_redis_url(tmp_path: Path) -> N
     dotenv_boot.enforce_cluster_env_authority(env, _home_without_data_plane_urls(tmp_path))
 
     assert env["MEIVA_REDIS_URL"] == "redis://runner:pw@127.0.0.1:6380/0"
-
-
-def test_recorded_launcher_profile_drops_malformed_db_url(tmp_path: Path) -> None:
-    # meiva:note
-    # The parse gate holds for the recorded context too: `urlsplit` itself
-    # rejects the value (invalid IPv6), so it drops instead of raising.
-    env = {_RECORDED: "agent", "MEIVA_DB_URL": "postgresql://[::1"}
-
-    dotenv_boot.enforce_cluster_env_authority(env, home_without_db_url(tmp_path))
-
-    assert "MEIVA_DB_URL" not in env
-
-
-@pytest.mark.parametrize("value", ["redis://[::1", "redis://"])
-def test_recorded_launcher_profile_drops_unparseable_redis_url(tmp_path: Path, value: str) -> None:
-    # meiva:note
-    # The redis exemption's parse gate: a `urlsplit` failure (invalid IPv6)
-    # and a parse with no host both drop — never raise, never keep a value that
-    # cannot dial.
-    env = {_RECORDED: "agent", "MEIVA_REDIS_URL": value}
-
-    dotenv_boot.enforce_cluster_env_authority(env, _home_without_data_plane_urls(tmp_path))
-
-    assert "MEIVA_REDIS_URL" not in env

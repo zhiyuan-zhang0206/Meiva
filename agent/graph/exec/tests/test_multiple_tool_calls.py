@@ -32,7 +32,6 @@ from base.agents.messages.kwargs import read_meiva_kwargs
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.events.live.publisher import AgentEventPublisher
 from base.events.live.tests.live_capture import LiveEvents, idle_publisher
@@ -219,9 +218,7 @@ def _state(*codes: str) -> AgentState:
     )
 
 
-def _runtime(
-    database_gate: ProcessDbGate, agent: AgentSlices | None = None
-) -> Runtime[MeivaContext]:
+def _runtime(agent: AgentSlices | None = None) -> Runtime[MeivaContext]:
     return Runtime(
         context=MeivaContext(
             meiva_home=resolve_meiva_home(),
@@ -251,10 +248,10 @@ def _node_runtime(
     )
 
 
-async def test_real_children_do_not_share_globals(database_gate: ProcessDbGate) -> None:
+async def test_real_children_do_not_share_globals() -> None:
     result = await _run_calls(
         _state('shared_name = 42; print("first")', 'print("shared_name" in globals())'),
-        _runtime(database_gate),
+        _runtime(),
         {"configurable": {"thread_id": "7"}},
         process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
     )
@@ -265,10 +262,10 @@ async def test_real_children_do_not_share_globals(database_gate: ProcessDbGate) 
     assert "False" in second.text
 
 
-async def test_exception_does_not_skip_later_call(database_gate: ProcessDbGate) -> None:
+async def test_exception_does_not_skip_later_call() -> None:
     result = await _run_calls(
         _state('raise ValueError("first failed")', 'print("second ran")'),
-        _runtime(database_gate),
+        _runtime(),
         {"configurable": {"thread_id": "7"}},
         process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
     )
@@ -388,14 +385,14 @@ async def test_lifecycle_pairs_skipped_calls_and_timeout_continues(outcome: str)
 # The turn-end declaration is agent input, so it is validated where it enters the state and
 # never reaches a `turn_end` record outside the closed set.
 # meiva:link agent/graph/llm/docs/turn-records.md
-async def test_a_turn_end_declaration_reaches_the_state(database_gate: ProcessDbGate) -> None:
+async def test_a_turn_end_declaration_reaches_the_state() -> None:
     result = await _run_calls(
         _state(
             "import meiva\n"
             "meiva.state_update['ended_with'] = 'deferred:time'\n"
             "meiva.state_update['ended_with_reason'] = 'night, continue after 09:00'\n"
         ),
-        _runtime(database_gate),
+        _runtime(),
         _config(),
         process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
     )
@@ -409,11 +406,11 @@ async def test_a_turn_end_declaration_reaches_the_state(database_gate: ProcessDb
 # for this field (`base/agents/observation/ended_with.py`): the record says `invalid` (made
 # and refused, not absent) and the text the agent wrote rides the rejection event.
 async def test_a_turn_end_declaration_outside_the_set_is_recorded_invalid(
-    loguru_records: LogRecords, database_gate: ProcessDbGate
+    loguru_records: LogRecords,
 ) -> None:
     result = await _run_calls(
         _state("import meiva\nmeiva.state_update['ended_with'] = 'finished for today'\n"),
-        _runtime(database_gate),
+        _runtime(),
         _config(),
         process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
     )
@@ -428,11 +425,11 @@ async def test_a_turn_end_declaration_outside_the_set_is_recorded_invalid(
 # meiva:note
 # `waiting:` with no object is the same path as an out-of-set value: refused, not fatal.
 async def test_a_waiting_declaration_without_its_object_is_recorded_invalid(
-    loguru_records: LogRecords, database_gate: ProcessDbGate
+    loguru_records: LogRecords,
 ) -> None:
     result = await _run_calls(
         _state("import meiva\nmeiva.state_update['ended_with'] = 'waiting:'\n"),
-        _runtime(database_gate),
+        _runtime(),
         _config(),
         process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
     )
@@ -513,13 +510,11 @@ def test_normalize_recovers_each_content_call_without_merging() -> None:
     assert normalize_tool_calls(normalized) is None
 
 
-async def test_exec_recovers_missing_content_call_without_syntax_plugin(
-    database_gate: ProcessDbGate,
-) -> None:
+async def test_exec_recovers_missing_content_call_without_syntax_plugin() -> None:
     state = AgentState(messages=[_ai_with_two_content_tool_uses()])
     result = await _run_calls(
         state,
-        _runtime(database_gate),
+        _runtime(),
         _config(),
         process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
     )
@@ -549,12 +544,12 @@ def _ai_with_hallucinated_tool_name() -> AIMessage:
     )
 
 
-async def test_exec_node_feeds_back_on_unknown_tool_name(database_gate: ProcessDbGate) -> None:
+async def test_exec_node_feeds_back_on_unknown_tool_name() -> None:
     state = AgentState(messages=[_ai_with_hallucinated_tool_name()])
 
     result = await _run_calls(
         state,
-        _runtime(database_gate),
+        _runtime(),
         _config(),
         process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
     )
@@ -566,7 +561,7 @@ async def test_exec_node_feeds_back_on_unknown_tool_name(database_gate: ProcessD
     assert "execute_code" in tool_msg.text
 
 
-async def test_exec_node_feeds_back_when_code_key_missing(database_gate: ProcessDbGate) -> None:
+async def test_exec_node_feeds_back_when_code_key_missing() -> None:
     ai = AIMessage(
         id="ai_no_code",
         content=[],
@@ -578,7 +573,7 @@ async def test_exec_node_feeds_back_when_code_key_missing(database_gate: Process
 
     result = await _run_calls(
         state,
-        _runtime(database_gate),
+        _runtime(),
         _config(),
         process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
     )
@@ -656,15 +651,13 @@ async def test_checkpoint_resume_keeps_results_and_deferred_notes() -> None:
     assert read_meiva_kwargs(second).get("sdk_calls") == []
 
 
-async def test_write_uids_survive_child_replay_and_distinguish_writes(
-    database_gate: ProcessDbGate,
-) -> None:
+async def test_write_uids_survive_child_replay_and_distinguish_writes() -> None:
     code = (
         "import meiva\n"
         "print('uids', meiva.context.sdk_operation_uid(), meiva.context.sdk_operation_uid())"
     )
     state = _state(code, code)
-    runtime = _runtime(database_gate)
+    runtime = _runtime()
     process = SubprocessExecProcess(live_parent_facts(), rng=_rng())
 
     first = await _run_calls(state, runtime, _config(), process=process)

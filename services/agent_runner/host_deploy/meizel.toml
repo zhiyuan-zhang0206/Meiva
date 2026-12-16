@@ -1,4 +1,4 @@
-exports = ["__init__.py"]
+exports = ["__init__.py", "contracts.py"]
 
 [uses]
 "__init__.py" = ["config.py", "contracts.py", "deploy_timings.py", "fs_ops.py", "launchd.py", "node_deploy.py", "peer_client.py", "peer_routes.py", "plist.py", "staging.py", "updater.py", "web_deploy.py", "wire.py"]

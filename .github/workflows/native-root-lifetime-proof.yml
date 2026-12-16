@@ -14,7 +14,6 @@ on:
       - 'conftest.py'
       - 'tests/fixtures/*.py'
       - 'tests/_*.py'
-      - '.github/actions/install-pg-redis/**'
       - '.github/actions/uv-sync/**'
       - 'pyproject.toml'
       - 'uv.lock'

@@ -34,7 +34,6 @@ from agent.llm.errors import (
 )
 from agent.state import AgentState
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db.code_version_gate import ProcessDbGate
 from base.lm.catalog import ModelCatalog
 from base.lm.registry import ModelSpec, ModelTuning
 from base.log.tests.log_records import LogRecords
@@ -186,24 +185,21 @@ async def _node_run(
     model: ScriptedModel,
     *,
     model_catalog: ModelCatalog,
-    database_gate: ProcessDbGate,
     thread: str = "1000",
     seed: int = 0,
     **pins: object,
 ) -> NodeCommand:
-    runtime = llm_runtime(
-        model, model_catalog=model_catalog, database_gate=database_gate, pins={**_QUICK, **pins}
-    )
+    runtime = llm_runtime(model, model_catalog=model_catalog, pins={**_QUICK, **pins})
     config: RunnableConfig = {"configurable": {"thread_id": thread}}
     return await node.llm_node(_STATE, runtime, config, rng=_seeded(seed))
 
 
 async def test_the_node_retries_a_transient_failure_and_returns_the_next_success(
-    model_catalog: ModelCatalog, database_gate: ProcessDbGate, loguru_records: LogRecords
+    model_catalog: ModelCatalog, loguru_records: LogRecords
 ) -> None:
     model = ScriptedModel(scripts=[[ModelConnectionError("a")], [end_turn_chunk("recovered")]])
 
-    result = await _node_run(model, model_catalog=model_catalog, database_gate=database_gate)
+    result = await _node_run(model, model_catalog=model_catalog)
 
     assert command_messages(result)[0].content == "recovered"
     assert model.scripts == []
@@ -212,7 +208,7 @@ async def test_the_node_retries_a_transient_failure_and_returns_the_next_success
 
 
 async def test_the_node_recovers_from_the_captured_openai_stream_overload(
-    model_catalog: ModelCatalog, database_gate: ProcessDbGate
+    model_catalog: ModelCatalog,
 ) -> None:
     error = openai.APIError(
         "Our servers are currently overloaded. Please try again later.",
@@ -220,7 +216,7 @@ async def test_the_node_recovers_from_the_captured_openai_stream_overload(
         body={"type": "service_unavailable_error"},
     )
     model = ScriptedModel(scripts=[[error], [end_turn_chunk("recovered")]])
-    result = await _node_run(model, model_catalog=model_catalog, database_gate=database_gate)
+    result = await _node_run(model, model_catalog=model_catalog)
     assert command_messages(result)[0].content == "recovered"
     assert model.scripts == []
 
@@ -228,7 +224,7 @@ async def test_the_node_recovers_from_the_captured_openai_stream_overload(
 # meiva:note
 # Two runs that differ only in their generator wait exactly as long as the draws differ.
 async def test_the_node_draws_its_retry_jitter_from_the_generator_it_is_given(
-    model_catalog: ModelCatalog, database_gate: ProcessDbGate, loguru_records: LogRecords
+    model_catalog: ModelCatalog, loguru_records: LogRecords
 ) -> None:
     waits: list[float] = []
     for seed in (31, 43):
@@ -237,7 +233,6 @@ async def test_the_node_draws_its_retry_jitter_from_the_generator_it_is_given(
         await _node_run(
             model,
             model_catalog=model_catalog,
-            database_gate=database_gate,
             seed=seed,
         )
         retried = loguru_records.extras(message="Retrying the llm node")[mark:]
@@ -250,14 +245,12 @@ async def test_the_node_draws_its_retry_jitter_from_the_generator_it_is_given(
     assert waits[1] - waits[0] == pytest.approx(drawn[1] - drawn[0])
 
 
-async def test_the_node_does_not_retry_a_fatal_failure(
-    model_catalog: ModelCatalog, database_gate: ProcessDbGate
-) -> None:
+async def test_the_node_does_not_retry_a_fatal_failure(model_catalog: ModelCatalog) -> None:
     unreached = [end_turn_chunk("a retry would have streamed this")]
     model = ScriptedModel(scripts=[[FatalProviderError("balance")], unreached])
 
     with pytest.raises(FatalProviderError):
-        await _node_run(model, model_catalog=model_catalog, database_gate=database_gate)
+        await _node_run(model, model_catalog=model_catalog)
 
     assert model.scripts == [unreached]
 
@@ -276,28 +269,25 @@ async def test_the_node_does_not_retry_a_fatal_failure(
     ],
 )
 async def test_the_node_does_not_repeat_unknown_or_protocol_failures(
-    error: Exception, model_catalog: ModelCatalog, database_gate: ProcessDbGate
+    error: Exception, model_catalog: ModelCatalog
 ) -> None:
     unreached = [end_turn_chunk("must not execute")]
     model = ScriptedModel(scripts=[[error], unreached])
 
     with pytest.raises(type(error)) as raised:
-        await _node_run(model, model_catalog=model_catalog, database_gate=database_gate)
+        await _node_run(model, model_catalog=model_catalog)
 
     assert raised.value is error
     assert model.scripts == [unreached]
 
 
-async def test_the_node_gives_up_at_the_models_attempt_cap(
-    model_catalog: ModelCatalog, database_gate: ProcessDbGate
-) -> None:
+async def test_the_node_gives_up_at_the_models_attempt_cap(model_catalog: ModelCatalog) -> None:
     model = ScriptedModel(scripts=[[ModelConnectionError(str(i))] for i in range(5)])
 
     with pytest.raises(ModelConnectionError) as raised:
         await _node_run(
             model,
             model_catalog=model_catalog,
-            database_gate=database_gate,
             llm_retry_max_attempts=2,
         )
 
@@ -307,7 +297,7 @@ async def test_the_node_gives_up_at_the_models_attempt_cap(
 
 @pytest.mark.parametrize("exc", [KeyboardInterrupt(), SystemExit()])
 def test_the_node_never_retries_an_interrupt_or_an_exit(
-    exc: BaseException, model_catalog: ModelCatalog, database_gate: ProcessDbGate
+    exc: BaseException, model_catalog: ModelCatalog
 ) -> None:
     """Not `Exception`s: they leave the loop at once, as they left the former policy's
     `retry_on`."""
@@ -315,6 +305,6 @@ def test_the_node_never_retries_an_interrupt_or_an_exit(
     model = ScriptedModel(scripts=[[exc], unreached])
 
     with pytest.raises(type(exc)):
-        asyncio.run(_node_run(model, model_catalog=model_catalog, database_gate=database_gate))
+        asyncio.run(_node_run(model, model_catalog=model_catalog))
 
     assert model.scripts == [unreached]

@@ -31,7 +31,6 @@ from scripts.lint import (
     fixture_scope,
     host_platform_marks,
     no_terminated_writes,
-    pool_keepalives,
 )
 from scripts.lint.diagnostics import (
     hermetic_transactions,
@@ -188,11 +187,6 @@ CASES = [
         "meiva_builtins/plugins/demo/plugin.py",
         "meiva.files.read = my_read\n",
         needs_tree=True,
-    ),
-    Case(
-        pool_keepalives,
-        "scripts/x.py",
-        "pool = ConnectionPool(url, min_size=1, max_size=2, open=True)\n",
     ),
     Case(
         fixture_scope,

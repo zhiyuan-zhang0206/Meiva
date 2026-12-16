@@ -196,7 +196,7 @@ def _bind(node: ast.AST, local: set[str], aliases: set[str], declared_global: se
         and _root_name(node.value) in _ALIASABLE_GLOBAL_ROOTS
         and _dotted(node.value) is not None
     ):
-        # `env = os.environ` aliases the global; `conn = psycopg.connect(...)`
+        # `env = os.environ` aliases the global; `conn = sqlite3.connect(...)`
         # does not, so only a call-free attribute chain counts.
         aliases.update(t.id for t in node.targets if isinstance(t, ast.Name))
 
@@ -211,7 +211,7 @@ def _bound_names(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[set[str], 
     `aliases_of_globals` are locals bound *directly* to a global attribute chain
     (`env = os.environ`, `dp = settings.data_plane`). Writing through one of those
     reaches the global, so they are excluded from `locals`. Only no-call chains are
-    treated as aliases: `conn = psycopg.connect(...)` binds a fresh object, not a
+    treated as aliases: `conn = sqlite3.connect(...)` binds a fresh object, not a
     view onto a module.
     """
     args = fn.args

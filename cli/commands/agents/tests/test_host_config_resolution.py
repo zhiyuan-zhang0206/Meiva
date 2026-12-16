@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from cli.commands.agents.node_client import _readable_host_config, runtime_arguments
+from cli.commands.agents.node_client import readable_host_config, runtime_arguments
 
 
 def _argv(user_home: Path, env: dict[str, str] | None = None) -> str:
@@ -39,6 +39,6 @@ def test_explicit_node_home_is_honored(tmp_path: Path) -> None:
 
 def test_host_json_path_reads_the_sibling_node_json(tmp_path: Path) -> None:
     _ = (tmp_path / "node.json").write_text(json.dumps({"port": 1}), encoding="utf-8")
-    assert _readable_host_config(tmp_path / "host.json") == tmp_path / "node.json"
+    assert readable_host_config(tmp_path / "host.json") == tmp_path / "node.json"
     _ = (tmp_path / "host.json").write_text(json.dumps({"port": 2}), encoding="utf-8")
-    assert _readable_host_config(tmp_path / "host.json") == tmp_path / "host.json"
+    assert readable_host_config(tmp_path / "host.json") == tmp_path / "host.json"

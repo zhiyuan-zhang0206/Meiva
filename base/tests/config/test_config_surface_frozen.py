@@ -18,9 +18,6 @@ from base.lm.catalog import ModelCatalog
 # rename here silently breaks every deployed `.env`, a first start's materialization, and
 # the config PUT. Spot-check across domains.
 _FROZEN_ALIASES = {
-    "db_url": "MEIVA_DB_URL",
-    "redis_admin_password": "MEIVA_REDIS_ADMIN_PASSWORD",
-    "redis_url": "MEIVA_REDIS_URL",
     "events_channel": "MEIVA_EVENTS_CHANNEL",
     "cluster_secret": "MEIVA_CLUSTER_SECRET",
     "labeler_model": "MEIVA_LABELER_MODEL",
@@ -62,7 +59,6 @@ def test_flat_dump_keys_are_leaf_names_no_domain_nesting(authority: ConfigAuthor
     assert not (domain_attrs & set(dump)), "a domain key leaked into the flat dump"
     # spot-check fields from different domains sit at the top level
     for name in (
-        "db_url",
         "llm_stream_ttft_timeout_seconds",
         "exec_timeout_seconds",
         "gateway_port",
@@ -92,7 +88,6 @@ def test_overlay_flat_key_resolves_to_owning_submodel() -> None:
     resolve to (and set on) the owning sub-model — the flat->nested bridge the
     `config_overlay={"llm_stream_ttft_timeout_seconds": ...}` SDK surface depends on."""
     assert config.field_domain("llm_stream_ttft_timeout_seconds") == "lm"
-    assert config.field_domain("db_url") == "data_plane"
     assert config.field_domain("exec_timeout_seconds") == "sandbox"
     # get_field / set_field round-trip on a flat name hits the sub-model
     original = config.get_field("llm_stream_ttft_timeout_seconds")

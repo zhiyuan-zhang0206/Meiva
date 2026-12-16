@@ -59,13 +59,13 @@ from langchain_core.runnables import RunnableConfig
 from langgraph._internal._typing import MISSING
 from langgraph.channels.delta import DeltaChannel
 from langgraph.checkpoint.base import (
+    BaseCheckpointSaver,
     ChannelVersions,
     Checkpoint,
     CheckpointMetadata,
     CheckpointTuple,
     DeltaChannelHistory,
 )
-from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.checkpoint.serde.types import _DeltaSnapshot
 from langgraph.errors import EmptyChannelError
 from langgraph.graph.message import add_messages
@@ -139,7 +139,7 @@ async def _read_with_scope(
 class RecoveryReconstructionScope:
     """One turn/recovery's message-list cache entry, never a graph state snapshot."""
 
-    saver: AsyncPostgresSaver
+    saver: BaseCheckpointSaver[str]
     thread_id: str
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     generation: int = 0
@@ -148,7 +148,7 @@ class RecoveryReconstructionScope:
     last_checkpoint_id: str | None = None
     active: bool = True
 
-    def reader(self) -> AsyncPostgresSaver:
+    def reader(self) -> BaseCheckpointSaver[str]:
         """Bind this scope to a read view while retaining the original write owner.
 
         Copy the saver's instance fields, never its pool, serializer or write
@@ -163,7 +163,7 @@ class RecoveryReconstructionScope:
             return await _read_with_scope(self.saver.aget_tuple, config, self)
 
         def get_tuple(config: RunnableConfig) -> CheckpointTuple | None:
-            return AsyncPostgresSaver.get_tuple(view, config)
+            return type(self.saver).get_tuple(view, config)
 
         view.aget_tuple = aget_tuple
         view.get_tuple = get_tuple
@@ -242,7 +242,7 @@ def _thread_id(config: RunnableConfig) -> str:
 
 
 def _invalidate_recovery_scopes(
-    saver: AsyncPostgresSaver, thread_id: str, *, checkpoint_id: object = None
+    saver: BaseCheckpointSaver[str], thread_id: str, *, checkpoint_id: object = None
 ) -> None:
     scopes: dict[str, set[RecoveryReconstructionScope]] = getattr(
         saver, "_meiva_recovery_scopes", {}
@@ -253,7 +253,7 @@ def _invalidate_recovery_scopes(
         scope.invalidate()
 
 
-def _install_recovery_invalidation(saver: AsyncPostgresSaver) -> None:
+def _install_recovery_invalidation(saver: BaseCheckpointSaver[str]) -> None:
     if getattr(saver, "_meiva_recovery_invalidation", False):
         return
     saver._meiva_recovery_invalidation = True  # type: ignore[attr-defined]
@@ -308,7 +308,10 @@ def _install_recovery_invalidation(saver: AsyncPostgresSaver) -> None:
 
 @contextmanager
 def recovery_reconstruction_scope(
-    saver: AsyncPostgresSaver, thread_id: str, *, parent: RecoveryReconstructionScope | None = None
+    saver: BaseCheckpointSaver[str],
+    thread_id: str,
+    *,
+    parent: RecoveryReconstructionScope | None = None,
 ) -> Generator[RecoveryReconstructionScope | None]:
     """Bound one reconstructed checkpoint when saver reads use delta reconstruction.
 
@@ -555,7 +558,7 @@ def reconstruct_delta_messages(
 
 
 async def areconstruct_delta_messages(
-    checkpointer: AsyncPostgresSaver, tuple_: CheckpointTuple, *, span: ReadSpan | None = None
+    checkpointer: BaseCheckpointSaver[str], tuple_: CheckpointTuple, *, span: ReadSpan | None = None
 ) -> bool:
     """Async twin of `reconstruct_delta_messages`."""
     span = span or ReadSpan()
@@ -584,7 +587,7 @@ async def areconstruct_delta_messages(
 
 
 async def areconstruct_in_recovery(
-    saver: AsyncPostgresSaver,
+    saver: BaseCheckpointSaver[str],
     tuple_: CheckpointTuple,
     read_generation: int | None,
     span: ReadSpan,
@@ -667,7 +670,7 @@ def log_reconstruction(
     )
 
 
-def wrap_saver_reads_with_delta_reconstruction(saver: AsyncPostgresSaver) -> None:
+def wrap_saver_reads_with_delta_reconstruction(saver: BaseCheckpointSaver[str]) -> None:
     """Patch one saver instance so every tuple read returns reconstructed state.
 
     Both read entry points are patched (`get_tuple` / `aget_tuple`), so every
@@ -746,7 +749,7 @@ def wrap_saver_reads_with_delta_reconstruction(saver: AsyncPostgresSaver) -> Non
     saver.aget_tuple = aget_tuple  # type: ignore[method-assign]
 
 
-def wrap_history_identity_reads(saver: AsyncPostgresSaver) -> None:
+def wrap_history_identity_reads(saver: BaseCheckpointSaver[str]) -> None:
     """State-history readers bypass get_tuple; normalize their raw tuples too."""
     orig_list: Callable[..., Iterator[CheckpointTuple]] = saver.list
     orig_alist: Callable[..., AsyncIterator[CheckpointTuple]] = saver.alist

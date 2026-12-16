@@ -376,10 +376,8 @@ async def publish_turn_failure(pending: PendingTurnFailure, bus: EventBus) -> No
     errors, pending.errors = pending.errors, []
     for error in errors:
         try:
-            delivered = await bus.publish_best_effort(
-                error.model_dump_json(), context="settled turn Error"
-            )
-            if delivered is None:
+            delivered = await bus.publish_best_effort(error.model_dump_json())
+            if not delivered:
                 logger.warning("settled turn Error for agent {} was not delivered", error.agent_id)
         except Exception:
             logger.opt(exception=True).warning(

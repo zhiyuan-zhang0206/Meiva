@@ -10,7 +10,6 @@ from agent.graph.llm._backoff import Attempt
 from agent.graph.llm.node import llm_attempt
 from agent.graph.llm.tests.llm_support import ScriptedModel, llm_runtime, tool_call_chunk
 from agent.state import AgentState
-from base.db.code_version_gate import ProcessDbGate
 from base.lm.catalog import ModelCatalog
 from base.log.tests.log_records import LogRecords
 
@@ -22,13 +21,13 @@ _STATE = AgentState(messages=[HumanMessage(content="hi")], halted=False)
 # A tool call keeps the turn going, so that attempt emits its own record — the halt record
 # is the turn boundary's (agent/graph/claim/turn_end.py), which stamps the same agent id.
 async def test_turn_end_records_carry_the_owning_agent(
-    loguru_records: LogRecords, model_catalog: ModelCatalog, database_gate: ProcessDbGate
+    loguru_records: LogRecords, model_catalog: ModelCatalog
 ) -> None:
     model = ScriptedModel(scripts=[[tool_call_chunk()]])
 
     result = await llm_attempt(
         _STATE,
-        llm_runtime(model, model_catalog=model_catalog, database_gate=database_gate),
+        llm_runtime(model, model_catalog=model_catalog),
         _CONFIG,
         Attempt(1, time.time()),
     )
@@ -41,14 +40,14 @@ async def test_turn_end_records_carry_the_owning_agent(
 
 
 async def test_turn_end_failure_records_carry_the_owning_agent(
-    loguru_records: LogRecords, model_catalog: ModelCatalog, database_gate: ProcessDbGate
+    loguru_records: LogRecords, model_catalog: ModelCatalog
 ) -> None:
     model = ScriptedModel(scripts=[[RuntimeError("simulated provider failure")]])
 
     with pytest.raises(RuntimeError, match="simulated provider failure"):
         await llm_attempt(
             _STATE,
-            llm_runtime(model, model_catalog=model_catalog, database_gate=database_gate),
+            llm_runtime(model, model_catalog=model_catalog),
             _CONFIG,
             Attempt(1, time.time()),
         )
@@ -60,7 +59,7 @@ async def test_turn_end_failure_records_carry_the_owning_agent(
 
 
 async def test_halt_record_carries_the_owning_agent(
-    loguru_records: LogRecords, model_catalog: ModelCatalog, database_gate: ProcessDbGate
+    loguru_records: LogRecords, model_catalog: ModelCatalog
 ) -> None:
     empty = AIMessageChunk(
         content="",
@@ -71,7 +70,7 @@ async def test_halt_record_carries_the_owning_agent(
 
     result = await llm_attempt(
         _STATE,
-        llm_runtime(model, model_catalog=model_catalog, database_gate=database_gate),
+        llm_runtime(model, model_catalog=model_catalog),
         _CONFIG,
         Attempt(1, time.time()),
     )

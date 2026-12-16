@@ -21,7 +21,6 @@ from agent.tests.scripted_model import ScriptedChatModel
 from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.kwargs import NoteTag, read_meiva_kwargs
 from base.agents.tests.langgraph_views import command_update, update_messages
-from base.db.code_version_gate import ProcessDbGate
 from base.events.live.tests.live_capture import LiveEvents
 from base.host.boundary.fields import str_field
 
@@ -49,8 +48,6 @@ def _failure_notes(update: dict[str, object]) -> list[BaseMessage]:
 # A transient provider failure on every attempt: the claim retries as the auto path does, then records why the request was not applied. It raises nothing, so the host sees an ordinary turn boundary (the agent idles, no crash marker), the history is untouched, and the live run closes as a failure.
 async def test_compact_request_failing_on_every_attempt_idles_with_a_note(
     live_events: LiveEvents,
-    *,
-    database_gate: ProcessDbGate,
 ):
     tid = _TID
     rows: list[ClaimedInbound] = []
@@ -64,7 +61,6 @@ async def test_compact_request_failing_on_every_attempt_idles_with_a_note(
             inbox=rows,
             llm=llm,
             event_publisher=live_events.publisher,
-            database_gate=database_gate,
         ),
         thread_config(tid),
     )
@@ -84,10 +80,7 @@ async def test_compact_request_failing_on_every_attempt_idles_with_a_note(
 
 # meiva:note
 # A summary cut off by the output limit is a failed compaction, not an accepted summary: it is asked once (the same request would be cut again), the history is not replaced, and the note names the truncation.
-async def test_compact_request_with_a_truncated_summary_fails_without_replacing_history(
-    *,
-    database_gate: ProcessDbGate,
-):
+async def test_compact_request_with_a_truncated_summary_fails_without_replacing_history():
     tid = _TID
     rows: list[ClaimedInbound] = []
     queue_inbound(rows, tid, "", "compact_request")
@@ -96,7 +89,7 @@ async def test_compact_request_with_a_truncated_summary_fails_without_replacing_
 
     cmd = await claim_node(
         _history(),
-        make_runtime(inbox=rows, llm=llm, database_gate=database_gate),
+        make_runtime(inbox=rows, llm=llm),
         thread_config(tid),
     )
 
@@ -112,8 +105,6 @@ async def test_compact_request_with_a_truncated_summary_fails_without_replacing_
 # An exception that is not a model-call failure (a programming error) is not turned into a note: it propagates as before, and the live run is still closed as a failure.
 async def test_compact_request_programming_error_propagates(
     live_events: LiveEvents,
-    *,
-    database_gate: ProcessDbGate,
 ):
     tid = _TID
     rows: list[ClaimedInbound] = []
@@ -127,7 +118,6 @@ async def test_compact_request_programming_error_propagates(
                 inbox=rows,
                 llm=llm,
                 event_publisher=live_events.publisher,
-                database_gate=database_gate,
             ),
             thread_config(tid),
         )
@@ -139,10 +129,7 @@ async def test_compact_request_programming_error_propagates(
 
 # meiva:note
 # A chat claimed in the same batch as the failing request is not dropped with it: it is delivered to the model as usual, behind the failure note.
-async def test_compact_request_failure_still_delivers_the_chat_claimed_beside_it(
-    *,
-    database_gate: ProcessDbGate,
-):
+async def test_compact_request_failure_still_delivers_the_chat_claimed_beside_it():
     tid = _TID
     rows: list[ClaimedInbound] = []
     queue_inbound(rows, tid, "", "compact_request")
@@ -151,7 +138,7 @@ async def test_compact_request_failure_still_delivers_the_chat_claimed_beside_it
 
     cmd = await claim_node(
         _history(),
-        make_runtime(inbox=rows, llm=llm, database_gate=database_gate),
+        make_runtime(inbox=rows, llm=llm),
         thread_config(tid),
     )
 
@@ -165,10 +152,7 @@ async def test_compact_request_failure_still_delivers_the_chat_claimed_beside_it
 
 # meiva:note
 # A request that fails while the agent is in the middle of a turn must not stop that turn: the agent goes on to read the note and decide. An idle agent, as in the first test, stays idle.
-async def test_compact_request_failure_in_a_running_turn_wakes_the_agent_to_read_it(
-    *,
-    database_gate: ProcessDbGate,
-):
+async def test_compact_request_failure_in_a_running_turn_wakes_the_agent_to_read_it():
     tid = _TID
     rows: list[ClaimedInbound] = []
     queue_inbound(rows, tid, "", "compact_request")
@@ -176,7 +160,7 @@ async def test_compact_request_failure_in_a_running_turn_wakes_the_agent_to_read
 
     cmd = await claim_node(
         _history(halted=False),
-        make_runtime(inbox=rows, llm=llm, database_gate=database_gate),
+        make_runtime(inbox=rows, llm=llm),
         thread_config(tid),
     )
 
@@ -190,8 +174,6 @@ async def test_compact_request_failure_in_a_running_turn_wakes_the_agent_to_read
 # A request that fails supersedes nothing: when an earlier request of the same batch produced a summary, that summary is still applied, its live run ends once as a success, and only the failed run ends as a failure. The failure note rides behind the summary.
 async def test_compact_request_failing_after_a_successful_one_keeps_the_earlier_summary(
     live_events: LiveEvents,
-    *,
-    database_gate: ProcessDbGate,
 ):
     tid = _TID
     rows: list[ClaimedInbound] = []
@@ -207,7 +189,6 @@ async def test_compact_request_failing_after_a_successful_one_keeps_the_earlier_
             inbox=rows,
             llm=llm,
             event_publisher=live_events.publisher,
-            database_gate=database_gate,
         ),
         thread_config(tid),
     )

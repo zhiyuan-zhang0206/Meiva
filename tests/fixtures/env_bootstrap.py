@@ -280,18 +280,6 @@ os.environ.setdefault("MEIVA_CONFIG_BOOT", "eager")
 # unregister paths stay live so cleanup still works.
 os.environ["MEIVA_OS_JOBS_ENABLED"] = "false"
 
-# Import-time sentinel for the required-no-default Settings fields (db_url /
-# redis_url). Set BEFORE base.config is imported so Settings() constructs from
-# the sentinel even with no MEIVA_DB_URL in the environment (CI / a fresh clone),
-# and a stray connection that bypasses a provisioning fixture fails loudly
-# instead of hitting a real database. load_dotenv(override=False) won't clobber
-# these. The real per-session URLs are injected by the `provisioned_db` /
-# `provisioned_redis` fixtures, which start throwaway native pg/redis (base/deploy/tests/containers.py).
-UNPROVISIONED_DB_URL = "postgresql://unprovisioned@127.0.0.1:1/unprovisioned"
-UNPROVISIONED_REDIS_URL = "redis://127.0.0.1:1/0"
-os.environ["MEIVA_DB_URL"] = UNPROVISIONED_DB_URL
-os.environ["MEIVA_REDIS_URL"] = UNPROVISIONED_REDIS_URL
-
 # meiva:note
 # The delivered-login marker (`base.host.db_authority.delivery.GENERATION_ENV`) is a state a
 # launched database-bearing process starts in, not a value the suite reads: the suite's data
@@ -311,20 +299,6 @@ os.environ["MEIVA_CLUSTER_SECRET"] = SENTINELS["MEIVA_CLUSTER_SECRET"]
 # non-loopback. The deployment precondition requires a declared mode; overlay
 # records the suite's private-network posture.
 os.environ["MEIVA_TRANSPORT_ENCRYPTION"] = "overlay"
-
-# The suite's data-plane identity is `meiva_citest`, carried entirely by the URLs
-# the provisioning fixtures write (names-as-data — Settings keeps the URL
-# verbatim, credentials included). The throwaway pg/redis provide the
-# `meiva_citest` role/db/ACL user (base/deploy/tests/containers.py), while the prod-db guard
-# (meiva/tests/fixtures/meiva_tests.py, which refuses `meiva`/`meiva_main`) still fires if a test
-# ever points at the real production database.
-
-# PgBouncer defaults ON in prod, but the suite pins it OFF for determinism: with
-# no running pooler, MEIVA_DB_URL (the one dial URL) stays direct, and pinning the
-# toggle keeps the real ensure_cluster_instance bring-up
-# (cli/commands/data_plane/tests/test_cluster_instance_native.py) from spawning a pgbouncer process.
-# Tests that exercise the pooled path opt in explicitly (monkeypatch enabled=True).
-os.environ["MEIVA_PGBOUNCER_ENABLED"] = "false"
 
 # OTLP export OFF for the whole test session (MEIVA_TELEMETRY_OTLP_ENABLED,
 # default ON since the 2026-08-11 stack decision): the pytest-process
@@ -469,8 +443,6 @@ for _provider_key_env in _TEST_PROVIDER_KEY_ENVS:
             # the env side sets it before Settings construction, the file side
             # keeps the authority pass on its force branch.
             f"MEIVA_COMPACT_HISTORY_DUMP={os.environ['MEIVA_COMPACT_HISTORY_DUMP']}",
-            f"MEIVA_DB_URL={os.environ['MEIVA_DB_URL']}",
-            f"MEIVA_REDIS_URL={os.environ['MEIVA_REDIS_URL']}",
             f"MEIVA_EVENTS_CHANNEL={_TEST_EVENTS_CHANNEL}",
             f"MEIVA_CLUSTER_SECRET={os.environ['MEIVA_CLUSTER_SECRET']}",
             f"MEIVA_RUNNER_DB_PASSWORD={os.environ['MEIVA_RUNNER_DB_PASSWORD']}",
@@ -479,11 +451,7 @@ for _provider_key_env in _TEST_PROVIDER_KEY_ENVS:
             *(f"{key}={os.environ[key]}" for key in _TEST_PROVIDER_KEY_ENVS),
             # Host binary selections are file-owned. Preserve an explicit test
             # override through Settings refresh without importing a real home.
-            *(
-                f"{key}={os.environ[key]}"
-                for key in ("MEIVA_REDIS_BIN_DIR", "MEIVA_PG_BIN_DIR")
-                if key in os.environ
-            ),
+            *(f"{key}={os.environ[key]}" for key in ("MEIVA_PG_BIN_DIR",) if key in os.environ),
             f"MEIVA_TELEMETRY_OTLP_ENABLED={os.environ['MEIVA_TELEMETRY_OTLP_ENABLED']}",
             f"MEIVA_TELEMETRY_TEMPO_QUERY_URL={os.environ['MEIVA_TELEMETRY_TEMPO_QUERY_URL']}",
             f"MEIVA_TELEMETRY_TEMPO_ENDPOINT={os.environ['MEIVA_TELEMETRY_TEMPO_ENDPOINT']}",

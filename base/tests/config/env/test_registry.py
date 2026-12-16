@@ -209,10 +209,6 @@ class TestConsumptionMatrixDeclarations:
             "MEIVA_MEMORY_SEARCH_URI",
             "MEIVA_BROWSER_CDP_PORT",
             "MEIVA_PERMISSIONS_HELPER_PORT",
-            "MEIVA_DB_URL",
-            "MEIVA_REDIS_URL",
-            "MEIVA_REDIS_ADMIN_PASSWORD",
-            "MEIVA_REDIS_PASSWORD",
             "MEIVA_EVENTS_CHANNEL",
         } | set(health_port_env_aliases().values())
         assert derived_env_keys() == expected
@@ -258,7 +254,6 @@ class TestRegistryInvariants:
             "REQUESTS_CA_BUNDLE",
             "MEIVA_AGENT_CONFIG_OVERLAY",
             "MEIVA_AGENT_BIRTH_CONFIG",
-            "MEIVA_REDIS_PASSWORD",
             "PATH",
             "VIRTUAL_ENV",
             "TMPDIR",

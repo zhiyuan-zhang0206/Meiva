@@ -27,8 +27,6 @@ def launched_imports_share_boot() -> None:
         assert isinstance(bare, ClientSet)
         assert bare is not context.clients
         for clients in (context.clients, bare):
-            assert clients._sql is None
-            assert clients._redis is None
             assert clients._gateway is None
             assert clients._event_pipeline is None
             assert clients._made == {}

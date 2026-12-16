@@ -123,21 +123,6 @@ def _argument_path(config: pytest.Config, arg: str) -> Path:
     return path if path.is_absolute() else config.invocation_params.dir.resolve() / path
 
 
-def _refuse_native_data_plane(patch: pytest.MonkeyPatch) -> None:
-    from base.deploy.tests import containers
-    from tests.fixtures.guards import refuse_native_data_plane, stub_everywhere
-
-    refuse_native_data_plane(
-        patch, reason="Static tests cannot use Postgres or Redis; use the native test environment."
-    )
-
-    def refuse_container(*_args: object, **_kwargs: object) -> None:
-        pytest.fail("Static tests cannot use Postgres or Redis; use the native test environment.")
-
-    stub_everywhere(patch, containers, "postgres", refuse_container)
-    stub_everywhere(patch, containers, "redis_server", refuse_container)
-
-
 def _refuse_external_network(patch: pytest.MonkeyPatch) -> None:
     from tests.fixtures.guards import refuse_external_network
 
@@ -177,7 +162,6 @@ def pytest_configure(config: pytest.Config) -> None:
     _select_static_paths(config, idx)
     patch = pytest.MonkeyPatch()
     config.add_cleanup(patch.undo)
-    _refuse_native_data_plane(patch)
     _refuse_external_network(patch)
 
 

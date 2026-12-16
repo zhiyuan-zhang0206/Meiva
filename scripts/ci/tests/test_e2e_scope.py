@@ -224,7 +224,7 @@ def test_every_known_dynamic_entry_still_has_its_call() -> None:
 def test_the_real_e2e_walk_understands_every_import() -> None:
     reached = e2e_scope.e2e_reached_unit_tests(_REPO_ROOT)
     assert reached is not None
-    assert "base/sessions/tests/poll_until.py" in reached
+    assert "base/clock/tests/seeded_rng.py" in reached
 
 
 def test_the_real_e2e_imports_are_all_in_the_reached_set() -> None:
@@ -271,12 +271,12 @@ def test_node_gateway_job_honors_the_e2e_flag() -> None:
 def test_unreached_tooling_python_files_skip_e2e_while_reached_ones_keep_it() -> None:
     reached = e2e_scope.e2e_reached_unit_tests(_REPO_ROOT)
     assert reached is not None
-    assert "scripts/verify/scripted_reply.py" in reached
+    assert "base/paths/tests/homes.py" in reached
     assert "meizel/contracts/rule.py" not in reached
     assert _skip(
         changed=["meizel/contracts/rule.py", "scripts/ci/test_selector.py"], reached=reached
     )
-    assert not _skip(changed=["scripts/verify/scripted_reply.py"], reached=reached)
+    assert not _skip(changed=["base/paths/tests/homes.py"], reached=reached)
 
 
 def test_no_application_package_uses_a_tooling_package_in_root_manifest() -> None:

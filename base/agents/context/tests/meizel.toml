@@ -1,2 +1,1 @@
 [uses]
-"test_event_bus.py" = ["_deferred_bus_child.py"]

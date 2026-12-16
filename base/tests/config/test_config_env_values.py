@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import secrets
 import subprocess
 import sys
 from pathlib import Path
@@ -74,10 +73,8 @@ def test_current_field_values_coerces_bool(authority: ConfigAuthority):
 def test_bootstrap_serves_comma_list_not_repr(tmp_path: Path, authority: ConfigAuthority):
     """A NoDecode comma-list field set in .env reaches an agent as the raw "a,b"
     env text, not a Python list repr (which the agent would split into garbage)."""
-    from base.host.env.dotenv_file import upsert_env
 
     _write(authority, {"skills_to_inject_into_system_prompt": ["alpha", "beta"]}, set())
-    upsert_env(tmp_path / ".env", {"MEIVA_DB_URL": str(config.settings.data_plane.db_url)})
 
     vals = authority.bootstrap_config_values(provider_key_envs=(), plugin_cluster_config="")
     assert vals["MEIVA_SKILLS_TO_INJECT_INTO_SYSTEM_PROMPT"] == "alpha,beta"
@@ -218,53 +215,6 @@ def test_current_field_values_rejects_a_bad_value(
 
     rec = _Logged(loguru_records)
     _write(authority, {"ops_concurrency": "banana"}, set())
-
-    with pytest.raises(ValidationError):
-        authority.current_field_values()
-    assert rec.warnings == []
-
-
-def test_current_field_values_serves_the_explicit_runner_db_projection(
-    tmp_path: Path,
-    authority: ConfigAuthority,
-    loguru_records: LogRecords,
-) -> None:
-    """The default-home agent owns a delivered runner login, not its file's owner URL."""
-    rec = _Logged(loguru_records)
-    home = tmp_path / ".meiva"
-    home.mkdir()
-    runtime = config.settings.model_copy(deep=True, update={"profile": "agent"})
-    runtime.data_plane.cluster_secret = secrets.token_urlsafe(16)
-    runtime.data_plane.db_url = (
-        "postgresql://meiva_g0_runner@127.0.0.1:5433/meiva?hostaddr=127.0.0.1"
-    )
-    authority = ConfigAuthority(runtime, config.settings, home / ".env")
-    boot = authority.current_field_values()["db_url"]
-    _write(authority, {"db_url": "postgresql://meiva_main:owner-pw@127.0.0.1:5433/meiva"}, set())
-
-    values = authority.current_field_values()
-
-    assert values["db_url"] == boot
-    assert rec.warnings == []
-    assert rec.debugs, "the expected projection must stay visible in a debug log"
-
-
-def test_current_field_values_rejects_bad_db_url_with_runner_projection(
-    tmp_path: Path,
-    authority: ConfigAuthority,
-    loguru_records: LogRecords,
-) -> None:
-    """The runner projection never hides malformed file URLs."""
-    rec = _Logged(loguru_records)
-    home = tmp_path / ".meiva"
-    home.mkdir()
-    runtime = config.settings.model_copy(deep=True, update={"profile": "agent"})
-    runtime.data_plane.cluster_secret = secrets.token_urlsafe(16)
-    runtime.data_plane.db_url = (
-        "postgresql://meiva_g0_runner@127.0.0.1:5433/meiva?hostaddr=127.0.0.1"
-    )
-    authority = ConfigAuthority(runtime, config.settings, home / ".env")
-    _write(authority, {"db_url": "postgresql://[::1"}, set())
 
     with pytest.raises(ValidationError):
         authority.current_field_values()

@@ -16,7 +16,6 @@ from agent.messages import exec_output_message
 from agent.state import AgentState
 from base.agents.messages.kwargs import ExecStatus
 from base.agents.tests.langgraph_views import command_update
-from base.db.code_version_gate import ProcessDbGate
 from base.log.tests.log_records import LogRecords
 from base.native_process.turn_identity import HostedTurnResources
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
@@ -77,7 +76,6 @@ async def _llm_turn(
     messages: list[AnyMessage],
     *,
     output_tokens: int,
-    database_gate: ProcessDbGate,
     hosted_resources: HostedTurnResources,
 ) -> Command[LlmGoto]:
     return await llm_node(
@@ -86,7 +84,6 @@ async def _llm_turn(
             resources=hosted_resources,
             llm=_reasoning_only(output_tokens),
             event_publisher=sink_publisher(),
-            database_gate=database_gate,
         ),
         CONFIG,
         rng=_rng(),
@@ -104,14 +101,12 @@ def _halted(result: Command[LlmGoto]) -> object:
 async def test_reasoning_only_completion_halts_for_every_tool_outcome(
     hosted_resources: HostedTurnResources,
     loguru_records: LogRecords,
-    database_gate: ProcessDbGate,
     status: ExecStatus,
     next_user_message: bool,
 ) -> None:
     result = await _llm_turn(
         _turn_that_ran_a_tool(status, next_user_message=next_user_message),
         output_tokens=618,
-        database_gate=database_gate,
         hosted_resources=hosted_resources,
     )
 

@@ -23,7 +23,7 @@ that it could not be inspected, and both are reported as GitHub `::warning::`
 with the holder named — the install step then continues to the cached `.deb`
 path rather than failing on the lock. Only that cached install failing fails the
 step, and its message says whether the lock was still held or the cache itself
-came up short. Both `install-playwright-deps` and `install-pg-redis` wait inside each
+came up short. `install-playwright-deps` waits inside each
 attempt that unpacks packages — `--download-only` does not take the lock and is
 deliberately exempt.
 

@@ -18,7 +18,6 @@ from base.agents.history.transcript_timeline.project import RecordProjector
 from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.kwargs import read_meiva_kwargs
 from base.agents.tests.langgraph_views import command_update
-from base.db.code_version_gate import ProcessDbGate
 from base.lm.harness import HarnessCause
 from base.lm.harness.session.transcript.entries import AgentText, Notice, Order
 
@@ -146,16 +145,13 @@ def test_restart_requested_preserves_unfinished_polarity_and_resets_idle() -> No
     )
 
 
-async def test_claim_node_impl_idle_reset_and_handoff_resume_polarity(
-    *,
-    database_gate: ProcessDbGate,
-) -> None:
+async def test_claim_node_impl_idle_reset_and_handoff_resume_polarity() -> None:
     tid = 7
 
     async def empty_inbox() -> list[ClaimedInbound]:
         return []
 
-    base = make_runtime(agent_id=tid, database_gate=database_gate)
+    base = make_runtime(agent_id=tid)
     runtime = Runtime(context=replace(base.context, claim_native_inbox=empty_inbox))
     cfg = thread_config(tid)
 
@@ -185,12 +181,9 @@ async def test_claim_node_impl_idle_reset_and_handoff_resume_polarity(
     assert "non_human_wake" not in command_update(cmd_restart)
 
 
-async def test_settle_claimed_batch_appends_recency_reminder_only_on_fresh_non_human_wake(
-    *,
-    database_gate: ProcessDbGate,
-) -> None:
+async def test_settle_claimed_batch_appends_recency_reminder_only_on_fresh_non_human_wake() -> None:
     tid = 7
-    runtime = make_runtime(agent_id=tid, database_gate=database_gate)
+    runtime = make_runtime(agent_id=tid)
 
     peer_cmd = await settle_claimed_batch(
         runtime.context,

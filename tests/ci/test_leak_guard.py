@@ -231,7 +231,6 @@ def test_the_guard_sets_up_before_every_other_function_scoped_autouse_fixture(
         "_restore_metering",
         "_guard_process_exec",
         "_no_stdlib_telemetry_bridge",
-        "native_data_plane_guard",
     )
     required = ("_leak_guard", "monkeypatch", *root_autouse)
     missing = [name for name in required if name not in names]

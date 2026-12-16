@@ -20,16 +20,16 @@ from base.events.live.projection import (
 def publish_agent_spawned_sync(bus: EventBus, agent_id: int) -> None:
     """Publish a committed creation hint without reading agent state."""
     ev = AgentSpawned(agent_id=agent_id)
-    bus.publish_best_effort_sync(ev.model_dump_json(), context="agent_spawned")
+    bus.publish_best_effort_sync(ev.model_dump_json())
 
 
 def publish_agent_updated_sync(bus: EventBus, agent_id: int) -> None:
     """Publish a committed lifecycle/display-state hint without a database read."""
     ev = AgentUpdated(agent_id=agent_id)
-    bus.publish_best_effort_sync(ev.model_dump_json(), context="agent_updated")
+    bus.publish_best_effort_sync(ev.model_dump_json())
 
 
 async def publish_agent_updated(bus: EventBus, agent_id: int) -> None:
     """Publish a committed change hint from an async context."""
     ev = AgentUpdated(agent_id=agent_id)
-    await bus.publish_best_effort(ev.model_dump_json(), context="agent_updated")
+    await bus.publish_best_effort(ev.model_dump_json())

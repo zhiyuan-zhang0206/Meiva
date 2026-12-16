@@ -36,7 +36,6 @@ from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.tests.langgraph_views import command_update, update_messages
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
-from base.db.code_version_gate import ProcessDbGate
 from base.packages.plugins.extensions import ContextNote, ExtensionRegistry, PluginContributions
 
 _TID = 7
@@ -73,10 +72,9 @@ def _agent_memory_note(_ctx: MeivaContext) -> HumanMessage:
 # these `on_fork` notes, ranked in the order given.
 def _runtime_with_fork_notes(
     rows: list[ClaimedInbound],
-    database_gate: ProcessDbGate,
     *builders: Callable[[MeivaContext], HumanMessage],
 ) -> Runtime[MeivaContext]:
-    runtime = make_runtime(inbox=rows, database_gate=database_gate)
+    runtime = make_runtime(inbox=rows)
     registry = ExtensionRegistry(
         (
             (
@@ -93,10 +91,7 @@ def _runtime_with_fork_notes(
     return Runtime(context=replace(runtime.context, extensions=registry))
 
 
-async def test_claim_fork_kind_appends_identity_marker_and_continues(
-    *,
-    database_gate: ProcessDbGate,
-):
+async def test_claim_fork_kind_appends_identity_marker_and_continues():
     """fork inbound (delivered to the new process by spawn_agent on fork) → claim appends
     identity marker: contains the fork source from source (agent:M) + new agent's own id (N) +
     'inherited' wording + goto BEFORE_LLM. Simulates forked checkpoint: messages non-empty
@@ -109,7 +104,7 @@ async def test_claim_fork_kind_appends_identity_marker_and_continues(
 
     cmd = await claim_node(
         AgentState(messages=[SystemMessage(content="sys"), HumanMessage(content="inherited")]),
-        _runtime_with_fork_notes(rows, database_gate),
+        _runtime_with_fork_notes(rows),
         thread_config(tid),
     )
 
@@ -140,10 +135,7 @@ async def test_claim_fork_kind_appends_identity_marker_and_continues(
     assert lifecycle.additional_kwargs.get("meiva_note_tag") == "lifecycle_fork"
 
 
-async def test_claim_fork_preserves_the_inherited_prefix(
-    *,
-    database_gate: ProcessDbGate,
-):
+async def test_claim_fork_preserves_the_inherited_prefix():
     tid = _TID
     rows: list[ClaimedInbound] = []
     queue_inbound(rows, tid, "", "fork", source="agent:7")
@@ -163,7 +155,7 @@ async def test_claim_fork_preserves_the_inherited_prefix(
 
     cmd = await claim_node(
         AgentState(messages=list(inherited)),
-        _runtime_with_fork_notes(rows, database_gate, _agent_memory_note),
+        _runtime_with_fork_notes(rows, _agent_memory_note),
         thread_config(tid),
     )
 

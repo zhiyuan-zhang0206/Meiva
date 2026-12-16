@@ -34,7 +34,6 @@ from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_mapping, object_of
@@ -80,7 +79,6 @@ def _runtime(
     resources: HostedTurnResources | None = None,
     harness: Harness = Harness.MEIVA,
     agent_id: int | None = None,
-    database_gate: ProcessDbGate,
     pins: Mapping[str, object] | None = None,
     llm: BaseChatModel | None = None,
 ) -> Runtime[MeivaContext]:
@@ -168,9 +166,7 @@ def skills_unit(unit_home: Path, set_machine_identity: Callable[..., None]) -> N
     set_machine_identity(role="agent-runner", name="test-machine")
 
 
-async def test_empty_window_lays_down_system_prompt_then_notes(
-    database_gate: ProcessDbGate,
-) -> None:
+async def test_empty_window_lays_down_system_prompt_then_notes() -> None:
     """An empty window is the one condition that triggers establishment: the
     SystemMessage first, then the notes in registry order."""
     tid = _TID
@@ -179,7 +175,7 @@ async def test_empty_window_lays_down_system_prompt_then_notes(
 
     cmd = await init_context_node(
         AgentState(),
-        _runtime(True, _registry(*tags), database_gate=database_gate),
+        _runtime(True, _registry(*tags)),
         _config(tid),
     )
 
@@ -192,9 +188,7 @@ async def test_empty_window_lays_down_system_prompt_then_notes(
     assert cmd.goto == "claim"
 
 
-async def test_a_plugin_declaration_reaches_the_head_through_the_context_registry(
-    database_gate: ProcessDbGate,
-) -> None:
+async def test_a_plugin_declaration_reaches_the_head_through_the_context_registry() -> None:
     """A plugin's declared section and note are laid down because the turn's context carries its
     registry — and are absent from a context that carries none."""
     tid = _TID
@@ -217,12 +211,8 @@ async def test_a_plugin_declaration_reaches_the_head_through_the_context_registr
         )
     )
 
-    with_plugin = await init_context_node(
-        AgentState(), _runtime(True, registry, database_gate=database_gate), _config(tid)
-    )
-    without = await init_context_node(
-        AgentState(), _runtime(True, database_gate=database_gate), _config(tid)
-    )
+    with_plugin = await init_context_node(AgentState(), _runtime(True, registry), _config(tid))
+    without = await init_context_node(AgentState(), _runtime(True), _config(tid))
 
     declared: list[AnyMessage] = with_plugin.update["messages"]  # type: ignore[index]
     bare: list[AnyMessage] = without.update["messages"]  # type: ignore[index]
@@ -237,13 +227,10 @@ async def test_a_plugin_declaration_reaches_the_head_through_the_context_registr
 # down, and the note names the entry. A second pass over the established window is the pass-through
 # below, so the note cannot become per-turn noise; a compaction establishes a new window and states
 # it again, which is the new window's problem to know.
-async def test_a_broken_sdk_expand_entry_is_named_once_in_the_head(
-    database_gate: ProcessDbGate,
-) -> None:
+async def test_a_broken_sdk_expand_entry_is_named_once_in_the_head() -> None:
     tid = _TID
     runtime = _runtime(
         True,
-        database_gate=database_gate,
         pins={"sdk_expand_in_system_prompt": ["shell", "context"]},
     )
 
@@ -264,9 +251,7 @@ async def test_a_broken_sdk_expand_entry_is_named_once_in_the_head(
     assert second.goto == "claim"
 
 
-async def test_intact_window_is_a_pass_through(
-    database_gate: ProcessDbGate,
-) -> None:
+async def test_intact_window_is_a_pass_through() -> None:
     """A live conversation is left alone — no head, no re-injection, no update."""
     tid = _TID
     state = AgentState(
@@ -274,17 +259,13 @@ async def test_intact_window_is_a_pass_through(
         cwd=str(Path.home()),
     )
 
-    cmd = await init_context_node(
-        state, _runtime(True, _registry("memory"), database_gate=database_gate), _config(tid)
-    )
+    cmd = await init_context_node(state, _runtime(True, _registry("memory")), _config(tid))
 
     assert cmd.update is None
     assert cmd.goto == "claim"
 
 
-async def test_parked_tail_lands_behind_the_head(
-    database_gate: ProcessDbGate,
-) -> None:
+async def test_parked_tail_lands_behind_the_head() -> None:
     """What a compaction parks — the summary, then any chats co-batched with it —
     is laid down after the notes, and the requester's resume is honoured."""
     tid = _TID
@@ -297,7 +278,7 @@ async def test_parked_tail_lands_behind_the_head(
 
     cmd = await init_context_node(
         state,
-        _runtime(True, _registry("memory", "agent_id"), database_gate=database_gate),
+        _runtime(True, _registry("memory", "agent_id")),
         _config(tid),
     )
 
@@ -311,9 +292,7 @@ async def test_parked_tail_lands_behind_the_head(
     assert cmd.goto == "before_turn"
 
 
-async def test_consumed_reset_is_cleared(
-    database_gate: ProcessDbGate,
-) -> None:
+async def test_consumed_reset_is_cleared() -> None:
     """The channel is written back to its default, so a later invocation cannot
     replay the same tail into a second window."""
     tid = _TID
@@ -321,18 +300,14 @@ async def test_consumed_reset_is_cleared(
         context_reset=ContextReset(tail=[HumanMessage(content="s")], resume="llm"),
     )
 
-    cmd = await init_context_node(
-        state, _runtime(True, _registry("memory"), database_gate=database_gate), _config(tid)
-    )
+    cmd = await init_context_node(state, _runtime(True, _registry("memory")), _config(tid))
 
     reset = cmd.update["context_reset"]  # type: ignore[index]
     assert reset.tail == []  # pyright: ignore[reportUnknownMemberType]
     assert reset.resume == "claim"  # pyright: ignore[reportUnknownMemberType]
 
 
-async def test_container_mode_head_is_the_bare_prompt(
-    database_gate: ProcessDbGate,
-) -> None:
+async def test_container_mode_head_is_the_bare_prompt() -> None:
     """The eval harness has no Native owner, no workspace, and nothing the notes
     describe — its head is the system prompt alone, so an eval's context stays
     deterministic."""
@@ -341,9 +316,7 @@ async def test_container_mode_head_is_the_bare_prompt(
     # These notes would be injected if the node consulted its registry.
     registry = _registry("memory", "agent_id")
 
-    cmd = await init_context_node(
-        AgentState(), _runtime(False, registry, database_gate=database_gate), _config(tid)
-    )
+    cmd = await init_context_node(AgentState(), _runtime(False, registry), _config(tid))
 
     assert cmd.update is not None
 
@@ -352,9 +325,7 @@ async def test_container_mode_head_is_the_bare_prompt(
     assert isinstance(msgs[0], SystemMessage)
 
 
-async def test_head_is_identical_whether_or_not_the_window_had_history(
-    database_gate: ProcessDbGate,
-) -> None:
+async def test_head_is_identical_whether_or_not_the_window_had_history() -> None:
     """The regression this node exists to prevent.
 
     Establishment used to run in four hand-maintained copies of the same ordered
@@ -375,14 +346,12 @@ async def test_head_is_identical_whether_or_not_the_window_had_history(
     )
     registry = _registry(*tags)
 
-    cold = await init_context_node(
-        AgentState(), _runtime(True, registry, database_gate=database_gate), _config(tid)
-    )
+    cold = await init_context_node(AgentState(), _runtime(True, registry), _config(tid))
     # A compaction reaches this node the same way: the window is already empty
     # (RemoveMessage(REMOVE_ALL) applied), with the summary parked.
     post_compact = await init_context_node(
         AgentState(context_reset=ContextReset(tail=[HumanMessage(content="sum")], resume="llm")),
-        _runtime(True, registry, database_gate=database_gate),
+        _runtime(True, registry),
         _config(tid),
     )
 
@@ -403,9 +372,7 @@ async def test_head_is_identical_whether_or_not_the_window_had_history(
 
 
 @pytest.mark.usefixtures("skills_unit")
-async def test_established_head_records_what_the_capability_index_lists(
-    database_gate: ProcessDbGate,
-) -> None:
+async def test_established_head_records_what_the_capability_index_lists() -> None:
     """The `# Capabilities` section it renders is a snapshot of a live filesystem
     scan, so the same act has to record what that snapshot covered — otherwise
     nothing downstream can tell that a skill installed later is missing from it.
@@ -418,7 +385,6 @@ async def test_established_head_records_what_the_capability_index_lists(
         _runtime(
             True,
             _registry("memory"),
-            database_gate=database_gate,
             pins={"skills_to_inject_into_system_prompt": ["*"]},
         ),
         _config(tid),
@@ -430,9 +396,7 @@ async def test_established_head_records_what_the_capability_index_lists(
 
 
 @pytest.mark.usefixtures("skills_unit")
-async def test_a_skill_installed_after_establishment_reaches_the_next_turn(
-    database_gate: ProcessDbGate,
-) -> None:
+async def test_a_skill_installed_after_establishment_reaches_the_next_turn() -> None:
     """The whole seam, composed: establish a window, install a skill into the
     live catalog the way an install does, and the standing SystemMessage — frozen
     — still does not mention it, while the next turn's before_llm pass does.
@@ -451,7 +415,6 @@ async def test_a_skill_installed_after_establishment_reaches_the_next_turn(
         _runtime(
             True,
             _registry("memory"),
-            database_gate=database_gate,
             pins={"skills_to_inject_into_system_prompt": ["*"]},
         ),
         _config(tid),
@@ -471,7 +434,6 @@ async def test_a_skill_installed_after_establishment_reaches_the_next_turn(
         _runtime(
             True,
             _registry("memory"),
-            database_gate=database_gate,
             pins={"skills_to_inject_into_system_prompt": ["*"]},
         ),
         _config(tid),
@@ -491,7 +453,6 @@ async def test_a_skill_installed_after_establishment_reaches_the_next_turn(
 @pytest.mark.usefixtures("skills_unit")
 async def test_a_compaction_in_the_same_pass_keeps_its_summary_and_its_head(
     hosted_resources: HostedTurnResources,
-    database_gate: ProcessDbGate,
 ) -> None:
     """A simultaneous skill install survives the hook-to-LLM compaction path.
 
@@ -519,7 +480,6 @@ async def test_a_compaction_in_the_same_pass_keeps_its_summary_and_its_head(
             True,
             registry,
             resources=hosted_resources,
-            database_gate=database_gate,
             pins=pins,
         ),
         _config(tid),
@@ -546,7 +506,6 @@ async def test_a_compaction_in_the_same_pass_keeps_its_summary_and_its_head(
             True,
             registry,
             resources=hosted_resources,
-            database_gate=database_gate,
             pins=pins,
             llm=fake_llm,
         ),
@@ -566,7 +525,6 @@ async def test_a_compaction_in_the_same_pass_keeps_its_summary_and_its_head(
             True,
             registry,
             resources=hosted_resources,
-            database_gate=database_gate,
             pins=pins,
             llm=fake_llm,
         ),
@@ -590,7 +548,6 @@ async def test_a_compaction_in_the_same_pass_keeps_its_summary_and_its_head(
             True,
             registry,
             resources=hosted_resources,
-            database_gate=database_gate,
             pins=pins,
         ),
         _config(tid),
@@ -667,12 +624,8 @@ def test_capabilities_snapshot_survives_the_checkpoint_round_trip() -> None:
     assert _round_trip(serde, CapabilitiesState(indexed=set())).indexed == set()
 
 
-async def test_the_built_in_loop_writes_only_messages_and_no_instructions_file(
-    database_gate: ProcessDbGate,
-) -> None:
-    command = await init_context_node(
-        AgentState(), _runtime(False, database_gate=database_gate), _config(4244)
-    )
+async def test_the_built_in_loop_writes_only_messages_and_no_instructions_file() -> None:
+    command = await init_context_node(AgentState(), _runtime(False), _config(4244))
 
     update = command_update(command)
     assert "messages" in update

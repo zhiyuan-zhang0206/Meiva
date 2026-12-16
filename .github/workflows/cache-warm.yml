@@ -174,14 +174,8 @@ jobs:
           version: 0.13.1
           enable-cache: true
 
-      - name: Install Postgres 17 + Redis (server binaries on PATH)
-        uses: ./.github/actions/install-pg-redis
-
       - name: Install Python deps
         uses: ./.github/actions/uv-sync
-
-      - name: Vendored Postgres runtime (production's server build)
-        uses: ./.github/actions/vendor-pg-runtime
 
       - name: Restore Playwright chromium cache
         id: playwright-cache
@@ -326,9 +320,6 @@ jobs:
       fail-fast: false
       matrix:
         group: ${{ fromJSON(needs.test-cache-plan.outputs.groups) }}
-    env:
-      MEIVA_DB_URL: postgresql://unused@127.0.0.1:1/unused
-      MEIVA_REDIS_URL: redis://127.0.0.1:1/0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

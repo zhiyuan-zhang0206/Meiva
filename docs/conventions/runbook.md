@@ -20,7 +20,7 @@ installation sequence.
 
 Checkpoint schema admission belongs to [agent infrastructure](../../agent/docs/infra.md).
 For an upstream checkpoint dependency change, follow the
-[checkpoint migration rule](../../db/docs/migrations.md#checkpoint-dependency-upgrades).
+checkpoint migration rule.
 The interval's replay contract belongs to the agent startup authority above; its
 operator verification and rollback protocol remains
 [checkpoint interval canary](agents/checkpoint-interval-canary.md).
@@ -602,8 +602,7 @@ enforcement; the structural CI job already skips the four duplicate hooks.
 The [GitHub Actions overview](../../.github/README.md) owns workflow
 composition, suite selection and hosted runners. The
 [native test gate](../../.github/test-gate.md) owns result semantics;
-[native CI infrastructure](../../.github/ci-data-plane.md) owns isolated
-database prerequisites. [Testing](testing.md) owns scoped contributor checks.
+[Testing](testing.md) owns scoped contributor checks.
 Runtime operation and CI verification are separate: test and build processes
 must not target a production home.
 

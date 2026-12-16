@@ -39,7 +39,6 @@ from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.events.live.tests.live_capture import LiveEvents
 from base.host.boundary.json_values import is_object_list
@@ -56,7 +55,6 @@ _PICKED_UP_AT = datetime(2026, 1, 1, tzinfo=UTC)
 
 async def test_compact_reminder_fires_in_band(
     meiva_compact_loaded: tuple[type[AgentState], Hook],
-    database_gate: ProcessDbGate,
 ):
     from agent.graph.hooks import compact as _p
 
@@ -66,7 +64,7 @@ async def test_compact_reminder_fires_in_band(
     )
     result = await wrap_fn(
         reminder_state(state_cls),
-        runtime_with_llm(make_fake_llm(), database_gate=database_gate, slices=slices),
+        runtime_with_llm(make_fake_llm(), slices=slices),
         fake_config(),
     )
 
@@ -86,13 +84,12 @@ async def test_compact_reminder_fires_in_band(
 
 async def test_compact_reminder_silent_below_threshold(
     meiva_compact_loaded: tuple[type[AgentState], Hook],
-    database_gate: ProcessDbGate,
 ):
     state_cls, wrap_fn = meiva_compact_loaded
     slices = compact_slices(compact_reminder_tokens=400_000, auto_compact_tokens=800_000)
     result = await wrap_fn(
         reminder_state(state_cls),
-        runtime_with_llm(make_fake_llm(), database_gate=database_gate, slices=slices),
+        runtime_with_llm(make_fake_llm(), slices=slices),
         fake_config(),
     )
     assert result is None
@@ -100,13 +97,12 @@ async def test_compact_reminder_silent_below_threshold(
 
 async def test_compact_reminder_yields_to_force_above_ceiling(
     meiva_compact_loaded: tuple[type[AgentState], Hook],
-    database_gate: ProcessDbGate,
 ):
     state_cls, wrap_fn = meiva_compact_loaded
     slices = compact_slices(compact_reminder_tokens=0, auto_compact_tokens=1)
     result = await wrap_fn(
         reminder_state(state_cls),
-        runtime_with_llm(make_fake_llm(LONG_SUMMARY), database_gate=database_gate, slices=slices),
+        runtime_with_llm(make_fake_llm(LONG_SUMMARY), slices=slices),
         fake_config(),
     )
 
@@ -115,14 +111,13 @@ async def test_compact_reminder_yields_to_force_above_ceiling(
 
 async def test_compact_reminder_once_per_window(
     meiva_compact_loaded: tuple[type[AgentState], Hook],
-    database_gate: ProcessDbGate,
 ):
     state_cls, wrap_fn = meiva_compact_loaded
     slices = compact_slices(compact_reminder_tokens=1, auto_compact_tokens=1_000_000)
     state = reminder_state(state_cls, version=0, shown=True, seen=0)
     result = await wrap_fn(
         state,
-        runtime_with_llm(make_fake_llm(), database_gate=database_gate, slices=slices),
+        runtime_with_llm(make_fake_llm(), slices=slices),
         fake_config(),
     )
     assert result is None
@@ -130,14 +125,13 @@ async def test_compact_reminder_once_per_window(
 
 async def test_compact_reminder_rearms_after_compaction(
     meiva_compact_loaded: tuple[type[AgentState], Hook],
-    database_gate: ProcessDbGate,
 ):
     state_cls, wrap_fn = meiva_compact_loaded
     slices = compact_slices(compact_reminder_tokens=1, auto_compact_tokens=1_000_000)
     state = reminder_state(state_cls, version=1, shown=True, seen=0)
     result = await wrap_fn(
         state,
-        runtime_with_llm(make_fake_llm(), database_gate=database_gate, slices=slices),
+        runtime_with_llm(make_fake_llm(), slices=slices),
         fake_config(),
     )
 
@@ -150,7 +144,6 @@ async def test_compact_reminder_rearms_after_compaction(
 
 async def test_compact_reminder_is_not_starved_by_agent_inbounds(
     meiva_compact_loaded: tuple[type[AgentState], Hook],
-    database_gate: ProcessDbGate,
 ):
     state_cls, wrap_fn = meiva_compact_loaded
     slices = compact_slices(compact_reminder_tokens=1, auto_compact_tokens=1_000_000)
@@ -168,7 +161,7 @@ async def test_compact_reminder_is_not_starved_by_agent_inbounds(
     state = reminder_state(state_cls, messages=msgs)
     result = await wrap_fn(
         state,
-        runtime_with_llm(make_fake_llm(), database_gate=database_gate, slices=slices),
+        runtime_with_llm(make_fake_llm(), slices=slices),
         fake_config(),
     )
     assert result is not None
@@ -181,14 +174,13 @@ async def test_compact_reminder_is_not_starved_by_agent_inbounds(
 
 async def test_compact_reminder_silent_when_no_conversation(
     meiva_compact_loaded: tuple[type[AgentState], Hook],
-    database_gate: ProcessDbGate,
 ):
     state_cls, wrap_fn = meiva_compact_loaded
     slices = compact_slices(compact_reminder_tokens=1, auto_compact_tokens=1_000_000)
     state = reminder_state(state_cls, messages=[SystemMessage(content="x" * 100_000)])
     result = await wrap_fn(
         state,
-        runtime_with_llm(make_fake_llm(), database_gate=database_gate, slices=slices),
+        runtime_with_llm(make_fake_llm(), slices=slices),
         fake_config(),
     )
     assert result is None
@@ -239,10 +231,7 @@ async def test_compact_contract_reaches_request_without_resident_self(
         assert section in request[-1].text, f"section {section!r} missing from compaction request"
 
 
-async def test_compact_summary_preserves_agent_continuity(
-    *,
-    database_gate: ProcessDbGate,
-):
+async def test_compact_summary_preserves_agent_continuity():
     tid = _TID
     summary = [compact_summary_row(tid, "summary after compact")]
 
@@ -253,9 +242,7 @@ async def test_compact_summary_preserves_agent_continuity(
     ]
     state = AgentState(messages=initial_msgs)
 
-    cmd = await claim_node(
-        state, make_runtime(summary, database_gate=database_gate), make_config(tid)
-    )
+    cmd = await claim_node(state, make_runtime(summary), make_config(tid))
     assert cmd.goto == "init_context"
     update = command_update(cmd)
     reset = update["context_reset"]
@@ -266,10 +253,7 @@ async def test_compact_summary_preserves_agent_continuity(
     )
 
 
-async def test_compact_summary_replaces_whole_history_no_tail(
-    *,
-    database_gate: ProcessDbGate,
-):
+async def test_compact_summary_replaces_whole_history_no_tail():
     tid = _TID
     sys_msg = SystemMessage(content="<test sys prompt>")
     initial_msgs: list[AnyMessage] = [
@@ -281,7 +265,7 @@ async def test_compact_summary_replaces_whole_history_no_tail(
     summary = [compact_summary_row(tid, "the whole memory")]
     cmd = await claim_node(
         state,
-        make_runtime(summary, database_gate=database_gate, timestamps_enabled=False),
+        make_runtime(summary, timestamps_enabled=False),
         make_config(tid),
     )
 
@@ -297,8 +281,6 @@ async def test_compact_summary_emits_compact_done(
     reminded: bool,
     loguru_records: LogRecords,
     live_events: LiveEvents,
-    *,
-    database_gate: ProcessDbGate,
 ):
     tid = _TID
     summary = [compact_summary_row(tid, "summary after compact")]
@@ -341,10 +323,7 @@ async def test_compact_summary_emits_compact_done(
     }
 
 
-async def test_consecutive_compacts_both_processed(
-    *,
-    database_gate: ProcessDbGate,
-):
+async def test_consecutive_compacts_both_processed():
     tid = _TID
     sys_msg = SystemMessage(content="<test sys prompt>")
 
@@ -357,7 +336,7 @@ async def test_consecutive_compacts_both_processed(
 
     cmd1 = await claim_node(
         state,
-        make_runtime(summary, database_gate=database_gate, timestamps_enabled=False),
+        make_runtime(summary, timestamps_enabled=False),
         make_config(tid),
     )
     tail1 = compact_tail(cmd1.update)
@@ -369,7 +348,7 @@ async def test_consecutive_compacts_both_processed(
     summary = [compact_summary_row(tid, "second compact summary")]
     cmd2 = await claim_node(
         compacted_state,
-        make_runtime(summary, database_gate=database_gate, timestamps_enabled=False),
+        make_runtime(summary, timestamps_enabled=False),
         make_config(tid),
     )
     tail2 = compact_tail(cmd2.update)
@@ -382,10 +361,7 @@ async def test_consecutive_compacts_both_processed(
     assert reset.resume != END
 
 
-async def test_compact_with_empty_state_injects_system_message_and_summary(
-    *,
-    database_gate: ProcessDbGate,
-):
+async def test_compact_with_empty_state_injects_system_message_and_summary():
     tid = _TID
     summary = [compact_summary_row(tid, "compact before any chat")]
 
@@ -393,7 +369,7 @@ async def test_compact_with_empty_state_injects_system_message_and_summary(
 
     cmd = await claim_node(
         state,
-        make_runtime(summary, database_gate=database_gate, timestamps_enabled=False),
+        make_runtime(summary, timestamps_enabled=False),
         make_config(tid),
     )
 
@@ -404,10 +380,7 @@ async def test_compact_with_empty_state_injects_system_message_and_summary(
     assert cmd.goto == "init_context"
 
 
-async def test_compact_with_super_long_summary_in_claim(
-    *,
-    database_gate: ProcessDbGate,
-):
+async def test_compact_with_super_long_summary_in_claim():
     tid = _TID
     long_summary = "LONG_" * 10_000
 
@@ -421,7 +394,7 @@ async def test_compact_with_super_long_summary_in_claim(
     summary = [compact_summary_row(tid, long_summary)]
     cmd = await claim_node(
         state,
-        make_runtime(summary, database_gate=database_gate, timestamps_enabled=False),
+        make_runtime(summary, timestamps_enabled=False),
         make_config(tid),
     )
 

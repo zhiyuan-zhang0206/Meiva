@@ -10,8 +10,7 @@ GitHub-hosted runners: general CI and operational automation use
 `ubuntu-24.04`, while app CI / release also use macOS 14. Public-repo hosted minutes let the same CI
 lane run for the canonical repo and forks without repository gating. `ci-image/` and `workflows/ci-runner-image.yml` build and publish the pre-baked Ubuntu 24.04 runner image to GHCR ([Repository Automation](repository-automation.md)).
 
-Each job provisions its own toolchain; [CI data plane](ci-data-plane.md) describes
-the native database prerequisites and isolated test clusters.
+Each job provisions its own toolchain.
 
 ## Core responsibilities
 

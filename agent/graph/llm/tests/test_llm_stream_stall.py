@@ -26,7 +26,6 @@ from agent.graph.llm_stream.stream import consume_stream_with_stall_timeout, str
 from agent.llm.errors import LLMStreamStallTimeoutError
 from agent.state import AgentState
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db.code_version_gate import ProcessDbGate
 from base.lm.catalog import ModelCatalog
 
 _CONFIG: RunnableConfig = {"configurable": {"thread_id": "7"}}
@@ -37,28 +36,21 @@ async def _one_try(
     model: ScriptedModel,
     pins: Mapping[str, object],
     model_catalog: ModelCatalog,
-    gate: ProcessDbGate,
 ) -> NodeCommand:
-    runtime = llm_runtime(model, model_catalog=model_catalog, database_gate=gate, pins=pins)
+    runtime = llm_runtime(model, model_catalog=model_catalog, pins=pins)
     return await llm_attempt(_STATE, runtime, _CONFIG, Attempt(1, time.time()))
 
 
-async def test_stall_at_ttft_raises_with_ttft_marker(
-    model_catalog: ModelCatalog, database_gate: ProcessDbGate
-) -> None:
+async def test_stall_at_ttft_raises_with_ttft_marker(model_catalog: ModelCatalog) -> None:
     model = ScriptedModel(scripts=[["hang"]])
 
     with pytest.raises(LLMStreamStallTimeoutError, match=r"stream stalled.*TTFT"):
-        await _one_try(
-            model, {"llm_stream_ttft_timeout_seconds": 0.05}, model_catalog, database_gate
-        )
+        await _one_try(model, {"llm_stream_ttft_timeout_seconds": 0.05}, model_catalog)
 
 
 # meiva:note
 # Emits N chunks then hangs: the message says "mid-stream after N chunks". Triage split: TTFT = server never connected, mid-stream = connected then died.
-async def test_stall_mid_stream_raises_with_chunk_count(
-    model_catalog: ModelCatalog, database_gate: ProcessDbGate
-) -> None:
+async def test_stall_mid_stream_raises_with_chunk_count(model_catalog: ModelCatalog) -> None:
     model = ScriptedModel(
         scripts=[
             [
@@ -72,18 +64,16 @@ async def test_stall_mid_stream_raises_with_chunk_count(
     pins = {"llm_stream_ttft_timeout_seconds": 10.0, "llm_stream_inter_chunk_timeout_seconds": 0.05}
 
     with pytest.raises(LLMStreamStallTimeoutError, match="mid-stream after 3 chunks"):
-        await _one_try(model, pins, model_catalog, database_gate)
+        await _one_try(model, pins, model_catalog)
 
 
 # meiva:note
 # A stream whose chunks arrive within the bounds is not killed by the stall timeout: the node returns its Command. The 1.0s bounds are a test value, not the production default.
-async def test_normal_stream_completes_no_stall_timeout(
-    model_catalog: ModelCatalog, database_gate: ProcessDbGate
-) -> None:
+async def test_normal_stream_completes_no_stall_timeout(model_catalog: ModelCatalog) -> None:
     model = ScriptedModel(scripts=[[end_turn_chunk()]])
     pins = {"llm_stream_ttft_timeout_seconds": 1.0, "llm_stream_inter_chunk_timeout_seconds": 1.0}
 
-    result = await _one_try(model, pins, model_catalog, database_gate)
+    result = await _one_try(model, pins, model_catalog)
 
     assert command_messages(result)[0].content == "ok"
 

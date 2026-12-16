@@ -31,12 +31,7 @@ def _rec(tmp_path: Path):
 def test_derive_env_ports_and_urls(tmp_path: Path):
     env = cluster.derive_env(
         _rec(tmp_path),
-        base_db_url="postgresql://meiva:p@localhost:5432/meiva",
-        base_redis_url="redis://localhost:6379/0",
         cluster_secret="sekret",  # noqa: S106 — test fixture, not a real secret
-        redis_admin_password="admin-value",  # noqa: S106 — isolated test credential
-        redis_password="runtime-value",  # noqa: S106 — isolated test credential
-        pgbouncer_enabled=False,  # pooling off -> MEIVA_DB_URL stays on the direct pg port
     )
     # the secret is written into the cluster .env so every cluster process has it
     assert env["MEIVA_CLUSTER_SECRET"] == "sekret"  # noqa: S105 — test fixture, not a real secret
@@ -46,43 +41,8 @@ def test_derive_env_ports_and_urls(tmp_path: Path):
     assert env["MEIVA_GATEWAY_URL"] == "http://localhost:18000"
     assert env["MEIVA_GATEWAY_HEALTH_URL"] == "http://localhost:18000/api/health"
     assert env["MEIVA_FRONTEND_HEALTHCHECK_URL"] == "http://localhost:18001"
-    # db_url + redis_url carry the data-plane identity AS DATA: a fresh birth
-    # writes the fixed `meiva` db/role/ACL identifier. MEIVA_DB_URL is the
-    # credential-free endpoint (the owner is NOLOGIN; processes dial delivered
-    # write-generation logins) — whatever the bearer; there is no owner password.
-    # The redis URL keeps the base logical DB (0) — every cluster owns its redis,
-    # so there is no per-cluster index swap.
-    assert env["MEIVA_DB_URL"] == "postgresql://meiva@localhost:5432/meiva"
-    assert "MEIVA_DB_ADMIN_PASSWORD" not in env
-    assert env["MEIVA_REDIS_URL"] == "redis://meiva:runtime-value@localhost:6379/0"
     # channels are fixed (single per-cluster redis, no neighbour to prefix away from)
     assert env["MEIVA_EVENTS_CHANNEL"] == "meiva:events"
-
-
-def test_derive_env_writes_the_secret_and_keeps_redis_authenticated(tmp_path: Path):
-    """The DB URL is the credential-free endpoint (the data plane authenticates with
-    delivered generation logins), and Redis always authenticates: its URL carries
-    the runtime password and both Redis credentials are persisted."""
-    env = cluster.derive_env(
-        _rec(tmp_path),
-        base_db_url="postgresql://meiva:p@localhost:5432/meiva",
-        base_redis_url="redis://localhost:6379/0",
-        cluster_secret="the-secret",  # noqa: S106 — isolated test credential
-        redis_admin_password="admin-value",  # noqa: S106 — isolated test credential
-        redis_password="runtime-value",  # noqa: S106 — isolated test credential
-        pgbouncer_enabled=False,
-    )
-    assert env["MEIVA_CLUSTER_SECRET"] == "the-secret"  # noqa: S105 — test value
-    assert "MEIVA_DB_ADMIN_PASSWORD" not in env
-    assert env["MEIVA_DB_URL"] == "postgresql://meiva@localhost:5432/meiva"
-    assert env["MEIVA_REDIS_URL"] == "redis://meiva:runtime-value@localhost:6379/0"
-    assert env["MEIVA_REDIS_ADMIN_PASSWORD"] == "admin-value"  # noqa: S105 — test value
-    assert env["MEIVA_REDIS_PASSWORD"] == "runtime-value"  # noqa: S105 — test value
-    # the identities stay readable as data
-    from urllib.parse import urlsplit
-
-    assert urlsplit(env["MEIVA_DB_URL"]).username == "meiva"
-    assert urlsplit(env["MEIVA_REDIS_URL"]).username == "meiva"
 
 
 def test_derive_env_refuses_an_empty_cluster_secret(tmp_path: Path):
@@ -90,26 +50,7 @@ def test_derive_env_refuses_an_empty_cluster_secret(tmp_path: Path):
     with pytest.raises(ValueError, match="requires a cluster secret"):
         cluster.derive_env(
             _rec(tmp_path),
-            base_db_url="postgresql://meiva@localhost:5432/meiva",
-            base_redis_url="redis://localhost:6379/0",
             cluster_secret="",
-            redis_admin_password="admin-value",  # noqa: S106 — isolated test credential
-            redis_password="runtime-value",  # noqa: S106 — isolated test credential
-        )
-
-
-@pytest.mark.parametrize("missing", ["redis_admin_password", "redis_password"])
-def test_derive_env_refuses_missing_redis_credential(tmp_path: Path, missing: str) -> None:
-    credentials = {"redis_admin_password": "admin-value", "redis_password": "runtime-value"}
-    credentials[missing] = ""
-    with pytest.raises(ValueError, match="Redis always authenticates"):
-        cluster.derive_env(
-            _rec(tmp_path),
-            base_db_url="postgresql://meiva@localhost:5432/meiva",
-            base_redis_url="redis://localhost:6379/0",
-            cluster_secret="the-secret",  # noqa: S106 — isolated test credential
-            redis_admin_password=credentials["redis_admin_password"],
-            redis_password=credentials["redis_password"],
         )
 
 
@@ -122,31 +63,9 @@ def test_derived_env_keys_in_sync(tmp_path: Path):
     an env key."""
     env = cluster.derive_env(
         _rec(tmp_path),
-        base_db_url="postgresql://meiva:p@localhost:5432/meiva",
-        base_redis_url="redis://localhost:6379/0",
         cluster_secret="sekret",  # noqa: S106 — test fixture, not a real secret
-        redis_admin_password="admin-value",  # noqa: S106 — isolated test credential
-        redis_password="runtime-value",  # noqa: S106 — isolated test credential
     )
     assert set(env) == registry.derived_env_keys()
-    assert "MEIVA_PGBOUNCER_PORT" not in env
-
-
-def test_derive_env_pgbouncer_enabled_writes_pooler_port(tmp_path: Path):
-    """The one-URL design: with pooling on (the default), MEIVA_DB_URL is born
-    carrying the pooler listener port (record-derived), not the direct pg port —
-    and there is still no separate MEIVA_PGBOUNCER_PORT key."""
-    env = cluster.derive_env(
-        _rec(tmp_path),
-        base_db_url="postgresql://meiva:p@localhost:5432/meiva",
-        base_redis_url="redis://localhost:6379/0",
-        cluster_secret="sekret",  # noqa: S106 — test fixture, not a real secret
-        redis_admin_password="admin-value",  # noqa: S106 — isolated test credential
-        redis_password="runtime-value",  # noqa: S106 — isolated test credential
-    )
-    from urllib.parse import urlsplit
-
-    assert urlsplit(env["MEIVA_DB_URL"]).port == 18013
     assert "MEIVA_PGBOUNCER_PORT" not in env
 
 
@@ -247,20 +166,3 @@ def test_health_port_tables_in_sync():
         assert var == f"MEIVA_{svc.upper()}_HEALTH_PORT", f"{svc} -> {var}"
     # every health var is part of the derive surface (subprocess strip + force)
     assert set(registry.health_port_env_aliases().values()) <= registry.derived_env_keys()
-
-
-@pytest.mark.parametrize("missing", ["redis_admin_password", "redis_password"])
-def test_derive_authenticated_env_refuses_missing_data_plane_credential(
-    tmp_path: Path, missing: str
-) -> None:
-    credentials = {"redis_admin_password": "admin-value", "redis_password": "runtime-value"}
-    credentials[missing] = ""
-    with pytest.raises(ValueError, match="explicit data-plane credentials"):
-        cluster.derive_env(
-            _rec(tmp_path),
-            base_db_url="postgresql://meiva@localhost:5432/meiva",
-            base_redis_url="redis://localhost:6379/0",
-            cluster_secret="bearer-only",  # noqa: S106 — isolated test credential
-            redis_admin_password=credentials["redis_admin_password"],
-            redis_password=credentials["redis_password"],
-        )

@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Generator
 from pathlib import Path
-from typing import Any
-from urllib.parse import urlsplit
 
 import pytest
 
@@ -42,12 +40,9 @@ def plugin_env() -> Generator[Path, None, None]:
 
 def _write_bootstrap_env(path: Path, contents: str) -> None:
     """Write a plugin fixture with the runner credential bootstrap requires."""
-    from base import config
 
     path.write_text(contents)
     upsert_env(path, {"MEIVA_RUNNER_DB_PASSWORD": "abc"})
-    if "MEIVA_DB_URL=" not in contents:
-        upsert_env(path, {"MEIVA_DB_URL": str(config.settings.data_plane.db_url)})
 
 
 def test_bootstrap_serves_an_enabled_plugin_key_from_the_env_file(
@@ -130,34 +125,6 @@ def test_bootstrap_serves_a_duplicate_plugin_key_once(
     )
     assert payload["TESTP_API_KEY"] == "sk-x"
     assert list(payload).count("TESTP_API_KEY") == 1
-
-
-def test_bootstrap_keeps_modeled_alias_after_reachable_host_rewrite(
-    provider_plugin: Callable[..., None],
-    plugin_env: Path,
-    bootstrap_authority: ConfigAuthority,
-) -> None:
-    """A plugin key matching a Settings alias cannot undo its bootstrap transform."""
-    from base import config
-
-    provider_plugin(key_env="MEIVA_DB_URL")
-    _write_bootstrap_env(plugin_env, "MEIVA_DB_URL=postgresql://meiva:pw@127.0.0.1:5433/meiva\n")
-    runtime: Any = bootstrap_authority.runtime
-    runtime.general.machine_host = "10.0.0.3"
-
-    assert (
-        urlsplit(
-            config.bootstrap_config_values(
-                bootstrap_authority,
-                provider_key_envs=(
-                    binding.key_env
-                    for binding in build_model_catalog(home=meiva_home()).bindings.values()
-                ),
-                plugin_cluster_config=plugin_bootstrap_config(home=meiva_home()),
-            )["MEIVA_DB_URL"]
-        ).hostname
-        == "10.0.0.3"
-    )
 
 
 @pytest.mark.parametrize("credential", [None, "", "local-real-credential"])

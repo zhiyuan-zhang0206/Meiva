@@ -12,7 +12,7 @@ The base-layer domain map below complements the public
 - [Database Layer](../db/docs/db.md) — base/db/__init__.py provides database connection pool, depended on by services and gateway
 - [Live Event Channel (`meiva:events`)](../events/live/docs/live/live.md) — `meiva:events` live pub/sub payload union
 - [Machine Identity & Capabilities](../cluster/machine/docs/machine.md) — machine name + capability set, `machines` table, spawn-target invariant
-- [Schema Migrations (baseline + deltas)](../deploy/schema/docs/migrations.md) — baseline + delta schema model, applied set, version assertion
+- Schema Migrations (baseline + deltas) — baseline + delta schema model, applied set, version assertion
 - [`$MEIVA_HOME` Layout](../paths/docs/paths.md) — `$MEIVA_HOME` layout
 - [Install Registry (`installed.json`)](../packages/extensions/docs/install_registry/install_registry.md) — `installed.json` + the skill-scanner gate
 - [Plugin Enable Config](../packages/plugins/docs/enable_config.md) — per-machine plugin enable state

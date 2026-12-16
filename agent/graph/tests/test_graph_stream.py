@@ -34,7 +34,6 @@ from base.agents.context.identity import AgentIdentity
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.events.live.projection import ExecOutput, ExecStart, TokenUsage
 from base.events.live.tests.live_capture import LiveEvents
@@ -64,7 +63,6 @@ def _make_runtime(
     *,
     llm: BaseChatModel | None = None,
     event_publisher: object | None = None,
-    database_gate: ProcessDbGate,
     agent_id: int = 7,
     config_defaults: Mapping[str, object] | None = None,
 ) -> Runtime[MeivaContext]:
@@ -98,7 +96,6 @@ def _ai_with_code(code: str) -> AIMessage:
 
 async def test_llm_node_collects_chunks_into_final_message(
     hosted_resources: HostedTurnResources,
-    database_gate: ProcessDbGate,
 ) -> None:
     """llm_node merges streaming chunks into AIMessage into state.messages.
 
@@ -127,7 +124,7 @@ async def test_llm_node_collects_chunks_into_final_message(
 
     result = await llm_node(
         state,
-        _make_runtime(hosted_resources=hosted_resources, llm=fake_llm, database_gate=database_gate),
+        _make_runtime(hosted_resources=hosted_resources, llm=fake_llm),
         config,
         rng=_rng(),
     )
@@ -141,7 +138,6 @@ async def test_llm_node_collects_chunks_into_final_message(
 async def test_llm_node_dispatches_chunks_to_handler_with_anthropic_shape(
     hosted_resources: HostedTurnResources,
     live_events: LiveEvents,
-    database_gate: ProcessDbGate,
 ) -> None:
     """ChatAnthropic + bind_tools real chunk shape (content is list-of-blocks,
     not string) goes through _stream loop → handler.process_chunk → publish full event stream.
@@ -200,7 +196,6 @@ async def test_llm_node_dispatches_chunks_to_handler_with_anthropic_shape(
             hosted_resources=hosted_resources,
             llm=fake_llm,
             event_publisher=live_events.publisher,
-            database_gate=database_gate,
         ),
         config,
         rng=_rng(),
@@ -220,7 +215,6 @@ async def test_llm_node_dispatches_chunks_to_handler_with_anthropic_shape(
 async def test_llm_node_publishes_reasoning_tokens(
     hosted_resources: HostedTurnResources,
     live_events: LiveEvents,
-    database_gate: ProcessDbGate,
 ) -> None:
     """usage_metadata.output_token_details.reasoning rides through to the
     published TokenUsage event end-to-end (gemini/openai reasoning-token
@@ -252,7 +246,6 @@ async def test_llm_node_publishes_reasoning_tokens(
             hosted_resources=hosted_resources,
             llm=fake_llm,
             event_publisher=live_events.publisher,
-            database_gate=database_gate,
         ),
         config,
         rng=_rng(),
@@ -266,7 +259,6 @@ async def test_llm_node_publishes_reasoning_tokens(
 
 async def test_llm_node_preserves_usage_metadata(
     hosted_resources: HostedTurnResources,
-    database_gate: ProcessDbGate,
 ) -> None:
     """usage_metadata must be on the final AIMessage——evals / cost tracking all rely on this
     field. If someday llm_node falls back to only concatenating content without accumulating AIMessageChunk, this
@@ -294,7 +286,7 @@ async def test_llm_node_preserves_usage_metadata(
 
     result = await llm_node(
         state,
-        _make_runtime(hosted_resources=hosted_resources, llm=fake_llm, database_gate=database_gate),
+        _make_runtime(hosted_resources=hosted_resources, llm=fake_llm),
         config,
         rng=_rng(),
     )
@@ -309,7 +301,6 @@ async def test_llm_node_preserves_usage_metadata(
 async def test_exec_node_publishes_exec_start_and_output(
     hosted_resources: HostedTurnResources,
     live_events: LiveEvents,
-    database_gate: ProcessDbGate,
 ) -> None:
     """exec_node's two events:
     - before executing publish `exec_start` (UI draws [executing] marker)
@@ -324,7 +315,6 @@ async def test_exec_node_publishes_exec_start_and_output(
         _make_runtime(
             hosted_resources=hosted_resources,
             event_publisher=live_events.publisher,
-            database_gate=database_gate,
         ),
         config,
         process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
@@ -344,7 +334,6 @@ async def test_exec_node_publishes_exec_start_and_output(
 
 async def test_exec_node_output_uses_wrap_code_output_envelope(
     hosted_resources: HostedTurnResources,
-    database_gate: ProcessDbGate,
 ) -> None:
     """exec_node after normal completion, appended HumanMessage uses wrap_code_output
     envelope('Code execution output:' prefix), no longer old '[exec output]\\n...'
@@ -358,7 +347,7 @@ async def test_exec_node_output_uses_wrap_code_output_envelope(
 
     result = await exec_node(
         state,
-        _make_runtime(hosted_resources=hosted_resources, database_gate=database_gate),
+        _make_runtime(hosted_resources=hosted_resources),
         config,
         process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
     )
@@ -384,7 +373,6 @@ async def test_exec_node_output_uses_wrap_code_output_envelope(
 async def test_exec_node_protects_archives_referenced_by_its_current_state(
     unit_home: Path,
     hosted_resources: HostedTurnResources,
-    database_gate: ProcessDbGate,
 ) -> None:
     """A real child exec cannot evict the previous output still in native context."""
     # Bodies exceed the 300-line soft-crop trigger; the new body stays under
@@ -394,7 +382,6 @@ async def test_exec_node_protects_archives_referenced_by_its_current_state(
     new_body = ("new payload " * 6 + "\n") * 340
     runtime = _make_runtime(
         hosted_resources,
-        database_gate=database_gate,
         config_defaults={"sandbox__exec_output_crop_archive_max_bytes": len(old_body)},
     )
     config: RunnableConfig = {"configurable": {"thread_id": "7"}}

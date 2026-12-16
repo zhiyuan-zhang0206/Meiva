@@ -1,4 +1,3 @@
-exports = ["setup.py"]
+exports = []
 
 [uses]
-"test_mark_stopping_preserves_description.py" = ["setup.py"]

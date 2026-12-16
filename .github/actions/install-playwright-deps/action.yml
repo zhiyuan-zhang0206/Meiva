@@ -1,6 +1,6 @@
 name: Install Playwright system deps
 description: >
-  The apt half of the Playwright install, hardened like install-pg-redis. The
+  The apt half of the Playwright install, hardened against apt lock contention. The
   system-deps pass is `playwright install-deps` (apt; no timeout options of its
   own), and on some runner VMs its azure.archive.ubuntu.com downloads crawl at
   tens of KB/s for more than ten minutes — that is where every 2026-10-02/03
@@ -11,8 +11,8 @@ description: >
 runs:
   using: composite
   steps:
-    # restore/save split rather than the combined `actions/cache`, for the same
-    # reason as install-pg-redis: the combined action's post step saves on cache
+    # restore/save split rather than the combined `actions/cache`, for the
+    # same reason: the combined action's post step saves on cache
     # miss even when the job failed, which here would pin an empty cache under
     # this key and defeat the warm cache exactly when the network is bad. The
     # key is versioned by hand, like that action's: a playwright bump whose
@@ -33,13 +33,13 @@ runs:
         # Downloads land in the restorable dir; a warm cache satisfies
         # `apt-get install` without touching the network. Package names are
         # resolved by the image's apt index, which playwright's own pass keeps
-        # current. The dir is playwright's own, not install-pg-redis's shared
+        # current. The dir is playwright's own, not a shared
         # /tmp/apt-archives: each action's closure stays self-contained, so a
         # dpkg fallback here can never install the other action's packages.
         sudo mkdir -p /tmp/playwright-apt-archives
         # playwright's inner apt takes no `-o` flags, so this conf file is the
         # only injection point. The three Acquire options mirror the `net`
-        # array install-pg-redis passes per call: a stalled connection fails in
+        # array this action passes per call: a stalled connection fails in
         # seconds instead of eating a whole attempt, so the retries sample
         # separate moments instead of one outage window.
         printf '%s\n' \
