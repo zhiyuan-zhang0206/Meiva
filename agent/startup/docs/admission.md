@@ -38,5 +38,4 @@ A force terminate writes `terminated` itself and asks the host to cancel the run
 turn; acceptance means the interruption was enqueued, not that an uncooperative turn
 has finished. The exec child dies with its host (control pipe EOF) or with its turn.
 
-Related: [Agent Runtime Ownership](../../ownership/README.md), [Agent Lifecycle](../../docs/lifecycle.md), and
-[Agent-host graceful exit](../../../services/agent_runner/agent_host/lifecycle/docs/graceful-exit.md).
+Related: [Agent Runtime Ownership](../../ownership/README.md) and [Agent Lifecycle](../../docs/lifecycle.md).

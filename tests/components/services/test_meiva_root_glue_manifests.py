@@ -78,7 +78,8 @@ def test_agent_runner_subset_and_otel() -> None:
         u["id"]
         for u in gen.build_units(capabilities=["agent-runner"], repo_root=_REPO, home=meiva_home())
     }
-    assert {"agent-host", "browser", "browser-mcp", "computer-mcp", "mcp-daemon"} <= runner
+    assert {"browser", "browser-mcp", "computer-mcp", "mcp-daemon"} <= runner
+    assert "agent-host" not in runner
     assert "ops" not in runner
     assert "gateway" not in runner
     assert "otel-collector" in runner  # intersects on either side of the pair
@@ -97,13 +98,14 @@ def test_key_units_exec_restart_attach() -> None:
             capabilities=["gateway", "agent-runner"], repo_root=_REPO, home=meiva_home()
         )
     }
-    assert units["agent-host"]["exec"] == [
+    assert "agent-host" not in units
+    assert units["browser"]["exec"] == [
         "/bin/sh",
         "-c",
-        "cd /checkout/repo && exec .venv/bin/python -m services.agent_runner.agent_host.daemon",
+        "cd /checkout/repo && exec .venv/bin/python -m services.desktop.browser.daemon",
     ]
-    assert units["agent-host"]["restart"] == "always"
-    assert units["agent-host"]["attach"] == "root"
+    assert units["browser"]["restart"] == "always"
+    assert units["browser"]["attach"] == "root"
     assert units["gate"]["restart"] == "always"
     assert units["gate"]["attach"] == "root"
     assert units["tempo"]["stop_tier"] == units["loki"]["stop_tier"]
@@ -166,7 +168,6 @@ def test_generated_manifest_is_consumed_by_load_manifests(tmp_path: Path) -> Non
     )
     assert [manifest.id for manifest in registry.units] == [u["id"] for u in expected]
     first = registry.units[0]
-    assert first.id == "agent-host"
     assert first.exec[0] == "/bin/sh"
     assert first.attach == "root"
 
@@ -207,13 +208,11 @@ def test_declared_shutdown_ceiling_becomes_root_window_and_undeclared_keeps_the_
     assert "stop_timeout_s" not in units["svc-b"]
 
 
-def test_agent_host_and_grafana_drain_with_leader_first_term() -> None:
+def test_grafana_drains_with_leader_first_term() -> None:
     units = _real_units()
     assert {unit_id for unit_id, unit in units.items() if "term_leader_only" in unit} == {
-        "agent-host",
         "grafana",
     }
-    assert units["agent-host"]["term_leader_only"] is True
     assert units["grafana"]["term_leader_only"] is True
 
 

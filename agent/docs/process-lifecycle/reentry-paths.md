@@ -18,5 +18,4 @@ can retry under the recovery rules, including any required credential checks.
   SIGTERM, and the host drains running turns with durable restarts.
   An unfinished turn can continue from its checkpoint with a continuation note.
 
-Related [Agent Lifecycle](../lifecycle.md) and
-[Agent-host graceful exit](../../../services/agent_runner/agent_host/lifecycle/docs/graceful-exit.md).
+Related: [Agent Lifecycle](../lifecycle.md).
