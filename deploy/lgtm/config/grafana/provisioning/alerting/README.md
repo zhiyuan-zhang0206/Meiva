@@ -402,7 +402,6 @@ and trailing window carry the debounce. A condition that stops resolves itself w
 | `meiva-ops-exec-child-boot-failed` | `exec_child_boot_failed` | 0s | warning | the exec child's direct post and 600s limit |
 | `meiva-ops-delivery-stalled` | `delivery_stalled` per agent | 1m | warning | the deploy-window hold and settle grace |
 | `meiva-ops-db-pool-acquire-slow` | `db_pool_acquire_slow` per machine (the agent host's shared pools; a borrow carries no agent) | 2m | warning | the per-host cooldown marker |
-| `meiva-ops-record-recovery-stalled` | `record_recovery_stalled` (10m) | 0m | warning | Record recovery deferred for five minutes or quarantined historical body locations. The alert identifies the binding. |
 | `meiva-ops-agy-input-binding-unproven` | `antigravity_input_binding_unproven` (10m) | 0m | warning | An input association lacked row proof, or unpublished input locations blocked a transfer. |
 | `meiva-ops-schedule-not-progressing` | `schedule_not_progressing` (10m) | 0m | warning | nothing: the schedule's own next-round deadline is the FIRST level of a stall, and only `schedule_stalled` (two hours later) ever had a rule (#6400) |
 | `meiva-ops-llm-turn-aborted` | `llm_turn_aborted` per agent (30m), excluding `cause=planned_restart` (an operator's stop or restart cut the turn) | 0m | warning | nothing: `llm_provider_error` matches only 429 and billing rejections, so every permanent 400/401/403/404/422 ended a turn unheard (#6400) |
