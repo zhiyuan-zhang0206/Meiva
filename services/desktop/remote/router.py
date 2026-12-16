@@ -1,13 +1,9 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path
 
 from base.clock import Clock
-from base.cluster.machine import GatewayAccess, gateway_auth_headers
-from base.cluster.machines import list_all as list_cluster_machines
-from base.cluster.machines import lookup as lookup_machine_url
-from base.db import Database
 from base.host.permissions_helper.client import PermissionsHelperError
 from base.host.remote_hosts import (
     RemoteHostConfig,
@@ -21,82 +17,47 @@ from base.host.remote_hosts import (
 )
 from base.log import logger
 
-from .cluster_rpc import call_cluster_computer_tool
 from .ssh_tunnel import SshTunnelManager
 from .win_bridge import RemoteWinBridgeHelper
-
-ClusterToolCaller = Callable[
-    [str, Mapping[str, str], str, Mapping[str, object], int | None, str, Path],
-    dict[str, object],
-]
-
-
-def _default_cluster_caller(
-    ops_url: str,
-    headers: Mapping[str, str],
-    tool: str,
-    args: Mapping[str, object],
-    agent_id: int | None,
-    stamp: str,
-    home: Path,
-) -> dict[str, object]:
-    return call_cluster_computer_tool(
-        ops_url,
-        headers=headers,
-        tool=tool,
-        args=args,
-        agent_id=agent_id,
-        stamp=stamp,
-        home=home,
-    )
 
 
 class RemoteTransportRouter[HelperT]:
     def __init__(
         self,
         *,
-        db: Database | None,
         clock: Clock,
         home: Path,
         local_machine: str | None = None,
-        gateway_access: GatewayAccess | None = None,
         user_home: Path | None = None,
         lease_s: float = 600.0,
         remote_helper_factory: Callable[[RemoteHostConfig, int | None], HelperT] | None = None,
-        cluster_tool_caller: ClusterToolCaller | None = None,
         tunnel_endpoint_resolver: Callable[[RemoteHostConfig], str] | None = None,
     ) -> None:
-        self._db = db
         self._clock = clock
         self._home = home
         self._local_machine = local_machine
-        self._gateway_access = gateway_access
         self._user_home = user_home if user_home is not None else home
         self._remote_lease_seconds = max(30, min(3600, round(lease_s)))
         self._remote_helper_factory = remote_helper_factory
-        self._cluster_tool_caller = cluster_tool_caller or _default_cluster_caller
         self._tunnels = SshTunnelManager(timers=clock)
         self._resolve_tunnel_endpoint = tunnel_endpoint_resolver or self._tunnels.endpoint_for
         self._ssh_helpers: dict[str, tuple[str, str | None, RemoteWinBridgeHelper]] = {}
 
-    def _cluster_machine_names(self) -> list[str]:
-        if self._db is None:
-            return []
-        try:
-            return [name for name, _url in list_cluster_machines(self._db)]
-        except Exception:
-            logger.opt(exception=True).warning("[computer-mcp] failed to list cluster machines")
-            return []
-
     def resolve(self, raw_host: object) -> ResolvedTarget:
-        kind, _ = parse_target_selector(raw_host)
+        kind, name = parse_target_selector(raw_host)
         if kind == "local":
             return ResolvedTarget(kind="local", name="local", canonical_uri="local")
-        ssh_hosts = load_remote_hosts(home=self._home) if kind != "meiva" else {}
+        if kind == "meiva":
+            raise TargetResolutionError(
+                f"Unknown cluster desktop host 'meiva://{name}': this daemon resolves remote "
+                "desktops only from remote_hosts.toml. Register the machine there and use "
+                f"'ssh://{name}'."
+            )
+        ssh_hosts = load_remote_hosts(home=self._home)
         return resolve_target(
             raw_host,
             ssh_aliases=ssh_hosts.keys(),
-            cluster_machines=self._cluster_machine_names() if kind != "ssh" else (),
+            cluster_machines=(),
             local_machine=self._local_machine,
         )
 
@@ -172,30 +133,6 @@ class RemoteTransportRouter[HelperT]:
                 "[computer-mcp] failed to release remote lease on ssh://{}", alias
             )
             return False, str(exc)
-
-    def call_cluster_peer(
-        self,
-        machine: str,
-        *,
-        tool: str,
-        args: dict[str, object],
-        agent_id: int | None,
-        stamp: str,
-    ) -> dict[str, object]:
-        if self._db is None:
-            raise PermissionsHelperError(
-                f"cluster desktop host 'meiva://{machine}' requires cluster database"
-            )
-        try:
-            ops_url = lookup_machine_url(self._db, machine)
-        except Exception as exc:
-            raise PermissionsHelperError(
-                f"cluster desktop host 'meiva://{machine}' is not reachable: {exc}"
-            ) from exc
-        headers = (
-            gateway_auth_headers(self._gateway_access) if self._gateway_access is not None else {}
-        )
-        return self._cluster_tool_caller(ops_url, headers, tool, args, agent_id, stamp, self._home)
 
     def close(self) -> None:
         self._tunnels.close_all()

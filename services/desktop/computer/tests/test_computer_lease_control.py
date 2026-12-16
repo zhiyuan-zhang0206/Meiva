@@ -7,13 +7,9 @@ from pathlib import Path
 
 import httpx
 
-from base.agents.messages.kwargs import NoteTag
 from base.clock import Clock, ClockConfig
-from base.db import Database
-from base.db.tests.identity_rows import create_agent
 from base.host.boundary.json_values import is_object_dict
 from base.host.permissions_helper.client import PermissionsHelperError
-from base.host.permissions_helper.wire import ClickResult
 from services.desktop.computer import mcp_daemon, session
 from services.desktop.computer.tests.slices import (
     FakeDesktopHelper,
@@ -22,7 +18,6 @@ from services.desktop.computer.tests.slices import (
 )
 from services.desktop.remote import (
     CORNER_FAILSAFE_CODE,
-    CornerFailsafeError,
     RemoteTransportRouter,
     RemoteWinBridgeHelper,
 )
@@ -68,23 +63,6 @@ def _clock_for(timers: _SteppableTimers) -> Clock:
     return Clock(ClockConfig("UTC", "UTC", False), timers=timers, now=timers.now)
 
 
-def _create_real_agent(database: Database) -> int:
-    with database.write_transaction() as conn:
-        return create_agent(conn)
-
-
-def _fetch_system_notes(
-    database: Database, agent_id: int
-) -> list[tuple[str, str, dict[str, object]]]:
-    with database.connect() as conn:
-        rows = conn.execute(
-            "SELECT kind, content, payload FROM inbound_messages "
-            "WHERE agent_id = %s AND kind = 'system_note' ORDER BY id",
-            (agent_id,),
-        ).fetchall()
-    return [(str(r[0]), str(r[1]), dict(r[2])) for r in rows]
-
-
 async def _call_ok(
     daemon: mcp_daemon.ComputerMcpDaemon,
     req_id: int,
@@ -101,10 +79,6 @@ async def _call_ok(
     parsed: object = json.loads(text_block(res))
     assert is_object_dict(parsed)
     return parsed
-
-
-async def _flush_and_wait(daemon: mcp_daemon.ComputerMcpDaemon) -> None:
-    _ = await daemon._targets.flush_due_reminders(db=daemon._db, now_fn=daemon._clock.now)
 
 
 def _make_ssh_lease_client(remote_leases: list[dict[str, object]]) -> httpx.Client:
@@ -130,55 +104,37 @@ def _make_ssh_lease_client(remote_leases: list[dict[str, object]]) -> httpx.Clie
     return httpx.Client(transport=httpx.MockTransport(mock_handler))
 
 
-async def test_default_600s_lease_and_180s_in_band_and_out_of_band_reminders(
-    database: Database, tmp_path: Path
+async def test_default_600s_lease_and_180s_in_band_reminder(
+    tmp_path: Path,
 ) -> None:
-    agent_id = _create_real_agent(database)
+    agent_id = 7
     timers = _SteppableTimers(wall_start=datetime(2026, 11, 22, 12, 0, 0, tzinfo=UTC))
     daemon = mcp_daemon.ComputerMcpDaemon(
         computer_use_config(computer_use_lease_s=600.0),
-        database,
         str(tmp_path / "lease.sock"),
         helper=FakeDesktopHelper(),
         clock=_clock_for(timers),
         home=tmp_path,
         local_machine="ubuntu",
     )
-    stop = asyncio.Event()
     try:
         assert session.DEFAULT_LEASE_S == 600.0
-        async with asyncio.TaskGroup() as tg:
-            task = tg.create_task(daemon.run_reminder_loop(stop))
-            first_data = await _call_ok(daemon, 1, "click", {"x": 10, "y": 20}, agent_id)
-            assert "lease_reminder" not in first_data
-            assert daemon._state_for("local").screen.holder_ttl_s == 600.0
+        first_data = await _call_ok(daemon, 1, "click", {"x": 10, "y": 20}, agent_id)
+        assert "lease_reminder" not in first_data
+        assert daemon._state_for("local").screen.holder_ttl_s == 600.0
 
-            timers.advance(419.0)
-            await _flush_and_wait(daemon)
-            assert _fetch_system_notes(database, agent_id) == []
-
-            timers.advance(1.0)
-            await _flush_and_wait(daemon)
-            notes = _fetch_system_notes(database, agent_id)
-            assert len(notes) == 1
-            assert notes[0][0] == "system_note"
-            assert notes[0][2] == {"note_tag": NoteTag.SDK_HINT.value}
-            assert "180s" in notes[0][1] and "acquire_control" in notes[0][1]
-
-            timers.advance(60.0)
-            second_data = await _call_ok(daemon, 2, "click", {"x": 15, "y": 25}, agent_id)
-            assert second_data["lease_remaining_seconds"] == 120
-            assert "acquire_control" in str(second_data["lease_reminder"])
-            stop.set()
-            _ = task.cancel()
+        timers.advance(480.0)
+        second_data = await _call_ok(daemon, 2, "click", {"x": 15, "y": 25}, agent_id)
+        assert second_data["lease_remaining_seconds"] == 120
+        assert "acquire_control" in str(second_data["lease_reminder"])
     finally:
         daemon.close()
 
 
-async def test_acquire_control_syncs_local_and_ssh_ttl_and_reschedules_reminder(
-    database: Database, tmp_path: Path
+async def test_acquire_control_syncs_local_and_ssh_ttl(
+    tmp_path: Path,
 ) -> None:
-    agent_id = _create_real_agent(database)
+    agent_id = 7
     _ = (tmp_path / "remote_hosts.toml").write_text(
         '[hosts.win-desktop]\nos = "windows"\nlocal_port = 18792\n', encoding="utf-8"
     )
@@ -187,7 +143,6 @@ async def test_acquire_control_syncs_local_and_ssh_ttl_and_reschedules_reminder(
     http_client = _make_ssh_lease_client(remote_leases)
     daemon = mcp_daemon.ComputerMcpDaemon(
         computer_use_config(computer_use_lease_s=600.0),
-        database,
         str(tmp_path / "ssh-lease.sock"),
         helper=None,
         clock=_clock_for(timers),
@@ -214,95 +169,17 @@ async def test_acquire_control_syncs_local_and_ssh_ttl_and_reschedules_reminder(
         assert (d2["ttl_seconds"], d2["lease_remaining_seconds"]) == (1200, 1200)
         assert d2["lease_expires_at"] == "2026-11-22T12:25:00Z"
         assert (remote_leases[-1]["action"], remote_leases[-1]["ttl_seconds"]) == ("acquire", 1200)
-
-        timers.advance(150.0)
-        await _flush_and_wait(daemon)
-        assert _fetch_system_notes(database, agent_id) == []
-
-        timers.advance(870.0)
-        await _flush_and_wait(daemon)
-        notes = _fetch_system_notes(database, agent_id)
-        assert len(notes) == 1
-        assert "ssh://win-desktop" in notes[0][1]
     finally:
         daemon.close()
-
-
-class _AbortingHelper(FakeDesktopHelper):
-    def click(
-        self,
-        x: float,
-        y: float,
-        *,
-        double: bool = False,
-        button: str = "left",
-        click_count: int | None = None,
-        modifiers: list[str] | None = None,
-        duration_ms: float | None = None,
-    ) -> ClickResult:
-        del x, y, double, button, click_count, modifiers, duration_ms
-        raise CornerFailsafeError("corner abort")
-
-
-async def test_early_release_and_corner_abort_cancel_pending_reminders(
-    database: Database, tmp_path: Path
-) -> None:
-    agent_release = _create_real_agent(database)
-    agent_abort = _create_real_agent(database)
-    timers = _SteppableTimers(wall_start=datetime(2026, 11, 22, 12, 0, 0, tzinfo=UTC))
-    clock = _clock_for(timers)
-    daemon = mcp_daemon.ComputerMcpDaemon(
-        computer_use_config(computer_use_lease_s=600.0),
-        database,
-        str(tmp_path / "cancel.sock"),
-        helper=FakeDesktopHelper(),
-        clock=clock,
-        home=tmp_path,
-        local_machine="ubuntu",
-    )
-    daemon_abort = mcp_daemon.ComputerMcpDaemon(
-        computer_use_config(computer_use_lease_s=600.0),
-        database,
-        str(tmp_path / "abort.sock"),
-        helper=_AbortingHelper(),
-        clock=clock,
-        home=tmp_path,
-        local_machine="ubuntu",
-    )
-    try:
-        _ = await _call_ok(daemon, 1, "acquire_control", {"ttl_seconds": 600}, agent_release)
-        _ = await _call_ok(daemon, 2, "release_control", {}, agent_release)
-
-        _ = await _call_ok(daemon_abort, 3, "acquire_control", {"ttl_seconds": 600}, agent_abort)
-        aborted = await daemon_abort._dispatch(
-            {
-                "id": 4,
-                "method": "call_tool",
-                "tool": "click",
-                "args": {"x": 5, "y": 5},
-                "agent_id": agent_abort,
-            }
-        )
-        assert aborted["ok"] is False
-
-        timers.advance(500.0)
-        await _flush_and_wait(daemon)
-        await _flush_and_wait(daemon_abort)
-        assert _fetch_system_notes(database, agent_release) == []
-        assert _fetch_system_notes(database, agent_abort) == []
-    finally:
-        daemon.close()
-        daemon_abort.close()
 
 
 def test_router_namespaces_holder_by_machine_and_blocks_cross_machine_handoff(
-    database: Database, tmp_path: Path
+    tmp_path: Path,
 ) -> None:
     _ = (tmp_path / "remote_hosts.toml").write_text(
         '[hosts.win-desktop]\nos = "windows"\nlocal_port = 18792\n', encoding="utf-8"
     )
     router: RemoteTransportRouter[RemoteWinBridgeHelper] = RemoteTransportRouter(
-        db=database,
         clock=_clock_for(_SteppableTimers(wall_start=datetime(2026, 11, 22, 12, 0, 0, tzinfo=UTC))),
         home=tmp_path,
         local_machine="ubuntu",
@@ -355,9 +232,9 @@ def test_router_namespaces_holder_by_machine_and_blocks_cross_machine_handoff(
 
 
 async def test_acquire_control_renewal_releases_local_lease_on_corner_failsafe(
-    database: Database, tmp_path: Path
+    tmp_path: Path,
 ) -> None:
-    agent_id = _create_real_agent(database)
+    agent_id = 7
     _ = (tmp_path / "remote_hosts.toml").write_text(
         '[hosts.win-desktop]\nos = "windows"\nlocal_port = 18792\n', encoding="utf-8"
     )
@@ -384,7 +261,6 @@ async def test_acquire_control_renewal_releases_local_lease_on_corner_failsafe(
     http_client = httpx.Client(transport=httpx.MockTransport(handler))
     daemon = mcp_daemon.ComputerMcpDaemon(
         computer_use_config(computer_use_lease_s=600.0),
-        database,
         str(tmp_path / "renew-abort.sock"),
         helper=None,
         clock=_clock_for(timers),
@@ -402,7 +278,6 @@ async def test_acquire_control_renewal_releases_local_lease_on_corner_failsafe(
         _ = await _call_ok(daemon, 1, "acquire_control", {"host": "ssh://win-desktop"}, agent_id)
         st = daemon._state_for("ssh://win-desktop")
         assert st.screen.holder == agent_id
-        assert st.reminder_due_at is not None
 
         abort_next["flag"] = True
         renew = await daemon._dispatch(
@@ -417,15 +292,14 @@ async def test_acquire_control_renewal_releases_local_lease_on_corner_failsafe(
         assert renew["ok"] is False
         assert CORNER_FAILSAFE_CODE in str(renew.get("error", ""))
         assert st.screen.holder is None
-        assert st.reminder_due_at is None
     finally:
         daemon.close()
 
 
-async def test_headless_local_and_unreachable_ssh_leave_no_ghost_lease_or_reminder(
-    database: Database, tmp_path: Path
+async def test_headless_local_and_unreachable_ssh_leave_no_ghost_lease(
+    tmp_path: Path,
 ) -> None:
-    agent_id = _create_real_agent(database)
+    agent_id = 7
     _ = (tmp_path / "remote_hosts.toml").write_text(
         '[hosts.win-desktop]\nos = "windows"\nlocal_port = 18792\n', encoding="utf-8"
     )
@@ -436,7 +310,6 @@ async def test_headless_local_and_unreachable_ssh_leave_no_ghost_lease_or_remind
 
     daemon = mcp_daemon.ComputerMcpDaemon(
         computer_use_config(computer_use_lease_s=600.0),
-        database,
         str(tmp_path / "ghost.sock"),
         helper=None,
         clock=_clock_for(timers),
@@ -450,7 +323,6 @@ async def test_headless_local_and_unreachable_ssh_leave_no_ghost_lease_or_remind
         )
         assert local_err["ok"] is False
         assert daemon._state_for("local").screen.holder is None
-        assert daemon._state_for("local").reminder_due_at is None
 
         ssh_err = await daemon._dispatch(
             {
@@ -463,6 +335,5 @@ async def test_headless_local_and_unreachable_ssh_leave_no_ghost_lease_or_remind
         )
         assert ssh_err["ok"] is False
         assert daemon._state_for("ssh://win-desktop").screen.holder is None
-        assert daemon._state_for("ssh://win-desktop").reminder_due_at is None
     finally:
         daemon.close()

@@ -19,8 +19,6 @@ import pytest
 from base.clock import Clock, ClockConfig
 from base.clock.tests.fakes import system_clock
 from base.clock.tests.manual_timers import ManualTimers
-from base.db import Database
-from base.db.code_version_gate import ProcessDbGate
 from base.host.permissions_helper.client import UserAbortError
 from base.host.permissions_helper.wire import (
     AxWindowInfo,
@@ -48,7 +46,6 @@ from .slices import AuditLog, FakeDesktopHelper, FakeOcr, computer_use_config
 
 def computer_daemon(
     *,
-    database_gate: ProcessDbGate,
     helper: DesktopHelper | None = None,
     clock: Clock | None = None,
     home: Path | None = None,
@@ -56,7 +53,6 @@ def computer_daemon(
 ) -> ComputerMcpDaemon:
     return ComputerMcpDaemon(
         computer_use_config(**config),
-        Database.from_settings(gate=database_gate),
         sock="/nonexistent-test.sock",
         helper=helper if helper is not None else FakeHelper(),
         clock=clock if clock is not None else system_clock(),
@@ -169,8 +165,8 @@ def fake_helper() -> FakeHelper:
 
 
 @pytest.fixture
-def audit_log(database: Database) -> AuditLog:
-    log = AuditLog(database)
+def audit_log() -> AuditLog:
+    log = AuditLog(meiva_home())
     log.clear()
     return log
 
@@ -209,8 +205,8 @@ async def ok_result(
 # ── list_tools / ping ───────────────────────────────────────────────────────
 
 
-async def test_list_tools_and_ping(*, database_gate: ProcessDbGate) -> None:
-    d = computer_daemon(database_gate=database_gate)
+async def test_list_tools_and_ping() -> None:
+    d = computer_daemon()
     resp = await d._dispatch(_req("list_tools"))
     assert resp["ok"] is True
     tools = resp["result"]
@@ -247,8 +243,8 @@ async def test_list_tools_and_ping(*, database_gate: ProcessDbGate) -> None:
     assert ping["result"] == "pong"
 
 
-async def test_unknown_method_and_tool(*, db_url: str, database_gate: ProcessDbGate) -> None:
-    d = computer_daemon(database_gate=database_gate)
+async def test_unknown_method_and_tool() -> None:
+    d = computer_daemon()
     assert (await d._dispatch(_req("nope")))["ok"] is False
     resp = await call(d, "nope")
     assert resp["ok"] is False
@@ -261,10 +257,8 @@ async def test_click_executes_and_converts_coordinates(
     fake_helper: FakeHelper,
     audit_log: AuditLog,
     monkeypatch: pytest.MonkeyPatch,
-    *,
-    database_gate: ProcessDbGate,
 ) -> None:
-    d = computer_daemon(database_gate=database_gate, helper=fake_helper)
+    d = computer_daemon(helper=fake_helper)
     resp = await call(d, "click", {"x": 100, "y": 200})
     assert resp["ok"] is True
     # physical -> logical: divide by the 2x backing scale
@@ -275,13 +269,11 @@ async def test_user_abort_is_an_error_and_is_never_retried_or_replayed(
     fake_helper: FakeHelper,
     audit_log: AuditLog,
     monkeypatch: pytest.MonkeyPatch,
-    *,
-    database_gate: ProcessDbGate,
 ) -> None:
     fake_helper.click_errors = [
         UserAbortError("Stopped by the user: the mouse is parked in the top-left corner")
     ]
-    d = computer_daemon(database_gate=database_gate, helper=fake_helper)
+    d = computer_daemon(helper=fake_helper)
     refused = await call(d, "click", {"x": 100, "y": 200})
     assert refused["ok"] is False
     assert "Stopped by the user" in refused["error"]
@@ -298,13 +290,13 @@ async def test_user_abort_is_an_error_and_is_never_retried_or_replayed(
 
 
 async def test_snapshot_file_name_carries_the_daemon_clocks_stamp(
-    fake_helper: FakeHelper, audit_log: AuditLog, *, database_gate: ProcessDbGate
+    fake_helper: FakeHelper, audit_log: AuditLog
 ) -> None:
     timers = ManualTimers(wall_start=datetime(2026, 3, 4, 5, 6, 7, 123456, tzinfo=UTC))
     clock = Clock(
         ClockConfig("UTC", "UTC", message_timestamp_weekday=False), timers=timers, now=timers.now
     )
-    d = computer_daemon(database_gate=database_gate, helper=fake_helper, clock=clock)
+    d = computer_daemon(helper=fake_helper, clock=clock)
 
     first = await ok_result(d, "snapshot", {})
     timers.advance(1.0)
@@ -321,11 +313,9 @@ async def test_snapshot_returns_path_and_geometry(
     audit_log: AuditLog,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    *,
-    database_gate: ProcessDbGate,
 ) -> None:
     daemon_home = tmp_path / "daemon-home"
-    d = computer_daemon(database_gate=database_gate, helper=fake_helper, home=daemon_home)
+    d = computer_daemon(helper=fake_helper, home=daemon_home)
     result = await ok_result(d, "snapshot", {"include_ax": True})
     assert Path(result["path"]).parent == daemon_home / "logs" / "computer" / "snapshots"
     assert Path(result["path"]).name.startswith("agent-")
@@ -340,8 +330,6 @@ async def test_snapshot_and_click_measure_scale_not_helper_claim(
     fake_helper: FakeHelper,
     audit_log: AuditLog,
     monkeypatch: pytest.MonkeyPatch,
-    *,
-    database_gate: ProcessDbGate,
 ) -> None:
     """Regression: the helper reported scale=2 on a 1x
     display, and the daemon divided click coords by it — every click landed
@@ -351,7 +339,7 @@ async def test_snapshot_and_click_measure_scale_not_helper_claim(
     fh = fake_helper
     fh.screen = {"x": 0.0, "y": 0.0, "w": 1920.0, "h": 1080.0, "scale": 2.0}  # stale claim
     fh.png_size = (1920, 1080)
-    d = computer_daemon(database_gate=database_gate, helper=fake_helper)
+    d = computer_daemon(helper=fake_helper)
     snap = await ok_result(d, "snapshot", {})
     assert snap["screen"] == {"width": 1920.0, "height": 1080.0, "scale": 1.0}
     assert snap["pixels"] == {"width": 1920, "height": 1080}
@@ -370,13 +358,11 @@ async def test_snapshot_measures_scale_on_2x_and_converts_ax(
     fake_helper: FakeHelper,
     audit_log: AuditLog,
     monkeypatch: pytest.MonkeyPatch,
-    *,
-    database_gate: ProcessDbGate,
 ) -> None:
     """A genuine Retina 2x capture keeps the measured scale at 2 and converts
     ax geometry into physical pixels (the click space)."""
     fh = fake_helper
-    d = computer_daemon(database_gate=database_gate, helper=fake_helper)
+    d = computer_daemon(helper=fake_helper)
     snap = await ok_result(d, "snapshot", {"include_ax": True})
     assert snap["screen"]["scale"] == 2.0
     assert snap["pixels"] == {"width": 3024, "height": 1964}
@@ -389,11 +375,11 @@ async def test_snapshot_measures_scale_on_2x_and_converts_ax(
 
 
 async def test_click_before_any_snapshot_falls_back_to_helper_scale(
-    fake_helper: FakeHelper, audit_log: AuditLog, *, database_gate: ProcessDbGate
+    fake_helper: FakeHelper, audit_log: AuditLog
 ) -> None:
     """Before the first snapshot the daemon has no measurement; it uses the
     helper's live screen report (also the only sane cold-start behavior)."""
-    d = computer_daemon(database_gate=database_gate, helper=fake_helper)
+    d = computer_daemon(helper=fake_helper)
     await call(d, "click", {"x": 100, "y": 200})
     assert ("click", {"x": 50.0, "y": 100.0, "double": False}) in fake_helper.calls
 
@@ -406,12 +392,10 @@ async def test_click_before_any_snapshot_falls_back_to_helper_scale(
 async def test_cold_start_region_frame_stays_local_and_find_text_seeds_global_scale(
     fake_helper: FakeHelper,
     audit_log: AuditLog,
-    *,
-    database_gate: ProcessDbGate,
 ) -> None:
     fake_helper.screen = {"x": 0.0, "y": 0.0, "w": 1710.0, "h": 1107.0, "scale": 1.0}
     fake_helper.png_size = (400, 200)
-    d = computer_daemon(database_gate=database_gate, helper=fake_helper)
+    d = computer_daemon(helper=fake_helper)
     region_snap = await ok_result(
         d, "snapshot", {"region": {"x": 100, "y": 150, "w": 200, "h": 100}}
     )
@@ -422,7 +406,7 @@ async def test_cold_start_region_frame_stays_local_and_find_text_seeds_global_sc
     fake_helper.calls.clear()
     fake_helper.png_size = (3420, 2214)
     FakeOcr([{"text": "Continue", "x": 380.0, "y": 290.0, "w": 40.0, "h": 20.0}])
-    d2 = computer_daemon(database_gate=database_gate, helper=fake_helper)
+    d2 = computer_daemon(helper=fake_helper)
     found = await ok_result(d2, "find_text", {"text": "Continue"})
     assert found["fresh"] is True and found["count"] == 1
     await call(d2, "click", {"x": 400, "y": 300})
@@ -432,11 +416,9 @@ async def test_cold_start_region_frame_stays_local_and_find_text_seeds_global_sc
 async def test_snapshot_include_ocr_adds_text_boxes(
     fake_helper: FakeHelper,
     audit_log: AuditLog,
-    *,
-    database_gate: ProcessDbGate,
 ) -> None:
     FakeOcr([{"text": "\u4f60\u597d", "x": 1.0, "y": 2.0, "w": 30.0, "h": 12.0}])
-    d = computer_daemon(database_gate=database_gate, helper=fake_helper)
+    d = computer_daemon(helper=fake_helper)
     result = await ok_result(d, "snapshot", {"include_ocr": True})
     assert result["ocr"] == [{"text": "\u4f60\u597d", "x": 1.0, "y": 2.0, "w": 30.0, "h": 12.0}]
     assert "ocr_error" not in result
@@ -445,12 +427,10 @@ async def test_snapshot_include_ocr_adds_text_boxes(
 async def test_snapshot_include_ocr_failure_degrades(
     fake_helper: FakeHelper,
     audit_log: AuditLog,
-    *,
-    database_gate: ProcessDbGate,
 ) -> None:
     ocr = FakeOcr()
     ocr.error = "swiftc missing"
-    d = computer_daemon(database_gate=database_gate, helper=fake_helper)
+    d = computer_daemon(helper=fake_helper)
     result = await ok_result(d, "snapshot", {"include_ocr": True})
     assert result["ocr"] == []
     assert "swiftc missing" in result["ocr_error"]
@@ -459,11 +439,9 @@ async def test_snapshot_include_ocr_failure_degrades(
 async def test_snapshot_without_include_ocr_skips_ocr(
     fake_helper: FakeHelper,
     audit_log: AuditLog,
-    *,
-    database_gate: ProcessDbGate,
 ) -> None:
     ocr = FakeOcr([])
-    d = computer_daemon(database_gate=database_gate, helper=fake_helper)
+    d = computer_daemon(helper=fake_helper)
     result = await ok_result(d, "snapshot", {})
     assert ocr.called_paths == []
     assert "ocr" not in result
@@ -534,12 +512,10 @@ async def test_find_text_returns_matching_boxes(
     audit_log: AuditLog,
     fake_ocr: FakeOcr,
     monkeypatch: pytest.MonkeyPatch,
-    *,
-    database_gate: ProcessDbGate,
 ) -> None:
     """find_text captures once, OCRs, and reports every match with
     physical-pixel geometry (the click space, no scale conversion)."""
-    d = computer_daemon(database_gate=database_gate, helper=fake_helper)
+    d = computer_daemon(helper=fake_helper)
     result = await ok_result(d, "find_text", {"text": "search"})
     assert result["query"] == "search"
     assert result["match"] == "contains"
@@ -555,12 +531,10 @@ async def test_find_text_reuses_last_ocr_when_asked(
     audit_log: AuditLog,
     fake_ocr: FakeOcr,
     monkeypatch: pytest.MonkeyPatch,
-    *,
-    database_gate: ProcessDbGate,
 ) -> None:
     """snapshot_fresh=false searches the OCR the snapshot include_ocr just
     produced — no second capture, and the result says fresh:false."""
-    d = computer_daemon(database_gate=database_gate, helper=fake_helper)
+    d = computer_daemon(helper=fake_helper)
     snap = await ok_result(d, "snapshot", {"include_ocr": True})
     assert len(snap["ocr"]) == 5
     result = await ok_result(d, "find_text", {"text": "hello", "snapshot_fresh": False})
@@ -576,12 +550,10 @@ async def test_find_text_fresh_then_stale_share_one_capture(
     audit_log: AuditLog,
     fake_ocr: FakeOcr,
     monkeypatch: pytest.MonkeyPatch,
-    *,
-    database_gate: ProcessDbGate,
 ) -> None:
     """A fresh find_text fills the cache; the next snapshot_fresh=false call
     searches that same screen (fresh:false) without a new capture."""
-    d = computer_daemon(database_gate=database_gate, helper=fake_helper)
+    d = computer_daemon(helper=fake_helper)
     first = await ok_result(d, "find_text", {"text": "search"})
     assert first["fresh"] is True
     second = await ok_result(d, "find_text", {"text": "search", "snapshot_fresh": False})
@@ -596,12 +568,10 @@ async def test_find_text_stale_with_empty_cache_captures(
     audit_log: AuditLog,
     fake_ocr: FakeOcr,
     monkeypatch: pytest.MonkeyPatch,
-    *,
-    database_gate: ProcessDbGate,
 ) -> None:
     """snapshot_fresh=false before any OCR ran has nothing to reuse — it
     falls back to a fresh capture (and reports fresh:true)."""
-    d = computer_daemon(database_gate=database_gate, helper=fake_helper)
+    d = computer_daemon(helper=fake_helper)
     result = await ok_result(d, "find_text", {"text": "search", "snapshot_fresh": False})
     assert result["fresh"] is True
     assert result["count"] == 2
@@ -614,13 +584,11 @@ async def test_find_text_ocr_failure_is_an_error(
     audit_log: AuditLog,
     fake_ocr: FakeOcr,
     monkeypatch: pytest.MonkeyPatch,
-    *,
-    database_gate: ProcessDbGate,
 ) -> None:
     """find_text is strict where snapshot is soft: a failed OCR is an error,
     never a silent empty list."""
     fake_ocr.error = "swiftc missing"
-    d = computer_daemon(database_gate=database_gate, helper=fake_helper)
+    d = computer_daemon(helper=fake_helper)
     resp = await call(d, "find_text", {"text": "search"})
     assert resp["ok"] is False
     assert "ocr failed" in resp["error"]
@@ -628,9 +596,9 @@ async def test_find_text_ocr_failure_is_an_error(
 
 
 async def test_find_text_requires_text_argument(
-    fake_helper: FakeHelper, audit_log: AuditLog, *, database_gate: ProcessDbGate
+    fake_helper: FakeHelper, audit_log: AuditLog
 ) -> None:
-    d = computer_daemon(database_gate=database_gate, helper=fake_helper)
+    d = computer_daemon(helper=fake_helper)
     resp = await call(d, "find_text", {})
     assert resp["ok"] is False
     assert "find_text requires argument 'text'" in resp["error"]
@@ -644,12 +612,10 @@ async def test_click_text_ocrs_locates_and_clicks(
     audit_log: AuditLog,
     fake_ocr: FakeOcr,
     monkeypatch: pytest.MonkeyPatch,
-    *,
-    database_gate: ProcessDbGate,
 ) -> None:
     """click_text = fresh capture + OCR + one click at the best match's center
     (physical pixels converted by the capture's measured 2x scale)."""
-    d = computer_daemon(database_gate=database_gate, helper=fake_helper)
+    d = computer_daemon(helper=fake_helper)
     result = await ok_result(d, "click_text", {"text": "search"})
     # topmost "Search" box (y=100): center (540, 112) physical → (270, 56) logical
     assert result["text"] == "Search"
@@ -665,10 +631,8 @@ async def test_click_text_index_selects_among_matches(
     audit_log: AuditLog,
     fake_ocr: FakeOcr,
     monkeypatch: pytest.MonkeyPatch,
-    *,
-    database_gate: ProcessDbGate,
 ) -> None:
-    d = computer_daemon(database_gate=database_gate, helper=fake_helper)
+    d = computer_daemon(helper=fake_helper)
     # index 1 = the lower "search" box (y=200): center (140, 212) → (70, 106)
     result = await ok_result(d, "click_text", {"text": "search", "index": 1})
     assert result["text"] == "search"
@@ -684,10 +648,8 @@ async def test_click_text_failures_are_readable_and_never_click(
     audit_log: AuditLog,
     fake_ocr: FakeOcr,
     monkeypatch: pytest.MonkeyPatch,
-    *,
-    database_gate: ProcessDbGate,
 ) -> None:
-    d = computer_daemon(database_gate=database_gate, helper=fake_helper)
+    d = computer_daemon(helper=fake_helper)
     resp = await call(d, "click_text", {"text": "zzz"})
     assert resp["ok"] is False
     assert "no on-screen text matching 'zzz'" in resp["error"]
@@ -709,10 +671,8 @@ async def test_click_text_audits_the_clicked_center(
     audit_log: AuditLog,
     fake_ocr: FakeOcr,
     monkeypatch: pytest.MonkeyPatch,
-    *,
-    database_gate: ProcessDbGate,
 ) -> None:
-    d = computer_daemon(database_gate=database_gate, helper=fake_helper)
+    d = computer_daemon(helper=fake_helper)
     await call(d, "click_text", {"text": "search"})
     actions = [ev for ev in audit_log if ev["event_type"] == "computer_action"]
     assert len(actions) == 1

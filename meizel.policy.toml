@@ -405,7 +405,6 @@ bootstrap-mirror-owners = ["base/host/env/bootstrap.py"]
 
 [single-owner.sqlite-connect]
 "base/lm/usage/receipt.py" = "legacy usage receipt spool owns its separate file and lock until authority storage cutover"
-"services/derived/memory_indexer/embeddings/tests/test_usage_receipts.py" = "reads the separate usage receipt spool in a fixture"
 
 # no-os-environ (scripts.rules.state.no_os_environ): environment variables that tests may set live, and
 # the test files that exercise the settings-free boundary. Production files that read the

@@ -11,12 +11,13 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from base.db import Database
+from base.db.sqlite.write import write_transaction
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.paths import meiva_home
 from services.desktop.computer import mcp_daemon
 from services.desktop.computer import ocr as ocr_mod
 from services.desktop.computer.config import ComputerUseConfig
+from services.desktop.computer.sqlite_audit import SqliteAuditStore, audit_db_path
 
 
 # meiva:note
@@ -59,32 +60,35 @@ class AuditRow(dict[str, Any]):
 
 
 class AuditLog:
-    def __init__(self, db: Database) -> None:
-        self._db = db
+    """The daemon's local SQLite audit ledger under `home`, read as a list of rows."""
+
+    def __init__(self, home: Path) -> None:
+        self._path = audit_db_path(home)
+        self._store = SqliteAuditStore(self._path, darwin=False)
 
     def __hash__(self) -> int:
         return id(self)
 
     def _rows(self) -> list[AuditRow]:
-        with self._db.connect() as conn:
-            cur = conn.execute(
-                "SELECT event_name, agent_id, source, target_agent_id, attributes "
-                "FROM audit_events ORDER BY ts, event_uid"
-            )
-            return [
+        rows: list[AuditRow] = []
+        for row in self._store.list_events(limit=10_000):
+            payload = row["payload"]
+            assert is_object_dict(payload)
+            rows.append(
                 AuditRow(
-                    event_type=row[0],
-                    agent_id=row[1],
-                    source=row[2],
-                    target_agent_id=row[3],
-                    payload=dict(row[4]),
+                    {
+                        "event_type": row["event_type"],
+                        "agent_id": row["agent_id"],
+                        "source": row["source"],
+                        "payload": dict(payload),
+                    }
                 )
-                for row in cur.fetchall()
-            ]
+            )
+        return rows
 
     def clear(self) -> None:
-        with self._db.write_transaction() as conn:
-            conn.execute("DELETE FROM audit_events")
+        with write_transaction(self._path, darwin=False, timeout_s=5.0) as conn:
+            _ = conn.execute("DELETE FROM computer_audit_events")
 
     def __iter__(self) -> Iterator[AuditRow]:
         return iter(self._rows())

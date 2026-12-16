@@ -16,8 +16,6 @@ import numpy as np
 import pytest
 from fastapi import FastAPI
 
-from base.db import Database
-from base.db.code_version_gate import ProcessDbGate
 from base.host.net.tests.local_http import serve_asgi
 from services.derived.memory_indexer.backends import probe
 from services.derived.memory_indexer.backends.numpy import NumPyBackend
@@ -181,11 +179,12 @@ def test_requires_connect_before_use() -> None:
 # ── preflight probes (CTO ruling 2026-08-30 direction ②) ───────────────────
 
 
-def test_probe_numpy_healthy(memory_search_uri: str, *, database_gate: ProcessDbGate) -> None:
+def test_probe_numpy_healthy(
+    memory_search_uri: str,
+) -> None:
     assert (
         probe.probe_backend(
             "numpy",
-            Database.from_settings(gate=database_gate),
             uri=memory_search_uri,
             fingerprint=_FP,
         ).message

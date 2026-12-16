@@ -12,7 +12,6 @@ import jsonschema
 import pytest
 
 from base.clock.tests.fakes import system_clock
-from base.db import Database
 from base.host.permissions_helper.client import PermissionsHelperClient
 from base.paths import meiva_home
 
@@ -53,9 +52,9 @@ Desktop = tuple[ComputerMcpDaemon, RequestLog, AuditLog]
 
 
 @pytest.fixture
-def desktop(database: Database) -> Iterator[Desktop]:
+def desktop() -> Iterator[Desktop]:
     requests = RequestLog()
-    events = AuditLog(database)
+    events = AuditLog(meiva_home())
     events.clear()
     errors: list[BaseException] = []
     stopped = threading.Event()
@@ -63,7 +62,6 @@ def desktop(database: Database) -> Iterator[Desktop]:
         path = Path(directory) / "helper.sock"
         daemon = ComputerMcpDaemon(
             ComputerUseConfig(30, 0.01, 30, 60, 1),
-            database,
             sock="/unused.sock",
             helper=PermissionsHelperClient(path),
             clock=system_clock(),

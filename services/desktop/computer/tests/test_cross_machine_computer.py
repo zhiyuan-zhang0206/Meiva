@@ -4,7 +4,6 @@ import base64
 import io
 import json
 import threading
-from collections.abc import Mapping
 from pathlib import Path
 
 import httpx
@@ -13,7 +12,6 @@ from PIL import Image
 
 from base.clock.tests.fakes import system_clock
 from base.clock.tests.manual_timers import ManualTimers
-from base.db import Database
 from base.host.boundary.json_values import is_object_dict
 from base.host.permissions_helper.client import PermissionsHelperError
 from base.host.permissions_helper.wire import ClickResult, FrontmostApp, ScreenSize
@@ -31,7 +29,6 @@ from services.desktop.remote import (
     CornerFailsafeError,
     RemoteTransportRouter,
     RemoteWinBridgeHelper,
-    call_cluster_computer_tool,
     extract_mcp_tool_payload,
     macos_keycode_to_win_key,
     parse_streamable_http_body,
@@ -369,54 +366,26 @@ class _FakeWinHelper(FakeDesktopHelper):
 
 
 def _setup_headless_daemon(
-    database: Database,
     tmp_path: Path,
     win_helper: _FakeWinHelper,
-    cluster_calls: list[tuple[str, str, Mapping[str, object]]],
 ) -> mcp_daemon.ComputerMcpDaemon:
     _ = (tmp_path / "remote_hosts.toml").write_text(
         '[hosts.win-desktop]\nos = "windows"\nlocal_port = 18792\n', encoding="utf-8"
     )
-    with database.write_transaction() as conn, conn.cursor() as cur:
-        _ = cur.execute(
-            "INSERT INTO machines (name, role, gateway_url) VALUES (%s, %s, %s) "
-            "ON CONFLICT (name) DO UPDATE SET gateway_url = EXCLUDED.gateway_url",
-            ("main-mini", ["agent-runner"], "http://10.20.30.41:8765"),
-        )
-
-    def fake_cluster_caller(
-        ops_url: str,
-        headers: Mapping[str, str],
-        tool: str,
-        args: Mapping[str, object],
-        agent_id: int | None,
-        stamp: str,
-        home: Path,
-    ) -> dict[str, object]:
-        del headers, agent_id, stamp
-        cluster_calls.append((ops_url, tool, args))
-        local_png = home / "logs" / "computer" / "snapshots" / "cluster-snap.png"
-        local_png.parent.mkdir(parents=True, exist_ok=True)
-        _ = local_png.write_bytes(_make_png_bytes(200, 100))
-        return {"path": str(local_png), "source": "screen"}
 
     return mcp_daemon.ComputerMcpDaemon(
         computer_use_config(),
-        database,
         str(tmp_path / "c.sock"),
         helper=None,
         clock=system_clock(),
         home=tmp_path,
         local_machine="ubuntu",
         remote_helper_factory=lambda _cfg, _aid: win_helper,
-        cluster_tool_caller=fake_cluster_caller,
     )
 
 
-async def test_daemon_blocks_ssrf_and_guides_headless_local(
-    database: Database, tmp_path: Path
-) -> None:
-    daemon = _setup_headless_daemon(database, tmp_path, _FakeWinHelper(), [])
+async def test_daemon_blocks_ssrf_and_guides_headless_local(tmp_path: Path) -> None:
+    daemon = _setup_headless_daemon(tmp_path, _FakeWinHelper())
     local_err = await daemon._dispatch(
         {"id": 1, "method": "call_tool", "tool": "snapshot", "args": {}, "agent_id": 901}
     )
@@ -437,13 +406,11 @@ async def test_daemon_blocks_ssrf_and_guides_headless_local(
     assert "SSRF" in ssrf_msg or "forbidden" in ssrf_msg
 
 
-async def test_daemon_routes_ssh_with_audit_and_failsafe_release(
-    database: Database, tmp_path: Path
-) -> None:
-    audit_log = AuditLog(database)
+async def test_daemon_routes_ssh_with_audit_and_failsafe_release(tmp_path: Path) -> None:
+    audit_log = AuditLog(tmp_path)
     audit_log.clear()
     win_helper = _FakeWinHelper()
-    daemon = _setup_headless_daemon(database, tmp_path, win_helper, [])
+    daemon = _setup_headless_daemon(tmp_path, win_helper)
 
     ssh_snap = await daemon._dispatch(
         {
@@ -478,13 +445,14 @@ async def test_daemon_routes_ssh_with_audit_and_failsafe_release(
     assert "ssh://win-desktop" in [row["payload"].get("target_host") for row in audit_log]
 
 
-async def test_daemon_routes_cluster_with_audit(database: Database, tmp_path: Path) -> None:
-    audit_log = AuditLog(database)
+async def test_daemon_refuses_an_unconfigured_cluster_host_and_names_the_hosts_file(
+    tmp_path: Path,
+) -> None:
+    audit_log = AuditLog(tmp_path)
     audit_log.clear()
-    cluster_calls: list[tuple[str, str, Mapping[str, object]]] = []
-    daemon = _setup_headless_daemon(database, tmp_path, _FakeWinHelper(), cluster_calls)
+    daemon = _setup_headless_daemon(tmp_path, _FakeWinHelper())
 
-    cluster_resp = await daemon._dispatch(
+    refused = await daemon._dispatch(
         {
             "id": 5,
             "method": "call_tool",
@@ -493,47 +461,13 @@ async def test_daemon_routes_cluster_with_audit(database: Database, tmp_path: Pa
             "agent_id": 902,
         }
     )
-    assert cluster_resp["ok"] is True
-    assert cluster_calls[0][0] == "http://10.20.30.41:8765"
-    assert cluster_calls[0][1] == "snapshot"
+    assert refused["ok"] is False
+    assert "remote_hosts.toml" in str(refused.get("error", ""))
     assert "meiva://main-mini" in [row["payload"].get("target_host") for row in audit_log]
 
 
-def test_remote_snapshot_rejects_traversal_ext_and_oversized_images(tmp_path: Path) -> None:
-    png_b64 = base64.b64encode(_make_png_bytes(16, 16)).decode("ascii")
-
-    def make_client(result_obj: dict[str, object]) -> httpx.Client:
-        def handler(_req: httpx.Request) -> httpx.Response:
-            return httpx.Response(200, json={"ok": True, "result": result_obj})
-
-        return httpx.Client(transport=httpx.MockTransport(handler))
-
-    for bad_ext in ("/../../evil", ".exe", ".png/../../escape", "png"):
-        with pytest.raises(PermissionsHelperError, match="disallowed screenshot extension"):
-            _ = call_cluster_computer_tool(
-                "http://10.20.30.41:8765",
-                headers={},
-                tool="snapshot",
-                args={},
-                agent_id=7,
-                stamp="20261122-000000",
-                home=tmp_path,
-                client=make_client({"_remote_image_b64": png_b64, "_remote_image_ext": bad_ext}),
-            )
-
+def test_an_oversized_inline_image_is_rejected_with_the_byte_limit() -> None:
     oversized_b64 = "A" * (33 * 1024 * 1024)
-    with pytest.raises(PermissionsHelperError, match="byte limit"):
-        _ = call_cluster_computer_tool(
-            "http://10.20.30.41:8765",
-            headers={},
-            tool="snapshot",
-            args={},
-            agent_id=7,
-            stamp="20261122-000000",
-            home=tmp_path,
-            client=make_client({"_remote_image_b64": oversized_b64, "_remote_image_ext": ".png"}),
-        )
-
     rpc_oversized: dict[str, object] = {
         "jsonrpc": "2.0",
         "id": 1,
@@ -658,7 +592,7 @@ def test_win_bridge_bundle_id_resolution_and_lease_handoff() -> None:
 
 
 async def test_router_rebuilds_on_tunnel_change_and_daemon_runs_ssh_off_loop_and_force_releases(
-    database: Database, tmp_path: Path
+    tmp_path: Path,
 ) -> None:
     _ = (tmp_path / "remote_hosts.toml").write_text(
         '[hosts.win-desktop]\nos = "windows"\n', encoding="utf-8"
@@ -669,7 +603,6 @@ async def test_router_rebuilds_on_tunnel_change_and_daemon_runs_ssh_off_loop_and
         return next(ports)
 
     router: RemoteTransportRouter[RemoteWinBridgeHelper] = RemoteTransportRouter(
-        db=database,
         clock=system_clock(),
         home=tmp_path,
         lease_s=600.0,
@@ -727,7 +660,6 @@ async def test_router_rebuilds_on_tunnel_change_and_daemon_runs_ssh_off_loop_and
     http_client = httpx.Client(transport=httpx.MockTransport(mock_handler))
     daemon = mcp_daemon.ComputerMcpDaemon(
         computer_use_config(),
-        database,
         str(tmp_path / "c2.sock"),
         helper=None,
         clock=system_clock(),
