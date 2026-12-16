@@ -184,6 +184,54 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "scans the repository root for entry points that declare the database gate exemption",
     ),
+    "tests/integration/browser_http/test_consolidated_agent_host_process.py": (
+        "integration",
+        "real-process proof of consolidated agent_host --browser-port serving browser_http SSE and sessions across agent_host and browser_http",
+    ),
+    "tests/integration/browser_http/test_node_chat_questions_quote_process.py": (
+        "integration",
+        "real-process proof of operator chat questions and quote flows across agent_host, host_runtime, and browser_http",
+    ),
+    "tests/integration/browser_http/test_node_chat_view_process.py": (
+        "integration",
+        "real-process proof of chat_view state across agent_host, operator relay, and browser_http",
+    ),
+    "tests/integration/browser_http/test_node_file_transfer.py": (
+        "integration",
+        "real-process proof of operator file transfer across agent_host, operator relay, and browser_http",
+    ),
+    "tests/integration/browser_http/test_node_gateway_process.py": (
+        "integration",
+        "real-process proof of node browser_http, agent_host, and cli operator commands across services and cli",
+    ),
+    "tests/integration/browser_http/test_node_history_process.py": (
+        "integration",
+        "real-process proof of operator history reads across agent_host and browser_http",
+    ),
+    "tests/integration/browser_http/test_node_message_files_process.py": (
+        "integration",
+        "real-process proof of message attachments across agent_host, operator relay, and browser_http",
+    ),
+    "tests/integration/browser_http/test_node_operator_relay_process.py": (
+        "integration",
+        "real-process proof of cross-host operator relay across agent_host and browser_http",
+    ),
+    "tests/integration/browser_http/test_node_operator_schedules_process.py": (
+        "integration",
+        "real-process proof of operator schedules across agent_host, host_schedules, and browser_http",
+    ),
+    "tests/integration/browser_http/test_node_schedules.py": (
+        "integration",
+        "real-process proof of node schedules API across agent_host, host_db, and browser_http",
+    ),
+    "tests/integration/browser_http/test_node_status.py": (
+        "integration",
+        "real-process proof of node status and usage API across agent_host, host_db, and browser_http",
+    ),
+    "tests/integration/browser_http/test_node_work_steps_process.py": (
+        "integration",
+        "real-process proof of scoped SSE work steps across agent_host, operator relay, and browser_http",
+    ),
     "tests/integration/test_impersonation_audit_root_inventory.py": (
         "contract",
         "scans every production module for audit-construction roots against a classified inventory",

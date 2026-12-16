@@ -67,7 +67,6 @@ plugin-mechanism-files = "reasons"
 "cli/commands/harness.py" = "runs the Python file or stdin the operator names, inside a harness attachment: the operator-authored program is run content, not a dependency of this repository"
 "cli/commands/extensions/_plugin_scaffold.py" = "loads discovered plugins, built-in or user-installed; core does not depend on them"
 "cli/commands/management/schedule_verify_child.py" = "dry-runs the imports of a user-written schedule script and checks its syntax"
-"gateway/inspect/_plugin_widgets.py" = "loads discovered plugins, built-in or user-installed; core does not depend on them"
 "scripts/rules/state/ambient_state/tests/test_task_owner.py" = "executes sample source the lint rule is exercised on"
 "scripts/rules/state/ambient_state/tests/test_thread_owner.py" = "executes sample source the lint rule is exercised on"
 "scripts/audit/module_moves.py" = "imports the old and new module names the operator passes on the command line"
@@ -338,7 +337,6 @@ config-readers = [
 "base/deploy/start_trace.py" = "the start-phase meter: spans are written at the call sites and read only by the one report printed at exit"
 "agent/graph/node_log/_lifecycle.py" = "snapshot cursor and node-exit aggregate buffered for the log/event stream; written by node exits, read only by the flush that emits them"
 "base/log/process.py" = "the concrete loguru startup and sink facade: its idempotency guard is read only by process logging initialization"
-"cli/database/lifecycle_audit.py" = "the lifecycle-request audit sink: the recorder one operator command installs and `record_lifecycle_request` writes through; no decision reads it"
 "base/telemetry/delivery/reporting.py" = "per-seam failure counters for best-effort reporting: read only by the reporter"
 "base/telemetry/pipeline_build.py" = "the exit hook that stops the bound pipeline and closes its exporter; registered once at import because it must run for every process that built a pipeline"
 "base/telemetry/process_logging.py" = "the loguru event-sink adapter: its sample counter and registered sink handle are read only by sink registration and the record filter"
@@ -503,8 +501,7 @@ rule-inputs = [
 "base/lm/content.py" = "LangChain message-stack trim on the same registration path: message types appear in annotations only, or (pricing) import at the call site of a runtime isinstance (task #3633)."
 "base/lm/factory.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references; task #3633)."
 "base/lm/pricing/__init__.py" = "LangChain message-stack trim on the same registration path: message types appear in annotations only, or (pricing) import at the call site of a runtime isinstance (task #3633)."
-"cli/main.py" = "Settings-free entry: importing cli.main must not import base.log or base.config (the cli/tests/bootstrap defer_logging probe); the producer-factory and database-opener types of run_command are annotation-only here."
-"cli/database/__init__.py" = "`meiva --help` must not load the configuration chain: Database, DbConfig, ProcessDbGate and ClusterDirectUrl are annotation-only in the OpenDatabase alias."
+"cli/main.py" = "Settings-free entry: importing cli.main must not import base.log or base.config (the cli/tests/bootstrap defer_logging probe); the producer-factory types of run_command are annotation-only here."
 
 # approved-patches (meizel.contracts.analysis): test-support files that patch on purpose, none of whose
 # patches is recorded. Only fixture infrastructure qualifies: a guard that keeps the suite off the host, the

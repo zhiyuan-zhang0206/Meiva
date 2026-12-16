@@ -63,9 +63,8 @@ A leg that expires, cannot start or is killed without a return code is *never
 read*: the check answers INCONCLUSIVE naming it — a fourth answer, not a quieter
 DOWN, that forbids a respawn like UNAVAILABLE and never resolves an open
 condition. With UNAVAILABLE it forms the *no verdict* class, reported at INFO.
-Venv alerts on the first sample that measured damage; three
-no-verdict samples in three minutes are
-`meiva-ops-root-diagnostic-no-verdict`.
+The `meiva-ops-root-diagnostic-*` Grafana rules that read these samples were
+retired in December 2026.
 
 Report admission checks the observation's monotonic deadline and shares a short
 lock with monitor stop and cancellation of that round. A late probe cannot

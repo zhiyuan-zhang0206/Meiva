@@ -4,8 +4,7 @@
 # The step runs for real against a home under `tmp_path`: the gating decision (`station_backends`)
 # is tested under `plans/`, and these cases prove that a home declaring the station capability
 # prepares the full native set with no marker, that the `lgtm-host` marker does the same, and that
-# any other home is left untouched. The database is the throwaway Postgres the fixtures provision;
-# the pinned markers are current, so nothing is downloaded.
+# any other home is left untouched. The pinned markers are current, so nothing is downloaded.
 
 from __future__ import annotations
 
@@ -13,11 +12,9 @@ import random
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
-from typing import NoReturn
 
 import pytest
 
-from base.agents.context.clients import DatabaseFactory
 from base.host.system.tests.fake_commands import DARWIN_ARM64
 from base.telemetry import EventPipeline
 from base.telemetry.lgtm_local import BACKENDS, LgtmSettings
@@ -35,7 +32,6 @@ from cli.commands.observability.tests.lgtm.test_lgtm_native import install_loki_
 from cli.commands.observability.tests.observability_inputs import REPO_ROOT, lgtm_settings
 from cli.commands.observability.tests.scripted_http import serve
 from cli.database.runtime import CommandRuntime, UserSession
-from cli.database.tests.cli_tests import operator_database as operator_database
 from cli.database.tests.command_inputs import command_runtime as command_runtime
 
 __all__ = ["lgtm_unit"]
@@ -46,7 +42,6 @@ def context(
     runtime: CommandRuntime,
     *,
     roles: frozenset[str],
-    database: DatabaseFactory,
     producer: Callable[[], EventPipeline],
 ) -> ConvergeCtx:
     return ConvergeCtx(
@@ -56,7 +51,6 @@ def context(
         roles=roles,
         config=runtime.config,
         machine=unit.machine,
-        database_factory=database,
         producer=producer,
         helper=runtime.helper,
         host=host_on(DARWIN_ARM64),
@@ -70,10 +64,8 @@ def context(
 
 
 def test_a_home_declaring_the_station_capability_prepares_the_full_native_set_without_a_marker(
-    db_url: str,
     lgtm_unit: LgtmUnit,
     command_runtime: CommandRuntime,
-    operator_database: DatabaseFactory,
 ) -> None:
     lgtm_unit.mark_current("darwin", "arm64")
     install_loki_stub(lgtm_unit)
@@ -81,7 +73,6 @@ def test_a_home_declaring_the_station_capability_prepares_the_full_native_set_wi
         lgtm_unit,
         command_runtime,
         roles=frozenset({"observability-station"}),
-        database=operator_database,
         producer=lgtm_unit.producer,
     )
 
@@ -99,10 +90,8 @@ def test_a_home_declaring_the_station_capability_prepares_the_full_native_set_wi
 
 
 def test_the_lgtm_host_marker_makes_a_gateway_home_the_station(
-    db_url: str,
     lgtm_unit: LgtmUnit,
     command_runtime: CommandRuntime,
-    operator_database: DatabaseFactory,
 ) -> None:
     lgtm_unit.mark_current("darwin", "arm64")
     install_loki_stub(lgtm_unit)
@@ -113,7 +102,6 @@ def test_the_lgtm_host_marker_makes_a_gateway_home_the_station(
             lgtm_unit,
             command_runtime,
             roles=frozenset({"gateway"}),
-            database=operator_database,
             producer=lgtm_unit.producer,
         )
     )
@@ -124,15 +112,11 @@ def test_the_lgtm_host_marker_makes_a_gateway_home_the_station(
 def test_an_unmarked_gateway_home_is_left_untouched(
     tmp_path: Path, lgtm_unit: LgtmUnit, command_runtime: CommandRuntime
 ) -> None:
-    def refuse_database() -> NoReturn:
-        raise AssertionError("an unmarked home must not reach the database")
-
     lgtm_native.ensure_lgtm_native_step(
         context(
             lgtm_unit,
             command_runtime,
             roles=frozenset({"gateway", "agent-runner"}),
-            database=refuse_database,
             producer=lgtm_unit.producer,
         )
     )
@@ -141,13 +125,12 @@ def test_an_unmarked_gateway_home_is_left_untouched(
 
 
 def test_a_station_whose_services_select_no_backend_prepares_nothing(
-    lgtm_unit: LgtmUnit, command_runtime: CommandRuntime, operator_database: DatabaseFactory
+    lgtm_unit: LgtmUnit, command_runtime: CommandRuntime
 ) -> None:
     ctx = context(
         lgtm_unit,
         command_runtime,
         roles=frozenset({"observability-station"}),
-        database=operator_database,
         producer=lgtm_unit.producer,
     )
 
@@ -158,9 +141,7 @@ def test_a_station_whose_services_select_no_backend_prepares_nothing(
 
 @pytest.mark.parametrize("configured", [False, True])
 def test_the_native_data_volume_is_the_home_by_default_and_the_configured_directory_otherwise(
-    db_url: str,
     lgtm_unit: LgtmUnit,
-    operator_database: DatabaseFactory,
     tmp_path: Path,
     configured: bool,
 ) -> None:
@@ -174,7 +155,6 @@ def test_the_native_data_volume_is_the_home_by_default_and_the_configured_direct
         services=frozenset(BACKENDS),
         settings=lgtm_settings(),
         storage_dir=storage,
-        database_factory=operator_database,
         producer=lgtm_unit.producer,
         machine=lgtm_unit.machine,
         host=host_on(DARWIN_ARM64),
@@ -187,10 +167,8 @@ def test_the_native_data_volume_is_the_home_by_default_and_the_configured_direct
 
 
 def test_the_storage_root_expands_a_tilde_against_the_home_the_session_read(
-    db_url: str,
     lgtm_unit: LgtmUnit,
     command_runtime: CommandRuntime,
-    operator_database: DatabaseFactory,
     tmp_path: Path,
 ) -> None:
     # meiva:note
@@ -205,7 +183,6 @@ def test_the_storage_root_expands_a_tilde_against_the_home_the_session_read(
             lgtm_unit,
             command_runtime,
             roles=frozenset({"observability-station"}),
-            database=operator_database,
             producer=lgtm_unit.producer,
         ),
         session=UserSession(user_home=session_home, login_shell="/bin/zsh", interactive=False),

@@ -17,12 +17,10 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from http.client import HTTPResponse
 from pathlib import Path
-from typing import NoReturn
 
 import pytest
 import yaml
 
-from base.agents.context.clients import DatabaseFactory
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.deploy.release.collector import plan as collector_plan
 from base.host.boundary.json_values import is_object_dict, is_object_list
@@ -54,7 +52,6 @@ __all__ = [
     "collector_unit",
     "config_of",
     "mapping_at",
-    "never_dialed",
     "sequence_at",
     "value_at",
 ]
@@ -127,12 +124,6 @@ def sequence_at(value: object, *path: str | int) -> list[object]:
     return found
 
 
-# meiva:note
-# A database factory for a render that must not consult the database.
-def never_dialed() -> NoReturn:
-    raise AssertionError("this render must not open the database")
-
-
 def never_produced() -> EventPipeline:
     raise AssertionError("the collector step must not emit events")
 
@@ -173,7 +164,6 @@ class CollectorUnit:
         host: str = "10.0.0.10",
         observability: ObservabilityConfig | None = None,
         data_plane: DataPlaneInputs | None = None,
-        database_factory: DatabaseFactory = never_dialed,
     ) -> str:
         self.machine.set(host=host)
         rendered = oc.generate_config(
@@ -184,7 +174,6 @@ class CollectorUnit:
                 observability=observability or observability_inputs.observability(),
                 data_plane=data_plane or observability_inputs.data_plane(),
             ),
-            database_factory=database_factory,
             machine=self.machine,
         )
         assert _UNFILLED_PLACEHOLDER.search(rendered) is None
@@ -199,16 +188,9 @@ class CollectorUnit:
         host: str = "10.0.0.10",
         observability: ObservabilityConfig | None = None,
         data_plane: DataPlaneInputs | None = None,
-        database_factory: DatabaseFactory = never_dialed,
     ) -> ConfigMapping:
         return config_of(
-            self.text(
-                roles,
-                host=host,
-                observability=observability,
-                data_plane=data_plane,
-                database_factory=database_factory,
-            )
+            self.text(roles, host=host, observability=observability, data_plane=data_plane)
         )
 
     # meiva:note
@@ -233,7 +215,6 @@ class CollectorUnit:
                 observability=observability or observability_inputs.observability(),
                 data_plane=data_plane or observability_inputs.data_plane(),
             ),
-            database_factory=never_dialed,
             machine=self.machine,
             timers=self.runtime.timers,
             open_url=self.open_url,
@@ -264,7 +245,6 @@ class CollectorUnit:
             roles=roles,
             config=self.runtime.config,
             machine=self.machine,
-            database_factory=never_dialed,
             producer=never_produced,
             helper=self.runtime.helper,
             host=self.runtime.host,

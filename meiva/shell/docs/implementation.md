@@ -51,13 +51,10 @@ so acceptance followed by a lost response can be retried without another message
 This applies to shell-level completions, including watchers; it does not replay
 a watcher's own application messages or rerun its program.
 
-The operator wires `scripts/host_ops/recover_background_notices.py` into an
-existing healthy-gateway check on each participating host. A pass uses explicit
-local workspace and installed CLI paths, a host lock, bounded send attempts and
-retry spacing; it creates no daemon and performs no remote SSH scans. The
-macmini gateway-recovery watcher is the initial integration point. Other hosts
-need their own existing authorized recovery entry before automatic replay is
-available there. A merged producer alone does not establish fleet recovery.
+When replay is needed after an outage, an operator can inspect `.undelivered`
+intent files beside the shell output logs and resubmit them with the preserved
+client-message identity (the legacy standalone recovery helper script has been
+retired).
 
 Malformed receipts remain visible as errors; failed or timed-out sends retain
 their intent. Acceptance clears only the intent, leaving the ordinary log ring

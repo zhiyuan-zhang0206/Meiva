@@ -18,17 +18,17 @@ from base.daemon.schedules.host_definition import (
 from base.daemon.schedules.host_read import ScheduleReadSeed, seed_host_schedule_reads
 from base.daemon.schedules.sqlite_store import MachineScheduleScope, install_occurrence_schema
 from base.db.sqlite.write import write_transaction
-from gateway.http.tests.node_fixture import (
+from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
+    ExternalScheduleStore,
+    ensure_host_db,
+    host_db_connection,
+)
+from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
     configure_node,
     get_when,
     serve_fixture,
     start_host,
-)
-from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
-    ExternalScheduleStore,
-    ensure_host_db,
-    host_db_connection,
 )
 
 _PARAMETERS: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])

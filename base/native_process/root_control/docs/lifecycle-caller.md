@@ -49,7 +49,7 @@ attribution is evidence, never a boot gate.
 The intent record answers "what is this unit's state"; it cannot answer "who
 stopped the whole cluster, when, from which host, with which command" without
 reading every unit's file. So the requester records that fact itself, as an
-`audit_event` named `lifecycle_request` (`base/events/declarations/root.py`).
+`audit_event` named `lifecycle_request`, whose declaration was retired with its writer.
 The lifecycle stop and start of the legacy cluster lifecycle CLI were the
 requesters; they were retired with that CLI, and the rows below describe what
 they recorded:
@@ -72,17 +72,17 @@ they recorded:
 A request alone cannot tell "stopped and came back on new code" from "stopped and
 never came back": both are a request followed by silence. The command therefore
 records a second row when it exits, `lifecycle_result`
-(`base/events/declarations/root.py`): the verb and units of its last request,
+(also retired): the verb and units of its last request,
 `outcome` (`ok`/`failed`), how many `seconds` it held, the same `head_sha`, and
 the same caller. A missing result next to a request is now the signature of a
 command that died mid-flight, and a stop followed by a start whose `head_sha`
 equals it is a same-code restart — the two facts the 2026-10-14 outage could not
 be answered from once its logs had rotated (task #5464).
 
-`cli/database/lifecycle_audit.py` owns the writer; the operator command
-that holds the database scopes it with `operator_lifecycle_audit(...)`, passing its
-environment and home, which
-also yields the `CommandAudit` the body calls `exited(code)` on. Recording goes
+The writer and both events were retired with the legacy lifecycle verbs
+(start, stop and restart) in December 2026; this section records what they did.
+The operator command scoped the writer with its environment and home and called
+`exited(code)` on the audit it yielded. Recording went
 through `record_audit_reported`, not a standalone write: `audit_events` is the
 system of record and the unified stream its projection, and a database that is
 already down is exactly the state the lifecycle start repaired — the record must
