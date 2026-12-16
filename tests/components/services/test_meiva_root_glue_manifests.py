@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import cast
 
@@ -91,6 +92,22 @@ def test_agent_runner_subset_and_otel() -> None:
     } == {"loki", "prometheus", "tempo", "grafana"}
 
 
+def _assert_restarts_always_attached_to_root(
+    units: Mapping[object, Mapping[str, object]], *ids: str
+) -> None:
+    for unit_id in ids:
+        assert units[unit_id]["restart"] == "always"
+        assert units[unit_id]["attach"] == "root"
+
+
+def _assert_stop_tiers(units: Mapping[object, Mapping[str, object]]) -> None:
+    assert units["tempo"]["stop_tier"] == units["loki"]["stop_tier"]
+    assert units["tempo"]["stop_tier"] == units["prometheus"]["stop_tier"]
+    assert units["otel-collector"]["stop_tier"] == 3
+    assert units["tempo"]["stop_tier"] == 4
+    assert units["tempo"]["stop_timeout_s"] == 50.0
+
+
 def test_key_units_exec_restart_attach() -> None:
     units = {
         u["id"]: u
@@ -104,15 +121,8 @@ def test_key_units_exec_restart_attach() -> None:
         "-c",
         "cd /checkout/repo && exec .venv/bin/python -m services.desktop.browser.daemon",
     ]
-    assert units["browser"]["restart"] == "always"
-    assert units["browser"]["attach"] == "root"
-    assert units["gate"]["restart"] == "always"
-    assert units["gate"]["attach"] == "root"
-    assert units["tempo"]["stop_tier"] == units["loki"]["stop_tier"]
-    assert units["tempo"]["stop_tier"] == units["prometheus"]["stop_tier"]
-    assert units["otel-collector"]["stop_tier"] == 3
-    assert units["tempo"]["stop_tier"] == 4
-    assert units["tempo"]["stop_timeout_s"] == 50.0
+    _assert_restarts_always_attached_to_root(units, "browser", "gate")
+    _assert_stop_tiers(units)
     frontend_cmd = cast("list[str]", units["frontend"]["exec"])[2]
     assert "&&" in frontend_cmd  # a compound command keeps its own shape
     assert frontend_cmd.count("exec ") == 1  # only its own final exec, none prefixed
