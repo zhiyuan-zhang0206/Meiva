@@ -16,13 +16,7 @@ lands under `$MEIVA_HOME/self_evolution/` (private per deployment), not in the r
 
 ### 1. Collect the dataset
 
-```
-python $MEIVA_HOME/skills/meiva-self-evolution/scripts/collect.py --days 1  # Batch run (~100 accumulated runs)
-python $MEIVA_HOME/skills/meiva-self-evolution/scripts/collect.py --days 7  # Monday weekly summary
-```
-
-The batch command reads the past day; the Monday summary reads the past week.
-Both write one JSON record per run to `$MEIVA_HOME/self_evolution/dataset/<this-monday>.jsonl`.
+The dataset is one JSON record per run in `$MEIVA_HOME/self_evolution/dataset/<this-monday>.jsonl`.
 Each record holds the task prompt, complete transcript (see Data source), tools called, objective
 signals (turns, exec failures, compactions, user re-prompts,
 user corrections, peer agent feedback), skills it touched, and a rule-based
@@ -131,13 +125,13 @@ run.
 Only when a specific proposal is worth confirming empirically. The dataset's
 recorded outcome is the "old" baseline; re-running the same task under the
 current tree is the "new" side — via the Evaluation Loop's spawn path
-(`scripts/evaluate.py`: `launch` -> `poll` -> `gather`). A clean A/B, not
+(spawn fresh agents on the task prompt through the SDK). A clean A/B, not
 a verbatim replay: a fresh agent gets only the task prompt — never the
 original transcript — verified against the original tool profile
 (`verify_replay`).
 
 Only the **replay-safe subset** is ever re-run — tasks whose tool calls are
-pure read/compute (the `is_replay_safe` gate in `evaluate.py`). The OS and
+pure read/compute (the replay-safe rule). The OS and
 network are not sandboxed, so tasks that ran a shell command, sent a message,
 edited files, or hit an external API are skipped. Skip this step unless a
 proposal earns the cost. Gather verifies every completed
@@ -177,11 +171,7 @@ leave it for the user to review.
 Events come from the gateway `/api/events` endpoint — telemetry and log rows from
 Loki, which holds the last seven days (a window that starts earlier has no telemetry
 before that), and audit rows from `audit_events` in Postgres, which are permanent;
-`collect.py` is the read path, and a 0-run dataset is an ALERT (exit 2), never
-"nothing to act on" — except a TEST- only window (QA review of PR #698), which exits 0.
-A window whose judgeable share falls below `self_evolution_coverage_alert_floor`
-exits 2 as `data-quality: low-coverage` instead of reading as healthy — see
-`docs/coverage-sentinel.meiva.okf.md`.
+a 0-run dataset is never "nothing to act on": treat it as a data-source problem.
 
 **Transcript completeness.** Each record's `transcript` is the checkpoint's
 complete read path (`load_checkpoint_messages_full`, `base/agents/history/checkpoint.py`):
@@ -190,23 +180,3 @@ dropping only the repeated leading system prompt; summaries and session notes
 stay. "Complete" = full history since the compact-boundary retention rule
 (Task #1125, effective 2026-08-10); earlier trimmed history is not
 reconstructed — detail: the `evaluation` sub-skill.
-
-## Daily threshold scan
-
-The supervisor's daily scan (`self-evolution-daily`, 00:00 deployment timezone)
-checks the runs accumulated since the last batch. At roughly 100 runs, it wakes
-this agent to run the batch flow above; daily traffic of ~100-270 runs makes
-that roughly daily. The batch command collects one day; Monday's summary
-collects seven. Failed/fumbled runs, an unexplained empty window, a window
-mostly made of unjudgeable traces, a missing scan, or a hard failure also wake
-this agent so a broken data source cannot hide.
-
-## Cron integration
-
-This skill has two supervisor-driven wakes on the gateway (managed through the
-`meiva schedules` CLI):
-
-| run | trigger | collection |
-|-----|---------|------------|
-| batch flow | daily scan reaches ~100 accumulated runs | `collect.py --days 1` |
-| Monday summary | `self-evolution-weekly`: Tuesdays 00:00 Asia/Shanghai = Mondays 09:00 PT | `collect.py --days 7` |

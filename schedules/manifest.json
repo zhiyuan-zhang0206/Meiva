@@ -46,27 +46,6 @@
       "cron_expr": "0 4,7 * * *"
     },
     {
-      "name": "self-evolution-daily",
-      "class": "product",
-      "default_enabled": true,
-      "description": "Daily incremental self-evolution scan — runs daily_scan.py at 00:00 (embedded timezone), wakes the self-evolution agent on ALERT (exit 2) or timeout.",
-      "script": "self-evolution-daily-schedule.py",
-      "command": "python self-evolution-daily-schedule.py",
-      "trigger_kind": "cron",
-      "cron_expr": "0 0 * * *",
-      "timeout_seconds": 11400
-    },
-    {
-      "name": "self-evolution-weekly",
-      "class": "product",
-      "default_enabled": true,
-      "description": "Weekly self-evolution — fires the self-evolution agent when the past week's event volume clears a minimum threshold (dynamic; busy weeks get a mid-week follow-up).",
-      "script": "self-evolution-weekly-schedule.py",
-      "command": "python self-evolution-weekly-schedule.py",
-      "trigger_kind": "cron",
-      "cron_expr": "0 0 * * 2,5"
-    },
-    {
       "name": "model-update-tracker",
       "class": "product",
       "default_enabled": true,

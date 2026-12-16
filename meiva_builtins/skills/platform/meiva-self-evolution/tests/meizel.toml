@@ -1,2 +1,0 @@
-[uses]
-"test_self_evolution_collect.py" = ["events_proxy_child.py"]

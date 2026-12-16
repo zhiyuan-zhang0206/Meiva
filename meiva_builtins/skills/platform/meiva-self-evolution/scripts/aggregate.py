@@ -41,7 +41,6 @@ from base.host.boundary.untyped import object_of
 # guard.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from evaluate import ScoreMean
 from render_report import (
     ClusterRun,
     EvalResults,
@@ -51,6 +50,15 @@ from render_report import (
     build_report_data,
     read_changes,
 )
+
+
+# meiva:note
+# The mean of the three scored dimensions over the valid replays of one skill, as an evaluation
+# gather report carries it.
+class ScoreMean(TypedDict):
+    completion: float
+    efficiency: float
+    overall: float
 
 
 def load_json(path: Path) -> object:

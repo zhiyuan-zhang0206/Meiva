@@ -186,7 +186,7 @@ def _msg_text(content: object) -> str:
 
 # meiva:note
 # The transcript rows of a checkpoint's messages, in conversation order: the message type and its human-visible text.
-# `collect.py` reads the checkpoint and passes these rows in, so the record is built from values alone.
+# A collection shell reads the checkpoint and passes these rows in, so the record is built from values alone.
 def transcript_rows(messages: Sequence[BaseMessage]) -> list[TranscriptLine]:
     return [{"type": message.type, "content": _msg_text(message.content)} for message in messages]
 

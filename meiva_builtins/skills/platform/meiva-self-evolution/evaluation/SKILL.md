@@ -9,7 +9,7 @@ This is the discipline section of the
 [`meiva-self-evolution`](../SKILL.md) skill. Evaluating a skill is not a
 test-suite problem — it is a measurement problem over a real, uncontrolled
 distribution. This document states why, and the standard the parent skill's
-Evaluation Loop runs against (`scripts/evaluate.py`, spawning fresh
+Evaluation Loop runs against (spawning fresh
 agents).
 
 ## Real distribution, naturally scarce representativeness
