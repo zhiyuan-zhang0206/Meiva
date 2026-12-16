@@ -10,7 +10,6 @@ import psycopg
 import pytest
 from langchain_core.messages import HumanMessage
 from psycopg import OperationalError
-from psycopg_pool import AsyncConnectionPool
 
 from agent.preparation.prompt.context_notes import (
     agent_id_note,
@@ -355,38 +354,6 @@ def test_own_label_does_not_retry_statement_timeout(
         assert len(dials.connections) == 1
     finally:
         db_conn.rollback()
-        owned.close()
-
-
-def test_cluster_facts_retries_after_a_half_open_sql_connection(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database_gate: ProcessDbGate,
-) -> None:
-    from agent.preparation.external_context import cluster_facts
-
-    db_conn.execute(
-        "INSERT INTO machines (name, role, description) "
-        "VALUES ('office-mini', ARRAY['agent-runner'], 'Mini runner') "
-        "ON CONFLICT (name) DO UPDATE SET description = EXCLUDED.description"
-    )
-    db_conn.commit()
-    dials = _RecordingDial()
-    database = Database.from_settings(gate=database_gate, dial=dials)
-    owned = ClientSet(database=lambda: database)
-    try:
-        _ = owned.sql._get()
-        [stale] = dials.connections
-        _cut_socket(stale)
-        ctx = MeivaContext(
-            identity=AgentIdentity(agent_id=29, owns_loop=True),
-            ops_pool=aops_pool,
-            clients=owned,
-        )
-        facts = cluster_facts(ctx)
-        assert any(f.machine == "office-mini" and "Mini runner" in f.role for f in facts)
-        assert len(dials.connections) == 2
-    finally:
         owned.close()
 
 

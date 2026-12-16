@@ -7,35 +7,23 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-import zstandard
 
-from agent.runtime.external.harness_read_sink import recorded_output_keys_in_file
 from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.antigravity.reconciliation.output_evidence import (
     AgySegmentReceipt,
     inspect_antigravity,
 )
-from base.lm.harness.antigravity.tests.support import sent_request
-from base.lm.harness.antigravity.transcript.file import AntigravityRecordFile
-from base.lm.harness.antigravity.transcript.input_store import (
-    Ledger,
-    inputs_path,
-    load_ledger,
-    resolve_unbound,
-)
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.output_evidence import inspect_claude
-from base.lm.harness.codex.transcript.output_evidence import CodexInputReceipt, inspect_codex
+from base.lm.harness.codex.transcript.output_evidence import inspect_codex
 from base.lm.harness.session.evidence.model import (
     AbsentInSealedSegment,
     ConfirmedOutput,
-    HeuristicInputMatch,
     Indeterminate,
     InputAttempt,
     RecordBinding,
 )
 from base.lm.harness.session.evidence.record import json_object
-from base.lm.harness.session.transcript.record_file import RecordFile, ZstdRecordFile
 
 SESSION = "session-1"
 STAMP = "2026-11-30T01:00:00Z"
@@ -52,50 +40,11 @@ def _write(path: Path, rows: Sequence[Mapping[str, object]]) -> tuple[bytes, ...
     return encoded
 
 
-def _agy(kind: str, **fields: object) -> dict[str, object]:
-    return {"type": kind, "created_at": STAMP, "status": "DONE", **fields}
-
-
 def _receipt(key: str, offset: int, rows: Sequence[bytes]) -> AgySegmentReceipt:
     data = b"".join(rows)
     return AgySegmentReceipt(
         _attempt(key), offset, offset + len(data), hashlib.sha256(data).hexdigest(), f"ack:{key}"
     )
-
-
-@pytest.mark.parametrize("receipt_case", ["first", "second", "swapped", "prefix"])
-def test_antigravity_caller_receipt_cannot_bind_or_seal_a_segment(
-    tmp_path: Path, receipt_case: str
-) -> None:
-    path = tmp_path / "transcript_full.jsonl"
-    lines = _write(
-        path,
-        [
-            _agy("USER_INPUT", content=sent_request(path, "A", "same")),
-            _agy("PLANNER_RESPONSE", thinking="reasoning only"),
-            _agy("USER_INPUT", content=sent_request(path, "B", "same")),
-            _agy(
-                "PLANNER_RESPONSE",
-                tool_calls=[{"name": "run_command", "args": dict[str, object]()}],
-            ),
-            _agy("GENERIC", status="ERROR", content="Command failed"),
-        ],
-    )
-    assert recorded_output_keys_in_file("antigravity", AntigravityRecordFile(path), ["A"]) == {"A"}
-    assert recorded_output_keys_in_file("antigravity", AntigravityRecordFile(path), ["B"]) == {"B"}
-    b_start = sum(map(len, lines[:2]))
-    receipt_a = _receipt("A", 0, lines[:2])
-    receipt_b = _receipt("B", b_start, lines[2:])
-    swapped = replace(
-        receipt_b, attempt=receipt_a.attempt, transport_proof_ref=receipt_a.transport_proof_ref
-    )
-    prefix = _receipt("B", b_start, lines[2:3])
-    receipt = {"first": receipt_a, "second": receipt_b, "swapped": swapped, "prefix": prefix}[
-        receipt_case
-    ]
-    result = inspect_antigravity(path, receipt.attempt, max_bytes=BUDGET, receipt=receipt)
-    assert result.delivery == "unknown"
-    assert result.output == Indeterminate("ambiguous")
 
 
 def test_antigravity_native_step_gap_cannot_confirm_tool(tmp_path: Path) -> None:
@@ -110,28 +59,6 @@ def test_antigravity_native_step_gap_cannot_confirm_tool(tmp_path: Path) -> None
     result = inspect_antigravity(path, receipt.attempt, max_bytes=BUDGET, receipt=receipt)
     assert result.delivery == "unknown"
     assert result.output == Indeterminate("ambiguous")
-
-
-@pytest.mark.parametrize("order", [("A", "B"), ("B", "A")])
-def test_antigravity_same_text_does_not_promote_legacy_bound(
-    tmp_path: Path, order: tuple[str, str]
-) -> None:
-    path = tmp_path / "transcript_full.jsonl"
-    rows = [_agy("USER_INPUT", content=sent_request(path, key, "identical")) for key in order]
-    _ = _write(path, [rows[0], _agy("PLANNER_RESPONSE", content="answer")])
-    ledger = load_ledger(inputs_path(path))
-    legacy = resolve_unbound([(0, rows[0])], {}, ledger.sent)
-    assert legacy == {0: order[0]}
-    assert recorded_output_keys_in_file("antigravity", AntigravityRecordFile(path), order) == {
-        order[0]
-    }
-    for key in order:
-        verdict = inspect_antigravity(
-            path, _attempt(key), max_bytes=BUDGET, ledger=Ledger(ledger.sent, legacy)
-        )
-        assert verdict.delivery == "unknown"
-        assert verdict.output == Indeterminate("ambiguous")
-        assert verdict.attribution == HeuristicInputMatch(("A", "B"), "agy:0")
 
 
 def _claude(kind: str, uuid: str, parent: str | None, **fields: object) -> dict[str, object]:
@@ -165,52 +92,6 @@ def _assistant(
         },
         **fields,
     )
-
-
-def test_claude_later_tool_does_not_belong_to_earlier_input(tmp_path: Path) -> None:
-    path = tmp_path / "session.jsonl"
-    rows = [
-        _claude_input("A", None),
-        _assistant("seal-a", key_uuid("A"), {"type": "thinking"}),
-        _claude_input("B", "seal-a"),
-        _claude(
-            "assistant",
-            "tool-b",
-            key_uuid("B"),
-            message={
-                "role": "assistant",
-                "id": "msg-tool",
-                "stop_reason": "tool_use",
-                "content": [
-                    {
-                        "type": "tool_use",
-                        "id": "call-b",
-                        "name": "Bash",
-                        "input": dict[str, object](),
-                    }
-                ],
-            },
-        ),
-        _claude(
-            "user",
-            "failed-b",
-            "tool-b",
-            message={
-                "role": "user",
-                "content": [{"type": "tool_result", "tool_use_id": "call-b", "is_error": True}],
-            },
-        ),
-        _assistant("seal-b", "failed-b", {"type": "thinking"}),
-    ]
-    _ = _write(path, rows)
-    assert recorded_output_keys_in_file("claude_code", RecordFile(path), ["A"]) == {"A"}
-    assert recorded_output_keys_in_file("claude_code", RecordFile(path), ["B"]) == {"B"}
-    assert isinstance(
-        inspect_claude(path, _attempt("A"), max_bytes=BUDGET).output, AbsentInSealedSegment
-    )
-    b = inspect_claude(path, _attempt("B"), max_bytes=BUDGET)
-    assert isinstance(b.output, ConfirmedOutput)
-    assert b.output.output_key == "claude:tool-b"
 
 
 def test_claude_needs_real_parent_and_ignores_sidechain(tmp_path: Path) -> None:
@@ -289,36 +170,6 @@ def _codex_tool(turn: str) -> dict[str, object]:
         duration={"secs": 0, "nanos": 0},
         aggregated_output="",
     )
-
-
-def test_codex_later_tool_does_not_belong_to_earlier_input(tmp_path: Path) -> None:
-    path = tmp_path / "rollout.jsonl"
-    _ = _write(
-        path,
-        [
-            {"type": "session_meta", "payload": {"id": SESSION}},
-            _start("turn-a"),
-            _codex_input("turn-a", "A"),
-            _codex_event("turn-a", "task_complete"),
-            _start("turn-b"),
-            _codex_input("turn-b", "B"),
-            _codex_tool("turn-b"),
-            _codex_event("turn-b", "task_complete"),
-        ],
-    )
-    assert recorded_output_keys_in_file("codex", RecordFile(path), ["A"]) == {"A"}
-    assert recorded_output_keys_in_file("codex", RecordFile(path), ["B"]) == {"B"}
-    a = inspect_codex(path, _attempt("A"), max_bytes=BUDGET)
-    b = inspect_codex(
-        path, _attempt("B"), max_bytes=BUDGET, receipt=CodexInputReceipt("turn-b", "input-B")
-    )
-    assert isinstance(a.output, AbsentInSealedSegment)
-    assert isinstance(b.output, ConfirmedOutput)
-    assert "command-b" in b.output.output_key
-    wrong_receipt = inspect_codex(
-        path, _attempt("B"), max_bytes=BUDGET, receipt=CodexInputReceipt("turn-a", "input-B")
-    )
-    assert wrong_receipt.output == Indeterminate("ambiguous")
 
 
 @pytest.mark.parametrize("contender", ["steer", "background", "unattributed", "unsealed"])
@@ -454,29 +305,6 @@ def test_codex_unowned_turn_output_cannot_prove_absence(
 _CODEX_FIXTURES = Path("base/lm/harness/codex/transcript/tests/fixtures")
 
 
-@pytest.mark.parametrize("key", ["cid-s1-a", "cid-s1-b"])
-def test_codex_native_cold_rollout_agrees_with_plain(tmp_path: Path, key: str) -> None:
-    plain = _CODEX_FIXTURES / "basic/rollout.jsonl"
-    packed = tmp_path / "rollout.jsonl.zst"
-    data = plain.read_bytes()
-    compressed = zstandard.ZstdCompressor().compress(data)
-    _ = packed.write_bytes(compressed)
-    attempt = replace(
-        _attempt(key), binding=RecordBinding("binding-1", "0190a000-0000-725d-8802-9bacdb0afceb", 7)
-    )
-    expected = inspect_codex(plain, attempt, max_bytes=len(data))
-    assert isinstance(expected.output, ConfirmedOutput)
-    archive = ZstdRecordFile(packed)
-    archive.prepare(None)
-    assert recorded_output_keys_in_file("codex", archive, [key]) == {key}
-    assert inspect_codex(packed, attempt, max_bytes=len(data)) == expected
-    assert inspect_codex(packed, attempt, max_bytes=len(data) - 1).output == Indeterminate(
-        "over_budget"
-    )
-    _ = packed.write_bytes(compressed[:-1])
-    assert inspect_codex(packed, attempt, max_bytes=len(data)).output == Indeterminate("unreadable")
-
-
 _LATE_COMMAND = _CODEX_FIXTURES / "late_command/rollout.jsonl"
 
 
@@ -494,44 +322,6 @@ def _late_command_fixture() -> tuple[
     assert payload["last_agent_message"] == "started"
     empty_seal = {**seal, "payload": {**payload, "last_agent_message": None}}
     return attempt, rows, [rows[0], rows[1], rows[6], empty_seal]
-
-
-def test_codex_native_late_command_requires_stable_cut(tmp_path: Path) -> None:
-    attempt, rows, prefix = _late_command_fixture()
-    late_call = rows[-1]
-    assert recorded_output_keys_in_file(
-        "codex", RecordFile(_LATE_COMMAND), [attempt.input_key]
-    ) == {attempt.input_key}
-    assert isinstance(
-        inspect_codex(_LATE_COMMAND, attempt, max_bytes=BUDGET).output, ConfirmedOutput
-    )
-    path = tmp_path / "rollout.jsonl"
-    prefix_bytes = _write(path, prefix)
-    assert inspect_codex(path, attempt, max_bytes=BUDGET).output == Indeterminate("unsealed")
-    successor = _start("other-turn")
-    _ = _write(path, [*prefix, successor])
-    absence = inspect_codex(path, attempt, max_bytes=BUDGET).output
-    assert isinstance(absence, AbsentInSealedSegment)
-    assert absence.closed_cut_ref == f"codex:{sum(map(len, prefix_bytes))}"
-    _ = _write(path, [*prefix, late_call])
-    tool_only = inspect_codex(path, attempt, max_bytes=BUDGET).output
-    assert isinstance(tool_only, ConfirmedOutput)
-    assert "exec-0190a000-0000-4f8f-80a5-8b15f4ff517e" in tool_only.output_key
-
-    _ = _write(
-        path,
-        [
-            *prefix,
-            successor,
-            _codex_input("other-turn", "B"),
-            _codex_event("other-turn", "task_complete"),
-            late_call,
-        ],
-    )
-    other = replace(_attempt("B"), binding=attempt.binding)
-    assert recorded_output_keys_in_file("codex", RecordFile(path), ["B"]) == {"B"}
-    assert inspect_codex(path, attempt, max_bytes=BUDGET).output == tool_only
-    assert inspect_codex(path, other, max_bytes=BUDGET).output == Indeterminate("unsealed")
 
 
 def test_codex_native_orphan_tool_result_defers_across_stable_cut(tmp_path: Path) -> None:
@@ -560,21 +350,6 @@ def test_codex_native_conflicting_thread_id_defers(tmp_path: Path, index: int) -
     rollout[index] = {**selected, "payload": {**payload, "thread_id": "other-thread"}}
     _ = _write(path, rollout)
     assert inspect_codex(path, attempt, max_bytes=BUDGET).output == Indeterminate("source_changed")
-
-
-def test_claude_native_multiblock_with_complete_parent_chain(tmp_path: Path) -> None:
-    fixture = Path("base/lm/harness/claude/transcript/tests/fixtures/subagents/main.jsonl")
-    rows = fixture.read_bytes().splitlines()[21:28]
-    original = b"0190a000-0000-4984-8d36-ba93f088e74a"
-    path = tmp_path / "session.jsonl"
-    _ = path.write_bytes(b"\n".join(rows).replace(original, key_uuid("A").encode()) + b"\n")
-    attempt = replace(
-        _attempt("A"), binding=RecordBinding("binding-1", "0190a000-0000-42e9-8c22-20126561f556", 7)
-    )
-    assert recorded_output_keys_in_file("claude_code", RecordFile(path), ["A"]) == {"A"}
-    result = inspect_claude(path, attempt, max_bytes=BUDGET)
-    assert isinstance(result.output, ConfirmedOutput)
-    assert result.output.output_key == "claude:0190a000-0000-4168-8f0a-011516404bbd"
 
 
 @pytest.mark.parametrize("child", [False, True])

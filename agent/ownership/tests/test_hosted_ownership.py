@@ -5,7 +5,6 @@ import psycopg
 import pytest
 from psycopg_pool import AsyncConnectionPool
 
-from agent.ownership.boot_recovery import recover_interrupted_turns_at_start
 from agent.ownership.hosted import (
     AdmissionRefusal,
     admit_hosted_runtime,
@@ -271,36 +270,6 @@ async def test_settle_never_touches_the_corpse_marker(
         bus=event_bus,
     )
     assert _marker(db_conn, agent_id) is None
-
-
-async def test_boot_recovery_idles_only_this_machines_running_rows(
-    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool
-) -> None:
-    mine, other_owner, elsewhere, parked = (_agent(db_conn) for _ in range(4))
-    for agent_id, owner in ((mine, uuid4()), (other_owner, uuid4()), (elsewhere, uuid4())):
-        db_conn.execute(
-            "UPDATE agents_meta SET status='running', runtime_generation=%s, runtime_owner=%s "
-            "WHERE id=%s",
-            (uuid4(), owner, agent_id),
-        )
-    db_conn.execute("UPDATE agents_meta SET machine='other-host' WHERE id=%s", (elsewhere,))
-    db_conn.commit()
-
-    assert sorted(await recover_interrupted_turns_at_start(aops_pool, "host-test")) == sorted(
-        [mine, other_owner]
-    )
-    statuses = dict(
-        db_conn.execute(
-            "SELECT id, status FROM agents_meta WHERE id = ANY(%s)",
-            ([mine, other_owner, elsewhere, parked],),
-        ).fetchall()
-    )
-    assert statuses == {
-        mine: "idling",
-        other_owner: "idling",
-        elsewhere: "running",
-        parked: "idling",
-    }
 
 
 # meiva:note

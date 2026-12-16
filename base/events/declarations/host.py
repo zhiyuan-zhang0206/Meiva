@@ -5,13 +5,6 @@ from __future__ import annotations
 from base.events.vocabulary import EventSpec, telemetry_event
 
 EVENTS: dict[str, EventSpec] = {
-    # Hosted runner dispatcher and turns (future/infra/lifecycle/agent-runner-as-server.md).
-    "host_stale_running_settled": telemetry_event(
-        "host_stale_running_settled",
-        "hosted boot settle restored rows a previous host instance left running "
-        "without a task (crash / kill -9); carries n = rows settled",
-        tier="noise",
-    ),
     # Write-side counterpart to wake-time host_config_normalized.
     "spawn_config_normalized": telemetry_event(
         "spawn_config_normalized",
