@@ -3,7 +3,14 @@ import Link from "next/link";
 
 import { RowActivity } from "@/components/agents/row-activity";
 import { useSyncedShimmer } from "@/components/ui/use-synced-shimmer";
-import { liveConversationLabel, type LiveSubagent, type MeivaWorker } from "@/lib/contracts/types";
+import {
+  isAgentUuid,
+  liveConversationAddress,
+  liveConversationLabel,
+  type ConversationAddress,
+  type LiveSubagent,
+  type MeivaWorker,
+} from "@/lib/contracts/types";
 import { formatRelative } from "@/lib/format/time";
 import { cn } from "@/lib/format/utils";
 import { harnessLabel } from "@/lib/harness/harness";
@@ -69,7 +76,21 @@ export function MeivaWorkerRow({ worker, now, onNavigate }: {
     </>
   );
 
-  const address = live || isHarness || legacyId == null ? undefined : legacyId;
+  let address: ConversationAddress | undefined;
+  if (!isHarness) {
+    if (live && worker.agent != null) {
+      if (isAgentUuid(worker.agent)) {
+        address = liveConversationAddress({ agent: worker.agent, alias: worker.alias ?? null });
+      } else if (worker.alias != null) {
+        const numeric = Number(worker.alias);
+        if (Number.isSafeInteger(numeric) && numeric > 0 && String(numeric) === worker.alias) {
+          address = numeric;
+        }
+      }
+    } else if (legacyId != null) {
+      address = legacyId;
+    }
+  }
   if (address == null) {
     return (
       <li>

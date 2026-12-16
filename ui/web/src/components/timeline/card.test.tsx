@@ -452,6 +452,7 @@ describe("CardHeader", () => {
 
   it.each([
     ["agent_code", { source: "shell:run", payload: "echo hi" }],
+    ["agent_code", { source: "run_command", payload: "{\"command\":\"pnpm test\"}" }],
     ["code_output", { payload: "line 1\nline 2" }],
     ["agent_reasoning", { payload: "thinking" }],
     ["agent_chat", { user_facing: false, payload: "internal note" }],

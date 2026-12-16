@@ -194,7 +194,7 @@ def _known_nodes_by_agent(
         if item.worker.agent is not None:
             _ = known.setdefault(item.worker.agent, item.worker.node)
     for row in entries.values():
-        for item in row.worker_observations or ():
+        for item in _host_observations(row):
             if item.worker.agent is not None:
                 _ = known.setdefault(item.worker.agent, item.worker.node)
     return known
@@ -282,7 +282,7 @@ async def _collect_local_children(
             row.agent,
             *(
                 item.worker.agent
-                for item in row.worker_observations or ()
+                for item in _host_observations(row)
                 if item.worker.agent is not None
             ),
         )
@@ -328,7 +328,7 @@ async def collect_roster(
     return entries, children, incomplete
 
 
-def _owner_observations(row: LiveOperatorAgent) -> tuple[WorkerObservation, ...]:
+def _host_observations(row: LiveOperatorAgent) -> tuple[WorkerObservation, ...]:
     if row.worker_observations is not None:
         return tuple(item for item in row.worker_observations if item.worker.node == row.node)
     return tuple(
@@ -345,7 +345,7 @@ def _worker_children(
     children: dict[UUID, dict[UUID, LiveSubagent]] = {}
     observations = (
         *local_children,
-        *(item for row in entries.values() for item in _owner_observations(row)),
+        *(item for row in entries.values() for item in _host_observations(row)),
     )
     for item in observations:
         child = item.worker
@@ -363,18 +363,22 @@ def _worker_children(
     return children
 
 
+def _is_active_worker(worker: LiveSubagent) -> bool:
+    return not worker.display_to_user and (
+        worker.status == "running"
+        or max(
+            worker.active_shells_count,
+            worker.active_schedules_count,
+            worker.active_workers_count,
+        )
+        > 0
+    )
+
+
 def _active_worker_ids(
     hidden: dict[UUID, LiveSubagent], parents: defaultdict[UUID, set[UUID]]
 ) -> set[UUID]:
-    active = {
-        agent
-        for agent, worker in hidden.items()
-        if worker.status == "running"
-        or max(
-            worker.active_shells_count, worker.active_schedules_count, worker.active_workers_count
-        )
-        > 0
-    }
+    active = {agent for agent, worker in hidden.items() if _is_active_worker(worker)}
     pending = list(active)
     while pending:
         for parent in parents[pending.pop()]:
@@ -440,11 +444,15 @@ def _visible_entry(
     if parent is not None and parent.agent != agent and parent.alias is not None:
         value["parent_alias"] = parent.alias
     platform_workers = active.get(agent, ())
-    harness_workers = tuple(child for child in row.subagents or () if child.source == "harness")
+    harness_workers = tuple(
+        child
+        for child in row.subagents or ()
+        if child.source == "harness" and _is_active_worker(child)
+    )
     workers = tuple(sorted((*platform_workers, *harness_workers), key=_worker_order, reverse=True))
     if workers:
         value["subagents"] = [child.model_dump(mode="json") for child in workers]
-    if agent in children or harness_workers:
+    if agent in children or harness_workers or value.get("active_workers_count") is not None:
         value["active_workers_count"] = len(workers)
     return value
 
