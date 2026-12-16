@@ -722,9 +722,6 @@ root = "base/events/live/tests"
 root = "base/events/notifications/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "base/events/signals/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "base/events/tests"
 
 [[tool.pyright.executionEnvironments]]
