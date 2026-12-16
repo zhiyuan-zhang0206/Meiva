@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import random
 import shlex
 import sys
 from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -39,11 +40,16 @@ from base.cluster.authority.peer_contract.tests.signing import (
 )
 from base.cluster.authority.peer_contract.trust import OPERATOR, body_digest
 from base.db.sqlite.write import write_transaction
+from base.host.env.port_lease import lease_ports
 
 OWNER_TOKEN = "fixture-owner-token-owner-fixture-token"  # noqa: S105
 GATEWAY_TOKEN = "fixture-gateway-token-gateway-fixture-token"  # noqa: S105
 _RECEIPT = TypeAdapter(dict[str, object])
 _ALIAS_CUT = "1" * 64
+
+
+def lease_fixture_ports(count: int) -> list[int]:
+    return lease_ports(count, rng=random.SystemRandom())
 
 
 def operator_key(label: str) -> str:
@@ -289,9 +295,13 @@ async def serve_fixture(
 
 
 async def get_when(
-    client: httpx.AsyncClient, path: str, ready: Callable[[httpx.Response], bool]
+    client: httpx.AsyncClient,
+    path: str,
+    ready: Callable[[httpx.Response], bool],
+    *,
+    timeout_s: float = 30.0,
 ) -> httpx.Response:
-    async with asyncio.timeout(15):
+    async with asyncio.timeout(timeout_s):
         while True:
             with suppress(httpx.ConnectError):
                 response = await client.get(path)

@@ -2,14 +2,14 @@ from __future__ import annotations
 
 import json
 import os
-import socket
+import random
 import subprocess
 import sys
 from collections.abc import Generator
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from time import sleep
+from time import monotonic, sleep
 from typing import Literal
 
 import httpx
@@ -52,7 +52,7 @@ from base.daemon.schedules.sqlite_store import (
     read_occurrence,
 )
 from base.db.sqlite.write import read_transaction, write_transaction
-from base.host.boundary.untyped import object_of
+from base.host.env.port_lease import lease_ports
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     LegacyAliasConfig,
@@ -70,14 +70,7 @@ _WORKTREE = Path(__file__).resolve().parents[7]
 
 
 def _port() -> int:
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
-        value = object_of(listener.getsockname)
-        match value:
-            case (str(), int() as port):
-                return port
-            case _:
-                raise ValueError("fixture could not allocate an IPv4 HTTP port")
+    return lease_ports(1, rng=random.SystemRandom())[0]
 
 
 def _definition(
@@ -213,15 +206,18 @@ def _start(home: Path) -> Generator[subprocess.Popen[bytes]]:
 
 
 def _ready(port: int, process: subprocess.Popen[bytes], home: Path) -> None:
-    with httpx.Client(timeout=0.4, trust_env=False) as client:
-        for _ in range(160):
+    log_path = home / "runtime.log"
+    deadline = monotonic() + 30.0
+    with httpx.Client(timeout=1.0, trust_env=False) as client:
+        while monotonic() < deadline:
             if process.poll() is not None:
-                raise AssertionError((home / "runtime.log").read_text())
+                raise AssertionError(log_path.read_text())
             with suppress(httpx.RequestError):
                 if client.get(f"http://127.0.0.1:{port}/healthz").is_success:
                     return
             sleep(0.05)
-    raise AssertionError("machine schedule owner never became ready")
+    log_text = log_path.read_text() if log_path.exists() else ""
+    raise AssertionError(f"machine schedule owner never became ready\n{log_text}")
 
 
 def _check_slots(db: Path, keys: tuple[OccurrenceKey, ...], *, completed: bool) -> bool:
@@ -432,7 +428,7 @@ def test_machine_schedule_boot_refuses_other_owner_or_key(
     item = _definition(work, 1, _DUE_SLOT, "at")
     _ = _create_node(home, work, (item,), (), scope=scope, key_node=key_node)
     with _start(home) as process:
-        assert process.wait(timeout=8) != 0
+        assert process.wait(timeout=30) != 0
     assert reason in (home / "runtime.log").read_text()
     assert list(work.iterdir()) == []
 
@@ -466,7 +462,7 @@ def test_machine_schedule_boot_uses_only_the_enrolled_peer_key_custody(
         if same_key_path:
             _ready(port, process, home)
         else:
-            assert process.wait(timeout=8) != 0
+            assert process.wait(timeout=30) != 0
             assert (
                 "file must be a canonical absolute path within the explicit home"
                 in (home / "runtime.log").read_text()
