@@ -17,17 +17,13 @@ default as `--root` — with shared diagnostics and exit codes, defaulting to th
 checkout. Move imports use the caller's Python
 environment; validation algorithms stay local.
 
-Each of these tools is an effect shell — it reads the checkout, the GitHub API or the
-database and prints — and `analysis/` owns what it decides: `references.py` finds the
+Each of these tools is an effect shell — it reads the checkout or the GitHub API
+and prints — and `analysis/` owns what it decides: `references.py` finds the
 references behind `where_used.py`, `report.py` groups and renders them, `moves.py` answers
 what a move leaves behind, `protection.py` states the branch-protection contract,
-`schema.py` diffs the DDL against the live columns, `reach.py` measures the impact graph, and `frozen.py` names
+`reach.py` measures the impact graph, and `frozen.py` names
 the history axes neither audit rewrites. `call_sites.py` keeps the same split one
 level up: `calls.py` decides whether a call can carry a parameter, and the shell decides
 nothing.
-
-`schema_drift.py` diffs a live database's public columns against `db/schema.sql`
-and classifies every difference:
-[Schema drift audit](schema-drift.md).
 
 Parent: [Scripts](../../docs/scripts.md).

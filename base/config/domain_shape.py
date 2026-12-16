@@ -17,7 +17,6 @@ if TYPE_CHECKING:
         SandboxSettings,
         ServiceSettings,
         ToUserSettings,
-        TransferSettings,
         WebSettings,
     )
     from base.host.env.dotenv_boot import EnvBootResult
@@ -39,7 +38,6 @@ class SettingsDomains:
     agent: AgentSettings
     web: WebSettings
     to_user: ToUserSettings
-    transfer: TransferSettings
     gateway: GatewaySettings
     daemon: DaemonSettings
     data_plane: DataPlaneSettings
