@@ -1,7 +1,4 @@
-exports = ["adversarial_batch.py", "adversarial_scenario.py", "adversarial_workers.py", "agent_directory.py", "c9_report.py", "debt_sweep.py", "dry_import_child.py", "entry.py", "memory_maintenance.py", "model_tracker.py", "self_evolution_scan.py", "self_evolution_weekly.py", "telemetry_event.py", "watch", "harness", "attention"]
-
-[loads]
-"dry_import_child.py" = ["schedules"]
+exports = ["adversarial_batch.py", "adversarial_scenario.py", "adversarial_workers.py", "agent_directory.py", "c9_report.py", "debt_sweep.py", "entry.py", "memory_maintenance.py", "model_tracker.py", "self_evolution_scan.py", "self_evolution_weekly.py", "telemetry_event.py", "watch", "harness", "attention"]
 
 [uses]
 "watch" = ["entry.py", "telemetry_event.py"]
@@ -17,5 +14,4 @@ exports = ["adversarial_batch.py", "adversarial_scenario.py", "adversarial_worke
 "self_evolution_weekly.py" = ["agent_directory.py"]
 
 [roots]
-"dry_import_child.py" = { kinds = ["pid"], why = "Dry-import child entry: main() reads the schedule source from standard input (sys.stdin), the one channel its parent writes to" }
 "entry.py" = { kinds = ["clock", "home", "random", "settings"], why = "Schedule process entry boots configuration before assembling its runtime; it resolves the account home and builds the random generator once, for the SDK context it binds; builds the process clock from SYSTEM_TIMERS; reads the cluster timezone every schedule fires in" }

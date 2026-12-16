@@ -38,7 +38,6 @@ directory. The manifest is the single expression of the built-in policy
 | `harness-cli-update` | cron `30 4 * * *` per machine | product | **enabled** |
 | `claude-auth-keepalive` | cron `10 0,6,12,18 * * *` per machine | product | **enabled** |
 | `attention-report` | cron `0 * * * *` | product | **enabled** |
-| `sched-dry-import-weekly` | cron `0 9 * * 1` | operator | disabled |
 | `log-cred-mask-monthly` | cron `0 10 15 * *` | operator | disabled |
 | `qa-keepalive` | every 600 s | operator | disabled |
 
