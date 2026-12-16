@@ -16,7 +16,7 @@ __all__ = [
 ]
 
 SERVICE_GROUPS = frozenset(
-    {"agent_runner", "backup", "derived", "desktop", "entrypoints", "supervision", "wake"}
+    {"agent_runner", "derived", "desktop", "entrypoints", "supervision", "wake"}
 )
 
 

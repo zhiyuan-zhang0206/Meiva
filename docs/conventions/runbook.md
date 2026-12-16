@@ -381,8 +381,7 @@ with the secret: a gateway home's birth mints and pins it; a home born earlier c
 `sha256(secret)`, pinned once, so every earlier logical backup keeps decrypting.
 **The pinned file is backup-critical material**: nothing re-derives it, and losing it
 makes every logical backup of the home unreadable; escrow a copy with the gateway's
-backup keys ([decision](../decisions/data/backup/2026-09-28-backup-passphrase-minted-at-birth.md),
-[passphrase](../../services/backup/artifact/docs/passphrase.md)).
+backup keys ([decision](../decisions/data/backup/2026-09-28-backup-passphrase-minted-at-birth.md)).
 
 **Provider API key rotation** — mint the new key in each console, then set it in
 the home's `$MEIVA_HOME/.env`. Each process reads that file when it boots, so a

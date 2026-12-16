@@ -9,7 +9,7 @@ def test_module_in_a_group_belongs_to_its_service_package() -> None:
     assert service_units.unit_of(["services", "wake", "heartbeat", "daemon"]) == (
         "services.wake.heartbeat"
     )
-    assert placement.unit_of("services.backup.dump") == "services.backup.dump"
+    assert placement.unit_of("services.wake.dump") == "services.wake.dump"
 
 
 def test_module_beside_the_groups_belongs_to_its_package() -> None:
@@ -23,7 +23,7 @@ def test_units_are_service_packages_not_groups(tmp_path: Path) -> None:
         "wake/heartbeat/daemon.py",
         "wake/tests/test_x.py",
         "wake/docs/wake.md",
-        "backup/dump.py",
+        "wake/dump.py",
         "external_bridge/cli.py",
         "docs/services.md",
         "pidfile.py",
@@ -32,7 +32,7 @@ def test_units_are_service_packages_not_groups(tmp_path: Path) -> None:
         (services / path).write_text("")
     assert service_units.build(services) == {
         "services.wake.heartbeat",
-        "services.backup.dump",
+        "services.wake.dump",
         "services.external_bridge",
         "services.pidfile",
     }

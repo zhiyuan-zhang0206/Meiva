@@ -1013,9 +1013,6 @@ root = "services/agent_runner/tests"
 root = "services/agent_runner/understanding/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "services/backup/artifact/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "services/derived/embeddinggemma/tests"
 
 [[tool.pyright.executionEnvironments]]
@@ -1295,11 +1292,6 @@ reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
 root = "services/agent_runner"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/backup"
 reportAny = "error"
 reportExplicitAny = "error"
 
