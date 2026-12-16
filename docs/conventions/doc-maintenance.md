@@ -139,7 +139,6 @@ paths:
 |---|---|
 | Agent lifecycle / crash-resurrect | `agent/docs/agent.md` |
 | SDK surface (`meiva/__init__.py`, new namespaces) | `meiva/docs/meiva.md` |
-| Gateway routes / SSE / auth | `gateway/docs/gateway.md` |
 | CLI commands / cluster lifecycle | `cli/docs/cli.md` |
 | Frontend | `ui/web/docs/web.md` |
 | Base library / LM providers / config / migrations | `base/docs/base.md` |

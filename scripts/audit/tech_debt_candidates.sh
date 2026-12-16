@@ -99,7 +99,6 @@ SCAN_ROOTS=(
   meiva_builtins/
   base/
   cli/
-  gateway/
   ops/
   services/
   schedules/
