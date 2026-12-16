@@ -253,21 +253,8 @@ def test_sink_opt_exception_without_active_exc_skips_garbage_payload(
 #
 # `_message_to_params` is pure: a record's level is the level the caller logged,
 # except psycopg's `query cancellation failed` line — a host-stall companion
-# whose emitted event is demoted to info (2026-10-03 triage #13). Predictable
-# side effects of an update window (slow pool acquires) keep their WARNING; the sink consults no deploy state and never reads the
-# database.
-
-
-def test_slow_acquire_warning_keeps_its_level(sink_logger: Logger) -> None:
-    """db_pool_acquire_slow stays WARNING in the events row — nothing rewrites it."""
-    sink_logger.warning(  # pyright: ignore[reportUnknownMemberType]
-        "[db pool] acquire took 2.0s (slow — Postgres under load)",
-        event="db_pool_acquire_slow",
-        name="ops",
-        elapsed=2.0,
-    )
-    _event, _agent_id, level, _payload = _last_event()
-    assert level == "warning"
+# whose emitted event is demoted to info (2026-10-03 triage #13). The sink
+# consults no deploy state and never reads the database.
 
 
 def test_host_stall_companion_demotes_only_its_emitted_event(sink_logger: Logger) -> None:

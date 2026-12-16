@@ -89,19 +89,7 @@ class HarnessCloseResidue(TypedDict):
     waited_ms: float
 
 
-class RecoveryBreakerActive(TypedDict):
-    count: int
-
-
 EVENTS: dict[str, EventSpec] = {
-    "recovery_breaker_active": telemetry_event(
-        "recovery_breaker_active",
-        "periodic fleet count of agents halted by the recovery "
-        "circuit breaker; emitted only while the count is positive",
-        payload=RecoveryBreakerActive,
-        tier="anomaly",
-        site='services/wake/delivery_watchdog/daemon.py:observe_recovery_halts telemetry.emit("telemetry", ...)',
-    ),
     # node / process lifecycle
     "node_enter": telemetry_event(
         "node_enter",

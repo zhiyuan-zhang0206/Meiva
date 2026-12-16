@@ -164,7 +164,6 @@ Application layer — the Loki event stream plus the LLM latency histogram:
 | `meiva-ops-sse-drop-backlog` | sse_drop + event_log_drop backlog | SUM(payload.n) in 10m > 100 (Loki unwrap); summary adds the distinct agent count | 5m | warning |
 | `meiva-ops-llm-latency-p95` | llm_usage latency p95 | histogram p95 in 10m > 60000 ms (Prometheus) | 10m | error |
 | `meiva-ops-delivery-stalled-backlog` | delivery_stalled fresh backlog | fresh (age_s<600) count in 10m > 50 (Loki); summary adds the distinct agent count | 5m | warning |
-| `meiva-ops-inbound-consumed-unknown` | inbound consumed without execution evidence | `inbound_consumed_unknown` count in 15m > 2 (Loki); summary adds the distinct agent count | 10m | warning |
 | `meiva-ops-events-freshness` | event stream stalled | no events in Loki for 5m (absent_over_time) | 5m | error |
 | `meiva-ops-gateway-metrics-silent` | gateway_latency heartbeat | no samples in Prometheus for 5m (absent_over_time) | 5m | error |
 | `meiva-ops-llm-billing-quota` | LLM key out of credit / quota | llm_provider_error with billing=true in 15m > 0 (Loki) | 0m | critical |
@@ -394,7 +393,6 @@ and trailing window carry the debounce. A condition that stops resolves itself w
 | `meiva-ops-agent-host-down` | `machine_agent_host_down` per machine (the ops server answers the probe, the agent host does not run; 2m window, so three consecutive passes) | 3m | error | nothing: the probe succeeded, so no offline rule and no `machine_probe_failed` saw it |
 | `meiva-ops-exec-child-boot-failed` | `exec_child_boot_failed` | 0s | warning | the exec child's direct post and 600s limit |
 | `meiva-ops-delivery-stalled` | `delivery_stalled` per agent | 1m | warning | the deploy-window hold and settle grace |
-| `meiva-ops-db-pool-acquire-slow` | `db_pool_acquire_slow` per machine (the agent host's shared pools; a borrow carries no agent) | 2m | warning | the per-host cooldown marker |
 | `meiva-ops-agy-input-binding-unproven` | `antigravity_input_binding_unproven` (10m) | 0m | warning | An input association lacked row proof, or unpublished input locations blocked a transfer. |
 | `meiva-ops-schedule-not-progressing` | `schedule_not_progressing` (10m) | 0m | warning | nothing: the schedule's own next-round deadline is the FIRST level of a stall, and only `schedule_stalled` (two hours later) ever had a rule (#6400) |
 | `meiva-ops-llm-turn-aborted` | `llm_turn_aborted` per agent (30m), excluding `cause=planned_restart` (an operator's stop or restart cut the turn) | 0m | warning | nothing: `llm_provider_error` matches only 429 and billing rejections, so every permanent 400/401/403/404/422 ended a turn unheard (#6400) |
