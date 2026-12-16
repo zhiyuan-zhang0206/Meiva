@@ -1,11 +1,9 @@
-exports = ["cluster", "cluster_status", "host_config.py", "pty_close_notices", "rpc_schemas", "tests"]
+exports = ["cluster_status", "host_config.py", "rpc_schemas", "tests"]
 
 [uses]
-"cluster" = ["rpc_schemas"]
 "cluster_status" = ["rpc_schemas"]
 "host_config.py" = ["rpc_schemas"]
-"pty_close_notices" = ["cluster_status", "rpc_schemas", "tests"]
-"tests" = ["cluster", "host_config.py", "rpc_schemas"]
+"tests" = ["host_config.py", "rpc_schemas"]
 
 [purity]
 "__init__.py" = "strict"
