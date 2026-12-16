@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
 from typing import Final
 
+from base.api_contracts.user_delivery import SetStepsRequest
 from base.host.boundary.json_values import is_object_dict, is_object_list
 
 MCP_INBOX_EVENT_NAME: Final[str] = "inbox.message_received"
@@ -216,6 +217,17 @@ def validate_work_steps(raw_steps: object) -> list[dict[str, object]]:
     if not is_object_list(raw_steps) or not raw_steps:
         raise ValueError("steps must be a non-empty array of work step objects")
     return [_validate_work_step(raw, index) for index, raw in enumerate(raw_steps)]
+
+
+def validate_set_steps(args: Mapping[str, object]) -> list[dict[str, object]]:
+    unknown = set(args) - {"steps"}
+    if unknown:
+        raise ValueError(f"Unknown set_steps argument keys: {sorted(unknown)}")
+    raw_steps = args.get("steps")
+    if not isinstance(raw_steps, list):
+        raise TypeError("steps must be a list of step objects")
+    req = SetStepsRequest.model_validate({"steps": raw_steps})
+    return [item.model_dump(mode="json") for item in req.steps]
 
 
 def validate_relative_memory_path(raw_path: str) -> str:

@@ -27,6 +27,7 @@ SyncKind = Literal[
     "external_chat_view",
     "external_subscription",
     "external_work_step",
+    "external_steps",
 ]
 
 MAX_OUTBOX_BATCH_LIMIT: Final[int] = 1000

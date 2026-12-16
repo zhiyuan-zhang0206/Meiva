@@ -11,6 +11,8 @@ import httpx
 from fastapi import FastAPI
 from pydantic import TypeAdapter
 
+from base.agents.to_user.steps.model import EMPTY_STEPS, AgentSteps, merge_step_timestamps
+from base.api_contracts.user_delivery import parse_steps_items
 from base.host.boundary.json_values import is_object_list
 from services.agent_runner.external_mcp import (
     AuthConfig,
@@ -147,6 +149,7 @@ class MemoryBackend:
         }
         self.next_schedule_id = 2
         self.work_steps: list[dict[str, object]] = []
+        self.steps_by_agent: dict[str, AgentSteps] = {}
 
     def _require_agent(self, agent_uuid: str) -> dict[str, object]:
         rec = self.agents_by_uuid.get(agent_uuid)
@@ -331,6 +334,23 @@ class MemoryBackend:
             for q in self.questions.values()
             if q["agent_uuid"] == agent_uuid and q["status"] == "open"
         ]
+
+    async def set_steps(
+        self, agent_uuid: str, steps: Sequence[Mapping[str, object]]
+    ) -> dict[str, object]:
+        rec = self._require_agent(agent_uuid)
+        parsed = parse_steps_items(list(steps))
+        now = self.hub.clock().astimezone(UTC)
+        previous = self.steps_by_agent.get(agent_uuid, EMPTY_STEPS)
+        merged = merge_step_timestamps(previous.steps, parsed, now=now)
+        updated = AgentSteps(steps=merged, updated_at=now)
+        self.steps_by_agent[agent_uuid] = updated
+        snapshot = updated.to_snapshot()
+        return {
+            "agent_alias": rec["alias"],
+            "agent_uuid": agent_uuid,
+            **snapshot.model_dump(mode="json"),
+        }
 
     async def report_work_steps(
         self,

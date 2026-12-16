@@ -157,6 +157,10 @@ over Streamable HTTP `/mcp`) register via `claim_identity` (receiving a stable
   - `ask` / `close_question` / `list_open_questions`: structured persistent
     questions (`text`, `single_select`, `multi_select`) in Meiva UI; answers
     return to `get_inbox` with `Re: question #<id>` blocks.
+  - `set_steps`: replaces (or clears with `[]`) the pinned user-facing progress
+    checklist shown above the Meiva UI composer (`AgentStepsSnapshot`); strictly
+    distinct from `report_work_steps` (which uploads L2 execution work-block
+    trace items).
   - `send_message`: agent-to-agent orchestration only (cluster or external
     peers) — never use `send_message` to reply to the human user.
 

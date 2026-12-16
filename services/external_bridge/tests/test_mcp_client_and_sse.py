@@ -72,6 +72,19 @@ async def test_mcp_client_rpc_roundtrip_and_tool_error() -> None:
                     },
                 },
             )
+        if tool_name == "set_steps":
+            return httpx.Response(
+                200,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": rpc_id,
+                    "result": {
+                        "content": [{"type": "text", "text": "{}"}],
+                        "structuredContent": {"steps": arg_dict["steps"], "max_visible_items": 6},
+                        "isError": False,
+                    },
+                },
+            )
         if tool_name == "report_work_steps":
             return httpx.Response(
                 200,
@@ -123,16 +136,22 @@ async def test_mcp_client_rpc_roundtrip_and_tool_error() -> None:
             turn_key="conv:abc:turn:1",
         )
         assert report == {"ok": True, "upserted": 1}
+        steps_res = await client.set_steps([{"title": "Phase 1", "status": "in_progress"}])
+        assert steps_res == {
+            "steps": [{"title": "Phase 1", "status": "in_progress"}],
+            "max_visible_items": 6,
+        }
         with pytest.raises(McpRpcError, match="unknown agent"):
             _ = await client.ack_inbox([7])
 
     assert session_hdr_seen[0] is None
-    assert session_hdr_seen[1:] == ["mcp-sess-1", "mcp-sess-1", "mcp-sess-1"]
-    assert client_hdr_seen == ["agy-bridge", "agy-bridge", "agy-bridge", "agy-bridge"]
+    assert session_hdr_seen[1:] == ["mcp-sess-1", "mcp-sess-1", "mcp-sess-1", "mcp-sess-1"]
+    assert client_hdr_seen == ["agy-bridge", "agy-bridge", "agy-bridge", "agy-bridge", "agy-bridge"]
     assert [name for name, _args in calls] == [
         "initialize",
         "get_inbox",
         "report_work_steps",
+        "set_steps",
         "ack_inbox",
     ]
 

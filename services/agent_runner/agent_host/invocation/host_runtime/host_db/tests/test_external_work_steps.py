@@ -55,7 +55,7 @@ def test_v4_to_v5_migration_and_work_steps_upsert_idempotent(tmp_path: Path) -> 
     db_path = state_dir / "host.db"
     _seed_v4_db(db_path)
 
-    assert HOST_SCHEMA_VERSION == 10
+    assert HOST_SCHEMA_VERSION == 11
     _ = ensure_host_db(state_dir, applied_at="2026-12-15T12:00:00Z")
 
     agent_uuid = str(UUID("0190a000-0000-7000-8000-000000009040"))
