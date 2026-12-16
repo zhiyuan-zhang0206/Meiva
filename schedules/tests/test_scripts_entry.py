@@ -33,11 +33,11 @@ _SCRIPTS = sorted(_SCHEDULES.glob("**/*-schedule.py"))
 # the day someone names one `...-schedule.py` by accident.
 def test_a_subpackage_module_that_is_not_an_entry_is_not_collected() -> None:
     collected = {path.name for path in _SCRIPTS}
-    helper = _SCHEDULES / "jobs" / "watch" / "runtime_invariant_watch.py"
+    helper = _SCHEDULES / "jobs" / "harness" / "harness_cli_update.py"
 
     assert helper.is_file()
     assert helper.name not in collected
-    assert "runtime-invariant-watch-schedule.py" in collected
+    assert "harness-cli-update-schedule.py" in collected
 
 
 def test_every_builtin_script_imports_from_a_materialized_copy(tmp_path: Path) -> None:

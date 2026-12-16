@@ -1,4 +1,4 @@
-exports = ["adversarial_cases.py", "adversarial_marker.py", "adversarial_scoreboard.py", "adversarial_spawn.py", "adversarial_workers.py", "c9_window.py", "debt_sweep_scan.py", "debt_sweep_worker.py", "directory_plan.py", "loop_plan.py", "scan_outcome.py", "schedule_identity.py", "tracker_report.py", "weekly_trigger.py", "watch", "harness"]
+exports = ["adversarial_cases.py", "adversarial_marker.py", "adversarial_scoreboard.py", "adversarial_spawn.py", "adversarial_workers.py", "c9_window.py", "debt_sweep_scan.py", "debt_sweep_worker.py", "directory_plan.py", "scan_outcome.py", "schedule_identity.py", "tracker_report.py", "weekly_trigger.py", "watch", "harness"]
 
 [purity]
 "__init__.py" = "strict"
@@ -11,7 +11,6 @@ exports = ["adversarial_cases.py", "adversarial_marker.py", "adversarial_scorebo
 "debt_sweep_scan.py" = "strict"
 "debt_sweep_worker.py" = "strict"
 "directory_plan.py" = "strict"
-"loop_plan.py" = "strict"
 "scan_outcome.py" = "strict"
 "schedule_identity.py" = "strict"
 "tracker_report.py" = "strict"

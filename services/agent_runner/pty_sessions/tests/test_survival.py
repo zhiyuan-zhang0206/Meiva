@@ -17,11 +17,9 @@ import time
 from pathlib import Path
 
 import psutil
-import psycopg
 import pytest
 
 from base.clock import SYSTEM_TIMERS
-from base.db.tests.identity_rows import create_agent
 from base.native_process.ownership import OwnedProcess
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from base.native_process.tests.fake_process_control import FakeProcessControl, Signalled
@@ -390,22 +388,11 @@ def test_the_sweep_never_reports_a_busy_session_whose_shell_is_still_running(
 
 
 def test_a_crashed_service_keeps_local_evidence_without_notifying_or_replaying(
-    pty_service: PtyServiceProcess, unit_home: Path, db_conn: psycopg.Connection, db_url: str
+    pty_service: PtyServiceProcess, unit_home: Path
 ) -> None:
-    """A real crash sweep preserves an old notice file and sends no owner message."""
-    owner = create_agent(db_conn)
-    with db_conn.cursor() as cur:
-        cur.execute(
-            "INSERT INTO agents_meta (id, spawner, status) VALUES (%s, 'user', 'running')",
-            (owner,),
-        )
-    db_conn.commit()
-    # A reachable database must not turn a sweep into an automatic notification.
-    (unit_home / ".env").write_text(
-        f"MEIVA_MACHINE_NAME=crash-box\nMEIVA_DB_URL={db_url}\nMEIVA_REDIS_URL={os.environ['MEIVA_REDIS_URL']}\n",
-        encoding="utf-8",
-    )
-    name = f"meiva-agent-{owner}-shell-7-crashed"
+    """A real crash sweep preserves an old notice file and stages no new notice for the owner."""
+    (unit_home / ".env").write_text("MEIVA_MACHINE_NAME=crash-box\n", encoding="utf-8")
+    name = "meiva-agent-321-shell-7-crashed"
     shell = jobs.start(name, unit_home, jobs.TERM_OK)
     output_until(name, "job-ready")
 
@@ -427,17 +414,6 @@ def test_a_crashed_service_keeps_local_evidence_without_notifying_or_replaying(
     assert client.request("ping", socket_path=service_socket())["pid"] == pty_service.pid
     assert old_journal.read_text() == old_content
     assert ledger.read(ledger_path(service_run())) == []
-
-    def inbounds() -> list[tuple[str, str]]:
-        with db_conn.cursor() as cur:
-            cur.execute(
-                "SELECT source, content FROM inbound_messages WHERE agent_id = %s", (owner,)
-            )
-            rows = cur.fetchall()
-        db_conn.commit()
-        return [(str(source), str(content)) for source, content in rows]
-
-    assert inbounds() == []
 
 
 def test_a_crash_sweep_with_an_unreachable_database_still_serves_new_sessions(

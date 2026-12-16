@@ -1,10 +1,6 @@
 exports = [
-    "agent_watch_rule.py",
     "keepalive_rule.py",
-    "runtime_invariant_rule.py",
 ]
 
 [purity]
-"agent_watch_rule.py" = "strict"
 "keepalive_rule.py" = "strict"
-"runtime_invariant_rule.py" = "strict"

@@ -23,7 +23,7 @@ _OLD_HIERARCHY = """\
 import time
 from datetime import UTC, datetime
 
-from schedules.jobs.catchup import fire_slot_once
+from base.daemon.schedules.sqlite_store import claim_occurrence
 from schedules.jobs.entry import cluster_timezone
 from base.daemon.schedules.watcher import next_fire
 
@@ -36,16 +36,11 @@ def _fire(_trigger):
 
 def main():
     nxt = next_fire(CRON, after=datetime.now(UTC), timezone=cluster_timezone())
-    fire_slot_once(nxt, None, fire=_fire)
+    claim_occurrence(None, nxt)
 """
 
-_NEW_HIERARCHY = (
-    _OLD_HIERARCHY.replace("def _fire(_trigger):", "def _fire(_slot, _trigger):")
-    .replace(
-        "fire_slot_once(nxt, None, fire=_fire)",
-        "fire_slot_once(db, nxt, None, fire=_fire, schedule_id=1)",
-    )
-    .replace("def main():\n", "def main():\n    db = None\n")
+_NEW_HIERARCHY = _OLD_HIERARCHY.replace(
+    "claim_occurrence(None, nxt)", "claim_occurrence(None, nxt, None, admitted_at=nxt)"
 )
 
 
@@ -56,7 +51,7 @@ def _check(script: str) -> str | None:
 def test_an_old_signature_call_is_red_where_the_import_alone_was_green() -> None:
     red = _check(_OLD_HIERARCHY)
     assert red is not None and red.startswith("call-signature:")
-    assert "fire_slot_once(): missing a required argument: 'payload'" in red
+    assert "claim_occurrence(): missing a required argument: 'custody'" in red
 
 
 def test_the_current_signature_is_green() -> None:
@@ -65,33 +60,38 @@ def test_the_current_signature_is_green() -> None:
 
 def test_the_attribute_form_and_an_alias_are_resolved() -> None:
     script = (
-        "import schedules.jobs.catchup as c\nimport schedules.jobs.catchup\n"
-        "c.fire_slot_once(1, fire=print)\n"
-        "schedules.jobs.catchup.fire_slot_once(1, 2, fire=print)\n"
+        "import base.daemon.schedules.sqlite_store as c\nimport base.daemon.schedules.sqlite_store\n"
+        "c.claim_occurrence(1)\n"
+        "base.daemon.schedules.sqlite_store.claim_occurrence(1, admitted_at=None)\n"
     )
     red = _check(script)
     assert red is not None
-    assert "L3 c.fire_slot_once()" in red and "L4 schedules.jobs.catchup.fire_slot_once()" in red
+    assert "L3 c.claim_occurrence()" in red
+    assert "L4 base.daemon.schedules.sqlite_store.claim_occurrence()" in red
 
 
 def test_an_unknown_keyword_is_red() -> None:
     red = _check(
-        "from schedules.jobs.catchup import fire_slot_once\nfire_slot_once(1, 2, 3, fire=print, schedule_id=1, nope=1)\n"
+        "from base.daemon.schedules.sqlite_store import claim_occurrence\n"
+        "claim_occurrence(1, 2, 3, admitted_at=None, nope=1)\n"
     )
     assert red is not None and "unexpected keyword argument 'nope'" in red
 
 
 def test_a_removed_module_attribute_is_red() -> None:
-    red = _check("import schedules.jobs.catchup\nschedules.jobs.catchup.gone_function(1)\n")
-    assert red is not None and "schedules.jobs.catchup has no `gone_function`" in red
+    red = _check(
+        "import base.daemon.schedules.sqlite_store\n"
+        "base.daemon.schedules.sqlite_store.gone_function(1)\n"
+    )
+    assert red is not None and "base.daemon.schedules.sqlite_store has no `gone_function`" in red
 
 
 @pytest.mark.parametrize(
     "script",
     [
-        "from schedules.jobs.catchup import fire_slot_once\n\na, k = (), {}\nfire_slot_once(*a, **k)\n",
-        "from schedules.jobs.catchup import fire_slot_once\n\ndef fire_slot_once(): ...\n\nfire_slot_once()\n",
-        "from schedules.jobs.catchup import fire_slot_once\n\ndef f(fire_slot_once):\n    fire_slot_once()\n",
+        "from base.daemon.schedules.sqlite_store import claim_occurrence\n\na, k = (), {}\nclaim_occurrence(*a, **k)\n",
+        "from base.daemon.schedules.sqlite_store import claim_occurrence\n\ndef claim_occurrence(): ...\n\nclaim_occurrence()\n",
+        "from base.daemon.schedules.sqlite_store import claim_occurrence\n\ndef f(claim_occurrence):\n    claim_occurrence()\n",
         "from base.db import Database\nfrom base.db.code_version_gate import ProcessDbGate\n"
         "def connect(gate: ProcessDbGate):\n"
         "    Database.from_settings(gate=gate).connect()\n",
@@ -129,7 +129,7 @@ def test_check_file_prints_the_call_signature_verdict(
         )
         == 1
     )
-    assert "CHECK-RED missing=call-signature:L17 fire_slot_once()" in capsys.readouterr().out
+    assert "CHECK-RED missing=call-signature:L17 claim_occurrence()" in capsys.readouterr().out
 
 
 def test_the_sweep_checks_agent_written_rows_like_built_in_ones(
@@ -337,7 +337,7 @@ def test_the_strict_module_decides_what_counts_as_repository_code(tmp_path: Path
     # red line reports the decision that broke instead of `False is not True`. Both wrong answers
     # are silent: a false True binds a signature that is not the one the script will call, a false
     # False stops binding a callee the guard exists to check.
-    assert is_repo(root / "schedules/jobs/catchup.py", root=root) is True, (
+    assert is_repo(root / "base/daemon/schedules/sqlite_store.py", root=root) is True, (
         "a file under the checkout is repository code; answering False drops the signature check "
         "for every call a schedule script makes into the repo, which is the drift this guard exists "
         "to catch (the 2026-10-03 class)"
@@ -356,7 +356,9 @@ def test_the_strict_module_decides_what_counts_as_repository_code(tmp_path: Path
         "functions at load time, so the static module is neither the name set nor the call "
         "contract; answering True red-flags valid SDK calls"
     )
-    assert is_repo(tmp_path / "elsewhere/schedules/jobs/catchup.py", root=root) is False, (
+    assert (
+        is_repo(tmp_path / "elsewhere/base/daemon/schedules/sqlite_store.py", root=root) is False
+    ), (
         "a file outside the checkout is not ours; answering True makes the verdict depend on what "
         "else the machine can import, so one script passes on one host and fails on another"
     )

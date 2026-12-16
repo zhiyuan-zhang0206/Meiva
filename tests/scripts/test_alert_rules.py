@@ -48,8 +48,6 @@ _EXPECTED_UIDS = {
     "meiva-ops-events-freshness",
     "meiva-ops-events-low-water",
     "meiva-ops-gateway-metrics-silent",
-    "meiva-ops-runtime-invariant-silent",
-    "meiva-ops-runtime-invariant-violated",
     "meiva-ops-root-health-stale",
     "meiva-ops-checkpoint-blobs-freshness",
     "meiva-ops-checkpoint-blobs-growth",
@@ -233,73 +231,6 @@ def test_gateway_metrics_silence_rule_uses_heartbeat_counter() -> None:
     assert rule["for"] == "5m"
     assert rule["noDataState"] == "OK"
     assert rule["execErrState"] == "OK"
-
-
-def _manifest_cron_interval_minutes(name: str) -> int:
-    manifest = json.loads(
-        (Path(__file__).resolve().parents[2] / "schedules/manifest.json").read_text(
-            encoding="utf-8"
-        )
-    )
-    (entry,) = [item for item in manifest["builtin_schedules"] if item["name"] == name]
-    interval = re.fullmatch(r"\*/(\d+) \* \* \* \*", entry["cron_expr"])
-    assert interval, f"{name}: cadence {entry['cron_expr']!r} is not a plain every-N-minutes cron"
-    return int(interval.group(1))
-
-
-def test_runtime_invariant_watch_silence_rule_fires_after_10m_for_10m_without_prior_guard() -> None:
-    rules = {r["uid"]: r for r in load_rules()}
-    rule = rules["meiva-ops-runtime-invariant-silent"]
-    (expr,) = rule_query_exprs(rule, "prometheus")
-    assert rule_query_exprs(rule, "loki") == []
-    metric = "meiva_runtime_invariant_watch_round_rounds_total"
-    window = re.fullmatch(rf"absent_over_time\({metric}\[(\d+)m\]\)", expr.strip())
-    assert window, expr
-    assert int(window.group(1)) == 2 * _manifest_cron_interval_minutes("runtime-invariant-watch")
-    assert "last_over_time" not in expr
-    assert threshold_params(rule) == [[0]]
-    assert rule["for"] == "10m"
-    assert rule["noDataState"] == "OK"
-    assert rule["execErrState"] == "OK"
-    assert rule["labels"] == {
-        "severity": "error",
-        "ruleUID": "meiva-ops-runtime-invariant-silent",
-        "metric": "runtime_invariant_watch_silence",
-        "team": "meiva-ops",
-    }
-
-
-def test_runtime_invariant_violation_rule_tracks_confirmed_active_gauges() -> None:
-    rules = {r["uid"]: r for r in load_rules()}
-    rule = rules["meiva-ops-runtime-invariant-violated"]
-    (expr,) = rule_query_exprs(rule, "prometheus")
-    assert rule_query_exprs(rule, "loki") == []
-    assert "count(" not in expr
-    for code, field in (
-        ("I4", "confirmed_i4_count"),
-        ("I6a", "confirmed_i6a_count"),
-        ("I6b", "confirmed_i6b_count"),
-        ("I7", "confirmed_i7_count"),
-    ):
-        metric = f"meiva_runtime_invariant_watch_round_{field}_ratio"
-        assert f"last_over_time({metric}[7m])" in expr
-        assert f'"invariant", "{code}"' in expr
-    assert "{{ $labels.invariant }}" in rule["annotations"]["summary"]
-    assert threshold_params(rule) == [[0]]
-    assert rule["for"] == "0m"
-    assert rule["labels"] == {
-        "severity": "error",
-        "ruleUID": "meiva-ops-runtime-invariant-violated",
-        "metric": "runtime_invariant_violation",
-        "team": "meiva-ops",
-    }
-    assert set(payload_keys("runtime_invariant_violation") or ()) >= {
-        "agent_id",
-        "invariant",
-        "subject",
-        "evidence",
-        "streak",
-    }
 
 
 def test_root_health_tick_staleness_tracks_each_recent_root_home() -> None:

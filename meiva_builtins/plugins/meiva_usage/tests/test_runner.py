@@ -2,13 +2,9 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Generator
-from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
-
-import psycopg
 
 from base.daemon.schedules.inputs import ScheduleInputs
 from base.native_process.loaded_commit import LoadedCommit
@@ -19,21 +15,19 @@ from meiva_builtins.plugins.meiva_usage.runner import (
     refresh_collector_once,
     run_collector_cycles,
 )
+from meiva_builtins.plugins.meiva_usage.tests.card_memory import MemoryCards
 from meiva_builtins.plugins.meiva_usage.types import CardReading
 
 
-class FakeDatabase:
-    def __init__(self, conn: psycopg.Connection[Any]) -> None:
-        self.conn = conn
-
-    @contextmanager
-    def write_transaction(self) -> Generator[psycopg.Connection[Any], None, None]:
-        yield self.conn
-        self.conn.commit()
+# meiva:note
+# The loop takes its card store as a parameter, so a schedule input's database handle is never
+# opened here; one that is opened fails the test.
+def _no_database() -> object:
+    raise AssertionError("the runner opened a database handle")
 
 
-def test_refresh_collector_once_success(db_conn: psycopg.Connection[Any], tmp_path: Path) -> None:
-    db = FakeDatabase(db_conn)
+def test_refresh_collector_once_success(tmp_path: Path) -> None:
+    cards = MemoryCards()
     collector = CollectorConfig(
         id="test-deepseek",
         label="DeepSeek Balance",
@@ -59,7 +53,7 @@ def test_refresh_collector_once_success(db_conn: psycopg.Connection[Any], tmp_pa
 
     readings = refresh_collector_once(
         collector,
-        db=cast(Any, db),
+        cards=cards,
         user_home=tmp_path,
         environ=environ,
         now=now,
@@ -71,21 +65,13 @@ def test_refresh_collector_once_success(db_conn: psycopg.Connection[Any], tmp_pa
     assert "42.50" in reading.value
     assert "USD" in reading.value
 
-    with db_conn.cursor() as cur:
-        cur.execute(
-            "SELECT value, detail, status, updated_at FROM plugin_stats WHERE plugin = %s AND id = %s",
-            ("meiva_usage", "test-deepseek"),
-        )
-        row = cur.fetchone()
-        assert row is not None
-        assert row[0] == reading.value
-        assert row[2] == "ok"
+    row = cards.row("test-deepseek")
+    assert row.value == reading.value
+    assert row.status == "ok"
 
 
-def test_refresh_collector_once_suppresses_fresh_failure(
-    db_conn: psycopg.Connection[Any], tmp_path: Path
-) -> None:
-    db = FakeDatabase(db_conn)
+def test_refresh_collector_once_suppresses_fresh_failure(tmp_path: Path) -> None:
+    cards = MemoryCards()
     collector = CollectorConfig(
         id="test-failing",
         label="Failing Collector",
@@ -96,20 +82,14 @@ def test_refresh_collector_once_suppresses_fresh_failure(
     environ = {"DEEPSEEK_API_KEY": "test-key-123"}
     now_fresh = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
 
-    with db_conn.cursor() as cur:
-        cur.execute(
-            "INSERT INTO plugin_stats (plugin, id, value, detail, status, updated_at, updated_by) "
-            "VALUES ('meiva_usage', 'test-failing', '$99.00', 'healthy', 'ok', %s, 'test')",
-            (now_fresh - timedelta(minutes=5),),
-        )
-    db_conn.commit()
+    cards.seed("test-failing", value="$99.00", updated_at=now_fresh - timedelta(minutes=5))
 
     def failing_fetch(req: HttpJsonRequest) -> dict[str, object]:
         raise RuntimeError("network down")
 
     readings = refresh_collector_once(
         collector,
-        db=cast(Any, db),
+        cards=cards,
         user_home=tmp_path,
         environ=environ,
         now=now_fresh,
@@ -121,20 +101,13 @@ def test_refresh_collector_once_suppresses_fresh_failure(
     assert reading.value == "$99.00"
     assert reading.status == "ok"
 
-    with db_conn.cursor() as cur:
-        cur.execute(
-            "SELECT value, status FROM plugin_stats WHERE plugin = 'meiva_usage' AND id = 'test-failing'"
-        )
-        row = cur.fetchone()
-        assert row is not None
-        assert row[0] == "$99.00"
-        assert row[1] == "ok"
+    row = cards.row("test-failing")
+    assert row.value == "$99.00"
+    assert row.status == "ok"
 
 
-def test_refresh_collector_once_writes_stale_failure(
-    db_conn: psycopg.Connection[Any], tmp_path: Path
-) -> None:
-    db = FakeDatabase(db_conn)
+def test_refresh_collector_once_writes_stale_failure(tmp_path: Path) -> None:
+    cards = MemoryCards()
     collector = CollectorConfig(
         id="test-stale",
         label="Stale Collector",
@@ -145,20 +118,14 @@ def test_refresh_collector_once_writes_stale_failure(
     environ = {"DEEPSEEK_API_KEY": "test-key-123"}
     now = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
 
-    with db_conn.cursor() as cur:
-        cur.execute(
-            "INSERT INTO plugin_stats (plugin, id, value, detail, status, updated_at, updated_by) "
-            "VALUES ('meiva_usage', 'test-stale', '$50.00', 'healthy', 'ok', %s, 'test')",
-            (now - timedelta(minutes=45),),
-        )
-    db_conn.commit()
+    cards.seed("test-stale", value="$50.00", updated_at=now - timedelta(minutes=45))
 
     def failing_fetch(req: HttpJsonRequest) -> dict[str, object]:
         raise RuntimeError("api rate limited")
 
     readings = refresh_collector_once(
         collector,
-        db=cast(Any, db),
+        cards=cards,
         user_home=tmp_path,
         environ=environ,
         now=now,
@@ -169,18 +136,13 @@ def test_refresh_collector_once_writes_stale_failure(
     assert reading.status == "error"
     assert "api rate limited" in reading.detail
 
-    with db_conn.cursor() as cur:
-        cur.execute(
-            "SELECT value, detail, status FROM plugin_stats WHERE plugin = 'meiva_usage' AND id = 'test-stale'"
-        )
-        row = cur.fetchone()
-        assert row is not None
-        assert row[0] == "$50.00"
-        assert row[2] == "error"
+    row = cards.row("test-stale")
+    assert row.value == "$50.00"
+    assert row.status == "error"
 
 
-def test_run_from_schedule_single_cycle(db_conn: psycopg.Connection[Any], tmp_path: Path) -> None:
-    db = FakeDatabase(db_conn)
+def test_run_from_schedule_single_cycle(tmp_path: Path) -> None:
+    cards = MemoryCards()
     collector = CollectorConfig(
         id="scheduled-coll",
         label="Scheduled Collector",
@@ -199,7 +161,7 @@ def test_run_from_schedule_single_cycle(db_conn: psycopg.Connection[Any], tmp_pa
             return "office-air"
 
     inputs = ScheduleInputs(
-        database=cast(Any, lambda: db),
+        database=cast(Any, _no_database),
         producer=cast(Any, lambda: None),
         image=LoadedCommit(source_root=tmp_path, sha="test-sha"),
         machine=cast(Any, FakeMachine()),
@@ -228,29 +190,22 @@ def test_run_from_schedule_single_cycle(db_conn: psycopg.Connection[Any], tmp_pa
         inputs,
         refresh=refresh_collector_once,
         sleep=time.sleep,
+        cards=cards,
         collector_id="scheduled-coll",
         stop_after_cycles=1,
         environ=environ,
         http_fetch=mock_fetch,
     )
 
-    with db_conn.cursor() as cur:
-        cur.execute(
-            "SELECT id, updated_by, value, status FROM plugin_stats WHERE plugin = 'meiva_usage' AND id = 'scheduled-coll'"
-        )
-        row = cur.fetchone()
-        assert row is not None
-        assert row[0] == "scheduled-coll"
-        assert row[1] == "office-air"
-        assert "88.00" in row[2]
-        assert "USD" in row[2]
-        assert row[3] == "ok"
+    row = cards.row("scheduled-coll")
+    assert row.updated_by == "office-air"
+    assert "88.00" in row.value
+    assert "USD" in row.value
+    assert row.status == "ok"
 
 
-def test_run_from_schedule_split_runner_cluster_projection(
-    db_conn: psycopg.Connection[Any], tmp_path: Path
-) -> None:
-    db = FakeDatabase(db_conn)
+def test_run_from_schedule_split_runner_cluster_projection(tmp_path: Path) -> None:
+    cards = MemoryCards()
     collector = CollectorConfig(
         id="split-coll",
         label="Split Collector",
@@ -269,7 +224,7 @@ def test_run_from_schedule_split_runner_cluster_projection(
             return "split-runner-01"
 
     inputs = ScheduleInputs(
-        database=cast(Any, lambda: db),
+        database=cast(Any, _no_database),
         producer=cast(Any, lambda: None),
         image=LoadedCommit(source_root=tmp_path, sha="test-sha"),
         machine=cast(Any, FakeMachine()),
@@ -304,23 +259,18 @@ def test_run_from_schedule_split_runner_cluster_projection(
         inputs,
         refresh=refresh_collector_once,
         sleep=time.sleep,
+        cards=cards,
         collector_id="split-coll",
         stop_after_cycles=1,
         environ=environ,
         http_fetch=mock_fetch,
     )
 
-    with db_conn.cursor() as cur:
-        cur.execute(
-            "SELECT id, updated_by, value, status FROM plugin_stats WHERE plugin = 'meiva_usage' AND id = 'split-coll'"
-        )
-        row = cur.fetchone()
-        assert row is not None
-        assert row[0] == "split-coll"
-        assert row[1] == "split-runner-01"
-        assert "55.00" in row[2]
-        assert "USD" in row[2]
-        assert row[3] == "ok"
+    row = cards.row("split-coll")
+    assert row.updated_by == "split-runner-01"
+    assert "55.00" in row.value
+    assert "USD" in row.value
+    assert row.status == "ok"
 
 
 def test_schedules_face_filtering_and_fingerprint() -> None:
@@ -373,8 +323,8 @@ def test_schedules_face_filtering_and_fingerprint() -> None:
     assert script1 != script2
 
 
-def test_refresh_collector_once_openai(db_conn: psycopg.Connection[Any], tmp_path: Path) -> None:
-    db = FakeDatabase(db_conn)
+def test_refresh_collector_once_openai(tmp_path: Path) -> None:
+    cards = MemoryCards()
     collector = CollectorConfig(
         id="test-openai",
         label="OpenAI Spend",
@@ -401,7 +351,7 @@ def test_refresh_collector_once_openai(db_conn: psycopg.Connection[Any], tmp_pat
 
     readings = refresh_collector_once(
         collector,
-        db=cast(Any, db),
+        cards=cards,
         user_home=tmp_path,
         environ=environ,
         now=now,
@@ -413,19 +363,13 @@ def test_refresh_collector_once_openai(db_conn: psycopg.Connection[Any], tmp_pat
     assert reading.value == "$87.50 left"
     assert "spent $12.50 since 2026-10-15" in reading.detail
 
-    with db_conn.cursor() as cur:
-        cur.execute(
-            "SELECT value, detail, status, updated_at FROM plugin_stats WHERE plugin = %s AND id = %s",
-            ("meiva_usage", "test-openai"),
-        )
-        row = cur.fetchone()
-        assert row is not None
-        assert row[0] == "$87.50 left"
-        assert row[2] == "ok"
+    row = cards.row("test-openai")
+    assert row.value == "$87.50 left"
+    assert row.status == "ok"
 
 
-def test_refresh_collector_once_anthropic(db_conn: psycopg.Connection[Any], tmp_path: Path) -> None:
-    db = FakeDatabase(db_conn)
+def test_refresh_collector_once_anthropic(tmp_path: Path) -> None:
+    cards = MemoryCards()
     collector = CollectorConfig(
         id="test-anthropic",
         label="Anthropic Costs",
@@ -449,7 +393,7 @@ def test_refresh_collector_once_anthropic(db_conn: psycopg.Connection[Any], tmp_
 
     readings = refresh_collector_once(
         collector,
-        db=cast(Any, db),
+        cards=cards,
         user_home=tmp_path,
         environ=environ,
         now=now,
@@ -461,25 +405,17 @@ def test_refresh_collector_once_anthropic(db_conn: psycopg.Connection[Any], tmp_
     assert reading.value == "$34.50 (30d)"
     assert "today $34.50 · 30d $34.50" in reading.detail
 
-    with db_conn.cursor() as cur:
-        cur.execute(
-            "SELECT value, detail, status, updated_at FROM plugin_stats WHERE plugin = %s AND id = %s",
-            ("meiva_usage", "test-anthropic"),
-        )
-        row = cur.fetchone()
-        assert row is not None
-        assert row[0] == "$34.50 (30d)"
-        assert row[2] == "ok"
+    row = cards.row("test-anthropic")
+    assert row.value == "$34.50 (30d)"
+    assert row.status == "ok"
 
 
 def test_run_from_schedule_emits_one_cycle_event_in_both_outcomes(
-    db_conn: psycopg.Connection[Any],
-    tmp_path: Path,
-    emitted_events: EmittedEvents,
+    tmp_path: Path, emitted_events: EmittedEvents
 ) -> None:
     from meiva_builtins.plugins.meiva_usage import runner as runner_mod
 
-    db = FakeDatabase(db_conn)
+    cards = MemoryCards()
     collector = CollectorConfig(
         id="scheduled-coll",
         label="Scheduled Collector",
@@ -498,7 +434,7 @@ def test_run_from_schedule_emits_one_cycle_event_in_both_outcomes(
             return "office-air"
 
     inputs = ScheduleInputs(
-        database=cast(Any, lambda: db),
+        database=cast(Any, _no_database),
         producer=cast(Any, lambda: None),
         image=LoadedCommit(source_root=tmp_path, sha="test-sha"),
         machine=cast(Any, FakeMachine()),
@@ -534,6 +470,7 @@ def test_run_from_schedule_emits_one_cycle_event_in_both_outcomes(
         inputs,
         refresh=flaky_refresh,
         sleep=_no_sleep,
+        cards=cards,
         collector_id="scheduled-coll",
         stop_after_cycles=2,
         environ={"DEEPSEEK_API_KEY": "test-key-123", "MEIVA_MACHINE_SERVE_GATEWAY": "true"},

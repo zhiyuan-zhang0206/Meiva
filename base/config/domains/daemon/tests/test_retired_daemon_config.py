@@ -4,7 +4,8 @@ from base.config.domains.daemon.settings import DaemonSettings
 
 # meiva:note
 # The settings of the retired delivery-watchdog daemon and of the retired upkeep
-# daemons (events-maintenance, TTL reaper) are deleted. A host whose `.env` still sets their
+# daemons (events-maintenance, TTL reaper) are deleted, and so are the settings of the retired
+# runtime-invariant-watch schedule, whose Postgres tables the host runtime does not have. A host whose `.env` still sets their
 # keys must start: every retired key is inert, not an alias, so the domain neither fails
 # validation on it nor carries it as a field.
 _RETIRED = {
@@ -19,6 +20,20 @@ _RETIRED = {
     "ttl_reaper_poll_interval_seconds": "MEIVA_TTL_REAPER_POLL_INTERVAL_SECONDS",
     "schedule_fire_log_retention_days": "MEIVA_SCHEDULE_FIRE_LOG_RETENTION_DAYS",
     "schedule_fire_log_cleanup_interval_seconds": "MEIVA_SCHEDULE_FIRE_LOG_CLEANUP_INTERVAL_SECONDS",
+    "runtime_invariant_watch_idle_grace_seconds": "MEIVA_RUNTIME_INVARIANT_WATCH_IDLE_GRACE_SECONDS",
+    "runtime_invariant_watch_confirm_rounds": "MEIVA_RUNTIME_INVARIANT_WATCH_CONFIRM_ROUNDS",
+    "runtime_invariant_watch_max_alerts_per_message": (
+        "MEIVA_RUNTIME_INVARIANT_WATCH_MAX_ALERTS_PER_MESSAGE"
+    ),
+    "runtime_invariant_watch_acked_check_window": "MEIVA_RUNTIME_INVARIANT_WATCH_ACKED_CHECK_WINDOW",
+    "runtime_invariant_watch_max_delivery_attempts": (
+        "MEIVA_RUNTIME_INVARIANT_WATCH_MAX_DELIVERY_ATTEMPTS"
+    ),
+    "runtime_invariant_watch_send_timeout_seconds": (
+        "MEIVA_RUNTIME_INVARIANT_WATCH_SEND_TIMEOUT_SECONDS"
+    ),
+    "runtime_invariant_watch_lead_agent_id": "MEIVA_RUNTIME_INVARIANT_LEAD_AGENT",
+    "runtime_invariant_watch_ops_agent_id": "MEIVA_RUNTIME_INVARIANT_OPS_AGENT",
 }
 
 

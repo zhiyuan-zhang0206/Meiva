@@ -5,7 +5,6 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-import psycopg
 import pytest
 
 import meiva
@@ -192,13 +191,6 @@ def test_core_spawn_owns_the_label_keyword():
     importlib.reload(meiva.agents)
     assert meiva.agents.spawn.__module__ == "meiva.agents"
     assert "label" in inspect.signature(meiva.agents.spawn).parameters
-
-
-def _label_of(db_conn: psycopg.Connection, agent_id: int) -> str | None:
-    with db_conn.cursor() as cur:
-        cur.execute("SELECT label FROM agents WHERE id=%s", (agent_id,))
-        row = cur.fetchone()
-    return None if row is None else row[0]
 
 
 def test_plugin_keeps_core_ask_without_legacy_notice_members(load_activity_plugin: None):

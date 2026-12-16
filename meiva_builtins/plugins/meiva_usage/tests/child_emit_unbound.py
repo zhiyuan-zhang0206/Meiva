@@ -15,6 +15,7 @@ from base.log import logger
 from base.native_process.loaded_commit import LoadedCommit
 from meiva_builtins.plugins.meiva_usage.default_config import CollectorConfig, UsageConfig
 from meiva_builtins.plugins.meiva_usage.runner import run_collector_cycles
+from meiva_builtins.plugins.meiva_usage.tests.card_memory import MemoryCards
 from meiva_builtins.plugins.meiva_usage.types import CardReading
 
 COLLECTOR_ID = "scheduled-collector"
@@ -82,6 +83,7 @@ try:
         inputs,
         refresh=_no_refresh,
         sleep=_no_sleep,
+        cards=MemoryCards(),
         collector_id=COLLECTOR_ID,
         stop_after_cycles=2,
         environ={"DEEPSEEK_API_KEY": "test-key-123"},

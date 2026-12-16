@@ -10,7 +10,11 @@ from base.agents.inbox.attention.model import QuietHours
 from base.clock import Clock
 from base.config import settings
 from base.paths.home import resolve_meiva_home
-from schedules.jobs.attention.attention_report import PROCESS_NAME, report_round
+from schedules.jobs.attention.attention_report import (
+    PROCESS_NAME,
+    read_host_attention,
+    report_round,
+)
 from schedules.jobs.entry import open_schedule_entry
 from schedules.plans.schedule_identity import parse_scheduled_for
 
@@ -18,7 +22,7 @@ if __name__ == "__main__":
     home = resolve_meiva_home()
     with open_schedule_entry(
         globals().get("MEIVA_SCHEDULE_INPUTS"), home=home, process=PROCESS_NAME
-    ) as inputs:
+    ):
         clock = Clock.from_settings()
         daemon = settings.daemon
         quiet = QuietHours(
@@ -31,13 +35,12 @@ if __name__ == "__main__":
             if "--once" in sys.argv
             else parse_scheduled_for(os.environ.get("MEIVA_SCHEDULED_FOR"))
         )
-        database = inputs.database()
         print(
             report_round(
                 now=slot,
                 quiet=quiet,
                 recipients=tuple(daemon.attention_report_agents),
-                connect=database.connect,
+                read=lambda since, until: read_host_attention(home, since=since, until=until),
                 send=meiva.agents.send_message,
             )
         )

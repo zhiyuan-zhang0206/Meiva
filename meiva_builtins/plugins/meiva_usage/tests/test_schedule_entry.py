@@ -18,6 +18,7 @@ from base.native_process.loaded_commit import LoadedCommit
 from base.telemetry.tests.capture.event_capture import EmittedEvents
 from meiva_builtins.plugins.meiva_usage.default_config import CollectorConfig, UsageConfig
 from meiva_builtins.plugins.meiva_usage.runner import run_collector_cycles
+from meiva_builtins.plugins.meiva_usage.tests.card_memory import MemoryCards
 from meiva_builtins.plugins.meiva_usage.types import CardReading
 
 
@@ -65,6 +66,7 @@ def _run_two_noop_cycles(inputs: ScheduleInputs) -> None:
         inputs,
         refresh=_no_refresh,
         sleep=_no_sleep,
+        cards=MemoryCards(),
         collector_id="scheduled-collector",
         stop_after_cycles=2,
         environ={"DEEPSEEK_API_KEY": "test-key-123"},

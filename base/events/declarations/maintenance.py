@@ -107,19 +107,6 @@ class UnderstandingLeafOutOfOrder(TypedDict):
 
 
 # meiva:note
-# One agent-watch round: the duties judged, how many were silent, how many messages the ladder sent,
-# and how many readings the host could not take. `blind` is a reading that was not available, never
-# a duty that was healthy; a round that emitted nothing is indistinguishable from a round that
-# judged nothing, which is why this name is declared rather than left to the round's own log line.
-# meiva:link base/events/docs/maintenance-payloads.md
-class AgentWatchRound(TypedDict):
-    watched: int
-    silent: int
-    sent: int
-    blind: int
-
-
-# meiva:note
 # One external harness CLI convergence round: status ("ok" | "failed" | "skipped"),
 # count of updated CLIs, count of failed CLIs, reason (when skipped), and list of CLI outcomes.
 # meiva:link base/events/docs/maintenance-payloads.md
@@ -152,46 +139,6 @@ class RetryableScan(TypedDict):
     skipped: int
 
 
-class RuntimeInvariantWatchRound(TypedDict):
-    rounds: int
-    checked_streams: int
-    active_violations: int
-    confirmed_i4_count: int
-    confirmed_i6a_count: int
-    confirmed_i6b_count: int
-    confirmed_i7_count: int
-    i4_count: int
-    i6a_count: int
-    i6b_count: int
-    i7_count: int
-    confirmed_new: int
-    delivery_exhausted: int
-    notified: int
-    notify_failures: int
-
-
-class RuntimeInvariantViolation(TypedDict):
-    agent_id: int
-    invariant: Literal["I4", "I6a", "I6b", "I7"]
-    subject: str
-    evidence: str
-    streak: int
-
-
-class RuntimeInvariantStateReset(TypedDict):
-    reason: Literal["missing", "corrupt"]
-    checked_streams: int
-    live_violations: int
-
-
-class RuntimeInvariantDeliveryExhausted(TypedDict):
-    agent_id: int
-    invariant: Literal["I4", "I6a", "I6b", "I7"]
-    subject: str
-    target_agent_id: int
-    attempts: int
-
-
 class PluginCollectorCycle(TypedDict):
     collector: str
     outcome: Literal["ok", "failed", "rate_limited"]
@@ -216,12 +163,6 @@ EVENTS: dict[str, EventSpec] = {
         payload=ClaudeAuthKeepaliveRound,
         site="schedules/jobs/harness/claude_auth_keepalive.py:execute_round (via emit_system_event)",
     ),
-    "agent_watch_round": telemetry_event(
-        "agent_watch_round",
-        "one agent-watch round — duties judged, silent, woken, and unreadable",
-        payload=AgentWatchRound,
-        site="schedules/jobs/watch/agent_watch.py:run_round (via emit_system_event)",
-    ),
     "ci_usage_daily": telemetry_event(
         "ci_usage_daily",
         "daily CI-minute reconciliation totals (C9)",
@@ -233,33 +174,6 @@ EVENTS: dict[str, EventSpec] = {
         "oldest pending age and item failures isolated in a bounded scan",
         payload=RetryableScan,
         site="base/telemetry/scan_metrics.py:report_scan",
-    ),
-    "runtime_invariant_watch_round": telemetry_event(
-        "runtime_invariant_watch_round",
-        "one runtime-invariant-watch round — heartbeat plus active and newly confirmed I4/I6a/I6b/I7 counts",
-        payload=RuntimeInvariantWatchRound,
-        site="schedules/jobs/watch/runtime_invariant_watch.py:run_round (via emit_system_event)",
-    ),
-    "runtime_invariant_violation": telemetry_event(
-        "runtime_invariant_violation",
-        "confirmed Runtime Protocol invariant violation (I4, I6a, I6b, or I7) for one agent",
-        payload=RuntimeInvariantViolation,
-        tier="anomaly",
-        site="schedules/jobs/watch/runtime_invariant_watch.py:run_round (via emit_system_event)",
-    ),
-    "runtime_invariant_state_reset": telemetry_event(
-        "runtime_invariant_state_reset",
-        "runtime-invariant-watch state file was missing (info) or corrupt (warning) and initialized/reset",
-        payload=RuntimeInvariantStateReset,
-        tier="anomaly",
-        site="schedules/jobs/watch/runtime_invariant_watch.py:_deliver_round (via emit_system_event)",
-    ),
-    "runtime_invariant_delivery_exhausted": telemetry_event(
-        "runtime_invariant_delivery_exhausted",
-        "runtime-invariant-watch hit the cumulative failed delivery threshold for a confirmed violation and recipient (one-shot error; retries continue until delivered)",
-        payload=RuntimeInvariantDeliveryExhausted,
-        tier="anomaly",
-        site="schedules/jobs/watch/runtime_invariant_watch.py:_deliver_round (via emit_system_event)",
     ),
     "debt_sweep_daily": telemetry_event(
         "debt_sweep_daily",

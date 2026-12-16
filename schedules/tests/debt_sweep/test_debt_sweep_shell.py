@@ -14,11 +14,9 @@ import os
 import subprocess
 import sys
 from datetime import UTC, datetime
-from functools import partial
 from pathlib import Path
 from typing import Literal
 
-import psycopg
 import pytest
 
 from base.agents.context import MeivaContext
@@ -31,7 +29,6 @@ from base.telemetry.tests.capture.event_capture import EmittedEvents
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
 from meiva.gateway_client import use_client
 from schedules.jobs.agent_directory import AgentDispatch
-from schedules.jobs.catchup import Fired, fire_slot_once
 from schedules.jobs.debt_sweep import (
     DebtSweep,
     SweepDone,
@@ -43,7 +40,6 @@ from schedules.jobs.debt_sweep import (
 from schedules.plans.debt_sweep_scan import ScanExited, ScanUnrunnable
 from schedules.plans.directory_plan import ReportRecipient
 from schedules.tests.support.gateway_directory import AgentRowSpec, DirectoryPage, serve_gateway
-from schedules.tests.support.schedule_support import claimed_slots, insert_schedule
 
 pytestmark = pytest.mark.usefixtures("sdk_model_owner")
 
@@ -52,6 +48,13 @@ _SCRIPT = _SCHEDULES / "debt-sweep-daily-schedule.py"
 _SLOT = datetime(2026, 9, 21, 22, 30, tzinfo=UTC)
 _LABEL = "debt-sweep-daily"
 _LEAD = ReportRecipient("debt-sweep-daily", "MEIVA_DEBT_SWEEP_REPORT_AGENT", "lead", 17)
+
+
+# meiva:note
+# The shell never opens the database: a schedule on the host runtime has no Postgres to lend, so
+# the inputs hand it a database that fails the test if anything asks for one.
+def _no_database() -> Database:
+    raise AssertionError("this schedule must not open the database")
 
 
 def _repo(tmp_path: Path, script_body: str) -> Path:
@@ -168,10 +171,8 @@ def test_a_failed_scan_still_wakes_the_worker_with_the_failure_in_the_prompt(
     assert spawn.body["label"] == _LABEL
 
 
-def test_a_failed_sweep_wakes_the_p0_lead_and_the_claim_stays(
+def test_a_failed_sweep_wakes_the_p0_lead(
     sdk_environment: MeivaContext,
-    db_conn: psycopg.Connection,
-    database: Database,
     machine_identity: MachineIdentityReader,
     emitted_events: EmittedEvents,
     tmp_path: Path,
@@ -180,27 +181,21 @@ def test_a_failed_sweep_wakes_the_p0_lead_and_the_claim_stays(
     repo = _repo(tmp_path, _EVIDENCE)
     job = _job(tmp_path, repo)
     inputs = ScheduleInputs(
-        lambda: database,
+        _no_database,
         emitted_events.producer,
         LoadedCommit(repo, None),
         machine=machine_identity,
         home=tmp_path / ".meiva",
     )
-    schedule_id = insert_schedule(db_conn, name="debt-sweep-failure", created_at=_SLOT)
     page = DirectoryPage(_LABEL, None, (), None)
-    fire = partial(sweep_day, job=job, recipient=_LEAD, inputs=inputs)
 
     with (
         serve_gateway((page,), refuse=frozenset({"/api/keyed/v1/agents"})) as gateway,
         gateway.client() as client,
         use_client(client),
     ):
-        fired = fire_slot_once(database, _SLOT, None, schedule_id=schedule_id, fire=fire)
-        retried = fire_slot_once(database, _SLOT, None, schedule_id=schedule_id, fire=fire)
+        sweep_day(_SLOT, None, job=job, recipient=_LEAD, inputs=inputs)
 
-    assert fired == Fired(_SLOT, None)
-    assert retried is None
-    assert claimed_slots(db_conn, schedule_id) == [_SLOT]
     [message] = [request for request in gateway.requests if request.path.endswith("/messages")]
     assert message.path == "/api/agents/17/messages"
     content = str(message.body["content"])
@@ -213,7 +208,6 @@ def test_a_failed_sweep_wakes_the_p0_lead_and_the_claim_stays(
 
 def test_a_p0_lead_that_cannot_be_reached_is_an_error_not_a_silent_failure(
     sdk_environment: MeivaContext,
-    database: Database,
     machine_identity: MachineIdentityReader,
     emitted_events: EmittedEvents,
     tmp_path: Path,
@@ -221,7 +215,7 @@ def test_a_p0_lead_that_cannot_be_reached_is_an_error_not_a_silent_failure(
 ) -> None:
     job = _job(tmp_path, _repo(tmp_path, _EVIDENCE))
     inputs = ScheduleInputs(
-        lambda: database,
+        _no_database,
         emitted_events.producer,
         LoadedCommit(tmp_path, None),
         machine=machine_identity,

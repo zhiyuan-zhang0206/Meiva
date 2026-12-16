@@ -6,14 +6,12 @@ from pydantic_core import PydanticCustomError
 from base.config.base import EnvSettings
 from base.config.domains.daemon.attention_fields import AttentionFields
 from base.config.domains.daemon.personal_dream_fields import PersonalDreamFields
-from base.config.domains.daemon.runtime_invariant_watch_fields import RuntimeInvariantWatchFields
 from base.config.domains.daemon.workspace_hygiene_fields import WorkspaceHygieneFields
 
 
 class DaemonSettings(
     AttentionFields,
     PersonalDreamFields,
-    RuntimeInvariantWatchFields,
     WorkspaceHygieneFields,
     EnvSettings,
 ):

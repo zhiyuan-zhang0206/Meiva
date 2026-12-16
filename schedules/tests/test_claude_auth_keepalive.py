@@ -37,6 +37,14 @@ from schedules.plans.harness.claude_keepalive import (
 )
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+# meiva:note
+# These rounds never open the database their schedule inputs could lend; one that does fails here.
+def _no_database() -> Database:
+    raise AssertionError("the round opened a database handle")
+
+
 _SLOT = datetime(2026, 11, 10, 5, 10, tzinfo=UTC)
 _CLAUDE = "/fake/bin/claude"
 _FAKE_KEY = "sk-ant-oat01-ABCDEFGHIJKLMNOP"
@@ -229,13 +237,12 @@ _LOGGED_OUT = CommandResult(1, '{"loggedIn": false}', "")
 
 
 def _inputs(
-    database: Database,
     machine_identity: MachineIdentityReader,
     emitted_events: EmittedEvents,
     tmp_path: Path,
 ) -> ScheduleInputs:
     return ScheduleInputs(
-        lambda: database,
+        _no_database,
         emitted_events.producer,
         LoadedCommit(_REPO_ROOT, None),
         machine=machine_identity,
@@ -264,7 +271,6 @@ def _run(
 
 
 def test_a_healthy_round_runs_the_status_check_then_one_keepalive(
-    database: Database,
     machine_identity: MachineIdentityReader,
     emitted_events: EmittedEvents,
     tmp_path: Path,
@@ -272,7 +278,7 @@ def test_a_healthy_round_runs_the_status_check_then_one_keepalive(
 ) -> None:
     calls = _Calls([_LOGGED_IN, CommandResult(0, "ok", "")])
     _run(
-        _inputs(database, machine_identity, emitted_events, tmp_path),
+        _inputs(machine_identity, emitted_events, tmp_path),
         tmp_path,
         production=True,
         locate=_locate_found,
@@ -292,7 +298,6 @@ def test_a_healthy_round_runs_the_status_check_then_one_keepalive(
 
 
 def test_credential_variables_never_reach_either_child_and_cwd_is_neutral(
-    database: Database,
     machine_identity: MachineIdentityReader,
     emitted_events: EmittedEvents,
     tmp_path: Path,
@@ -301,7 +306,7 @@ def test_credential_variables_never_reach_either_child_and_cwd_is_neutral(
     execute_round(
         _SLOT,
         None,
-        inputs=_inputs(database, machine_identity, emitted_events, tmp_path),
+        inputs=_inputs(machine_identity, emitted_events, tmp_path),
         user_home=tmp_path / "user",
         base_env={
             "PATH": "/usr/bin:/bin",
@@ -325,7 +330,6 @@ def test_credential_variables_never_reach_either_child_and_cwd_is_neutral(
 
 
 def test_a_missing_binary_is_recorded_and_nothing_runs(
-    database: Database,
     machine_identity: MachineIdentityReader,
     emitted_events: EmittedEvents,
     tmp_path: Path,
@@ -333,7 +337,7 @@ def test_a_missing_binary_is_recorded_and_nothing_runs(
 ) -> None:
     calls = _Calls([])
     _run(
-        _inputs(database, machine_identity, emitted_events, tmp_path),
+        _inputs(machine_identity, emitted_events, tmp_path),
         tmp_path,
         production=True,
         locate=_locate_missing,
@@ -352,7 +356,6 @@ def test_a_missing_binary_is_recorded_and_nothing_runs(
 
 
 def test_a_logged_out_machine_is_recorded_and_no_model_call_is_made(
-    database: Database,
     machine_identity: MachineIdentityReader,
     emitted_events: EmittedEvents,
     tmp_path: Path,
@@ -360,7 +363,7 @@ def test_a_logged_out_machine_is_recorded_and_no_model_call_is_made(
 ) -> None:
     calls = _Calls([_LOGGED_OUT])
     _run(
-        _inputs(database, machine_identity, emitted_events, tmp_path),
+        _inputs(machine_identity, emitted_events, tmp_path),
         tmp_path,
         production=True,
         locate=_locate_found,
@@ -379,14 +382,13 @@ def test_a_logged_out_machine_is_recorded_and_no_model_call_is_made(
 
 
 def test_an_unreadable_status_still_attempts_the_keepalive(
-    database: Database,
     machine_identity: MachineIdentityReader,
     emitted_events: EmittedEvents,
     tmp_path: Path,
 ) -> None:
     calls = _Calls([CommandResult(1, "", "boom"), CommandResult(0, "ok", "")])
     _run(
-        _inputs(database, machine_identity, emitted_events, tmp_path),
+        _inputs(machine_identity, emitted_events, tmp_path),
         tmp_path,
         production=True,
         locate=_locate_found,
@@ -396,7 +398,6 @@ def test_an_unreadable_status_still_attempts_the_keepalive(
 
 
 def test_a_failing_command_is_logged_with_exit_code_and_does_not_raise(
-    database: Database,
     machine_identity: MachineIdentityReader,
     emitted_events: EmittedEvents,
     tmp_path: Path,
@@ -404,7 +405,7 @@ def test_a_failing_command_is_logged_with_exit_code_and_does_not_raise(
 ) -> None:
     calls = _Calls([_LOGGED_IN, CommandResult(3, "", f"fatal {_FAKE_KEY}\nstack end")])
     _run(
-        _inputs(database, machine_identity, emitted_events, tmp_path),
+        _inputs(machine_identity, emitted_events, tmp_path),
         tmp_path,
         production=True,
         locate=_locate_found,
@@ -426,7 +427,6 @@ def test_a_failing_command_is_logged_with_exit_code_and_does_not_raise(
 
 
 def test_a_non_production_identity_skips_without_running_anything(
-    database: Database,
     machine_identity: MachineIdentityReader,
     emitted_events: EmittedEvents,
     tmp_path: Path,
@@ -434,7 +434,7 @@ def test_a_non_production_identity_skips_without_running_anything(
 ) -> None:
     calls = _Calls([])
     _run(
-        _inputs(database, machine_identity, emitted_events, tmp_path),
+        _inputs(machine_identity, emitted_events, tmp_path),
         tmp_path,
         production=False,
         locate=_locate_found,
@@ -491,7 +491,6 @@ def test_login_expiry_reads_only_a_zoned_timestamp(stdout: str, expected: dateti
 
 
 def test_a_login_ending_within_seven_days_is_warned_about_and_still_kept_alive(
-    database: Database,
     machine_identity: MachineIdentityReader,
     emitted_events: EmittedEvents,
     tmp_path: Path,
@@ -500,7 +499,7 @@ def test_a_login_ending_within_seven_days_is_warned_about_and_still_kept_alive(
     status = _status_expiring_in(timedelta(days=6, hours=3))
     calls = _Calls([status, CommandResult(0, "ok", "")])
     _run(
-        _inputs(database, machine_identity, emitted_events, tmp_path),
+        _inputs(machine_identity, emitted_events, tmp_path),
         tmp_path,
         production=True,
         locate=_locate_found,
@@ -524,7 +523,6 @@ def test_a_login_ending_within_seven_days_is_warned_about_and_still_kept_alive(
 
 
 def test_a_login_further_out_than_seven_days_is_not_warned_about(
-    database: Database,
     machine_identity: MachineIdentityReader,
     emitted_events: EmittedEvents,
     tmp_path: Path,
@@ -532,7 +530,7 @@ def test_a_login_further_out_than_seven_days_is_not_warned_about(
 ) -> None:
     calls = _Calls([_status_expiring_in(timedelta(days=7, seconds=1)), CommandResult(0, "ok", "")])
     _run(
-        _inputs(database, machine_identity, emitted_events, tmp_path),
+        _inputs(machine_identity, emitted_events, tmp_path),
         tmp_path,
         production=True,
         locate=_locate_found,
@@ -550,14 +548,13 @@ def test_a_login_further_out_than_seven_days_is_not_warned_about(
 
 
 def test_an_expired_login_fails_the_round_without_a_model_call(
-    database: Database,
     machine_identity: MachineIdentityReader,
     emitted_events: EmittedEvents,
     tmp_path: Path,
 ) -> None:
     calls = _Calls([_status_expiring_in(timedelta(minutes=-1))])
     _run(
-        _inputs(database, machine_identity, emitted_events, tmp_path),
+        _inputs(machine_identity, emitted_events, tmp_path),
         tmp_path,
         production=True,
         locate=_locate_found,
@@ -572,7 +569,6 @@ def test_an_expired_login_fails_the_round_without_a_model_call(
 
 
 def test_a_configured_subscription_token_skips_the_round(
-    database: Database,
     machine_identity: MachineIdentityReader,
     emitted_events: EmittedEvents,
     tmp_path: Path,
@@ -582,7 +578,7 @@ def test_a_configured_subscription_token_skips_the_round(
     execute_round(
         _SLOT,
         None,
-        inputs=_inputs(database, machine_identity, emitted_events, tmp_path),
+        inputs=_inputs(machine_identity, emitted_events, tmp_path),
         user_home=tmp_path / "user",
         base_env={"PATH": "/usr/bin:/bin", "CLAUDE_CODE_OAUTH_TOKEN": _FAKE_KEY},
         is_production=True,

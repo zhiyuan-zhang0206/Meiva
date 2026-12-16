@@ -3,8 +3,7 @@
 #
 # What each outcome logs, wakes and reports is decided from values. The daily shell runs a real
 # child process (`children/fake_scan.py`) and talks to a gateway on a loopback port. The weekly
-# shell counts events over a real HTTP listener and runs its iteration against the throwaway
-# Postgres.
+# shell counts events over a real HTTP listener.
 
 from __future__ import annotations
 
@@ -12,26 +11,20 @@ import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-import psycopg
 import pytest
 
 from base.agents.context import MeivaContext
-from base.db import Database
 from base.host.net.tests.local_http import serve_json
 from meiva.gateway_client import use_client
-from schedules.jobs.loop import CronSchedule, Trigger
 from schedules.jobs.self_evolution_scan import DailyScan, run_daily_scan
 from schedules.jobs.self_evolution_weekly import (
     FOLLOW_UP_TRIGGER,
     MAIN_TRIGGER,
     EventsApi,
-    WeeklyState,
     count_events,
     handle_weekly_trigger,
     read_events_api,
-    weekly_once,
 )
-from schedules.plans.loop_plan import LoopTiming
 from schedules.plans.scan_outcome import (
     ScanMissing,
     ScanPlan,
@@ -47,7 +40,6 @@ from schedules.tests.support.gateway_directory import (
     GatewayRequest,
     serve_gateway,
 )
-from schedules.tests.support.schedule_support import claimed_slots, insert_schedule
 
 _NOW = datetime(2026, 9, 8, 0, 0, 20, tzinfo=UTC)
 _STAMP = "2026-09-08T00:00:20+00:00"
@@ -373,60 +365,3 @@ def test_an_unknown_weekly_trigger_is_refused() -> None:
 _WEEKLY_AGENT = (
     DirectoryPage("self-evolution", None, (AgentRowSpec(90, "self-evolution", "idling"),), None),
 )
-_TUESDAY = datetime(2026, 9, 8, tzinfo=UTC)
-_FRIDAY = datetime(2026, 9, 11, tzinfo=UTC)
-_WEEKLY = CronSchedule(
-    (Trigger("0 0 * * 2", MAIN_TRIGGER), Trigger("0 0 * * 5", FOLLOW_UP_TRIGGER)),
-    "UTC",
-    LoopTiming(fire_ahead=90.0),
-)
-
-
-def _arms_on_main(_slot: datetime, trigger: str | None) -> bool:
-    return trigger == MAIN_TRIGGER
-
-
-def test_the_main_fire_arms_the_follow_up_slot_and_the_follow_up_fire_disarms_it(
-    db_conn: psycopg.Connection, database: Database
-) -> None:
-    schedule_id = insert_schedule(
-        db_conn, name="weekly-state", created_at=_TUESDAY - timedelta(days=9)
-    )
-
-    def step(state: WeeklyState, now: datetime) -> tuple[WeeklyState, float]:
-        return weekly_once(
-            database, _WEEKLY, _arms_on_main, state=state, now=now, schedule_id=schedule_id
-        )
-
-    state = WeeklyState(_TUESDAY - timedelta(days=1), False)
-    state, sleep = step(state, _TUESDAY + timedelta(seconds=10))
-    assert (state, sleep) == (WeeklyState(_TUESDAY, True), 120.0)
-
-    state, sleep = step(state, _TUESDAY + timedelta(seconds=130))
-    assert (state, sleep) == (WeeklyState(_TUESDAY, True), 3600.0)
-
-    state, sleep = step(state, _FRIDAY - timedelta(seconds=30))
-    assert (state, sleep) == (WeeklyState(_FRIDAY, False), 120.0)
-
-    assert claimed_slots(db_conn, schedule_id) == [_TUESDAY, _FRIDAY]
-
-
-def test_an_unarmed_loop_does_not_look_for_the_follow_up_slot(
-    db_conn: psycopg.Connection, database: Database
-) -> None:
-    schedule_id = insert_schedule(
-        db_conn, name="weekly-unarmed", created_at=_TUESDAY - timedelta(days=9)
-    )
-    state = WeeklyState(_TUESDAY + timedelta(minutes=5), False)
-
-    state, sleep = weekly_once(
-        database,
-        _WEEKLY,
-        _arms_on_main,
-        state=state,
-        now=_FRIDAY + timedelta(seconds=10),
-        schedule_id=schedule_id,
-    )
-
-    assert (state.follow_up_armed, sleep) == (False, 3600.0)
-    assert claimed_slots(db_conn, schedule_id) == []
