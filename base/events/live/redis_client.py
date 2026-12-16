@@ -323,7 +323,7 @@ def _log_publish_failure(
             logger.warning(
                 "publish to {ch!r} rejected by redis ({exc!r}){tag} — the cluster "
                 "redis ACL user lacks this channel; the live event is dropped "
-                "(best-effort). Check ensure_cluster_redis_acl.",
+                "(best-effort). Check the cluster redis ACL grants.",
                 ch=channel,
                 exc=exc,
                 tag=tag,

@@ -148,7 +148,7 @@ def redis_server() -> Generator[str]:
                 "on",
                 "nopass",
                 "~*",
-                # Prod-shaped channel grants (mirrors ensure_cluster_redis_acl):
+                # Prod-shaped channel grants (mirrors the prod cluster ACL):
                 # the wildcard `&*` masked the hosted dispatcher's need for the
                 # `&meiva:inbound:*` subscription-pattern grant (soak startup bug
                 # 2026-08-30) — every redis consumer in this suite must live
