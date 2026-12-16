@@ -9,25 +9,25 @@ import pytest
 from base.events.contract import payload_keys
 from base.telemetry.otlp.telemetry_otlp import METRIC_DISPOSITION
 from base.telemetry.otlp.telemetry_otlp_metrics import strip_unit_suffix, unit_for
-from scripts.data_plane_ops.tests.alert_rules.rule_helpers import (
+from tests.scripts.alert_rules.rule_helpers import (
     INFRA_RULE_METRICS as INFRA_RULE_METRICS,
 )
-from scripts.data_plane_ops.tests.alert_rules.rule_helpers import (
+from tests.scripts.alert_rules.rule_helpers import (
     RULES as RULES,
 )
-from scripts.data_plane_ops.tests.alert_rules.rule_helpers import (
+from tests.scripts.alert_rules.rule_helpers import (
     assert_latency_query_scopes_to_route_class as assert_latency_query_scopes_to_route_class,
 )
-from scripts.data_plane_ops.tests.alert_rules.rule_helpers import (
+from tests.scripts.alert_rules.rule_helpers import (
     assert_reduce_keeps_route_label as assert_reduce_keeps_route_label,
 )
-from scripts.data_plane_ops.tests.alert_rules.rule_helpers import (
+from tests.scripts.alert_rules.rule_helpers import (
     load_rules as load_rules,
 )
-from scripts.data_plane_ops.tests.alert_rules.rule_helpers import (
+from tests.scripts.alert_rules.rule_helpers import (
     rule_query_exprs as rule_query_exprs,
 )
-from scripts.data_plane_ops.tests.alert_rules.rule_helpers import (
+from tests.scripts.alert_rules.rule_helpers import (
     threshold_params as threshold_params,
 )
 from tests.scripts.test_alert_rules_signals import SIGNALS

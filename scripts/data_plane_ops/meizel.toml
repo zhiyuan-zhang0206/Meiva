@@ -1,21 +1,7 @@
-exports = ["activate_runtime_timeline.py", "backfill_runtime_event_times.py", "close_idle_runtime_turns.py", "rebind_runtime_record.py", "recover_schedule_occurrence.py", "rotate_cluster_secret.py", "tests"]
+exports = ["recover_schedule_occurrence.py", "tests"]
 
 [uses]
-"activate_runtime_timeline.py" = ["runtime_timeline_activation"]
-"backfill_runtime_event_times.py" = ["runtime_timeline_activation"]
-"rebind_runtime_record.py" = ["rebind_evidence.py"]
-"tests" = ["authority_conversion", "activate_runtime_timeline.py", "backfill_runtime_event_times.py", "close_idle_runtime_turns.py", "close_prior_runtime_binding.py", "recover_schedule_occurrence.py", "rotate_data_plane_secrets.py", "stage_runtime_timeline.py"]
+"tests" = ["recover_schedule_occurrence.py"]
 
 [roots]
 "recover_schedule_occurrence.py" = { kinds = ["argv", "clock", "platform"], why = "Operator schedule recovery CLI reads command-line flags, captures current UTC time when --now is omitted, and passes sys.platform == 'darwin' to sqlite write_transaction; __main__ hands sys.argv[1:] once to main" }
-"rebind_runtime_record.py" = { kinds = ["argv", "environ", "clock"], why = "operator entry point reads the reviewed plan and connection settings and binds the audit clock" }
-"close_prior_runtime_binding.py" = { kinds = ["argv", "environ"], why = "the one-time prior binding cleanup reads its reviewed plan and connection settings at the operator entry point" }
-"close_idle_runtime_turns.py" = { kinds = ["argv", "environ"], why = "One-time operator command parses the plan and connection settings at its entry point" }
-"activate_runtime_timeline.py" = { kinds = ["argv", "environ", "home", "random"], why = "CLI reads target selection flags, DB DSN, provider environment, Meiva home, and mints activation seal/binding UUIDs at its entry point" }
-"backfill_runtime_event_times.py" = { kinds = ["argv", "environ", "clock", "random", "settings"], why = "CLI reads target selection flags and DB DSN, boots ConfigBoot and ClusterRpc with SYSTEM_TIMERS and random jitter to backfill historical runtime event timestamps centrally" }
-"stage_runtime_timeline.py" = { kinds = ["argv", "environ"], why = "CLI reads the proof path and the isolated staging DSN at its entry point" }
-"rotate_cluster_secret.py" = { kinds = ["home", "random", "pid", "argv"], why = "emergency bearer rotation CLI resolves the home it operates once in main(), mints a replacement cryptographic cluster secret and reads the operator's typed confirmation from standard input (`input()` in main()); the __main__ guard reads argv[1:] once and hands it to main" }
-"rotate_data_plane_secrets.py" = { kinds = ["clock", "home", "random", "settings", "argv"], why = "gateway Redis credential rotation CLI reads the active data-plane configuration, resolves the home it operates once in main(), timestamps the rotation journal, and mints replacement passwords; the __main__ guard reads argv[1:] once and hands it to main" }
-
-[debt.ambient-read]
-"rotate_data_plane_secrets.py#pid builtins.input" = { count = 1, owner = "#5816", until = "waits for `run_rotation` to take the operator's confirmation as a value from `main`: it asks with `input()` itself" }

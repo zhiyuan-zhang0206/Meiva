@@ -365,8 +365,8 @@ class DataPlaneSettings(EnvSettings):
             "whatever the bearer: Postgres/PgBouncer admit only SCRAM write-generation "
             "logins delivered by the launcher, and Redis requires its generated "
             "passwords. Read-only to the config API and CLI: an authenticated caller "
-            "(a machine token included) never chooses the human bearer; rotate it "
-            "with scripts/data_plane_ops/rotate_cluster_secret.py."
+            "(a machine token included) never chooses the human bearer; change it by "
+            "editing the gateway .env."
         ),
         json_schema_extra={
             "restart_required": "all",

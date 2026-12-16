@@ -208,6 +208,18 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "scans the tests of every tool under scripts/ for the home of their sample trees",
     ),
+    "tests/scripts/alert_rules/test_billing_rule_fires_on_the_first_occurrence.py": (
+        "contract",
+        "validates the billing rule of deploy/lgtm/config/grafana/provisioning/alerting/rules.yml",
+    ),
+    "tests/scripts/alert_rules/test_infra_machine_label_rollout.py": (
+        "contract",
+        "validates the machine-label rollout of the infra rules in deploy/lgtm/config/grafana/provisioning/alerting/rules.yml",
+    ),
+    "tests/scripts/alert_rules/test_platform_watch_rules.py": (
+        "contract",
+        "validates the platform watch rules of deploy/lgtm/config/grafana/provisioning/alerting/rules.yml",
+    ),
     "tests/scripts/test_alert_rules.py": (
         "contract",
         "validates deploy/lgtm/config/grafana/provisioning/alerting/rules.yml",
@@ -239,10 +251,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
     "tests/scripts/test_refresh_test_durations_contract.py": (
         "contract",
         "the shard counts and coverage arguments track both workflow matrices of .github/workflows/ci.yml",
-    ),
-    "tests/scripts/test_rotate_cluster_secret.py": (
-        "integration",
-        "the rotation script keeps the backup passphrase pinned across scripts and the backup artifact layer: spans scripts, services.backup.artifact, no one of which may import all the others",
     ),
     "tests/scripts/test_test_selector_contract.py": (
         "contract",
