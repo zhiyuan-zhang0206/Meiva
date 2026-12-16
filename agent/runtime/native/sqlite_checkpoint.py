@@ -7,7 +7,7 @@ import random
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from sqlite3 import Connection
-from typing import Annotated, Any, NamedTuple, cast
+from typing import Annotated, NamedTuple, cast
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.channels.binop import _get_overwrite
@@ -281,7 +281,7 @@ def ensure_native_checkpoint_schema(conn: Connection) -> None:
 class NativeCheckpointCodec(BaseCheckpointSaver[str]):
     """Blob/write serde helpers shared by the native SQLite checkpoint classes."""
 
-    def _load_blobs(self, blob_values: list[tuple[bytes, bytes, bytes]]) -> dict[str, Any]:
+    def _load_blobs(self, blob_values: list[tuple[bytes, bytes, bytes]]) -> dict[str, object]:
         return {
             k.decode(): self.serde.loads_typed((t.decode(), v))
             for k, t, v in blob_values
@@ -289,18 +289,17 @@ class NativeCheckpointCodec(BaseCheckpointSaver[str]):
         }
 
     def _dump_blobs(
-        self, thread_id: str, checkpoint_ns: str, values: dict[str, Any], versions: ChannelVersions
+        self,
+        thread_id: str,
+        checkpoint_ns: str,
+        values: Mapping[str, object],
+        versions: ChannelVersions,
     ) -> list[tuple[str, str, str, str, str, bytes | None]]:
-        return [
-            (
-                thread_id,
-                checkpoint_ns,
-                k,
-                cast(str, ver),
-                *(self.serde.dumps_typed(values[k]) if k in values else ("empty", None)),
-            )
-            for k, ver in versions.items()
-        ]
+        rows: list[tuple[str, str, str, str, str, bytes | None]] = []
+        for k, ver in versions.items():
+            kind, payload = self.serde.dumps_typed(values[k]) if k in values else ("empty", None)
+            rows.append((thread_id, checkpoint_ns, k, str(ver), kind, payload))
+        return rows
 
     def _dump_writes(
         self,
@@ -309,7 +308,7 @@ class NativeCheckpointCodec(BaseCheckpointSaver[str]):
         checkpoint_id: str,
         task_id: str,
         task_path: str,
-        writes: Sequence[tuple[str, Any]],
+        writes: Sequence[tuple[str, object]],
     ) -> list[tuple[str, str, str, str, str, int, str, str, bytes]]:
         return [
             (
@@ -328,7 +327,7 @@ class NativeCheckpointCodec(BaseCheckpointSaver[str]):
     def _migrate_pending_sends(
         self,
         pending_sends: list[tuple[bytes, bytes]],
-        checkpoint: dict[str, Any],
+        checkpoint: dict[str, object],
         channel_values: list[tuple[bytes, bytes, bytes]],
     ) -> None:
         if not pending_sends:
@@ -337,11 +336,8 @@ class NativeCheckpointCodec(BaseCheckpointSaver[str]):
             [self.serde.loads_typed((c.decode(), b)) for c, b in pending_sends],
         )
         channel_values.append((TASKS.encode(), enc.encode(), blob))
-        checkpoint["channel_versions"][TASKS] = (
-            max(checkpoint["channel_versions"].values())
-            if checkpoint["channel_versions"]
-            else self.get_next_version(None, None)
-        )
+        versions = cast("dict[str, str | int | float]", checkpoint["channel_versions"])
+        versions[TASKS] = max(versions.values()) if versions else self.get_next_version(None, None)
 
     def get_next_version(self, current: str | None, channel: None) -> str:  # noqa: ARG002
         if current is None:
@@ -540,7 +536,7 @@ class SQLiteCheckpointStore(NativeCheckpointCodec):
                 for _, channel, tag, blob in self._writes((*key[:2], parent))
                 if channel == TASKS
             ]
-            self._migrate_pending_sends(sends, fields, channel_values)
+            self._migrate_pending_sends(sends, cast("dict[str, object]", fields), channel_values)
         checkpoint["channel_values"].update(object_mapping(self._load_blobs(channel_values)))
         pending = [
             (task_id, channel, self.serde.loads_typed((tag, blob)))
