@@ -44,7 +44,7 @@ permanent repository code. Do not bake transitional shims into the repository.
   carries operator chat only; see [meiva-guide](.agents/skills/meiva-guide/SKILL.md)),
   never `.venv/bin/meiva` against the production home.
 - Merged migrations are immutable. Fix forward, synchronize `db/schema.sql`,
-  and use expand-contract for lossy changes. See the [migration guide](db/docs/migrations.md).
+  and use expand-contract for lossy changes. See the migration guide.
 
 ## Code and documentation boundaries
 
@@ -80,7 +80,7 @@ permanent repository code. Do not bake transitional shims into the repository.
 | Inject dependencies or remove test monkeypatches | [Data in, decisions out](docs/conventions/python-conventions.md#data-in-decisions-out-the-forms-in-order) |
 | Run relevant tests | [Testing](docs/conventions/testing.md) |
 | Review this contribution | [review-contribution](.agents/skills/review-contribution/SKILL.md) |
-| Change the database | [Migration guide](db/docs/migrations.md) |
+| Change the database | Migration guide |
 | Maintain SDK docstrings | [SDK docstrings](docs/conventions/sdk-docstring-discipline.md) |
 | Understand runtime operations | [Runbook](docs/conventions/runbook.md) |
 | Look up Meiva's shared Memory (read-only; write only with user approval) | [meiva-guide memory](.agents/skills/meiva-guide/memory/SKILL.md) |

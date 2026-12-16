@@ -238,7 +238,7 @@ count.
 test uses real time or a lattice clock; a new timing constant defines a relation
 outside the lattice.
 
-**Evidence.** [`base/deploy/timing.py`](../../../base/deploy/timing.py) makes `CLOCKS` the
+**Evidence.** `base/deploy/timing.py` makes `CLOCKS` the
 single authority for ordered timing constants, including boot stall, launch
 confirmation, boot budget, and reap grace, as well as `NO_PROGRESS`. In the 2026-07-30 spawn incident, launch confirmation was extended
 without extending its neighbouring reap grace; the required relation existed

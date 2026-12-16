@@ -44,7 +44,7 @@ The ordinary migration applier checks it before changing schema or tracking
 history. Starts and ordinary releases leave the minimum unchanged. Before the
 first forward migration, the authorized apply publishes the lower bound for the
 reviewed compatible release after verifying the fleet as described in the
-[forward migration procedure](../../deploy/schema/docs/migrations.md#forward-migrations-during-a-mixed-version-rollout).
+forward migration procedure.
 
 ## Exemptions
 

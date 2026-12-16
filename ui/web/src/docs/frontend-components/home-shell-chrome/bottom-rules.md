@@ -29,4 +29,4 @@ day the footer took the composer's published height as its minimum).
 The jsdom tests pin each band's own classes (`composer.test.tsx`,
 `footer.test.tsx`); the real-engine suite measures that the two rules are apart
 at rest and that a grown composer leaves the footer's rule still
-([Visual shell layout invariants](../../../../../../tests/e2e/visual/docs/layout-invariants.md)).
+(Visual shell layout invariants).

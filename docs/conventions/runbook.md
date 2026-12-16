@@ -20,7 +20,7 @@ installation sequence.
 
 Checkpoint schema admission belongs to [agent infrastructure](../../agent/docs/infra.md).
 For an upstream checkpoint dependency change, follow the
-[checkpoint migration rule](../../db/docs/migrations.md#checkpoint-dependency-upgrades).
+checkpoint migration rule.
 The interval's replay contract belongs to the agent startup authority above; its
 operator verification and rollback protocol remains
 [checkpoint interval canary](agents/checkpoint-interval-canary.md).
