@@ -51,10 +51,6 @@ reviewed compatible release after verifying the fleet as described in the
 - Direct connections (`direct=True`: administrator, migration applier, `pg_dump`) and
   `connect_url` targets. Application dials still carry the loaded process identity and version.
   Startup and migrations explicitly check compatibility at their entry points.
-- The `meiva` CLI: one `cli.database.OperatorDatabaseFactory` retains an explicitly
-  exempt gate for its command; the reason was the retired cluster stop, which had to
-  drain agents on a stale host. Its ordinary and scratch-URL builders share that owner and dial as
-  `meiva:cli` without resolving Git. Service entries retain their own nonexempt gates.
 
 Tests: `base/native_process/tests/test_loaded_commit.py` (the count, on real repositories),
 `base/db/tests/test_connect_helpers.py` (per-checkout restore against a fake and real Postgres),
