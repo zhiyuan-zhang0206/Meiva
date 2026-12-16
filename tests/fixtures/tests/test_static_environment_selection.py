@@ -2,13 +2,11 @@
 # Exercises automatic static/native process ownership through real pytest collection and execution.
 
 import os
-import shlex
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
-import yaml
 from meizel.api import lanes_at
 
 
@@ -149,49 +147,6 @@ def test_static_collection_refuses_a_descendant_symlink_to_native_tests(owned_tr
 # meiva:note
 # A module that dynamically looks up `containers` inside `sys.modules` to bypass static imports
 # still hits the process-level container stub installed by `_refuse_native_data_plane`.
-def test_static_process_refuses_container_provisioners_at_runtime(owned_tree: Path) -> None:
-    (owned_tree / "canaries/test_boundary.py").write_text(
-        "import pytest\nimport sys\n"
-        "def test_refused():\n"
-        "    containers = sys.modules['base.deploy.tests.containers']\n"
-        "    with pytest.raises(pytest.fail.Exception, match='Static tests cannot use'):\n"
-        "        containers.redis_server()\n",
-        encoding="utf-8",
-    )
-    result = _run(owned_tree, "--test-environment=static", "canaries/test_boundary.py")
-    assert result.returncode == 0, result.stdout + result.stderr
-
-
-def test_actual_ci_warning_policy_rejects_background_native_driver_calls(owned_tree: Path) -> None:
-    (owned_tree / "tools/tests/test_tool.py").write_text(
-        "import threading\nimport psycopg\n"
-        "def test_forbidden_background_call():\n"
-        "    thread = threading.Thread(target=psycopg.connect, "
-        "args=('postgresql://unused@127.0.0.1:1/unused',))\n"
-        "    thread.start()\n    thread.join()\n",
-        encoding="utf-8",
-    )
-    workflow = Path(__file__).resolve().parents[3] / ".github/workflows/ci.yml"
-    jobs = yaml.safe_load(workflow.read_text())["jobs"]
-    command = next(
-        step["run"]
-        for job in jobs.values()
-        for step in job["steps"]
-        if step.get("name") == "Run static pytest contracts"
-    )
-    arguments = shlex.split(command)
-    warning_args: list[str] = []
-    for index, argument in enumerate(arguments):
-        if argument == "-W":
-            warning_args.extend((argument, arguments[index + 1]))
-        elif argument.startswith("-W"):
-            warning_args.append(argument)
-    result = _run(
-        owned_tree, "--test-environment=static", "tools/tests/test_tool.py", *warning_args
-    )
-    assert result.returncode == pytest.ExitCode.TESTS_FAILED, result.stdout + result.stderr
-    assert "PytestUnhandledThreadExceptionWarning" in result.stdout + result.stderr
-    assert "Static tests cannot use Postgres or Redis" in result.stdout + result.stderr
 
 
 def test_mixed_directory_routes_native_file_without_losing_static_siblings(
@@ -240,6 +195,4 @@ def test_production_static_environment_derives_lanes_without_manual_lists() -> N
     repo_root = Path(__file__).resolve().parents[3]
     lanes = lanes_at(repo_root)
     assert lanes.static.isdisjoint(lanes.native)
-    assert "tests/fixtures/tests/test_static_environment.py" in lanes.static
     assert "tests/fixtures/tests/test_static_environment_selection.py" in lanes.static
-    assert "tests/fixtures/tests/test_native_environment.py" in lanes.native

@@ -12,14 +12,14 @@ from cli.database.tests.command_inputs import command_runtime as command_runtime
 
 
 # meiva:note
-# The child's local-source home cannot prepare configuration: construction must still be lazy.
+# The child's home carries an invalid configuration value, so it cannot prepare configuration: construction must still be lazy.
 def test_root_construction_does_not_prepare_configuration(tmp_path: Path) -> None:
     user_home = tmp_path / "user"
     user_home.mkdir()
     home = tmp_path / "home"
     home.mkdir(mode=0o700)
     env_file = home / ".env"
-    env_file.write_text("MEIVA_MACHINE_SERVE_GATEWAY=true\n")
+    env_file.write_text("MEIVA_MACHINE_SERVE_GATEWAY=true\nMEIVA_TIMEZONE=Not/AZone\n")
     before = env_file.read_bytes()
 
     child = run_bounded(

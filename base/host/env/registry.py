@@ -269,11 +269,9 @@ def derived_env_keys() -> frozenset[str]:
     from the inherited environment so the cluster's own $MEIVA_HOME/.env is
     authoritative; otherwise the parent process (which imported base.config
     and thereby loaded its own prod .env into os.environ) would leak prod
-    MEIVA_DB_URL / MEIVA_REDIS_URL into the child."""
-    return (
-        frozenset(FIELD_ALIASES[n] for n in _DERIVED_FIELDS)
-        | frozenset(health_port_env_aliases().values())
-        | {REDIS_PASSWORD_ENV}
+    values into the child."""
+    return frozenset(FIELD_ALIASES[n] for n in _DERIVED_FIELDS) | frozenset(
+        health_port_env_aliases().values()
     )
 
 

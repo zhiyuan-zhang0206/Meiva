@@ -27,7 +27,6 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import ClassVar
 
-_LITE_REDIS_URL = "redis://config-lite@127.0.0.1:1/0"
 _CHILD = Path(__file__).with_name("_config_child.py")
 
 
@@ -123,8 +122,8 @@ def test_runner_daemon_boot_from_session_env_handoff(tmp_path: Path) -> None:
     boots from that env: load_meiva_env, then the Settings-build fetch from the
     gateway, whose values must be the ones it actually runs with.
 
-    Simulated: spawner env carries a STALE cluster copy (db URL on an old
-    address, an old provider key); the handoff must not carry it; the child
+    Simulated: spawner env carries a STALE cluster copy (an old events channel,
+    an old provider key); the handoff must not carry it; the child
     must fetch fresh values from the gateway instead.
     """
 
@@ -132,8 +131,6 @@ def test_runner_daemon_boot_from_session_env_handoff(tmp_path: Path) -> None:
 
     handler = _BootstrapHandler
     handler.payload = {
-        "MEIVA_DB_URL": "postgresql://meiva@db:5432/meiva",
-        "MEIVA_REDIS_URL": "redis://db:6380/0",
         "DEEPSEEK_API_KEY": "sk-fetched",
         "MEIVA_EVENTS_CHANNEL": "meiva:events",
     }
@@ -159,7 +156,6 @@ def test_runner_daemon_boot_from_session_env_handoff(tmp_path: Path) -> None:
             # a stale frozen cluster copy (rotated since the spawner froze it)
             # — must NOT ride through: the child re-fetches
             "MEIVA_CLUSTER_SECRET": "test-cluster-secret",
-            "MEIVA_DB_URL": "postgresql://stale@old:5432/meiva",
             "DEEPSEEK_API_KEY": "sk-stale",
             "MEIVA_EVENTS_CHANNEL": "meiva:stale-events",
             "PATH": "/usr/bin:/bin",
@@ -170,7 +166,6 @@ def test_runner_daemon_boot_from_session_env_handoff(tmp_path: Path) -> None:
         assert child["MEIVA_HOME"] == str(home)
         assert child["MEIVA_MACHINE_HOST"] == "10.0.0.9"
         assert child["MEIVA_GATEWAY_URL"] == f"http://127.0.0.1:{port}"
-        assert "MEIVA_DB_URL" not in child
         assert "MEIVA_CLUSTER_SECRET" not in child
         assert "DEEPSEEK_API_KEY" not in child
         assert "MEIVA_EVENTS_CHANNEL" not in child
@@ -192,7 +187,7 @@ def test_runner_daemon_boot_from_session_env_handoff(tmp_path: Path) -> None:
         lines = result.stdout.strip().splitlines()
         # The fetched endpoint is what the daemon runs with — not the stale
         # owner URL the spawner froze.
-        assert lines[0] == "postgresql://meiva@db:5432/meiva", lines
+        assert lines[0] == "meiva:events", lines
         assert lines[1] == "sk-fetched", lines
         # host-scope facts survived the handoff
         assert lines[2] == str(home), lines

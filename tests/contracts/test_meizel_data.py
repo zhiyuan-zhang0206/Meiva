@@ -79,7 +79,7 @@ def test_root_environment_regions_do_not_admit_independent_projects() -> None:
 APPROVED_PATCH_SITES = {
     "cli/tests/bootstrap/child_main_dispatch.py": 2,
     "tests/e2e/fakes/child_budget_writer.py": 2,
-    "tests/fixtures/guards.py": 7,
+    "tests/fixtures/guards.py": 5,
     "ui/web/tests/vitest.setup.ts": 1,
 }
 

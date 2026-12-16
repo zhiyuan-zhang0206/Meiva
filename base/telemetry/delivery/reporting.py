@@ -12,6 +12,8 @@ import contextlib
 import sys
 from collections.abc import Generator
 
+from loguru import logger
+
 # Loguru extra key marking the emitter's own diagnostics. Records carrying it
 # are filtered OUT of the emitter adapter's sink (see
 # `base.telemetry.process_logging.add_event_sink`) so they reach stderr / the loguru file sinks only
@@ -28,8 +30,6 @@ def report_no_pipeline(
     Never raises, never blocks — and never silent: when loguru itself fails the
     diagnostic goes to stderr."""
     try:
-        from loguru import logger
-
         # **{NO_EMITTER: True} — bind() takes literal kwargs, so the marker
         # key must be the constant's VALUE, not its name.
         bound = logger.bind(**{NO_EMITTER: True})

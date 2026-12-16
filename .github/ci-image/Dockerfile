@@ -22,7 +22,7 @@ ARG UV_VERSION
 ARG PNPM_VERSION
 
 LABEL org.opencontainers.image.source="https://github.com/zhiyuan-zhang0206/Meiva" \
-      org.opencontainers.image.description="Pre-baked Ubuntu 24.04 CI runner image for Meiva data-plane and Playwright E2E jobs"
+      org.opencontainers.image.description="Pre-baked Ubuntu 24.04 CI runner image for Meiva backend and Playwright E2E jobs"
 
 ENV DEBIAN_FRONTEND=noninteractive \
     TZ=Etc/UTC \
@@ -69,7 +69,6 @@ RUN apt-get update \
         libnspr4 \
         libnss3 \
         libpango-1.0-0 \
-        libpq-dev \
         libx11-6 \
         libxcb1 \
         libxcomposite1 \

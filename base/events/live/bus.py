@@ -11,7 +11,7 @@ import asyncio
 import contextlib
 import json
 import random
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Mapping
 from dataclasses import dataclass
 
 from base.clock import Timers
@@ -69,7 +69,7 @@ class EventBus:
         return self._config.events_channel
 
     @contextlib.contextmanager
-    def subscribe(self) -> Iterator[asyncio.Queue[str]]:
+    def subscribe(self) -> Generator[asyncio.Queue[str]]:
         """Receive every event published while the context is open."""
         queue: asyncio.Queue[str] = asyncio.Queue()
         self._subscribers.add(queue)
