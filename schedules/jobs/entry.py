@@ -1,5 +1,5 @@
 # meiva:note
-# A fresh schedule entry retains the loaded image and one admission gate for database handles instead of relabeling code after checkout changes.
+# A fresh schedule entry retains the loaded image instead of relabeling code after checkout changes.
 # meiva:link schedules/docs/entry-composition.md
 
 import random
@@ -7,22 +7,16 @@ from collections.abc import Generator
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 
-from base.host.exit_codes import hard_exit
 from base.agents.context import MeivaContext, deferred_event_bus
 from base.agents.context.identity import AgentIdentity
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.configuration import clock_config_from_boot
-from base.cluster.dataplane.direct_url import ClusterDirectUrl
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.config import ConfigBoot
 from base.daemon.schedules.inputs import ScheduleInputs, schedule_entry
-from base.db import Database
-from base.db.code_version_gate import ProcessDbGate
-from base.db.config import db_config_from_boot
 from base.log import prepare_process_logging
-from base.native_process.code_version import CodeVersion
 from base.native_process.loaded_commit import LoadedCommit
-from base.telemetry import bind_identity_if_unbound, process_name
+from base.telemetry import bind_identity_if_unbound
 from meiva.boot import clients_over, deferred_clock_now
 from meiva.sdk_surface import process_context
 
@@ -40,14 +34,12 @@ def cluster_timezone() -> str:
 
 
 # meiva:note
-# `image` is the commit the process loaded and `process` names it in the database gate; `home` is
-# the home the script's entry resolved. All three are the caller's values: the entry reads none
-# of them from the checkout it happens to sit in.
+# `image` is the commit the process loaded and `home` is the home the script's entry resolved.
+# Both are the caller's values: the entry reads neither from the checkout it happens to sit in.
 @contextmanager
 def fresh_schedule_entry(
     *,
     image: LoadedCommit,
-    process: str,
     home: Path,
     environment: dict[str, str] | None = None,
 ) -> Generator[ScheduleInputs]:
@@ -57,18 +49,9 @@ def fresh_schedule_entry(
     config.boot()
     process_env = config.process_environment()
     machine = ConfiguredMachineIdentity(config)
-    gate = ProcessDbGate(process=process, version=CodeVersion(image).get, end_process=hard_exit)
-
-    def database() -> Database:
-        return Database(
-            db_config_from_boot(config),
-            gate=gate,
-            direct_url=ClusterDirectUrl(machine.host, home=home),
-        )
-
     prior = getattr(meiva, "context", None)
     rng = random.SystemRandom()
-    clients = clients_over(config, machine, database, home=home, rng=rng)
+    clients = clients_over(config, machine, home=home, rng=rng)
     schedule_raw = process_env.get("MEIVA_SCHEDULE_ID")
     owner_raw = process_env.get("MEIVA_AGENT_ID")
     identity = None
@@ -94,7 +77,7 @@ def fresh_schedule_entry(
         )
     )
     try:
-        yield ScheduleInputs(database, clients.event_pipeline, image, machine=machine, home=home)
+        yield ScheduleInputs(clients.event_pipeline, image, machine=machine, home=home)
     except BaseException as primary:
         try:
             clients.close(pipeline_timeout=2)
@@ -137,6 +120,4 @@ def open_schedule_entry(
     if borrowed is not None:
         return schedule_entry(borrowed)
     prepare_process_logging()
-    return fresh_schedule_entry(
-        image=process_context.loaded_code_image(), process=process or process_name(), home=home
-    )
+    return fresh_schedule_entry(image=process_context.loaded_code_image(), home=home)

@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from base.cluster.machine import MachineIdentityReader
-from base.db import Database
 from base.native_process.loaded_commit import LoadedCommit
 from base.telemetry import EventPipeline
 
@@ -17,7 +16,6 @@ __all__ = ["ScheduleInputs", "schedule_entry"]
 # Use the executing entry's builders, the home it resolved and its immutable loaded-code fact.
 @dataclass(frozen=True)
 class ScheduleInputs:
-    database: Callable[[], Database]
     producer: Callable[[], EventPipeline]
     image: LoadedCommit
     machine: MachineIdentityReader = field(kw_only=True)

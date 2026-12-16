@@ -1,14 +1,12 @@
 # meiva:note
-# The schedule entry against a real git checkout and the throwaway Postgres.
+# The schedule entry against a real git checkout.
 #
-# A fresh entry names its database sessions after the commit its process loaded, so a checkout
-# that moves on underneath a running schedule never relabels it; a borrowed entry leaves the
-# runner's database handle, event writer and SDK context alone.
+# A fresh entry binds the commit its process loaded; a borrowed entry leaves the runner's event
+# writer and SDK context alone.
 
 from __future__ import annotations
 
 import subprocess
-import sys
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,9 +19,7 @@ from base.cluster.machine import MachineIdentityReader
 from base.config import settings
 from base.config.tests.configuration import data_plane_environment
 from base.daemon.schedules.inputs import ScheduleInputs
-from base.db import Database
 from base.events.live.bus import EventBus
-from base.host.proc import run_bounded
 from base.native_process.loaded_commit import LoadedCommit
 from base.telemetry.tests.capture.event_capture import EmittedEvents
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
@@ -56,9 +52,7 @@ def test_quiet_schedule_exit_never_builds_a_writer(tmp_path: Path) -> None:
     image = _repo_with_commits(tmp_path, 1)
     before = _writer_threads()
 
-    with fresh_schedule_entry(
-        image=image, process="schedule-probe", home=tmp_path / "home"
-    ) as inputs:
+    with fresh_schedule_entry(image=image, home=tmp_path / "home") as inputs:
         assert callable(inputs.producer)
         assert meiva.context.require_machine() is inputs.machine
         assert _writer_threads() == before
@@ -80,9 +74,7 @@ def test_fresh_entry_resolves_configured_gateway_transport_readers(tmp_path: Pat
         "MEIVA_GATEWAY_RETRY_DELAY_SECONDS=0.25\n"
         "MEIVA_MEMORY_SEARCH_DEADLINE_SECONDS=23\n"
     )
-    with fresh_schedule_entry(
-        image=image, process="schedule-probe", home=tmp_path / "home", environment=environment
-    ):
+    with fresh_schedule_entry(image=image, home=tmp_path / "home", environment=environment):
         inputs = meiva.context.clients.get(GatewayTransportInputs)
         assert inputs.max_retries_reader() == 7
         assert inputs.retry_delay_reader() == 0.25
@@ -104,9 +96,7 @@ def test_fresh_entry_calls_gateway_sdk_with_its_configured_client(tmp_path: Path
         home = tmp_path / "home"
         home.mkdir()
         (home / ".env").write_text(f"MEIVA_CLUSTER_SECRET={secret}\n")
-        with fresh_schedule_entry(
-            image=image, process="schedule-probe", home=tmp_path / "home", environment=environment
-        ):
+        with fresh_schedule_entry(image=image, home=tmp_path / "home", environment=environment):
             page = meiva.agents.list_agents(query="schedule-probe", limit=1)
             assert [agent.agent_id for agent in page.agents] == [55]
             assert page.next_cursor is None
@@ -124,7 +114,7 @@ def test_a_fresh_entry_binds_a_context_whose_event_bus_is_built_on_first_read(
 ) -> None:
     image = _repo_with_commits(tmp_path, 1)
 
-    with fresh_schedule_entry(image=image, process="schedule-probe", home=tmp_path / "home"):
+    with fresh_schedule_entry(image=image, home=tmp_path / "home"):
         context = meiva.context
         assert context.bus is None
         bus = context.require_bus()
@@ -142,7 +132,6 @@ def test_a_declarative_payload_entry_binds_schedule_provenance(tmp_path: Path) -
 
     with fresh_schedule_entry(
         image=image,
-        process="schedule-probe",
         home=tmp_path / "home",
         environment=environment,
     ):
@@ -161,9 +150,7 @@ def test_schedule_closes_constructed_writer_and_preserves_loop_error(tmp_path: P
 
     with (
         pytest.raises(RuntimeError) as caught,
-        fresh_schedule_entry(
-            image=image, process="schedule-probe", home=tmp_path / "home"
-        ) as inputs,
+        fresh_schedule_entry(image=image, home=tmp_path / "home") as inputs,
     ):
         pipeline = inputs.producer()
         assert inputs.producer() is pipeline
@@ -175,49 +162,12 @@ def test_schedule_closes_constructed_writer_and_preserves_loop_error(tmp_path: P
     assert getattr(meiva, "context", None) is prior
 
 
-# meiva:note
-# The gate counts first-parent commits up to the SHA the process loaded. The checkout gains a
-# commit after the capture, and the session still names the older count. `fresh_schedule_entry`
-# calls `ConfigBoot().boot()`, which loads `.env` into `os.environ` once per process, so the
-# probe runs in its own child process with `data_plane_environment()`.
-def test_database_sessions_name_the_image_loaded_not_the_checkout_now(
-    tmp_path: Path, db_url: str
-) -> None:
-    _ = db_url
-    image = _repo_with_commits(tmp_path, 3)
-    assert image.sha is not None
-    _git(tmp_path, "commit", "--allow-empty", "-m", "the checkout moved on")
-    result = run_bounded(
-        [sys.executable, "-I", __file__, str(tmp_path), image.sha, str(tmp_path / "home")],
-        env=data_plane_environment(),
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip().splitlines()[-1] == "meiva:schedule-probe:v3"
-
-
-def _probe_application_name(repo: Path, sha: str, home: Path) -> None:
-    with (
-        fresh_schedule_entry(
-            image=LoadedCommit(repo, sha), process="schedule-probe", home=home
-        ) as inputs,
-        inputs.database().connect(autocommit=True) as conn,
-    ):
-        row = conn.execute("SHOW application_name").fetchone()
-    assert row is not None
-    print(row[0])
-
-
 def test_runner_inputs_are_borrowed_without_rebuilding_or_closing(
-    database: Database,
     machine_identity: MachineIdentityReader,
     emitted_events: EmittedEvents,
 ) -> None:
     pipeline = emitted_events.producer()
     inputs = ScheduleInputs(
-        lambda: database,
         emitted_events.producer,
         LoadedCommit(Path("/entry"), None),
         machine=machine_identity,
@@ -228,14 +178,11 @@ def test_runner_inputs_are_borrowed_without_rebuilding_or_closing(
 
     with pytest.raises(RuntimeError) as caught, schedule_entry(inputs) as borrowed:
         assert borrowed is inputs
-        assert borrowed.database() is database
         assert getattr(meiva, "context", None) is prior
         raise primary
 
     assert caught.value is primary
     assert not pipeline.stopped
-    with database.connect(autocommit=True) as conn:
-        assert conn.execute("SELECT 1").fetchone() == (1,)
 
 
 def test_cluster_timezone_is_the_cluster_setting() -> None:
@@ -250,7 +197,3 @@ def test_scheduled_slot_requires_an_aware_iso_datetime() -> None:
         parse_scheduled_for(None)
     with pytest.raises(ValueError, match="carry a timezone"):
         parse_scheduled_for("2026-11-17T08:30:00")
-
-
-if __name__ == "__main__":
-    _probe_application_name(Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]))

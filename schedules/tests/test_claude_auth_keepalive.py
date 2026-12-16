@@ -18,7 +18,6 @@ import pytest
 
 from base.cluster.machine import MachineIdentityReader
 from base.daemon.schedules.inputs import ScheduleInputs
-from base.db import Database
 from base.host.env.harness.convergence import CommandResult
 from base.native_process.loaded_commit import LoadedCommit
 from base.telemetry.tests.capture.event_capture import EmittedEvents
@@ -41,9 +40,6 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # meiva:note
 # These rounds never open the database their schedule inputs could lend; one that does fails here.
-def _no_database() -> Database:
-    raise AssertionError("the round opened a database handle")
-
 
 _SLOT = datetime(2026, 11, 10, 5, 10, tzinfo=UTC)
 _CLAUDE = "/fake/bin/claude"
@@ -242,7 +238,6 @@ def _inputs(
     tmp_path: Path,
 ) -> ScheduleInputs:
     return ScheduleInputs(
-        _no_database,
         emitted_events.producer,
         LoadedCommit(_REPO_ROOT, None),
         machine=machine_identity,
