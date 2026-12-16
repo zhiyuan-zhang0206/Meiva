@@ -1,70 +1,9 @@
-"""Remote station ingress shared by collector rendering and station probes."""
+"""Validation of the remote observability station base URL."""
 
 from __future__ import annotations
 
 import sys
-from dataclasses import dataclass
-from urllib.parse import urlparse, urlsplit
-
-import psycopg
-
-from base.db import Database
-from base.db.rows import query_all
-
-
-@dataclass(frozen=True)
-class StationEndpointConfig:
-    observability_url: str
-    otlp_port: int
-
-
-@dataclass(frozen=True)
-class StationTarget:
-    url: str
-    advertised: bool
-    name: str | None = None
-
-
-# meiva:note
-# One advertised unit: its machine and the URL it serves the observability station on.
-@dataclass(frozen=True)
-class _StationUnitRow:
-    machine_name: str
-    url: str
-
-
-def advertised_station_unit(conn: psycopg.Connection, base: str) -> tuple[str, str] | None:
-    """Find this host's pure station; hybrid advertisements are gateway/ops URLs."""
-    rows = query_all(
-        conn,
-        _StationUnitRow,
-        "SELECT machine_name, url FROM machine_units "
-        "WHERE serve_observability_station AND NOT serve_gateway "
-        "AND NOT serve_agent_runner AND stopped_at IS NULL "
-        "AND url IS NOT NULL ORDER BY machine_name, home",
-    )
-    matches = [
-        (row.machine_name, row.url.rstrip("/"))
-        for row in rows
-        if urlsplit(row.url).hostname == urlsplit(base).hostname
-    ]
-    if len({url for _, url in matches}) > 1:
-        raise RuntimeError(f"multiple station ingress advertisements for {base}")
-    return matches[0] if matches else None
-
-
-def resolve_station_target(db: Database, base: str, *, otlp_port: int) -> StationTarget:
-    """Use the station's own port, never the consuming unit's receiver port.
-
-    Database discovery errors propagate: rendering an invented target during
-    an outage would persist it beyond recovery. Probe callers may skip a round.
-    """
-    with db.connect() as conn:
-        advertised = advertised_station_unit(conn, base)
-    if advertised is not None:
-        name, url = advertised
-        return StationTarget(url=url, advertised=True, name=name)
-    return StationTarget(url=f"{base}:{otlp_port}", advertised=False)
+from urllib.parse import urlparse
 
 
 def validated_observability_base(observability_url: str) -> str:
