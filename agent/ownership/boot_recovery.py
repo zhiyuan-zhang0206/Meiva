@@ -45,7 +45,6 @@ async def _lock_local_idle_agent(conn: AsyncConnectionLike, agent_id: int, machi
     return owner is not None and owner.machine == machine and owner.status == "idling"
 
 
-# meiva:link services/agent_runner/agent_host/lifecycle/docs/graceful-exit.md
 async def recover_interrupted_turns_at_start(
     pool: AsyncConnectionSource, machine: str
 ) -> list[int]:

@@ -41,4 +41,3 @@ the creator, such as `SSH_AUTH_SOCK`, are not carried over.
 - [Agent Lifecycle](lifecycle.md) — agent control
 - [Environment Variables](env-vars.md) — environment surface
 - [PTY sessions — every agent interactive shell lives in the pty-sessions service](../../base/sessions/pty/docs/pty_sessions/pty_sessions.md) — PTY resource owner
-- [Agent-host graceful exit](../../services/agent_runner/agent_host/lifecycle/docs/graceful-exit.md) — what a stop does to each resource

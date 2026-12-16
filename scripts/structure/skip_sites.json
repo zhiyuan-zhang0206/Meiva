@@ -43,9 +43,6 @@
   "scripts/tests/test_setup_worktree.py": [
     "skip('a system uv is installed in /usr/bin')"
   ],
-  "services/agent_runner/agent_host/tests/runtime/test_host_pool_capacity.py": [
-    "skipif(not pgbouncer_available())"
-  ],
   "services/desktop/permissions_helper/tests/permissions_helper/test_grant_prompt_once.py": [
     "skip('swiftc is unavailable')"
   ],

@@ -1,8 +1,8 @@
 """The standard-daemon entries render exactly as the hand-written ones did.
 
 The surviving `/healthz` roster entries moved from a full `ServiceSpec(...)` to
-`healthz_daemon(...)` (`agent-host` and `memory-indexer`; the legacy PG-backed daemons
-were retired from the PG-free roster). `meiva-root` refuses to reuse a running generation
+`healthz_daemon(...)` (now only `memory-indexer`; the legacy PG-backed daemons and the old
+`agent-host` daemon were retired). `meiva-root` refuses to reuse a running generation
 whose unit digest changed (the digest binds the exec argv, environment, inputs and stop
 window), and the launcher derives a profile marker, a database login class and an API
 token class from each spec, so "the same service" means the same render and the same
@@ -29,7 +29,6 @@ from base.cluster.machine import MachineRole
 from base.config import get_field
 from base.daemon.endpoints import ServiceEndpoints
 from base.daemon.health import DaemonProbe, probe_daemon
-from base.native_process.stop_timing import HOST_STOP_CEILING_S
 from base.packages.plugins.config_registration import disk_image_path
 from base.paths import meiva_home, run_dir
 from services.supervision.meiva_root_glue import manifests as gen
@@ -44,7 +43,6 @@ from services.supervision.roster.service_spec import (
 )
 
 _GATEWAY: frozenset[MachineRole] = frozenset({"gateway"})
-_RUNNER: frozenset[MachineRole] = frozenset({"agent-runner"})
 _REPO = Path("/checkout/repo")
 
 
@@ -78,22 +76,7 @@ class _Legacy:
     term_leader_only: bool = False
 
 
-# meiva:note
-# The agent-host row declares the stop ceiling its SIGTERM exit added after the migration
-# (the host settles running turns to their restart and is TERMed alone) and requires_db=False
-# on the PG-free roster: those deliberate changes are updated in place while every other launch
-# fact stays locked.
-# meiva:link services/agent_runner/agent_host/lifecycle/docs/graceful-exit.md
 _LEGACY = (
-    _Legacy(
-        "agent-host",
-        "services.agent_runner.agent_host.daemon",
-        _RUNNER,
-        False,
-        profile="agent",
-        stop_ceiling_s=HOST_STOP_CEILING_S,
-        term_leader_only=True,
-    ),
     _Legacy(
         "memory-indexer",
         "services.derived.memory_indexer.daemon",

@@ -1,4 +1,4 @@
-exports = ["agent_message_delivery.py", "agent_message_http.py", "driver.py", "external", "host_boot.py", "host_local.py", "host_native.py", "host_runtime", "host_schedules", "host_turn.py", "host_turn_claims.py", "host_turn_types.py", "provider"]
+exports = ["agent_message_delivery.py", "agent_message_http.py", "external", "host_boot.py", "host_local.py", "host_native.py", "host_runtime", "host_schedules", "host_turn.py", "host_turn_claims.py", "host_turn_types.py", "provider"]
 
 [uses]
 "agent_message_delivery.py" = ["agent_message_outbox.py", "agent_message_wire.py", "host_local.py"]
