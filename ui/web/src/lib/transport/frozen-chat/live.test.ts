@@ -714,3 +714,52 @@ it("fetches unscoped host commands and scoped per-agent commands", async () => {
   expect(await client.agentCommands(row, signalled)).toEqual(catalog);
   expect(fetch.mock.calls.at(-1)?.[0]).toBe(`${base}/commands?generation=3`);
 });
+
+it("gates live activity reads on capabilities.activity", async () => {
+  const withoutActivity: LiveChatAgent = {
+    ...live,
+    kind: "external",
+    harness: "external_mcp",
+    capabilities: { submit: true, stop: false },
+  };
+  const withActivity: LiveChatAgent = {
+    ...live,
+    agent: "0190a000-0000-7484-873b-dc20576b7fed",
+    alias: "43",
+    capabilities: { submit: true, stop: false, activity: true },
+  };
+  const stats = {
+    agent_id: 43,
+    window_hours: 24,
+    applied_window_hours: 24,
+    cost: {
+      cost_usd: 0.25,
+      cost_usd_api: 0.25,
+      cost_usd_subscription: 0,
+      unpriced_calls: 0,
+      unpriced_calls_api: 0,
+      unpriced_calls_subscription: 0,
+      llm_calls: 3,
+      incomplete_usage_reports: 0,
+      tokens_in: 1200,
+      tokens_out: 300,
+      tokens_cached: 600,
+      tokens_reasoning: 0,
+      cache_hit_pct: 50,
+    },
+  };
+  const { client, fetch } = await connected((path) => {
+    if (path === rosterPath) return Promise.resolve(Response.json({ agents: [withoutActivity, withActivity] }));
+    if (path === `/api/node/agents/${withActivity.agent}/activity?generation=3&hours=24`) {
+      return Promise.resolve(Response.json(stats));
+    }
+    return Promise.resolve(new Response(null, { status: 404 }));
+  });
+
+  const [extRow, clusterRow] = await client.roster(signalled);
+  await expect(client.activity(extRow, 24, signalled)).rejects.toMatchObject({ status: 403 });
+  expect(fetch.mock.calls.filter(([path]) => path.includes("/activity"))).toHaveLength(0);
+
+  await expect(client.activity(clusterRow, 24, signalled)).resolves.toEqual(stats);
+  expect(fetch.mock.calls.filter(([path]) => path.includes("/activity"))).toHaveLength(1);
+});

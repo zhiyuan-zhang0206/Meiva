@@ -14,7 +14,10 @@ import { LiveChat } from "./index";
 
 const AGENT_ID = "0190a000-0000-7000-8000-000000000001" as const;
 
-function makeAgent(chatView: NonNullable<LiveChatAgent["chat_view"]>, workspaceFiles?: true): LiveChatAgent {
+function makeAgent(
+  chatView: NonNullable<LiveChatAgent["chat_view"]>,
+  capabilities: { readonly workspaceFiles?: true; readonly activity?: true } = {},
+): LiveChatAgent {
   return {
     agent: AGENT_ID,
     alias: "42",
@@ -24,7 +27,8 @@ function makeAgent(chatView: NonNullable<LiveChatAgent["chat_view"]>, workspaceF
     capabilities: {
       submit: true,
       stop: false,
-      ...(workspaceFiles ? { workspace_files: true } : {}),
+      ...(capabilities.workspaceFiles ? { workspace_files: true } : {}),
+      ...(capabilities.activity ? { activity: true } : {}),
       set_chat_visibility: true,
       advance_chat_seen: true,
       mark_chat_unread: true,
@@ -51,8 +55,11 @@ interface ViewCall {
   readonly reply: Deferred<unknown>;
 }
 
-function setupLiveHarness(initialView: NonNullable<LiveChatAgent["chat_view"]>, workspaceFiles?: true) {
-  let serverAgents: LiveChatAgent[] = [makeAgent(initialView, workspaceFiles)];
+function setupLiveHarness(
+  initialView: NonNullable<LiveChatAgent["chat_view"]>,
+  capabilities: { readonly workspaceFiles?: true; readonly activity?: true } = {},
+) {
+  let serverAgents: LiveChatAgent[] = [makeAgent(initialView, capabilities)];
   const rosterQueue: Deferred<LiveChatAgent[]>[] = [];
   let autoRoster = true;
   const viewCalls: ViewCall[] = [];
@@ -100,6 +107,7 @@ function setupLiveHarness(initialView: NonNullable<LiveChatAgent["chat_view"]>, 
         <div data-testid="can-unhide">{String(Boolean(continuation?.unhide))}</div>
         <div data-testid="has-continuation">{String(Boolean(continuation))}</div>
         <div data-testid="can-read-document">{String(Boolean(continuation?.readDocument))}</div>
+        <div data-testid="can-read-activity">{String(Boolean(continuation?.readActivity))}</div>
         <button
           type="button"
           onClick={() => {
@@ -387,29 +395,31 @@ it("avoids flicker on stale roster polls while in-flight and after settlement, b
   expect(view.getAttribute("data-unread")).toBe("false");
 });
 
-it("keeps continuation available and omits readDocument unless workspace_files capability is granted", async () => {
+it("keeps continuation available and omits readDocument/readActivity unless capabilities are granted", async () => {
   useStore.getState().setActiveId(AGENT_ID);
   const initial = { hidden: false, unread: false, seen_id: "5", manual_unread_revision: null };
-  const withoutFiles = setupLiveHarness(initial);
+  const withoutCaps = setupLiveHarness(initial);
   const view = renderWithProviders(
-    <LiveChat client={withoutFiles.client} getJournal={() => null}>
-      <withoutFiles.Surface />
+    <LiveChat client={withoutCaps.client} getJournal={() => null}>
+      <withoutCaps.Surface />
     </LiveChat>,
     { wallNow: Date.now },
   );
 
   await waitFor(() => expect(screen.getByTestId("has-continuation").textContent).toBe("true"));
   expect(screen.getByTestId("can-read-document").textContent).toBe("false");
+  expect(screen.getByTestId("can-read-activity").textContent).toBe("false");
   view.unmount();
 
-  const withFiles = setupLiveHarness(initial, true);
+  const withCaps = setupLiveHarness(initial, { workspaceFiles: true, activity: true });
   renderWithProviders(
-    <LiveChat client={withFiles.client} getJournal={() => null}>
-      <withFiles.Surface />
+    <LiveChat client={withCaps.client} getJournal={() => null}>
+      <withCaps.Surface />
     </LiveChat>,
     { wallNow: Date.now },
   );
 
   await waitFor(() => expect(screen.getByTestId("has-continuation").textContent).toBe("true"));
   expect(screen.getByTestId("can-read-document").textContent).toBe("true");
+  expect(screen.getByTestId("can-read-activity").textContent).toBe("true");
 });

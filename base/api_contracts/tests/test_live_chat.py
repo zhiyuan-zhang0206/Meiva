@@ -7,7 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.live_chat import LiveShell, LiveSubagent
+from base.api_contracts.live_chat import LiveOperations, LiveShell, LiveSubagent
 
 _AGENT = UUID("0190a000-0000-7000-8000-000000000001")
 _NOW = datetime(2026, 12, 16, tzinfo=UTC)
@@ -98,3 +98,13 @@ def test_live_shell_validates_platform_and_harness_identities() -> None:
     ):
         with pytest.raises(ValidationError):
             _ = LiveShell.model_validate(bad)
+
+
+def test_live_operations_omits_unset_activity_and_serializes_granted_activity() -> None:
+    external_caps = LiveOperations(submit=True, stop=False)
+    assert external_caps.activity is None
+    assert "activity" not in external_caps.model_dump(mode="json")
+
+    cluster_caps = LiveOperations(submit=True, stop=False, activity=True)
+    assert cluster_caps.activity is True
+    assert cluster_caps.model_dump(mode="json")["activity"] is True

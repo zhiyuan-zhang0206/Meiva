@@ -11,7 +11,7 @@ export interface LiveChatAgent extends LiveConversationLink {
   readonly harness: string;
   readonly generation: number;
   readonly alias: string | null;
-  readonly capabilities: LiveChatCapabilities & { readonly submit: boolean; readonly stop: boolean; readonly attachments?: true; readonly workspace_files?: true };
+  readonly capabilities: LiveChatCapabilities & { readonly submit: boolean; readonly stop: boolean; readonly attachments?: true; readonly workspace_files?: true; readonly activity?: true };
 }
 
 const STATUS = ["received", "running", "completed", "failed", "reconciliation_required"] as const;
@@ -216,6 +216,7 @@ function agent(value: unknown): value is LiveRosterRow {
     typeof value.capabilities.stop === "boolean" &&
     (value.capabilities.attachments === undefined || value.capabilities.attachments === true) &&
     (value.capabilities.workspace_files === undefined || value.capabilities.workspace_files === true) &&
+    (value.capabilities.activity === undefined || value.capabilities.activity === true) &&
     [value.capabilities.set_chat_visibility, value.capabilities.advance_chat_seen,
       value.capabilities.mark_chat_unread, value.capabilities.clear_chat_unread]
       .every((permission) => permission === undefined || typeof permission === "boolean");

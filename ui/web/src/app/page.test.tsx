@@ -690,7 +690,7 @@ describe("V2 active turn requires running agent status (spec section 4)", () => 
   });
 });
 
-it("shows external agent badge, host, status, and display_to_user suggestions in HomePageView", () => {
+it("shows external agent label without header badges and passes display_to_user suggestions in HomePageView", () => {
   const externalUuid = "0190a000-0000-7000-8000-000000009001";
   const api = liveRosterApi(() => Promise.resolve(Response.json({ agents: [] })));
   const props = homePageProps();
@@ -714,12 +714,6 @@ it("shows external agent badge, host, status, and display_to_user suggestions in
     stop: vi.fn(),
     readDocument: vi.fn(),
     suggestions: ["Approve", "Request changes"],
-    external: {
-      harness: "claude_duet",
-      host: "mac-mini",
-      status: "online",
-      clientName: "Claude Duet",
-    },
   };
   wrap(
     <ApiProvider api={api} frozenChat>
@@ -727,23 +721,13 @@ it("shows external agent badge, host, status, and display_to_user suggestions in
         {...props}
         selectedAddress={9001}
         continuation={continuation}
-        HeaderBar={({ label, external }) => (
-          <header data-testid="header-bar" data-label={label}>
-            {external && (
-              <>
-                <span data-testid="header-external-badge">{external.harness}</span>
-                <span data-testid="header-external-host">{external.host}</span>
-                <span data-testid="header-external-status">{external.status}</span>
-              </>
-            )}
-          </header>
-        )}
       />
     </ApiProvider>,
   );
-  expect(screen.getByTestId("header-external-badge").textContent).toBe("claude_duet");
-  expect(screen.getByTestId("header-external-host").textContent).toBe("mac-mini");
-  expect(screen.getByTestId("header-external-status").textContent).toBe("online");
+  expect(screen.getByTestId("header-bar").getAttribute("data-label")).toBe("an agent · Architect");
+  expect(screen.queryByTestId("header-external-badge")).toBeNull();
+  expect(screen.queryByTestId("header-external-host")).toBeNull();
+  expect(screen.queryByTestId("header-external-status")).toBeNull();
   expect(screen.getByTestId("composer").getAttribute("data-suggestion")).toBe("Approve|Request changes");
 });
 

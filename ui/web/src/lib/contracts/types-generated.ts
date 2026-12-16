@@ -572,6 +572,7 @@ export interface components {
             clear_chat_unread?: true | null;
             attachments?: true | null;
             workspace_files?: true | null;
+            activity?: true | null;
         };
         LiveOperatorAgent: {
             agent: string;

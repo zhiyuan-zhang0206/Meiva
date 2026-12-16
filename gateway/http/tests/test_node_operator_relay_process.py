@@ -179,7 +179,7 @@ def _assert_live(
                 "harness": "claude_code",
                 "node": "mini",
                 "status": "idling",
-                "capabilities": {"submit": submit, "stop": stop},
+                "capabilities": {"submit": submit, "stop": stop, "activity": True},
             }
         ],
     }

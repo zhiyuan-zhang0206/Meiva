@@ -148,6 +148,7 @@ def live_operations(grant: OperatorPeerGrant) -> LiveOperations:
         clear_chat_unread=True if "clear_chat_unread" in grant.actions else None,
         workspace_files=True if "workspace_files" in grant.actions else None,
         attachments=True if {"attachment", "send"} <= set(grant.actions) else None,
+        activity=True if "timeline" in grant.actions else None,
     )
 
 

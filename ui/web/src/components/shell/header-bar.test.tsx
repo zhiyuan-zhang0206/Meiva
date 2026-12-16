@@ -229,32 +229,19 @@ describe("native macOS title bar hooks", () => {
     expect(detach).toHaveBeenCalledTimes(1);
   });
 
-  it("renders external agent harness badge, host, and status without a header unread pill", () => {
-    const { rerender } = render(
+  it("renders external agent label without redundant external header badges or unread pill", () => {
+    render(
       <HeaderBar
         label="an agent · Architect"
-        external={{ harness: "claude_duet", host: "mac-mini", status: "online" }}
         onOpenSidebar={vi.fn()}
         sidebarCollapsed={false}
         onToggleSidebar={vi.fn()}
       />,
     );
-    expect(screen.getByTestId("header-external-badge").textContent).toBe("Claude Duet");
-    expect(screen.getByTestId("header-external-host").textContent).toBe("mac-mini");
-    expect(screen.getByTestId("header-external-status").textContent).toBe("Online");
-    expect(screen.queryByTestId("header-unread-count")).toBeNull();
-
-    rerender(
-      <HeaderBar
-        label="an agent · Architect"
-        external={{ harness: "external_mcp", host: "mac-mini", status: "running" }}
-        onOpenSidebar={vi.fn()}
-        sidebarCollapsed={false}
-        onToggleSidebar={vi.fn()}
-      />,
-    );
-    expect(screen.getByTestId("header-external-badge").textContent).toBe("External MCP");
-    expect(screen.getByTestId("header-external-status").textContent).toBe("Working");
+    expect(screen.getByText("an agent · Architect")).toBeTruthy();
+    expect(screen.queryByTestId("header-external-badge")).toBeNull();
+    expect(screen.queryByTestId("header-external-host")).toBeNull();
+    expect(screen.queryByTestId("header-external-status")).toBeNull();
     expect(screen.queryByTestId("header-unread-count")).toBeNull();
   });
 });

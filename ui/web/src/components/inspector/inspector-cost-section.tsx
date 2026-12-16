@@ -94,14 +94,9 @@ function ActivitySection(props: Omit<ComponentProps<typeof Section>, "icon" | "t
   return <Section {...props} icon={<Activity className="size-3" />} title={t("sectionCostActivity")} />;
 }
 
-export function EmptyCostActivitySection() {
-  const t = useTranslations("inspector");
-  return <ActivitySection><p className="text-muted-foreground">{t("noData")}</p></ActivitySection>;
-}
-
 export function CurrentCostActivitySection() {
   const continuation = useLiveChatView()?.continuation;
-  if (!continuation?.readActivity) return <EmptyCostActivitySection />;
+  if (!continuation?.readActivity) return null;
   return (
     <CurrentCostActivityQuery
       agent={continuation.agent}

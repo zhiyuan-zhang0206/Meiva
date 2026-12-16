@@ -373,13 +373,21 @@ class OperatorRelay:
             row = LiveOperatorAgent.model_validate_json(
                 canonical_json(dict[str, object](reply.values))
             )
-            if (row.agent, row.generation, row.node, row.capabilities) != (
+            expected_capabilities = live_operations(grant)
+            capabilities = (
+                row.capabilities.model_copy(update={"activity": expected_capabilities.activity})
+                if row.capabilities.activity is None
+                else row.capabilities
+            )
+            if (row.agent, row.generation, row.node, capabilities) != (
                 grant.agent,
                 grant.generation,
                 grant.audience,
-                live_operations(grant),
+                expected_capabilities,
             ):
                 raise PeerContractError("operator activity differs from its granted scope")
+            if capabilities != row.capabilities:
+                row = row.model_copy(update={"capabilities": capabilities})
             return row
         except PeerHTTPStatusError as error:
             if error.status >= 500:
