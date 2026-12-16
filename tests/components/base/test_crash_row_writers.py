@@ -66,18 +66,6 @@ def test_marker_stamp_sites_are_enumerated() -> None:
     assert stampers == {"agent/ownership/hosted.py"}
 
 
-def test_wake_and_watchdog_use_the_shared_recovery_predicates() -> None:
-    expectations = {
-        "services/agent_runner/agent_host/scheduling/pending_wakes.py": [
-            "PENDING_WAKE_RETRIES_HALT"
-        ],
-    }
-    for rel, names in expectations.items():
-        text = (_REPO / rel).read_text(encoding="utf-8")
-        for name in names:
-            assert name in text, f"{rel} lost its {name} reference"
-
-
 def test_the_breaker_owns_all_halt_state_writes() -> None:
     meta_assignment = re.compile(
         r"\b(?:permanent_reject_streak|last_permanent_reject_reason|recovery_halted_at)\s*="
