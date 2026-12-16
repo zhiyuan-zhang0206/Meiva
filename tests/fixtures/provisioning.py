@@ -3,32 +3,22 @@
 # meiva:link tests/fixtures/docs/native-provisioning.md
 from __future__ import annotations
 
-import functools
 import os
 import re
 import sys
 from collections.abc import Iterator, Mapping
 from pathlib import Path
-from typing import cast
 
 import pytest
-import pytest_asyncio
 
 from base.clock import SYSTEM_TIMERS
 from base.clock.tests.seeded_rng import seeded_rng
-from base.cluster.dataplane.pg_throwaway_base import ThrowawayConfig, configured_base
-from base.events.tests.redis_views import sync_redis
-from base.host.exit_codes import hard_exit
-from base.native_process.code_version import CodeVersion
 from base.native_process.loaded_commit import LoadedCommit
-from base.paths import meiva_home
 from tests._os_jobs import host_meiva_os_jobs
-from tests._test_env_file import rewrite_line as _rewrite_test_env_file_line
 from tests.fixtures.env_bootstrap import (
     TEST_MEIVA_HOME,
 )
 from tests.fixtures.loaded_modules import loaded_attribute
-from tests.fixtures.static_environment import static_mode
 
 _OS_JOBS_AT_START = host_meiva_os_jobs()
 _PROCESS_IMAGE_KEY = pytest.StashKey[LoadedCommit]()
@@ -61,67 +51,6 @@ def _catalog_cluster_projection() -> Iterator[None]:
             os.environ.pop(PLUGIN_CLUSTER_CONFIG_ENV, None)
         else:
             os.environ[PLUGIN_CLUSTER_CONFIG_ENV] = previous
-
-
-# meiva:note
-# `process_config`, `database_gate` and `db_conn` are annotated `object` here and cast inside the
-# function after its own lazy import. `base.config` and psycopg may only be imported once
-# `tests/fixtures/env_bootstrap.py` has set the environment (its import-time block pins the
-# boot mode, the sentinel URLs and the OS-jobs switch first), and `process_config` is itself a
-# lazily importing fixture, so a module-level import or a `TYPE_CHECKING` one (banned here
-# without a `[type-checking.files]` exemption) would reorder that boot. Do not "fix" these back
-# to `ConfigBoot` / `ProcessDbGate` / `psycopg.Connection` annotations.
-@pytest.fixture(scope="session")
-def throwaway_config(process_config: object) -> ThrowawayConfig:
-    from base.config import ConfigBoot
-
-    config = cast("ConfigBoot", process_config)
-    return ThrowawayConfig(
-        configured_base(config.view.data_plane.pg_throwaway_base),
-        home=meiva_home(),
-        environ=os.environ,
-        timers=SYSTEM_TIMERS,
-    )
-
-
-@pytest.fixture(scope="session")
-def provisioned_db(
-    pytestconfig: pytest.Config,
-    process_config: object,
-    database_version: CodeVersion,
-    throwaway_config: ThrowawayConfig,
-) -> Iterator[str]:
-    if static_mode(pytestconfig):
-        pytest.fail("Static tests cannot request Postgres; use the native test environment.")
-    from langgraph.checkpoint.postgres import PostgresSaver
-
-    from base.cluster.machine.configured import ConfiguredMachineIdentity
-    from base.config import ConfigBoot
-    from base.db.test_db_guard import assert_test_db_url
-    from base.deploy.tests.containers import postgres
-
-    config = cast("ConfigBoot", process_config)
-    database_version.get()
-    machine = ConfiguredMachineIdentity(config)
-    with postgres(config=throwaway_config, machine_name=machine.name, watch_stalls=False) as url:
-        assert_test_db_url(url, context="provisioned_db")
-        config.set_field("db_url", url)
-        with PostgresSaver.from_conn_string(url) as saver:
-            saver.setup()
-        yield url
-
-
-@pytest.fixture(scope="session")
-def provisioned_redis(pytestconfig: pytest.Config, process_config: object) -> Iterator[str]:
-    if static_mode(pytestconfig):
-        pytest.fail("Static tests cannot request Redis; use the native test environment.")
-    from base.config import ConfigBoot
-    from base.deploy.tests.containers import redis_server
-
-    config = cast("ConfigBoot", process_config)
-    with redis_server() as url:
-        config.set_field("redis_url", url)
-        yield url
 
 
 _VALUE_OPTIONS = frozenset(
@@ -195,76 +124,6 @@ def pytest_configure(config: pytest.Config) -> None:
         config.stash[_PROCESS_IMAGE_KEY] = LoadedCommit.capture(Path(__file__).resolve().parents[2])
 
 
-def pytest_sessionstart(session: pytest.Session) -> None:
-    from tests.fixtures.env_bootstrap import UNPROVISIONED_DB_URL
-
-    assert os.environ["MEIVA_DB_URL"] == UNPROVISIONED_DB_URL
-
-
-_PER_TEST_TRUNCATE_TABLES = (
-    "llm_usage_ledger",
-    "inbound_messages",
-    "agents_meta",
-    "agents",
-    "machines",
-    "machine_probe",
-    "machine_status_snapshot",
-    "machine_units",
-    "schedules",
-    "schedule_versions",
-    "schedule_runs",
-    "api_idempotency",
-    "checkpoint_blobs",
-    "checkpoint_writes",
-    "checkpoints",
-    "understanding_nodes",
-    "run_timeline_segments",
-    "run_timeline_message_facts",
-    "run_timeline_blocks",
-    "understanding_chunk_jobs",
-    "understanding_chunk_calls",
-    "understanding_group_state",
-    "understanding_group_calls",
-    "understanding_builds",
-    "understanding_rebuilds",
-    "notification_events",
-    "user_settings",
-    "web_sessions",
-    "extensions",
-    "extension_blobs",
-    "plugin_stats",
-    "audit_events",
-    "signal_state",
-    "maintenance_state",
-    "schedule_sync_requests",
-    "schedule_operation_receipts",
-    "keyed_operation_receipts",
-    "agent_control_receipts",
-    "agent_upload_batches",
-    "upload_delivery_batches",
-    "upload_delivery_copies",
-    "upload_staged_files",
-    "agent_launch_retry_receipts",
-    "agent_creation_snapshots",
-    "resource_creation_receipts",
-)
-
-
-_PER_TEST_OPTIONAL_TRUNCATE_TABLES = ("memory_embeddings",)
-
-
-@pytest.fixture
-def _db_stall_guard(provisioned_db: str, postgres_access: None) -> Iterator[None]:
-    from psycopg.conninfo import conninfo_to_dict
-
-    from base.cluster.dataplane.pg_stall_watchdog import StallWatchdogConfig, stall_guard
-
-    port = conninfo_to_dict(provisioned_db)["port"]
-    assert isinstance(port, str), "the native test database must publish its port"
-    with stall_guard(provisioned_db, int(port), config=StallWatchdogConfig()):
-        yield
-
-
 # meiva:note
 # Quiesce the telemetry this process has already loaded: drain the emitter. A process that never
 # imported telemetry has nothing running to quiesce, and importing it here would put the whole
@@ -274,96 +133,6 @@ def quiesce_loaded_telemetry() -> None:
     sync = loaded_attribute("base.telemetry.emitter", "sync")
     if sync is not None:
         sync()
-
-
-# meiva:note
-# Point every reader of a provisioned service URL at the window's server: the settings
-# singleton, the home `.env`, and the process environment. The environment is the one that was
-# missing (#6409): `load_dotenv(override=False)` lets an environment key outrank `.env`, so a
-# component that rebuilt its boot from `os.environ` dialed the import-time sentinel
-# (`127.0.0.1:1`) while its siblings were healthy, and the bare `Connection refused` named no
-# owner. Each write gets a finalizer, and the file snapshot is taken before the rewrite, so
-# a window opened inside another (the DB and Redis fixtures together) still restores each layer
-# to the state that preceded it.
-def _open_service_window(
-    request: pytest.FixtureRequest, *, field: str, env_name: str, url: str
-) -> None:
-    from base.config import get_field, set_field
-
-    previous_value = get_field(field)
-    set_field(field, url)
-    request.addfinalizer(functools.partial(set_field, field, previous_value))
-    env_file = TEST_MEIVA_HOME / ".env"
-    previous_file = env_file.read_text()
-    request.addfinalizer(functools.partial(env_file.write_text, previous_file))
-    _rewrite_test_env_file_line(env_file, env_name, url)
-    previous_env = os.environ.get(env_name)
-    os.environ[env_name] = url
-    request.addfinalizer(functools.partial(_restore_environ, env_name, previous_env))
-
-
-def _restore_environ(name: str, previous: str | None) -> None:
-    if previous is None:
-        os.environ.pop(name, None)
-    else:
-        os.environ[name] = previous
-
-
-@pytest.fixture
-def _clean_db(
-    provisioned_db: str,
-    postgres_access: None,
-    _db_stall_guard: None,
-    request: pytest.FixtureRequest,
-) -> Iterator[None]:
-    import psycopg
-    from psycopg import sql
-
-    from base.config import settings
-
-    _open_service_window(request, field="db_url", env_name="MEIVA_DB_URL", url=provisioned_db)
-    quiesce_loaded_telemetry()
-    with psycopg.connect(settings.data_plane.db_url) as conn:
-        for attempt in range(3):
-            try:
-                with conn.cursor() as cur:
-                    _ = cur.execute("SET LOCAL session_replication_role = replica")
-                    _ = cur.execute(
-                        "SELECT name FROM unnest(%s::text[]) AS optional(name) "
-                        "WHERE to_regclass('public.' || quote_ident(name)) IS NOT NULL",
-                        (list(_PER_TEST_OPTIONAL_TRUNCATE_TABLES),),
-                    )
-                    optional = cast("list[tuple[str]]", cur.fetchall())
-                    tables = (*_PER_TEST_TRUNCATE_TABLES, *(name for (name,) in optional))
-                    _ = cur.execute(
-                        sql.SQL("TRUNCATE {} CASCADE").format(
-                            sql.SQL(", ").join(sql.Identifier("public", name) for name in tables)
-                        )
-                    )
-                conn.commit()
-                break
-            except psycopg.errors.DeadlockDetected:
-                if attempt == 2:
-                    raise
-                conn.rollback()
-    try:
-        yield
-    finally:
-        quiesce_loaded_telemetry()
-
-
-@pytest.fixture
-def _clean_redis(
-    provisioned_redis: str,
-    redis_access: None,
-    request: pytest.FixtureRequest,
-) -> Iterator[None]:
-    _open_service_window(
-        request, field="redis_url", env_name="MEIVA_REDIS_URL", url=provisioned_redis
-    )
-    with sync_redis(provisioned_redis) as client:
-        client.flushdb()
-    yield
 
 
 def _fail_on_leaked_os_jobs(session: pytest.Session) -> None:
@@ -434,101 +203,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
 
 
 @pytest.fixture
-def gateway_data_plane(db_url: str, redis_url: str) -> None:
-    pass
-
-
-@pytest.fixture
-def db_url(provisioned_db: str, _clean_db: None) -> str:
-    return provisioned_db
-
-
-@pytest.fixture(scope="session")
-def database_version(pytestconfig: pytest.Config) -> CodeVersion:
-    return CodeVersion(pytestconfig.stash[_PROCESS_IMAGE_KEY])
-
-
-@pytest.fixture
-def database_gate(database_version: CodeVersion):
-    from base.db.code_version_gate import ProcessDbGate
-
-    return ProcessDbGate(process="pytest", version=database_version.get, end_process=hard_exit)
-
-
-@pytest.fixture
-def database(db_url: str, database_gate: object):
-    from base.cluster.dataplane.direct_url import ClusterDirectUrl
-    from base.db import Database
-    from base.db.code_version_gate import ProcessDbGate
-
-    return Database.from_settings(
-        gate=cast("ProcessDbGate", database_gate),
-        direct_url=ClusterDirectUrl(lambda: "127.0.0.1", home=meiva_home()),
-    )
-
-
-@pytest.fixture
-def redis_url(provisioned_redis: str, _clean_redis: None) -> str:
-    return provisioned_redis
-
-
-@pytest.fixture
-def event_bus(redis_url: str):
+def event_bus():
     from base.events.live.bus import EventBus
 
     return EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS)
-
-
-@pytest.fixture
-def db_conn(db_url: str):
-    import psycopg
-
-    conn = psycopg.connect(db_url)
-    try:
-        yield conn
-    finally:
-        conn.close()
-
-
-@pytest_asyncio.fixture
-async def adb_conn(db_url: str):
-    import psycopg
-
-    aconn = await psycopg.AsyncConnection.connect(db_url)
-    try:
-        yield aconn
-    finally:
-        await aconn.close()
-
-
-@pytest_asyncio.fixture
-async def aops_pool(db_url: str):
-    from psycopg_pool import AsyncConnectionPool
-
-    async with AsyncConnectionPool(
-        db_url,
-        min_size=1,
-        max_size=2,
-        kwargs={"autocommit": True, "prepare_threshold": None},
-        check=AsyncConnectionPool.check_connection,
-        open=False,
-    ) as pool:
-        yield pool
-
-
-@pytest_asyncio.fixture
-async def aredis_inbound_listener(redis_url: str):
-    from base.clock import SYSTEM_TIMERS
-    from base.config import settings
-    from base.events.live.redis_listener import RedisInboundListener
-
-    listener = RedisInboundListener(
-        redis_url,
-        agent_id=0,
-        events_channel=settings.data_plane.events_channel,
-        timers=SYSTEM_TIMERS,
-    )
-    try:
-        yield listener
-    finally:
-        await listener.close()

@@ -2,9 +2,18 @@
 
 from __future__ import annotations
 
+import os
+
 from pydantic import Field, field_validator
 
 from base.config.base import EnvSettings
+
+
+def self_machine_host() -> str:
+    """This host's reachable address, mirroring `MachineIdentity.host`
+    (env `MEIVA_MACHINE_HOST` > `localhost`). Duplicated at this leaf because
+    base.cluster.machine imports settings — a config sub-model cannot import it back."""
+    return os.environ.get("MEIVA_MACHINE_HOST", "").strip() or "localhost"
 
 
 class DataPlaneSettings(EnvSettings):

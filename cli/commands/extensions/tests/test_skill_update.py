@@ -406,7 +406,6 @@ def test_upgrade_skips_unupdatable(unit_home: Path, capsys: pytest.CaptureFixtur
 
 
 def test_upgrade_refetches_from_source(
-    db_url: str,
     unit_home: Path,
     tmp_path: Path,
     *,
@@ -435,7 +434,6 @@ def test_upgrade_refetches_from_source(
 
 
 def test_upgrade_local_source_is_copied_never_moved(
-    db_url: str,
     unit_home: Path,
     tmp_path: Path,
     *,
@@ -477,7 +475,6 @@ def test_upgrade_local_source_is_copied_never_moved(
 # the directory that spelling names in the caller's home — a home that does not hold it reports the
 # dead source instead of reading some other account's directory.
 def test_upgrade_places_a_recorded_tilde_source_against_the_callers_home(
-    db_url: str,
     unit_home: Path,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
@@ -535,7 +532,6 @@ def test_upgrade_places_a_recorded_tilde_source_against_the_callers_home(
 
 
 def test_upgrade_replaces_a_local_edit(
-    db_url: str,
     unit_home: Path,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],

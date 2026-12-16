@@ -2,25 +2,8 @@
 # directory itself, otherwise the test files named here (tests/fixtures/path_scopes.py).
 "base.paths.tests.homes" = ["."]
 "base.cluster.machine.tests.identity" = ["."]
-"base.events.live.tests.live_capture" = [
-    "test_callbacks.py",
-    "test_compact_interrupt.py",
-    "test_graph_stream.py",
-    "test_llm_helpers.py",
-]
-"base.packages.tests.model_catalog" = [
-    "test_claim_attach_drain.py",
-    "test_compact_interrupt.py",
-    "test_graph_stream.py",
-]
-"base.config.tests.config_authority" = [
-    "test_claim_attach_drain.py",
-    "test_compact_interrupt.py",
-    "test_graph_stream.py",
-]
 "base.log.tests.log_records" = [
     "test_build_with_extensions.py",
-    "test_llm_helpers.py",
 ]
 "meiva.tests.fixtures.sdk" = [
     "."

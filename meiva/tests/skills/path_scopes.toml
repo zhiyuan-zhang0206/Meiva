@@ -1,4 +1,0 @@
-"meiva.tests.fixtures.meiva_tests" = [
-    "test_skills.py",
-    "test_skills_mount.py",
-]

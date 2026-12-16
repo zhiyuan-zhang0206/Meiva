@@ -142,7 +142,7 @@ def test_require_actor_raises_with_no_identity() -> None:
         agent_identity.require_actor()
 
 
-def test_compact_refuses_from_launched_script(db_url: str) -> None:
+def test_compact_refuses_from_launched_script() -> None:
     pin_agent(1, owns_loop=False)
     with pytest.raises(RuntimeError, match="can only be called from inside an agent process"):
         meiva.self.compact("summary")
