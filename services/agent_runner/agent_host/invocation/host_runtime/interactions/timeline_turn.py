@@ -164,7 +164,7 @@ async def render_timeline_entry(
     details.update(_timeline_times(item, replayed_input if user_chat else None))
     details.update(_work_timing_fields(item))
     details.update(_input_metadata_fields(item, user_chat=user_chat))
-    origin = _input_origin(fact.receipt.principal)
+    origin = input_origin(fact.receipt.principal)
     details.update(await _input_sender_fields(origin, sender_lookup, fact.payload_json))
     return {
         **details,
@@ -367,9 +367,11 @@ def _wire_work_item(step: TimelineItem, *, active: bool, turn_end: str | None) -
     ).model_dump(mode="json", exclude_none=True)
 
 
-def _input_origin(principal: OriginPrincipal) -> str:
+def input_origin(principal: OriginPrincipal) -> str:
     if principal.value.startswith("agent:"):
         return principal.value
+    if principal.value == "external:mcp":
+        return "external_agent:mcp"
     if principal.value.startswith("external:"):
         return f"agent:{principal.value.removeprefix('external:')}"
     if principal.value.startswith("machine-schedule:"):

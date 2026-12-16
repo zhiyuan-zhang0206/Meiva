@@ -439,11 +439,7 @@ class McpService:
         if name == "get_last_message":
             return await self.backend.get_last_message(McpArgs.target(args, "agent"))
         if name == "send_message":
-            caller_uuid = await self.resolve_caller_uuid(
-                principal=ctx.principal,
-                session_id=ctx.session_id,
-                client_name_header=ctx.client_name_header,
-            )
+            caller_uuid = await self._require_caller_uuid(ctx)
             return await self.backend.send_message(
                 McpArgs.target(args, "to"),
                 McpArgs.req_str(args, "content"),
