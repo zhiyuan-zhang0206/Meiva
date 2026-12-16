@@ -59,6 +59,7 @@ below:
   [attention README](../../../../../base/agents/inbox/attention/README.md)).
   These are facts beside the usage numbers, not a quota meter and not a reminder;
   the hourly report carries the same numbers to the agents subscribed to it.
+  Usage and attention stat cards render without hover tooltips.
 
 In archived Chat, the same popover reads the authenticated signed usage snapshot from
 `/api/node/status/usage`. Its seven windows end at the displayed snapshot time, and

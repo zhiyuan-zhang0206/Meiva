@@ -52,16 +52,14 @@ describe("StatusCards attention block", () => {
     openStatus();
     const block = await screen.findByTestId("status-attention");
     await waitFor(() =>
-      expect([...block.querySelectorAll("[title]")].map((card) => card.textContent)).toEqual([
+      expect([...block.querySelectorAll(".grid > div")].map((card) => card.textContent)).toEqual([
         "Switches14",
         "Glances6",
         "Mean look2m",
         "Quiet-hours looking25m",
       ]),
     );
-    expect(screen.getByText("Switches").closest("div")?.getAttribute("title")).toContain(
-      "20 looks, 11 without a message from you",
-    );
+    expect(block.querySelectorAll("[title]")).toHaveLength(0);
   });
 
   it("distinguishes no prior look and an unset time zone from measured zero", async () => {
@@ -115,12 +113,11 @@ describe("StatusCards tri-state (loading / data / error)", () => {
     expect(await screen.findByText("$5.67")).toBeTruthy();
     expect(await screen.findByText("$1.15")).toBeTruthy();
     const googleCard = screen.getByText("Google API").closest("div");
-    expect(googleCard?.getAttribute("title")).toBe(
-      "Metered Google API spend over the past 24h (excludes subscription harnesses): $1.15",
-    );
+    expect(googleCard?.getAttribute("title")).toBeNull();
     const usageGrid = googleCard?.parentElement;
     expect(usageGrid?.className).toContain("grid-cols-2");
     expect(usageGrid?.children).toHaveLength(7);
+    expect(usageGrid?.querySelectorAll("[title]")).toHaveLength(0);
     expect(document.querySelector(".grid-cols-3")).toBeNull();
     expect(screen.queryByTestId("status-live-alerts")).toBeNull();
     expect(screen.queryByTestId("status-diagnostics-card")).toBeNull();
@@ -407,7 +404,7 @@ describe("StatusCards window selector", () => {
     openStatus();
     expect(await screen.findByText("$42.80")).toBeTruthy();
     expect(await screen.findAllByText("…")).toHaveLength(11);
-    expect(await screen.findAllByTitle("Updating for 1h…")).toHaveLength(11);
+    expect(screen.queryAllByTitle("Updating for 1h…")).toHaveLength(0);
   });
 
   it("renders all seven window options including 30d with the persisted value selected", async () => {
@@ -474,9 +471,8 @@ describe("StatusCards window selector", () => {
     const subCard = screen.getByText("Cost (subscription)").closest("div");
     await waitFor(() => expect(apiCard?.textContent).toBe(`Cost (API)${api}`));
     expect(subCard?.textContent).toBe(`Cost (subscription)${sub}`);
-    expect(apiCard?.getAttribute("title")).toContain(`: ${api}`);
-    expect(subCard?.getAttribute("title")).toContain("not money owed");
-    expect(subCard?.getAttribute("title")).toContain(`: ${sub}`);
+    expect(apiCard?.getAttribute("title")).toBeNull();
+    expect(subCard?.getAttribute("title")).toBeNull();
   });
 
   it("renders the seven Usage cards", async () => {
@@ -756,13 +752,14 @@ describe("current Host Usage popover", () => {
     openStatus();
     const block = await screen.findByTestId("status-attention");
     await waitFor(() =>
-      expect([...block.querySelectorAll("[title]")].map((card) => card.textContent)).toEqual([
+      expect([...block.querySelectorAll(".grid > div")].map((card) => card.textContent)).toEqual([
         "Switches5",
         "Glances2",
         "Mean look2m",
         "Quiet-hours looking5m",
       ]),
     );
+    expect(block.querySelectorAll("[title]")).toHaveLength(0);
     expect(screen.queryByText("Attention history is unavailable.")).toBeNull();
   });
 });
