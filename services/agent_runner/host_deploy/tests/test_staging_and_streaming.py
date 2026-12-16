@@ -67,6 +67,10 @@ def _make_tar_gz_bytes(
     return buf.getvalue()
 
 
+def _stage_records(doc: dict[str, object]) -> list[dict[str, object]]:
+    return TypeAdapter(list[dict[str, object]]).validate_python(doc["stages"])
+
+
 async def _wait_ready(client: httpx.AsyncClient, port: int) -> None:
     for _ in range(100):
         with suppress(httpx.RequestError):
@@ -278,6 +282,12 @@ def _make_sample_bundles_and_announcement(
     return backend_tar, web_tar, ann
 
 
+def _pick(
+    commands: list[tuple[list[str], dict[str, str] | None, Path | None]], tool: str, verb: str
+) -> tuple[list[str], dict[str, str] | None, Path | None]:
+    return next(c for c in commands if c[0][0].endswith(tool) and verb in c[0])
+
+
 def _assert_staged_commands(
     commands: list[tuple[list[str], dict[str, str] | None, Path | None]],
     layout: HostLayout,
@@ -285,19 +295,21 @@ def _assert_staged_commands(
     uv_cache: Path,
     pnpm_store: Path,
 ) -> None:
-    uv_cmd, uv_env, uv_cwd = commands[0]
+    # Backend and web legs run concurrently, so command order across legs is not fixed.
+    uv_cmd, uv_env, uv_cwd = _pick(commands, "/uv", "sync")
     assert "--frozen" in uv_cmd
     assert "--no-dev" in uv_cmd
     assert uv_env is not None
     assert uv_env["UV_CACHE_DIR"] == str(uv_cache)
     assert uv_cwd == layout.releases_dir / rel_id / "source"
-    pnpm_install_cmd, _, pnpm_install_cwd = commands[2]
+    pnpm_install_cmd, _, pnpm_install_cwd = _pick(commands, "/pnpm", "install")
     assert "--store-dir" in pnpm_install_cmd
     assert str(pnpm_store) in pnpm_install_cmd
     assert pnpm_install_cwd == layout.web_releases_dir / rel_id
-    pnpm_build_cmd, _, pnpm_build_cwd = commands[3]
-    assert "build" in pnpm_build_cmd
+    _, _, pnpm_build_cwd = _pick(commands, "/pnpm", "build")
     assert pnpm_build_cwd == layout.web_releases_dir / rel_id
+    pnpm_verbs = [c[0][3] for c in commands if c[0][0].endswith("/pnpm")]
+    assert pnpm_verbs == ["install", "build"]
 
 
 async def test_prepare_peer_release_stages_backend_and_web(tmp_path: Path) -> None:
@@ -377,6 +389,22 @@ async def test_prepare_peer_release_stages_backend_and_web(tmp_path: Path) -> No
     )
     assert status_doc["status"] == "staged"
     assert status_doc["commit_sha"] == _COMMIT
+    stage_names = {s["name"] for s in _stage_records(status_doc)}
+    assert {
+        "disk_headroom",
+        "bundle_fetch",
+        "extract",
+        "uv_sync",
+        "preflight",
+        "pnpm_install",
+        "pnpm_build",
+        "web_validate",
+    } <= stage_names
+    assert status_doc["web_unchanged"] is False
+    timings = TypeAdapter(dict[str, float]).validate_python(status_doc["timings"])
+    assert "uv_sync_s" in timings and "pnpm_build_s" in timings
+    events = (layout.deploy_runs_dir / f"{rel_id}.events.jsonl").read_text().splitlines()
+    assert any('"event": "stage_end"' in line and '"name": "uv_sync"' in line for line in events)
 
     _assert_staged_commands(commands, layout, rel_id, uv_cache, pnpm_store)
 

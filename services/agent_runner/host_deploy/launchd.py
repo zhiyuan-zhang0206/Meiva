@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
-from typing import Final
+from typing import Final, Literal
 
 from .contracts import Monotonic, Sleep, SubprocessRunner, validate_node_name
 from .fs_ops import read_deploy_status
@@ -87,37 +89,30 @@ def _run_kickstart(target: str, run_subprocess: SubprocessRunner, *, kill: bool)
         raise RuntimeError(f"launchctl kickstart failed for {target}: {output.strip()}")
 
 
-def graceful_restart_launchd_service(
+PhaseScope = Callable[[str], AbstractContextManager[object]]
+
+
+def _no_phase(_name: str) -> AbstractContextManager[object]:
+    return nullcontext()
+
+
+def _await_service_exit(
     target: str,
+    old_pid: int,
     *,
     run_subprocess: SubprocessRunner,
     sleep: Sleep,
     monotonic: Monotonic,
-    graceful_timeout_s: float = _DEFAULT_SIGTERM_TIMEOUT_S,
-    poll_s: float = _DEFAULT_POLL_S,
-) -> None:
-    old_pid = query_launchctl_pid(target, run_subprocess)
-    if old_pid is None:
-        _run_kickstart(target, run_subprocess, kill=False)
-        return
-
-    kill_code, kill_output = run_subprocess(["launchctl", "kill", "SIGTERM", target], None)
-    if kill_code != 0:
-        _log.warning(
-            "launchctl kill SIGTERM failed for %s (exit=%d): %s",
-            target,
-            kill_code,
-            kill_output.strip(),
-        )
-
+    graceful_timeout_s: float,
+    poll_s: float,
+) -> Literal["restarted", "kickstart", "kickstart_kill"]:
     deadline = monotonic() + max(0.0, graceful_timeout_s)
     while True:
         current_pid = query_launchctl_pid(target, run_subprocess)
         if current_pid is None:
-            _run_kickstart(target, run_subprocess, kill=False)
-            return
+            return "kickstart"
         if current_pid != old_pid:
-            return
+            return "restarted"
         if monotonic() >= deadline:
             _log.warning(
                 "Service %s (pid=%d) did not exit within %.1fs after SIGTERM; "
@@ -126,9 +121,52 @@ def graceful_restart_launchd_service(
                 old_pid,
                 graceful_timeout_s,
             )
-            _run_kickstart(target, run_subprocess, kill=True)
-            return
+            return "kickstart_kill"
         sleep(poll_s)
+
+
+def graceful_restart_launchd_service(
+    target: str,
+    *,
+    run_subprocess: SubprocessRunner,
+    sleep: Sleep,
+    monotonic: Monotonic,
+    graceful_timeout_s: float = _DEFAULT_SIGTERM_TIMEOUT_S,
+    poll_s: float = _DEFAULT_POLL_S,
+    phase: PhaseScope = _no_phase,
+) -> None:
+    """SIGTERM the service, wait for it to exit, then kickstart it.
+
+    ``phase("bootout")`` brackets the stop-and-wait, ``phase("bootstrap")`` the kickstart.
+    """
+    old_pid = query_launchctl_pid(target, run_subprocess)
+    if old_pid is None:
+        with phase("bootstrap"):
+            _run_kickstart(target, run_subprocess, kill=False)
+        return
+
+    with phase("bootout"):
+        kill_code, kill_output = run_subprocess(["launchctl", "kill", "SIGTERM", target], None)
+        if kill_code != 0:
+            _log.warning(
+                "launchctl kill SIGTERM failed for %s (exit=%d): %s",
+                target,
+                kill_code,
+                kill_output.strip(),
+            )
+        outcome = _await_service_exit(
+            target,
+            old_pid,
+            run_subprocess=run_subprocess,
+            sleep=sleep,
+            monotonic=monotonic,
+            graceful_timeout_s=graceful_timeout_s,
+            poll_s=poll_s,
+        )
+    if outcome == "restarted":
+        return
+    with phase("bootstrap"):
+        _run_kickstart(target, run_subprocess, kill=outcome == "kickstart_kill")
 
 
 def bootstrap_launchd_agent(
@@ -186,6 +224,9 @@ def reap_stale_deploy_plists(
         pid = query_launchctl_pid(target, run_subprocess)
         # Never kill an updater that is actively running right now.
         if pid is not None and status_val in {"scheduled", "activating"}:
+            continue
+        # An updater that already reported "active" may still be pruning old releases.
+        if pid is not None and status_doc is not None and status_doc.get("prune_pending") is True:
             continue
         if pid is None or status_val in {"active", "rolled_back", "failed", "rolled_back_manual"}:
             _ = bootout_launchd_agent(uid=uid, label=label, run_subprocess=run_subprocess)

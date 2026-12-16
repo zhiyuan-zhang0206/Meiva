@@ -5,7 +5,7 @@ import math
 import re
 import subprocess
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final, Literal, Protocol
 
@@ -108,6 +108,9 @@ class HostRolloutResult:
     backend: ComponentRolloutResult | None = None
     web: ComponentRolloutResult | None = None
     message: str = ""
+    # Controller-side and target-side stage records for this host, plus flat ``<stage>_s`` totals.
+    stages: tuple[dict[str, object], ...] = ()
+    timings: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,6 +122,8 @@ class FleetRolloutResult:
     ok: bool
     hosts: tuple[HostRolloutResult, ...]
     message: str = ""
+    # Fleet-wide controller timings: git_sha_s, archive_stage_s, backend_bytes, web_bytes.
+    controller_timings: dict[str, float] = field(default_factory=dict)
 
 
 def default_runner(argv: Sequence[str], stdin: bytes | None = None) -> tuple[int, str, str]:

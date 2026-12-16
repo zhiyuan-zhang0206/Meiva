@@ -1,10 +1,11 @@
-exports = ["__init__.py", "adopt.py", "cli.py", "contracts.py", "fleet.py", "launchd.py", "node_deploy.py", "node_entry.py", "plist.py", "web_deploy.py", "web_entry.py"]
+exports = ["__init__.py", "adopt.py", "cli.py", "contracts.py", "deploy_report.py", "fleet.py", "fleet_config.py", "launchd.py", "node_deploy.py", "node_entry.py", "plist.py", "web_deploy.py", "web_entry.py"]
 
 [uses]
 "__init__.py" = ["adopt.py", "contracts.py", "fleet.py", "node_deploy.py", "plist.py", "web_deploy.py"]
 "__main__.py" = ["cli.py"]
 "adopt.py" = ["contracts.py", "fs_ops.py", "plist.py", "web_deploy.py"]
-"cli.py" = ["adopt.py", "contracts.py", "fleet.py", "fs_ops.py", "node_deploy.py", "web_deploy.py"]
+"cli.py" = ["adopt.py", "contracts.py", "deploy_report.py", "fleet.py", "fs_ops.py", "node_deploy.py", "web_deploy.py"]
+"deploy_report.py" = ["contracts.py", "fleet_config.py"]
 "fleet.py" = ["fleet_config.py", "fleet_ssh.py"]
 "fleet_ssh.py" = ["fleet_config.py"]
 

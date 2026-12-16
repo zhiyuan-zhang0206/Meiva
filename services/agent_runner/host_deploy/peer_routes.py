@@ -219,6 +219,7 @@ class PeerDeployService:
                 clock=self.clock,
                 run_subprocess=self.run_subprocess,
                 disk_free_bytes=self.disk_free_bytes,
+                force_rebuild=payload.force_rebuild,
             )
         except Exception as exc:
             cur = read_symlink_target(layout.current_link)
@@ -242,6 +243,7 @@ class PeerDeployService:
                 },
             )
             return 500, json_error(str(exc), extra={"release_id": announcement.release_id}), _JSON
+        staged_doc = read_deploy_status(layout.deploy_runs_dir / f"{announcement.release_id}.json")
         return _json_ok(
             {
                 "release_id": res.release_id,
@@ -249,6 +251,7 @@ class PeerDeployService:
                 "commit_sha": announcement.commit_sha,
                 "components": list(announcement.components),
                 "message": res.message,
+                **_timing_summary(staged_doc),
             }
         )
 
@@ -309,10 +312,9 @@ class PeerDeployService:
         if active_id := self._has_active_deployment(layout):
             return 409, json_error(f"deployment {active_id} is already in progress"), _JSON
 
-        if "web" in req.components:
-            web_dir = layout.web_releases_dir / req.release_id
-            if not (web_dir / ".next" / "BUILD_ID").is_file():
-                return 409, json_error(f"staged web release not found: {req.release_id}"), _JSON
+        web_unchanged, web_error = _check_staged_web(layout, req)
+        if web_error is not None:
+            return web_error
 
         try:
             updater_python, updater_source, record_sha = self._resolve_updater_runtime(
@@ -354,6 +356,7 @@ class PeerDeployService:
             backup_host_db=cfg.backup_host_db,
             force=req.force,
             darwin=self.darwin,
+            web_unchanged=web_unchanged,
         )
         write_activate_spec(spec_path, spec)
         plist_bytes = render_deploy_plist(
@@ -449,6 +452,29 @@ class PeerDeployService:
         if doc is None:
             return 404, json_error(f"deploy status not found for {req.release_id}"), _JSON
         return _json_ok(doc)
+
+
+def _check_staged_web(
+    layout: HostLayout, req: DeployActionRequest
+) -> tuple[bool, RouteAnswer | None]:
+    """Whether prepare found the active web build reusable, or a 409 when web is not staged."""
+    if "web" not in req.components:
+        return False, None
+    prepared = read_deploy_status(layout.deploy_runs_dir / f"{req.release_id}.json")
+    if prepared is not None and prepared.get("web_unchanged") is True:
+        return True, None
+    if not (layout.web_releases_dir / req.release_id / ".next" / "BUILD_ID").is_file():
+        return False, (409, json_error(f"staged web release not found: {req.release_id}"), _JSON)
+    return False, None
+
+
+def _timing_summary(doc: dict[str, object] | None) -> dict[str, object]:
+    """Stage breakdown keys of a status document, empty when none were recorded."""
+    if doc is None:
+        return {}
+    return {
+        key: doc[key] for key in ("stages", "timings", "cache_hits", "web_unchanged") if key in doc
+    }
 
 
 def build_deploy_route_table(

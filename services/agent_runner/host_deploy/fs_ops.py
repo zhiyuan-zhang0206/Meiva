@@ -67,6 +67,18 @@ def sqlite_backup(source: Path, destination: Path, *, darwin: bool = False) -> N
         backup_to(src_conn, destination, darwin=darwin, timeout_s=5.0)
 
 
+# Keys a later status write keeps from the earlier document unless it supplies its own: the
+# timing record and prepare-time cache flags must survive each leg's terminal status overwrite.
+CARRIED_STATUS_KEYS: tuple[str, ...] = (
+    "stages",
+    "timings",
+    "prune",
+    "cache_hits",
+    "skipped_components",
+    "web_unchanged",
+)
+
+
 def write_deploy_status(
     status_path: Path,
     result: DeployResult,
@@ -83,6 +95,11 @@ def write_deploy_status(
         "message": result.message,
         "updated_at": now.astimezone(UTC).isoformat().replace("+00:00", "Z"),
     }
+    prior = read_deploy_status(status_path)
+    if prior is not None:
+        for key in CARRIED_STATUS_KEYS:
+            if key in prior:
+                payload[key] = prior[key]
     if extra:
         payload.update(extra)
     write_text_atomic(status_path, json.dumps(payload, indent=2) + "\n")

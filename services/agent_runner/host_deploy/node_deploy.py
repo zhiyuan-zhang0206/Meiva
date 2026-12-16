@@ -3,7 +3,8 @@ from __future__ import annotations
 import json
 import logging
 import shutil
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -171,6 +172,10 @@ class CoreNodeDeployer:
     python_executable: Path | None = None
     backup_host_db: bool = True
     darwin: bool = False
+    stage_scope: Callable[[str], AbstractContextManager[dict[str, object]]] | None = None
+
+    def _stage(self, name: str) -> AbstractContextManager[dict[str, object]]:
+        return nullcontext({}) if self.stage_scope is None else self.stage_scope(name)
 
     @property
     def releases_dir(self) -> Path:
@@ -288,6 +293,7 @@ class CoreNodeDeployer:
             sleep=self.sleep,
             monotonic=self.monotonic,
             graceful_timeout_s=self.graceful_timeout_s,
+            phase=self._stage,
         )
 
     def _wait_for_drain(self, timeout_s: float, *, poll_s: float = 0.5) -> None:
@@ -456,9 +462,11 @@ class CoreNodeDeployer:
             )
 
         if not force:
-            self._wait_for_drain(drain_timeout_s, poll_s=poll_s)
+            with self._stage("drain"):
+                self._wait_for_drain(drain_timeout_s, poll_s=poll_s)
 
-        backup_dir = self._create_backups(release_id)
+        with self._stage("backup"):
+            backup_dir = self._create_backups(release_id)
         prior_target = read_symlink_target(self.current_link)
         prior_previous = read_symlink_target(self.previous_link)
         if prior_target is not None:
@@ -467,7 +475,12 @@ class CoreNodeDeployer:
 
         try:
             self._restart_service()
-            healthy = self._wait_healthy(health_timeout_s, poll_s=poll_s, expected_sha=expected_sha)
+            with self._stage("healthz") as healthz_meta:
+                healthy = self._wait_healthy(
+                    health_timeout_s, poll_s=poll_s, expected_sha=expected_sha
+                )
+                if not healthy:
+                    healthz_meta["status"] = "failed"
         except Exception as exc:
             _log.warning("Activation health check failed for %s: %s", release_id, exc)
             healthy = False

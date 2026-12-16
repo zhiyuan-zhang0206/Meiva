@@ -26,6 +26,7 @@ from base.daemon.http_transport import start_daemon_http
 from scripts.host_ops.host_deploy import (
     FleetConfig,
     FleetHostTarget,
+    FleetRolloutResult,
     cli,
     deploy_fleet,
     load_fleet_config,
@@ -248,6 +249,31 @@ async def _start_deploy_daemon(port: int, svc: PeerDeployService) -> asyncio.Ser
     )
 
 
+def _assert_timings_reached_controller(res: FleetRolloutResult, ctrl_home: Path) -> None:
+    assert res.hosts[0].backend is not None and res.hosts[0].backend.status == "active"
+    assert res.hosts[0].web is not None and res.hosts[0].web.status == "active"
+    host_stage_names = {str(s["name"]) for s in res.hosts[0].stages}
+    # Controller leg, target prepare leg and target activate leg all reach the controller.
+    assert {
+        "prepare",
+        "bundle_upload",
+        "activate_trigger",
+        "status_poll",
+        "total_host",
+        "bundle_fetch",
+        "uv_sync",
+        "pnpm_build",
+        "backup",
+        "web_activate",
+    } <= host_stage_names
+    assert {"git_sha_s", "archive_stage_s", "backend_bytes", "web_bytes"} <= set(
+        res.controller_timings
+    )
+    assert res.controller_timings["backend_bytes"] > 0
+    record = ctrl_home / "state" / "deploy-runs" / f"rel-{_SHA_NEW[:10]}.controller.json"
+    assert record.is_file()
+
+
 def test_fleet_peer_end_to_end_controller_and_target(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
@@ -374,8 +400,7 @@ def test_fleet_peer_end_to_end_controller_and_target(
             archive_builder=lambda _r, sha, sub=None: _make_archive(sha, sub),
         )
         assert res.ok is True
-        assert res.hosts[0].backend is not None and res.hosts[0].backend.status == "active"
-        assert res.hosts[0].web is not None and res.hosts[0].web.status == "active"
+        _assert_timings_reached_controller(res, ctrl_home)
         assert (
             mini_layout.current_link.resolve()
             == (mini_layout.releases_dir / f"rel-{_SHA_NEW[:10]}").resolve()
