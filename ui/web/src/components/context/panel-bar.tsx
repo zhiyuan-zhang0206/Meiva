@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 
 import { attachNativeTitlebar } from "@/components/app/bridge";
 import { SidebarIconButton } from "@/components/agent-sidebar/icon-button";
-import { isOngoingTab, machineOf, ongoingTab, sameFile, useWorkspaceFileStore, type WorkspaceFileTarget } from "@/lib/context/workspace-file-store";
+import { machineOf, sameFile, useWorkspaceFileStore, type WorkspaceFileTarget } from "@/lib/context/workspace-file-store";
 import { cn } from "@/lib/format/utils";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { COLUMN_TITLE_BAR_CLASS, FLEX, ICON_SIZE_CLASS, MIN_W_0 } from "@/lib/layout/layout";
@@ -31,38 +31,28 @@ const tabClass = (active: boolean) => cn(
 // collapsing the panel. Selecting a tab is a history entry like opening a file; Back and Forward
 // are the browser's.
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-export function PanelBar({ agentId, mobile, inspecting, hasOngoing = false, onInspect, onCollapse, onOpenSidebar }: {
+export function PanelBar({ agentId, mobile, inspecting, onInspect, onCollapse, onOpenSidebar }: {
   agentId: number;
   mobile: boolean;
   inspecting: boolean;
-  hasOngoing?: boolean;
   onInspect?: () => void;
   onCollapse?: () => void;
   onOpenSidebar?: () => void;
 }) {
-  const t = useTranslations("toUser");
   const tabs = useWorkspaceFileStore((s) => s.tabs[agentId] ?? EMPTY);
   const activeFile = useWorkspaceFileStore((s) => s.activeFile);
   const maximized = useWorkspaceFileStore((s) => s.maximized);
   const { selectTab, closeTab, setMaximized } = useWorkspaceFileStore.getState();
   const shownFile = activeFile?.agentId === agentId ? activeFile : null;
-  const ongoing = ongoingTab(agentId);
-  const showingOngoing = isOngoingTab(shownFile, agentId);
   return (
     <PanelBarChrome mobile={mobile} inspecting={inspecting} onInspect={onInspect}
       onCollapse={onCollapse} onOpenSidebar={onOpenSidebar}
       maximized={maximized} onMaximize={() => setMaximized(!maximized)}
       tabs={(
         <ContextTabs>
-            <ContextTab selected={shownFile === null} onSelect={() => selectTab(null)}>{t("filesSharedContext")}</ContextTab>
-            <ContextTab selected={showingOngoing} onSelect={() => selectTab(ongoing)} marker={hasOngoing
-              ? <span role="img" aria-label={t("ongoingPresent")} className="size-1.5 rounded-full bg-current opacity-60" />
-              : undefined}
-            >
-              {t("ongoing")}
-            </ContextTab>
+            <ContextTab selected={shownFile === null} onSelect={() => selectTab(null)}>{useTranslations("toUser")("filesSharedContext")}</ContextTab>
             {tabs.map((tab) => {
-              const active = !showingOngoing && sameFile(shownFile, tab);
+              const active = sameFile(shownFile, tab);
               const name = fileName(tab.path);
               return (
                 <ClosableFileTab key={`${machineOf(tab)}:${tab.path}`} selected={active} name={name} path={tab.path}
@@ -102,16 +92,14 @@ export function ContextTabs({ children }: { children: ReactNode }) {
   );
 }
 
-export function ContextTab({ selected, onSelect, children, marker }: {
+export function ContextTab({ selected, onSelect, children }: {
   selected: boolean;
   onSelect: () => void;
   children: ReactNode;
-  marker?: ReactNode;
 }) {
   return (
     <button type="button" role="tab" aria-selected={selected} onClick={onSelect} className={tabClass(selected)}>
       <span className="whitespace-nowrap">{children}</span>
-      {marker}
     </button>
   );
 }

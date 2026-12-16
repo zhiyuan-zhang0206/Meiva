@@ -593,6 +593,8 @@ def finish_steered_group(
     terminal: HostTurnRecord,
     finish: Callable[[Connection, HostTurnRecord, HostTurnRecord], HostTurnRecord],
     results: dict[str, HostTurnResult] | None = None,
+    *,
+    settle_unconfirmed_interrupted: bool = False,
 ) -> HostTurnRecord:
     children = steered_turns(conn, root.inbox_id)
     if not children:
@@ -611,16 +613,27 @@ def finish_steered_group(
     for child in children:
         if child.status in (HostTurnStatus.RUNNING, HostTurnStatus.RECONCILIATION_REQUIRED):
             binding = steered_foreground(conn, child.inbox_id)
-            failure = _steered_failure(settled.failure_reason, binding)
+            failure = _steered_failure(
+                settled.failure_reason,
+                binding,
+                settle_unconfirmed_interrupted=settle_unconfirmed_interrupted,
+            )
             record = _steered_outcome(child, verified.get(child.inbox_operation_id), failure)
             _ = finish(conn, child, record)
     return settled
 
 
 def _steered_failure(
-    failure: HostTurnFailure | None, binding: tuple[int, bool] | None
+    failure: HostTurnFailure | None,
+    binding: tuple[int, bool] | None,
+    *,
+    settle_unconfirmed_interrupted: bool = False,
 ) -> HostTurnFailure | None:
-    if failure is HostTurnFailure.INTERRUPTED and (binding is None or not binding[1]):
+    if (
+        not settle_unconfirmed_interrupted
+        and failure is HostTurnFailure.INTERRUPTED
+        and (binding is None or not binding[1])
+    ):
         return HostTurnFailure.EXECUTION_UNCERTAIN
     return failure
 

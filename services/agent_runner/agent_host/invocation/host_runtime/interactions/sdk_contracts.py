@@ -19,7 +19,7 @@ from base.agents.incarnation.host_sdk import (
 )
 from base.daemon.schedules.occurrence import OccurrenceKey
 from base.native_process.ownership import OwnedProcess
-from services.agent_runner.agent_host.invocation.host_turn import require_running_claim
+from services.agent_runner.agent_host.invocation.host_turn_claims import require_running_claim
 from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnInput
 from services.agent_runner.agent_host.invocation.provider.agy_mcp_workspace import (
     PinnedWorkspaceRead,

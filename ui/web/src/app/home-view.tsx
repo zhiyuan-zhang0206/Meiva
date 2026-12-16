@@ -189,15 +189,14 @@ export function HomePageView(props: HomePageProps) {
   const storedChoice = choiceKey ? session.read(choiceKey) : undefined;
   const currentChoice = (choiceKey && currentChoices[choiceKey]) ??
     (storedChoice?.state === "found" ? storedChoice.value : "");
-  const currentOngoing = currentChoice.startsWith("ongoing");
   const currentInspecting = currentChoice.endsWith(":inspector");
-  const saveContextChoice = useCallback((key: string, ongoing: boolean, inspecting: boolean) => {
-    const choice = `${ongoing ? "ongoing" : "context"}${inspecting ? ":inspector" : ""}`;
+  const saveContextChoice = useCallback((key: string, inspecting: boolean) => {
+    const choice = inspecting ? "context:inspector" : "context";
     session.write(key, choice);
     setCurrentChoices((previous) => ({ ...previous, [key]: choice }));
   }, [session]);
-  const setCurrentChoice = useCallback((ongoing: boolean, inspecting: boolean) => {
-    if (choiceKey) saveContextChoice(choiceKey, ongoing, inspecting);
+  const setCurrentChoice = useCallback((inspecting: boolean) => {
+    if (choiceKey) saveContextChoice(choiceKey, inspecting);
   }, [choiceKey, saveContextChoice]);
   const sidebarEntryResetDone = useRef(false);
 
@@ -220,9 +219,7 @@ export function HomePageView(props: HomePageProps) {
   }, [isLarge, contextPanel]);
   const inspectLiveActivity = (agent: AgentUuid, section: InspectorActivitySection) => {
     const key = `meiva.live-chat.context:${agent}`;
-    const saved = session.read(key);
-    const choice = currentChoices[key] ?? (saved.state === "found" ? saved.value : "");
-    saveContextChoice(key, choice.startsWith("ongoing"), true);
+    saveContextChoice(key, true);
     setActivityFocus({ agent, section });
     openContext();
   };
@@ -233,9 +230,9 @@ export function HomePageView(props: HomePageProps) {
     openedWorkspaceFiles.current.add(workspaceFile);
     // Exit Inspector before paint when a file is opened or restored from browser history.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (currentInspecting) setCurrentChoice(currentOngoing, false);
+    if (currentInspecting) setCurrentChoice(false);
     openContext();
-  }, [workspaceFile, currentInspecting, currentOngoing, openContext, setCurrentChoice]);
+  }, [workspaceFile, currentInspecting, openContext, setCurrentChoice]);
   useWorkspaceFileHistory(activeId, (agentId) => {
     openContext();
     inspector.setOpen(false, agentId);
@@ -336,12 +333,11 @@ export function HomePageView(props: HomePageProps) {
         mobile={!isLarge}
         onClose={dismissContext}
         onOpenSidebar={maximizeContext && sidebar.collapsed ? () => sidebar.setCollapsed(false) : undefined}
-        ongoing={currentOngoing}
         inspecting={currentInspecting}
         focusSection={activityFocus?.agent === current.agent ? activityFocus.section : undefined}
         onSectionFocused={() => setActivityFocus(null)}
-        onDocument={(ongoing) => setCurrentChoice(ongoing, false)}
-        onInspect={() => setCurrentChoice(currentOngoing, !currentInspecting)}
+        onDocument={() => setCurrentChoice(false)}
+        onInspect={() => setCurrentChoice(!currentInspecting)}
       />
     </ErrorBoundary>
   ) : showContext && activeId !== null ? (

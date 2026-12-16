@@ -262,7 +262,7 @@ def test_fixed_workspace_documents_refuse_unsafe_sources(tmp_path: Path, materia
     real.mkdir()
     workspace = real / "workspace"
     workspace.mkdir()
-    document = workspace / "ongoing.md"
+    document = workspace / "to_user.md"
     if material == "linked-root":
         link = real / "alias"
         link.symlink_to(workspace, target_is_directory=True)
@@ -282,7 +282,7 @@ def test_fixed_workspace_documents_refuse_unsafe_sources(tmp_path: Path, materia
     else:
         _ = document.write_text("Too much input")
     with pytest.raises((OSError, ValueError)):
-        _ = read_workspace_document(workspace, "ongoing", max_bytes=10)
+        _ = read_workspace_document(workspace, "to-user", max_bytes=10)
 
 
 _AGENT = UUID("0190a000-0000-7000-8000-000000000001")

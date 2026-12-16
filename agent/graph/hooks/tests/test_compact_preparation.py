@@ -211,7 +211,7 @@ async def test_committed_summary_gets_an_ordinary_reply_before_preparation_rearm
     assert await compact_reminder(replied, soft, {}) is not None
 
 
-async def test_workspace_reminder_keeps_ongoing_work_current() -> None:
+async def test_workspace_reminder_keeps_to_user_current() -> None:
     state = AgentState(messages=[HumanMessage(content="history " * 200)])
     result = await compact_reminder(state, _runtime(ExtensionRegistry(())), {})
     assert result is not None
@@ -220,7 +220,5 @@ async def test_workspace_reminder_keeps_ongoing_work_current() -> None:
     [note] = messages
     assert isinstance(note, HumanMessage)
     assert isinstance(note.content, str)
-    assert (
-        "If you maintain `ongoing.md`, remove completed items and verify that "
-        "each wait under `## Waiting` still applies." in note.content
-    )
+    assert "Update your workspace's `to_user.md` shared with the user" in note.content
+    assert "ongoing.md" not in note.content

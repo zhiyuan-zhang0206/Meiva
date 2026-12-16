@@ -26,19 +26,6 @@ export function useToUser(agentId: number | null, files: string[] = []) {
   });
 }
 
-export function useOngoing(agentId: number) {
-  const client = useApi();
-  return useQuery({
-    queryKey: ["ongoing", agentId],
-    queryFn: ({ signal }) => client.getOngoing(agentId, signal),
-    staleTime: Infinity,
-    retry: false,
-    refetchOnMount: "always",
-    refetchOnWindowFocus: "always",
-  });
-}
-
-
 export function liveWorkspaceQueryKey(agent: AgentUuid | undefined, node: string | undefined, generation: number | undefined) {
   return ["live-chat", "workspace-document", agent, node, generation] as const;
 }

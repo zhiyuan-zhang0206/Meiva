@@ -11,9 +11,8 @@ imported statically so mode changes have no separate loading fallback.
 
 The document's `ScrollArea` viewport owns reading-position capture and
 restoration across Inspector mode changes. Its title bar stays outside that
-viewport. Each agent's Shared context and Ongoing documents keep separate
-positions while the sidebar is mounted. A document viewed for the first time
-starts at the top. Within `[data-testid="document-content"]`,
+viewport. A document viewed for the first time starts at the top. Within
+`[data-testid="document-content"]`,
 `ChatMarkdown` uses the compact auxiliary scale (`13px / 21px` prose,
 `15px / 14px / 13px / 12.5px` headings, `12px` code blocks and tables, and
 `11.5px` inline code), subordinate to the `15px` conversation column.
@@ -115,20 +114,14 @@ explicit `.meiva/workspaces/<id>/...` references keep the viewer attached to the
 active conversation's panel while routing content/raw reads and nested relative
 Markdown links or images to `<id>`'s workspace across machines.
 
-One shallow scanner per ops process polls numeric workspace roots and only their
-immediate `to_user.md` and `ongoing.md` targets, on a worker thread. Creation,
-atomic replacement and deletion broadcast the corresponding `to_user_changed`
-or `ongoing_changed` event. The global fold invalidates the affected agent's
-document query and refreshes both document queries on reconnect or when a
+One shallow scanner per ops process polls numeric workspace roots and their
+immediate `to_user.md` target, on a worker thread. Creation,
+atomic replacement and deletion broadcast the `to_user_changed` event.
+The global fold invalidates the affected agent's
+document query and refreshes it on reconnect or when a
 runner announces a workspace panel resync after startup. Refresh and
 focus recheck the shared document's referenced file stamps so same-name
 attachment replacements receive new versioned URLs even without a body edit.
-
-The fixed **Ongoing** tab opens the agent's optional workspace-root
-`ongoing.md` using the panel's existing file history. It renders the written
-Markdown and shows a muted dot while the document contains text. Missing or
-blank files show **No ongoing items**. Agents can use its `## Doing` and
-`## Waiting` sections to keep current work and its dependencies in view.
 
 Agent workspaces seed an empty `to_user.md` at boot, so the panel surface exists
 from the agent's first turn; until the agent writes, the document area shows its
@@ -138,8 +131,7 @@ agents to rewrite their current shared context into Markdown. Removed stored
 format pins are ignored by the existing config-pin resolver.
 
 A failed refresh keeps the previous document visible with a stale snapshot
-notice and clears the Ongoing content indicator until a successful read. A
-failed initial read shows the error in the document area. Files must remain
+notice. A failed initial read shows the error in the document area. Files must remain
 available on their source machine.
 This is not an offline document store or an archival snapshot.
 

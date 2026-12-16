@@ -12,7 +12,6 @@ from agent.ownership.hosted import LifecycleApplyAttempt, PrepareLifecycle, turn
 from agent.ownership.inbound import RuntimeOwnershipLostError
 from agent.preparation.external_context import build_grounded_handoff
 from agent.preparation.inbound import is_human_wake_item
-from agent.preparation.prompt.context_notes import ongoing_context
 from agent.runtime.external.harness_inbox import (
     claimed_deliverable,
     due_continuation_row,
@@ -50,9 +49,6 @@ def _refresh_handoff(ctx: MeivaContext, agent_id: int) -> None:
         return
     handoff = build_grounded_handoff(ctx, agent_id=agent_id)
     if bridge.session_id is None:
-        ongoing = ongoing_context(ctx, agent_id)
-        if ongoing:
-            handoff = replace(handoff, instruction=f"{handoff.instruction}\n\n{ongoing}")
         bridge.set_handoff(handoff)
 
 

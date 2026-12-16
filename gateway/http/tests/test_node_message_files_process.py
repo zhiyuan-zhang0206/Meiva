@@ -276,7 +276,6 @@ async def test_owner_documents_authorize_nested_links_and_images(
             f'[Details]({nested.name.replace(" ", "%20")}#L10-20)\n<img src="./plot.png">'
         )
         _ = (workspace / "to_user.md").write_text(f'<a href="{report.as_uri()}">README</a>')
-        _ = (workspace / "ongoing.md").write_text(f"[Sibling]({sibling.as_uri()}#summary)")
         secrets = owner / "state" / "report.md"
         _ = secrets.write_text("private")
         safe_alias, forbidden_alias = workspace / "readme.md", workspace / "forbidden.md"
@@ -284,6 +283,7 @@ async def test_owner_documents_authorize_nested_links_and_images(
         forbidden_alias.symlink_to(secrets)
         _ = (workspace / "to_user.md").write_text(
             (workspace / "to_user.md").read_text()
+            + f"\n\n[Sibling]({sibling.as_uri()}#summary)"
             + f"\n\n[Secret]({secrets.as_uri()})\n\n[Safe alias](./{safe_alias.name})"
             + f"\n\n[Forbidden alias](./{forbidden_alias.name})"
         )
@@ -337,7 +337,7 @@ async def test_owner_documents_authorize_nested_links_and_images(
         ]:
             params = {"generation": generation, "path": path}
             if status == 200:
-                params["source_item_id"] = f"host-doc:{AGENT}:0:ongoing"
+                params["source_item_id"] = source
             result = await client.get(f"{_FILES}/content", params=params)
             assert result.status_code == status, result.text
             if code is not None:

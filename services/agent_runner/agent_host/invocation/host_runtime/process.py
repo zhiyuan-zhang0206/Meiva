@@ -331,8 +331,10 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             writes, process, home, active, harness, sdk, watch, usage
         )
         for agent in active:
-            _ = await asyncio.to_thread(turns.recover, agent)
             _ = await asyncio.to_thread(harness.recover_startup, agent)
+            _ = await asyncio.to_thread(
+                turns.recover_startup, agent, prove_completion=harness.prove_startup_completion
+            )
         await _run_live_services(
             home,
             process,
@@ -405,9 +407,13 @@ class _BirthWorkers:
         settings = self.harness.make_settings(entry)
         _ = await asyncio.to_thread(ensure_placement_directory, self.writes, entry.agent)
         await asyncio.to_thread(self.writes.activate, entry.agent, entry.chain())
-        _ = await asyncio.to_thread(self.turns.recover, entry.agent)
         self.harness.register_birth(entry, settings)
         _ = await asyncio.to_thread(self.harness.recover_startup, entry.agent)
+        _ = await asyncio.to_thread(
+            self.turns.recover_startup,
+            entry.agent,
+            prove_completion=self.harness.prove_startup_completion,
+        )
         self.roster[entry.agent] = entry.harness
         self.births[entry.agent] = facts
         worker = managed_worker(facts, settings.model)

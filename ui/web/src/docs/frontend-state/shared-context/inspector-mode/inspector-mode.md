@@ -25,7 +25,7 @@ The reading area, title bar and separate question queue are described in
 
 The frozen Chat entrance uses the same Inspector controls. Its open choice is
 tab-local and scoped to the selected legacy alias. Browser history names the
-alias whose file is being opened, so opening Ongoing or a file for that Agent
+alias whose file is being opened, so opening a file for that Agent
 returns its panel to the document view. The archived Inspector reads
 identity from the signed Chat roster and requests verified details through the
 same authenticated context route and manifest pin as the documents. Live

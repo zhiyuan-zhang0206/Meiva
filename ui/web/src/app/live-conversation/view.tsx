@@ -242,7 +242,6 @@ export function useLiveConversation(
     ...unseenReceipts.filter((receipt) => receipt.scope === scope).map(({ message }) => message),
   ].filter((message) => inFlightSend === undefined || message.browser_send_id !== inFlightSend)
     .sort((left, right) => left.id - right.id);
-  const needsReview = active === null && latest?.status === "reconciliation_required";
   const stopUnconfirmed = target?.isError === true && !requested;
 
   async function submit(content: string, files: string[], composerKey: string, quote?: ChatQuote) {
@@ -361,9 +360,8 @@ export function useLiveConversation(
       <>
         {timeline.isError && <p role="alert" className="px-4 pt-2 text-sm text-destructive">{t("timelineUnavailable")}</p>}
         {prior.isError && <p role="alert" className="px-4 pt-2 text-sm text-destructive">{t("earlierTimelineUnavailable")}</p>}
-        {(needsReview || latest?.reply_unavailable === true || sendIssue != null || stopUnconfirmed) && (
+        {(latest?.reply_unavailable === true || sendIssue != null || stopUnconfirmed) && (
           <div className="px-4 py-1 text-sm text-muted-foreground">
-            {needsReview && <p role="alert">{t(latest.cancel_requested ? "stopNeedsReview" : "turnNeedsReview")}</p>}
             {latest?.reply_unavailable && <p>{unavailable}</p>}
             {stopUnconfirmed && <p role="alert">{t("stopUnconfirmed")}</p>}
             {sendIssue && <p role="alert">{t(sendIssue)}</p>}
