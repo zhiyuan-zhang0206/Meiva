@@ -24,8 +24,8 @@ beforeEach(resetHomePageTestState);
 
 function liveRosterApi(roster: () => Promise<Response>, respond?: HttpTransport["fetch"]) {
   const fetch = vi.fn<HttpTransport["fetch"]>((path, options) => {
-    if (path === "/api/node/auth/check") return Promise.resolve(Response.json({ authenticated: true }));
-    if (path === "/api/node/chat/live/agents") return roster();
+    if (path === "/api/auth/check") return Promise.resolve(Response.json({ authenticated: true }));
+    if (path === "/api/chat/live/agents") return roster();
     if (respond) return respond(path, options);
     throw new Error(`Unexpected live Chat request: ${path}`);
   });

@@ -14,7 +14,7 @@ def node_chat_view_router(
     sessions: NodeSessions,
     call_host: Callable[[str, dict[str, object]], Awaitable[Response]],
 ) -> APIRouter:
-    router = APIRouter(prefix="/api/node/agents", dependencies=[Depends(sessions.authenticate)])
+    router = APIRouter(prefix="/api/agents", dependencies=[Depends(sessions.authenticate)])
 
     @router.post("/{agent}/view")
     async def write_view(

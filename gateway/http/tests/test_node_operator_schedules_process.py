@@ -34,7 +34,7 @@ from .node_fixture import (
 )
 from .node_operator_fixture import configure_operator_relay
 
-_LIVE_AGENTS = "/api/node/chat/live/agents"
+_LIVE_AGENTS = "/api/chat/live/agents"
 _ROWS = TypeAdapter(list[dict[str, JsonValue]])
 _VALUES = TypeAdapter(dict[str, JsonValue])
 _GRANDCHILD = UUID("0190a000-0000-7000-8000-000000000003")

@@ -47,8 +47,8 @@ const nextConfig: NextConfig = {
       throw new Error("MEIVA_NODE_GATEWAY_URL must be an HTTP(S) origin.");
     }
     return [{
-      source: "/api/node/:path*",
-      destination: `${target.origin}/api/node/:path*`,
+      source: "/api/:path*",
+      destination: `${target.origin}/api/:path*`,
     }];
   },
 

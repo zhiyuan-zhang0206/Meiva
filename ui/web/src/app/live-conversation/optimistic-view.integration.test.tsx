@@ -68,7 +68,7 @@ function setupLiveHarness(
   const client = createLiveChatClient(
     () => scope,
     (path, _signal, body) => {
-      if (path === "/api/node/chat/live/agents") {
+      if (path === "/api/chat/live/agents") {
         if (!autoRoster) {
           const d = deferred<LiveChatAgent[]>();
           rosterQueue.push(d);

@@ -562,7 +562,7 @@ and audience needs no network listener and restricts the added Chat capability
 to that Node. An empty grant list leaves local endpoints and their authorization
 unchanged.
 
-The existing gateway operator can read `GET /api/node/chat/live/agents`. An
+The existing gateway operator can read `GET /api/chat/live/agents`. An
 Agent enters that view only with a signed timeline grant and current runnable
 owner authority. A remote Node returns a fresh signed capability reply for
 its own Agent. Roster reads use committed membership and placement snapshots,
