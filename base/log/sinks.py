@@ -162,12 +162,6 @@ def install_stdlib_intercept() -> None:
     for _name in FIRST_PARTY_LOGGER_NAMES:
         logging.getLogger(_name).setLevel(logging.DEBUG)
 
-    # psycopg_pool logs benign connection-recycling churn ("discarding closed
-    # connection" / "closing returned connection") at WARNING on every pool
-    # maintenance pass — pure noise that floods the event stream. Gate the pool
-    # logger to ERROR so only real pool faults survive.
-    logging.getLogger("psycopg.pool").setLevel(logging.ERROR)
-
     # A prior default Uvicorn config installs child and parent handlers,
     # disables their propagation, and changes levels. Clear that configuration
     # too: otherwise uvicorn.error bypasses this root intercept or drops ERROR

@@ -325,14 +325,6 @@ def _require_supersedes(current: UnitCapability | None, new: UnitCapability) -> 
     del current, new
 
 
-def probe_login(dsn: str) -> None:
-    """One `SELECT 1` as the capability's login through the served endpoint."""
-    import psycopg
-
-    with psycopg.connect(dsn, connect_timeout=10, autocommit=True) as conn:
-        conn.execute("SELECT 1")
-
-
 def install_bundle(
     home: Path,
     bundle: Bundle,

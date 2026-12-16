@@ -1,11 +1,4 @@
-exports = [
-    "contract.py",
-    "declarations",
-    "live",
-    "scan_kinds.py",
-    "tests",
-    "notifications",
-]
+exports = ["contract.py", "declarations", "live", "scan_kinds.py", "tests"]
 
 [purity]
 "__init__.py" = "strict"
@@ -18,7 +11,6 @@ exports = [
 "contract.py" = ["loader.py", "vocabulary.py"]
 "declarations" = ["vocabulary.py"]
 "loader.py" = ["declarations", "vocabulary.py"]
-"notifications" = ["live"]
 "tests" = ["contract.py", "declarations", "loader.py", "scan_kinds.py", "vocabulary.py"]
 
 [loads]

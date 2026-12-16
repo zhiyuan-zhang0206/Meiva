@@ -1,4 +1,3 @@
-exports = ["test_runner_role.py"]
+exports = []
 
 [uses]
-"test_runner_grant_matrix.py" = ["test_runner_role.py"]

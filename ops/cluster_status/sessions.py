@@ -24,7 +24,6 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from base.agents.observation.shell_counts import count_agent_shell_names
 from base.api_contracts.agent_contract import ShellKillMode
 from base.cluster import session_name
 from base.sessions.backend import PtySessionBackend, get_shell_backend
@@ -43,7 +42,6 @@ from ops.rpc_schemas import SessionInfo, ShellInfo
 
 __all__ = [
     "ShellNotFoundError",
-    "agent_shell_counts",
     "agent_shell_sessions",
     "capture_shell",
     "collect_sessions",
@@ -115,11 +113,6 @@ def collect_sessions(
     *, service_backend: SessionBackend, shell_backend: SessionBackend, now: datetime
 ) -> tuple[SessionInfo, ...]:
     return session_rows((*_degraded_starts(service_backend), *_degraded_starts(shell_backend)), now)
-
-
-def agent_shell_counts(*, home: Path) -> dict[int, int]:
-    sessions = get_shell_backend(home=home).list_sessions(_cluster_prefix())
-    return count_agent_shell_names(sessions)
 
 
 def _agent_shells(backend: SessionBackend, agent_id: int, now: datetime) -> tuple[ListedShell, ...]:
