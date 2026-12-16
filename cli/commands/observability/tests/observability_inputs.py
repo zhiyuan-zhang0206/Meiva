@@ -19,7 +19,6 @@ from cli.commands.observability.inputs import CollectorSettings, LgtmSettings
 from cli.commands.observability.plans.lgtm.download_retry import DownloadLimits
 from cli.commands.observability.plans.observability_config import (
     AlertWebhookInputs,
-    DataPlaneInputs,
     GrafanaCredentials,
     ObservabilityConfig,
 )
@@ -29,7 +28,6 @@ __all__ = [
     "REPO_ROOT",
     "TELEMETRY_TOKEN",
     "collector_settings",
-    "data_plane",
     "install_unit_capability",
     "lgtm_settings",
     "observability",
@@ -88,21 +86,6 @@ def observability(**changes: Any) -> ObservabilityConfig:
 
 
 # meiva:note
-# A single-box data plane: loopback Redis with an admin password. A fixture value, not a
-# credential.
-def data_plane(**changes: Any) -> DataPlaneInputs:
-    return replace(
-        DataPlaneInputs(
-            db_url="postgresql://reader@127.0.0.1:5433/meiva",
-            redis_url="redis://meiva:runtime@127.0.0.1:6380/0",
-            redis_admin_password="abc",  # noqa: S106
-            is_remote=False,
-        ),
-        **changes,
-    )
-
-
-# meiva:note
 # Native LGTM settings: default observability values, a gateway on 8000 with no base URL, no Grafana
 # password, and fast downloads.
 def lgtm_settings(**changes: Any) -> LgtmSettings:
@@ -118,14 +101,13 @@ def lgtm_settings(**changes: Any) -> LgtmSettings:
 
 
 # meiva:note
-# Collector settings: default observability values and the single-box data plane.
+# Collector settings: default observability values and fast downloads.
 def collector_settings(**changes: Any) -> CollectorSettings:
     from base.deploy.release.collector import plan as collector_plan
 
     return replace(
         CollectorSettings(
             observability=observability(),
-            data_plane=data_plane(),
             download=collector_plan.DownloadLimits(
                 total_budget_s=30.0,
                 socket_timeout_s=5.0,
