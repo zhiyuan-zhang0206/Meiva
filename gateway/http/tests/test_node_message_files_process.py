@@ -23,7 +23,7 @@ from gateway.http.tests.node_fixture import (
 from gateway.http.tests.node_operator_fixture import configure_operator_relay
 from gateway.http.tests.test_node_operator_relay_process import seed_prior_chat
 
-_AGENT = f"/api/node/agents/{AGENT}"
+_AGENT = f"/api/agents/{AGENT}"
 _FILES = f"{_AGENT}/files"
 _PRIOR = "a" * 64
 _USER_PRIOR = "b" * 64
@@ -156,7 +156,7 @@ async def _assert_refused_sources(client: httpx.AsyncClient, report: Path, unlin
         reply = await client.get(f"{_FILES}/content", params={**params, "source_item_id": source})
         assert reply.status_code == 404, reply.text
     other = await client.get(
-        f"/api/node/agents/{OTHER_AGENT}/files/content", params={**params, "source_item_id": prior}
+        f"/api/agents/{OTHER_AGENT}/files/content", params={**params, "source_item_id": prior}
     )
     assert other.status_code == 404
     supplied = {**params, "source_item_id": prior}

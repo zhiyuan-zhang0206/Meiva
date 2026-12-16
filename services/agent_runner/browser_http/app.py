@@ -155,7 +155,7 @@ def _register_question_and_display_routes(router: APIRouter, invoke: _InvokeFn) 
 
 
 def _agent_routes(sessions: NodeSessions, call_host: CallHost) -> APIRouter:
-    router = APIRouter(prefix="/api/node/agents", dependencies=[Depends(sessions.authenticate)])
+    router = APIRouter(prefix="/api/agents", dependencies=[Depends(sessions.authenticate)])
 
     async def invoke(
         action: InvokeAction,
@@ -412,11 +412,11 @@ def create_browser_app(
     for extra in extra_routers:
         app.include_router(extra)
 
-    @app.get("/api/node/commands", dependencies=[Depends(sessions.authenticate)])
+    @app.get("/api/commands", dependencies=[Depends(sessions.authenticate)])
     async def host_commands() -> Response:
         return _unwrap_commands_response(await call_host("commands", {}))
 
-    @app.get("/api/node/chat/live/agents", dependencies=[Depends(sessions.authenticate)])
+    @app.get("/api/chat/live/agents", dependencies=[Depends(sessions.authenticate)])
     async def operator_live_agents() -> Response:
         response = await call_host("operator-live-agents", {})
         if live_chat_labels is None or response.status_code != 200:
@@ -429,7 +429,7 @@ def create_browser_app(
             labeled, media_type="application/json", headers={"Cache-Control": "no-store"}
         )
 
-    @app.post("/api/node/attention/focus", dependencies=[Depends(sessions.authenticate)])
+    @app.post("/api/attention/focus", dependencies=[Depends(sessions.authenticate)])
     async def attention_focus(submission: AttentionFocusIn) -> Response:
         reply = await call_host("attention-focus", submission.model_dump(mode="json"))
         if reply.status_code not in {200, 202}:

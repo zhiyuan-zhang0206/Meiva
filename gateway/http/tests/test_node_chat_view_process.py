@@ -17,8 +17,8 @@ from gateway.http.tests.node_fixture import (
 )
 from gateway.http.tests.node_operator_fixture import configure_operator_relay, operator_grant
 
-_AGENT_ROUTE = f"/api/node/agents/{AGENT}"
-_LIVE_AGENTS = "/api/node/chat/live/agents"
+_AGENT_ROUTE = f"/api/agents/{AGENT}"
+_LIVE_AGENTS = "/api/chat/live/agents"
 _VALUES: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 _ROWS: TypeAdapter[list[dict[str, JsonValue]]] = TypeAdapter(list[dict[str, JsonValue]])
 
@@ -155,14 +155,14 @@ async def test_chat_view_preferences_use_the_current_owner_and_survive_restart(
         async with serve_fixture(target, "owner.log", receiver):
             for client in (local, remote):
                 _ = await get_when(
-                    client, "/api/node/agents", lambda response: response.status_code == 200
+                    client, "/api/agents", lambda response: response.status_code == 200
                 )
             marked = await _exercise_chat_view(local, remote)
 
         async with serve_fixture(target, "restarted.log", receiver):
             for client in (local, remote):
                 _ = await get_when(
-                    client, "/api/node/agents", lambda response: response.status_code == 200
+                    client, "/api/agents", lambda response: response.status_code == 200
                 )
             await _assert_chat_view_after_restart(local, remote, marked)
 

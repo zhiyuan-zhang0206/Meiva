@@ -14,7 +14,7 @@ _FIRST = "http://127.0.0.1:3000"
 _SECOND = "http://127.0.0.1:18391"
 _HTTPS = "https://fixture.example.test"
 _BEARER = "node-fixture-browser-bearer"
-_AUTH = "/api/node/auth"
+_AUTH = "/api/auth"
 
 
 def _headers(origin: str, *, bearer: str | None = None) -> dict[str, str]:
@@ -37,7 +37,7 @@ def _gateway(
     )
     app = FastAPI()
     app.include_router(sessions.router())
-    gated = APIRouter(prefix="/api/node", dependencies=[Depends(sessions.authenticate)])
+    gated = APIRouter(prefix="/api", dependencies=[Depends(sessions.authenticate)])
 
     @gated.get("/protected")
     @gated.post("/protected")
@@ -56,7 +56,12 @@ async def test_node_browser_session_is_bound_to_port_and_revoked_on_logout() -> 
         login = await browser.post(f"{_AUTH}/login", headers=_headers(_FIRST, bearer=_BEARER))
         assert login.status_code == 200 and login.headers["cache-control"] == "no-store"
         first = login.headers["set-cookie"]
-        assert "HttpOnly" in first and "SameSite=strict" in first and "Path=/api/node" in first
+        assert (
+            "HttpOnly" in first
+            and "SameSite=strict" in first
+            and "Path=/api" in first
+            and "Path=/api/node" not in first
+        )
         assert "Secure" not in first and _BEARER not in first
         check = await browser.get(f"{_AUTH}/check", headers={"X-Meiva-Browser-Origin": _FIRST})
         assert check.json() == {"authenticated": True}
@@ -64,19 +69,13 @@ async def test_node_browser_session_is_bound_to_port_and_revoked_on_logout() -> 
         assert absent.json() == {"authenticated": False}
         second = await browser.post(f"{_AUTH}/login", headers=_headers(_SECOND, bearer=_BEARER))
         assert second.headers["set-cookie"].split("=", 1)[0] != first.split("=", 1)[0]
-        assert (
-            await browser.get("/api/node/protected", headers=_headers(_FIRST))
-        ).status_code == 200
-        assert (
-            await browser.get("/api/node/protected", headers=_headers(_SECOND))
-        ).status_code == 200
+        assert (await browser.get("/api/protected", headers=_headers(_FIRST))).status_code == 200
+        assert (await browser.get("/api/protected", headers=_headers(_SECOND))).status_code == 200
         response = await browser.post(f"{_AUTH}/logout", headers=_headers(_FIRST))
         assert response.status_code == 200 and "Max-Age=0" in response.headers["set-cookie"]
         replay = {**_headers(_FIRST), "Cookie": first.split(";", 1)[0]}
-        assert (await browser.get("/api/node/protected", headers=replay)).status_code == 401
-        assert (
-            await browser.get("/api/node/protected", headers=_headers(_SECOND))
-        ).status_code == 200
+        assert (await browser.get("/api/protected", headers=replay)).status_code == 401
+        assert (await browser.get("/api/protected", headers=_headers(_SECOND))).status_code == 200
 
 
 async def test_https_session_expires_and_bearer_cannot_be_substituted_by_a_cookie() -> None:
@@ -86,19 +85,15 @@ async def test_https_session_expires_and_bearer_cannot_be_substituted_by_a_cooki
         logged = await browser.post(f"{_AUTH}/login", headers=_headers(_HTTPS, bearer=_BEARER))
         assert "__Secure-meiva-node-session-" in logged.headers["set-cookie"]
         assert "; Secure" in logged.headers["set-cookie"]
-        refused = await browser.get("/api/node/protected", headers=_headers(_HTTPS, bearer="wrong"))
+        refused = await browser.get("/api/protected", headers=_headers(_HTTPS, bearer="wrong"))
         assert refused.status_code == 401
-        assert (
-            await browser.post("/api/node/protected", headers=_headers(_HTTPS))
-        ).status_code == 200
+        assert (await browser.post("/api/protected", headers=_headers(_HTTPS))).status_code == 200
         clock[0] = 2 * 60 * 60
         result = await browser.get(f"{_AUTH}/check", headers=_headers(_HTTPS))
         assert result.json() == {"authenticated": False}
+        assert (await browser.get("/api/protected", headers=_headers(_HTTPS))).status_code == 401
         assert (
-            await browser.get("/api/node/protected", headers=_headers(_HTTPS))
-        ).status_code == 401
-        assert (
-            await browser.get("/api/node/protected", headers={"Authorization": f"Bearer {_BEARER}"})
+            await browser.get("/api/protected", headers={"Authorization": f"Bearer {_BEARER}"})
         ).status_code == 200
 
 
@@ -118,7 +113,7 @@ async def test_cookie_writes_and_exchange_require_the_browser_origin(origin: str
         )
         assert denied.status_code == 403 and "set-cookie" not in denied.headers
         _ = await browser.post(f"{_AUTH}/login", headers=_headers(_FIRST, bearer=_BEARER))
-        assert (await browser.post("/api/node/protected", headers=headers)).status_code == 403
+        assert (await browser.post("/api/protected", headers=headers)).status_code == 403
         assert (await browser.post(f"{_AUTH}/logout", headers=headers)).status_code == 403
 
 

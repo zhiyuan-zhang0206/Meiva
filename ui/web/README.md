@@ -21,7 +21,7 @@ and settings.
 ## Owner-local Chat
 
 The Chat at `/` uses the Node gateway for host-local conversations when
-configured for that backend. Forward same-origin `/api/node/*` to the Node
+configured for that backend. Forward same-origin `/api/*` to the Node
 gateway. For a standalone Next preview, set `MEIVA_NODE_GATEWAY_URL` to the
 preview gateway's origin. The gateway keeps the separate loopback owner token.
 

@@ -62,7 +62,7 @@ below:
   Usage and attention stat cards render without hover tooltips.
 
 In archived Chat, the same popover reads the authenticated signed usage snapshot from
-`/api/node/status/usage`. Its seven windows end at the displayed snapshot time, and
+`/api/status/usage`. Its seven windows end at the displayed snapshot time, and
 changing the window applies only to the open application. Above the token/cost grid,
 only `Agents with activity` is shown (`status-host-activity`). The cards distinguish an
 observed zero from a missing metric. **Balances** reads configured subscription
@@ -71,7 +71,7 @@ percentage stale at its freshness or reset deadline and shows missing readings
 as unavailable. Changing the Usage window leaves the subscription quotas intact.
 **Your attention** reads the replicated attention summary from `LiveHostUsage.attention`
 (falling back to unavailable only when the host omits `attention`), fed by
-`FocusReporter` through `POST /api/node/attention/focus` and synced across hosts via
+`FocusReporter` through `POST /api/attention/focus` and synced across hosts via
 `host_db`. Retry is available when the usage snapshot cannot be read.
 
 The popover clips (`overflow-hidden`) and its content sits in a `ScrollArea` whose

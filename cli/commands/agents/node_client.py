@@ -22,7 +22,7 @@ from base.host.boundary.options import options, raw
 from base.host.net.auth import bearer_header
 from base.paths.home import home_from_env
 
-_AGENTS = "/api/node/agents"
+_AGENTS = "/api/agents"
 _NODE_ERROR = TypeAdapter(dict[str, object])
 
 

@@ -17,7 +17,7 @@ const turn: LiveTurn = {
   status: "running", input: "Fixture", reply: null, cancel_requested: false,
 };
 const signalled = new AbortController().signal;
-const rosterPath = "/api/node/chat/live/agents";
+const rosterPath = "/api/chat/live/agents";
 
 async function connected(respond: HttpTransport["fetch"]) {
   const fetch = vi.fn(respond);
@@ -236,7 +236,7 @@ describe("live Chat transport", () => {
 
   it("uses the same authenticated origin and requires the exact send and cancel receipts", async () => {
     const typed = { ...live, capabilities: { submit: true, stop: true } };
-    const base = `/api/node/agents/${live.agent}`;
+    const base = `/api/agents/${live.agent}`;
     const { client, fetch } = await connected((path) => {
       if (path === rosterPath) return Promise.resolve(Response.json({ agents: [typed] }));
       if (path === `${base}/inbox?generation=3`) {
@@ -312,7 +312,7 @@ describe("live Chat transport", () => {
     expect(await workspace.content(href, signalled).catch((error: unknown) => String(error))).toMatch("Invalid workspace file");
     expect(fetch.mock.calls.slice(1).map(([path]) => {
       const url = new URL(path, "http://gateway");
-      expect(url.pathname).toContain(`/api/node/agents/${live.agent}/files/`);
+      expect(url.pathname).toContain(`/api/agents/${live.agent}/files/`);
       expect(url.searchParams.get("generation")).toBe("3");
       return ["path", "source_item_id", "offset", "version"].map((name) => url.searchParams.get(name));
     })).toEqual([
@@ -399,7 +399,7 @@ describe("live Chat transport", () => {
     await expect(oldRead).rejects.toMatchObject({ status: 409 });
     await expect(client.workspaceDocument(first, "to-user", signalled)).rejects.toMatchObject({ status: 409 });
     expect(fetch.mock.calls.map(([path]) => path).filter((path) => path.includes("/workspace/"))).toEqual([
-      `/api/node/agents/${live.agent}/workspace/to-user?generation=3`,
+      `/api/agents/${live.agent}/workspace/to-user?generation=3`,
     ]);
   });
 
@@ -547,7 +547,7 @@ it("signs in and sends to agents with and without numeric aliases", async () => 
   const key = "node-send-v2:11111111-1111-4111-8111-111111111111";
   const fetch = vi.fn<HttpTransport["fetch"]>((path) => {
     if (path === rosterPath) return Promise.resolve(Response.json({ agents: [live, uuidOnly] }));
-    const found = [live, uuidOnly].find((row) => path === `/api/node/agents/${row.agent}/inbox?generation=${row.generation}`);
+    const found = [live, uuidOnly].find((row) => path === `/api/agents/${row.agent}/inbox?generation=${row.generation}`);
     if (!found) throw new Error("Unexpected route in live-only Chat.");
     return Promise.resolve(Response.json({
       agent: found.agent, operation_key: key, inbox_id: 7, generation: found.generation, inserted: true,
@@ -565,7 +565,7 @@ it("signs in and sends to agents with and without numeric aliases", async () => 
   expect(await api.liveChat.roster(signalled)).toEqual([live, uuidOnly]);
   for (const row of [live, uuidOnly]) await api.liveChat.prepareSubmit(row)(key, "new input");
   expect(fetch.mock.calls.map(([path]) => path)).toEqual([
-    rosterPath, ...[live, uuidOnly].map(({ agent, generation }) => `/api/node/agents/${agent}/inbox?generation=${generation}`),
+    rosterPath, ...[live, uuidOnly].map(({ agent, generation }) => `/api/agents/${agent}/inbox?generation=${generation}`),
   ]);
 });
 
@@ -616,7 +616,7 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
     display_id: 12,
     suggestions: ["Approve rollout", "Hold"],
   };
-  const base = `/api/node/agents/${external.agent}`;
+  const base = `/api/agents/${external.agent}`;
   const { client, fetch } = await connected((path) => {
     if (path === rosterPath) return Promise.resolve(Response.json({ agents: [external] }));
     if (path.startsWith(`${base}/timeline`)) return Promise.resolve(Response.json({ entries: [displayEntry], next_before_id: null }));
@@ -661,7 +661,7 @@ it("parses live agent steps snapshots and degrades gracefully on 404 and 405", a
     updated_at: "2026-12-15T08:01:00Z",
     max_visible_items: 6,
   };
-  const base = `/api/node/agents/${live.agent}`;
+  const base = `/api/agents/${live.agent}`;
   let mode: "ok" | 404 | 405 | 500 | "bad" = "ok";
   const { client, fetch } = await connected((path) => {
     if (path === rosterPath) return Promise.resolve(Response.json({ agents: [live] }));
@@ -699,17 +699,17 @@ it("fetches unscoped host commands and scoped per-agent commands", async () => {
     { name: "recap", description: "Recap", instruction_hint: "focus" },
     { name: "meiva-guide", description: "Guide", instruction_hint: "" },
   ];
-  const base = `/api/node/agents/${live.agent}`;
+  const base = `/api/agents/${live.agent}`;
   const { client, fetch } = await connected((path) => {
     if (path === rosterPath) return Promise.resolve(Response.json({ agents: [live] }));
-    if (path === "/api/node/commands") return Promise.resolve(Response.json(catalog));
+    if (path === "/api/commands") return Promise.resolve(Response.json(catalog));
     if (path === `${base}/commands?generation=3`) return Promise.resolve(Response.json(catalog));
     return Promise.resolve(new Response(null, { status: 404 }));
   });
 
   const [row] = await client.roster(signalled);
   expect(await client.commands(signalled)).toEqual(catalog);
-  expect(fetch.mock.calls.at(-1)?.[0]).toBe("/api/node/commands");
+  expect(fetch.mock.calls.at(-1)?.[0]).toBe("/api/commands");
 
   expect(await client.agentCommands(row, signalled)).toEqual(catalog);
   expect(fetch.mock.calls.at(-1)?.[0]).toBe(`${base}/commands?generation=3`);
@@ -750,7 +750,7 @@ it("gates live activity reads on capabilities.activity", async () => {
   };
   const { client, fetch } = await connected((path) => {
     if (path === rosterPath) return Promise.resolve(Response.json({ agents: [withoutActivity, withActivity] }));
-    if (path === `/api/node/agents/${withActivity.agent}/activity?generation=3&hours=24`) {
+    if (path === `/api/agents/${withActivity.agent}/activity?generation=3&hours=24`) {
       return Promise.resolve(Response.json(stats));
     }
     return Promise.resolve(new Response(null, { status: 404 }));

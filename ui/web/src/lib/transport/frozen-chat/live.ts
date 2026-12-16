@@ -22,7 +22,7 @@ import { checkChatViewReceipt } from "./view-wire";
 export type { HostAttachmentUpload, HostWorkspace } from "./host-files";
 export type { LiveChatFrame } from "./live-stream";
 
-export const LIVE_ROSTER = "/api/node/chat/live/agents";
+export const LIVE_ROSTER = "/api/chat/live/agents";
 
 export const INBOX_REJECTED_BEFORE_ADMISSION = "rejected-before-admission";
 
@@ -47,7 +47,7 @@ function sameGrant(left: LiveChatAgent, right: LiveChatAgent): boolean {
 
 function resource(row: LiveChatAgent, path: string, query = new URLSearchParams()): string {
   const parameters = query.size === 0 ? "" : `?${query}`;
-  return `/api/node/agents/${row.agent}/${path}${parameters}`;
+  return `/api/agents/${row.agent}/${path}${parameters}`;
 }
 
 function readLiveCommands(payload: unknown): CommandItem[] {
@@ -210,7 +210,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
     },
     async commands(signal?: AbortSignal): Promise<CommandItem[]> {
       authorize();
-      const payload = await request("/api/node/commands", signal);
+      const payload = await request("/api/commands", signal);
       return readLiveCommands(payload);
     },
     async agentCommands(row: LiveChatAgent, signal?: AbortSignal): Promise<CommandItem[]> {

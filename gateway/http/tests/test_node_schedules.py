@@ -243,7 +243,7 @@ async def _run_node_schedules_scenario(
             now=now,
         )
 
-    route = "/api/node/schedules"
+    route = "/api/schedules"
     async with AsyncExitStack() as stack:
         mini_proc = await stack.enter_async_context(
             serve_fixture(mini, "owner.log", partial(start_host, mini, mini_cfg))

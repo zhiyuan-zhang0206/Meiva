@@ -284,7 +284,7 @@ async def test_cross_node_browser_http_activity_relay(tmp_path: Path) -> None:
         actions=("timeline",),
     )
     async with _relay_http(tmp_path, grant) as http:
-        r_1h = await http.get(f"/api/node/agents/{_RELAY_AGENT}/activity?hours=1&generation=0")
+        r_1h = await http.get(f"/api/agents/{_RELAY_AGENT}/activity?hours=1&generation=0")
         assert r_1h.status_code == 200
         data_1h = _JSON_OBJ.validate_json(r_1h.content)
         cost_1h = data_1h["cost"]
@@ -294,7 +294,7 @@ async def test_cross_node_browser_http_activity_relay(tmp_path: Path) -> None:
         assert isinstance(cost_1h["cost_usd_subscription"], float)
         assert cost_1h["cost_usd_subscription"] > 0
 
-        r_all = await http.get(f"/api/node/agents/{_RELAY_AGENT}/activity?generation=0")
+        r_all = await http.get(f"/api/agents/{_RELAY_AGENT}/activity?generation=0")
         assert r_all.status_code == 200
         data_all = _JSON_OBJ.validate_json(r_all.content)
         cost_all = data_all["cost"]
@@ -318,17 +318,17 @@ async def test_cross_node_browser_http_steps_relay(tmp_path: Path) -> None:
         actions=("timeline",),
     )
     async with _relay_http(tmp_path, grant) as http:
-        r_steps = await http.get(f"/api/node/agents/{_RELAY_AGENT}/steps?generation=0")
+        r_steps = await http.get(f"/api/agents/{_RELAY_AGENT}/steps?generation=0")
         assert r_steps.status_code == 200
         snap = AgentStepsSnapshot.model_validate_json(r_steps.content)
         assert [step.title for step in snap.steps] == ["Collect metrics", "Await deploy"]
         assert snap.steps[1].blocked_reason == "Operator approval"
         assert snap.updated_at == _NOW
 
-        r_stale = await http.get(f"/api/node/agents/{_RELAY_AGENT}/steps?generation=99")
+        r_stale = await http.get(f"/api/agents/{_RELAY_AGENT}/steps?generation=99")
         assert r_stale.status_code == 409
 
-        r_unscoped = await http.get(f"/api/node/agents/{_RELAY_AGENT}/steps")
+        r_unscoped = await http.get(f"/api/agents/{_RELAY_AGENT}/steps")
         assert r_unscoped.status_code == 404
 
 
@@ -434,13 +434,13 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
         )
         rows = TypeAdapter(list[dict[str, object]])
 
-        unscoped = await http.get("/api/node/commands")
+        unscoped = await http.get("/api/commands")
         assert unscoped.status_code == 200
         assert {"compact", "local-only"} <= {
             str(r["name"]) for r in rows.validate_json(unscoped.content)
         }
 
-        relayed = await http.get(f"/api/node/agents/{_RELAY_AGENT}/commands?generation=0")
+        relayed = await http.get(f"/api/agents/{_RELAY_AGENT}/commands?generation=0")
         assert relayed.status_code == 200
         relayed_names = {str(r["name"]) for r in rows.validate_json(relayed.content)}
         assert "remote-only" in relayed_names
@@ -448,7 +448,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
         assert "compact" not in relayed_names
 
         reachable[0] = False
-        fallback = await http.get(f"/api/node/agents/{_RELAY_AGENT}/commands?generation=0")
+        fallback = await http.get(f"/api/agents/{_RELAY_AGENT}/commands?generation=0")
         assert fallback.status_code == 200
         fallback_names = {str(r["name"]) for r in rows.validate_json(fallback.content)}
         assert "local-only" in fallback_names
@@ -466,7 +466,7 @@ async def test_live_roster_marks_cluster_activity_capability(tmp_path: Path) -> 
         actions=("timeline",),
     )
     async with _relay_http(tmp_path, grant) as http:
-        r_roster = await http.get("/api/node/chat/live/agents")
+        r_roster = await http.get("/api/chat/live/agents")
         assert r_roster.status_code == 200
         roster_payload = _JSON_OBJ.validate_json(r_roster.content)
         rows = TypeAdapter(list[dict[str, object]]).validate_python(roster_payload["agents"])

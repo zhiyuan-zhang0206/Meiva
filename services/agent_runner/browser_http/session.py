@@ -15,7 +15,8 @@ from base.db.sqlite.write import write_transaction
 from base.host.net.auth import verify_bearer_digest
 
 _BROWSER_ORIGIN = "X-Meiva-Browser-Origin"
-_COOKIE_PATH = "/api/node"
+_COOKIE_PATH = "/api"
+_LEGACY_COOKIE_PATH = "/api/node"
 _TTL = 12 * 60 * 60
 _IDLE_TTL = 2 * 60 * 60
 _MAX_SESSIONS = 512
@@ -276,7 +277,7 @@ class NodeSessions:
         return reply
 
     def router(self) -> APIRouter:
-        router = APIRouter(prefix="/api/node/auth")
+        router = APIRouter(prefix="/api/auth")
 
         @router.post("/login")
         def login(request: Request) -> JSONResponse:
@@ -294,13 +295,14 @@ class NodeSessions:
             scope = self._browser(request)
             self._revoke(request, scope)
             reply = JSONResponse({"ok": True}, headers=_NO_CACHE)
-            reply.delete_cookie(
-                scope.cookie,
-                path=_COOKIE_PATH,
-                secure=scope.secure,
-                httponly=True,
-                samesite="strict",
-            )
+            for cookie_path in (_COOKIE_PATH, _LEGACY_COOKIE_PATH):
+                reply.delete_cookie(
+                    scope.cookie,
+                    path=cookie_path,
+                    secure=scope.secure,
+                    httponly=True,
+                    samesite="strict",
+                )
             return reply
 
         return router
