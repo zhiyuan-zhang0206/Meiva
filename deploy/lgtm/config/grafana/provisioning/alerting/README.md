@@ -87,18 +87,11 @@ Run `meiva observability status` on the station after reloading. It exits nonzer
 and lists the UIDs present on only one side of the comparison between
 rendered provisioning and Grafana, including any locally managed rules.
 
-## Interval collector silence
+## Interval collector silence (retired)
 
-The collector-silence rule was restored after the schedule runner's telemetry
-binding fix was verified in production Loki. It reads every service identity:
-`service_name` is not part of the collector's event contract. Both successful
-and failed cycles establish liveness.
-
-The existing 35-minute window accommodates the current slowest collector's
-30-minute refresh. This is a fleet-wide dead-man signal: one collector still
-emitting prevents the rule from firing. Per-collector freshness requires a
-separate expected-set policy. Restoring this rule removes its UID from the
-retirement inventory in the same change.
+The collector-silence rule watched `plugin_collector_cycle`, which only the scheduled
+`meiva_usage` Postgres runner emitted. That runner is retired, so the rule and the event
+are gone and the UID is in the retirement inventory.
 
 ## Where these run (LGTM stack)
 

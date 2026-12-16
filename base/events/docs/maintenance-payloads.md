@@ -20,9 +20,6 @@ Production rounds also emit the scheduled slot and login expiry as Unix timestam
 alerting. A zero expiry clears an older warning when the latest round has no expiry to
 warn about or has already reported an expired login as a failure.
 
-plugin_collector_cycle reports `outcome="rate_limited"` for a cycle whose probe was answered with
-HTTP 429, so a collector that is alive but throttled is distinguishable from a healthy one.
-
 The remaining understanding events: an enqueue failure is best-effort (the next
 trigger covers the same stretch); a queued chunk skipped without a node was
 already described or had no conversation content; an upper-level grouping
