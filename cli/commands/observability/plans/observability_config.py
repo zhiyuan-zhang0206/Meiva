@@ -11,7 +11,6 @@ from dataclasses import dataclass, field
 
 __all__ = [
     "AlertWebhookInputs",
-    "DataPlaneInputs",
     "GrafanaCredentials",
     "ObservabilityConfig",
 ]
@@ -58,15 +57,3 @@ class AlertWebhookInputs:
 class GrafanaCredentials:
     admin_password: str | None = field(repr=False)
     webhook_token: str = field(default="", repr=False)
-
-
-# meiva:note
-# The cluster data plane as the collector config reads it: the connection URLs and whether the
-# plane lives off-box. The URLs carry the login and the password is a secret: none of them
-# reaches a repr.
-@dataclass(frozen=True)
-class DataPlaneInputs:
-    db_url: str = field(repr=False)
-    redis_url: str = field(repr=False)
-    redis_admin_password: str = field(repr=False)
-    is_remote: bool
