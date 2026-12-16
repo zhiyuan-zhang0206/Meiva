@@ -84,10 +84,6 @@ BOUND_REASONS = {
         "runs inside the schedule runner, which binds the schedule actor context (with the "
         "config owner's environment) before the script"
     ),
-    "schedules/sched-dry-import-weekly-schedule.py": (
-        "runs inside the schedule runner, which binds the schedule actor context (with the "
-        "config owner's environment) before the script"
-    ),
 }
 
 
