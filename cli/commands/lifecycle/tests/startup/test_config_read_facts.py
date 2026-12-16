@@ -105,7 +105,6 @@ def test_real_sdk_and_agent_consumers_supply_declared_domains() -> None:
     root = Path(__file__).resolve().parents[5]
     for path, domain in (
         ("meiva/web/wiring.py", "web"),
-        ("meiva/shell/sessions.py", "display"),
         ("agent/graph/_init_context.py", "agent"),
         ("agent/graph/claim/node.py", "agent"),
         ("agent/graph/exec/node.py", "sandbox"),

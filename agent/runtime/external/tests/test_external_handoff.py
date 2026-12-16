@@ -35,7 +35,7 @@ from base.packages.plugins.extensions import (
     PromptSection,
 )
 from base.paths import meiva_home, resolve_meiva_home
-from meiva.tests.fixtures.pin_agent import snapshot_clients
+from meiva.tests.fixtures.pin_agent import snapshot_clients_over
 
 
 def _context(
@@ -51,7 +51,7 @@ def _context(
         environ=os.environ,
         user_home=Path.home(),
         identity=AgentIdentity(agent_id=agent_id, owns_loop=True),
-        clients=snapshot_clients(),
+        clients=snapshot_clients_over(lambda: Database.from_settings(gate=database_gate)),
         harness=harness,
         ops_pool=ops_pool,
         llm=AsyncMock(),

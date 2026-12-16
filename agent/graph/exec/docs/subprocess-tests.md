@@ -19,5 +19,4 @@ Real-child tests hand the spawn its environment and working directory as a
 test process. They also drop the editable-install guard (`source_root=None`):
 the guard's own tests cover it. Streaming and keepalive checks read the published
 events back from a real subscriber in `test_exec_subprocess_live_events.py`
-(`live_capture.py`), and database-backed self-lifecycle outcomes live in
-`test_exec_subprocess_self_lifecycle.py`.
+(`live_capture.py`).

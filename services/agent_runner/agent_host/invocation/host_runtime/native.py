@@ -296,6 +296,16 @@ def _bind_native_model(
         return None
 
 
+_CLUSTER_URL_KEYS = frozenset({"MEIVA_DB_URL", "MEIVA_REDIS_URL"})
+
+
+# meiva:note
+# The native graphs boot reads no cluster database or Redis, so a URL the host inherited is dropped
+# rather than handed to it.
+def _without_cluster_urls(environ: Mapping[str, str]) -> dict[str, str]:
+    return {key: value for key, value in environ.items() if key not in _CLUSTER_URL_KEYS}
+
+
 def native_graphs(
     config: NodeConfig,
     *,
@@ -313,11 +323,9 @@ def native_graphs(
     if not entries:
         return {}
     environment = {
-        **environ,
+        **_without_cluster_urls(environ),
         "MEIVA_CONFIG_FETCH": "skip",
         "MEIVA_MACHINE_NAME": config.node,
-        "MEIVA_DB_URL": "postgresql://unused@127.0.0.1:1/unused",
-        "MEIVA_REDIS_URL": "redis://127.0.0.1:1/0",
         "MEIVA_GATEWAY_URL": _DISCONNECTED_GATEWAY,
         "MEIVA_TIMEZONE": "UTC",
     }

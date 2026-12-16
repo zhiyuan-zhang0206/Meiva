@@ -12,9 +12,10 @@ from meiva.files import agent_workspace
 from meiva.sdk_surface import agent_identity, attachment_transport, process_context
 from meiva.sdk_surface.validation import coerce_str, coerce_typed
 
-from . import background, background_plan, log_ring
+from . import background
 from . import sessions as sessions
 from .session_plan import MAX_SYSTEM_TTL_SECONDS as MAX_SYSTEM_TTL_SECONDS
+from .session_plan import validate_ttl
 
 
 def run(
@@ -89,39 +90,18 @@ def run_background(
     raw_notify = coerce_str(notify, "notify", allow_none=True)
     if not cmd.strip():
         raise ValueError("cmd cannot be empty")
-    host_client = attachment_transport.node_host_client()
-    if host_client is not None:
-        host_policy = _host_notify_policy(raw_notify)
-        start_cwd = host_client.identity().workspace if cwd is None else Path(cwd)
-        return background.start_host(
-            host_client,
-            cmd=cmd,
-            name=name,
-            cwd=start_cwd,
-            timeout=timeout,
-            notify=host_policy,
-            python_executable=sessions.host_python_executable(),
-            host=sessions.session_host(attachment_transport.host_process_environ()),
-        )
-    policy = background_plan.notify_policy(raw_notify)
-    aid = agent_identity.require_agent_id()
-    workspace = agent_workspace(aid)
-    start_cwd = sessions.default_cwd(aid) if cwd is None else Path(cwd)
-    return background.start(
-        sessions.open_sessions(aid),
-        background.BackgroundRun(
-            cmd=cmd,
-            name=name,
-            cwd=start_cwd,
-            timeout=timeout,
-            notify=policy,
-        ),
-        background.BackgroundSite(
-            agent_id=aid,
-            cli=background.cli_path(),
-            log_dir=log_ring.output_dir(workspace),
-            host=sessions.session_host(sessions.process_environ()),
-        ),
+    policy = _host_notify_policy(raw_notify)
+    timeout = validate_ttl(timeout)
+    shell = sessions.host_sessions()
+    return background.start_host(
+        shell.host_client(),
+        cmd=cmd,
+        name=name,
+        cwd=shell.workspace() if cwd is None else Path(cwd),
+        timeout=timeout,
+        notify=policy,
+        python_executable=sessions.host_python_executable(),
+        host=sessions.session_host(attachment_transport.host_process_environ()),
     )
 
 

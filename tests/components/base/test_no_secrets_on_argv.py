@@ -29,7 +29,6 @@ import psutil
 
 from base.clock import SYSTEM_TIMERS
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
-from base.db import Database
 from base.paths.tests.homes import unit_home as unit_home
 from base.sessions.pty.tests.pty_service import PtyServiceProcess, service_socket
 from base.sessions.pty.tests.pty_service import pty_service as pty_service
@@ -97,11 +96,7 @@ def _shell_env_report(name: str) -> str:
     return output_until(name, "ENVCHECK_DONE")
 
 
-def test_agent_shell_session(
-    pty_service: PtyServiceProcess,
-    database: Database,
-    unit_home: Path,
-) -> None:
+def test_agent_shell_session(pty_service: PtyServiceProcess, unit_home: Path) -> None:
     """An agent's own persistent shell. The create is a `new` request to the
     pty-sessions service carrying the host-scope session forward view in its body
     (the allowlist deliberately drops the cluster-scope secrets: the shell's
@@ -111,21 +106,20 @@ def test_agent_shell_session(
     from base.paths import workspace_dir
     from base.sessions.backend import PtySessionBackend, get_shell_backend
     from base.sessions.pty.client import PtyClientConfig
-    from meiva.shell.sessions import ShellSessions, session_host
-    from meiva.shell.tests.live_shell import seed_agent
+    from meiva.shell.session_env import session_environment
+    from meiva.shell.sessions import session_host
 
-    seed_agent(database, 1, next_index=3)
-    ShellSessions(
-        backend=PtySessionBackend(PtyClientConfig(socket_path=service_socket()), unit_home),
-        database=database,
-        agent_id=1,
-    ).create(
-        "probe",
-        cwd=workspace_dir(1, home=unit_home),
-        ttl=120,
-        host=session_host(SECRET_ENV),
-    )
     name = "meiva-agent-1-shell-3-probe"
+    cwd = workspace_dir(1, home=unit_home)
+    cwd.mkdir(parents=True, exist_ok=True)
+    host = session_host(SECRET_ENV)
+    backend = PtySessionBackend(PtyClientConfig(socket_path=service_socket()), unit_home)
+    assert backend.new_session(
+        name,
+        "",
+        cwd,
+        env=session_environment(host, activate_venv=False, agent_id=1, overrides=None),
+    )
     assert get_shell_backend(home=unit_home).has_session(name)
 
     report = _shell_env_report(name)

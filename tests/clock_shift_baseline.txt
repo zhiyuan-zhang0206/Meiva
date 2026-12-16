@@ -4,10 +4,6 @@
 
 # a TTL or expiry is judged against timestamps stamped under the real clock (class inferred from the first failure message of each file)
 meiva/shell/tests/test_background_run.py::test_allocating_a_path_touches_it_and_prunes_the_ring
-meiva/shell/tests/test_shell_sessions.py::test_renew_reads_a_legacy_long_deadline_then_replaces_it_with_a_valid_deadline
-meiva/tests/namespaces/shell/test_shell_ttl.py::test_renew_accepts_background_session
-meiva/tests/namespaces/shell/test_shell_ttl.py::test_renew_extends_deadline_from_now
-meiva/tests/namespaces/shell/test_shell_ttl.py::test_sessions_new_tracks_explicit_ttl
 
 # rows stamped by the database (real now()) are read against the shifted Python now (class inferred from the first failure message of each file)
 gateway/http/auth/tests/test_session_store.py::test_a_session_whose_mint_is_no_longer_admitted_is_refused_before_any_lookup

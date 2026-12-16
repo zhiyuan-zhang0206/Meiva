@@ -29,8 +29,7 @@ message or point to a handoff file.
 
 The self SDK reads identity and settings from its bound context. Compaction uses
 `meiva/self/lifecycle_plans.py` for harness checks and notice text,
-`meiva/self/plans.py` for its inbound row, and `meiva/self/wake.py` to publish
-the wake on the agent's inbound channel.
+and `meiva/self/plans.py` for its inbound row.
 
 ## Role label
 

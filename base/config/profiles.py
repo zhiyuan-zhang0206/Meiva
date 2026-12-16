@@ -46,7 +46,6 @@ PROCESS_PROFILES: dict[ProcessProfile, frozenset[str]] = {
             "data_plane",
             "general",
             "observability",
-            "display",
             "gateway",
             "services",
             "daemon",

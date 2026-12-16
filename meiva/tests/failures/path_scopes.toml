@@ -1,4 +1,3 @@
 "meiva.tests.fixtures.meiva_tests" = [
-    "test_seed_guard.py",
     "test_self_compact_publish.py",
 ]
