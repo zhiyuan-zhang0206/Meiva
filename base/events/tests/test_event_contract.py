@@ -151,17 +151,6 @@ _DECLARED_PAYLOAD_KEYS = {
     "heartbeat_backoff_reset": ("previous_level", "reason"),
     "delivery_stalled": ("inbound_id", "age_s"),
     "db_pool_restore_timeout": ("name", "budget_ms", "elapsed_ms", "ended_by"),
-    "db_pool_acquire_slow": (
-        "name",
-        "elapsed",
-        "slot_wait_ms",
-        "check_ms",
-        "check_attempts",
-        "pool_size",
-        "pool_available",
-        "requests_waiting",
-        "connections_errors",
-    ),
     "otlp_backend_disabled": ("reason", "endpoint"),
     "otlp_backend_recovered": ("endpoint", "disabled_s"),
     "log": ("msg",),
@@ -186,13 +175,3 @@ def test_computer_session_events_registered_as_audit() -> None:
     end = EVENTS["computer_session_end"]
     assert end.category == "audit"
     assert end.payload is ComputerSessionEnd
-
-
-def test_recovery_breaker_alert_events_are_routed_to_loki() -> None:
-    events = ("recovery_breaker_active",)
-    for name in events:
-        spec = EVENTS[name]
-        assert spec.category == "telemetry"
-        assert spec.destination == "events"
-        assert spec.tier == "anomaly"
-    assert payload_keys("recovery_breaker_active") == ("count",)

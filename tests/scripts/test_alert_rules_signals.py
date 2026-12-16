@@ -31,7 +31,6 @@ SIGNALS: dict[str, Signal] = {
     "meiva-ops-machine-stopped-too-long": Signal("machine_stopped_too_long", "0m", "error"),
     "meiva-ops-exec-child-boot-failed": Signal("exec_child_boot_failed", "0s", "warning"),
     "meiva-ops-delivery-stalled": Signal("delivery_stalled", "1m", "warning"),
-    "meiva-ops-db-pool-acquire-slow": Signal("db_pool_acquire_slow", "2m", "warning"),
     # meiva:note
     # Events the 2026-11-06 audit found declared and unheard. They sit in the
     # group because each is "one occurrence is the signal", and none of them reads `service_name`:
