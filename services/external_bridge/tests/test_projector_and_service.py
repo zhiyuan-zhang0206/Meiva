@@ -43,6 +43,10 @@ class _QueueSseStream(httpx.AsyncByteStream):
             yield chunk
 
 
+def _reply_contents(backend: _FakeMcpBackend) -> list[object]:
+    return [r["content"] for r in backend.displayed_replies]
+
+
 def _append_jsonl(path: Path, row: dict[str, object]) -> None:
     line = json.dumps(row) + "\n"
     with path.open("a", encoding="utf-8") as handle:
@@ -63,6 +67,9 @@ class _FakeMcpBackend:
     inbox_items: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
     acked_ids: list[int] = field(default_factory=list[int])
     reported_batches: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
+    reported_runtime_states: list[dict[str, object]] = field(
+        default_factory=list[dict[str, object]]
+    )
     displayed_replies: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
     seen_client_names: list[str | None] = field(default_factory=list[str | None])
     seen_tool_calls: list[tuple[str, dict[str, object]]] = field(
@@ -87,6 +94,9 @@ class _FakeMcpBackend:
             return {"acked": len(self.acked_ids)}
         if tool == "report_work_steps":
             self.reported_batches.append(args)
+            return {"ok": True}
+        if tool == "report_runtime_state":
+            self.reported_runtime_states.append(args)
             return {"ok": True}
         if tool == "display_to_user":
             self.displayed_replies.append(args)
@@ -354,9 +364,7 @@ def _make_bridge_service(
     )
 
 
-async def test_external_bridge_from_end_skips_history_only_on_fresh_state(tmp_path: Path) -> None:
-    transcript_path = tmp_path / "transcript.jsonl"
-    state_store = BridgeStateStore(tmp_path / "bridge_state.json")
+def _seed_fresh_history(transcript_path: Path) -> tuple[int, int]:
     _append_jsonl(
         transcript_path,
         {
@@ -376,8 +384,13 @@ async def test_external_bridge_from_end_skips_history_only_on_fresh_state(tmp_pa
             "content": "Old answer",
         },
     )
-    historical_size = transcript_path.stat().st_size
-    expected_ino = transcript_path.stat().st_ino
+    return transcript_path.stat().st_size, transcript_path.stat().st_ino
+
+
+async def test_external_bridge_from_end_skips_history_only_on_fresh_state(tmp_path: Path) -> None:
+    transcript_path = tmp_path / "transcript.jsonl"
+    state_store = BridgeStateStore(tmp_path / "bridge_state.json")
+    historical_size, expected_ino = _seed_fresh_history(transcript_path)
 
     backend = _FakeMcpBackend()
     port = FakeAgyConversationPort()
@@ -414,7 +427,7 @@ async def test_external_bridge_from_end_skips_history_only_on_fresh_state(tmp_pa
         )
         steps, replies = await service.project_once()
         assert (steps, replies) == (1, 1)
-        assert [r["content"] for r in backend.displayed_replies] == ["New answer after attach"]
+        assert _reply_contents(backend) == ["New answer after attach"]
 
         _append_jsonl(
             transcript_path,
@@ -439,7 +452,7 @@ async def test_external_bridge_from_end_skips_history_only_on_fresh_state(tmp_pa
         restarted_state = await restarted.bootstrap()
         assert restarted_state.transcript_offset < transcript_path.stat().st_size
         assert await restarted.project_once() == (1, 1)
-        assert [r["content"] for r in backend.displayed_replies] == [
+        assert _reply_contents(backend) == [
             "New answer after attach",
             "Answer during restart",
         ]
@@ -727,7 +740,7 @@ async def test_external_bridge_from_end_legacy_state_without_transcript_path(
         same_boot = await same_service.bootstrap()
         _assert_cursor(same_boot, old_transcript, old_size, old_inode)
         assert await same_service.project_once() == (0, 1)
-        assert [r["content"] for r in backend.displayed_replies] == ["Tail reply before upgrade"]
+        assert _reply_contents(backend) == ["Tail reply before upgrade"]
 
         switched_state_path = tmp_path / "legacy_switched_state.json"
         _ = switched_state_path.write_text(json.dumps(legacy_payload), encoding="utf-8")
@@ -760,4 +773,4 @@ async def test_external_bridge_from_end_legacy_state_without_transcript_path(
             },
         )
         assert await switched_service.project_once() == (0, 1)
-        assert [r["content"] for r in backend.displayed_replies] == ["Post-upgrade reply"]
+        assert _reply_contents(backend) == ["Post-upgrade reply"]

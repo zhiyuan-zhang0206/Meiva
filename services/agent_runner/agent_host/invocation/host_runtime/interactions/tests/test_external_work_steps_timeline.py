@@ -11,6 +11,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
     WorkStepInput,
     ensure_host_db,
     host_db_connection,
+    update_external_runtime_state,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.external_http import (
     external_timeline_entries,
@@ -161,3 +162,49 @@ def test_external_timeline_merges_pending_finished_and_unlinked_work_steps(tmp_p
         assert _ROWS.validate_python(unlinked_entry["work_items"])[0]["payload"] == (
             "IDE side thought"
         )
+
+
+def test_acked_inbox_stays_running_while_external_runtime_status_is_running(
+    tmp_path: Path,
+) -> None:
+    db_path = ensure_host_db(tmp_path / "state")
+    store = ExternalAgentStore()
+    ext_uuid = _register_external_agent(store, db_path)
+
+    with host_db_connection(db_path) as conn:
+        inbox_item, _ = store.enqueue_inbox(
+            conn,
+            agent_uuid=ext_uuid,
+            from_principal="operator",
+            from_alias=None,
+            content="Run verification",
+            operation_key="op-running-test",
+            now="2026-12-16T10:00:00Z",
+        )
+        _ = store.ack_inbox(conn, ext_uuid, [inbox_item.id], now="2026-12-16T10:00:01Z")
+        _ = update_external_runtime_state(
+            conn,
+            store,
+            agent_uuid=ext_uuid,
+            status="running",
+            subagents=None,
+            now="2026-12-16T10:00:02Z",
+        )
+        conn.commit()
+
+        entries_running, _ = external_timeline_entries(conn, ext_uuid)
+        assert len(entries_running) == 1
+        assert entries_running[0]["status"] == "running"
+
+        _ = update_external_runtime_state(
+            conn,
+            store,
+            agent_uuid=ext_uuid,
+            status="online",
+            subagents=None,
+            now="2026-12-16T10:00:10Z",
+        )
+        conn.commit()
+        entries_done, _ = external_timeline_entries(conn, ext_uuid)
+        assert len(entries_done) == 1
+        assert entries_done[0]["status"] == "completed"

@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import httpx
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.rpc import (
     LIVE_SUBMIT_TIMEOUT_SECONDS,
     AntigravityServer,
@@ -14,13 +17,83 @@ from base.lm.harness.antigravity.rpc import (
     antigravity_server_from_environment,
     discover_antigravity_server,
 )
-from base.lm.harness.antigravity.trajectory import RunStatus, parse_trajectory
+from base.lm.harness.antigravity.subagents import parse_child
+from base.lm.harness.antigravity.trajectory import (
+    RunStatus,
+    direct_child_descendants,
+    parse_trajectory,
+    trajectory_summaries,
+)
 
-from .agy_port import AgyConversationPort, AgyConversationState
+from .agy_port import AgyConversationPort, AgyConversationState, AgySubagentInfo
 
 
 def _normalize_address(raw: str) -> str:
     return raw.strip().removeprefix("http://").removeprefix("https://").rstrip("/")
+
+
+def _non_empty_str(value: object) -> str | None:
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def _resolve_subagent_label(
+    summary: Mapping[str, object],
+    child_id: str,
+    *,
+    session_id: str,
+    app_data_dir: Path | None,
+) -> str | None:
+    metadata = summary.get("trajectoryMetadata")
+    spec = metadata.get("subagentSpec") if is_object_dict(metadata) else None
+    if is_object_dict(spec):
+        for key in ("role", "typeName"):
+            if (label := _non_empty_str(spec.get(key))) is not None:
+                return label
+    if app_data_dir is not None:
+        meta_path = (
+            app_data_dir
+            / "brain"
+            / session_id
+            / ".system_generated"
+            / "subagents"
+            / f"{child_id}.json"
+        )
+        if meta_path.is_file():
+            child = parse_child(object_of(json.loads, meta_path.read_text(encoding="utf-8")))
+            if child is not None and child.label:
+                return child.label
+    return _non_empty_str(summary.get("summary"))
+
+
+def _extract_subagents_from_summaries(
+    summaries: Mapping[str, object],
+    session_id: str,
+    *,
+    app_data_dir: Path | None = None,
+) -> tuple[AgySubagentInfo, ...]:
+    snapshot = direct_child_descendants(summaries, session_id)
+    results: list[AgySubagentInfo] = []
+    for child_id, active_descendants in snapshot.active_descendants.items():
+        raw_summary = summaries.get(child_id)
+        summary_map = raw_summary if is_object_dict(raw_summary) else {}
+        results.append(
+            AgySubagentInfo(
+                external_id=child_id,
+                running=child_id in snapshot.active_direct,
+                label=_resolve_subagent_label(
+                    summary_map,
+                    child_id,
+                    session_id=session_id,
+                    app_data_dir=app_data_dir,
+                ),
+                started_at=_non_empty_str(summary_map.get("createdTime")),
+                last_active_at=_non_empty_str(summary_map.get("lastModifiedTime")),
+                active_workers_count=active_descendants,
+            )
+        )
+    return tuple(results)
 
 
 @dataclass(slots=True)
@@ -30,6 +103,7 @@ class HttpAgyConversationPort(AgyConversationPort):
     http_client: httpx.AsyncClient | None = None
     timeout_s: float = LIVE_SUBMIT_TIMEOUT_SECONDS
     home_dir: Path | None = None
+    app_data_dir: Path | None = None
     discover_server: Callable[[float], AntigravityServer] | None = None
     _cached_server: AntigravityServer | None = field(default=None, init=False)
 
@@ -43,6 +117,7 @@ class HttpAgyConversationPort(AgyConversationPort):
         http_client: httpx.AsyncClient | None = None,
         timeout_s: float = LIVE_SUBMIT_TIMEOUT_SECONDS,
         home_dir: Path | None = None,
+        app_data_dir: Path | None = None,
     ) -> HttpAgyConversationPort:
         env = dict(environ or {})
         fixed: AntigravityServer | None = None
@@ -57,6 +132,7 @@ class HttpAgyConversationPort(AgyConversationPort):
             http_client=http_client,
             timeout_s=timeout_s,
             home_dir=home_dir,
+            app_data_dir=app_data_dir,
         )
 
     async def _resolve_server(self) -> AntigravityServer:
@@ -108,6 +184,16 @@ class HttpAgyConversationPort(AgyConversationPort):
             session_id=session_id,
             running=running,
             step_count=trajectory.num_steps,
+        )
+
+    async def list_subagents(self, session_id: str) -> tuple[AgySubagentInfo, ...]:
+        raw = await self._rpc("GetAllCascadeTrajectories", {})
+        summaries = trajectory_summaries(raw)
+        return await asyncio.to_thread(
+            _extract_subagents_from_summaries,
+            summaries,
+            session_id,
+            app_data_dir=self.app_data_dir,
         )
 
     async def send_user_message(

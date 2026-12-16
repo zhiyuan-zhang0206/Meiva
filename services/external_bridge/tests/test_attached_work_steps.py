@@ -14,6 +14,7 @@ from base.lm.harness.session.transcript.entries import (
     ToolCall,
     ToolResult,
     ToolStatus,
+    TurnEnd,
 )
 
 
@@ -114,3 +115,40 @@ def test_entries_to_work_steps_maps_reasoning_tools_results_and_skips_display_to
     assert steps[2].activity_pending is False
     assert steps[4].activity_pending is True
     assert steps[5].payload == "boom"
+
+
+def test_entries_to_work_steps_marks_only_unanswered_tool_calls_pending() -> None:
+    entries = [
+        ToolCall(
+            key="c-open",
+            order=Order(1, 0),
+            at="2026-12-16T10:00:01Z",
+            call_id="call-open",
+            name="run_command",
+            tool_input={"CommandLine": "sleep 5"},
+        ),
+        ToolCall(
+            key="c-done",
+            order=Order(2, 0),
+            at="2026-12-16T10:00:02Z",
+            call_id="call-done",
+            name="read_file",
+            tool_input={"Path": "a.py"},
+        ),
+        ToolResult(
+            key="res-done",
+            order=Order(3, 0),
+            at="2026-12-16T10:00:03Z",
+            call_id="call-done",
+            content="ok",
+            status=ToolStatus.OK,
+        ),
+    ]
+    steps = entries_to_work_steps(entries)
+    by_id = {step.item_id: step for step in steps}
+    assert by_id["c-open"].activity_pending is True
+    assert by_id["c-done"].activity_pending is False
+
+    ended = entries_to_work_steps([*entries, TurnEnd(key="end", order=Order(4, 0))])
+    ended_by_id = {step.item_id: step for step in ended}
+    assert ended_by_id["c-open"].activity_pending is False

@@ -18,6 +18,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
     ExternalScheduleStore,
     ensure_host_db,
     host_db_connection,
+    update_external_runtime_state,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.external_http import (
     ExternalWatch,
@@ -283,3 +284,60 @@ def test_external_roster_projects_answer_questions_and_active_schedules(tmp_path
     assert schedules[0]["external_id"] is None
     assert schedules[0]["name"] == "nightly-check"
     assert schedules[0]["trigger_kind"] == "every"
+
+
+def test_external_roster_projects_running_status_and_subagents(tmp_path: Path) -> None:
+    db_path = ensure_host_db(tmp_path / "state")
+    bridge = _StubBridge(db_path)
+    ext_uuid = UUID("0190a000-0000-7000-8000-000000009098")
+    duet_uuid = UUID("0190a000-0000-7000-8000-000000009097")
+    with host_db_connection(db_path) as conn:
+        _ = bridge.store.claim_identity(
+            conn,
+            client_name="agy-18",
+            label="Antigravity 18",
+            harness="antigravity",
+            connected_host="laptop-air",
+            now="2026-12-16T10:00:00Z",
+            allocate_uuid=lambda: str(ext_uuid),
+        )
+        _ = bridge.store.claim_identity(
+            conn,
+            client_name="claude-duet",
+            label="Claude Duet",
+            harness="claude_duet",
+            connected_host="laptop-air",
+            now="2026-12-16T10:00:00Z",
+            allocate_uuid=lambda: str(duet_uuid),
+        )
+        _ = update_external_runtime_state(
+            conn,
+            bridge.store,
+            agent_uuid=str(ext_uuid),
+            status="running",
+            subagents=[
+                {
+                    "external_id": "child-1",
+                    "label": "Diff Reviewer",
+                    "status": "running",
+                    "started_at": "2026-12-16T10:00:01Z",
+                    "last_active_at": "2026-12-16T10:00:05Z",
+                    "active_workers_count": 2,
+                }
+            ],
+            now="2026-12-16T10:00:05Z",
+        )
+        conn.commit()
+
+    roster = {row["agent"]: row for row in bridge.list_node_roster(live=True)}
+    agy_row = roster[str(ext_uuid)]
+    assert agy_row["status"] == "running"
+    assert agy_row["active_workers_count"] == 1
+    subs = TypeAdapter(list[dict[str, JsonValue]]).validate_python(agy_row["subagents"])
+    assert len(subs) == 1
+    assert subs[0]["external_id"] == "child-1"
+    assert subs[0]["source"] == "harness"
+    assert subs[0]["harness"] == "antigravity"
+    assert subs[0]["status"] == "running"
+    assert subs[0]["active_workers_count"] == 2
+    assert "subagents" not in roster[str(duet_uuid)]

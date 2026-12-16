@@ -28,6 +28,7 @@ async def test_self_scoped_tools_fail_fast_when_unbound_and_after_close_unit() -
                     "steps": [{"item_id": "1", "kind": "agent_reasoning", "payload": "x"}],
                 },
             ),
+            ("report_runtime_state", {"status": "running"}),
         ):
             unbound = await call_tool(client, 90, tool_name, tool_args, session_hdrs)
             assert unbound["isError"] is True
@@ -169,3 +170,81 @@ async def test_antigravity_and_chatgpt_harness_validation_and_sse_caller_binding
             headers=s1,
         )
         assert "error" in bad_sub.json()
+
+
+async def test_report_runtime_state_validation_unit() -> None:
+    app, _now, _backend = make_unit_app()
+    hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
+    async with httpx.AsyncClient(
+        base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
+    ) as client:
+        session_hdrs = await init_session(client, hdrs)
+        claimed = await call_tool(
+            client,
+            101,
+            "claim_identity",
+            {"client_name": "agy-runtime", "label": "Agy", "harness": "antigravity"},
+            session_hdrs,
+        )
+        assert claimed["isError"] is False
+
+        ok = await call_tool(
+            client,
+            102,
+            "report_runtime_state",
+            {
+                "status": "running",
+                "subagents": [
+                    {
+                        "external_id": "sub-1",
+                        "label": "Codebase Researcher",
+                        "status": "running",
+                        "started_at": "2026-12-16T10:00:00Z",
+                        "last_active_at": "2026-12-16T10:00:05+00:00",
+                        "active_workers_count": 2,
+                    }
+                ],
+            },
+            session_hdrs,
+        )
+        assert ok["isError"] is False
+        sc = OBJ.validate_python(ok["structuredContent"])
+        assert sc["status"] == "running"
+        assert sc["subagents_count"] == 1
+
+        cleared = await call_tool(
+            client,
+            103,
+            "report_runtime_state",
+            {"status": "online", "subagents": []},
+            session_hdrs,
+        )
+        assert cleared["isError"] is False
+        assert OBJ.validate_python(cleared["structuredContent"])["subagents_count"] == 0
+
+        for bad_args in (
+            {},
+            {"status": "broken"},
+            {"subagents": [{"external_id": "  ", "status": "running"}]},
+            {"subagents": [{"external_id": "sub-1", "status": "unknown"}]},
+            {
+                "subagents": [
+                    {
+                        "external_id": "sub-1",
+                        "status": "running",
+                        "started_at": "2026-12-16T10:00:00",
+                    }
+                ]
+            },
+            {
+                "subagents": [
+                    {
+                        "external_id": "sub-1",
+                        "status": "running",
+                        "active_workers_count": -1,
+                    }
+                ]
+            },
+        ):
+            bad = await call_tool(client, 104, "report_runtime_state", bad_args, session_hdrs)
+            assert bad["isError"] is True

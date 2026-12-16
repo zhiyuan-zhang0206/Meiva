@@ -165,8 +165,8 @@ export function LiveChat({ children, client, getJournal }: {
     if (continuing !== undefined && !continuation.loading && continuation.available) {
       const liveStatus = continuation.hasActiveWork
         ? "running"
-        : isExternalAgent(continuing) && continuing.status === "online"
-          ? "online"
+        : isExternalAgent(continuing)
+          ? continuing.status
           : "idling";
       if (continuing.status !== liveStatus) {
         statusTarget = { agent: continuing.agent, status: liveStatus };

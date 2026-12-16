@@ -9,6 +9,7 @@ from __future__ import annotations
 from base.lm.harness.session.attached import (
     AttachedRuntimeAdapter,
     AttachedSessionState,
+    AttachedSubagent,
     ProjectedWorkStep,
     WakeReceipt,
     WorkStepKind,
@@ -39,6 +40,7 @@ __all__ = [
     "EVENT_STREAM_END",
     "AttachedRuntimeAdapter",
     "AttachedSessionState",
+    "AttachedSubagent",
     "BackgroundItem",
     "BackgroundKind",
     "BackgroundWork",
