@@ -730,3 +730,16 @@ async def test_local_host_activity_tracks_and_summarizes_attention(tmp_path: Pat
     assert snap.attention.focused_seconds == 140.0
     assert snap.attention.mean_look_seconds == 70.0
     assert snap.attention.quiet_seconds is None
+
+    tz_activity = LocalHostActivity(
+        tmp_path / "home" / "turn-activity.sqlite3",
+        "mini",
+        False,
+        lambda: now,
+        host_db=host_db,
+        system_timezone="America/Los_Angeles",
+    )
+    tz_activity.initialize()
+    tz_snap = tz_activity.snapshot(1, running=0)
+    assert tz_snap.attention is not None
+    assert tz_snap.attention.quiet_seconds == 140.0
