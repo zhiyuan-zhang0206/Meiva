@@ -282,3 +282,51 @@ def test_verify_listeners_enforces_shared_pid_for_consolidated_agent_host() -> N
     assert verify_listeners(rev, consolidated=True, listener=shared.get, commit=lambda _: rev)
     assert not verify_listeners(rev, consolidated=True, listener=split.get, commit=lambda _: rev)
     assert verify_listeners(rev, consolidated=False, listener=split.get, commit=lambda _: rev)
+
+
+def test_render_httpd_conf_handles_multiple_vhosts_and_trailing_proxy_reverse() -> None:
+    single = _FIXTURE.read_text().replace(
+        "  ProxyPassReverse / http://127.0.0.1:8290/\n",
+        "  ProxyPassReverse /api/node http://127.0.0.1:8280/api/node\n"
+        "  ProxyPassReverse / http://127.0.0.1:8290/\n",
+    )
+    static_vhost = "\n".join(
+        [
+            "<VirtualHost 127.0.0.1:3000 [::1]:3000>",
+            "  RewriteEngine On",
+            '  RewriteRule "^/(|login/?)$" "http://127.0.0.1:8290/$1" [P,END]',
+            "  ProxyPassReverse /api/node http://127.0.0.1:8280/api/node",
+            "  ProxyPassReverse / http://127.0.0.1:8290/",
+            "</VirtualHost>",
+        ]
+    )
+    multi = "\n".join(
+        [
+            static_vhost,
+            "<VirtualHost 127.0.0.1:8000 [::1]:8000>",
+            single,
+            "</VirtualHost>",
+            "<VirtualHost 127.0.0.1:8304>",
+            single,
+            "</VirtualHost>",
+            "",
+        ]
+    )
+
+    rendered = render_httpd_conf(multi)
+    assert rendered == render_httpd_conf(rendered)
+    assert "/api/node" not in rendered
+    assert rendered.count("ProxyPassReverse /api http://127.0.0.1:8280/api\n") == 3
+    vhosts = [
+        m.group(0)
+        for m in re.finditer(r"<VirtualHost\b.*?</VirtualHost>", rendered, flags=re.DOTALL)
+    ]
+    assert len(vhosts) == 3
+    assert "RewriteRule" in vhosts[0] and "/api/" not in vhosts[0].replace(
+        "ProxyPassReverse /api http://127.0.0.1:8280/api", ""
+    )
+    for api_vhost in vhosts[1:]:
+        assert 'RewriteRule "^(/api/agents(?:/aliases/[1-9][0-9]{0,18})?)$"' in api_vhost
+        assert 'RewriteRule "^(/api/commands)$"' in api_vhost
+        assert 'RewriteRule "^(/api/schedules/(?:start|stop|run-now|delete))$"' in api_vhost
+        assert 'RewriteRule "^(/api/attention/focus)$"' in api_vhost
