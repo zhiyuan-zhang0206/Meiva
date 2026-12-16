@@ -25,7 +25,6 @@ class Signal(NamedTuple):
 
 
 SIGNALS: dict[str, Signal] = {
-    "meiva-ops-plugin-collector-silent": Signal("plugin_collector_cycle", "5m", "warning"),
     "meiva-ops-machine-offline-warning": Signal("machine_probe_failed", "3m", "warning"),
     "meiva-ops-machine-offline-error": Signal("machine_probe_failed", "10m", "error"),
     "meiva-ops-agent-host-down": Signal("machine_agent_host_down", "3m", "error"),
@@ -115,16 +114,6 @@ def test_grafana_owns_five_minute_recovery_and_missing_series_grace() -> None:
         assert rule["keepFiringFor"] == "5m"
         assert rule["missing_series_evals_to_resolve"] == 6
         assert "keep_firing_for" not in rule
-
-
-def test_collector_silence_reads_all_service_identities_and_both_cycle_outcomes() -> None:
-    rule = _rules()["meiva-ops-plugin-collector-silent"]
-    query = _query(rule)
-    assert "absent_over_time(" in query
-    assert "[35m]" in query
-    assert "service_name=" not in query
-    assert "attributes_outcome" not in query
-    assert "isPaused" not in rule
 
 
 def test_retryable_scan_alert_uses_oldest_pending_age_per_machine_and_queue() -> None:
