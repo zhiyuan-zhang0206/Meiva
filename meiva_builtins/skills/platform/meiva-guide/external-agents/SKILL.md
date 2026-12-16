@@ -16,7 +16,7 @@ agent in front of you.
 The harness value of a remote MCP client is a label for the client, recorded on
 its identity. It does not start a provider CLI.
 
-## Harness Agents
+## External Harness Agents
 
 Claude Code (`claude_code`), OpenAI Codex (`codex`), and Google Antigravity
 (`antigravity`) run as first-class Meiva agents alongside the built-in `meiva`
