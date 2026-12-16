@@ -351,8 +351,8 @@ def test_retired_rule_inventory_is_disjoint_and_outside_provisioning() -> None:
         "meiva-ops-agent-restart-spike",
         "meiva-ops-root-diagnostic-task-telemetry",
         "meiva-ops-impersonation-capture-failed",
+        "meiva-ops-plugin-collector-silent",
     } <= set(uids)
-    assert "meiva-ops-plugin-collector-silent" not in uids
     for path in RULES.parent.iterdir():
         if path.suffix in {".yaml", ".yml", ".json"}:
             assert "deleteRules" not in yaml.safe_load(path.read_text(encoding="utf-8"))

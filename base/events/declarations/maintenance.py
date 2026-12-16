@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Literal, NotRequired, TypedDict
+from typing import NotRequired, TypedDict
 
 from base.events.vocabulary import EventSpec, telemetry_event
 
@@ -139,17 +139,6 @@ class RetryableScan(TypedDict):
     skipped: int
 
 
-class PluginCollectorCycle(TypedDict):
-    collector: str
-    outcome: Literal["ok", "failed", "rate_limited"]
-    reason: str
-    cycle: int
-    # meiva:note
-    # The schedule the cycle came from: `process` names the role (`schedule-runner`), so this is
-    # where a reader tells four collectors apart. Absent on a manual run, which has no id.
-    schedule_id: NotRequired[int]
-
-
 EVENTS: dict[str, EventSpec] = {
     "harness_cli_update_round": telemetry_event(
         "harness_cli_update_round",
@@ -250,12 +239,5 @@ EVENTS: dict[str, EventSpec] = {
         payload=UnderstandingLeafOutOfOrder,
         tier="anomaly",
         site="base/agents/history/hierarchy/chunks.py:write_group_nodes",
-    ),
-    "plugin_collector_cycle": telemetry_event(
-        "plugin_collector_cycle",
-        "one interval collector finished a refresh cycle, in both outcomes — the only record that says the loop ran at all; three intervals without one is a collector that is alive but producing nothing",
-        payload=PluginCollectorCycle,
-        tier="observation",
-        site="meiva_builtins/plugins/meiva_usage/runner.py:_emit_cycle",
     ),
 }
