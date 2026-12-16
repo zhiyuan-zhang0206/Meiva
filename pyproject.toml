@@ -797,9 +797,6 @@ root = "base/lm/harness/tests"
 root = "base/lm/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "base/packages/plugins/surface/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "base/packages/plugins/tests"
 
 [[tool.pyright.executionEnvironments]]

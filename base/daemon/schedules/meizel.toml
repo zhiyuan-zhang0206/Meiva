@@ -1,11 +1,10 @@
-exports = ["builtin_schedules.py", "completion_notices.py", "heartbeat.py", "host_definition.py", "host_read.py", "host_read_store.py", "inputs.py", "legacy_wake.py", "occurrence.py", "plugin_schedules.py", "sqlite_store.py", "sqlite_wake.py", "watcher.py"]
+exports = ["builtin_schedules.py", "completion_notices.py", "heartbeat.py", "host_definition.py", "host_read.py", "host_read_store.py", "inputs.py", "legacy_wake.py", "occurrence.py", "sqlite_store.py", "sqlite_wake.py", "watcher.py"]
 
 [uses]
 "host_read.py" = ["host_definition.py", "host_read_store.py", "occurrence.py", "sqlite_store.py"]
 "host_read_store.py" = ["occurrence.py"]
 "sqlite_store.py" = ["host_read_store.py", "occurrence.py"]
 "sqlite_wake.py" = ["occurrence.py", "sqlite_store.py"]
-"plugin_schedules.py" = []
 "tests" = ["builtin_schedules.py", "completion_notices.py", "heartbeat.py", "host_definition.py", "host_read.py", "host_read_store.py", "occurrence.py", "sqlite_store.py", "sqlite_wake.py"]
 
 [purity]
