@@ -1,4 +1,0 @@
-exports = ["passphrase.py"]
-
-[uses]
-"path_scopes.toml" = ["passphrase.py"]

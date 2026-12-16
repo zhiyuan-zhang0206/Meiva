@@ -13,7 +13,7 @@
 # this daemon family — watchdog, memory_indexer, heartbeat,
 # events_maintenance, memory_search — to the sibling daemons' established shape
 # (``asyncio.Runner`` + an explicit cancellation drain + a hard exit that skips
-# teardown; see ``services/agent_runner/agent_ops/daemon.py``, ``services/backup/scheduler/daemon.py``),
+# teardown; see ``services/agent_runner/agent_ops/daemon.py``),
 # and these regressions lock the property in per daemon.
 #
 # Each child runs the production ``main()`` — signal wiring included — with

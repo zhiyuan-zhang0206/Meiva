@@ -155,7 +155,6 @@ Process, rule, and observed-behaviour changes → the doc that owns them:
 |---|---|
 | Shared operating principles and coordinated recovery order | `docs/conventions/`; keep component details at their owner |
 | Concrete component operations | The owning domain’s `docs/`; skills link that source when guiding the capability |
-| Backup schedule / retention / restore | `services/backup/` component docs; the operating skill links the coordinated procedure |
 | Runtime structure (clusters, data plane, logging, CI) | Component-local OKF nodes; `runbook.md` is an operator entry and coordination guide |
 | Dev environment setup | `dev-setup.md` |
 | Contributor process | `docs/contributing.md` |

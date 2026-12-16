@@ -4,8 +4,8 @@ and spin up throwaway clusters for tests.
 macOS runs Homebrew's keg-only `postgresql@17` (binaries are not symlinked
 onto PATH, so the full keg path is required); Linux runs the apt
 `postgresql-17` layout. Shared by the
-per-cluster data-plane bring-up (`cli/commands/data_plane/cluster_instance.py`), the local
-backup path (`services/backup/dump.py`), and the throwaway clusters the test suite
+per-cluster data-plane bring-up (`cli/commands/data_plane/cluster_instance.py`), and the
+throwaway clusters the test suite
 (`base/deploy/tests/containers.py`), migration smoke (`scripts/ci/migration_smoke.py`), and eval
 fixtures spin up.
 
