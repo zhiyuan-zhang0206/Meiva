@@ -34,7 +34,6 @@ PROCESS_PROFILES: dict[ProcessProfile, frozenset[str]] = {
             "lm",
             "observability",
             "display",
-            "transfer",
         }
     ),
     "agent": frozenset(
@@ -62,7 +61,6 @@ PROCESS_PROFILES: dict[ProcessProfile, frozenset[str]] = {
             "lm",
             "sandbox",
             "observability",
-            "transfer",
         }
     ),
 }
