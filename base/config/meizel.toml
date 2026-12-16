@@ -1,4 +1,4 @@
-exports = ["admin", "agent_pins.py", "base.py", "config_registry.py", "domains", "env_changed.py", "profiles.py", "runtime_config.py", "service_read.py", "tests"]
+exports = ["admin", "agent_pins.py", "base.py", "config_registry.py", "domains", "profiles.py", "runtime_config.py", "service_read.py", "tests"]
 
 [dynamic-attrs]
 "__init__.py" = "module __getattr__ forwards the eager-only names (Settings, the metadata and service-read re-exports) through the boot-lite gate; which names exist is decided by the build that installs them at run time"
@@ -25,8 +25,8 @@ exports = ["admin", "agent_pins.py", "base.py", "config_registry.py", "domains",
 "domain_shape.py" = ["_full.py"]
 "domains" = ["base.py"]
 "runtime_config.py" = ["config_registry.py", "env_changed.py"]
-"service_read.py" = ["config_registry.py", "domains", "runtime_config.py"]
-"tests" = ["__init__.py", "_full.py", "_lite.py", "admin", "base.py", "config_registry.py", "domain_shape.py", "lite_parse.py", "runtime_config.py", "service_read.py"]
+"service_read.py" = ["config_registry.py", "runtime_config.py"]
+"tests" = ["__init__.py", "_full.py", "_lite.py", "base.py", "config_registry.py", "domain_shape.py", "lite_parse.py", "runtime_config.py", "service_read.py"]
 
 [state]
 "__init__.py" = ["settings"]

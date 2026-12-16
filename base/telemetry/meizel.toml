@@ -2,7 +2,7 @@ exports = ["audit_events.py", "converge_report.py", "delivery", "emitter.py", "h
 
 [uses]
 "__init__.py" = ["delivery", "emitter.py", "pipeline_build.py"]
-"audit_events.py" = ["__init__.py", "delivery"]
+"audit_events.py" = ["__init__.py"]
 "delivery" = ["machine"]
 "converge_report.py" = ["emitter.py"]
 "emitter.py" = ["delivery", "observability.py"]
@@ -11,7 +11,7 @@ exports = ["audit_events.py", "converge_report.py", "delivery", "emitter.py", "h
 "otlp" = ["delivery", "emitter.py", "observability.py"]
 "pipeline_build.py" = ["delivery", "observability.py", "otlp"]
 "process_logging.py" = ["delivery", "emitter.py"]
-"tests" = ["__init__.py", "audit_events.py", "delivery", "emitter.py", "host_telemetry.py", "observability.py", "otlp", "process_logging.py", "station_endpoint.py", "tracing.py"]
+"tests" = ["__init__.py", "delivery", "emitter.py", "host_telemetry.py", "observability.py", "otlp", "process_logging.py", "station_endpoint.py", "tracing.py"]
 "tracing.py" = ["delivery", "observability.py", "otlp"]
 
 [purity]

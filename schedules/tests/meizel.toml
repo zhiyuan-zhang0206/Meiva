@@ -1,5 +1,4 @@
 [uses]
-"watch" = ["support"]
 "adversarial" = ["support"]
 "debt_sweep" = ["support"]
 "test_agent_directory.py" = ["support"]

@@ -12,7 +12,7 @@ exports = ["delivery.py", "session.py", "tests", "transcript"]
 "reconciliation" = ["delivery.py"]
 "settle.py" = ["mapping.py"]
 "transcript" = ["delivery.py", "reconciliation"]
-"tests" = ["auth.py", "config.py", "delivery.py", "inbound.py", "mapping.py", "options.py", "session.py", "settle.py"]
+"tests" = ["auth.py", "config.py", "inbound.py", "mapping.py", "options.py", "settle.py"]
 
 [purity]
 "." = "strict"

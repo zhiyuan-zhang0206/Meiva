@@ -1,9 +1,9 @@
 exports = [ "ended_with.py", "evidence.py", "roster.py", "snapshot.py", "turn_progress.py"]
 
 [uses]
-"roster.py" = [ "evidence.py", "snapshot.py"]
+"roster.py" = ["evidence.py"]
 "snapshot.py" = ["evidence.py"]
-"tests" = ["ended_with.py", "roster.py", "snapshot.py"]
+"tests" = ["ended_with.py"]
 
 [purity]
 "__init__.py" = "strict"

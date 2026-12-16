@@ -3,7 +3,7 @@ exports = ["firewall.py", "firewall_command.py", "plans", "rendered_file.py", "s
 [uses]
 "firewall.py" = ["plans", "spec.py"]
 "firewall_command.py" = ["firewall.py", "plans"]
-"tests" = ["plans", "rendered_file.py", "spec.py"]
+"tests" = ["rendered_file.py", "spec.py"]
 
 [purity]
 "__init__.py" = "strict"

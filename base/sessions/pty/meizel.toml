@@ -1,4 +1,4 @@
-exports = ["allocation_freeze.py", "client.py", "closure.py", "keys.py", "paths.py", "process_groups.py", "protocol.py", "screen.py", "survivor_role.py", "terminal_fence.py", "tests"]
+exports = ["allocation_freeze.py", "client.py", "closure.py", "keys.py", "paths.py", "process_groups.py", "protocol.py", "screen.py", "terminal_fence.py", "tests"]
 
 [uses]
 "allocation_freeze.py" = ["client.py", "paths.py"]

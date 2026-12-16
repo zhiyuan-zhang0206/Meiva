@@ -277,7 +277,7 @@ def _host_config_in(home: Path) -> Path:
     return canonical if canonical.exists() or not legacy.exists() else legacy
 
 
-def _readable_host_config(path: Path) -> Path:
+def readable_host_config(path: Path) -> Path:
     path = path.expanduser()
     if path.name != "host.json" or path.exists():
         return path
@@ -311,7 +311,7 @@ def _post_host_local(
     payload: dict[str, object],
 ) -> int:
     try:
-        host = _HostConfig.model_validate_json(_readable_host_config(host_config).read_bytes())
+        host = _HostConfig.model_validate_json(readable_host_config(host_config).read_bytes())
         config = _Config(url=f"http://127.0.0.1:{host.port}", token_file=host.local_token_file)
         with _open_client(config) as client:
             response = client.post(path, json=payload)
