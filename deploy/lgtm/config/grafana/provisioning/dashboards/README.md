@@ -134,7 +134,7 @@ smaller registration modules beside them (`cost` and
 #3697 — and `fleet`,
 `pr_flow`). Each returns its specs from `core_metrics()`; `collect_core_metrics()` in
 `base/telemetry/metrics/core/catalog.py` runs the **same
-SQL-template safety validation as plugin metrics** (`validate_spec_sql`) and
+query safety validation as plugin metrics** (`validate_spec_queries`) and
 fills `plugin = "core"`.
 
 All titles are **English** (2026-08-05 user ruling: the previous Chinese
@@ -148,7 +148,8 @@ registrations: `name` / `title` / `description` / `event_name` / `category` /
 `unit` / `panel` (`timeseries` / `stat` / `barchart` / `table`) / `query`
 (Grafana query template — LogQL over the Loki event stream,
 `query_type="logql"`, for event-stream metrics; `query_type="promql"` for the
-Prometheus-gauge tiles (Fleet growth, memory search, PR flow)), plus the
+Prometheus-gauge tiles (Fleet growth, memory search, PR flow); `query_type` has no
+default, and the Postgres `sql` dialect is retired with the ops datasource), plus the
 Task #882 fields:
 
 - `targets` — extra query templates rendered as refId B/C/... targets on the
