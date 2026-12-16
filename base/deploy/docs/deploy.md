@@ -11,7 +11,7 @@ Its component nodes describe the current contracts and implementation.
 - [Schema Migrations (baseline + deltas)](../schema/docs/migrations.md) — Schema Migrations (baseline + deltas).
 - [Schema reset generations](../schema/docs/reset-generations.md) — Schema reset generations.
 - [Recovery Snapshot Convention](../schema/docs/rollback_snapshot.md) — Recovery Snapshot Convention.
-- [Start phase timings](start-trace.md) — Start phase timings (on-demand `meiva start` attribution).
+- [Start phase timings](start-trace.md) — Start phase timings (on-demand per-phase start attribution).
 
 `timing.clock_values()` captures the canonical registered clock sources once at
 agent-host startup. The startup root supplies that complete snapshot to

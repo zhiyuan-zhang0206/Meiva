@@ -56,7 +56,8 @@ caller can currently cause.
   `services/supervision/roster/composition.py:470` inside `build_services`, whose callers are
   `services/supervision/meiva_root_glue/glue.py:375` (root wiring, once at boot),
   `services/supervision/roster/manifests.py:127`, `services/supervision/roster/spec.py:234`
-  and the CLI (`meiva status` / `start` / `stop` / `converge`, one command per process).
+  and, until the legacy cluster lifecycle CLI was retired, its status, start, stop and
+  converge commands (one command per process).
   Root health monitoring probes the roster `build_services` returned; it does not rebuild
   it per probe. The `healthcheck_module` a plugin declares is documentation-only — `ServiceSpec`
   says so, and nothing resolves it by name — so the fixed name is required for the module to stay

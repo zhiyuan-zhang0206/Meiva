@@ -20,7 +20,7 @@ expires it installs on any unit that names itself that machine and home.
 
 The machine binding is a guard against mistakes, not against theft:
 `install_bundle` compares the bundle's machine and home with the installing
-unit's own `meiva init --machine-name` and home, which that unit asserts
+unit's own machine name and home, which that unit asserts
 about itself, and the credentials work without any installation.
 
 The write generation is the home's only one and nothing replaces it, so a bundle

@@ -16,8 +16,8 @@ scoped to the local `MEIVA_HOME`.
 Shell handles are monotonic and never reused after closure. A rebuilt shell
 receives a new handle; an old capture request cannot address its replacement.
 Agent terminate/restart and agent-host or gateway restarts preserve shells.
-`meiva stop` and `meiva restart` explicitly close them; start does not serialize
-their processes or shell variables. Data and profile directories remain on disk.
+The retired cluster lifecycle CLI closed them on stop and restart; nothing
+serializes their processes or shell variables. Data and profile directories remain on disk.
 
 ## Identity and environment
 

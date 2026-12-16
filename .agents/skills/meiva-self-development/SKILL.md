@@ -60,7 +60,7 @@ services remain native; Docker is not a deployment prerequisite.
 
 ## Verification and recovery
 
-Use supported CLI lifecycle commands. Do not substitute raw signals, direct
+Use the agent-host deployer's supported commands. Do not substitute raw signals, direct
 database state changes, source resets, or hand-built per-host Git/package
 installation sequences for deployment.
 
@@ -73,8 +73,9 @@ separate PID per agent.
 Do not declare success from a filtered roster, pointer, CLI exit, or stale
 health response. An offline host is an explicit incomplete result.
 
-If rollout fails, preserve evidence and read `meiva status` and
-`docs/conventions/operations/graceful-maintenance.md`. Confirm no stop or start is still running and
+If rollout fails, preserve evidence and read
+`python -m scripts.host_ops.host_deploy status` (the host home's current and previous
+releases) and `docs/conventions/operations/graceful-maintenance.md`. Confirm no stop or start is still running and
 schema compatibility before acting. Do not blindly retry
 updates or reset production source. If no supported safe path exists, report
 the precise blocker and request a scoped recovery decision.

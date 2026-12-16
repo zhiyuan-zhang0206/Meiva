@@ -37,7 +37,7 @@ revision without constructing a provider that can make network or billing calls.
 
 ## Managed hosting
 
-`meiva-root` can run the inference server itself, so it appears in `meiva status`, has a
+`meiva-root` can run the inference server itself, so it is a roster unit with a
 readiness probe and is restarted like any other unit. It is **off by default**: with
 `MEIVA_EMBEDDINGGEMMA_HOST` empty no machine runs it and nothing else in this document changes.
 
@@ -53,7 +53,7 @@ configuration code:
   Every other machine reports `EmbeddingGemma is hosted on <host>, not on this machine`. A
   hosting machine whose revision is not a 64-hex SHA256, or whose other settings are invalid
   (empty bind address, non-positive input length, port out of range, blank paths), is refused
-  with that reason instead of crash-looping or failing `meiva start`/`meiva status`. Values are
+  with that reason instead of crash-looping or failing the root's start. Values are
   judged only on the hosting machine; a loopback alias (`localhost`, `127.0.0.1`, `::1`) is
   the same address as any other.
 - **Where clients dial.** When `MEIVA_EMBEDDINGGEMMA_ENDPOINT` is unset, the gateway and the
@@ -160,7 +160,8 @@ client is local) before relying on a remote host there.
 3. Stop the old unit, then restart `meiva-root` on the hosting machine. (Both bind the same
    port, so the old unit must stop first; the managed unit's probe also rejects an old server
    that reports a `backend` instead of a `device`.)
-4. `meiva status` shows `embeddinggemma`; memory search keeps its index.
+4. The `embeddinggemma` unit passes its readiness probe on the hosting machine; memory search
+   keeps its index.
 
 ## Raw-input HTTP contract
 

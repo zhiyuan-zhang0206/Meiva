@@ -1,8 +1,10 @@
 # Skill sources (load-directory sync)
 
 One load directory: `~/.meiva/skills/` (gated by the install registry's enabled
-flag). Converge (`cli/commands/extensions/skills_sync.py`, on `meiva start` /
-the fleet update / `meiva converge`) syncs two source types into it:
+flag). Converge (`cli/commands/extensions/skills_sync.py`, run by
+`meiva plugins install` and `meiva plugins upgrade` for a plugin; the retired
+legacy cluster lifecycle CLI's start and converge also ran it) syncs two source
+types into it:
 
 1. **Repo built-in** (origin=repo): `<repo>/meiva_builtins/skills/` →
    `~/.meiva/skills/<name>/`. Repo-native sources are bootstrap-only:
@@ -51,7 +53,8 @@ agents only through the project-local mount — see
 [Project-local skills](project-local.md).
 
 The external-agent operator bridge is outside this load-directory contract. A
-prod host-global converge step projects the complete `meiva-guide` package into an
+host-global converge step (`cli/commands/extensions/external_skills.py`, run by
+the retired lifecycle CLI's start) projects the complete `meiva-guide` package into an
 already-present Codex or Claude Code home; it neither registers that copy in
 Meiva's install registry nor restores `.agents/skills/` as an Meiva runtime source.
 See [External-agent operator skill bridge](external-agent-operator-bridge.md).

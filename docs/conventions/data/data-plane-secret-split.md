@@ -54,15 +54,14 @@ rejects a loopback non-runner URL on a cluster with a human secret.
 
 A home born before the data plane always authenticated has empty Redis
 credentials, a LOGIN schema owner, a LOGIN `meiva_runner`, trust `pg_hba` lines
-and no database authority ledger. `meiva start` refuses it before any native
-effect; nothing converts it. Re-birth it as a new home.
+and no database authority ledger. The retired cluster start refused it before any
+native effect; nothing converts it.
 
 Verify that a home carries no retired credential key without printing
 credentials:
 
 ```bash
 grep -E '^(MEIVA_DB_ADMIN_PASSWORD|MEIVA_RUNNER_DB_PASSWORD|MEIVA_REDIS_ADMIN_PASSWORD|MEIVA_REDIS_PASSWORD)=' "$MEIVA_HOME/.env" | cut -d= -f1
-meiva status
 ```
 
 Only the two Redis key names may print; do not echo values, paste URLs into

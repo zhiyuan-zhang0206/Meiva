@@ -14,7 +14,7 @@ coordination. Its design rationale is recorded in
 | Agent lifecycle | `ops/agents/` (birth and wake); `ops/lifecycle/` (lifecycle RPC ops) |
 | RPC | `ops/rpc_schemas/` (wire vocabulary); `ops/cluster/rpc.py` (gateway client) and `ops/cluster/rpc_plans.py` (its decisions) |
 | Op clusters the ops server dispatches | `ops/lifecycle/`, `ops/cluster/operations.py`, `ops/host_config.py`, `ops/inventory/` |
-| Stop and restart | CLI stop orchestration; the agent host settles its own running turns on SIGTERM |
+| Stop and restart | the agent host settles its own running turns on SIGTERM (the legacy cluster lifecycle CLI that orchestrated stop and restart was retired) |
 
 Each package door is the module it grew from; `ops.agents`,
 `ops.rpc_schemas` and `ops.cluster.operations_status`
@@ -41,10 +41,10 @@ process launcher or restarter service. Native service sessions and the
 The application root owns service supervision. There is no controller manager,
 background checkout/update trigger or scheduled updater reaper.
 
-Stop, restart and update stop the agent host first and wait for it: on SIGTERM it
-writes a restart for each running turn, waits for the turns to reach it and exits.
-The stop then closes the selected local services, PTYs and data plane; restart
-keeps the data plane and browser. The ops server drains the requests it already
+On SIGTERM the agent host writes a restart for each running turn, waits for the
+turns to reach it and exits. The retired cluster lifecycle CLI's stop, restart and
+update stopped the agent host first and waited for it, then closed the selected
+local services, PTYs and data plane. The ops server drains the requests it already
 admitted before it exits (`agent_ops/in_flight.py`). Timeout fails without implicit
 force. The complete operator contract is in
 [graceful maintenance](../../docs/conventions/operations/graceful-maintenance.md).
@@ -57,9 +57,9 @@ The native OS unit supervises the application root, which owns its service
 subprocesses. Agent shells are held by the `pty-sessions` service. Stop verifies captured
 process identity before signalling.
 
-`meiva stop` writes its shell-close notices itself over one short database connection opened
-and closed inside its `shell-sessions` phase (`ops.pty_close_notices.write_notices`): the whole
-batch commits in one transaction or not at all, a notice for a terminated owner is dropped, and
+The retired cluster lifecycle CLI's stop wrote its shell-close notices itself over one short
+database connection opened and closed inside its `shell-sessions` phase
+(`ops.pty_close_notices.write_notices`): the whole batch commits in one transaction or not at all, a notice for a terminated owner is dropped, and
 a batch that cannot be written is returned to the caller to report. Nothing is staged on disk
 for the next start.
 

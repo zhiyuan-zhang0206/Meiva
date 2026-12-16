@@ -4,18 +4,14 @@ main() builds the argparse parser, parses argv, then calls `args.func(args)`
 where `func` was bound at parser-build time via `set_defaults(func=...)`,
 referring to the `_h_*` handler defined in its owning parser module. Each handler
 lazy-imports the cmd_X impl; tests replace selected handlers on the real parser
-bindings to record routing without invoking real cmd_start / cmd_cluster_status.
+bindings to record routing without invoking the real commands.
 """
 
 from __future__ import annotations
 
 import argparse
 import functools
-import io
-import json
 import os
-import re
-import socket
 import subprocess
 import sys
 import types
@@ -25,29 +21,22 @@ from typing import cast
 
 import pytest
 
-from base import cluster
 from base.clock.tests.fakes import system_clock
-from base.host.db_authority.unit import CAPABILITY_KEY_ENV
 from base.host.env.dotenv_boot import LAUNCHER_PROFILE_ENV_KEY
 from base.paths.tests.homes import point_home
 from cli import main as _main
 from cli import parsers as _parsers
 from cli.commands.agents import parsers as _agents
-from cli.commands.cluster.tests.gateway_server import Reply, serving
 from cli.commands.extensions.parsers import mcp as _mcp
 from cli.commands.extensions.parsers import plugins as _plugins
+from cli.commands.observability.tests.gateway_server import Reply, serving
 from cli.database import OperatorEventPipeline, open_operator_database
 from cli.database.runtime import CommandRuntime
 from cli.database.tests.command_inputs import command_runtime as command_runtime
 from cli.parsers import build_parser
-from cli.parsers import cluster as _cluster
-from cli.parsers import host as _host
+from cli.parsers import firewall as _firewall
 from cli.parsers import logs as _logs
 from cli.parsers import pty as _pty
-from cli.preflight import check_own_checkout
-from cli.start_runtime import HomeSite
-from cli.startup.service_path import CallerHost
-from cli.tests.bootstrap.init_identity import initialized_runner_home
 
 
 def _subparser_children(action: argparse.Action) -> dict[str, argparse.ArgumentParser] | None:
@@ -95,7 +84,7 @@ def test_every_leaf_subcommand_binds_a_handler_from_its_parser_module() -> None:
     pointing at a handler name that was renamed or removed (e.g. a stale
     `cli.main` re-export)."""
     leaves = _iter_leaf_parsers(build_parser())
-    assert len(leaves) > 100, "sanity: the walk should reach the whole command surface"
+    assert len(leaves) > 60, "sanity: the walk should reach the whole command surface"
     for leaf in leaves:
         func = leaf.get_default("func")
         assert callable(func), f"{leaf.prog!r} has no callable 'func' bound"
@@ -139,16 +128,11 @@ def test_import_defers_cli_logging_until_dispatch(tmp_path: Path) -> None:
 # Each top-level (and nested) meiva sub-command maps to a _h_* handler defined
 # in its owning settings-free parser module.
 _HANDLERS: tuple[tuple[list[str], types.ModuleType, str], ...] = (
-    (["stop"], _host, "h_stop"),
-    (["restart"], _host, "h_restart"),
-    (["status"], _host, "_h_status"),
     (["pty", "freeze", "--holder", "operator", "--reason", "cleanup"], _pty, "_h_pty_freeze"),
     (["pty", "status"], _pty, "_h_pty_status"),
     (["pty", "resume", "generation"], _pty, "_h_pty_resume"),
-    (["converge", "--all-services"], _host, "_h_converge"),
-    (["firewall", "status"], _host, "_h_firewall_status"),
-    (["firewall", "sync"], _host, "_h_firewall_sync"),
-    (["cluster", "status"], _cluster, "_h_cluster_status"),
+    (["firewall", "status"], _firewall, "_h_firewall_status"),
+    (["firewall", "sync"], _firewall, "_h_firewall_sync"),
     (["plugins", "update"], _plugins, "_h_plugins_update"),
     (["plugins", "verify"], _plugins, "_h_plugins_verify"),
     (["agents", "ls"], _agents, "_h_agents_ls"),
@@ -181,9 +165,7 @@ def test_dispatch_invokes_per_subcommand_handler(
     args.func = _fake
     rc = _main.dispatch_parsed(
         args,
-        argv,
         declared=tmp_path,
-        checkout=Path(_main.__file__).resolve().parents[1],
         producer_factory=lambda machine, home, command: OperatorEventPipeline.recording(
             machine=machine,
             home=home,
@@ -233,8 +215,7 @@ def test_restart_handler_forwards_the_parsed_config_overlay(
 
 
 def test_migrations_subcommand_removed() -> None:
-    """`meiva migrations apply` is gone — migration is now a side-effect of
-    `meiva start`. argparse exits 2 on the unknown subcommand."""
+    """`meiva migrations apply` is gone; argparse exits 2 on the unknown subcommand."""
     with pytest.raises(SystemExit):
         _parsers.parse_args(["migrations", "apply"])
 
@@ -365,111 +346,6 @@ def test_the_removed_wal_verbs_no_longer_parse(argv: list[str]) -> None:
 
 
 # meiva:note
-# `meiva start --only-service gateway ...` reaches _h_start with the parsed
-# argparse Namespace: the service selection is all `start` takes. `start` is the one
-# verb with a pre-dispatch side effect (the settings-free installed-home gate); the
-# home here is initialized, so the gate admits it and hands the start its site.
-def test_start_subcommand_forwards_argparse_flags(unit_home: Path) -> None:
-    captured: dict[str, argparse.Namespace] = {}
-
-    def _fake(args: argparse.Namespace) -> int:
-        captured["args"] = args
-        return 7
-
-    argv = ["start", "--only-service", "gateway", "--only-service", "frontend"]
-    args = _main.parse_command_args(argv)
-    args.func = _fake
-    home = initialized_runner_home(unit_home, unit_home / "checkout")
-    checkout = Path(_main.__file__).resolve().parents[1]
-    rc = _main.dispatch_parsed(
-        args,
-        argv,
-        declared=home,
-        checkout=checkout,
-        producer_factory=_main.operator_producer,
-        open_database=open_operator_database,
-    )
-    assert rc == 7
-    ns = captured["args"]
-    assert ns.only_service == ["gateway", "frontend"]
-    assert ns.disable_service is None and ns.all_services is False
-    assert ns.site.home == home.resolve()
-    assert ns.site.checkout == checkout
-
-
-# meiva:note
-# `main` is init's composition root: it reads the home, the checkout and the caller's
-# host facts once and hands them over, so `run_init` reads none of them itself.
-def test_init_receives_its_site_and_the_hosts_facts(unit_home: Path) -> None:
-    captured: dict[str, argparse.Namespace] = {}
-
-    def _fake(args: argparse.Namespace) -> int:
-        captured["args"] = args
-        return 7
-
-    argv = ["init", "--machine-name", "probe", "--serve-gateway"]
-    args = _main.parse_command_args(argv)
-    args.func = _fake
-    checkout = Path(_main.__file__).resolve().parents[1]
-    assert (
-        _main.dispatch_parsed(
-            args,
-            argv,
-            declared=unit_home,
-            checkout=checkout,
-            producer_factory=_main.operator_producer,
-            open_database=open_operator_database,
-        )
-        == 7
-    )
-    ns = captured["args"]
-    assert ns.site == HomeSite(unit_home.resolve(), checkout)
-    assert isinstance(ns.caller_host, CallerHost)
-    birth = ns.caller_host.birth
-    assert birth.now.tzinfo is not None
-    assert len({birth.cluster_secret, birth.redis_admin_password, birth.redis_password}) == 3
-    assert all(len(secret) >= 32 for secret in (birth.cluster_secret, birth.redis_password))
-    assert re.fullmatch(r"[0-9a-f]{64}", birth.backup_passphrase)
-    assert birth.backup_passphrase != birth.cluster_secret
-    assert ns.caller_host.local_names == frozenset()
-
-
-# meiva:note
-# The transport key of a capability bundle leaves the environment at the entry, once, for the two
-# verbs that carry a bundle; every other verb leaves the variable where it found it. A fresh
-# process runs the entry with the key in its environment and reports what the verb received.
-@pytest.mark.parametrize(
-    ("argv", "received", "left_in_environment"),
-    [
-        (["init"], "sealed-key", None),
-        (["cluster", "db-authority", "install-unit", "bundle.sealed"], "sealed-key", None),
-        (["doctor"], None, "sealed-key"),
-    ],
-)
-def test_the_transport_key_leaves_the_environment_at_the_entry_for_the_verbs_that_carry_one(
-    argv: list[str], received: str | None, left_in_environment: str | None, tmp_path: Path
-) -> None:
-    # meiva:note
-    # The child is this repository's own fixed probe script, run with the current interpreter.
-    result = subprocess.run(  # noqa: S603
-        [sys.executable, "-B", str(_CHILD), "transport_key", *argv],
-        cwd=Path(__file__).resolve().parents[2],
-        env={**os.environ, "HOME": str(tmp_path), CAPABILITY_KEY_ENV: "sealed-key"},
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-
-    assert result.returncode == 0, result.stderr
-    seen = json.loads(result.stdout.splitlines()[-1])
-    assert seen["arg"] == received
-    assert seen["environment"] == left_in_environment
-    if argv[0] == "init":
-        assert seen["caller"] == "sealed-key"
-
-
-# meiva:note
 # The entry reads the home once and hands every owner the same resolved path: the command runtime
 # and the producer name the home behind a symlink, and the directory is created owner-only.
 def test_the_entry_resolves_a_symlinked_home_once_for_the_runtime_and_the_producer(
@@ -486,14 +362,12 @@ def test_the_entry_resolves_a_symlinked_home_once_for_the_runtime_and_the_produc
         homes.append(args.runtime.home)
         return 0
 
-    args = _main.parse_command_args(["status"])
+    args = _main.parse_command_args(["pty", "status"])
     args.func = _fake
     assert (
         _main.dispatch_parsed(
             args,
-            ["status"],
             declared=declared,
-            checkout=Path(_main.__file__).resolve().parents[1],
             producer_factory=_main.operator_producer,
             open_database=open_operator_database,
         )
@@ -502,74 +376,6 @@ def test_the_entry_resolves_a_symlinked_home_once_for_the_runtime_and_the_produc
 
     assert homes == [real / "home"]
     assert (real / "home").stat().st_mode & 0o777 == 0o700
-
-
-def test_init_learns_which_fixed_ports_something_already_holds(unit_home: Path) -> None:
-    held = cluster.new_home_ports()["gateway"]
-    args = build_parser().parse_args(["init", "--machine-name", "probe", "--serve-gateway"])
-    args.transport_key = ""
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", held))
-        listener.listen()
-        _main.bind_init_inputs(args)
-
-    host = args.caller_host
-    assert host.occupied_ports == frozenset({held})
-    assert host.path == os.environ.get("PATH", "")
-    assert host.service_path == os.environ.get("MEIVA_SERVICE_PATH")
-
-
-def test_init_subcommand_binds_its_handler_and_takes_the_identity_flags() -> None:
-    """`meiva init` owns the first-start inputs: machine name, capabilities, gateway."""
-    args = _parsers.parse_args(
-        [
-            "init",
-            "--machine-name",
-            "mac",
-            "--serve-gateway",
-            "--memory-remote",
-            "git@x:y.git",
-            "--gateway-url",
-            "https://meiva.example.com",
-        ]
-    )
-    assert args.func is _host.h_init
-    assert args.machine_name == "mac"
-    assert args.serve_gateway is True
-    assert args.serve_agent_runner is None  # unset: no flag given
-    assert args.memory_remote == "git@x:y.git"
-    assert args.gateway_url == "https://meiva.example.com"
-
-
-def test_maintenance_verbs_opt_out_of_the_gateway_fetch(tmp_path: Path) -> None:
-    """`status` / `cluster` / `agents` / `config` / `logs` set MEIVA_CONFIG_FETCH=skip
-    before dispatch (settings-lite: they must work while the gateway is down);
-    start and normal stop need the real cluster configuration."""
-    from base.native_process.root_control import instance_lock
-    from base.paths import root_run_dir
-
-    unit = initialized_runner_home(tmp_path.resolve() / "unit", tmp_path / "checkout")
-
-    def dispatch(verb: str) -> dict[str, str]:
-        env = {"PATH": "/usr/bin", "MEIVA_HOME": str(unit)}
-        _main.opt_into_lite_config([verb], environ=env, home=unit)
-        return env
-
-    for verb in ("status", "cluster", "agents", "config", "logs"):
-        assert dispatch(verb).get("MEIVA_CONFIG_FETCH") == "skip", f"{verb} must be settings-lite"
-
-    # meiva:note
-    # Starting and a stop of a running meiva-root both need data-plane configuration.
-    root_lock = instance_lock.acquire_instance_lock(root_run_dir(unit))
-    try:
-        for verb in ("start", "stop"):
-            assert "MEIVA_CONFIG_FETCH" not in dispatch(verb)
-    finally:
-        instance_lock.release_instance_lock(root_lock)
-
-    # meiva:note
-    # A stop with no meiva-root running needs none: repeating it works while the gateway is down.
-    assert dispatch("stop").get("MEIVA_CONFIG_FETCH") == "skip"
 
 
 def test_settings_load_failure_prints_env_template(
@@ -587,13 +393,11 @@ def test_settings_load_failure_prints_env_template(
     def _boom(_args: argparse.Namespace) -> int:
         raise err
 
-    args = _main.parse_command_args(["status"])
+    args = _main.parse_command_args(["pty", "status"])
     args.func = _boom
     rc = _main.dispatch_parsed(
         args,
-        ["status"],
         declared=tmp_path,
-        checkout=Path(_main.__file__).resolve().parents[1],
         producer_factory=_main.operator_producer,
         open_database=open_operator_database,
     )
@@ -602,12 +406,12 @@ def test_settings_load_failure_prints_env_template(
     assert "MEIVA_DB_URL" in captured.err
 
 
-# -- checkout gate: every command from a foreign checkout -----------------------
+# -- a foreign checkout: the entry no longer gates on the home's own checkout ------
 
 
 def _owned_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A home that carries its own `source` checkout, named by MEIVA_HOME. This
-    checkout is not it, so the gate must refuse every command."""
+    checkout is not it."""
     home = tmp_path / ".meiva"
     (home / "source").mkdir(parents=True)
     return point_home(monkeypatch, home)
@@ -618,33 +422,6 @@ def test_foreign_checkout_is_admitted(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _owned_home(tmp_path, monkeypatch)
-    assert _main.main(["pty", "status"]) == 0
-
-
-def test_the_homes_own_checkout_runs_the_state_changing_verbs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The home's `source` IS this checkout (here: a link to it), so its own CLI
-    stops its own cluster — the production path."""
-    home = tmp_path / ".meiva"
-    home.mkdir()
-    checkout = Path(_main.__file__).resolve().parents[1]
-    (home / "source").symlink_to(checkout)
-    point_home(monkeypatch, home)
-
-    assert check_own_checkout(["stop", "-y"], checkout, home=home) is None
-    assert _main.main(["pty", "status"]) == 0
-
-
-def test_a_home_with_no_source_accepts_any_checkout(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A test or scratch home has no checkout of its own: any checkout may
-    start, stop and reconfigure it."""
-    point_home(monkeypatch, tmp_path)
-    checkout = Path(_main.__file__).resolve().parents[1]
-
-    assert check_own_checkout(["stop", "-y"], checkout, home=tmp_path) is None
     assert _main.main(["pty", "status"]) == 0
 
 
@@ -679,38 +456,7 @@ def test_foreign_checkout_may_still_run_bare_meiva(
     assert "source checkout" not in capsys.readouterr().err
 
 
-def _start_entry_probe(scenario: str, tmp_path: Path) -> None:
-    """Run the real admitted start entry with the child's service phase boundary."""
-    repo = Path(__file__).resolve().parents[2]
-    env = {key: value for key, value in os.environ.items() if not key.startswith("MEIVA_")}
-    env.update(
-        MEIVA_HOME=str(tmp_path / "home"),
-        MEIVA_DB_URL="postgresql://foreign.invalid/forbidden",
-        MEIVA_GATEWAY_URL="http://foreign.invalid",
-    )
-    result = subprocess.run(  # noqa: S603 — fixed interpreter and literal probe
-        [sys.executable, "-I", "-B", str(_CHILD), scenario, str(repo)],
-        cwd=tmp_path,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=20,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-
-
-def test_init_and_start_are_settings_free_until_the_home_is_admitted(tmp_path: Path) -> None:
-    """Keep config imports before admission and lazy runtime delivery separate."""
-    _start_entry_probe("init_and_start_settings_free", tmp_path)
-
-
-@pytest.mark.parametrize("scenario", ["warm", "cold", "foreign", "foreign_checkout", "launcher"])
-def test_start_reenters_database_authority_for_its_home(scenario: str, tmp_path: Path) -> None:
-    _start_entry_probe(f"start_delivery_{scenario}", tmp_path)
-
-
-@pytest.mark.parametrize("entry", ["package", "parser", "config"])
+@pytest.mark.parametrize("entry", ["package", "parser"])
 def test_command_import_boundary_is_settings_free(entry: str, tmp_path: Path) -> None:
     """`cli.commands` is an empty package door: importing it does no import work
     of its own, so it must load no `cli.commands.*` submodule and pull in no
@@ -726,40 +472,6 @@ def test_command_import_boundary_is_settings_free(entry: str, tmp_path: Path) ->
 def test_help_keeps_service_database_admission_unchanged(
     tmp_path: Path,
 ) -> None:
-    """`meiva stop` writes to the database to drain agents, so a host left on stale
-    code must still be able to run it through its own handles; help preserves the service gate."""
+    """Help preserves the service database gate and the operator handle's admission."""
     result = _run_isolated_program("help_admission", tmp_path)
     assert result.returncode == 0, result.stderr
-
-
-def test_a_bare_start_is_a_usage_error() -> None:
-    # meiva:note
-    # Start infers no selection: naming none of the three forms exits 2.
-    with pytest.raises(SystemExit) as error:
-        build_parser().parse_args(["start"])
-    assert error.value.code == 2
-
-
-@pytest.mark.parametrize(
-    "forms",
-    [
-        ["--only-service", "gateway", "--all-services"],
-        ["--disable-service", "labeler", "--all-services"],
-        ["--only-service", "gateway", "--disable-service", "labeler"],
-    ],
-)
-def test_start_selection_forms_are_mutually_exclusive(forms: list[str]) -> None:
-    with pytest.raises(SystemExit) as error:
-        build_parser().parse_args(["start", *forms])
-    assert error.value.code == 2
-
-
-def test_start_parser_rejects_retired_updater_telemetry() -> None:
-    with pytest.raises(SystemExit) as error:
-        build_parser().parse_args(["start", "--all-services", "--updater-telemetry"])
-    assert error.value.code == 2
-
-
-def test_the_entry_reads_the_new_web_login_password_from_the_stream_it_is_given() -> None:
-    stream = io.StringIO("a long enough password\nsecond line\n")
-    assert _main.read_new_password(prompt=False, stdin=stream) == "a long enough password"

@@ -8,7 +8,7 @@ successful build, and reuses the existing `.next` output when they did not.
 ## Why
 
 `pnpm run build` was ~12 s on a warm Next.js cache and ~35 s cold (TypeScript
-typechecking plus Turbopack compilation), and `meiva start` previously paid it on
+typechecking plus Turbopack compilation), and the legacy cluster start previously paid it on
 every backend-only commit when the build key bound the monorepo's `HEAD`. A
 start whose frontend inputs did not change should reuse `.next` in ~0.1 s, and a
 start whose frontend inputs did change should hit warm `.next/cache/turbopack`

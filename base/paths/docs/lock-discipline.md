@@ -19,8 +19,8 @@
 
 - **`installed.json` rewrites are serialized the same way**, on the sibling
   `installed.json.lock` (`base/packages/extensions/install_registry.py:registry_lock`). Its writers are
-  `meiva skill install` in an agent's shell, `meiva converge` on a restart, and the gateway's
-  skills-toggle handler; every one of
+  `meiva skill install` in an agent's shell and the gateway's
+  skills-toggle handler (the legacy converge verb was one until it was retired); every one of
   them is a load-modify-save, and `save` is a full replace, so the same interleave
   drops a package's row while its directory stays on disk. Saving atomically (temp +
   rename) prevents a torn file and does nothing about a lost update.

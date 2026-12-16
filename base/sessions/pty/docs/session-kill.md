@@ -14,7 +14,7 @@ Their absence is not certified by a successful shell-session closure.
 `interrupted` describes observed work interrupted by closure. An absent/dead
 session is an idempotent noop. Wire survivors list only known identities
 observed alive; an empty list never proves every process disappeared.
-`meiva stop` reports known job leftovers without failing solely on their behalf;
+A stop reports known job leftovers without failing solely on their behalf;
 a surviving shell still fails the stop. Owner notices describe shell-session
 closure and work interruption rather than complete process destruction.
 

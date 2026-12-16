@@ -34,8 +34,4 @@ deployment facts living in
 normal state trips a rule wants that file edited, never a special case in
 framework code.
 
-`meiva status` still answers on a cluster with no LGTM backend: each machine row
-carries one live CPU / memory / disk reading. That is a current value, not a
-history — the history is Prometheus's, and there is exactly one of it.
-
 When disk pressure comes from inactive agents' workspaces, the disposal playbook is [workspace-cleanup](../../workspace-cleanup/SKILL.md).

@@ -4,7 +4,7 @@ Loki holds the unified event river: every agent, every service, one stream
 family. This is where a run investigation starts, because it is the only
 surface that covers an unbounded agent life rather than one bounded trace.
 
-Reach it three ways: `meiva events` (the same stream through the gateway, no LogQL), the gateway's Grafana
+Reach it two ways: the gateway's Grafana
 datasource proxy with the `gq` helper in [SKILL.md](../SKILL.md#query-the-stack-from-any-machine)
 (any machine), or Grafana Explore.
 
@@ -70,7 +70,7 @@ needs its own stage: `| json model="attributes.model" | json cost_usd="attribute
 Lowercase the trace id before matching. Service-level (non-agent) rows have no `agent_id`
 label: select them by `machine` and `process`.
 
-The gateway answers `GET /api/events` (what `meiva events ls` calls) from Loki for the telemetry and
+The gateway answers `GET /api/events` from Loki for the telemetry and
 log events and from Postgres for the audit events, merged newest first:
 
 ```
@@ -84,7 +84,7 @@ event mirror covers what Loki missed.
 
 `from` must carry a timezone offset. Absent both `from` and `hours` the window is forced to the
 last 24h. `limit` caps at 1000; paging is by time: when `meta.has_more` is true, repeat the request
-with `to=meta.next_to` (`meiva events ls` prints it as `--to`). An exact count is opt-in via
+with `to=meta.next_to`. An exact count is opt-in via
 `with_total=1`.
 
 ## What went wrong — the recipes
@@ -158,7 +158,7 @@ trace the event stream only summarizes.
 |---|---|
 | Loki, Prometheus, Tempo | the station's loopback only; from any machine through the gateway: `<gateway>/grafana/api/datasources/proxy/uid/<loki\|prometheus\|tempo>/...` ([`gq`](../SKILL.md#query-the-stack-from-any-machine)) |
 | Grafana | `<gateway>/grafana/` (anonymous viewer behind the gateway's auth; datasource uids `loki`, `prometheus`, `tempo`) |
-| Gateway events API | `<gateway>/api/events` (what `meiva events` calls; bearer is the machine token) |
+| Gateway events API | `<gateway>/api/events` (bearer is the machine token) |
 
 `meiva observability status` reports the marker, containers, and readiness probes; the
 whole stack only exists on the host holding the `$MEIVA_HOME/lgtm-host` marker.

@@ -22,8 +22,8 @@ A loaded helper is never upgraded in place: a differing loaded job, or a stale
 installed artifact whose home job is still loaded, whose plist is still
 registered, or whose executable a live process still runs (resolved-path match),
 causes refusal (`launchd_job.require_retired_helper`, checked before compilation
-and again right before removal). After `meiva stop` retired the exact-home
-job, the next start rebuilds the stale `$MEIVA_HOME/helper` artifact in place;
+and again right before removal). After the exact-home job is retired, the
+next bring-up rebuilds the stale `$MEIVA_HOME/helper` artifact in place;
 the rebuilt helper is a new code identity and its desktop grants are given
 again. Compilation finishes before the old artifact is removed, so a host that
 cannot compile keeps it. Descendants cannot replace their permission

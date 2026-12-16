@@ -13,7 +13,7 @@ from pydantic import JsonValue
 
 from cli.commands.agents.control import cmd_agents_ls
 from cli.commands.agents.observe import InboxFilter, cmd_agents_get, cmd_agents_inbox
-from cli.commands.cluster.tests.gateway_server import Reply, access_to, serving
+from cli.commands.observability.tests.gateway_server import Reply, access_to, serving
 
 INBOUND = ("GET", "/api/agents/7/inbound")
 

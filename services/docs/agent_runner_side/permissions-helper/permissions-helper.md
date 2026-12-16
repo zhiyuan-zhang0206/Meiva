@@ -26,8 +26,8 @@ path and what a rebuild does to them moved to their own node: [Permissions Helpe
 - `lifecycle.py` — bounded tool runs, compilation, signing with the fixed identity, and
   initial LaunchAgent registration. A current signed artifact is reused
   (`build_state.py` records its content hash and designated requirement). A
-  stale installed artifact is rebuilt in place only once `meiva stop` retired this
-  home's helper (`launchd_job.require_retired_helper`); an explicit
+  stale installed artifact is rebuilt in place only once this home's helper job
+  is retired (`launchd_job.require_retired_helper`); an explicit
   `MEIVA_PERMISSIONS_HELPER_ARTIFACT_DIR` artifact is immutable. Boundary:
   [Permissions Helper — launchd ownership and a fixed signing identity](launchd-and-stable-signing.md). A loaded changed job is refused
   before any plist write. Isolated preview artifacts never overwrite the normal
@@ -41,7 +41,7 @@ The helper also seeds `meiva-root` (`root_seed` / `root_status` / `root_stop`): 
 
 ## Key Dependencies
 - [Tool Calls & Code Execution](../../../../agent/graph/docs/tool-calls.md) — skills that drive the desktop call this helper via `base.host.permissions_helper.client`
-- [CLI/converge](../../../../cli/docs/cli.md) — the converge phase (`cli/commands/lifecycle/converge_host.py:_ensure_permissions_helper`) builds+signs+loads during `meiva start`; the following `_ensure_screen_capture` and `_ensure_accessibility` steps probe both helper grants and record unavailable statuses for the next agent startup to report
+- `services/desktop/permissions_helper/__init__.py:converge` — builds+signs+loads the helper; the legacy cluster lifecycle CLI's converge phase, which called it during start and then probed both helper grants, was retired
 
 ## Entry Points
 - `services/desktop/permissions_helper/lifecycle.py` — bring-up called by converge

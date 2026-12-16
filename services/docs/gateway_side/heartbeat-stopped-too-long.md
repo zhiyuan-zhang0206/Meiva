@@ -15,7 +15,7 @@ Silent by construction:
 
 - a host that never announced a stop (`stopped_at IS NULL`) — that is a
   different gap (never started or crashed), owned by the probe rules;
-- a paused host (`meiva cluster pause`) — deliberately away, not probed;
+- a paused host — deliberately away, not probed;
 - a staging host — not in the expected-up set;
 - a host inside a declared window, until the window expires;
 - a whole-stack stop, where this pass cannot run at all — the cluster-external

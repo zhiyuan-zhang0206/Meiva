@@ -116,7 +116,7 @@ the process env).
 The contact point posts to the gateway's alert webhook — loopback
 `127.0.0.1:8000` when the observatory is local, the gateway's reachable
 address when `MEIVA_OBSERVABILITY_URL` points at a remote station. The gateway keeps no
-alert state: Grafana is the one truth, and the Web UI badge and `meiva stats` read it live.
+alert state: Grafana is the one truth, and the Web UI badge reads it live.
 
 ## Rules
 
@@ -358,13 +358,12 @@ count(quantile_over_time(0.95,
 
 ## Sync to the live Grafana
 
-Converge renders the provisioning tree into this home's native configuration.
-Alert-rule changes require a new root generation. Use a full `meiva stop` (every choice explicit,
-e.g. `meiva stop --yes --close-shell-sessions --stop-browser --stop-extras --keep-no-services --stop-infra --mode smooth --timeout 300`) then
-`meiva start --all-services`; readiness alone cannot prove that a running Grafana reloaded a file.
-There is no independent launchd or systemd Grafana restart path.
+Converge rendered the provisioning tree into this home's native configuration, and a full
+stop and start of the home gave Grafana a new root generation; both belonged to the legacy
+cluster lifecycle CLI, which was retired. There is no independent launchd or systemd Grafana
+restart path.
 
-A running Grafana also applies a changed rendered `rules.yml` without a restart:
+A running Grafana applies a changed rendered `rules.yml` without a restart:
 `curl --fail --user admin --request POST http://127.0.0.1:53003/api/admin/provisioning/alerting/reload`
 (`53003` on the station; the admin password is in `<home>/lgtm/native/grafana/admin_password`).
 Rules are matched by uid, so a rule that moved to another group is updated in place (same
@@ -492,8 +491,7 @@ agent-queue submission, but no external Bot API delivery path remains.
 The gateway keeps no copy of alert state. `GET /api/alerts/firing` counts active, unsilenced,
 uninhibited instances, excluding the synthetic watchdog heartbeat. The Web UI badge sums
 `critical` and `error` and opens Grafana's Active notifications page filtered to those active
-severities and grouped by alert name and machine. `meiva stats` uses the full severity
-breakdown. An unreachable Grafana reports unavailable. History is available in Grafana's
+severities and grouped by alert name and machine. An unreachable Grafana reports unavailable. History is available in Grafana's
 alerting history page, `GET /api/annotations?type=alert` and `GET /api/v1/rules/history`.
 The retired IM channel's `notify_im` labels are inert.
 

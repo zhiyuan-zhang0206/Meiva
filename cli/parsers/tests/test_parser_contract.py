@@ -16,7 +16,6 @@ from cli.parsers import build_parser, command_options, parse_args
     "argv",
     [
         ["memory", "search", "text"],
-        ["cluster", "destroy", "--stop-mode", "smooth", "--stop-timeout", "300"],
         ["agents", "timeline", "7"],
         ["agents", "timeline", "7", "--epoch", "previous"],
     ],
@@ -51,8 +50,6 @@ def test_the_arguments_are_the_ones_the_caller_names() -> None:
 def test_options_keep_command_paths_and_fresh_snapshots() -> None:
     options = command_options()
     assert options[("meiva",)] == {"--help"}
-    assert "--keep-infra" in options[("meiva", "stop")]
-    assert "--keep-infra" not in options[("meiva", "start")]
     assert options[("meiva", "agents")] == {"--help", "--node-config"}
     timeline = ("meiva", "agents", "timeline")
     fresh_options = command_options()

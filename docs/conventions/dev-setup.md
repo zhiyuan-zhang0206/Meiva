@@ -32,30 +32,12 @@ scope that already holds a service.
 ## Joining a runner
 
 Acquire the checkout's dependencies using the
-[deployment procedure](../../meiva_builtins/skills/platform/meiva-guide/deploy/SKILL.md). A split
-gateway must already be serving and have a cluster bearer. On the new host,
-join the private network, then run (the runner never needs the gateway's
-bearer: its capability bundle authenticates it):
-
-```bash
-.venv/bin/meiva init --serve-agent-runner --no-serve-gateway \
-  --gateway-url http://<gateway-host>:8000 \
-  --machine-name <new-name> --machine-host <this-host-addr> \
-  --db-capability <bundle>
-.venv/bin/meiva start --all-services
-```
-
-The bundle comes from `meiva cluster db-authority issue-unit --machine <new-name>
---home <this unit's $MEIVA_HOME> --out <bundle>` on the gateway; export its
-printed transport key as `MEIVA_DB_CAPABILITY_KEY` without echoing it, and unset
-it afterward. `--ssl-cert-file PATH` supplies a trusted CA
-bundle when required. `meiva init` installs the capability (and deletes the
-bundle) and durably records local identity; the first `meiva start` registers this
-host and starts its selected root services.
-Every runner process fetches current connection facts at Settings construction.
-Use bare start thereafter; `meiva init` refuses an initialized home. A later bundle
-(a fresh expiry, a rotated telemetry token) goes to `meiva cluster db-authority install-unit
-<bundle>` with the unit stopped.
+[deployment procedure](../../meiva_builtins/skills/platform/meiva-guide/deploy/SKILL.md). The
+legacy cluster lifecycle CLI that joined a runner host to a split gateway with a capability
+bundle was retired. A host now runs the agent host, deployed by the agent-host deployer
+(`python -m scripts.host_ops.host_deploy`): `host stage` / `host activate` / `host rollback` on
+one host, `fleet` across the hosts named in the fleet deploy config; see the
+[runbook](runbook.md).
 
 ## Development in a worktree
 
@@ -165,9 +147,8 @@ it is not a production update mechanism.
 - End-to-end agent/frontend behavior runs in CI's e2e job (a real gateway, agent
   subprocess and browser against throwaway Postgres and Redis).
 - A preview someone looks at (a frontend build, a gateway route) is a whole cluster
-  of its own: a fresh `MEIVA_HOME`, the development checkout's own
-  `.venv/bin/meiva init` and `meiva start`, which bring up that home's own Postgres,
-  Redis, gateway and frontend. One frontend talks to one backend. Never proxy a
+  of its own: a fresh `MEIVA_HOME` with that home's own data plane, gateway and
+  frontend (the legacy cluster lifecycle CLI that brought one up was retired). One frontend talks to one backend. Never proxy a
   preview's `/api` to a production gateway, start a preview with a production home
   or its database credentials, or start a second gateway against a production
   database: a gateway's start raises the cluster's minimum code version, and every

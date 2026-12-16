@@ -15,7 +15,8 @@ env -u VIRTUAL_ENV uv run --no-project --python 3.12 python cli/python_install.p
 ```
 
 The profile does not select a home, allocate resources, or launch a cluster.
-Run `meiva init` (the intended home and capabilities) and `meiva start` separately.
+Deploy the host separately, through the agent-host deployer
+(`python -m scripts.host_ops.host_deploy --help`).
 For subsequent commands, existing unit `mirror.env` files remain supported with
 precedence real environment > `.env` > `mirror.env`; selecting a shell profile
 does not automatically persist it into a home.

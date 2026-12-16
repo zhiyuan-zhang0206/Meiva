@@ -7,19 +7,20 @@ co-located, `http://<reachable-host>:<ops_port>` split) — that is the dial tar
 spawn/lifecycle forwarding POSTs to; a gateway-only row carries its own gateway URL,
 informational.
 
-Two processes write that row, both through `register_self()`: `meiva start` at the
-tail of a supervised bring-up, and the unit's **ops daemon at its own boot**. The
-second is what makes `stopped_at` and `up_since_at` mean what their readers assume
-— a host brought back by an autostart or a watchdog respawn un-stops itself instead
-of serving ops under a stale `stopped` marker. `up_since_at` is a boot/announce
+Two processes wrote that row, both through `register_self()`: the start verb of the
+legacy cluster lifecycle CLI at the tail of a supervised bring-up, and the unit's
+**ops daemon at its own boot**. The second is what made `stopped_at` and `up_since_at`
+mean what their readers assume — a host brought back by an autostart or a watchdog
+respawn un-stopped itself instead of serving ops under a stale `stopped` marker. That
+CLI was retired, and nothing in the tree calls `register_self()` now. `up_since_at` is a boot/announce
 stamp, not a heartbeat — the name it earned in #981, after `last_seen_at` had spent
 its life promising a heartbeat these tables have never had; liveness is the live
 `status_probe`
 ([why](../../../../docs/decisions/runtime/processes/health/2026-07-29-liveness-is-written-by-the-live-process.md)).
 
-A stop can declare how long the host is expected to be away. `meiva stop
---maintenance-for 45m --reason "..."` passes `maintenance_for_seconds` /
-`maintenance_reason` to `POST /api/cluster/stopping`; `base.cluster.machines.mark_stopping`
+A stop can declare how long the host is expected to be away: the announce passes
+`maintenance_for_seconds` / `maintenance_reason` to `POST /api/cluster/stopping`
+(the retired legacy stop verb sent them); `base.cluster.machines.mark_stopping`
 writes them to the host row (`maintenance_until` = now + the window,
 `maintenance_reason` = the operator's sentence) after recomputing the composed
 row, and only when the host is now fully stopped — one co-located unit stopping

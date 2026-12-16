@@ -1,8 +1,7 @@
 # Embedded per-cluster data plane
 
-**Current ownership:** this is archived source material for the implemented
-per-home isolation model. Current startup facts are in
-[data-plane startup](../../../cli/commands/data_plane/docs/data-plane-startup/data-plane-startup.md).
+**Current ownership:** this is archived source material for the per-home isolation
+model of the legacy cluster lifecycle CLI, which was retired with its data-plane startup.
 Only the Redis binary-vendoring leg remains a plan, tracked in
 [vendored data-plane binaries](vendored-data-plane-binaries.md); the original
 body below is retained as evidence, not an additional implementation checklist.

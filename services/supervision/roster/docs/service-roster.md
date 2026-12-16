@@ -6,8 +6,7 @@ it never produces a partial-success roster or enables a service by failing open.
 
 `services.supervision.roster.composition.build_services()` owns the applicable service specifications. The
 table below is a readable inventory of that registration. Native custody
-and readiness belong to [Meiva Root](../../meiva_root/docs/meiva_root.md),
-[host lifecycle](../../../../cli/commands/lifecycle/docs/lifecycle.md) and
+and readiness belong to [Meiva Root](../../meiva_root/docs/meiva_root.md) and
 [the service domain](../../../docs/services.md).
 
 The package door exports the original `ServiceSpec` and standard-healthz builders
@@ -43,7 +42,7 @@ probe rounds no longer changes its memory-search target or provider.
 | `browser-mcp` (agent-runner only, gated with `browser`) | `.venv/bin/python -m services.desktop.browser.mcp_daemon` (one shared `chrome-devtools-mcp` upstream attached to the headed Chrome, multiplexed over a Unix socket `~/.meiva/chrome-mcp.<cdp_port>.sock` to every agent's chrome bridge — serial, with per-connection page affinity so one Chrome client is shared instead of one per browser-using agent) | `services.supervision.healthchecks.browser_mcp` (Unix-socket `list_tools` probe) |
 | `computer-mcp` (agent-runner only, platform-gated: signed permissions helper enabled + capable) | `.venv/bin/python -m services.desktop.computer.mcp_daemon` (computer-use executor: every desktop action through the signed permissions helper — serialized machine-wide, screen-coordinated (lease + FIFO queue + `release_control`), Vision OCR on snapshots, audited as `computer_action` + `computer_session_start/end` events, served over `~/.meiva/run/computer-mcp.sock`) | `services.supervision.healthchecks.computer_mcp` (Unix-socket lock-free `ping` probe) |
 | `mcp-daemon` (agent-runner only) | `.venv/bin/python -m services.entrypoints.mcp_daemon` (ONE shared MCP daemon per machine, serving every agent over `~/.meiva/run/mcp_daemon.sock` — sessions isolated per client connection, replacing the old one-daemon-per-agent children) | `services.supervision.healthchecks.mcp_daemon` (Unix-socket `ping` probe) |
-| `pty-sessions` (every host; POSIX only) | `.venv/bin/python -m services.agent_runner.pty_sessions.daemon` (every agent interactive shell on the machine: one process holds every pty master and the in-memory session table, serving a JSON-line protocol over `~/.meiva/run/pty-sessions.sock`; no database, no plugin. A session outlives an agent, an agent host or a gateway restarting; `meiva stop` closes the sessions and writes their owners' notices first, and a stop of the service itself closes what is left. A crash leaves only what the masters' hangup could not reach, swept at the next start from `~/.meiva/run/pty-sessions.json`) | roster identity probe (Unix-socket `ping` bound to the root-owned generation) |
+| `pty-sessions` (every host; POSIX only) | `.venv/bin/python -m services.agent_runner.pty_sessions.daemon` (every agent interactive shell on the machine: one process holds every pty master and the in-memory session table, serving a JSON-line protocol over `~/.meiva/run/pty-sessions.sock`; no database, no plugin. A session outlives an agent, an agent host or a gateway restarting; a stop of the service itself closes them. A crash leaves only what the masters' hangup could not reach, swept at the next start from `~/.meiva/run/pty-sessions.json`) | roster identity probe (Unix-socket `ping` bound to the root-owned generation) |
 
 Graceful-stop tests use a stdlib-only daemon so import-created child processes
 do not determine the deadline. A `finally` marker proves SIGTERM reached the

@@ -24,13 +24,10 @@ configuration digest bound into the root generation. Configuration or roster
 changes require a normal stop before a new generation; repeated unchanged start
 keeps the existing root. Observation data is retained across stops.
 
-`meiva observability on` records station intent and starts the service selection the operator
-names, which must not exclude these four; `meiva observability off` retracts it and starts a
-named selection that must not name them. Nothing is derived from an earlier start;
-observation data is preserved. A running root refuses a
-changed generation; stop it normally before applying the changed selection. The marker or the
-`observability-station` capability permits the services, while explicit service
-selection can still exclude them.
+The on and off verbs that recorded and retracted station intent belonged to the legacy
+cluster lifecycle CLI, which was retired; `meiva observability` keeps `status` and `render`.
+The marker or the `observability-station` capability permits the services, while explicit
+service selection can still exclude them.
 
 Readiness requires root-owned listener identity and a successful backend protocol
 response. Grafana also reports its database ready. Unknown ownership is unavailable;

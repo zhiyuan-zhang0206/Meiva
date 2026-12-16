@@ -4,8 +4,7 @@
 
 `base/telemetry/metrics/` holds two things: the metric definitions that render the Grafana
 dashboard (`plugin_metrics.py`, `core/`, `grafana_dashboard.py`; Prometheus/Loki are the evaluators),
-and one Postgres read, the per-agent rollups behind `GET /api/metrics/agents` and
-`meiva metrics agents`.
+and one Postgres read, the per-agent rollups behind `GET /api/metrics/agents`.
 
 ## Per-agent rollups
 

@@ -123,7 +123,7 @@ def _sync_skills_load_dir(binding: SourceBinding, *, home: Path, now: datetime) 
     """Run the skills converge pass so a just-(un)installed plugin's skills
     land in / leave `~/.meiva/skills/` now, keeping the "active on the next
     skill scan, no restart" promise. Idempotent."""
-    from cli.commands._repo import repo_root
+    from base.paths import repo_root
     from cli.commands.extensions.skills_sync import converge_skills
 
     result = converge_skills(repo_root(), home, binding, now=now)

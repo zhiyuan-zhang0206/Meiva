@@ -282,9 +282,10 @@ review a received file or patch as you would any other contribution.
   [why a harness shows unavailable](references/harness-availability.md) for the
   probe order, per-CLI login checks, the Refresh button, and the macOS Keychain /
   credential-file false alarms.
-- `meiva start` converges this guide into the global skill directory of each
-  supported local agent CLI or app present on the host so external sessions can
-  read it without the Meiva checkout. See
+- The legacy cluster lifecycle CLI's start published this guide into the global
+  skill directory of each supported local agent CLI or app present on the host, so
+  external sessions could read it without the Meiva checkout; that CLI was retired,
+  and no current `meiva` verb publishes it. See
   [client skill directories](references/supported-clients.md) for the client
   matrix and presence rules. Cloud clients such as Claude Duet and ChatGPT have no
   such directory; they reach Meiva only over `/mcp`.

@@ -13,9 +13,7 @@ def test_observability_render_parser_flags() -> None:
     assert args.func.__name__ == "_h_observability"
 
 
-@pytest.mark.parametrize(
-    "verb", [["on", "--all-services"], ["off", "--all-services"], ["status"], ["render"]]
-)
+@pytest.mark.parametrize("verb", [["status"], ["render"]])
 def test_obs_is_the_same_command_as_observability(verb: list[str]) -> None:
     long = build_parser().parse_args(["observability", *verb])
     short = build_parser().parse_args(["obs", *verb])

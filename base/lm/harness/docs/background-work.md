@@ -22,7 +22,7 @@ of a turn does not touch background work, but it does end the foreground command
 | LRU bound (`MEIVA_HOST_AGENT_CACHE_SIZE`, 32) | same function |
 | Config change rebuilds the runtime | `cached_runtime` retires the old one |
 | Terminate, restart, crash, cancelled turn | `AgentHost.drop_agent` |
-| Host shutdown, `meiva restart` | `AgentHost._close_runtimes` |
+| Host shutdown | `AgentHost._close_runtimes` |
 | A turn faults or the stream ends | `HarnessBridge._retire` |
 | Harness switch | a new runtime is built for the new harness; the old record stays on disk |
 
@@ -111,9 +111,9 @@ rule as any reply.
 ## Records, migration and transfer
 
 `SessionRecord.background` is a required field. A record written before it existed is refused on
-read (the same way an old single-slot record is), and `meiva converge` backfills it as an empty
-list (`backfill_record_fields`, run by the harness session records step) before the runner
-starts, together with `generation`; `meiva harness verify-sessions` and `unreadable_records` report a record
+read (the same way an old single-slot record is). `backfill_record_fields` completes it with an
+empty list, together with `generation`; the retired legacy cluster lifecycle CLI's converge ran it
+before the runner started, and no current command does. `meiva harness verify-sessions` and `unreadable_records` report a record
 missing either field as unconverged. An empty list is the true value for a record written by a process
 that tracked nothing.
 When an agent moves to another machine, the record travels with its pending list as it stood. The

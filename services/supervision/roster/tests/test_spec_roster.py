@@ -295,19 +295,19 @@ def test_every_service_declares_an_identity_probe() -> None:
 
 
 def test_daemon_identity_binds_the_probe_to_one_daemons_facts(tmp_path: Path) -> None:
-    pidfile = tmp_path / "ops.pid"
+    pidfile = tmp_path / "memory_indexer.pid"
 
     home = meiva_home()
     endpoints = ServiceEndpoints.from_fields(get_field, runtime=run_dir(home))
     bound = cast(
         "partial[DaemonProbe]",
-        roster.daemon_identity("ops", pidfile, home=home, endpoints=endpoints),
+        roster.daemon_identity("memory_indexer", pidfile, home=home, endpoints=endpoints),
     )
 
     assert bound.func is probe_daemon
     name, url = bound.args
-    assert name == "ops"
-    assert str(endpoints.of("ops").health_port) in url
+    assert name == "memory_indexer"
+    assert str(endpoints.of("memory_indexer").health_port) in url
     assert bound.keywords == {"pidfile": pidfile, "expected_home": home}
 
 

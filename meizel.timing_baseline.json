@@ -157,51 +157,6 @@
       "comparison": "waited >= N"
     },
     {
-      "path": "cli/commands/data_plane/tests/instance/test_bind_wait.py",
-      "function": "test_a_loopback_only_host_never_waits",
-      "comparison": "time.monotonic() - started < N"
-    },
-    {
-      "path": "cli/commands/data_plane/tests/instance/test_bind_wait.py",
-      "function": "test_an_address_the_kernel_can_bind_settles_on_the_first_look",
-      "comparison": "time.monotonic() - started < N"
-    },
-    {
-      "path": "cli/commands/data_plane/tests/maintenance/test_maintenance_stop.py",
-      "function": "test_a_redis_that_never_answers_cannot_hold_the_stop_past_its_deadline",
-      "comparison": "time.monotonic() - started < N"
-    },
-    {
-      "path": "cli/commands/data_plane/tests/maintenance/test_pg_stop_escalation.py",
-      "function": "test_a_hung_archive_command_ends_in_an_immediate_shutdown_inside_the_budget",
-      "comparison": "elapsed < N"
-    },
-    {
-      "path": "cli/commands/lifecycle/tests/startup/test_restart_legs.py",
-      "function": "test_the_start_leg_waits_only_as_long_as_the_operators_start_timeout",
-      "comparison": "elapsed < N"
-    },
-    {
-      "path": "cli/commands/lifecycle/tests/stop/test_data_plane_stop.py",
-      "function": "test_a_leader_that_exits_without_closing_its_children_does_not_end_the_wait",
-      "comparison": "time.monotonic() - started >= N"
-    },
-    {
-      "path": "cli/commands/lifecycle/tests/stop/test_data_plane_stop.py",
-      "function": "test_real_pgbouncer_stop_does_not_wait_for_idle_client",
-      "comparison": "time.monotonic() - started < _STOP_HANG_GUARD_S"
-    },
-    {
-      "path": "cli/commands/lifecycle/tests/stop/test_stop_root_tree.py",
-      "function": "test_a_force_stop_spends_the_operators_budget_on_the_root_as_well",
-      "comparison": "time.monotonic() - started < N"
-    },
-    {
-      "path": "cli/commands/lifecycle/tests/stop/test_stop_root_tree.py",
-      "function": "test_a_normal_stop_never_uses_the_interrupting_verb_when_the_root_is_slow",
-      "comparison": "time.monotonic() - started < N"
-    },
-    {
       "path": "cli/commands/observability/tests/lgtm/test_lgtm_download.py",
       "function": "test_a_wait_never_runs_past_the_deadline",
       "comparison": "time.monotonic() - started < N"
@@ -215,16 +170,6 @@
       "path": "cli/commands/observability/tests/lgtm/test_lgtm_download.py",
       "function": "test_the_backoff_is_a_real_wait_that_grows_by_one_step_per_attempt",
       "comparison": "time.monotonic() - started >= N + N"
-    },
-    {
-      "path": "cli/commands/tests/test_gateway_preflight_budget.py",
-      "function": "test_a_gateway_that_comes_back_inside_the_budget_is_not_declined",
-      "comparison": "time.monotonic() - started < BUDGET_S"
-    },
-    {
-      "path": "cli/commands/tests/test_gateway_preflight_budget.py",
-      "function": "test_a_reachable_gateway_costs_one_dial_and_no_sleep",
-      "comparison": "elapsed < N"
     },
     {
       "path": "gateway/tests/routers/cluster_endpoints/test_roster_snapshots.py",

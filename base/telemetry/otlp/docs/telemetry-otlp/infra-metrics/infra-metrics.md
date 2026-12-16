@@ -88,9 +88,9 @@ Cardinality is filtered at the source, not in Prometheus: synthetic mounts
 
 ## One history
 
-Prometheus is the only store that retains these. `meiva status` and the status
-page carry a single LIVE reading per machine (`base/host/resource/sample.py`) so
-they still answer on a deployment whose LGTM backend is down or was never
+Prometheus is the only store that retains these. The status page carries a
+single LIVE reading per machine (`base/host/resource/sample.py`) so it still
+answers on a deployment whose LGTM backend is down or was never
 deployed; the retired `base/resource_monitor.py` kept a parallel 300-sample
 ring buffer, which meant two drifting answers to "what was the CPU on machine
 X" and lost its history on every process restart.
@@ -107,9 +107,8 @@ recording, ship) and does not gate a sidecar that its role/home allows. These
 scrapes are the collector's own, so a marked gateway or pure runner reports
 host health even with the event stream not exported. An
 unmarked gateway has no collector. Silencing an allowed collector means
-stopping the sidecar
-(`meiva start --disable-service otel-collector`) or the backend (`meiva observability off`);
-with no backend reachable the Prometheus exporter's bounded retry drops them,
+stopping the sidecar or the backend (the lifecycle verbs that did either were
+retired with the legacy cluster lifecycle CLI); with no backend reachable the Prometheus exporter's bounded retry drops them,
 the same shed path app metrics already take. On a pure runner the exporter
 targets the gateway collector's authenticated private receiver; only the
 gateway collector writes to loopback Prometheus.

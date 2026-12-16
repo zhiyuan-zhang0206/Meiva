@@ -6,18 +6,17 @@ Current topology and authority have component owners:
 
 | Topic | Owner |
 |---|---|
-| Home identity, capabilities, init, ports and admitted checkout | [Start identity](../../cli/docs/start_identity.md) |
-| Owned or remote-managed PostgreSQL, Redis and PgBouncer startup | [Data-plane startup](../../cli/commands/data_plane/docs/data-plane-startup/data-plane-startup.md) |
 | Native PostgreSQL custody and admin authority | [PostgreSQL owner](../../base/cluster/docs/postgres.md) |
 | Runtime DB/API delivery and remote runner bootstrap | [Authority wiring](../../base/cluster/authority/docs/wiring.md) |
 | Sealed unit bundle exposure and compromise boundary | [Unit bundle](../../base/host/db_authority/docs/unit-bundle.md) |
 | Agent checkpoint persistence and crash replay | [Agent startup](../../agent/startup/docs/startup.md) |
 
-Initialize the home before starting it. For a split cluster, start the gateway
-before joining or starting runners; their Settings construction requires its
-bootstrap endpoint. Use the [deployment capability](../../.agents/skills/meiva-guide/deploy/SKILL.md)
-for the installation sequence. Ordinary start refuses missing or contradictory
-identity rather than inferring it from an existing listener or directory.
+The legacy cluster lifecycle CLI that initialized and started homes was retired.
+Hosts are deployed by the agent-host deployer
+(`python -m scripts.host_ops.host_deploy --help`; see
+[Updating a networked cluster](#updating-a-networked-cluster)). Use the
+[deployment capability](../../.agents/skills/meiva-guide/deploy/SKILL.md) for the
+installation sequence.
 
 Checkpoint schema admission belongs to [agent infrastructure](../../agent/docs/infra.md).
 For an upstream checkpoint dependency change, follow the
@@ -74,11 +73,9 @@ Runtime facts needed to choose the checkout and operation have component owners:
 
 | Question | Current owner |
 |---|---|
-| Which home and initialized identity a CLI may operate | [Start identity](../../cli/docs/start_identity.md) |
+| Which home a CLI may operate, and which checkout may operate it | [Paths](../../base/paths/docs/paths.md) |
 | Which checkout supplies the CLI and Python installation | [Python installation](../../cli/docs/python-install.md) |
-| PostgreSQL, PgBouncer and Redis startup/custody | [Data-plane startup](../../cli/commands/data_plane/docs/data-plane-startup/data-plane-startup.md) |
 | Database roles and credential delivery | [Authority](../../base/cluster/authority/docs/authority.md), [wiring](../../base/cluster/authority/docs/wiring.md), [unit bundle exposure](../../base/host/db_authority/docs/unit-bundle.md) |
-| Source-start host integration | [Host converge](../../cli/commands/converge/docs/converge-host-wiring.md) |
 | External agent skill ownership and update | [Package commands](../../cli/commands/extensions/packages/docs/packages.md) |
 | Schedule source, provisioning and stored-script verification | [Schedules](../../schedules/README.md) |
 
@@ -167,9 +164,8 @@ A temporary Postgres uses its native shutdown; failures preserve PGDATA for
 investigation. No full-family disappearance census is performed.
 
 Application service commands, admitted PATH and process ancestry belong to
-[start identity](../../cli/docs/start_identity.md) and
 [root supervision](../../services/supervision/meiva_root/docs/meiva_root.md).
-Enumerate application services through `meiva status`; persistent shells through
+Enumerate persistent shells through
 `meiva.shell.sessions.list()` (SDK; there is no CLI verb for it). Idle and paused agent identities remain durable even when
 no active turn task is running; see [agent runtime](../../agent/docs/agent-runtime/agent-runtime.md).
 
@@ -278,160 +274,14 @@ systemd-run --user --scope -p MemoryMax=12G -- python heavy_job.py
 
 ### Start / check / restart
 
-The CLI owns local lifecycle; `meiva start` initializes a fresh home and resumes an
-existing one through the same path. First-start inputs persist before native
-effects. Repeated start checks the same identity. The service selection is never
-persisted: every start names it (`--all-services`, `--only-service NAME…` or
-`--disable-service NAME…`), and a bare `meiva start` is a usage error.
-
-```bash
-meiva start --all-services
-meiva status
-meiva stop --yes --close-shell-sessions --stop-browser --stop-extras --keep-no-services --stop-infra --mode smooth --timeout 300 --no-message
-meiva restart --all-services --close-shell-sessions --keep-browser --keep-extras --mode smooth --timeout 300 --no-message
-meiva restart --only agent-host --mode smooth --timeout 300 --no-message
-meiva cluster status
-meiva cluster destroy --stop-mode smooth --stop-timeout 300 [--drop-db]
-```
-
-`stop` takes every choice as an explicit argument (the example above is the full stop;
-a missing choice exits 2 and lists all of them): `--keep-shell-sessions|--close-shell-sessions`,
-`--keep-browser|--stop-browser`, `--keep-extras|--stop-extras`, repeated `--keep-service NAME`
-or `--keep-no-services`, `--mode`, `--timeout`, `--message TEXT|--no-message` (explains to live
-agents and closed busy shells why the stop happened; blank `--message` exits 2), `--yes|--prompt`,
-and on a gateway-capable
-host `--keep-infra|--stop-infra` (a pure runner refuses it; drop it there). A stop that will
-outlast a normal restart says so: `--maintenance-for 45m --reason "..."` records when the host
-is expected back, and the `meiva-ops-machine-stopped-too-long` alert then stays quiet until
-that window expires instead of reporting the host 20 minutes in (task #5464). `restart` is the
-ordinary local stop/start path: it needs a scope (`--only agent-host`, or a start selection
-with `--keep-shell-sessions|--close-shell-sessions`, `--keep-browser|--restart-browser`,
-`--keep-extras|--restart-extras`), `--mode`, `--timeout` and `--message TEXT|--no-message`, and always keeps infrastructure; with
-`--close-shell-sessions` the pty-sessions service restarts with the new code. Destroy decommissions this host's cluster: it stops it, retires the host's
-native jobs (launchd, crontab, the Linux boot unit, the permissions helper) and marks the home
-detached, so `meiva start` refuses it until `destroy-intent.json` is deleted by hand;
-`--drop-db` additionally removes the data directories (`pg/`, `redis/`). It acts on
-this process's home, `~/.meiva` included, and asks you to type the home path at a
-terminal: with no terminal on stdin and stdout it refuses, and no flag skips the
-prompt (over ssh, use `ssh -t`). A home that is not the default home neither
-registers nor removes OS jobs, because their names carry no home.
-
-A runner joins through `meiva init`. Supply the capability
-bundle's `MEIVA_DB_CAPABILITY_KEY` without echoing it, then use its checkout's
-`.venv/bin/meiva init --serve-agent-runner --no-serve-gateway --gateway-url URL
---machine-name NAME --machine-host HOST --db-capability BUNDLE` and `meiva start`
-(`meiva` on PATH does not exist until the first start; the bundle comes from `meiva
-cluster db-authority issue-unit` on the gateway). Bootstrap publishes no database
-credential and not the human secret; the runner's login, API token and
-telemetry token arrive only in that unit's bundle (they are shared by every
-runner unit of the generation), and a runner never holds
-`MEIVA_CLUSTER_SECRET` (a home that still records it refuses to start). Memory checkout initialization remains
-explicit through `meiva memory init`.
-
-**Health observations.** `meiva cluster health-probe` retries
-gateway liveness three times, 30 seconds apart, before declaring it unhealthy.
-It checks data-volume usage before gateway liveness so a full disk that prevents
-gateway startup is reported as disk pressure. The schema
-check is enabled by default; `--no-schema-check` disables it.
-Gateway and population failures retain their code, environment, or local-maintenance
-classification. A disabled agent-host cannot hide a low
-global population: the probe still exits 1 and grades that outage.
-
-The probe does not alert. Every run emits `health_probe_ran` (INFO, healthy or not),
-and every failed check emits `health_probe_failing` (check, failure class, message) on
-each run it stays failed; Grafana rules do the rest: `meiva-ops-health-probe-warning`
-(`for: 3m`) and `meiva-ops-health-probe-error` (`for: 10m`) per check, and
-`meiva-ops-health-probe-silent` when no `health_probe_ran` reached Loki for 15 minutes
-(the probe stopped, or the event path did). A deploy window is silenced by the fleet
-update's silence, except disk pressure; all Grafana notifications now use the gateway webhook. The host sentinel submits
-through the existing agent message path and records failures locally.
-
-The OS job and CLI probe only observe. They do not invoke rollback,
-maintain release-policy failure counters, or promote pending code to known-good.
-`--auto-rollback` and rollback `--threshold` options are rejected, including at
-health-probe registration. Registration replaces this home's scheduled payload with
-`meiva cluster health-probe`; other homes' jobs stay untouched.
-
-A dev/QA cluster's birth seeds `MEIVA_HEALTH_PROBE_AGENT_MIN=0` when it has no resident
-agents by design; an explicit value stands as written.
-
-**`meiva start` reports the admitted roster's readiness.**
-
-| rc | Meaning | What to do |
-|---|---|---|
-| `0` | All selected services passed fresh ownership-bound protocol probes, and any Linux systemd handoff adopted the same native root | Inspect status for later health changes |
-| `4` | Launch failed or at least one selected service did not become ready within its deadline | Read the named failures; retrying the same start reuses the same generation |
-| `1` | A lifecycle step or native manager handoff failed | Read the step failure; unknown custody remains retained |
-
-The roster follows host capabilities and persisted service selection. Frontend
-is included. Missing probes and unobservable ownership cannot pass readiness.
-Critical services keep the full startup deadline; other selected services have a
-shorter deadline, but either failure keeps start incomplete. There is no readiness
-waiver for boot or rollout. Root owns application health recovery; retries do not
-create another service supervisor. Changing the immutable root's service inputs
-requires a normal stop before start.
-
-The Linux boot unit runs ordinary start directly. `Type=forking` and a
-private, birth-validated PIDFile let systemd adopt root after the ready starter exits;
-`TimeoutStartSec=900` bounds only startup. `KillMode=process` signals root alone,
-so the independent data plane survives while root closes its own application
-tree. Failed closure retains custody; systemd cannot prove orphan closure after
-abrupt root death. There is no convergence shell script or duplicate proxy probe.
-
-Boot retry is bounded on both platforms: the boot job runs `meiva start --boot` and a
-failed attempt is retried (launchd `KeepAlive`, systemd `Restart=on-failure`) for
-`BOOT_MAX_ATTEMPTS` (10) attempts per boot, about ten minutes
-(`base/host/system/boot_policy.py`). The attempt that spends the budget emits
-`boot_retries_exhausted` (alert `meiva-ops-boot-retries-exhausted`); on Linux the unit
-then sits in systemd's `failed` state, on macOS the job exits 0. Fix the cause in the
-boot log, then run `meiva start --all-services` (or your usual selection). A boot attempt never re-ups a unit whose meiva-root
-circuit breaker is open: that unit is not abandoned — root's health monitor keeps
-replacing it on a 60s/5m/15m ladder, grants one immediate attempt when the
-database it depends on answers again (and once on the first usable observation),
-and closes the breaker only on the first healthy generation.
-
-**OS-scheduled jobs.** The platform scheduler runs the health probe
-(`base/host/system/cron/health_job.py`), boot autostart (`base/host/system/boot_autostart/registration.py`),
-daily rotate-then-retain log maintenance (`base/host/system/logs_job.py`), and the
-per-machine content-refresh pass (`base/host/system/packages_job.py`)
-— as launchd LaunchAgents on macOS and systemd boot plus scheduled maintenance on
-Linux. Automatic startup requires systemd. Converge registers and enables the native
-home unit without starting a recursive caller; ordinary interactive start may
-launch root directly. The unit carries the exact home, checkout and registry.
-There is no cron boot route or second boot-install command. Two properties are
-load-bearing:
-
-- **A job spec is anchored to the checkout that wrote it.** `read_meiva_binary(roots.repo)`
-  resolves this checkout's `.venv` binary (PATH only as a fallback), and the
-  launchd plist / systemd unit / maintenance crontab line pin `MEIVA_HOME` explicitly, so a job registered by
-  cluster X can never run cluster Y's `meiva` against cluster Y's home.
-- **A scheduled process never reloads its own launchd label.** `launchctl bootout`
-  would terminate the registering process tree. Registration defers on the
-  direct child's label match (the env fast path) or on a proven live-process-
-  tree match (`launchctl print` pid + `ps` ancestry walk) — the inherited
-  `XPC_SERVICE_NAME` alone is not proof for descendants, which read "0"
-  (`docs/postmortems/0008`) — leaves the existing plist untouched, and lets the
-  next external converge apply any pending spec change.
-- **`MEIVA_OS_JOBS_ENABLED=false` disables registration for a process.** The
-  scheduler is one namespace per OS user, so a test-scoped `$MEIVA_HOME` cannot
-  isolate it — the pytest suite sets this and `tests/fixtures/provisioning.py` fails any run
-  that leaves a job behind. Deregistration is never gated. Operators do not set
-  this: a prod cluster with it off silently loses its health probe,
-  daily log maintenance, and its ability to come back after a reboot.
-
-`meiva stop`, restart and update use the native maintenance primitives.
-Restart retains infrastructure and the shared browser, but closes persistent PTYs
-exactly as a stop does; default stop closes those local resources too. Durable
-agent identity and work remain on disk.
-A stop timeout is a failure; force escalation requires an explicit option.
-Normal `meiva start` marks the host serving only after readiness. See the
-[stop procedure](operations/graceful-maintenance.md) for partial stop, coordinated
-multi-machine ordering, failure recovery and the first-deployment limitation.
-
-Stop-class drills and operations: see [graceful maintenance](operations/graceful-maintenance.md).
-
-Merging a PR does not deploy it. `meiva stop` asks for confirmation with `--prompt` and skips it with `--yes`.
-
+The legacy cluster lifecycle CLI that initialized, started, checked, stopped,
+restarted and destroyed a home (its `init`, `start`, `status`, `stop`, `restart`,
+`converge` and `cluster` verbs) was retired, together with the health-probe and
+boot-autostart jobs whose payloads ran those verbs. A host's agent host is now
+staged, activated and rolled back by the agent-host deployer; see
+[Updating a networked cluster](#updating-a-networked-cluster).
+`python -m scripts.host_ops.host_deploy status` prints a host's current and previous
+host and web releases.
 
 ### Updating a networked cluster
 
@@ -468,7 +318,7 @@ group**. The gateway is reachable **only** over the private network — there is
 no public ingress, the gateway host has no public IP (and the earlier
 Cloudflare Tunnel was retired) — but reachability is not trust: every
 authenticated route requires a bearer or a session cookie (browser login: the web
-login password, set with `meiva auth set-password`, or a one-time ticket). A
+login password or a one-time ticket). A
 human or operator presents the cluster secret (`MEIVA_CLUSTER_SECRET`, gateway
 only); services, agents and remote units present their write generation's
 machine API token (`MEIVA_API_TOKEN`: the gateway admits the active
@@ -496,7 +346,7 @@ state changes also reject a present, non-allowlisted `Origin`. On a host where
 another service holds the gateway port, set
 `MEIVA_GATEWAY_PORT` plus the matching
 `MEIVA_GATEWAY_HEALTH_URL=http://localhost:<port>/api/health`
-(two-var contract; `meiva status` probes the health URL). A pure agent-runner
+(two-var contract). A pure agent-runner
 derives this health URL from the reachable `MEIVA_GATEWAY_URL` written by
 runner first start unless the host sets an explicit health URL override.
 
@@ -534,10 +384,9 @@ makes every logical backup of the home unreadable; escrow a copy with the gatewa
 backup keys ([decision](../decisions/data/backup/2026-09-28-backup-passphrase-minted-at-birth.md),
 [passphrase](../../services/backup/artifact/docs/passphrase.md)).
 
-**Provider API key rotation** — mint the new key in each console, then
-`meiva config set KEY=VALUE` (a merge patch over just that key; it prints
-whether a restart is required — see
-[`docs/decisions/runtime/config/2026-07-17-config-reducer-semantics.md`](../decisions/runtime/config/2026-07-17-config-reducer-semantics.md)):
+**Provider API key rotation** — mint the new key in each console, then set it in
+the home's `$MEIVA_HOME/.env`. Each process reads that file when it boots, so a
+process that is already running keeps the old key until it restarts:
 
 | `.env` key | Console |
 |---|---|
@@ -629,8 +478,7 @@ answer what it cannot.
 
 | Question | Surface |
 |---|---|
-| what did the cluster do (an agent, a machine, an alert), without ssh | `meiva events ls --agent <id> --machine <m> --hours N` (the alert message carries this command; also `GET /api/cluster/admin/events` over the private network). Telemetry and log events are Loki's 7 days; audit events Postgres' permanent record |
-| the whole INFO stream of one agent or machine, any machine | Loki (7 days, no DEBUG): `{agent_id=..}`, `{machine=..}`, then `\| trace_id=".."`; reachable from every machine through the gateway's Grafana datasource proxy |
+| the whole INFO stream of one agent or machine, any machine | Loki (7 days, no DEBUG): `{agent_id=..}`, `{machine=..}`, then `\| trace_id=".."`; reachable from every machine through the gateway's Grafana datasource proxy. Audit events are Postgres' permanent record |
 | what a traced stretch did, its timing and cross-service hops | Tempo, by `trace_id` or `span.meiva.agent_id`; Claude Code / Codex native spans carry `resource.meiva.agent_id` |
 | raw session stdout (gateway / shells / daemons / schedules) | Loki: shell logs → `filelog/sessions`; gateway/daemon/schedule logs → `filelog/services`. Banner-only agent main stdout is excluded. All filelog receivers derive Loki `service_name` from the filename and persist offsets. Loki retains 7 days; scheduled local cleanup uses the family tiers below. See `deploy/lgtm/README.md`. |
 | what did daemon X do, including DEBUG, or a daemon that died before it shipped | `$MEIVA_HOME/logs/<name>.log` on that machine (JSONL, rotated 100MB / 7 days; rotations are named by their start time, lines carry the machine's local time, events and Loki are UTC) |
@@ -652,8 +500,7 @@ than the command line:
    grep -lE '"pid": *<pid>\b' "$MEIVA_HOME"/run/meiva-root/units/*.json
    ```
 
-   A file names it: that unit is supervised by this home's root, and
-   `meiva restart <unit>` is the supported way to move it. Confirm the file is
+   A file names it: that unit is supervised by this home's root. Confirm the file is
    current with `ps -p <pid>` — a dead generation's record outlives its process.
 
 2. **No claim: walk the parents.** A child of a supervised unit is not itself a
@@ -677,7 +524,7 @@ than the command line:
 
 **Which observation settles it is a restart, not a reading.** On 2026-11-02 a
 Grafana started by hand with `nohup` served traffic exactly like the supervised
-one on that node: `meiva status` reported the unit skipped, no unit file named
+one on that node: the lifecycle CLI's status (since retired) reported the unit skipped, no unit file named
 its pid, and the endpoint answered normally. Only after the root adopted it did a
 `TERM` come back under a new pid; a hand-started process stays dead.
 
@@ -721,10 +568,7 @@ Never install from an ephemeral worktree: all worktrees of a clone share
 `git rev-parse --git-common-dir`'s `hooks/` directory, and pre-commit writes the
 installing interpreter's absolute path into `INSTALL_PYTHON`. Deleting that
 worktree leaves a dead pointer. `scripts/setup-worktree.sh` checks the shared
-installation (`check_git_hooks.py --strict`: a problem stops the bootstrap) without rewriting hooks or `core.hooksPath`. Converge re-asserts
-the same health on every source `meiva start`
-(`ensure_local_git_hooks` runs `check_git_hooks.py --scan-machine` over the
-conventional local checkouts); drift warns, it never blocks. Before deleting a
+installation (`check_git_hooks.py --strict`: a problem stops the bootstrap) without rewriting hooks or `core.hooksPath`. Before deleting a
 worktree, inspect the shared hooks' `INSTALL_PYTHON` values (pre-commit, pre-push and
 commit-msg) and reinstall from the main clone if any points into the worktree.
 
@@ -880,45 +724,41 @@ must not target a production home.
 
 ## Root-owned application lifecycle
 
-[Host lifecycle](../../cli/commands/lifecycle/docs/lifecycle.md),
-[start identity](../../cli/docs/start_identity.md),
 [Meiva Root](../../services/supervision/meiva_root/docs/meiva_root.md) and
 [native closure](../../services/supervision/meiva_root/docs/closure.md)
-own service selection, launch generations, platform ancestry, readiness and
-stop/destroy custody. Consult these owners before changing a running generation;
+own launch generations, platform ancestry, readiness and stop custody. Consult these owners before changing a running generation;
 missing native evidence cannot establish readiness or exit.
 
 Root framework tests under `services/supervision/meiva_root/tests/test_meiva_root_*` exercise supervision,
 custody, IPC and readiness; an isolated native cluster is still required to verify
 platform ancestry and actual application execution. There is no local branch-preview
-controller: validate a branch with CI, the throwaway test clusters, and the Linux
-verification container (`python3 scripts/verify/container.py --ref <ref>`: a fresh
-container, the commit cloned to `~/.meiva/source`, `meiva init` and the first `meiva start`, a scripted agent;
-[verification boundaries](../../future/infra/engineering/verification-boundaries.md)); what only macOS can show
-(the signed helper chain, the desktop grants) runs in a throwaway Tart VM cloned from the golden
-image (`python3 scripts/verify/tart_run.py --ref <ref>`, same flow, plus the helper chain check).
+controller: validate a branch with CI and the throwaway test clusters. The Linux
+verification container (`scripts/verify/container.py`) and the macOS Tart VM
+(`scripts/verify/tart_run.py`;
+[verification boundaries](../../future/infra/engineering/verification-boundaries.md)) still
+drive the init and start verbs of the retired legacy cluster lifecycle CLI, so they do not
+run against the current tree.
 
 ### Replacing a root, and the serving-receipt posture
 
 - **Never `launchctl kickstart -k` the permissions helper.** Replacing it strands
   the root it spawned: the new helper neither adopts a foreign root nor seeds
   another while that root holds the instance lock, every agent host below it
-  observes the broken chain and exits for a respawn that cannot come, and
-  `meiva start` refuses with `root is outside this home's signed-helper custody`.
+  observes the broken chain and exits for a respawn that cannot come, and the
+  legacy lifecycle CLI's start refused with `root is outside this home's signed-helper custody`.
   On 2026-10-17 this cost macmini six minutes with 26 agents and no host. A root
   from the release carrying `HELPER_CHAIN_BROKEN_EXIT_CODE` retires itself after
   two broken ancestry readings so the keeper reseeds it; until that release is
   deployed the recovery is manual: shut the stranded root down through its own
-  control socket, let the keeper reseed, then `meiva start --all-services`.
-- **After any root the keeper reseeds (not a `meiva start`), run `meiva start --all-services` (or your usual selection).**
-  A keeper-seeded root publishes no serving receipt, so the host stays in the
-  `startup` posture: `meiva cluster status` shows `paused yes` while every agent
-  keeps working, `start_serving.is_serving()` is false, and schedule relaunches
-  are refused (`schedule_recovery_gated` after the configured window; each refusal
-  is a `schedule_launch_refused` event). `meiva start` is idempotent — it skips
-  every running unit and takes seconds.
+  control socket and let the keeper reseed.
+- **A root the keeper reseeds publishes no serving receipt**, so the host stays in
+  the `startup` posture: the roster shows `paused yes` while every agent keeps
+  working, `start_serving.is_serving()` is false, and schedule relaunches are
+  refused (`schedule_recovery_gated` after the configured window; each refusal is
+  a `schedule_launch_refused` event). The retired legacy cluster lifecycle CLI's
+  start was what published the receipt.
 - **`paused yes` in the roster is not always an operator pause.** It is the first
   true clause of `no_state` / `startup`; the
-  operator latch that fences spawns is `machines.paused_at` (see
-  `meiva cluster pause`), and a `startup` verdict leaves it empty. Read
+  operator latch that fences spawns is `machines.paused_at`, and a `startup`
+  verdict leaves it empty. Read
   `paused_reason` from `GET /api/cluster/status` before treating it as a pause.

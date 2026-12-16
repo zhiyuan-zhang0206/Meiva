@@ -19,9 +19,8 @@ Source for both: the composition root's `ConfigBoot`, supplied by
 `MEIVA_MACHINE_SERVE_AGENT_RUNNER` / `MEIVA_MACHINE_SERVE_OBSERVABILITY_STATION` —
 so a single box is not a third role, just the relevant flags true.
 
-There is **no TTY prompt**: `meiva init` records these from its flags, and a
-missing value prints an actionable error and exits 1. An agent calling `meiva`
-(e.g. `meiva cluster status`) has no TTY and would hang on a prompt.
+There is **no TTY prompt**: a missing value fails loud with `MachineNameMissing` /
+`MachineRoleMissing`. An agent calling `meiva` has no TTY and would hang on a prompt.
 
 ## The capabilities
 
@@ -92,8 +91,6 @@ invariant.
 - Any endpoint returning or fanning out per-machine data must declare its
   role scope; the classification rule is in
   `docs/conventions/python-conventions.md`.
-- Enrolling a split runner (`meiva start`) does not birth a cluster — its cluster
-  identity **is** the gateway URL + the capability bundle it installed.
 - `gateway_auth_headers(access)` presents `gateway_bearer(access)`: this process's delivered machine
   API token (`MEIVA_API_TOKEN`), else the human secret of an operator or gateway-profile
   process; a process launched with the agent or runner profile, a set secret and no token raises
@@ -104,7 +101,7 @@ invariant.
 
 - [Background services](../../../../services/docs/services.md) — which services each capability contributes
 - [`$MEIVA_HOME` Layout](../../../paths/docs/paths.md) — where the home's `.env` lives
-- [CLI](../../../../cli/docs/cli.md) — `meiva start`, which persists these labels
+- [CLI](../../../../cli/docs/cli.md) — the `meiva` operator commands
 
 Gateway access is a value, `GatewayAccess(gateway_url, cluster_secret, remote_plane, machine_token,
 launcher_profile, gateway_home)`, built by a root from its configuration and the launch facts its

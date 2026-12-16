@@ -4,6 +4,9 @@
 fleet update window to decide whether the observability stack (`loki`, `prometheus`, `tempo`,
 `grafana`, `otel-collector`) can stay up through the window.
 
+The flags it prints were inputs to the stop and start verbs of the legacy cluster lifecycle
+CLI, which was retired; no command in the tree takes them now.
+
 ## Why a helper and not a fleet-update decision
 
 The fleet update never judges a window: every stop choice is an explicit flag and is forwarded
@@ -17,9 +20,9 @@ native Tempo backend shipped), and it keeps traces, logs and metrics flowing thr
 ## The verdict
 
 - `keep: --keep-service loki --keep-service prometheus --keep-service tempo --keep-service
-  grafana --keep-service otel-collector` (exit 0): no changed path can reach the stack. Pass these
-  flags in place of `--keep-no-services`; `meiva stop` leaves the units running and `meiva start`
-  finds them already running (`up` is idempotent per unit) and still checks their readiness.
+  grafana --keep-service otel-collector` (exit 0): no changed path can reach the stack. These
+  flags took the place of `--keep-no-services`: the stop left the units running and the next start
+  found them already running (`up` is idempotent per unit) and still checked their readiness.
 - `restart: N changed path(s) ...` (exit 1): leave the five out of `--keep-service` so the window
   restarts them and the new commit's configuration, rules, dashboards and binaries take effect.
 - `restart: no verdict ...` (exit 2): an unresolvable commit or a missing git; treat it as restart.

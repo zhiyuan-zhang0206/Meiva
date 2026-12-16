@@ -2,7 +2,7 @@
 
 ## Responsibility
 
-Find peer agents by role label or exact ID. Use the CLI to find agent runners.
+Find peer agents by role label or exact ID.
 
 ## `list_agents`
 
@@ -37,10 +37,6 @@ class AgentRow:
 | `"idling"` | Idle, waiting for wake-up |
 
 Legacy `"terminated"` rows read as `"idling"`.
-
-## Find a target machine
-
-Run `meiva cluster machines` to list agent runners, descriptions and last known liveness.
 
 ## Typical Use
 

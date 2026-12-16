@@ -45,8 +45,8 @@ The sinks produce two places to look — the file `$MEIVA_HOME/logs/<name>.log` 
 the unified event stream (Loki, which the Stats Dashboard and
 `GET /api/cluster/admin/events` read) — carrying the same lines. One exception:
 
-- **the CLI** opens sinks only for `cli.main._CLI_LOG_NAMES`; `meiva status`
-  opens none. CLI `print()` output remains stdout/stderr and belongs to its
+- **the CLI** opens no sinks; the legacy lifecycle verbs that did were
+  retired with the cluster lifecycle CLI. CLI `print()` output remains stdout/stderr and belongs to its
   launch owner's log.
 
 **Crash diagnosability**: every daemon wraps `asyncio.run(main())` in a top-level

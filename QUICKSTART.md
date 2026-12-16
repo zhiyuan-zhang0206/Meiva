@@ -1,10 +1,11 @@
 # Meiva Quickstart
 
-From zero to your first AI agent in about 15 minutes (mostly dependency downloads).
+From a fresh checkout to a running agent host.
 
 Meiva is a **code-execution** multi-agent system. Agents act by writing Python code —
-they can spawn each other, communicate, and self-upgrade. One `meiva` command manages
-the entire cluster.
+they can spawn each other, communicate, and self-upgrade. Each machine runs an agent
+host, which keeps every agent's state in its own SQLite `agent.db`; the `meiva` command
+operates a host's agents, schedules, extensions, logs and jobs.
 
 ---
 
@@ -12,130 +13,91 @@ the entire cluster.
 
 | You need | Details |
 |----------|---------|
-| macOS or Linux | This guide sets up a whole cluster, which requires hosting Postgres + Redis. |
-| Model API Key | Anthropic (`ANTHROPIC_API_KEY`), DeepSeek (`DEEPSEEK_API_KEY`), or OpenAI (`OPENAI_API_KEY`) |
-| Git | For cloning the repo |
+| macOS or Linux | The agent-host deployer (Step 4) installs hosts as macOS LaunchAgents. |
+| Model credentials | An API key such as Anthropic (`ANTHROPIC_API_KEY`), DeepSeek (`DEEPSEEK_API_KEY`) or OpenAI (`OPENAI_API_KEY`), or a signed-in Claude Code / Codex CLI for agents on those harnesses |
+| Git and uv | For cloning the repo and installing its locked Python dependencies |
 | A terminal | All commands in this guide run in a terminal |
-| Homebrew (macOS) | The first `meiva start` installs PostgreSQL 17, Redis 8.2, PgBouncer and Node through Homebrew (packages you already have are reused) — install Homebrew first: `https://brew.sh` |
-| Debian/Ubuntu (Linux) | The first `meiva start` installs the same missing packages through `apt`, plus `cron` (the `crontab` its OS jobs register into) and `curl`; other distributions need those installed first |
-| Non-root user (Linux) | The first `meiva start` births a per-cluster Postgres via `initdb`, which **refuses to run as root**, and its `apt` package install needs root. Fresh VPS images land you as root — create a user with passwordless sudo first, then run the install as that user: `adduser meiva && echo 'meiva ALL=(ALL) NOPASSWD:ALL' | sudo tee /etc/sudoers.d/meiva && su - meiva` |
 
 ---
 
-## Step 1: Clone, install and initialize
+## Step 1: Clone and install
 
 ```bash
 # Clone to the canonical path
 mkdir -p ~/.meiva && cd ~/.meiva
 git clone https://github.com/zhiyuan-zhang0206/Meiva.git source && cd source
 
-# Install dependencies + the `meiva` CLI; no cluster is created yet
+# Install dependencies + the `meiva` CLI; nothing is started
 uv sync
-
-# Record this machine's identity once (single machine). Starts nothing.
-.venv/bin/meiva init --serve-gateway --serve-agent-runner --machine-name my-machine
 ```
 
 `uv sync` installs the locked Python dependencies into `.venv` (fetching Python
-3.12 through uv when needed). It does **not** install host packages: the first
-`meiva start` installs missing PostgreSQL 17, Redis 8.2, PgBouncer, Node.js,
-`cron` and `curl` through Homebrew (macOS) or apt (Debian/Ubuntu). If a package
-cannot be installed, start stops before convergence with the exact repair
-command; it never reports a green start and then dies on the missing binary.
-`meiva init` records the cluster's identity: its ports, its generated credentials
-(including the cluster secret, `MEIVA_CLUSTER_SECRET`) and `~/.meiva/.env`. It starts no process and creates no database; an initialized home
-refuses a second `meiva init`.
+3.12 through uv when needed) and the `meiva` CLI as `.venv/bin/meiva`. It installs
+no host packages and starts no process.
 
 ---
 
-## Step 2: Minimal config, then start
+## Step 2: Configure the agent host
 
-`meiva init` already populated `~/.meiva/.env` with database/Redis connection
-strings, the gateway URL, and role toggles. **Edit it directly**
-(do not use `cp .env.example` to overwrite it wholesale — that would clobber these
-derived values). At minimum, add the API key for the model you intend to use:
+An agent host is configured by one file, `<node-home>/node.json`: the node name, its
+signed membership, its agents and their workspaces, the harness executables, the local
+API port and the private operator token file. The deployer's default node home is
+`~/.meiva/host`. [Host-local agent host](services/agent_runner/agent_host/lifecycle/docs/host-local.md#startup-configuration)
+gives the minimal shape of a fresh single-node configuration and how each field is
+produced.
 
-```ini
-# Example key for deepseek-flash. Select a model when you spawn an agent.
-DEEPSEEK_API_KEY=sk-your-key-here
-```
-
-Then start the cluster:
-
-```bash
-.venv/bin/meiva start --all-services
-```
-
-The first `meiva start` installs any missing host packages, creates the cluster's own
-Postgres/Redis, applies the schema and brings up services; its converge phase also links
-`~/.local/bin/meiva` to this checkout's CLI. You'll see `ready` when it succeeds. Later
-starts reconcile the running cluster against the edited file.
-
-> **After the first start**, reopen your terminal, or run `source ~/.bashrc` (Linux) /
-> `source ~/.zshrc` (macOS), to put `~/.local/bin` on PATH. If `meiva` is still not
-> found (e.g. uv already existed), add it manually:
-> `export PATH="$HOME/.local/bin:$PATH"`.
-
-> Every cluster authenticates its API with the cluster secret that `meiva init` mints into
-> `~/.meiva/.env` (`MEIVA_CLUSTER_SECRET`); the CLI, SDK and local services present their own
-> credentials automatically. It is not the password of the web UI login: that is a separate
-> password you set with `meiva auth set-password --prompt`. Whether other machines
-> can reach the cluster is a separate setting: a single box listens on loopback only until you
-> declare a private-network address (`--machine-host` / `MEIVA_MACHINE_HOST`).
->
-> For the full config reference, see [`.env.example`](.env.example) and the
+> For provider configuration, see [`.env.example`](.env.example) and the
 > [secrets reference](meiva_builtins/skills/platform/meiva-guide/deploy/references/secrets.md).
 
 ---
 
-## Step 3: Verify
+## Step 3: Run it and create your first agent
+
+From the checkout, with the node home in `NODE_HOME`:
 
 ```bash
-meiva status
+MEIVA_HOME="$NODE_HOME" uv run --frozen --no-sync python \
+  -m services.agent_runner.agent_host.invocation.host_runtime \
+  --home "$NODE_HOME" --config "$NODE_HOME/node.json"
 ```
+
+A signed node configuration may begin with an empty `agents` list; allocate a new
+agent while the host is stopped, as
+[creating a new local Agent](services/agent_runner/agent_host/lifecycle/docs/host-local.md#creating-a-new-local-agent)
+describes. The next start verifies it and activates it.
 
 ---
 
-## Step 4: Create your first agent
+## Step 4: Deploy the host as a service
 
-Open the one-time login link that `meiva start` printed in its ready output (it looks like
-`http://localhost:3000/#ticket=...`, is valid for two minutes and works once), and chat with
-your agent in the Web UI. If the link expired, or `meiva start` ran without a terminal and
-printed none, run `meiva auth set-password --prompt` once, open **http://localhost:3000** and
-log in with that password instead.
-
-Or use the command line:
+Hosts that run for good are deployed by the agent-host deployer, run from the checkout:
 
 ```bash
-# Create an agent via the API, presenting the cluster secret as a Bearer token
-# (one Idempotency-Key per creation intent)
-SECRET=$(grep '^MEIVA_CLUSTER_SECRET=' ~/.meiva/.env | cut -d= -f2)
-curl -XPOST http://localhost:8000/api/keyed/v1/agents \
-  -H "Authorization: Bearer $SECRET" \
-  -H 'content-type: application/json' \
-  -H "Idempotency-Key: $(uuidgen)" \
-  -d '{"prompt":"Hello, introduce yourself","prompt_source":"user","config":{"llm_model":"deepseek-flash","reasoning_effort":"high"}}'
+.venv/bin/python -m scripts.host_ops.host_deploy --help
+.venv/bin/python -m scripts.host_ops.host_deploy host render-plist   # print the host's LaunchAgent plist
+.venv/bin/python -m scripts.host_ops.host_deploy host stage --source ~/.meiva/source
+.venv/bin/python -m scripts.host_ops.host_deploy host activate --release <release_id>
+.venv/bin/python -m scripts.host_ops.host_deploy status
 ```
 
-The agent starts in the background. You can see its reply in the Web UI.
+`host stage` prints the staged release as JSON (its `release_id`). `host activate` points
+`current` at that release, restarts the host service and waits for its health probe,
+rolling back to the prior release if the probe fails. `status` shows the host home's
+current and previous releases and the staged ones. The `web` subcommands (`web render-plist`,
+`web stage`, `web activate`, `web rollback`, `web prune`) do the same for the web UI.
 
 ---
 
 ## What just happened?
 
-A complete Meiva cluster is now running on your machine:
-
 ```
 ┌── Your machine ──────────────────────────────┐
 │                                                │
-│  Postgres 17  ←──  Persistent state            │
-│  Redis 8.2    ←──  Real-time event stream      │
-│  Gateway      ←──  HTTP API (:8000)            │
-│  Agent Runner ←──  Runs agent processes        │
-│  Frontend     ←──  Web UI (:3000)              │
+│  Agent host   ←──  Runs the node's agents      │
+│  agent.db     ←──  One SQLite store per agent  │
 │                                                │
-│  ~/.meiva/source/  ←──  Code (git repo)          │
-│  ~/.meiva/.env     ←──  Config                   │
+│  ~/.meiva/source/  ←──  Code (git repo)        │
+│  <node-home>/node.json  ←──  Host config       │
 └────────────────────────────────────────────────┘
 ```
 
@@ -143,7 +105,7 @@ A complete Meiva cluster is now running on your machine:
 
 ## Next steps
 
-- **[Deploy guide](meiva_builtins/skills/platform/meiva-guide/deploy/SKILL.md)** — Multi-machine deployment, China mirrors, full config reference
+- **[Deploy guide](meiva_builtins/skills/platform/meiva-guide/deploy/SKILL.md)** — Host deployment, updates and rollback, package mirrors
 - **[Architecture overview](docs/README.md)** — Understanding components and data flow
 - **[Dev environment setup](docs/conventions/dev-setup.md)** — If you want to contribute
 - **[Skill system](docs/skills/skills.md)** — What agents can do
@@ -154,82 +116,30 @@ A complete Meiva cluster is now running on your machine:
 
 ### `meiva: command not found`
 
-The production home's first `meiva start` links `~/.local/bin/meiva` to the checkout's CLI
-(its converge phase). Put that path on PATH:
+`uv sync` installs the CLI into the checkout's virtualenv. Run it as
+`.venv/bin/meiva` from the checkout, or put that directory on PATH:
 
 ```bash
-export PATH="$HOME/.local/bin:$PATH"
+export PATH="$HOME/.meiva/source/.venv/bin:$PATH"
 # To make it permanent, add the line to ~/.bashrc or ~/.zshrc
-```
-
-### `meiva start` says "MEIVA_CLUSTER_SECRET is required"
-
-Every gateway home needs a cluster secret, and `meiva init` mints one. A home whose `.env`
-has no `MEIVA_CLUSTER_SECRET` (hand-edited, or born before this rule) refuses to start. Set the
-line in `~/.meiva/.env` to a fresh URL-safe token, for example the output of
-`python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`, and run `meiva start --all-services` again.
-
-### `meiva start` says "host dependency preflight failed"
-
-Start installs missing host packages itself. When the install cannot run — no
-Homebrew, no passwordless sudo, no network, or a locked package manager — it
-stops before converge or any service launch and prints the command for the
-missing component. The repository's provisioners are the same ones CI uses:
-
-```bash
-# Debian/Ubuntu
-sudo bash scripts/provision/database.sh   # PostgreSQL 17 + pgvector, Redis 8.2, PgBouncer
-sudo bash scripts/provision/node.sh       # Node 22 + pnpm + npm/npx
-sudo bash scripts/provision/host_utils.sh # cron (crontab) + curl
-
-# macOS
-brew install postgresql@17 redis@8.2 pgbouncer pgvector node && npm install -g pnpm@11.9.0
-```
-
-A headless gateway that does not serve the web UI can skip Node entirely:
-`meiva start --disable-service frontend`. (`meiva start` always needs a service selection: `--all-services`, `--only-service NAME` or `--disable-service NAME`; none is remembered.) A host that must run without OS jobs
-(no cron, no systemd — a container, typically) says so instead of faking them:
-`MEIVA_OS_JOBS_ENABLED=0 meiva start --all-services`.
-
-### Postgres connection failed
-
-The per-cluster data plane runs under `$MEIVA_HOME/pg`, driven directly by
-`pg_ctl` — not as a system service, so `brew services` / `systemctl` report
-nothing even on a healthy install. Run `meiva status` to see whether the data
-plane is up, and check `$MEIVA_HOME/logs/` for errors.
-
-### Port conflict
-
-Defaults are 8000 (Gateway) and 3000 (Frontend). To change them, set in `~/.meiva/.env`:
-
-```ini
-MEIVA_GATEWAY_PORT=8001
-MEIVA_FRONTEND_PORT=3001
 ```
 
 ### Model API errors
 
-Verify the API key in `~/.meiva/.env` is correct. Test:
+Verify the API key you configured is correct, and for Claude Code or Codex agents that
+the CLI is signed in on this machine.
 
-```bash
-# Check environment variable
-grep API_KEY ~/.meiva/.env
-```
+### Where did the start and stop verbs go?
 
-### How to stop
+The legacy PostgreSQL/Redis cluster lifecycle CLI (its init, start, stop, restart,
+status and cluster verbs) was retired. Hosts are run and deployed as described above.
 
-```bash
-meiva stop --yes --close-shell-sessions --stop-browser --stop-extras --keep-no-services --stop-infra --mode smooth --timeout 300
-```
+### How to update or roll back
 
-Every stop choice is explicit and a missing one exits 2 with the full list. Drop
-`--stop-infra` on a host that is only an agent runner; it has no data plane of its own.
-
-### How to update
-
-Hosts are deployed by the agent-host deployer (`python -m scripts.host_ops.host_deploy --help`);
-see [the runbook](docs/conventions/runbook.md#updating-a-networked-cluster). Never `git pull` +
-`meiva start` by hand on a production checkout.
+Hosts are deployed by the agent-host deployer (`python -m scripts.host_ops.host_deploy --help`):
+`host stage` and `host activate` for a new release, `host rollback` to return to the previous
+one; see [the runbook](docs/conventions/runbook.md#updating-a-networked-cluster). Never
+`git pull` by hand on a production checkout.
 
 ---
 

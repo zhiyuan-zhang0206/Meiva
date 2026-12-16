@@ -12,21 +12,19 @@ Current delivery, retention and failure contracts belong to their component owne
 
 ## Change backend selection
 
-On the observability station, `meiva observability status` and `meiva status` report root-owned
-readiness. Configuration or service-selection changes require a normal stop
-before start; stored observation data survives. `meiva observability on` and `meiva observability off`
-take the operator's explicit service selection, like `meiva start`; it must include the
-four backends for `on` and must not name them for `off`.
+On the observability station, `meiva observability status` reports root-owned
+readiness. The legacy cluster lifecycle CLI that switched the backends on and off was
+retired; the backends' configuration and launchd jobs now come from
+`scripts/host_ops/metaharness_observability.py` (see Start, stop, and rollback in the
+backend configuration doc above), and stored observation data survives a reload.
 Inspect the rendered configuration and pinned versions through the backend owner
 above. Disabling the backend also removes the live data source for its consumers;
 check those consumers before choosing an outage window.
 
 `MEIVA_TELEMETRY_OTLP_ENABLED=false` disables producer export;
 changing this startup-applied setting requires restarting the affected processes.
-The collector's own infrastructure scrapes have an independent role gate. To
-stop that service, use `meiva start --disable-service otel-collector` through normal
-explicit start selection, rather than treating the producer switch as a
-collector stop.
+The collector's own infrastructure scrapes have an independent role gate; the
+producer switch does not stop the collector.
 
 ## Verify indexed event labels
 

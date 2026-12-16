@@ -1,13 +1,9 @@
 from __future__ import annotations
 
-import argparse
 import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import cast
-
-import pytest
 
 from cli.parsers import build_parser
 
@@ -21,42 +17,12 @@ def _top_choices() -> set[str]:
     return set(choices)
 
 
-def _cluster_choices() -> set[str]:
-    p = build_parser()
-    cmd = next(a for a in p._actions if a.dest == "cmd")
-    cluster_p = cast("dict[str, argparse.ArgumentParser]", cmd.choices)["cluster"]
-    sub = next(a for a in cluster_p._actions if a.dest == "cluster_cmd")
-    return set(cast("dict[str, object]", sub.choices))
-
-
 def test_core_verbs_exist() -> None:
-    assert {"start", "stop", "status", "pty", "cluster"} <= _top_choices()
+    assert {"pty", "agents", "firewall", "observability", "schedules"} <= _top_choices()
 
 
-def test_cluster_group_has_status_and_destroy() -> None:
-    assert {"status", "machines", "destroy"} <= _cluster_choices()
-
-
-def test_cluster_destroy_acts_on_this_home_and_takes_no_path(tmp_path: Path) -> None:
-    p = build_parser()
-    destroy = ["cluster", "destroy", "--stop-mode", "smooth", "--stop-timeout", "300"]
-    assert p.parse_args(destroy).drop_db is False
-    assert p.parse_args([*destroy, "--drop-db"]).drop_db is True
-    with pytest.raises(SystemExit):
-        p.parse_args([*destroy, "--path", str(tmp_path / ".meiva-t")])
-    with pytest.raises(SystemExit):
-        # meiva:note
-        # the stop's mode and budget are explicit
-        p.parse_args(["cluster", "destroy"])
-
-
-def test_cluster_destroy_has_no_flag_that_skips_its_confirmation() -> None:
-    p = build_parser()
-    for flag in ("--yes", "-y", "--force"):
-        with pytest.raises(SystemExit):
-            p.parse_args(
-                ["cluster", "destroy", "--stop-mode", "smooth", "--stop-timeout", "300", flag]
-            )
+def test_retired_lifecycle_verbs_are_not_commands() -> None:
+    assert not {"start", "stop", "restart", "status", "cluster", "init", "auth"} & _top_choices()
 
 
 def test_help_builds_parser_config_free(tmp_path: Path) -> None:

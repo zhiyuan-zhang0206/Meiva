@@ -21,7 +21,6 @@ from base.host.net.tests.local_http import closed_port_url
 from base.telemetry import EventPipeline
 from base.telemetry.tests.capture.event_capture import EmittedEvents
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
-from cli.commands.cluster.tests.gateway_server import SECRET, Reply, access_to, serving
 from cli.commands.management import schedules_verify as _verify
 from cli.commands.management.child_verdict import (
     child_verdict,
@@ -42,6 +41,7 @@ from cli.commands.management.sweep_outcome import (
     summarize,
     unreadable,
 )
+from cli.commands.observability.tests.gateway_server import SECRET, Reply, access_to, serving
 
 _NOW = datetime(2026, 10, 24, 12, 0, 0, tzinfo=UTC)
 _STAMP = "2026-10-24T12:00:00+00:00"

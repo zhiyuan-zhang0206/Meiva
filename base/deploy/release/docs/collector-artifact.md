@@ -1,10 +1,10 @@
 # Collector artifact download
 
 `base/deploy/release/collector/artifact.py` acquires the pinned otelcol-contrib
-tarball on the `meiva start` critical path, verifies its SHA256 and installs the
-binary beside its version marker. The converge step
-(`cli/commands/observability/otel_collector.py:ensure_otel_collector`) is its
-composition root.
+tarball, verifies its SHA256 and installs the binary beside its version marker.
+Its composition root is `cli/commands/observability/otel_collector.py:ensure_otel_collector`,
+which ran as a converge step on the critical path of the legacy cluster start; that
+start was retired with the cluster lifecycle CLI.
 
 The shell is `collector/artifact.py`; what it decides from values (which asset a platform needs and
 its pinned digest, which archive member is the binary, how a spent budget, a progress line or a failed

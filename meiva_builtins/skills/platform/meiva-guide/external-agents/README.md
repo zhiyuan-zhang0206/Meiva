@@ -2,7 +2,7 @@
 
 ## What it is
 
-`meiva_builtins/skills/platform/meiva-guide/external-agents/` (`$MEIVA_HOME/skills/meiva-guide/external-agents/`) is the `meiva-guide` sub-skill for the two kinds of external agent: first-class harness agents that `agent-host` runs (`claude_code`, `codex`, `antigravity`), and remote MCP clients that join over `/mcp` (`antigravity`, `claude_code`, `claude_duet`, `codex`, `chatgpt`, `external_mcp`). It also owns the file handoff between a cloud personal agent and the cluster, harness availability diagnosis, and how `meiva start` publishes `meiva-guide` into external client skill directories.
+`meiva_builtins/skills/platform/meiva-guide/external-agents/` (`$MEIVA_HOME/skills/meiva-guide/external-agents/`) is the `meiva-guide` sub-skill for the two kinds of external agent: first-class harness agents that `agent-host` runs (`claude_code`, `codex`, `antigravity`), and remote MCP clients that join over `/mcp` (`antigravity`, `claude_code`, `claude_duet`, `codex`, `chatgpt`, `external_mcp`). It also owns the file handoff between a cloud personal agent and the cluster, harness availability diagnosis, and how `meiva-guide` is published into external client skill directories.
 
 ## Judgments carried
 
@@ -15,7 +15,7 @@
 
 ## Published copies
 
-`meiva start` publishes this sub-skill's parent guide into the global skill directory of each local external agent surface it finds (Codex, Claude Code, Gemini CLI, Qwen Code, Cursor Agent, Antigravity App/IDE and CLI, DeepSeek Harness), so a session can read them without the Meiva checkout. Cloud clients (Claude Duet, ChatGPT) have no skill directory and are not published to. `references/supported-clients.md` is the matrix of those directories with its evidence, the presence rule, duplicate visibility, and the tools deliberately left out.
+The host-global publication (`cli/commands/extensions/external_skills.py`) puts this sub-skill's parent guide into the global skill directory of each local external agent surface it finds (Codex, Claude Code, Gemini CLI, Qwen Code, Cursor Agent, Antigravity App/IDE and CLI, DeepSeek Harness), so a session can read them without the Meiva checkout. Cloud clients (Claude Duet, ChatGPT) have no skill directory and are not published to. `references/supported-clients.md` is the matrix of those directories with its evidence, the presence rule, duplicate visibility, and the tools deliberately left out. The publication ran as a converge step of the legacy cluster start, which was retired with the cluster lifecycle CLI; no current command runs it.
 
 ## Key dependencies
 

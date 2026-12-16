@@ -24,11 +24,15 @@ The generation's API tokens gate the HTTP API and `/ops`:
 
 ## Remote agent-runner units
 
+The CLI verbs that issued and installed unit bundles (the cluster verb group's
+db-authority commands and the runner's first-join init) were retired with the
+legacy cluster lifecycle CLI; the functions below remain in
+`base/host/db_authority/unit.py`.
+
 Bootstrap (`GET /api/bootstrap`) serves the credential-free endpoint and no
 login. `unit` is the only path that carries a login to another home:
 
-- **Issue** (gateway, `meiva cluster db-authority issue-unit --machine M --home H
-  --out FILE`): `issue_bundle` seals the ACTIVE generation's runner login, the
+- **Issue** (gateway): `issue_bundle` seals the ACTIVE generation's runner login, the
   unit's API admission (`UnitApi`: the runner API token, the gateway token's
   digest and the telemetry token the gateway home published: a home that has not published
   one is refused), the endpoint bootstrap serves (`service_read.served_db_endpoint`) and a binding
@@ -40,9 +44,8 @@ login. `unit` is the only path that carries a login to another home:
   a home without an active generation.
   Nothing in the bundle is the unit's own; the login and tokens are shared
   ([what a bundle exposes](../../../host/db_authority/docs/unit-bundle.md)).
-- **Install** (unit, `meiva init --db-capability FILE` for the first join and
-  `meiva cluster db-authority install-unit FILE` for a later bundle, key in
-  `MEIVA_DB_CAPABILITY_KEY`, popped at once): `open_bundle` refuses anything that
+- **Install** (unit, key in `MEIVA_DB_CAPABILITY_KEY`, popped at once):
+  `open_bundle` refuses anything that
   fails authentication or has expired; the join's bootstrap fetch presents the
   bundle's API token (never the human secret); `install_bundle` requires this machine
   name and home, the endpoint the gateway serves now, the installed generation's
@@ -68,8 +71,8 @@ What a bundle carries and who shares it:
 
 ## Wiring
 
-- **Birth** (`cli/commands/data_plane/completion.py:complete_gateway_data_plane`, start
-  intent `configured`): `ensure_groups` -> `ensure_monitor` ->
+- **Birth** (the gateway data-plane completion of the retired legacy cluster
+  start, start intent `configured`): `ensure_groups` -> `ensure_monitor` ->
   `create_ledger` -> `ensure_pooler_admin` -> `mint_generation` -> pooler
   serving the pending pair -> a pooled `SELECT 1` as each login -> `activate`.
   A retry reconciles to the same generation 0.
