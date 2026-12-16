@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from services.agent_runner.host_deploy.contracts import resolve_host_config_path
+
 from .contracts import (
     AdoptionAction,
     AdoptionReport,
@@ -117,11 +119,11 @@ def _plan_legacy_host(
     backups: list[tuple[Path, Path]] = []
     actions: list[AdoptionAction] = []
     if (
-        (legacy / "node.json").is_file()
+        resolve_host_config_path(legacy).is_file()
         and layout.config_path.is_file()
         and legacy != layout.host_home
     ):
-        dst = backup_dir / "host" / "node.json"
+        dst = backup_dir / "host" / layout.config_path.name
         backups.append((layout.config_path, dst))
         actions.append(
             AdoptionAction(kind="backup", target=str(dst), detail=f"Backup {layout.config_path}")
@@ -283,8 +285,9 @@ def _adopt_legacy_host_files(
 ) -> None:
     if legacy_host == layout.host_home:
         return
-    if (legacy_host / "node.json").is_file():
-        copy_file_atomic(legacy_host / "node.json", layout.config_path)
+    legacy_config = resolve_host_config_path(legacy_host)
+    if legacy_config.is_file():
+        copy_file_atomic(legacy_config, layout.config_path)
     legacy_releases = legacy_host / "releases"
     if legacy_releases.is_dir():
         for item in sorted(legacy_releases.iterdir()):

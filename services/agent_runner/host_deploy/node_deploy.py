@@ -310,7 +310,7 @@ class CoreNodeDeployer:
         backup_dir = self.home / "state" / "backups" / release_id
         backup_dir.mkdir(parents=True, exist_ok=True)
         if self.config_path.is_file():
-            _ = shutil.copy2(self.config_path, backup_dir / "node.json")
+            _ = shutil.copy2(self.config_path, backup_dir / self.config_path.name)
         state_dir = self.home / "state"
         managed_births = state_dir / "managed-chat-births.json"
         if managed_births.is_file():
