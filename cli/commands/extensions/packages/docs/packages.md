@@ -5,8 +5,6 @@
 The CLI surface over the [install registry](../../../../../base/packages/extensions/docs/install_registry/install_registry.md). Skill
 installation publishes to the cluster registry before writing its local copy;
 another home can materialize that content without seeing the original source.
-The [two-home test](two-home-chain.md) explains the
-shared-database proof and its concurrency and credential limitations.
 
 `parsers/` owns settings-free builders and handlers; `cli.parsers` composes
 them. `external_skills.py` delegates filesystem, ledger and recovery to
