@@ -15,10 +15,10 @@ in the cluster timezone, which can differ from its UTC date) and the summary;
 emits. The minute rates in the summary are the ones `accounting.py` owns; the shell
 hands them in.
 
-Idempotency has two layers — the slot claim in `schedules/jobs/catchup.py` is
-at-most-once, and the ledger append is keyed by run id — so re-running a window
+Idempotency has two layers — the schedule manager opens at most one run per slot,
+and the ledger append is keyed by run id — so re-running a window
 is a no-op for runs already recorded. A failed reconciliation does not retry
-(the claim stays committed); its message names the manual backfill command and
+(the run settles as it ended); its message names the manual backfill command and
 goes to the report recipient (`MEIVA_CI_USAGE_REPORT_AGENT`, else the agent labelled
 for the P0 lead).
 

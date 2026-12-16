@@ -46,9 +46,8 @@ The scoreboard, alerting policy and the batch's loopback server are described in
 
 ## Where the decisions and the effects live
 
-The schedule polls the clock at least once a minute and fires at its Wednesday 04:00 slot with
-no rest after the batch (`LoopTiming(max_sleep=60.0, rest=0.0)`); the batch itself runs inside
-the claimed slot.
+The schedule manager fires the entry once at its Wednesday 04:00 slot; the batch runs inside that
+one round.
 
 Strict pure modules in `schedules/plans/` decide: `adversarial_cases.py` (the nine cases, their
 files, the audit rules and the ISO week), `adversarial_spawn.py` (the prompts, overlays and

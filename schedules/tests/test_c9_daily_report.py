@@ -11,10 +11,8 @@ from __future__ import annotations
 import json
 import subprocess
 from datetime import UTC, datetime
-from functools import partial
 from pathlib import Path
 
-import psycopg
 import pytest
 
 from base.agents.context import MeivaContext
@@ -27,7 +25,6 @@ from base.telemetry.tests.capture.event_capture import EmittedEvents
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
 from meiva.gateway_client import use_client
 from schedules.jobs.c9_report import C9Report, reconcile_window, report_day
-from schedules.jobs.catchup import Fired, fire_slot_once
 from schedules.plans.c9_window import (
     CiRun,
     MinuteRates,
@@ -37,12 +34,18 @@ from schedules.plans.c9_window import (
 )
 from schedules.plans.directory_plan import ReportRecipient
 from schedules.tests.support.gateway_directory import AgentRowSpec, DirectoryPage, serve_gateway
-from schedules.tests.support.schedule_support import claimed_slots, insert_schedule
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SLOT = datetime(2026, 9, 6, 21, 0, tzinfo=UTC)
 _RATES = MinuteRates(linux_usd=0.006, macos_usd=0.062)
 _LEAD = ReportRecipient("c9-daily-report", "MEIVA_CI_USAGE_REPORT_AGENT", "lead", None)
+
+
+# meiva:note
+# The shell never opens the database: a schedule on the host runtime has no Postgres to lend, so
+# the inputs hand it a database that fails the test if anything asks for one.
+def _no_database() -> Database:
+    raise AssertionError("this schedule must not open the database")
 
 
 def test_manifest_declares_c9_daily_report_schedule() -> None:
@@ -190,9 +193,7 @@ def test_the_slots_window_is_reconciled_into_the_ledger(tmp_path: Path) -> None:
     assert json.loads(row)["task_id"] == 42
 
 
-def test_a_failed_reconciliation_wakes_the_p0_lead_and_the_claim_stays(
-    db_conn: psycopg.Connection,
-    database: Database,
+def test_a_failed_reconciliation_wakes_the_p0_lead(
     machine_identity: MachineIdentityReader,
     emitted_events: EmittedEvents,
     sdk_environment: MeivaContext,
@@ -202,34 +203,17 @@ def test_a_failed_reconciliation_wakes_the_p0_lead_and_the_claim_stays(
     commands.on(("gh", "api"), Reply(stderr="gh api down", returncode=1), repeat=True)
     job = _job(tmp_path, commands)
     inputs = ScheduleInputs(
-        lambda: database,
+        _no_database,
         emitted_events.producer,
         LoadedCommit(_REPO_ROOT, None),
         machine=machine_identity,
         home=tmp_path / ".meiva",
     )
-    schedule_id = insert_schedule(db_conn, name="c9-failure", created_at=_SLOT)
     pages = (DirectoryPage("lead", None, (AgentRowSpec(17, "lead", "idling"),), None),)
 
     with serve_gateway(pages) as gateway, gateway.client() as client, use_client(client):
-        fired = fire_slot_once(
-            database,
-            _SLOT,
-            None,
-            schedule_id=schedule_id,
-            fire=partial(report_day, job=job, inputs=inputs),
-        )
-        retried = fire_slot_once(
-            database,
-            _SLOT,
-            None,
-            schedule_id=schedule_id,
-            fire=partial(report_day, job=job, inputs=inputs),
-        )
+        report_day(_SLOT, None, job=job, inputs=inputs)
 
-    assert fired == Fired(_SLOT, None)
-    assert retried is None
-    assert claimed_slots(db_conn, schedule_id) == [_SLOT]
     [message] = [request for request in gateway.requests if request.path.endswith("/messages")]
     assert message.path == "/api/agents/17/messages"
     content = str(message.body["content"])

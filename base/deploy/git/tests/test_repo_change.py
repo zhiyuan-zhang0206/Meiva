@@ -73,7 +73,7 @@ def test_a_test_under_a_doc_root_is_code(path: str) -> None:
     "path",
     [
         "schedules/qa-keepalive-schedule.py",
-        "schedules/jobs/catchup.py",
+        "schedules/jobs/debt_sweep.py",
         "schedules/docs/entry-composition.md",
     ],
 )

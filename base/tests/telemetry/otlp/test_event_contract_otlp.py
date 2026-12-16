@@ -83,25 +83,3 @@ def test_state_alert_gauges_payload_and_metric_dispositions() -> None:
     )
     for field in ("stalled", "process_lost", "convergence_abandoned"):
         assert METRIC_DISPOSITION["schedule_manager_state"][field] == "gauge", field
-
-
-def test_runtime_invariant_watch_round_counts_rounds() -> None:
-    from base.events.contract import payload_keys
-    from base.telemetry.otlp.telemetry_otlp import METRIC_DISPOSITION
-
-    keys = payload_keys("runtime_invariant_watch_round") or ()
-    for field in (
-        "rounds",
-        "confirmed_i4_count",
-        "confirmed_i6a_count",
-        "confirmed_i6b_count",
-        "confirmed_i7_count",
-    ):
-        assert field in keys
-    assert METRIC_DISPOSITION["runtime_invariant_watch_round"] == {
-        "rounds": "counter",
-        "confirmed_i4_count": "gauge",
-        "confirmed_i6a_count": "gauge",
-        "confirmed_i6b_count": "gauge",
-        "confirmed_i7_count": "gauge",
-    }

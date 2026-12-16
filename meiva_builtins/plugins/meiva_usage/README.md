@@ -52,6 +52,10 @@ The schedule script executes `run_from_schedule(MEIVA_SCHEDULE_INPUTS, collector
   gateway checkouts as well as split agent-runners that receive `MEIVA_PLUGIN_CLUSTER_CONFIG`
   via `GET /api/bootstrap`.
 - **Machine attribution**: Passes the current machine identity to `refresh_collector_once`.
+- **Card store (`card_store.py`)**: The cycle reads a card's cached reading and writes the card it
+  settled on through a `CardStore`; the schedule entry hands it `PluginStatsCards`, the
+  `plugin_stats` rows of the database it lent. The tests hand it an in-memory store, so the
+  hysteresis and rate-limit decisions run without a database.
 - **Telemetry binding**: Binds the runner's event pipeline for the round
   (`init_gateway_process`, process name `schedule-runner`) and stamps `schedule_id` from
   `MEIVA_SCHEDULE_ID` on its cycle event; a bind failure is reported without preventing the

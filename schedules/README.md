@@ -30,7 +30,6 @@ directory. The manifest is the single expression of the built-in policy
 |----------|---------|-------|---------|
 | `c9-daily-report` | cron `0 5 * * *` | product | **enabled** |
 | `debt-sweep-daily` | cron `30 6 * * *` | product | **enabled** |
-| `runtime-invariant-watch` | cron `*/5 * * * *` | product | **enabled** |
 | `adversarial-eval-weekly` | cron `0 4 * * 3` | product | **enabled** |
 | `memory-arbiter` | cron `0 4,7 * * *` | product | **enabled** |
 | `self-evolution-daily` | cron `0 0 * * *` | product | **enabled** |
@@ -42,30 +41,6 @@ directory. The manifest is the single expression of the built-in policy
 | `sched-dry-import-weekly` | cron `0 9 * * 1` | operator | disabled |
 | `log-cred-mask-monthly` | cron `0 10 15 * *` | operator | disabled |
 | `qa-keepalive` | every 600 s | operator | disabled |
-| `agent-watch` | cron `*/10 * * * *` | operator | disabled |
-
-`runtime-invariant-watch` checks the Runtime Protocol production invariants
-every five minutes against PostgreSQL: inactive agents holding an unclosed
-`turn_opened` past the idle grace (`I4`), pending or terminal-without-publication
-effects (`I6a`), active streams whose `last_seq` stayed flat while
-`last_active_at` advanced (`I6b`, using a two-phase watermark so seal-before-stamp
-ordering never false-alarms), and streams whose `epoch` lags behind the
-agent's latest `agent_harness_epochs` row after a turn ran or was admitted
-(`I7`). One rule governs every round (no special baseline path): any live
-violation observed for `MEIVA_RUNTIME_INVARIANT_WATCH_CONFIRM_ROUNDS` (default 2)
-consecutive rounds is confirmed and delivered at-least-once as one
-per-invariant-sectioned aggregated message per recipient
-(`MEIVA_RUNTIME_INVARIANT_LEAD_AGENT` and `MEIVA_RUNTIME_INVARIANT_OPS_AGENT`),
-recording each attempt before sending and marking delivered only after send
-succeeds. Failed deliveries keep retrying on subsequent rounds until they succeed;
-hitting `MEIVA_RUNTIME_INVARIANT_WATCH_MAX_DELIVERY_ATTEMPTS` emits a one-shot
-`runtime_invariant_delivery_exhausted` error event. Missing or corrupt state files
-emit `runtime_invariant_state_reset` (`info` for missing, `warning` for corrupt)
-and stamp the reset timestamp onto the next alert message. `--once` runs in read-only dry-run mode
-(prints counts and findings only, no messages, events, or state writes). Each
-round emits `runtime_invariant_watch_round`, whose `rounds` counter drives
-`meiva-ops-runtime-invariant-silent` (`[10m]`, `for: 10m`) and whose
-`confirmed_*_count` gauges drive `meiva-ops-runtime-invariant-violated`.
 
 `attention-report` sends the user's attention over the past hour (switches between agents,
 glances, looks without a message, time in quiet hours), the switch counts of the last 5 hours and 7 days and their
@@ -105,14 +80,11 @@ and requires both an explicit `MEIVA_TIMEZONE` and at least one recipient; see [
 - **operator** schedules (cluster-operator tooling) ship with the product but
   start **disabled**: they exist so they are discoverable, and start only when
   the operator enables them.
-- `agent-watch` (#5594) is an operator schedule for one problem: a duty that
-  stops taking its rounds looks like a duty with nothing to report. Every ten
-  minutes it reads the signals a stopped duty leaves behind — no live shell
-  session, no real turn for longer than its cadence allows, a schedule the
-  agent owns that stopped firing on its own cadence — and climbs one ladder:
-  wake the agent (the cheapest rebuild), tell the P0 lead with the raw values,
-  then ask for the user. A reading the host cannot take is carried as `blind`
-  and never counted as healthy. The sentinel skips a duty if its agent row is absent.
+
+The `runtime-invariant-watch` and `agent-watch` schedules were retired: every signal they judged
+lived in PostgreSQL tables (Runtime Protocol turn, effect and stream rows; `agents_meta`, shell
+TTLs and the schedule fire log) that the host runtime does not keep, so on a host-runtime node
+they had nothing to read.
 
 Built-in slots sit in the off-peak trough: the cluster workday peaks at
 09:00-12:00 and 14:00-18:00 cluster time, so every daily and weekly fire lands

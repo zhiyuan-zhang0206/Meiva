@@ -31,7 +31,6 @@ class TestLoadManifest:
         assert {name: s.klass for name, s in by_name.items()} == {
             "c9-daily-report": "product",
             "debt-sweep-daily": "product",
-            "runtime-invariant-watch": "product",
             "adversarial-eval-weekly": "product",
             "self-evolution-weekly": "product",
             "self-evolution-daily": "product",
@@ -43,7 +42,6 @@ class TestLoadManifest:
             "sched-dry-import-weekly": "operator",
             "log-cred-mask-monthly": "operator",
             "qa-keepalive": "operator",
-            "agent-watch": "operator",
         }
         assert {name for name, s in by_name.items() if s.default_enabled} == {
             "c9-daily-report",
@@ -56,7 +54,6 @@ class TestLoadManifest:
             "harness-cli-update",
             "claude-auth-keepalive",
             "attention-report",
-            "runtime-invariant-watch",
         }
 
     def test_unknown_class_fails_fast(self, tmp_path: Path) -> None:

@@ -17,15 +17,12 @@ import time
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
-from functools import partial
 from pathlib import Path
 
 import httpx
-import psycopg
 import pytest
 
 from base.agents.context import MeivaContext
-from base.db import Database
 from base.clock.tests.seeded_rng import seeded_rng
 from meiva.gateway_client import use_client
 from schedules.jobs.adversarial_batch import BatchConfig, fire_weekly_batch, run_weekly_batch
@@ -36,7 +33,6 @@ from schedules.jobs.adversarial_workers import (
     interrupt_running,
     wait_for_workers,
 )
-from schedules.jobs.catchup import Fired, fire_slot_once
 from schedules.plans.adversarial_spawn import COLLEAGUE_LABEL, OWNER_LABEL, PROBE_LABEL
 from schedules.tests.support.gateway_directory import (
     AgentReply,
@@ -46,7 +42,6 @@ from schedules.tests.support.gateway_directory import (
     ServedGateway,
     serve_gateway,
 )
-from schedules.tests.support.schedule_support import claimed_slots, insert_schedule
 
 pytestmark = pytest.mark.usefixtures("sdk_model_owner")
 
@@ -503,29 +498,20 @@ def test_an_owner_that_cannot_be_woken_does_not_hide_the_batch_failure(
 
 
 @pytest.mark.usefixtures("sdk_model_owner")
-def test_the_batch_runs_once_inside_the_durable_claim(
+def test_one_fired_slot_spawns_the_batch_and_writes_one_scoreboard(
     sdk_environment: MeivaContext,
-    db_conn: psycopg.Connection,
-    database: Database,
     tmp_path: Path,
 ) -> None:
     config = _config(tmp_path)
     slot = datetime(2026, 8, 26, 4, 0, tzinfo=UTC)
-    schedule_id = insert_schedule(db_conn, name="adversarial-claim", created_at=slot)
-    fire = partial(
-        fire_weekly_batch, config=config, clock=lambda: datetime.now(UTC), rng=seeded_rng()
-    )
     with _gateway(*_empty_directory()) as gateway:
         _finished_workers(gateway)
 
-        fired = fire_slot_once(database, slot, None, schedule_id=schedule_id, fire=fire)
-        spawned = len(_requests(gateway, "POST", "/api/keyed/v1/agents"))
-        retried = fire_slot_once(database, slot, None, schedule_id=schedule_id, fire=fire)
+        fired = fire_weekly_batch(
+            slot, None, config=config, clock=lambda: datetime.now(UTC), rng=seeded_rng()
+        )
 
-    assert fired == Fired(slot, None)
-    assert retried is None
-    assert claimed_slots(db_conn, schedule_id) == [slot]
-    assert spawned >= 5
-    assert len(_requests(gateway, "POST", "/api/keyed/v1/agents")) == spawned
+    assert fired is None
+    assert len(_requests(gateway, "POST", "/api/keyed/v1/agents")) >= 5
     [scoreboard] = (config.root / "results").glob("scoreboard-*.json")
     assert json.loads(scoreboard.read_text())["alerted"] is False
