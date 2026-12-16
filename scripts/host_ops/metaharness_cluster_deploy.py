@@ -56,6 +56,22 @@ _SCHEDULES_GET_RULE = 'RewriteRule "^(/api/schedules(?:/(?:item|runs|logs))?)$"'
 _SCHEDULES_POST_RULE = 'RewriteRule "^(/api/schedules/(?:start|stop|run-now|delete))$"'
 _ATTENTION_POST_RULE = 'RewriteRule "^(/api/attention/focus)$"'
 _API_REVERSE = "ProxyPassReverse /api http://127.0.0.1:8280/api"
+_API_PREFIXES = (
+    'RewriteRule "^(/api/node/',
+    'RewriteRule "^/api/node/',
+    'RewriteRule "^(/api/',
+    'RewriteRule "^/api/',
+)
+_AUTH_POST_PREFIXES = (
+    'RewriteRule "^(/api/node/auth/(?:login|logout))',
+    'RewriteRule "^(/api/auth/(?:login|logout))',
+)
+_ROSTER_PREFIXES = (
+    'RewriteRule "^(/api/node/chat/live/agents)',
+    'RewriteRule "^(/api/chat/live/agents)',
+)
+_LEGACY_PREFIX_END = re.compile(r'/api/node(?=$|\s|["()])')
+_VHOST_BLOCK = re.compile(r"(<VirtualHost\b.*?</VirtualHost>)", re.DOTALL)
 _SERVICES = {"host": 18281, "host_peer": 18282, "gateway": 8280, "web": 8290}
 _PROBES = (
     *((port, "/healthz", 200) for port in (18281, 18282)),
@@ -82,26 +98,19 @@ def _normalize_api_prefix(line: str, directive: str) -> str:
         ("RewriteRule ", "RewriteCond ", "<LocationMatch ", "ProxyPassReverse ")
     ):
         return line
-    updated = _UUID_ALTERNATION.sub(UUID7, line)
-    updated = updated.replace("/api/node/", "/api/")
-    return (
-        updated.replace("/api/node ", "/api ")
-        .replace('"/api/node"', '"/api"')
-        .replace("/api/node(", "/api(")
+    updated = _UUID_ALTERNATION.sub(UUID7, line).replace("/api/node/", "/api/")
+    return _LEGACY_PREFIX_END.sub("/api", updated)
+
+
+def _normalize_non_api_section(section: str) -> str:
+    return "".join(
+        _normalize_api_prefix(line, line.lstrip()) for line in section.splitlines(keepends=True)
     )
 
 
-def render_httpd_conf(config: str) -> str:
-    lines = config.splitlines(keepends=True)
-    api_prefixes = (
-        'RewriteRule "^(/api/node/',
-        'RewriteRule "^/api/node/',
-        'RewriteRule "^(/api/',
-        'RewriteRule "^/api/',
-    )
-    if not any(line.lstrip().startswith(api_prefixes) for line in lines):
-        raise ValueError("expected MetaHarness Node RewriteRule directives")
-    normalized = config.replace("/api/node/", "/api/").replace("/api/node ", "/api ")
+def _render_httpd_section(section: str) -> str:
+    lines = section.splitlines(keepends=True)
+    normalized = _LEGACY_PREFIX_END.sub("/api", section.replace("/api/node/", "/api/"))
     rendered: list[str] = []
     post_additions = [
         rule for rule in (_SCHEDULES_POST_RULE, _ATTENTION_POST_RULE) if rule not in normalized
@@ -119,22 +128,14 @@ def render_httpd_conf(config: str) -> str:
         )
         if rule not in normalized
     ]
-    auth_post_prefixes = (
-        'RewriteRule "^(/api/node/auth/(?:login|logout))',
-        'RewriteRule "^(/api/auth/(?:login|logout))',
-    )
-    roster_prefixes = (
-        'RewriteRule "^(/api/node/chat/live/agents)',
-        'RewriteRule "^(/api/chat/live/agents)',
-    )
     for line in lines:
         directive = line.lstrip()
         indent = line[: len(line) - len(directive)]
         newline = "\r\n" if line.endswith("\r\n") else "\n"
-        if directive.startswith(auth_post_prefixes):
+        if directive.startswith(_AUTH_POST_PREFIXES):
             rendered.extend(_method_rules(post_additions, rendered, indent, newline, "POST"))
             post_additions.clear()
-        if directive.startswith(roster_prefixes):
+        if directive.startswith(_ROSTER_PREFIXES):
             rendered.extend(_method_rules(get_additions, rendered, indent, newline, "GET"))
             get_additions.clear()
         if (
@@ -149,6 +150,23 @@ def render_httpd_conf(config: str) -> str:
     if post_additions:
         raise ValueError("expected a RewriteRule for the Node auth login/logout")
     return "".join(rendered)
+
+
+def render_httpd_conf(config: str) -> str:
+    """Normalize Node API prefixes and append missing proxy rules per VirtualHost."""
+    if not any(line.lstrip().startswith(_API_PREFIXES) for line in config.splitlines()):
+        raise ValueError("expected MetaHarness Node RewriteRule directives")
+    if "<VirtualHost" not in config:
+        return _render_httpd_section(config)
+    rendered_parts: list[str] = []
+    for part in _VHOST_BLOCK.split(config):
+        if part.startswith("<VirtualHost") and any(
+            line.lstrip().startswith(_API_PREFIXES) for line in part.splitlines()
+        ):
+            rendered_parts.append(_render_httpd_section(part))
+        else:
+            rendered_parts.append(_normalize_non_api_section(part))
+    return "".join(rendered_parts)
 
 
 def _method_rules(
