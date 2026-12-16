@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
-from cli.fleet_update.plan.release_target import (
+from scripts.host_ops.release.release_target import (
     ChannelPointer,
     ReleaseCertificate,
     TargetRequest,

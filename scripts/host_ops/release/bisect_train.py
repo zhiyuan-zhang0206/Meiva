@@ -27,7 +27,6 @@ if sys.path[:1] != [str(_REPO_ROOT)]:
 
 # meiva:link scripts/docs/scripts.md
 from base.host.boundary.options import attribute, options  # noqa: E402
-from cli.fleet_update.plan.release_target import Channel, parse_release_tag  # noqa: E402
 from scripts.host_ops.release.git_tags import (  # noqa: E402
     git_run,
     is_ancestor,
@@ -36,6 +35,7 @@ from scripts.host_ops.release.git_tags import (  # noqa: E402
     read_verified_channel,
     resolved_commit,
 )
+from scripts.host_ops.release.release_target import Channel, parse_release_tag  # noqa: E402
 
 _FIRST_BAD_RE = re.compile(r"^([0-9a-f]{40}) is the first bad commit$", re.MULTILINE)
 

@@ -25,7 +25,6 @@ _CONSUMERS = (
     "cli/commands/lifecycle/stop/",
     "cli/commands/probe.py",
     "cli/database/",
-    "cli/fleet_update/",
     "cli/parsers/",
     "cli/startup/",
     "base/agents/",
@@ -115,7 +114,7 @@ def test_a_path_that_can_reach_the_stack_is_a_restart_reason(path: str) -> None:
     [
         "ui/web/src/app/home-view.tsx",
         "agent/graph/exec/output.py",
-        "cli/fleet_update/down.py",
+        "cli/commands/jobs/heartbeats.py",
         "schedules/jobs/debt_sweep.py",
         "migrations/2026/11/02/x.sql",
         "docs/conventions/runbook.md",

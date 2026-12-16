@@ -3,7 +3,7 @@
 # (`vYYYY.MM.DD.HHMMSS` and `-hf<N>`), the Git-native `meiva-release/v1` tag annotation
 # certificate, the `channel/stable` and `channel/latest` moving pointers, and the two
 # target-resolution modes (`--channel stable|latest` and `--track-branch <branch>`).
-# Values in, decisions out: stdlib only, no repository or network reads.
+# Values in, decisions out: no repository or network reads.
 # meiva:link docs/conventions/engineering/host-versioning.md
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Literal, TypeGuard
 
-from ..untyped import object_of
+from base.host.boundary.untyped import object_of
 
 CERTIFICATE_SCHEMA = "meiva-release/v1"
 CHANNEL_SCHEMA = "meiva-channel/v1"

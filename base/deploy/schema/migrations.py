@@ -244,8 +244,8 @@ def check_schema_version(
         if missing:
             detail += f"; and is missing {len(missing)}: {sorted(missing)} (divergent)"
         raise CodeBehindSchema(
-            f"Schema ahead of code: {detail}. Update this checkout to the cluster's "
-            "commit (`meiva update`) and start it again."
+            f"Schema ahead of code: {detail}. Check this checkout out at the cluster's "
+            "commit and start it again."
         )
     if missing:
         raise SchemaVersionMismatch(

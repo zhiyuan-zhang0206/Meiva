@@ -12,7 +12,6 @@
 # One module per domain:
 #
 # - ``host`` — init/start/stop/restart/status/converge/firewall
-# - ``update`` — whole-cluster source-mode rollout over SSH (run/down/up)
 # - ``observability`` (alias ``obs``)
 # - ``query`` — the read-only cluster queries (events, metrics, stats, tasks)
 # - ``cluster`` — the whole-cluster verbs
@@ -62,7 +61,6 @@ from cli.parsers.query import (
     add_metrics_parser,
     add_stats_parser,
 )
-from cli.parsers.update import add_update_parser
 
 __all__ = ["build_parser", "command_options", "node_connection", "parse_args"]
 
@@ -84,7 +82,6 @@ def build_parser(
     add_start_parser(sub, retained_children=retained_children)
     add_stop_parser(sub, retained_children=retained_children)
     add_restart_parser(sub, retained_children=retained_children)
-    add_update_parser(sub)
     add_status_parser(sub)
     add_pty_parser(sub)
     add_harness_parser(sub)

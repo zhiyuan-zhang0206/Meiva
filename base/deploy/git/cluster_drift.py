@@ -100,7 +100,7 @@ def prod_source_branch_drift(home: Path, *, host: Host) -> str | None:
     The prod source must sit on reviewed `main`. A non-`main` branch means an
     agent developed in the prod tree (a `git checkout -b` there instead of a
     `git worktree`), putting un-reviewed code on the running host. A detached
-    HEAD is the source-mode release state — fleet_update materializes every
+    HEAD is the source-mode release state — a release materializes every
     checkout as `--detach NEW` — so consumers treat it as the designed steady
     state, not drift, and report it as the literal branch `"HEAD"`.
     """

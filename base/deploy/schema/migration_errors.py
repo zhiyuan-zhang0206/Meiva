@@ -13,8 +13,8 @@ class SchemaVersionMismatch(MigrationError):  # noqa: N818 — "state descriptio
 
 # meiva:note
 # DB has applied migrations this checkout does not carry — local code is stale; the central DB
-# has already been migrated. Multi-machine: an agent-runner missed the fleet update while offline;
-# on coming online, local code is still on the old SHA. Update its checkout (`meiva update`).
+# has already been migrated. Multi-machine: an agent-runner missed an update while offline; on
+# coming online, local code is still on the old SHA. Check its checkout out at the cluster's commit.
 class CodeBehindSchema(MigrationError):  # noqa: N818
     pass
 

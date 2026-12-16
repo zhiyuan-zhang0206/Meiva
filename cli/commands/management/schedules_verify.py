@@ -149,9 +149,7 @@ _ROW_LIST = TypeAdapter(list[tuple[int, str, str]])
 # All schedules as (id, name, script) — stopped rows included, ordered by id.
 #
 # Read through the gateway: the list route names every row, the per-id route carries the script.
-# The sweep needs a reachable gateway; a refused or failed call is the tool-error path. The fleet
-# update ships its caller (`schedules_verify_read_rows.py`) to hosts, which finds this function by
-# name and reads its parameters: keep both stable across the generations that program supports.
+# The sweep needs a reachable gateway; a refused or failed call is the tool-error path.
 def read_schedule_rows(access: GatewayAccess) -> list[tuple[int, str, str]]:
     headers = gateway_auth_headers(access)
     schedules = f"{gateway_api_base(access.gateway_url)}/api/schedules"

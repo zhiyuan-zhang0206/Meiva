@@ -23,16 +23,16 @@ if sys.path[:1] != [str(_REPO_ROOT)]:
 
 # meiva:link scripts/docs/scripts.md
 from base.host.boundary.options import options  # noqa: E402
-from cli.fleet_update.plan.release_target import (  # noqa: E402
-    ChannelPointer,
-    format_tag_message,
-    parse_release_tag,
-)
 from scripts.host_ops.release.git_tags import (  # noqa: E402
     append_github_output,
     parse_utc_timestamp,
     read_verified_certificate,
     write_annotated_tag,
+)
+from scripts.host_ops.release.release_target import (  # noqa: E402
+    ChannelPointer,
+    format_tag_message,
+    parse_release_tag,
 )
 
 

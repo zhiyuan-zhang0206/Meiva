@@ -7,11 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from cli.fleet_update.plan.release_target import (
+from scripts.host_ops.release import base as release_base
+from scripts.host_ops.release.release_target import (
     ReleaseCertificate,
     format_tag_message,
 )
-from scripts.host_ops.release import base as release_base
 
 
 def _cert(

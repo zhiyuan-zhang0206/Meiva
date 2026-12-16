@@ -3,11 +3,9 @@
 #
 # `meiva start` over a live root refuses when the requested launch differs from the running one
 # (`root_driver.admit_live_start`), and that refusal comes only after a window has stopped every
-# service and switched the checkout. A fleet update that keeps the root (`--keep-shell-sessions`
-# or a kept service) therefore runs this module from a throwaway worktree of the target commit,
-# before anything stops, to learn the verdict while the cluster still serves. It is a read: it
+# service and switched the checkout. Running this module from a throwaway worktree of the target
+# commit, before anything stops, learns the verdict while the cluster still serves. It is a read: it
 # asks the root for its status and builds the manifest a start would request, and changes nothing.
-# meiva:link cli/docs/fleet-update-window/fleet-update-window.md
 
 from __future__ import annotations
 

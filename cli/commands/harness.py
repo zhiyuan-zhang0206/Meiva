@@ -97,8 +97,7 @@ def _default_opener() -> AttachmentOpener:
 
 # meiva:note
 # `meiva harness verify-sessions`: exit 1, naming each file, while a session record of this
-# home is in a layout the code cannot read. `meiva update up` runs it on every host after the
-# start; the cure is `meiva converge`.
+# home is in a layout the code cannot read; the cure is `meiva converge`.
 # meiva:link base/lm/harness/docs/session-identity.md
 def cmd_harness_verify_sessions(*, home: Path) -> int:
     from base import paths
