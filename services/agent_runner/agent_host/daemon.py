@@ -61,7 +61,6 @@ import psycopg
 from psycopg_pool import AsyncConnectionPool
 
 from agent.execution.parent_facts import ParentFacts
-from agent.llm import execute_code
 from agent.ownership.boot_recovery import recover_interrupted_turns_at_start
 from base.agents.context.clients import ClientSet
 from base.api_contracts.usage import ScheduledUsageReceipt
@@ -101,10 +100,6 @@ from meiva import skills as meiva_skills
 from meiva.boot import clients_over, process_disable_entries
 from meiva.sdk_surface import process_context
 from meiva.sdk_surface.installation import Installation
-from services.agent_runner.understanding.chunk_consumer import (
-    DEFAULT_STARTUP_DELAY_SECONDS,
-    understanding_loop_forever,
-)
 
 from ...pidfile import acquire_pidfile, pidfile_holds_daemon
 from .dispatcher import InboundWakeDispatcher, TurnScheduler
@@ -265,6 +260,7 @@ def background_loops(
     regression that dropped it must turn a test red rather than silently reopen
     the gap. `run` starts them in one `TaskGroup`.
     """
+    del control_pool, db, installation, config, rng
     return {
         "plugins_watch": watch_plugins_for_restart(
             plugins_root, interval_s=PLUGINS_POLL_INTERVAL_S, home=home
@@ -272,18 +268,6 @@ def background_loops(
         "stdout_log_rotate": rotate_stdout_log_forever(stdout_log),
         "exec_memory_guard": run_memory_guard_forever(host_log, os.getpid(), relief_floor_bytes()),
         "event_loop_delay": report_event_loop_delay(clock, probe_timeout_s=PROBE_TIMEOUT_S),
-        "understanding_chunks": understanding_loop_forever(
-            control_pool,
-            db,
-            [execute_code],
-            catalog=installation.require_catalog(),
-            keys=installation.require_provider_keys(),
-            llm_override=config.view.lm.llm_override,
-            config=config,
-            clock=clock,
-            rng=rng,
-            startup_delay_seconds=DEFAULT_STARTUP_DELAY_SECONDS,
-        ),
     }
 
 

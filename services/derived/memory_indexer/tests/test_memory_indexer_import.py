@@ -13,7 +13,6 @@ _PROBE = Path(__file__).with_name("child_daemon_import.py")
 _BACKEND_PREFIX = "services.derived.memory_indexer.backends."
 _CONCRETE_BACKENDS = {
     f"{_BACKEND_PREFIX}numpy",
-    f"{_BACKEND_PREFIX}pgvector",
 }
 
 

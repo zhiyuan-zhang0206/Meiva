@@ -94,7 +94,6 @@ _ENTRIES = [
     ("scripts/structure/platform_lane_coverage.py", None),
     ("scripts/structure/skip_sites.py", None),
     ("scripts/structure/tests_location.py", None),
-    ("scripts/verify/understanding_replay.py", None),
     (
         "services/supervision/meiva_root/__main__.py",
         "services/supervision/meiva_root/daemon.py",

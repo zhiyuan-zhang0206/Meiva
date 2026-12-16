@@ -36,7 +36,6 @@ def test_dispatcher_owns_all_agent_host_background_loops(
             "stdout_log_rotate",
             "exec_memory_guard",
             "event_loop_delay",
-            "understanding_chunks",
         }
     finally:
         for loop in loops.values():
