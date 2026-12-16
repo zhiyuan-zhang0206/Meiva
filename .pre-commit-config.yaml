@@ -370,6 +370,17 @@ repos:
         language: system
         stages: [manual]
 
+      # Ban MetaHarness domain `owner` identifiers repo-wide — host, wire, SQLite,
+      # and CLI/SDK layers use `host` terminology instead. Frozen historical
+      # paths are exempt; legitimate migration / v1 placement / rejection tests
+      # opt out with `# domain-owner-ok: <reason>`. See
+      # scripts/content_lint/lint_no_domain_owner.py header.
+      - id: lint-no-domain-owner
+        name: lint no domain owner identifiers (repo-wide)
+        entry: .venv/bin/python scripts/content_lint/lint_no_domain_owner.py --only
+        language: system
+        stages: [manual]
+
       # The root supervisor's own code (services/supervision/meiva_root/) must stay free of
       # permission-domain and macOS-specific symbols — the privileged helper
       # program is a separate codebase by design (ruling 2026-09-12), and this

@@ -36,7 +36,7 @@ INBOUND_BODY = json.dumps(
         "routed_generation": 0,
         "operation_key": "once",
         "kind": "chat",
-        "content": "owner-local inbox",
+        "content": "host-local inbox",
     }
 ).encode()
 
@@ -122,7 +122,7 @@ async def run(home: Path) -> None:
                     _ = sys.stdout.write(f"{port}\n")
                     _ = sys.stdout.flush()
                 case _:
-                    raise AssertionError("owner-local fixture did not bind an IPv4 socket")
+                    raise AssertionError("host-local fixture did not bind an IPv4 socket")
             _ = await asyncio.to_thread(sys.stdin.buffer.readline)
         finally:
             await stop_health_server(server)

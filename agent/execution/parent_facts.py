@@ -7,7 +7,7 @@ from base.agents.context.browser_identity import BrowserAuthority
 
 
 @dataclass(frozen=True)
-class OwnerExecAttachment:
+class HostExecAttachment:
     socket: Path
     register: Callable[[int], AbstractContextManager[None]]
 
@@ -20,4 +20,4 @@ class ParentFacts:
     source_root: Path | None
     editable_roots: tuple[Path, ...]
     browser_authority: BrowserAuthority | None = None
-    owner_sdk: OwnerExecAttachment | None = None
+    host_sdk: HostExecAttachment | None = None

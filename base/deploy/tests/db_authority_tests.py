@@ -228,8 +228,8 @@ def _reset(instance: Instance, database: str) -> None:
     with instance.admin("postgres") as conn:
         prepared = conn.execute("SELECT gid, database FROM pg_prepared_xacts").fetchall()
         for gid, name in prepared:
-            with instance.admin(name) as owner_db:
-                owner_db.execute(sql.SQL("ROLLBACK PREPARED {}").format(sql.Literal(gid)))
+            with instance.admin(name) as admin_conn:
+                admin_conn.execute(sql.SQL("ROLLBACK PREPARED {}").format(sql.Literal(gid)))
         conn.execute(
             "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity"
             " WHERE pid <> pg_backend_pid() AND usesysid IS NOT NULL"

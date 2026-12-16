@@ -194,7 +194,7 @@ class HostHarnessAdapter:
         config = self._configs[inbound.receipt.agent]
         _require_managed_subscription(config)
         if config.harness is Harness.MEIVA:
-            raise HostTurnNotSubmittedError("No owner-local record verifier for this harness")
+            raise HostTurnNotSubmittedError("No host-local record verifier for this harness")
         resume, handoff_context = await self._prepare_resume(request, config)
         if self._register_tools is not None:
             config = replace(config, tools=self._register_tools(request, config))

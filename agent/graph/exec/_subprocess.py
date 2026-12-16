@@ -270,7 +270,7 @@ async def _run_local_child(
                 exc=exc,
             )
 
-        attachment = parent.owner_sdk
+        attachment = parent.host_sdk
         with contextlib.nullcontext() if attachment is None else attachment.register(proc.pid):
             leader = psutil.Process(proc.pid)
             reader = ExecOutputPipe(proc, stream, timers)
@@ -361,7 +361,7 @@ async def run_in_subprocess(
     parent = replace(parent, environ=env)
     try:
         outcome = None
-        if parent.owner_sdk is None:
+        if parent.host_sdk is None:
             outcome = await run_via_exec_host(
                 exec_dir=exec_dir,
                 parent=parent,

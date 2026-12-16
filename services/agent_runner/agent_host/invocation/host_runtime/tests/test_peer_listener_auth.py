@@ -203,10 +203,12 @@ def test_host_boot_mount_requires_host_local_prefix(
     try:
         mounted = boot.mount(held, local_node="mini", darwin=False)
         assert mounted["POST", "/host-local/direct"] is _ok
+        # domain-owner-ok: verifies removed legacy /owner-local/ route is not mounted
         assert ("POST", "/owner-local/direct") not in mounted
     finally:
         held.close()
 
+    # domain-owner-ok: verifies removed legacy /owner-local/ route is rejected
     for bad_path in ("/bad/ping", "/owner-local/ping"):
         bad_home = tmp_path / bad_path.strip("/").replace("/", "-")
         (bad_home / "state" / "agents" / str(AGENT)).mkdir(parents=True)
@@ -276,6 +278,7 @@ async def test_local_routes_and_status_routes_serve_host_local_only(tmp_path: Pa
         "operator-scoped",
     ):
         assert ("POST", f"/host-local/{suffix}") in route_map
+        # domain-owner-ok: verifies removed legacy /owner-local/ routes are not registered
         assert ("POST", f"/owner-local/{suffix}") not in route_map
 
     roster_host = await route_map["POST", "/host-local/roster"](b"{}")
@@ -320,6 +323,7 @@ async def test_status_routes_and_operator_wire_serve_host_local_only(tmp_path: P
         generation=0,
         actions=("workspace_document", "workspace_files"),
     )
+    # domain-owner-ok: verifies removed legacy owner-doc: prefix is rejected
     assert not permits_operator_payload(
         grant, "workspace_files", {"source_item_id": f"owner-doc:{AGENT}:0:to-user"}
     )
@@ -378,6 +382,7 @@ async def test_peer_listener_serves_host_local_routes_only(
             resp = await client.post(f"http://127.0.0.1:{port}/host-local/host-sync", content=b"{}")
             assert resp.status_code == 200
             assert resp.json()["host"] == "mini"
+            # domain-owner-ok: verifies removed legacy /owner-local/ peer routes return 404
             for legacy in ("/owner-local/status-peer", "/owner-local/host-sync"):
                 resp = await client.post(f"http://127.0.0.1:{port}{legacy}", content=b"{}")
                 assert resp.status_code == 404

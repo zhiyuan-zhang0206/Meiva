@@ -1,4 +1,4 @@
-# meiva:link services/agent_runner/agent_host/lifecycle/docs/owner-local.md
+# meiva:link services/agent_runner/agent_host/lifecycle/docs/host-local.md
 
 from collections.abc import Callable
 from dataclasses import replace

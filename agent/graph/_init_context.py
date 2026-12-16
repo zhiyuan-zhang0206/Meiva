@@ -94,7 +94,7 @@ async def init_context_node(
                 goto=reset.resume,
             )
 
-        # An eval has no admitted inbox or standing context. An owner-local
+        # An eval has no admitted inbox or standing context. A host-local
         # inbox still establishes the ordinary native head with its owner facts.
         notes = context_notes(ctx.plugin_registry(), ctx) if standing else []
         logger.info(

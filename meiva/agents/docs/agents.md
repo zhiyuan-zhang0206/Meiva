@@ -38,7 +38,7 @@ collaboration roster. A status or last-message error can indicate an unavailable
 `get_last_message` returns the latest verified committed reply on the Host
 runtime. When using `interrupt` across an uncertain response, retain the same
 `operation_key` to confirm the original stop and reason. See the
-[Host collaboration contract](../../../services/agent_runner/agent_host/lifecycle/docs/owner-local.md#agent-collaboration).
+[Host collaboration contract](../../../services/agent_runner/agent_host/lifecycle/docs/host-local.md#agent-collaboration).
 
 ### Data Types
 - `AgentDirectoryPage`: agents (`list[AgentRow]`), next_cursor (exclusive ID cursor, or None at the end)

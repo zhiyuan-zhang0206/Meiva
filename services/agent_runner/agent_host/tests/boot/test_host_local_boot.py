@@ -65,7 +65,7 @@ async def _serve(home: Path) -> AsyncGenerator[httpx.AsyncClient]:
         assert process.returncode == 0, stderr.decode(errors="replace")
 
 
-async def test_owner_ports_reopen_committed_inbox_and_wake(tmp_path: Path) -> None:
+async def test_host_ports_reopen_committed_inbox_and_wake(tmp_path: Path) -> None:
     for agent in (AGENT, OTHER_AGENT):
         (tmp_path / "state" / "agents" / str(agent)).mkdir(parents=True)
     async with _serve(tmp_path) as first:
