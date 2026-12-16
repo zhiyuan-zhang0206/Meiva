@@ -1,4 +1,4 @@
-# meiva:link agent/startup/docs/startup.md
+# meiva:link agent/docs/process-lifecycle/process-lifecycle.md
 
 from pathlib import Path
 

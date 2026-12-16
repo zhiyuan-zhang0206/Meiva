@@ -48,22 +48,16 @@ def test_agent_updates_never_write_the_retired_status() -> None:
     assert not writers, f"Production writes of the retired status: {sorted(writers)}"
 
 
-def test_marker_clear_sites_are_enumerated() -> None:
-    clearers = {
+def test_no_production_code_stamps_or_clears_the_fatal_marker() -> None:
+    # The PG claim path that stamped and cleared `last_turn_fatal_at` is gone; a new writer
+    # has to come back through review, not slip in.
+    writers = {
         path.relative_to(_REPO).as_posix()
         for path in _python_files()
-        if _MARKER_CLEAR.search(path.read_text(encoding="utf-8"))
+        if _MARKER_CLEAR.search(text := path.read_text(encoding="utf-8"))
+        or _MARKER_STAMP.search(text)
     }
-    assert clearers == {"agent/runtime/turn_stamp.py"}
-
-
-def test_marker_stamp_sites_are_enumerated() -> None:
-    stampers = {
-        path.relative_to(_REPO).as_posix()
-        for path in _python_files()
-        if _MARKER_STAMP.search(path.read_text(encoding="utf-8"))
-    }
-    assert stampers == {"agent/ownership/hosted.py"}
+    assert not writers, f"Production writes of the fatal marker: {sorted(writers)}"
 
 
 def test_the_breaker_owns_all_halt_state_writes() -> None:

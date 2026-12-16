@@ -4,7 +4,6 @@ __description__ = "Auto-compact history when token count exceeds threshold"
 import asyncio
 from collections.abc import Callable, Sequence
 from datetime import datetime
-from functools import partial
 from typing import NotRequired, TypedDict
 
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -13,7 +12,6 @@ from langchain_core.messages.modifier import RemoveMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.runtime import Runtime
-from psycopg_pool import AsyncConnectionPool
 
 from agent.graph.interrupt import (
     ModelInterruptedError,
@@ -23,11 +21,10 @@ from agent.graph.interrupt import (
 )
 from agent.graph.llm_stream.stream import stream_message
 from agent.hooks import Hook
-from agent.hooks.compact_anchor import SummaryText, closing_of, closing_request_of
+from agent.hooks.compact_anchor import SummaryText, closing_request_of
 from agent.hooks.compact_anchor import compose_summary_message as compose_summary_message
 from agent.hooks.compact_events import emit_compact_finished, emit_compact_started
 from agent.hooks.history_dump import dump_history, history_dump_note
-from agent.hooks.understanding_chunks import await_snapshot, enqueue_closing_chunk
 from agent.llm.errors import FatalLLMStreamError, FatalProviderError
 from agent.messages import (
     NoteTag,
@@ -39,15 +36,11 @@ from agent.preparation.prompt.live import read_compact_doc
 from agent.preparation.question_context import read_agent_open_questions
 from agent.state import AgentState, CompactState, ContextReset
 from base.agents.context import MeivaContext, agent_id_from_config
-from base.agents.history.closing_request import ClosingRequest
-from base.agents.history.compact_boundary import mark_compact_boundary
-from base.agents.incarnation.write_lease import runtime_write_is_current
 from base.agents.messages.kwargs import MeivaMsgType, read_meiva_kwargs
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.questions.model import OpenQuestion
 from base.agents.questions.render import reminder_text
 from base.agents.to_user import DOCUMENT_FILENAME
-from base.clock import Timers
 from base.events.live.projection import Cancelled, CompactDone, CompactionMode, CompactionStatus
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
@@ -57,7 +50,6 @@ from base.lm.system_note import wrap_system_note
 from base.log import logger
 from base.packages.plugins import activation
 from base.packages.plugins.extensions import ExtensionRegistry
-from base.telemetry.audit_events import prepare_event_log, record_audit_reported_async
 
 COMPACTION_INSTRUCTION = """Context compaction checkpoint: the conversation above is about to be
 replaced by the summary you write now. Produce it now as plain text — do not
@@ -119,44 +111,6 @@ def compact_failure_note(ctx: MeivaContext, reason: str) -> HumanMessage:
 # A failure named by its type: a bare timeout carries no message, and an empty reason hides what failed.
 def describe_failure(exc: Exception) -> str:
     return f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
-
-
-# meiva:note
-# Compaction stamps the newest pre-compaction checkpoint as the segment anchor rather than deleting checkpoints. A missing pool is a no-op; stamp failures are reported and do not abort compaction. A closing understanding chunk is anchored to the successful stamp.
-# meiva:link agent/graph/docs/context-window/replacement.md
-async def stamp_compact_boundary(
-    pool: AsyncConnectionPool | None,
-    agent_id: int,
-    state: AgentState | None = None,
-    closing: ClosingRequest | None = None,
-    *,
-    understanding_enabled: bool,
-    timers: Timers,
-) -> None:
-    if pool is None:
-        return
-    boundary: str | None = None
-    await await_snapshot(
-        pool, state, agent_id, understanding_enabled=understanding_enabled, timers=timers
-    )
-    try:
-        boundary = await mark_compact_boundary(pool, str(agent_id), closing=closing)
-    except Exception as exc:
-        logger.warning(
-            "[{label}] {body}",
-            label="compact-boundary",
-            event="compact_boundary_stamp",
-            body=f"compact boundary stamp failed for agent {agent_id}: {exc!r}",
-        )
-    if state is not None:
-        await enqueue_closing_chunk(
-            state.compact,
-            list(state.messages),
-            pool=pool,
-            agent_id=agent_id,
-            boundary=boundary,
-            understanding_enabled=understanding_enabled,
-        )
 
 
 def conversation_messages(messages: list[AnyMessage]) -> list[AnyMessage]:
@@ -390,7 +344,6 @@ async def auto_compact_for_llm(
 
     try:
         async with subscribe_interrupt(
-            runtime.context.ops_pool,
             agent_id,
             resources=runtime.context.hosted_resources,
         ) as interrupted:
@@ -442,22 +395,6 @@ async def auto_compact_for_llm(
         compact_kind="auto",
         compact=state.compact,
     )
-    pool = runtime.context.ops_pool
-
-    if pool is not None:
-        await record_audit_reported_async(
-            pool,
-            prepare_event_log(
-                event_type="compact",
-                agent_id=agent_id,
-                source="system",
-                payload={"compact_kind": "auto", "length": len(summary)},
-            ),
-            authorize=partial(
-                runtime_write_is_current, agent_id, runtime.context.original_incarnation
-            ),
-        )
-
     if publisher is not None:
         publisher.emit(CompactDone(agent_id=agent_id).model_dump_json())
 
@@ -489,16 +426,6 @@ async def auto_compact_for_llm(
         ),
         summary_kwargs=summary_kwargs,
         inputs=runtime.context.timestamp_policy(),
-    )
-    await stamp_compact_boundary(
-        runtime.context.ops_pool,
-        agent_id,
-        state,
-        closing_of(summary),
-        understanding_enabled=runtime.context.require_agent().read(
-            "agent", "understanding_enabled"
-        ),
-        timers=runtime.context.require_clock(),
     )
     transition["compact"] = state.compact.next_segment()
     emit_compact_finished(

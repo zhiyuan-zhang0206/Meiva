@@ -1,86 +1,30 @@
 """The claim node's compact inbounds: summary, request, retries, supersession and the batches they share with chat and restart."""
 
-from collections.abc import Callable
-
 import httpx
-import psycopg
-import pytest
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
 from langchain_core.messages.modifier import RemoveMessage
-from langgraph.graph import END
-from psycopg_pool import AsyncConnectionPool
 
 from agent.graph import claim_node
 from agent.graph.claim.tests.claim_support import (
-    await_inbound_visible,
-    insert_inbound_kind,
     make_runtime,
+    queue_inbound,
     thread_config,
 )
 from agent.graph.hooks.compact import compose_summary_message
 from agent.state import AgentState, CompactState
 from agent.tests.claim.claim_status_support import (
-    await_status,
     compact_tail,
-    first_int,
     pair_compact_cycles,
-    set_agent_status,
 )
-from agent.tests.claim.claim_status_support import running_agent as running_agent
 from agent.tests.scripted_model import ScriptedChatModel
-from base.agents.inbox.insert import insert_inbound_message
+from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.agents.tests.langgraph_views import command_update, update_messages
-from base.agents.tests.units import spawn_agent
-from base.cluster.machine import MachineIdentityReader
+from base.agents.tests.langgraph_views import command_update
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
-from base.config.service_read import ConfigAuthority
-from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
-from base.events.live.bus import EventBus
 from base.events.live.tests.live_capture import LiveEvents
-from base.lm.catalog import ModelCatalog
 
-
-async def _set_agent_status_async(pool: "AsyncConnectionPool", agent_id: int, status: str) -> None:
-    """UPDATE agents_meta.status via `pool` — same pool claim_node uses.
-
-    Eliminates the sync db_conn -> async aops_pool visibility window that
-    causes the CI-only `idling != restarting` flake.  The CAS-free
-    unconditional UPDATE is appropriate for test setup (prod uses CAS because
-    concurrent lifecycle ops can race; a test setting up a single agent owns
-    the row).
-    """
-    async with pool.connection() as conn, conn.cursor() as cur:
-        await cur.execute("UPDATE agents_meta SET status = %s WHERE id = %s", (status, agent_id))
-        if cur.rowcount != 1:
-            await cur.execute("SELECT status FROM agents_meta WHERE id = %s", (agent_id,))
-            actual_row = await cur.fetchone()
-            actual = actual_row[0] if actual_row is not None else "<row missing>"
-            raise AssertionError(
-                f"_set_agent_status_async: agent {agent_id} not updated "
-                f"(rowcount={cur.rowcount}, actual status={actual!r})"
-            )
-
-
-async def _insert_inbound_kind_async(
-    pool: "AsyncConnectionPool", agent_id: int, content: str, kind: str, source: str = "system"
-) -> int:
-    """INSERT an inbound row via `pool` — same pool claim_node uses.
-
-    Returns the new inbound id.  Eliminates the sync->async visibility gap:
-    because the INSERT happens on the same pool that claim_inbound_batch
-    will read from, the row is immediately visible (autocommit).
-    """
-    async with pool.connection() as conn, conn.cursor() as cur:
-        await cur.execute(
-            "INSERT INTO inbound_messages (agent_id, content, kind, source) "
-            "VALUES (%s, %s, %s, %s) RETURNING id",
-            (agent_id, content, kind, source),
-        )
-        row = await cur.fetchone()
-    assert row is not None, f"_insert_inbound_kind_async: no RETURNING for agent {agent_id}"
-    return first_int(row)
+_TID = 7
 
 
 def scripted_llm(summary: str = "synthetic compaction summary") -> ScriptedChatModel:
@@ -88,26 +32,16 @@ def scripted_llm(summary: str = "synthetic compaction summary") -> ScriptedChatM
 
 
 async def test_claim_compact_summary_replaces_messages_with_remove_sentinel(
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
     database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
 ):
     """compact_summary inbound (written by agent meiva.compact) → claim returns
     Command containing RemoveMessage(REMOVE_ALL_MESSAGES) sentinel + summary.
     The entire history is replaced, leaving no raw tail. Does **not** call LLM."""
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
+    tid = _TID
+    rows: list[ClaimedInbound] = []
     summary_text = "agent-written summary text"
-    insert_inbound_kind(db_conn, tid, summary_text, "compact_summary")
+    queue_inbound(rows, tid, summary_text, "compact_summary")
 
     # state already has some messages (simulate last turn's history) — messages[0] must be
     # SystemMessage (invariant after first claim round injects it)
@@ -122,7 +56,7 @@ async def test_claim_compact_summary_replaces_messages_with_remove_sentinel(
     cmd = await claim_node(
         state,
         make_runtime(
-            ops_pool=aops_pool, llm=fake_llm, database_gate=database_gate, timestamps_enabled=False
+            inbox=rows, llm=fake_llm, database_gate=database_gate, timestamps_enabled=False
         ),
         thread_config(
             tid,
@@ -136,27 +70,17 @@ async def test_claim_compact_summary_replaces_messages_with_remove_sentinel(
 
 
 async def test_claim_compact_summary_bumps_compact_version(
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
     database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
 ):
     """Agent-authored compact (claim path) advances compact.version, matching the
     forced path's before_llm hook — this REMOVE_ALL stripped the messages just the
     same, so Layer 3 subscribers (meiva_code's context-file re-injection, the
     reminder re-arm) must see it. Without the bump a self-compact is invisible to
     them."""
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    insert_inbound_kind(db_conn, tid, "agent summary", "compact_summary")
+    tid = _TID
+    rows: list[ClaimedInbound] = []
+    queue_inbound(rows, tid, "agent summary", "compact_summary")
     state = AgentState(
         messages=[SystemMessage(content="<sys>"), HumanMessage(content="old")],
         compact=CompactState(version=5),
@@ -165,7 +89,7 @@ async def test_claim_compact_summary_bumps_compact_version(
     cmd = await claim_node(
         state,
         make_runtime(
-            ops_pool=aops_pool,
+            inbox=rows,
             llm=scripted_llm("LLM should not be called"),
             database_gate=database_gate,
         ),
@@ -178,24 +102,14 @@ async def test_claim_compact_summary_bumps_compact_version(
 
 
 async def test_claim_compact_request_calls_backend_llm(
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
     database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
 ):
     """compact_request inbound (user "/compact") → claim calls generate_summary,
     running backend LLM to generate a summary, then replaces messages."""
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    insert_inbound_kind(db_conn, tid, "", "compact_request")
+    tid = _TID
+    rows: list[ClaimedInbound] = []
+    queue_inbound(rows, tid, "", "compact_request")
 
     sys_msg = SystemMessage(content="<test sys prompt>")
     initial_msgs: list[AnyMessage] = [
@@ -208,7 +122,7 @@ async def test_claim_compact_request_calls_backend_llm(
     cmd = await claim_node(
         state,
         make_runtime(
-            ops_pool=aops_pool, llm=fake_llm, database_gate=database_gate, timestamps_enabled=False
+            inbox=rows, llm=fake_llm, database_gate=database_gate, timestamps_enabled=False
         ),
         thread_config(
             tid,
@@ -222,27 +136,17 @@ async def test_claim_compact_request_calls_backend_llm(
 
 
 async def test_claim_compact_request_emits_live_run_pair_with_durable_anchor(
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     live_events: LiveEvents,
     *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
     database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
 ):
     """an earlier Task: the claim-path compact run (UI Compact / auto-resurrect)
     emits compact_started before the Compaction LLM call and
     compact_finished(success) when the summary is applied — same compact_id —
     and the summary message carries the durable anchor meiva_compact_id."""
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    insert_inbound_kind(db_conn, tid, "", "compact_request")
+    tid = _TID
+    rows: list[ClaimedInbound] = []
+    queue_inbound(rows, tid, "", "compact_request")
     state = AgentState(
         messages=[
             SystemMessage(content="<sys>"),
@@ -253,7 +157,7 @@ async def test_claim_compact_request_emits_live_run_pair_with_durable_anchor(
     cmd = await claim_node(
         state,
         make_runtime(
-            ops_pool=aops_pool,
+            inbox=rows,
             llm=scripted_llm("LLM-generated summary"),
             event_publisher=live_events.publisher,
             database_gate=database_gate,
@@ -270,28 +174,18 @@ async def test_claim_compact_request_emits_live_run_pair_with_durable_anchor(
 
 
 async def test_claim_two_compact_requests_second_replaces_first(
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     live_events: LiveEvents,
     *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
     database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
 ):
     """Two compact_requests claimed in one batch (double-triggered Compact):
     the later summary wins the payload slot; the earlier run's generated
     summary can never be applied, so its live block closes as `replaced`
  and the applied summary is the second one."""
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    insert_inbound_kind(db_conn, tid, "", "compact_request")
-    insert_inbound_kind(db_conn, tid, "", "compact_request")
+    tid = _TID
+    rows: list[ClaimedInbound] = []
+    queue_inbound(rows, tid, "", "compact_request")
+    queue_inbound(rows, tid, "", "compact_request")
     state = AgentState(
         messages=[
             SystemMessage(content="<sys>"),
@@ -305,7 +199,7 @@ async def test_claim_two_compact_requests_second_replaces_first(
     cmd = await claim_node(
         state,
         make_runtime(
-            ops_pool=aops_pool,
+            inbox=rows,
             llm=llm,
             event_publisher=live_events.publisher,
             database_gate=database_gate,
@@ -325,29 +219,19 @@ async def test_claim_two_compact_requests_second_replaces_first(
 
 
 async def test_claim_compact_summary_supersedes_pending_request_and_closes_it_replaced(
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     live_events: LiveEvents,
     *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
     database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
 ):
     """A batch whose compact_request is followed by an agent compact_summary:
     the request's LLM run produced a summary, but the summary overwrites the
     payload slot, so the run's live block closes as `replaced`
     and the applied summary is the agent-authored one (no live-run anchor).
     """
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    insert_inbound_kind(db_conn, tid, "", "compact_request")
-    insert_inbound_kind(db_conn, tid, "agent-authored summary", "compact_summary")
+    tid = _TID
+    rows: list[ClaimedInbound] = []
+    queue_inbound(rows, tid, "", "compact_request")
+    queue_inbound(rows, tid, "agent-authored summary", "compact_summary")
     state = AgentState(
         messages=[
             SystemMessage(content="<sys>"),
@@ -359,7 +243,7 @@ async def test_claim_compact_summary_supersedes_pending_request_and_closes_it_re
     cmd = await claim_node(
         state,
         make_runtime(
-            ops_pool=aops_pool,
+            inbox=rows,
             llm=llm,
             event_publisher=live_events.publisher,
             database_gate=database_gate,
@@ -380,27 +264,17 @@ async def test_claim_compact_summary_supersedes_pending_request_and_closes_it_re
 
 
 async def test_claim_cancel_beats_pending_compact_and_closes_it_replaced(
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     live_events: LiveEvents,
     *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
     database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
 ):
     """cancel co-batched with an already-run compact_request: the cancel path
     drops the compact payload instead of applying it — the run's live block
     must still close (replaced), and no summary enters the new context."""
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    insert_inbound_kind(db_conn, tid, "", "compact_request")
-    insert_inbound_kind(db_conn, tid, "", "interrupt", source="user")
+    tid = _TID
+    rows: list[ClaimedInbound] = []
+    queue_inbound(rows, tid, "", "compact_request")
+    queue_inbound(rows, tid, "", "interrupt", source="user")
     state = AgentState(
         messages=[
             SystemMessage(content="<sys>"),
@@ -411,7 +285,7 @@ async def test_claim_cancel_beats_pending_compact_and_closes_it_replaced(
     cmd = await claim_node(
         state,
         make_runtime(
-            ops_pool=aops_pool,
+            inbox=rows,
             llm=scripted_llm("never applied"),
             event_publisher=live_events.publisher,
             database_gate=database_gate,
@@ -429,26 +303,16 @@ async def test_claim_cancel_beats_pending_compact_and_closes_it_replaced(
 
 
 async def test_claim_compact_request_empty_conversation_consumed_as_noop(
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
     database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
 ):
     """compact_request on no conversation messages (only SystemMessage) is a normal user operation,
     not a fault — consumed as a no-op: does not issue LLM request, does not replace messages,
     does not raise an error (raising would crash the process after the batch is already claimed,
     losing the consumed inbound row)."""
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    insert_inbound_kind(db_conn, tid, "", "compact_request")
+    tid = _TID
+    rows: list[ClaimedInbound] = []
+    queue_inbound(rows, tid, "", "compact_request")
 
     sys_msg = SystemMessage(content="<test sys prompt>")
     state = AgentState(messages=[sys_msg])  # only the system prompt, no conversation
@@ -456,7 +320,7 @@ async def test_claim_compact_request_empty_conversation_consumed_as_noop(
     fake_llm = scripted_llm("should not be generated")
     cmd = await claim_node(
         state,
-        make_runtime(ops_pool=aops_pool, llm=fake_llm, database_gate=database_gate),
+        make_runtime(inbox=rows, llm=fake_llm, database_gate=database_gate),
         thread_config(
             tid,
         ),
@@ -469,22 +333,12 @@ async def test_claim_compact_request_empty_conversation_consumed_as_noop(
 # meiva:note
 # A compact_request whose first compaction call fails with a transient provider error is retried; a later attempt's summary is applied (the auto-compact hook's retry semantics).
 async def test_claim_compact_request_retries_then_succeeds(
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
     database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
 ):
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    insert_inbound_kind(db_conn, tid, "", "compact_request")
+    tid = _TID
+    rows: list[ClaimedInbound] = []
+    queue_inbound(rows, tid, "", "compact_request")
 
     sys_msg = SystemMessage(content="<test sys prompt>")
     initial_msgs: list[AnyMessage] = [
@@ -499,9 +353,7 @@ async def test_claim_compact_request_retries_then_succeeds(
 
     cmd = await claim_node(
         state,
-        make_runtime(
-            ops_pool=aops_pool, llm=llm, database_gate=database_gate, timestamps_enabled=False
-        ),
+        make_runtime(inbox=rows, llm=llm, database_gate=database_gate, timestamps_enabled=False),
         thread_config(
             tid,
         ),
@@ -515,34 +367,21 @@ async def test_claim_compact_request_retries_then_succeeds(
 
 
 async def test_claim_compact_summary_with_chat_in_same_batch_defers_chat(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database: Database,
-    event_bus: EventBus,
     *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
     database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
 ):
     """A chat sent between the agent's meiva.self.compact and claim's wake lands in
     the same batch as the compact_summary — it must not be lost, and it must NOT
     survive the compact as a raw message. The compact wipes cleanly (tail = the
-    summary alone) and the chat row is reverted to pending so the next claim
-    delivers it in the freshly established context. Regression: the chat used to
+    summary alone); the host's settlement hands the chat to the next claim in the
+    freshly established context. Regression: the chat used to
     be parked after the summary (the extra_msgs tail), which the user observed
     as original messages surviving a compact."""
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
+    tid = _TID
+    rows: list[ClaimedInbound] = []
     summary_text = "agent summary"
-    insert_inbound_kind(db_conn, tid, summary_text, "compact_summary")
-    chat_id = insert_inbound_message(
-        db_conn, tid, "user during compact", source="user", bus=event_bus, database=database
-    )
+    queue_inbound(rows, tid, summary_text, "compact_summary")
+    queue_inbound(rows, tid, "user during compact", "chat", source="user")
 
     sys_msg = SystemMessage(content="<test sys prompt>")
     initial_msgs: list[AnyMessage] = [
@@ -553,7 +392,7 @@ async def test_claim_compact_summary_with_chat_in_same_batch_defers_chat(
 
     cmd = await claim_node(
         state,
-        make_runtime(ops_pool=aops_pool, database_gate=database_gate, timestamps_enabled=False),
+        make_runtime(inbox=rows, database_gate=database_gate, timestamps_enabled=False),
         thread_config(
             tid,
         ),
@@ -564,166 +403,3 @@ async def test_claim_compact_summary_with_chat_in_same_batch_defers_chat(
     assert len(tail) == 1  # pyright: ignore[reportUnknownArgumentType]
     assert tail[0].content == compose_summary_message(summary_text, inputs=TimestampPolicy.off())  # pyright: ignore[reportUnknownMemberType]
     assert cmd.goto == "init_context"
-    # The co-batched chat is deferred, not dropped: back to pending so the
-    # next claim delivers it in the fresh context.
-    with db_conn.cursor() as cur:
-        cur.execute("SELECT status, claimed_at FROM inbound_messages WHERE id = %s", (chat_id,))
-        row = cur.fetchone()
-    assert row is not None
-    assert row[0] == "pending"
-    assert row[1] is None
-
-
-async def test_claim_compact_summary_finalizes_claimed_history(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database: Database,
-    event_bus: EventBus,
-    *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-):
-    """A compaction finalizes every already-claimed inbound row to 'done'
-    BEFORE the REMOVE_ALL wipe. Those rows' HumanMessages live in
-    state.messages (about to be wiped), so the rows are consumed rather than
-    left 'claimed'."""
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    insert_inbound_kind(db_conn, tid, "agent summary", "compact_summary")
-    # Two chats claimed earlier (their HumanMessages are in state.messages,
-    # status still 'claimed' — the two-phase path finalizes only at startup).
-    chat1 = insert_inbound_message(
-        db_conn, tid, "user q1", source="user", bus=event_bus, database=database
-    )
-    chat2 = insert_inbound_message(
-        db_conn, tid, "user q2", source="user", bus=event_bus, database=database
-    )
-    with db_conn.cursor() as cur:
-        cur.execute(
-            "UPDATE inbound_messages SET status = 'claimed', claimed_at = now() WHERE id = ANY(%s)",
-            ([chat1, chat2],),
-        )
-    db_conn.commit()
-
-    sys_msg = SystemMessage(content="<test sys prompt>")
-    state = AgentState(messages=[sys_msg, HumanMessage(content="old")])
-
-    cmd = await claim_node(
-        state,
-        make_runtime(ops_pool=aops_pool, database_gate=database_gate, timestamps_enabled=False),
-        thread_config(
-            tid,
-        ),
-    )
-
-    # Compact still a clean wipe: the parked tail is the summary alone.
-    tail = compact_tail(cmd)
-    assert len(tail) == 1  # pyright: ignore[reportUnknownArgumentType]
-    assert tail[0].content == compose_summary_message("agent summary", inputs=TimestampPolicy.off())  # pyright: ignore[reportUnknownMemberType]
-    # ...and the claimed history is finalized: a post-compact restart must not
-    # re-deliver them (reconcile only resets 'claimed' rows).
-    with db_conn.cursor() as cur:
-        cur.execute(
-            "SELECT id, status FROM inbound_messages WHERE id = ANY(%s) ORDER BY id",
-            ([chat1, chat2],),
-        )
-        rows = cur.fetchall()
-    assert [(r[0], r[1]) for r in rows] == [(chat1, "done"), (chat2, "done")]
-
-
-@pytest.mark.flaky  # poll await_status for claim_node status transition
-async def test_claim_compact_request_batched_with_restart_is_dropped(
-    running_agent: Callable[[], int],
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    *,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-):
-    """compact_request + restart in same batch → compact_request is the discarded loser:
-    does **not** run the backend Compaction LLM (if it raised, the already consumed restart row
-    would be lost before the restart is applied), restart exits normally. Re-trigger /compact afterwards."""
-    tid = running_agent()
-    set_agent_status(db_conn, tid, "running")
-    insert_inbound_kind(db_conn, tid, "", "compact_request", source="user")
-    restart_id = insert_inbound_kind(db_conn, tid, "", "restart", source="user")
-    await await_inbound_visible(aops_pool, restart_id)
-    llm = scripted_llm()
-
-    cmd = await claim_node(
-        AgentState(messages=[SystemMessage(content="sys")], halted=True),
-        make_runtime(ops_pool=aops_pool, llm=llm, database_gate=database_gate),
-        thread_config(
-            tid,
-        ),
-    )
-
-    assert cmd.goto == END
-    # Compaction LLM not called — compact_request is discarded rather than run before exiting
-    assert llm.requests == []
-    # No compact happened: does not go through REMOVE_ALL replacement path
-    assert not any(isinstance(m, RemoveMessage) for m in cmd.update["messages"])  # type: ignore[index]
-    # idle preserved unchanged — silent after restart
-    assert cmd.update["halted"] is True  # type: ignore[index]
-    await await_status(aops_pool, tid, "running")
-
-
-@pytest.mark.flaky  # poll await_status for claim_node status transition
-async def test_claim_compact_summary_batched_with_restart_applies_and_keeps_idle(
-    running_agent: Callable[[], int],
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    *,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-):
-    """compact_summary + restart in same batch → summary is data the agent already wrote itself,
-    applied as usual (discarding = silently swallowing the agent's work), while the restart's idle
-    preservation is not overwritten by the compact return path's halted — remains silent after restart."""
-    tid = running_agent()
-    # Confirm the spawn is visible on the async pool before we start writing
-    # through it.  Every subsequent write goes through `aops_pool` too, so there
-    # is no sync→async visibility window — the same pool is used for writes and
-    # for the claim_node read.
-    await await_status(aops_pool, tid, "running")
-    await _set_agent_status_async(aops_pool, tid, "running")
-    # Confirm the status update is visible before inserting inbounds — a second
-    # read-after-write barrier on the same pool eliminates any residual
-    # cross-connection visibility gap that could cause claim_node's
-    # claim write to see a stale status.
-    await await_status(aops_pool, tid, "running")
-    await _insert_inbound_kind_async(
-        aops_pool, tid, "compacted summary", "compact_summary", source="self"
-    )
-    await _insert_inbound_kind_async(aops_pool, tid, "", "restart", source="user")
-
-    cmd = await claim_node(
-        AgentState(messages=[SystemMessage(content="sys")], halted=True),
-        make_runtime(ops_pool=aops_pool, database_gate=database_gate),
-        thread_config(
-            tid,
-        ),
-    )
-
-    # Already-authored data is retained for the successor, not applied by an exiting owner.
-    assert cmd.goto == END
-    restart_messages = update_messages(command_update(cmd))
-    assert (
-        len(restart_messages) == 1
-        and "Restart was accepted" in restart_messages[0].model_dump()["content"]
-    )  # type: ignore[index]
-    assert db_conn.execute(
-        "SELECT status,content FROM inbound_messages WHERE agent_id=%s AND kind='compact_summary'",
-        (tid,),
-    ).fetchone() == ("pending", "compacted summary")
-    # external restart + idle before restart → halted=True preserved (restart silent)
-    assert cmd.update["halted"] is True  # type: ignore[index]
-    # Read status on the pool claim_node wrote through; await_status dumps full
-    # state on timeout (the CI-only `idling != restarting` flake).
-    await await_status(aops_pool, tid, "running")

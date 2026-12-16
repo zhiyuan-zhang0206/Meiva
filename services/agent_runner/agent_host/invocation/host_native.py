@@ -15,13 +15,12 @@ from langchain_core.messages import BaseMessage
 from langgraph.checkpoint.base import CheckpointTuple
 from pydantic import BaseModel, ConfigDict, Field
 
-from agent.ownership.inbound import RuntimeOwnershipLostError
 from agent.runtime.native.sqlite_checkpoint import (
     ensure_native_checkpoint_schema,
     read_native_checkpoint,
 )
 from agent.runtime.native.sqlite_saver import SQLiteCheckpointAccess, SQLiteNativeSaver
-from agent.runtime.native_contract import NativeStopAuthority
+from agent.runtime.native_contract import NativeStopAuthority, RuntimeOwnershipLostError
 from base.agents.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
 from base.agents.history.checkpoint_serializer import CheckpointSerializer
 from base.agents.history.delta_read_compat import as_messages

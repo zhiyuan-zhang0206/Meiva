@@ -175,12 +175,6 @@ EVENTS: dict[str, EventSpec] = {
         family=LLM_ERROR_FAMILY,
         tier="anomaly",
     ),
-    "recovery_breaker_halt": telemetry_event(
-        "recovery_breaker_halt",
-        "recovery circuit breaker tripped — consecutive permanent provider rejections "
-        "halted automatic recovery until a fresh chat or operator recovery",
-        tier="anomaly",
-    ),
     "compact_turn_aborted": telemetry_event(
         "compact_turn_aborted", "turn aborted because compaction failed", tier="anomaly"
     ),
@@ -212,16 +206,6 @@ EVENTS: dict[str, EventSpec] = {
     ),
     "heartbeat_circuit_open": telemetry_event(
         "heartbeat_circuit_open", "heartbeat consumed while the breaker is open", tier="noise"
-    ),
-    "compact_boundary_stamp": telemetry_event(
-        "compact_boundary_stamp",
-        "compact boundary stamp failed (segment anchor not recorded)",
-        tier="noise",
-    ),
-    "open_questions_unavailable": telemetry_event(
-        "open_questions_unavailable",
-        "an agent's open questions could not be read; the list was left out of its context",
-        tier="noise",
     ),
     "llm_retry": telemetry_event(
         "llm_retry", "LLM retry sequence completion", payload=LlmRetry, tier="observation"

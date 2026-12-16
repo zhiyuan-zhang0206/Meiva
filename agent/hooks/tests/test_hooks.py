@@ -22,7 +22,6 @@ from base.agents.tests.langgraph_views import command_update, update_messages
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.host.boundary.json_values import is_object_dict
@@ -82,11 +81,9 @@ def _empty_state() -> AgentState:
 def _empty_runtime(database_gate: ProcessDbGate) -> Runtime[MeivaContext]:
     """Test runtime — MeivaContext fields are all mocks, hook doesn't touch them is fine."""
     ctx = MeivaContext(
-        ops_pool=None,
         llm=MagicMock(),
         event_publisher=MagicMock(),
         agent=fixture_slices(default_reader=defaults()),
-        db=Database.from_settings(gate=database_gate),
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),
         clock_factory=Clock.from_settings,

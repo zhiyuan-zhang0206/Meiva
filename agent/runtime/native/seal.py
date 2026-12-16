@@ -1,19 +1,13 @@
 # meiva:link services/docs/agent_runner_side/checkpoint-writes.md
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import ChannelVersions, Checkpoint, CheckpointMetadata
-from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-from psycopg import AsyncConnection
-from psycopg.rows import DictRow, tuple_row
 
-from agent.db.native_settlement import apply_checkpoint_seal
-from agent.db.native_stop import apply_stop_receipts
 from base.native_process.runtime_incarnation import (
     NATIVE_CHECKPOINT_CHANNEL,
-    NATIVE_CHECKPOINT_METADATA,
     CheckpointSeal,
     RowDisposition,
     RuntimeIncarnation,
@@ -107,64 +101,3 @@ def native_checkpoint_seal(
     if seal.first_stop is not None and not target.matches_turn(seal.first_stop.target):
         raise ValueError("Native checkpoint first stop targets another turn")
     return seal
-
-
-async def save_with_native_seal(
-    conn: AsyncConnection[DictRow],
-    saver: AsyncPostgresSaver,
-    config: RunnableConfig,
-    checkpoint: Checkpoint,
-    metadata: CheckpointMetadata,
-    new_versions: ChannelVersions,
-    seal: CheckpointSeal,
-) -> RunnableConfig:
-    configurable = config.get("configurable", {})
-    target: dict[str, object] = {**configurable, "checkpoint_id": checkpoint["id"]}
-    if target["checkpoint_ns"] != "":
-        raise ValueError("Native checkpoint seals require the root namespace")
-    evidence = seal.model_dump(mode="json")
-    settles = native_checkpoint_needs_settlement(seal)
-    if settles and await _seal_already_committed(conn, target, evidence):
-        return {"configurable": target}
-    saved = await saver.aput(
-        config, checkpoint, native_checkpoint_metadata(metadata, evidence), new_versions
-    )
-    if not settles:
-        return saved
-    staged = final_checkpoint_writes(config)
-    parent = configurable.get("checkpoint_id")
-    batches = (
-        staged.by_parent.get(parent) if staged is not None and isinstance(parent, str) else None
-    )
-    if not batches:
-        raise RuntimeError("Native settlement checkpoint has no staged step writes")
-    for batch in batches:
-        await saver.aput_writes(config, batch.writes, batch.task_id, batch.task_path)
-    async with conn.cursor(row_factory=tuple_row) as cursor:
-        await apply_checkpoint_seal(cursor, seal)
-        await apply_stop_receipts(cursor, seal)
-    return saved
-
-
-async def _seal_already_committed(
-    conn: AsyncConnection[DictRow],
-    target: Mapping[str, object],
-    evidence: dict[str, object],
-) -> bool:
-    async with conn.cursor(row_factory=tuple_row) as cursor:
-        _ = await cursor.execute(
-            "SELECT metadata -> %s FROM checkpoints WHERE thread_id=%s "
-            "AND checkpoint_ns=%s AND checkpoint_id=%s",
-            (
-                NATIVE_CHECKPOINT_METADATA,
-                target["thread_id"],
-                target["checkpoint_ns"],
-                target["checkpoint_id"],
-            ),
-        )
-        row = await cursor.fetchone()
-    if row is None:
-        return False
-    if row[0] != evidence:
-        raise ValueError("checkpoint id already records different Native evidence")
-    return True

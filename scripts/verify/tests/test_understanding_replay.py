@@ -4,8 +4,6 @@ from typing import cast
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
 
-from agent.hooks.chunk_turn import Baseline, EnqueueChunk, plan_turn
-from agent.state_channels import CompactState
 from base.agents.history.checkpoint import FullHistory
 from base.agents.history.hierarchy.chunk_plan import plan_history, plan_replay
 
@@ -32,25 +30,6 @@ def _segment() -> list[AnyMessage]:
             )
         )
     return msgs
-
-
-def test_live_chunks_match_the_hook_turn_by_turn() -> None:
-    enqueued: list[tuple[int, int, str | None]] = []
-    msgs = _segment()
-    compact = CompactState()
-    for i, msg in enumerate(msgs):
-        if isinstance(msg, AIMessage):
-            plan = plan_turn(compact, msgs[:i], msg, threshold=_THRESHOLD)
-            if isinstance(plan, Baseline):
-                compact = plan.state
-            elif isinstance(plan, EnqueueChunk):
-                enqueued.append((plan.chunk.start_index, plan.chunk.end_index, plan.end_msg_id))
-                compact = plan.moved
-
-    planned = plan_replay(msgs, threshold=_THRESHOLD)
-    live = [p for p in planned if not p.closing]
-    assert len(live) > 3
-    assert [(p.chunk.start_index, p.chunk.end_index, p.end_msg_id) for p in live] == enqueued
 
 
 def test_the_remainder_closes_the_segment_and_an_open_tool_call_is_not_part_of_it() -> None:

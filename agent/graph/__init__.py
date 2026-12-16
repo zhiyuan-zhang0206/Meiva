@@ -12,7 +12,6 @@
 # (passive memory recall):
 #
 #   - `claim/node.py`      — claim node: pipeline orchestrator (long await + dispatch by inbound kind)
-#   - `claim/_batch.py`    — claim batch acquisition: idle wait loop, trim, chat deferral
 #   - `claim/_routing.py`  — claim lifecycle routing: ClaimGoto + batch winner resolution
 #   - `claim/_dispatch.py` — claim per-kind dispatch: batch state, markers, handlers
 #   - `claim/_decide.py`   — claim post-dispatch decision → single Command

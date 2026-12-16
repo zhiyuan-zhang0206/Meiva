@@ -15,17 +15,15 @@ from collections.abc import Mapping, Sequence
 import anthropic
 import httpx2
 import openai
-import psycopg
 import pytest
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import ExecutionInfo, Runtime
 from langgraph.types import Command
-from psycopg_pool import AsyncConnectionPool
 
 from agent.graph import llm_node
-from agent.graph.interrupt.tests.queued_commands import queue_command
+from agent.graph.interrupt.tests.native_stops import ScriptedStops
 from agent.graph.llm.tests.llm_support import ScriptedModel, sink_publisher
 from agent.graph.tests.node_output import messages_of, typed_events
 from agent.preparation.prompt.system_prompt import capture_meiva_overview, get_meiva_overview
@@ -35,9 +33,7 @@ from base.agents.tests.langgraph_views import command_update
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults
-from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
-from base.db.tests.identity_rows import create_agent
 from base.events.live.bus import EventBus
 from base.events.live.projection import Cancelled, Event
 from base.events.live.publisher import AgentEventPublisher
@@ -167,9 +163,9 @@ def test_get_meiva_overview_advertises_installed_plugin_namespace() -> None:
 
 
 # meiva:note
-# Assembles the Runtime a node runs in. Without an `ops_pool` the turn has no inbound queue (the
-# container/eval shape), so nothing can interrupt it and it touches no database; a test that
-# needs an interrupt or reads the database passes the throwaway pool. SSE fan-out goes through
+# Assembles the Runtime a node runs in. Without an admitted Native turn on `resources` (the
+# container/eval shape) nothing can interrupt it; a test that needs an interrupt binds a scripted
+# stop authority to `resources`. SSE fan-out goes through
 # `ctx.event_publisher.emit`; the default is a sink so the node's `assert ctx.event_publisher`
 # passes, and a test that reads the events passes `live_events.publisher`.
 def make_runtime(
@@ -180,19 +176,16 @@ def make_runtime(
     execution_info: ExecutionInfo | None = None,
     database_gate: ProcessDbGate,
     pins: Mapping[str, object] | None = None,
-    ops_pool: AsyncConnectionPool | None = None,
 ) -> Runtime[MeivaContext]:
     if llm is None:
         llm = ScriptedModel()
     ctx = MeivaContext(
         hosted_resources=resources,
-        ops_pool=ops_pool,
         llm=llm,
         event_publisher=event_publisher if event_publisher is not None else sink_publisher(),
         agent=AgentSlices.resolve(
             {"llm_model": "deepseek-flash", **(pins or {})}, default_reader=defaults()
         ),
-        db=Database.from_settings(gate=database_gate),
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),
         clock_factory=Clock.from_settings,
@@ -210,8 +203,6 @@ def _has_cancelled_event(events: Sequence[Event], agent_id: int) -> bool:
 async def test_cancel_branch_publishes_cancelled_and_returns_halted(
     redis_url: str,
     hosted_resources: HostedTurnResources,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     live_events: LiveEvents,
     database_gate: ProcessDbGate,
 ) -> None:
@@ -234,22 +225,22 @@ async def test_cancel_branch_publishes_cancelled_and_returns_halted(
             ]
         ]
     )
-    agent_id = create_agent(db_conn)
+    agent_id = 1
+    stops = ScriptedStops(agent_id)
     state = AgentState(messages=[HumanMessage(content="hi")], halted=False)
 
     async def _trigger():
         await asyncio.sleep(0.1)
-        queue_command(db_conn, agent_id, "interrupt")
+        stops.queue("interrupt")
 
     trigger = asyncio.create_task(_trigger())
     result = await llm_node(
         state,
         make_runtime(
-            resources=hosted_resources,
+            resources=stops.bind(hosted_resources),
             llm=fake_llm,
             event_publisher=live_events.publisher,
             database_gate=database_gate,
-            ops_pool=aops_pool,
         ),
         _config(agent_id),
         rng=_rng(),
@@ -456,8 +447,6 @@ def test_text_display_uses_dot_text_for_list_content() -> None:
 async def test_cancel_event_set_before_first_chunk_returns_halted_no_publish_done(
     redis_url: str,
     hosted_resources: HostedTurnResources,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     live_events: LiveEvents,
     database_gate: ProcessDbGate,
 ) -> None:
@@ -472,21 +461,21 @@ async def test_cancel_event_set_before_first_chunk_returns_halted_no_publish_don
             ]
         ]
     )
-    agent_id = create_agent(db_conn)
+    agent_id = 1
+    stops = ScriptedStops(agent_id)
     state = AgentState(messages=[HumanMessage(content="hi")], halted=False)
 
     # meiva:note
     # Queued before the node starts, so the stream never yields a first chunk.
-    queue_command(db_conn, agent_id, "interrupt")
+    stops.queue("interrupt")
 
     result = await llm_node(
         state,
         make_runtime(
-            resources=hosted_resources,
+            resources=stops.bind(hosted_resources),
             llm=fake_llm,
             event_publisher=live_events.publisher,
             database_gate=database_gate,
-            ops_pool=aops_pool,
         ),
         _config(agent_id),
         rng=_rng(),

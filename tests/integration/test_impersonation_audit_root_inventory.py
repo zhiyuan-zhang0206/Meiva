@@ -8,11 +8,6 @@ import pytest
 _AUDIT_HELPERS = frozenset({"prepare_event_log"})
 _DIRECT_AUDIT_EMITTERS = frozenset({"emit", "prepare_event"})
 _INVENTORY: dict[str, str] = {
-    "agent/turn/runloop.py::_record_permanent_reject_outcome": "ineligible",
-    "agent/turn/runloop.py::_open_breaker": "ineligible",
-    "agent/graph/hooks/compact.py::auto_compact_for_llm": "ineligible",
-    "agent/ownership/hosted.py::_admit_locked": "ineligible",
-    "agent/ownership/hosted.py::settle_hosted_runtime": "ineligible",
     "meiva/self/__init__.py::compact": "local",
     "meiva/skills/__init__.py::_record_skill_invoked": "local",
     "base/agents/birth/transaction.py::record_birth_event": "local",

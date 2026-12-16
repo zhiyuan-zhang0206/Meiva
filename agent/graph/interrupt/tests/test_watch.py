@@ -1,159 +1,128 @@
 import asyncio
 
-import psycopg
 import pytest
-from psycopg_pool import AsyncConnectionPool
 
 from agent.graph.interrupt import InterruptEvent, subscribe_interrupt
 from agent.graph.interrupt._watch import watch_for_interrupt
-from agent.graph.interrupt.tests.queued_commands import queue_command
+from agent.graph.interrupt.tests.native_stops import ParkedStops, ScriptedStops
 from base.agents.messages.inbound import InterruptReason
-from base.db.tests.identity_rows import create_agent
-from base.db.tests.swallowed_cancel import CancelSwallowingPool
 from base.native_process.turn_identity import HostedTurnResources
 
 _ARRIVAL_TIMEOUT_S = 5.0
 _POLL_S = 0.02
 
 
-async def test_a_pending_cancel_fires_the_event_with_the_reason_of_its_source_and_stays_pending(
-    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool
-) -> None:
-    agent_id = create_agent(db_conn)
-    queue_command(db_conn, agent_id, "interrupt", source="agent:9")
+async def test_a_queued_stop_fires_the_event_with_the_reason_of_its_source_and_claims_it() -> None:
+    stops = ScriptedStops(1)
+    request = stops.queue("interrupt", source="agent:9")
     event = InterruptEvent()
 
     await asyncio.wait_for(
-        watch_for_interrupt(aops_pool, event, agent_id, asyncio.Event(), poll_s=_POLL_S),
+        watch_for_interrupt(event, asyncio.Event(), poll_s=_POLL_S, native_turn=stops.native_turn),
         _ARRIVAL_TIMEOUT_S,
     )
 
     assert event.is_set()
     assert event.reason is InterruptReason.SYSTEM
-    row = db_conn.execute(
-        "SELECT status FROM inbound_messages WHERE agent_id=%s", (agent_id,)
-    ).fetchone()
-    assert row == ("pending",)
+    assert event.request == request
+    assert stops.native_turn.active_stop == request
 
 
-async def test_the_watcher_keeps_polling_until_a_cancel_is_queued(
-    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool
-) -> None:
-    agent_id = create_agent(db_conn)
-    queue_command(db_conn, agent_id, "chat")
+async def test_the_watcher_keeps_polling_until_a_stop_is_queued() -> None:
+    stops = ScriptedStops(1)
     event = InterruptEvent()
     watcher = asyncio.create_task(
-        watch_for_interrupt(aops_pool, event, agent_id, asyncio.Event(), poll_s=_POLL_S)
+        watch_for_interrupt(event, asyncio.Event(), poll_s=_POLL_S, native_turn=stops.native_turn)
     )
 
     await asyncio.sleep(10 * _POLL_S)
     assert not event.is_set()
-    queue_command(db_conn, agent_id, "interrupt")
+    stops.queue("interrupt")
     await asyncio.wait_for(watcher, _ARRIVAL_TIMEOUT_S)
 
     assert event.is_set()
     assert event.reason is InterruptReason.USER
 
 
-async def _until_a_borrower_waits(pool: AsyncConnectionPool) -> None:
-    async def waiting() -> None:
-        while pool.get_stats().get("requests_waiting", 0) < 1:
-            await asyncio.sleep(_POLL_S)
-
-    await asyncio.wait_for(waiting(), _ARRIVAL_TIMEOUT_S)
-
-
-@pytest.mark.parametrize("cancel_is_pending", [False, True])
-async def test_a_poll_that_returns_after_stop_ends_the_watcher_without_firing(
-    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, cancel_is_pending: bool
-) -> None:
-    agent_id = create_agent(db_conn)
-    if cancel_is_pending:
-        queue_command(db_conn, agent_id, "interrupt")
+async def test_a_stop_aimed_at_another_turn_is_not_delivered() -> None:
+    stops = ScriptedStops(1, turn=2)
+    stops.queue("interrupt", turn=1)
     event, stop = InterruptEvent(), asyncio.Event()
-    async with aops_pool.connection(), aops_pool.connection():
-        watcher = asyncio.create_task(
-            watch_for_interrupt(aops_pool, event, agent_id, stop, poll_s=_POLL_S)
-        )
-        await _until_a_borrower_waits(aops_pool)
-        assert not watcher.done()
-        stop.set()
+    watcher = asyncio.create_task(
+        watch_for_interrupt(event, stop, poll_s=_POLL_S, native_turn=stops.native_turn)
+    )
+
+    await asyncio.sleep(10 * _POLL_S)
+    stop.set()
     await asyncio.wait_for(watcher, _ARRIVAL_TIMEOUT_S)
 
     assert not event.is_set()
+    assert stops.native_turn.active_stop is None
 
 
-async def test_a_borrow_that_swallows_the_watchers_cancel_still_ends_after_stop_without_firing(
-    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool
-) -> None:
-    agent_id = create_agent(db_conn)
-    queue_command(db_conn, agent_id, "interrupt")
+async def test_a_poll_that_returns_after_stop_ends_the_watcher_without_firing() -> None:
+    release = asyncio.Event()
+    stops = ParkedStops(release=release, handed_over="interrupt")
     event, stop = InterruptEvent(), asyncio.Event()
-    pool = CancelSwallowingPool(aops_pool)
-    watcher = asyncio.create_task(watch_for_interrupt(pool, event, agent_id, stop, poll_s=_POLL_S))
+    watcher = asyncio.create_task(
+        watch_for_interrupt(event, stop, poll_s=_POLL_S, native_turn=stops.native_turn)
+    )
     try:
-        await asyncio.wait_for(pool.waiting.wait(), _ARRIVAL_TIMEOUT_S)
+        await asyncio.wait_for(stops.parked.wait(), _ARRIVAL_TIMEOUT_S)
         stop.set()
         watcher.cancel()
-        await asyncio.wait_for(pool.swallowed.wait(), _ARRIVAL_TIMEOUT_S)
+        await asyncio.wait_for(stops.cancelled.wait(), _ARRIVAL_TIMEOUT_S)
         assert not watcher.done()
-        pool.release()
+        release.set()
         await asyncio.wait_for(watcher, _ARRIVAL_TIMEOUT_S)
         assert not event.is_set()
+        assert stops.native_turn.active_stop is None
     finally:
-        stop.set()
-        pool.release()
+        release.set()
         watcher.cancel()
         await asyncio.gather(watcher, return_exceptions=True)
 
 
-@pytest.mark.parametrize("missing_scope", [True, False])
-async def test_a_database_subscription_refuses_an_unowned_watcher(
-    aops_pool: AsyncConnectionPool, missing_scope: bool
-) -> None:
-    scope = None if missing_scope else HostedTurnResources()
+async def test_a_native_subscription_refuses_an_unowned_watcher() -> None:
+    scope = ScriptedStops(1).bind(HostedTurnResources())
     with pytest.raises(RuntimeError, match="service"):
-        async with subscribe_interrupt(aops_pool, 1, resources=scope):
+        async with subscribe_interrupt(1, resources=scope):
             pytest.fail("an unowned watcher must not start")
 
 
-async def test_a_subscription_without_a_pool_never_fires() -> None:
-    async with subscribe_interrupt(None, 1, resources=None) as event:
+@pytest.mark.parametrize("has_resources", [True, False])
+async def test_a_subscription_without_a_native_turn_never_fires(has_resources: bool) -> None:
+    scope = HostedTurnResources() if has_resources else None
+    async with subscribe_interrupt(1, resources=scope) as event:
         with pytest.raises(TimeoutError):
             await asyncio.wait_for(event.wait(), timeout=0.2)
         assert not event.is_set()
 
 
-@pytest.mark.parametrize(("kind", "fires"), [("interrupt", True), ("chat", False)])
-async def test_a_subscription_fires_for_a_command_that_was_already_pending_but_not_for_a_chat(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
+async def test_a_subscription_fires_for_a_stop_that_was_already_pending(
     hosted_resources: HostedTurnResources,
-    kind: str,
-    fires: bool,
 ) -> None:
-    agent_id = create_agent(db_conn)
-    queue_command(db_conn, agent_id, kind)
+    stops = ScriptedStops(1)
+    stops.queue("interrupt")
     async with subscribe_interrupt(
-        aops_pool, agent_id, resources=hosted_resources, poll_s=_POLL_S
+        1, resources=stops.bind(hosted_resources), poll_s=_POLL_S
     ) as event:
-        if fires:
-            await asyncio.wait_for(event.wait(), timeout=_ARRIVAL_TIMEOUT_S)
-        else:
-            await asyncio.sleep(10 * _POLL_S)
-        assert event.is_set() is fires
+        await asyncio.wait_for(event.wait(), timeout=_ARRIVAL_TIMEOUT_S)
+    assert event.is_set()
 
 
-async def test_a_subscription_fires_on_a_cancel_queued_after_it_began(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
+async def test_a_subscription_fires_on_a_stop_queued_after_it_began_and_settles_it_on_exit(
     hosted_resources: HostedTurnResources,
 ) -> None:
-    agent_id = create_agent(db_conn)
+    stops = ScriptedStops(1)
     async with subscribe_interrupt(
-        aops_pool, agent_id, resources=hosted_resources, poll_s=_POLL_S
+        1, resources=stops.bind(hosted_resources), poll_s=_POLL_S
     ) as event:
         assert not event.is_set()
-        queue_command(db_conn, agent_id, "interrupt")
+        request = stops.queue("interrupt")
         await asyncio.wait_for(event.wait(), timeout=_ARRIVAL_TIMEOUT_S)
         assert event.reason is InterruptReason.USER
+    assert stops.native_turn.active_stop is None
+    (receipt,) = stops.native_turn.stop_receipts(final=True)
+    assert receipt.request == request
+    assert receipt.state == "target_gone"

@@ -27,7 +27,6 @@ from agent.graph.llm_stream.chunk import assemble_final_message
 from agent.graph.llm_stream.chunk import validate_stop_reason as validate_stop_reason
 from agent.graph.node_log import StallConfig, node_lifecycle
 from agent.graph.tool_calls import code_from_args
-from agent.hooks.understanding_chunks import due_chunk_update
 from agent.llm.errors import (
     FatalLLMStreamError,
     FatalProviderError,
@@ -35,14 +34,8 @@ from agent.llm.errors import (
     LLMStreamTruncatedError,
 )
 from agent.llm.usage import log_llm_usage
-from agent.llm.user_delivery import (
-    capture_reply,
-    delivery_end_reminder,
-    with_pending_deliveries,
-)
 from agent.messages.reply_visibility import has_invalid_reply_visibility, reply_visibility_note
 from agent.nodes import BEFORE_TURN, CLAIM, EXEC
-from agent.runtime.turn_stamp import persist_last_active
 from agent.state_channels import CircuitState
 from base.agents.context import MeivaContext, agent_id_from_config
 from base.agents.messages.kwargs import NoteTag, read_meiva_kwargs
@@ -391,8 +384,6 @@ async def _llm_node_impl(
         else list(state.messages)
     )
 
-    messages = await with_pending_deliveries(ctx, agent_id, messages)
-
     cancelled_cmd = await race_stream_vs_cancel(
         ctx,
         agent_id,
@@ -422,7 +413,7 @@ async def _llm_node_impl(
     text = final_msg.text
     if text:
         logger.info("[text] {body}", event="text", body=text)
-    await persist_last_active(ctx, agent_id, text)
+    ctx.turn_progress.mark(agent_id)
     await _finalize_turn_observability(
         publisher,
         agent_id,
@@ -434,42 +425,19 @@ async def _llm_node_impl(
         usage_scope=_native_usage_scope(ctx),
     )
 
-    await capture_reply(ctx, agent_id, final_msg)
-
-    cut_update = await due_chunk_update(
-        state.compact,
-        list(state.messages),
-        final_msg,
-        pool=ctx.ops_pool,
-        agent_id=agent_id,
-        agent=ctx.require_agent(),
-        catalog=ctx.require_catalog(),
-    )
-
     if not final_msg.tool_calls:
-        note = await delivery_end_reminder(
-            ctx,
-            agent_id,
-            state.user_delivery_baseline,
-            correcting=_is_reply_correction(state.messages),
-        )
-        if note is not None:
-            return Command[LlmGoto](
-                update={"messages": [final_msg, note], "halted": False, **cut_update},
-                goto=BEFORE_TURN,
-            )
         if has_invalid_reply_visibility(final_msg):
             note = reply_visibility_note(
                 ctx.require_clock().now(), inputs=runtime.context.timestamp_policy()
             )
             already_correcting = _is_reply_correction(state.messages)
             return Command[LlmGoto](
-                update={"messages": [final_msg, note], "halted": already_correcting, **cut_update},
+                update={"messages": [final_msg, note], "halted": already_correcting},
                 goto=CLAIM if already_correcting else BEFORE_TURN,
             )
         logger.info("[halt] {body}", event="halt", body="no tool_call (idle)", agent_id=agent_id)
         return Command[LlmGoto](
-            update={"messages": [final_msg], "halted": True, **cut_update},
+            update={"messages": [final_msg], "halted": True},
             goto=CLAIM,
         )
     logger.info(
@@ -478,4 +446,4 @@ async def _llm_node_impl(
         body=code_from_args(final_msg.tool_calls[0]["args"], source="llm final_msg tool_call"),
         agent_id=agent_id,
     )
-    return Command[LlmGoto](update={"messages": [final_msg], **cut_update}, goto=EXEC)
+    return Command[LlmGoto](update={"messages": [final_msg]}, goto=EXEC)

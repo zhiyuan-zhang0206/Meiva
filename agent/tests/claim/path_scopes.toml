@@ -1,4 +1,3 @@
 "agent.tests.agent_tests" = [
     "test_claim.py",
-    "test_checkpoint_interval.py",
 ]

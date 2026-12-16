@@ -20,30 +20,26 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 
-import psycopg
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.runtime import Runtime
-from psycopg_pool import AsyncConnectionPool
 
 from agent.graph import claim_node
 from agent.graph.claim.tests.claim_support import (
-    insert_inbound_kind,
     make_runtime,
+    queue_inbound,
     thread_config,
 )
 from agent.messages import NoteTag, system_note_message
 from agent.state import AgentState
-from agent.tests.claim.claim_status_support import running_agent as running_agent
 from base.agents.context import MeivaContext
+from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.tests.langgraph_views import command_update, update_messages
-from base.agents.tests.units import spawn_agent
-from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
-from base.config.service_read import ConfigAuthority
 from base.db.code_version_gate import ProcessDbGate
-from base.lm.catalog import ModelCatalog
 from base.packages.plugins.extensions import ContextNote, ExtensionRegistry, PluginContributions
+
+_TID = 7
 
 _PICKED_UP_AT = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -63,21 +59,6 @@ _PICKED_UP_AT = datetime(2026, 1, 1, tzinfo=UTC)
 # re-injected after compact because REMOVE_ALL wipes the prior copy.
 
 
-# ────────────────────────────────────────────────────────────────────────
-# Lifecycle commands bind to an admitted incarnation and dispatch serially.
-# A notification's recency cannot stand in for completed termination or actual
-# successor admission. Unaccepted work survives for the correct consumer.
-
-
-def _agent_id_note(_ctx: MeivaContext) -> HumanMessage:
-    return system_note_message(
-        content="Your Agent ID is N.",
-        tag=NoteTag.AGENT_ID,
-        picked_up_at=_PICKED_UP_AT,
-        inputs=TimestampPolicy.off(),
-    )
-
-
 def _agent_memory_note(_ctx: MeivaContext) -> HumanMessage:
     return system_note_message(
         content="the new agent's memory",
@@ -91,11 +72,11 @@ def _agent_memory_note(_ctx: MeivaContext) -> HumanMessage:
 # The fork's own notes come from what the plugins declare: a registry whose plugin contributes
 # these `on_fork` notes, ranked in the order given.
 def _runtime_with_fork_notes(
-    pool: AsyncConnectionPool,
+    rows: list[ClaimedInbound],
     database_gate: ProcessDbGate,
     *builders: Callable[[MeivaContext], HumanMessage],
 ) -> Runtime[MeivaContext]:
-    runtime = make_runtime(ops_pool=pool, database_gate=database_gate)
+    runtime = make_runtime(inbox=rows, database_gate=database_gate)
     registry = ExtensionRegistry(
         (
             (
@@ -113,32 +94,22 @@ def _runtime_with_fork_notes(
 
 
 async def test_claim_fork_kind_appends_identity_marker_and_continues(
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
     database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
 ):
     """fork inbound (delivered to the new process by spawn_agent on fork) → claim appends
     identity marker: contains the fork source from source (agent:M) + new agent's own id (N) +
     'inherited' wording + goto BEFORE_LLM. Simulates forked checkpoint: messages non-empty
     (inherited history from source agent), so no SystemMessage injection; marker appended at
-    the end, then the `on_fork` notes (fork_notes stubbed here — its membership is pinned in
-    test_fork_notes.py, an earlier issue)."""
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    insert_inbound_kind(db_conn, tid, "", "fork", source="agent:7")
+    the end, then the owner's identity note the Native owner prompt renders (fork_notes
+    membership is pinned in test_fork_notes.py, an earlier issue)."""
+    tid = _TID
+    rows: list[ClaimedInbound] = []
+    queue_inbound(rows, tid, "", "fork", source="agent:7")
 
     cmd = await claim_node(
         AgentState(messages=[SystemMessage(content="sys"), HumanMessage(content="inherited")]),
-        _runtime_with_fork_notes(aops_pool, database_gate, _agent_id_note),
+        _runtime_with_fork_notes(rows, database_gate),
         thread_config(tid),
     )
 
@@ -170,22 +141,12 @@ async def test_claim_fork_kind_appends_identity_marker_and_continues(
 
 
 async def test_claim_fork_preserves_the_inherited_prefix(
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
     database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
 ):
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    insert_inbound_kind(db_conn, tid, "", "fork", source="agent:7")
+    tid = _TID
+    rows: list[ClaimedInbound] = []
+    queue_inbound(rows, tid, "", "fork", source="agent:7")
 
     def _tagged(tag: NoteTag, content: str, id: str) -> HumanMessage:
         return HumanMessage(
@@ -202,7 +163,7 @@ async def test_claim_fork_preserves_the_inherited_prefix(
 
     cmd = await claim_node(
         AgentState(messages=list(inherited)),
-        _runtime_with_fork_notes(aops_pool, database_gate, _agent_id_note, _agent_memory_note),
+        _runtime_with_fork_notes(rows, database_gate, _agent_memory_note),
         thread_config(tid),
     )
 
@@ -214,12 +175,14 @@ async def test_claim_fork_preserves_the_inherited_prefix(
     assert [m.id for m in merged[: len(inherited)]] == [m.id for m in inherited]
     assert [m.content for m in merged[: len(inherited)]] == [m.content for m in inherited]
     tail = merged[len(inherited) :]
+    # The plugin's `on_fork` notes come right behind the marker; the owner's own identity note,
+    # which the Native owner prompt renders, closes the tail.
     assert [m.additional_kwargs.get("meiva_note_tag") for m in tail] == [
         "lifecycle_fork",
-        "agent_id",
         "agent_memory",
+        "agent_id",
     ]
-    grafted_content: object = tail[2].content
+    grafted_content: object = tail[1].content
     assert isinstance(grafted_content, str) and "source's memory" not in grafted_content
 
 

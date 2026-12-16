@@ -1,30 +1,24 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import cast
 
-import psycopg
 import pytest
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
-from psycopg_pool import AsyncConnectionPool
+from langgraph.runtime import Runtime
 
-from agent.db import ClaimedInbound
 from agent.graph.claim._dispatch import BatchState, resolve_non_human_wake
 from agent.graph.claim._routing import Routing
 from agent.graph.claim.node import claim_node_impl, settle_claimed_batch
 from agent.graph.claim.tests.claim_support import make_runtime, thread_config
 from agent.messages import NoteTag
-from agent.runtime.turn_stamp import persist_last_active
 from agent.state import AgentState
 from base.agents.history.transcript_timeline.items import ReplyPolicy
 from base.agents.history.transcript_timeline.project import RecordProjector
+from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.kwargs import read_meiva_kwargs
 from base.agents.tests.langgraph_views import command_update
-from base.agents.tests.units import spawn_agent
-from base.cluster.machine import MachineIdentityReader
-from base.cluster.machine.tests.identity import machine_identity as machine_identity
-from base.config.service_read import ConfigAuthority
 from base.db.code_version_gate import ProcessDbGate
-from base.lm.catalog import ModelCatalog
 from base.lm.harness import HarnessCause
 from base.lm.harness.session.transcript.entries import AgentText, Notice, Order
 
@@ -153,23 +147,16 @@ def test_restart_requested_preserves_unfinished_polarity_and_resets_idle() -> No
 
 
 async def test_claim_node_impl_idle_reset_and_handoff_resume_polarity(
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
     database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
 ) -> None:
-    del redis_url
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    runtime = make_runtime(ops_pool=aops_pool, database_gate=database_gate)
+    tid = 7
+
+    async def empty_inbox() -> list[ClaimedInbound]:
+        return []
+
+    base = make_runtime(agent_id=tid, database_gate=database_gate)
+    runtime = Runtime(context=replace(base.context, claim_native_inbox=empty_inbox))
     cfg = thread_config(tid)
 
     cmd_end = await claim_node_impl(
@@ -199,23 +186,11 @@ async def test_claim_node_impl_idle_reset_and_handoff_resume_polarity(
 
 
 async def test_settle_claimed_batch_appends_recency_reminder_only_on_fresh_non_human_wake(
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
     database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
 ) -> None:
-    del redis_url, db_conn
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    runtime = make_runtime(ops_pool=aops_pool, database_gate=database_gate)
+    tid = 7
+    runtime = make_runtime(agent_id=tid, database_gate=database_gate)
 
     peer_cmd = await settle_claimed_batch(
         runtime.context,
@@ -295,35 +270,3 @@ def test_record_projector_propagates_non_human_wake() -> None:
     assert [
         (p.item.payload, p.item.user_facing) for p in projected.items if p.item.kind == "agent_chat"
     ] == [("Checking worker...", False), ("All green.", True)]
-
-
-async def test_persist_last_active_strips_prefix_and_skips_empty_header(
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
-    database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
-) -> None:
-    del redis_url
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    runtime = make_runtime(ops_pool=aops_pool, database_gate=database_gate)
-
-    await persist_last_active(runtime.context, tid, "Meiva agent to user: Deployment succeeded.")
-    row = db_conn.execute(
-        "SELECT last_message_text FROM agents_meta WHERE id = %s", (tid,)
-    ).fetchone()
-    assert row == ("Deployment succeeded.",)
-
-    await persist_last_active(runtime.context, tid, "Meiva agent to user:   ")
-    row_after = db_conn.execute(
-        "SELECT last_message_text FROM agents_meta WHERE id = %s", (tid,)
-    ).fetchone()
-    assert row_after == ("Deployment succeeded.",)

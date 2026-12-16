@@ -10,13 +10,12 @@ This module is the pipeline orchestrator; the per-axis logic lives in
 co-located modules (an earlier Task split — the original 979-line file was divided
 by the batch-claim / kind-dispatch / lifecycle-routing axes, behavior preserved):
 
-- `_batch.py`     — batch acquisition: idle wait loop, batch claim, idle trim, chat deferral
 - `_routing.py`   — lifecycle routing: ClaimGoto vocabulary + batch winner resolution
 - `_dispatch.py`  — per-kind dispatch: batch state, lifecycle markers, handlers, dispatch loop
 - `_decide.py`    — decision: post-dispatch short-circuit rules → single Command
 - `_present.py`   — display: SSE publishing for the frontend timeline
 
-Pipeline (see claim_node_impl): container early-return → first SELECT →
+Pipeline (see claim_node_impl): container early-return → owner claim →
 idle wait (if halted / no conversation) → routing → dispatch → decide → END
 snapshot. The full dispatch-by-kind behavior spec and the routing winner
 semantics are preserved in the submodule docstrings above.
@@ -47,16 +46,14 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command
 
 from agent import state as _state
-from agent.db import ClaimedInbound, claim_inbound_batch
 from agent.graph._attach_drain import build_attach_drain
 from agent.graph._shared import require_native_harness
 from agent.graph.node_log import StallConfig, flush_node_exit_aggregate, node_lifecycle
-from agent.llm.user_delivery import delivery_baseline
 from agent.messages import has_conversation
 from agent.nodes import BEFORE_TURN, CLAIM, END
-from agent.ownership.inbound import RuntimeOwnershipLostError
+from agent.runtime.native_contract import RuntimeOwnershipLostError
 from base.agents.context import MeivaContext, agent_id_from_config
-from base.agents.messages.inbound import InboundKind
+from base.agents.messages.inbound import ClaimedInbound, InboundKind
 from base.native_process.runtime_incarnation import ClaimAttempt, RowDisposition
 from base.telemetry.tracing import link_inbox_input
 
@@ -106,11 +103,9 @@ async def claim_node_impl(
     ctx = runtime.context
     require_native_harness(ctx.harness)
 
-    pool = ctx.ops_pool
     claim = ctx.claim_native_inbox
-    # Eval runs directly from supplied state. An explicit owner claim is a
-    # hosted admission even when the persistence backend has no pool.
-    if pool is None and claim is None:
+    # Eval runs directly from supplied state; only a hosted admission supplies an owner claim.
+    if claim is None:
         if state.halted:
             return Command[ClaimGoto](goto=END)
         return Command[ClaimGoto](update={"halted": False}, goto=BEFORE_TURN)
@@ -118,12 +113,7 @@ async def claim_node_impl(
     agent_id = agent_id_from_config(config)
 
     try:
-        if claim is not None:
-            batch = await claim()
-        elif pool is not None:
-            batch = await claim_inbound_batch(pool, agent_id, incarnation=ctx.original_incarnation)
-        else:
-            raise RuntimeError("Native claim requires an inbox reader")
+        batch = await claim()
     except RuntimeOwnershipLostError:
         return Command[ClaimGoto](update={"exit_requested": True}, goto=END)
     if not batch:
@@ -202,8 +192,6 @@ async def settle_claimed_batch(
     # before reaching END. Carry the restart intent separately from the immediate goto.
     update = dict(outcome.command.update or {})  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
     resolved_non_human_wake = resolve_non_human_wake(state, batch, routing, st)
-    if not state.turn_active or state.halted:
-        update["user_delivery_baseline"] = await delivery_baseline(ctx, agent_id)
     update["turn_active"] = True
     update["non_human_wake"] = resolved_non_human_wake
     update["exit_requested"] = False

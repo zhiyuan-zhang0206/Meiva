@@ -5,30 +5,10 @@ import pytest
 from agent.graph.interrupt._plan import (
     ExitVerdict,
     FailureAction,
-    Fire,
-    WatchStep,
     exit_verdict,
     failure_action,
-    watch_step,
     watcher_fate,
 )
-from base.agents.messages.inbound import InterruptReason
-
-
-@pytest.mark.parametrize(
-    ("reason", "stopped", "step"),
-    [
-        (None, False, WatchStep.WAIT),
-        (InterruptReason.USER, False, Fire(InterruptReason.USER)),
-        (InterruptReason.RESTART, False, Fire(InterruptReason.RESTART)),
-        (None, True, WatchStep.EXIT),
-        (InterruptReason.USER, True, WatchStep.EXIT),
-    ],
-)
-def test_a_poll_fires_only_while_the_invocation_still_wants_the_event(
-    reason: InterruptReason | None, stopped: bool, step: Fire | WatchStep
-) -> None:
-    assert watch_step(reason, stopped=stopped) == step
 
 
 @pytest.mark.parametrize(

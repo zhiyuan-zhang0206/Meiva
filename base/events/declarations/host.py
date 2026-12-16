@@ -40,19 +40,6 @@ EVENTS: dict[str, EventSpec] = {
         "checkpoint",
         tier="anomaly",
     ),
-    "host_turn_corpse_marked": telemetry_event(
-        "host_turn_corpse_marked",
-        "a hosted turn crashed and its first unresolved failure was recorded as last_turn_fatal_at",
-        tier="anomaly",
-    ),
-    "corpse_stamp_failed": telemetry_event(
-        "corpse_stamp_failed",
-        "the host could not record last_turn_fatal_at after a turn crashed",
-        tier="anomaly",
-    ),
-    "inbound_reconcile": telemetry_event(
-        "inbound_reconcile", "claimed inbounds consumed after interruption", tier="noise"
-    ),
     "launchd_retirement": telemetry_event(
         "launchd_retirement",
         "launchctl print still lists a job after its bootout; the retired job keeps running "

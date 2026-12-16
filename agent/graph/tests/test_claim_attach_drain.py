@@ -1,15 +1,14 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
-import psycopg
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import Runtime
-from psycopg_pool import AsyncConnectionPool
 
 from agent.graph._attach_drain import build_attach_drain
 from agent.graph._attach_merge import merge_attachments
@@ -18,21 +17,17 @@ from agent.graph.llm.tests.llm_support import sink_publisher
 from agent.nodes import CLAIM
 from agent.state import AttachEntry, AttachState, BaseAgentState
 from base.agents.context import MeivaContext
+from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.kwargs import MeivaMsgType
 from base.agents.tests.langgraph_views import command_update
-from base.agents.tests.units import spawn_agent
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
-from base.cluster.machine import MachineIdentityReader
-from base.config.service_read import ConfigAuthority
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_sequence
 from base.lm.attach.constants import ATTACH_MAX_FILE_BYTES
-from base.lm.catalog import ModelCatalog
 from base.packages.plugin_providers import build_model_catalog
 from base.paths import meiva_home
 
@@ -43,15 +38,11 @@ def _write_png(path: Path) -> None:
     Image.new("RGB", (1, 1)).save(path)
 
 
-def _context(
-    model_name: str, database_gate: ProcessDbGate, ops_pool: AsyncConnectionPool | None = None
-) -> MeivaContext:
+def _context(model_name: str, database_gate: ProcessDbGate) -> MeivaContext:
     return MeivaContext(
-        ops_pool=ops_pool,
         llm=cast("BaseChatModel", SimpleNamespace(model_name=model_name)),
         event_publisher=sink_publisher(),
         agent=fixture_slices(default_reader=defaults()),
-        db=Database.from_settings(gate=database_gate),
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),
         clock_factory=Clock.from_settings,
@@ -114,16 +105,24 @@ def test_drain_is_noop_without_pending_attachments(database_gate: ProcessDbGate)
     )
 
 
+# meiva:note
+# A hosted claim whose inbox is empty: the attach drain runs before the turn-boundary wait.
+def _claiming(model_name: str, database_gate: ProcessDbGate) -> Runtime[MeivaContext]:
+    async def empty_inbox() -> list[ClaimedInbound]:
+        return []
+
+    return Runtime(
+        context=replace(
+            _context(model_name, database_gate=database_gate), claim_native_inbox=empty_inbox
+        )
+    )
+
+
+_CONFIG: RunnableConfig = {"configurable": {"thread_id": "7"}}
+
+
 async def test_claim_drains_before_turn_boundary_wait(
-    redis_url: str,
-    tmp_path: Path,
-    database_gate: ProcessDbGate,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
-    machine_identity: MachineIdentityReader,
+    tmp_path: Path, database_gate: ProcessDbGate
 ) -> None:
     image = tmp_path / "render.png"
     _write_png(image)
@@ -131,52 +130,22 @@ async def test_claim_drains_before_turn_boundary_wait(
         halted=True,
         attach=AttachState(pending=[AttachEntry(path=str(image), label=None)]),
     )
-    runtime = Runtime(
-        context=_context("glm-5.3-flash", database_gate=database_gate, ops_pool=aops_pool)
-    )
-    agent_id = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    config: RunnableConfig = {"configurable": {"thread_id": str(agent_id)}}
 
-    command = await claim_node_impl(state, runtime, config)
+    command = await claim_node_impl(state, _claiming("glm-5.3-flash", database_gate), _CONFIG)
 
     assert command.goto == CLAIM
     assert command_update(command)["attach"] == AttachState()
 
 
-async def test_claim_does_not_drain_mid_turn(
-    redis_url: str,
-    tmp_path: Path,
-    database_gate: ProcessDbGate,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
-    machine_identity: MachineIdentityReader,
-) -> None:
+async def test_claim_does_not_drain_mid_turn(tmp_path: Path, database_gate: ProcessDbGate) -> None:
     image = tmp_path / "render.png"
     _write_png(image)
     state = BaseAgentState(
         messages=[HumanMessage(content="continue working")],
         attach=AttachState(pending=[AttachEntry(path=str(image), label=None)]),
     )
-    runtime = Runtime(
-        context=_context("glm-5.3-flash", database_gate=database_gate, ops_pool=aops_pool)
-    )
-    agent_id = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    config: RunnableConfig = {"configurable": {"thread_id": str(agent_id)}}
 
-    command = await claim_node_impl(state, runtime, config)
+    command = await claim_node_impl(state, _claiming("glm-5.3-flash", database_gate), _CONFIG)
 
     assert command.goto == "before_turn"
     assert "attach" not in command_update(command)

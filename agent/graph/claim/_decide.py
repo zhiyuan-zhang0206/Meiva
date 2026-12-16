@@ -7,16 +7,12 @@ from langchain_core.messages import AnyMessage, BaseMessage, RemoveMessage
 from langgraph.types import Command
 
 from agent import state as _state
-from agent.db import finalize_claimed_inbounds
-from agent.graph.claim._batch import defer_chats_to_pending
 from agent.graph.claim._dispatch import BatchState
 from agent.graph.claim._routing import ClaimGoto, Routing
 from agent.graph.hooks.compact import (
     build_compact_transition,
     emit_compaction_monitoring,
-    stamp_compact_boundary,
 )
-from agent.hooks.compact_anchor import closing_of
 from agent.hooks.compact_events import emit_compact_finished
 from agent.hooks.history_dump import dump_history, history_dump_note
 from agent.nodes import BEFORE_TURN, CLAIM, INIT_CONTEXT
@@ -94,22 +90,10 @@ async def _compact_outcome(
         finished_at=now,
         status=CompactionStatus.SUCCESS,
     )
-    await stamp_compact_boundary(
-        ctx.ops_pool,
-        agent_id,
-        state,
-        closing=closing_of(summary_text),
-        understanding_enabled=ctx.require_agent().read("agent", "understanding_enabled"),
-        timers=ctx.require_clock(),
-    )
     if st.committed_chat_ids:
-        await _defer_compacted_chats(ctx, agent_id, st.committed_chat_ids)
+        _defer_compacted_chats(ctx, st.committed_chat_ids)
         st.new_msgs = _markers_only(st.new_msgs)
         st.committed_chat_ids = []
-    if ctx.native_turn is None:
-        await finalize_claimed_inbounds(
-            ctx.ops_pool, agent_id, incarnation=ctx.original_incarnation
-        )
     halted = st.restart_preserves_idle and not st.committed_chat_ids
     dump_path = dump_history(
         state.messages,
@@ -148,12 +132,9 @@ async def _compact_outcome(
     )
 
 
-async def _defer_compacted_chats(ctx: MeivaContext, agent_id: int, row_ids: list[int]) -> None:
+def _defer_compacted_chats(ctx: MeivaContext, row_ids: list[int]) -> None:
     turn = ctx.native_turn
     if turn is None:
-        await defer_chats_to_pending(
-            ctx.ops_pool, agent_id, row_ids, incarnation=ctx.original_incarnation
-        )
         return
     for attempt in turn.unsettled_attempts(row_ids):
         turn.record(attempt, RowDisposition.DEFER)

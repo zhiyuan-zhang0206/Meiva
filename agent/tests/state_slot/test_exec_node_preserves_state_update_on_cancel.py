@@ -10,25 +10,20 @@ from pathlib import Path
 from typing import cast
 from unittest.mock import AsyncMock
 
-import psycopg
-from psycopg_pool import AsyncConnectionPool
-
 from agent.graph.exec.node import exec_node_impl
 from agent.graph.exec.process import SubprocessExecProcess
 from agent.graph.exec.tests.process_inputs import live_parent_facts
-from agent.graph.interrupt.tests.queued_commands import queue_command
+from agent.graph.interrupt.tests.native_stops import ScriptedStops
 from agent.state import BaseAgentState
 from agent.tests.test_state_slot import ai_message_with_code, make_runtime_and_config
 from agent.tests.test_state_slot import reset_state_slot as reset_state_slot
-from base.agents.tests.units import spawn_agent
-from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
-from base.config.service_read import ConfigAuthority
 from base.db.code_version_gate import ProcessDbGate
-from base.lm.catalog import ModelCatalog
 from base.native_process.turn_identity import HostedTurnResources
 from meiva.sdk_surface import process_context
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
+
+_TID = 7
 
 
 # meiva:note
@@ -39,21 +34,15 @@ def _rng() -> random.Random:
 
 # meiva:note
 # In the cancel path, the state_update written by the plugin before the cancel still merges into
-# Command. The cancel is a real queued cancel command, written only after the exec code has
+# Command. The cancel is a stop the host's stop authority hands the watcher, queued only after the exec code has
 # provably started: a marker file the code writes after its state_update (subprocess boot,
 # `import meiva` plus plugins, takes about 1-2s, so a fixed short delay would race it on CI).
 # The plugin first writes its state update, proves it ran, then sleeps long enough to be cancelled.
 async def test_exec_node_preserves_state_update_on_cancel(
-    redis_url: str,
     tmp_path: Path,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     hosted_resources: HostedTurnResources,
     *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
     database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
 ):
     class _State(BaseAgentState):
         plugin__progress: str = ""
@@ -66,18 +55,13 @@ async def test_exec_node_preserves_state_update_on_cancel(
         "import time; time.sleep(30)\n"
     )
     state = _State(messages=[ai_message_with_code(code)], halted=False)
-    agent_id = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
+    agent_id = _TID
+    stops = ScriptedStops(agent_id)
     runtime, config = make_runtime_and_config(
         AsyncMock(),
         database_gate=database_gate,
-        ops_pool=aops_pool,
         agent_id=agent_id,
-        hosted_resources=hosted_resources,
+        hosted_resources=stops.bind(hosted_resources),
     )
 
     node_task = asyncio.create_task(
@@ -92,7 +76,7 @@ async def test_exec_node_preserves_state_update_on_cancel(
     while time.monotonic() < deadline and not marker.exists():
         await asyncio.sleep(0.05)
     assert marker.exists(), "exec code never started within 20s — cancel would race boot"
-    queue_command(db_conn, agent_id, "interrupt")
+    stops.queue("interrupt")
     cmd = await node_task
 
     update = cast(dict[str, object], cmd.update)

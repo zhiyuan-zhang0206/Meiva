@@ -16,13 +16,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 from unittest.mock import MagicMock
 
-import psycopg
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import Runtime
 from langgraph.types import Command
-from psycopg_pool import AsyncConnectionPool
 
 from agent.graph import exec_node, llm_node
 from agent.graph.exec.output import overflow_dir
@@ -33,18 +31,13 @@ from agent.graph.tests.node_output import messages_of, typed_events
 from agent.state import AgentState
 from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity
-from base.agents.tests.units import spawn_agent
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
-from base.cluster.machine import MachineIdentityReader
-from base.config.service_read import ConfigAuthority
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.events.live.projection import ExecOutput, ExecStart, TokenUsage
 from base.events.live.tests.live_capture import LiveEvents
-from base.lm.catalog import ModelCatalog
 from base.native_process.turn_identity import HostedTurnResources
 from base.packages.plugin_providers import build_model_catalog
 from base.paths import meiva_home, resolve_meiva_home
@@ -62,9 +55,8 @@ def _rng() -> random.Random:
 
 
 # meiva:note
-# Assembles the Runtime a node runs in. Without an `ops_pool` the turn has no inbound queue (the
-# container/eval shape), so nothing can interrupt it and it touches no database; a test that reads
-# the database passes the throwaway pool and the real agent id. SSE fan-out goes through
+# Assembles the Runtime a node runs in. The turn has no inbound queue (the container/eval shape),
+# so nothing can interrupt it and it touches no database. SSE fan-out goes through
 # `ctx.event_publisher.emit`; the default is a sink so the node's `assert ctx.event_publisher`
 # passes, and a test that reads the events passes `live_events.publisher`.
 def _make_runtime(
@@ -73,7 +65,6 @@ def _make_runtime(
     llm: BaseChatModel | None = None,
     event_publisher: object | None = None,
     database_gate: ProcessDbGate,
-    ops_pool: AsyncConnectionPool | None = None,
     agent_id: int = 7,
     config_defaults: Mapping[str, object] | None = None,
 ) -> Runtime[MeivaContext]:
@@ -82,13 +73,11 @@ def _make_runtime(
     ctx = MeivaContext(
         meiva_home=resolve_meiva_home(),
         hosted_resources=hosted_resources,
-        ops_pool=ops_pool,
         llm=llm,
         event_publisher=cast(
             "AgentEventPublisher", event_publisher if event_publisher is not None else MagicMock()
         ),
         agent=fixture_slices(default_reader=defaults(**(config_defaults or {}))),
-        db=Database.from_settings(gate=database_gate),
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         clients=snapshot_clients(),
         identity=AgentIdentity(agent_id=agent_id, owns_loop=True),
@@ -149,141 +138,6 @@ async def test_llm_node_collects_chunks_into_final_message(
 
 # meiva:note
 # (last_active_at set, last_message_text, corpse marker still set) of the agent's row.
-def _turn_stamps(db: psycopg.Connection, agent_id: int) -> tuple[bool, str | None, bool]:
-    row = db.execute(
-        "SELECT last_active_at IS NOT NULL, last_message_text, last_turn_fatal_at IS NOT NULL "
-        "FROM agents_meta WHERE id = %s",
-        (agent_id,),
-    ).fetchone()
-    assert row is not None
-    return row
-
-
-def _mark_corpse(db: psycopg.Connection, agent_id: int) -> None:
-    db.execute("UPDATE agents_meta SET last_turn_fatal_at = now() WHERE id = %s", (agent_id,))
-    db.commit()
-
-
-async def test_llm_node_stamps_last_active_at_with_text(
-    redis_url: str,
-    hosted_resources: HostedTurnResources,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database_gate: ProcessDbGate,
-    *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
-    machine_identity: MachineIdentityReader,
-) -> None:
-    """A completed turn that produced text writes both last_active_at (the
-    heartbeat idle clock's real-activity anchor) and last_message_text in one
-    UPDATE — so a genuine turn resets the agent's idle timer."""
-    agent_id = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    _mark_corpse(db_conn, agent_id)
-    fake_llm = ScriptedModel(
-        scripts=[
-            [
-                AIMessageChunk(content="hello "),
-                AIMessageChunk(
-                    content="world",
-                    response_metadata={"model_provider": "anthropic", "stop_reason": "end_turn"},
-                    usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
-                ),
-            ]
-        ]
-    )
-    runtime = _make_runtime(
-        hosted_resources,
-        llm=fake_llm,
-        database_gate=database_gate,
-        ops_pool=aops_pool,
-        agent_id=agent_id,
-    )
-    state = AgentState(messages=[HumanMessage(content="hi")], halted=False)
-    await llm_node(
-        state,
-        runtime,
-        {"configurable": {"thread_id": str(agent_id)}},
-        rng=_rng(),
-    )
-
-    active, text, corpse = _turn_stamps(db_conn, agent_id)
-    assert active, "a completed turn stamps last_active_at"
-    assert text == "hello world", "a turn with text also persists last_message_text"
-    assert not corpse, (
-        "a completed turn clears the corpse marker (first success closes the breaker)"
-    )
-
-
-async def test_llm_node_stamps_last_active_at_on_tool_only_turn(
-    redis_url: str,
-    hosted_resources: HostedTurnResources,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database_gate: ProcessDbGate,
-    *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
-    machine_identity: MachineIdentityReader,
-) -> None:
-    """A tool-only turn (code, no text) is still real work: it writes
-    last_active_at (without last_message_text, since there is no AI text)."""
-    agent_id = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    _mark_corpse(db_conn, agent_id)
-    fake_llm = ScriptedModel(
-        scripts=[
-            [
-                AIMessageChunk(content=""),
-                AIMessageChunk(
-                    content="",
-                    tool_call_chunks=[
-                        {
-                            "name": "execute_code",
-                            "args": '{"code":"x"}',
-                            "id": "call_1",
-                            "index": 0,
-                        },
-                    ],
-                ),
-                AIMessageChunk(
-                    content="",
-                    response_metadata={"model_provider": "anthropic", "stop_reason": "tool_use"},
-                    usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
-                ),
-            ]
-        ]
-    )
-    runtime = _make_runtime(
-        hosted_resources,
-        llm=fake_llm,
-        database_gate=database_gate,
-        ops_pool=aops_pool,
-        agent_id=agent_id,
-    )
-    state = AgentState(messages=[HumanMessage(content="run it")], halted=False)
-    await llm_node(
-        state,
-        runtime,
-        {"configurable": {"thread_id": str(agent_id)}},
-        rng=_rng(),
-    )
-
-    active, text, corpse = _turn_stamps(db_conn, agent_id)
-    assert active, "a tool-only turn must still stamp last_active_at"
-    assert text is None, "no AI text → no last_message_text"
-    assert not corpse, "a tool-only turn also clears the corpse marker"
-
-
 async def test_llm_node_dispatches_chunks_to_handler_with_anthropic_shape(
     hosted_resources: HostedTurnResources,
     live_events: LiveEvents,

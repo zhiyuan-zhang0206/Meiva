@@ -10,11 +10,11 @@ from datetime import UTC, datetime
 import pytest
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from agent.db import ClaimedInbound
 from agent.graph.claim._dispatch import BatchState, dispatch_batch, handle_restart
 from agent.graph.claim._routing import Routing
 from agent.state import AgentState
 from base.agents.context import MeivaContext
+from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.kwargs import read_meiva_kwargs
 from base.clock import Clock, ClockConfig
 from base.clock.tests.manual_timers import ManualTimers

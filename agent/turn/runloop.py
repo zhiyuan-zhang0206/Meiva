@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from functools import partial
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph.state import CompiledStateGraph
 
+from agent.checkpoint import CHECKPOINT_INTERVAL_KEY
 from agent.graph.hooks.compact import (
     CompactionFailedError,
     compact_failure_note,
@@ -20,7 +20,6 @@ from agent.llm.errors import (
     HarnessTurnHaltedError,
     retry_exhausted_error,
 )
-from agent.startup import CHECKPOINT_INTERVAL_KEY
 from agent.state import BaseAgentState
 from agent.state_channels import CircuitState
 from agent.turn.failure_decision import (
@@ -31,14 +30,12 @@ from agent.turn.failure_decision import (
 )
 from base.agents.context import MeivaContext
 from base.agents.history.delta_read_compat import bind_checkpoint_incarnation
-from base.agents.incarnation.write_lease import runtime_write_is_current
 from base.events.live.bus import EventBus
 from base.events.live.projection import Error
 from base.host.boundary.untyped import object_mapping
 from base.lm.errors import is_retryable_provider_error
 from base.log import logger
 from base.native_process.runtime_incarnation import NATIVE_CHECKPOINT_CHANNEL, RuntimeIncarnation
-from base.telemetry.audit_events import prepare_event_log, record_audit_reported_async
 
 # LangGraph recursion_limit defaults to 25 — far too low for this graph even
 # per-turn: one invocation is one TURN, and a turn is a whole work bout (the
@@ -108,132 +105,15 @@ def emit_error_event(
         )
 
 
-def _model_vendor(ctx: MeivaContext) -> str | None:
-    """Vendor key of this turn's model — the account a failure bills to.
-
-    The classifier stamps the same read onto the ``llm_provider_error`` log's
-    ``vendor`` field (`agent/llm/errors.py`), so the human-facing
-    reports and the machine event name the same account: a DeepSeek balance
-    rejection stays ``vendor=deepseek`` even when it surfaced through the
-    anthropic-compat path (``provider=anthropic`` — the 2026-09-18 billing
-    wave, an earlier task). ``None`` for an unregistered model prefix.
-    """
-    from base.lm.factory import provider_key_of_model
-
-    return provider_key_of_model(ctx.require_agent().brain.llm_model, catalog=ctx.require_catalog())
-
-
-async def _record_permanent_reject_outcome(
-    ctx: MeivaContext,
-    agent_id: int,
-    exc: FatalProviderError,
-    reason: str,
-    occurred_at: datetime | None,
-    deferred: list[Error] | None,
-) -> None:
-    """Count one permanent-class rejection; at the halt threshold trip the breaker.
-
-    `base/agents/recovery/breaker.py` owns the semantics: one permanent rejection stops background wakes until fresh explicit input
-    permits another attempt (an earlier task, design #3610 section 12).
-    Every halted rejection re-runs the escalation — with automatic recovery
-    halted, a further rejected turn was a real claimed inbound (a human or a
-    delivery), and deserves one honest escalation; the state writes are
-    idempotent. All of it is best-effort: none may mask the provider rejection
-    that aborted the turn.
-    """
-    from base.agents.recovery.breaker import (
-        HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS,
-        record_permanent_reject_turn,
-    )
-
-    assert ctx.ops_pool is not None  # noqa: S101
-    try:
-        streak = await record_permanent_reject_turn(
-            ctx.ops_pool, agent_id, reason, incarnation=ctx.original_incarnation
-        )
-    except Exception:
-        logger.opt(exception=True).warning(
-            "failed to record a permanent-rejection streak for agent {agent_id}; "
-            "the recovery circuit breaker is not updated",
-            agent_id=agent_id,
-        )
-        return
-    if streak < HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS:
-        return
-    if streak == HALT_AFTER_CONSECUTIVE_PERMANENT_REJECTS:
-        logger.warning(
-            "recovery circuit breaker tripped for agent {agent_id} — automatic "
-            "recovery halted after {streak} consecutive permanent provider "
-            "rejections (reason={reason})",
-            event="recovery_breaker_halt",
-            agent_id=agent_id,
-            streak=streak,
-            reason=reason,
-        )
-        # The halt itself is already in force; a failed audit write is reported
-        # (`audit_write_failed`) instead of aborting the rest of the handling.
-        await record_audit_reported_async(
-            ctx.ops_pool,
-            prepare_event_log(
-                event_type="circuit_breaker",
-                agent_id=agent_id,
-                source="system",
-                payload={
-                    "action": "halt",
-                    "reason": reason,
-                    "status": exc.status,
-                    "error_class": exc.error_class,
-                    "streak": streak,
-                },
-            ),
-            authorize=partial(runtime_write_is_current, agent_id, ctx.original_incarnation),
-        )
-    try:
-        from agent.db import enqueue_fatal_provider_report_to_nearest_alive_ancestor
-
-        await enqueue_fatal_provider_report_to_nearest_alive_ancestor(
-            ctx.ops_pool,
-            agent_id,
-            db=ctx.require_db(),
-            bus=ctx.require_bus(),
-            error_class=exc.error_class or "permanent",
-            provider=exc.provider,
-            vendor=_model_vendor(ctx),
-            status=exc.status,
-            reason=reason,
-            occurred_at=occurred_at if occurred_at is not None else ctx.require_clock().now(),
-        )
-    except Exception:
-        logger.opt(exception=True).warning(
-            "failed to enqueue the recovery-halt report to an ancestor",
-            agent_id=agent_id,
-        )
-    emit_error_event(
-        ctx,
-        agent_id,
-        f"{type(exc).__name__}: {exc} Automatic recovery is halted after "
-        f"{streak} consecutive permanent provider rejections. Resolve the cause, "
-        "then send a new message to try again.",
-        error_class=exc.error_class,
-        provider=exc.provider,
-        status=exc.status,
-        reason=reason,
-        blocked=True,
-        recovery="Resolve the provider rejection, then send a new message.",
-        deferred=deferred,
-    )
-
-
-async def _open_breaker(
+def _open_breaker(
     ctx: MeivaContext,
     agent_id: int,
     exc: FatalProviderError,
     reason: str,
     *,
     occurred_at: datetime | None,
-    emit_reports: bool,
 ) -> CircuitState:
-    """Open the heartbeat circuit breaker for `reason`, with its log line and audit event."""
+    """Open the heartbeat circuit breaker for `reason`, with its log line."""
     now = occurred_at if occurred_at is not None else ctx.require_clock().now()
     state = CircuitState(
         open=True,
@@ -247,29 +127,10 @@ async def _open_breaker(
         reason=reason,
         status=exc.status,
     )
-    # Record the breaker-open event as an audit event. The breaker state is
-    # already set; a failed audit write is reported (`audit_write_failed`),
-    # never allowed to undo or skip the rest of the handling.
-    if emit_reports and ctx.ops_pool is not None:
-        await record_audit_reported_async(
-            ctx.ops_pool,
-            prepare_event_log(
-                event_type="circuit_breaker",
-                agent_id=agent_id,
-                source="system",
-                payload={
-                    "action": "open",
-                    "reason": reason,
-                    "status": exc.status,
-                    "error_class": exc.error_class,
-                },
-            ),
-            authorize=partial(runtime_write_is_current, agent_id, ctx.original_incarnation),
-        )
     return state
 
 
-async def _apply_provider_failure(
+def _apply_provider_failure(
     input_update: dict[str, object],
     ctx: MeivaContext,
     agent_id: int,
@@ -278,13 +139,8 @@ async def _apply_provider_failure(
     circuit: CircuitState | None,
     *,
     occurred_at: datetime | None,
-    emit_reports: bool,
-    deferred: list[Error] | None,
 ) -> None:
-    """Record a permanent rejection and open the heartbeat circuit breaker into `input_update`."""
-    if emit_reports and ctx.ops_pool is not None and exc.error_class == "permanent":
-        # Persist the halt even when the checkpoint circuit was already open.
-        await _record_permanent_reject_outcome(ctx, agent_id, exc, reason, occurred_at, deferred)
+    """Open the heartbeat circuit breaker for a provider rejection into `input_update`."""
     if breaker_already_open(circuit, reason):
         # The breaker is still open for the same reason from an earlier
         # failed turn — re-opening is idempotent and re-emitting the open
@@ -298,15 +154,12 @@ async def _apply_provider_failure(
             status=exc.status,
         )
         return
-    input_update["circuit"] = await _open_breaker(
-        ctx, agent_id, exc, reason, occurred_at=occurred_at, emit_reports=emit_reports
-    )
+    input_update["circuit"] = _open_breaker(ctx, agent_id, exc, reason, occurred_at=occurred_at)
 
 
 # meiva:note
 # Abort the turn, report the error, and wait for new input.
-# A permanent provider rejection also persists a halt for background wakes and
-# opens the checkpoint heartbeat circuit. A fresh explicit chat may retry after
+# A provider rejection opens the checkpoint heartbeat circuit. A fresh explicit chat may retry after
 # the underlying cause is fixed; original code execution is not resumed.
 # emit_reports=False computes state without repeating notifications.
 # `planned_stop` is the host's own fact that an operator's stop or restart is ending it:
@@ -362,16 +215,8 @@ async def handle_fatal_llm_error(
     input_update: dict[str, object] = {"halted": True}
     if isinstance(exc, FatalProviderError):
         assert reason is not None  # noqa: S101
-        await _apply_provider_failure(
-            input_update,
-            ctx,
-            agent_id,
-            exc,
-            reason,
-            circuit,
-            occurred_at=occurred_at,
-            emit_reports=emit_reports,
-            deferred=deferred,
+        _apply_provider_failure(
+            input_update, ctx, agent_id, exc, reason, circuit, occurred_at=occurred_at
         )
     return input_update
 

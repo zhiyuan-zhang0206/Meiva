@@ -144,7 +144,6 @@ def _runtime(
                 },
                 default_reader=defaults(),
             ),
-            db=database,
             bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
             catalog=catalog,
             provider_keys=inert_keys(catalog),

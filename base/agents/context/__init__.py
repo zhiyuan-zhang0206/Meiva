@@ -6,9 +6,9 @@
 # `(state, runtime: Runtime[MeivaContext], config: RunnableConfig)` and read their
 # dependencies as `runtime.context.X`:
 #
-# - **handles** the host built and owns: `llm`, `event_publisher`, `ops_pool`, the cluster
-#   `db` (`Database`) and `bus` (`EventBus`, or `bus_factory` for a root that builds its one bus on
-#   first use) — a node that touches a handle expects it non-None;
+# - **handles** the host built and owns: `llm`, `event_publisher` and the cluster `bus`
+#   (`EventBus`, or `bus_factory` for a root that builds its one bus on first use) — a node that
+#   touches a handle expects it non-None;
 #   the eval driver and tests populate only the ones their path needs;
 # - **`agent`**: the agent's resolved per-turn configuration (`AgentSlices`, see
 #   `base.host.env.agent_slices`), built by the host when the turn starts;
@@ -46,7 +46,7 @@ import threading
 from collections.abc import Awaitable, Callable, Mapping, Sequence, Sized
 from dataclasses import dataclass, field, fields
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, Protocol, Self
+from typing import TYPE_CHECKING, Protocol, Self
 
 from base.agents.context.clients import ClientSet, LazyConnection
 from base.agents.context.identity import AgentIdentity
@@ -66,7 +66,6 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
-from base.lm.harness import BridgeEvent
 from base.lm.harness.engine import TurnEngine
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.native_process.turn_identity import HostedTurnResources, NativeTurn
@@ -86,12 +85,9 @@ if TYPE_CHECKING:
     import httpx
     from langchain_core.language_models.chat_models import BaseChatModel
     from langchain_core.runnables import RunnableConfig
-    from psycopg import AsyncConnection
-    from psycopg_pool import AsyncConnectionPool
 
     from base.agents.questions.model import OpenQuestion
     from base.config import ConfigBoot
-    from base.db import Database
     from base.events.live.bus import EventBus
     from base.events.live.publisher import AgentEventSink
     from base.host.env.agent_slices import AgentSlices
@@ -215,33 +211,9 @@ class MeivaContext:
     degrades the live view instead of stalling the agent's control flow (the
     exec poll loop that watches cancel/deadline, the llm stream loop)."""
 
-    observe_external_timeline: Callable[[BridgeEvent, str | None], Awaitable[bool]] | None = None
-    flush_external_timeline: Callable[[], Awaitable[bool]] | None = None
-    seal_external_input_pickup: (
-        Callable[
-            [AsyncConnection, Sequence[int], Literal["live", "recovery"]], Awaitable[int | None]
-        ]
-        | None
-    ) = None
-    publish_external_input_pickup: Callable[[int], Awaitable[None]] | None = None
-
-    ops_pool: AsyncConnectionPool | None = None
-    """Pool for all kernel-side transactional SQL (claim_inbound_batch /
-    finalize_claimed_inbounds / lifecycle settlement). The
-    pool's `check_connection` health-checks every borrowed conn and
-    transparently reconnects when the remote PG / PgBouncer evicts an idle
-    conn — single-conn alternative silently dies after server idle timeout
-    (an agent lost 5h of checkpoints exactly this way). Eval container path does
-    not need an inbound queue (graph runs one round of ainvoke per case);
-    pass None without a claim reader to take the container early-return
-    path without touching the queue."""
-
     @property
     def native_turn(self) -> NativeTurn | None:
         return self.hosted_resources.native_turn if self.hosted_resources is not None else None
-
-    db: Database | None = None
-    """The cluster Postgres handle, for the code a node calls that opens its own connection."""
 
     clock_factory: Callable[[], Clock] | None = None
     """Build the current clock from this process owner's configuration at each use."""
@@ -382,11 +354,11 @@ class MeivaContext:
 
     def builds_standing_context(self) -> bool:
         if self.native_owner_prompt is None:
-            if self.ops_pool is None and self.claim_native_inbox is not None:
+            if self.claim_native_inbox is not None:
                 raise RuntimeError("Native owner graph requires standing context")
-            return self.ops_pool is not None
-        if self.claim_native_inbox is None or self.ops_pool is not None or self.db is not None:
-            raise RuntimeError("Native owner standing context requires an inbox without PostgreSQL")
+            return False
+        if self.claim_native_inbox is None:
+            raise RuntimeError("Native owner standing context requires an inbox")
         return True
 
     def agent_workspace(self, agent_id: int) -> Path:
@@ -519,12 +491,6 @@ class MeivaContext:
     stall guard, dispatcher and heartbeat read it."""
 
     host_exiting: Callable[[], bool] = lambda: False
-
-    def require_db(self) -> Database:
-        """The cluster database handle; a context built without one fails here."""
-        if self.db is None:
-            raise RuntimeError("this MeivaContext carries no Database (ctx.db is None)")
-        return self.db
 
     def require_bus(self) -> EventBus:
         """The cluster event bus handle; a context built without one fails here."""

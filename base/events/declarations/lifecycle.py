@@ -205,11 +205,6 @@ EVENTS: dict[str, EventSpec] = {
         "visible runtime reply rows held for missing or ambiguous publication attribution",
         tier="anomaly",
     ),
-    "runtime_harness_switch_failed": telemetry_event(
-        "runtime_harness_switch_failed",
-        "a harness switch command ended with a failed receipt and kept the current harness",
-        tier="anomaly",
-    ),
     "harness_record_row_unread": telemetry_event(
         "harness_record_row_unread",
         "a row of a harness CLI's record has a kind the reader does not know and is skipped; "
@@ -236,11 +231,6 @@ EVENTS: dict[str, EventSpec] = {
     "harness_timing_unreadable": telemetry_event(
         "harness_timing_unreadable",
         "the native timing sidecar is unreadable; the original record remains readable with unknown timing",
-        tier="anomaly",
-    ),
-    "harness_reply_key_conflict": telemetry_event(
-        "harness_reply_key_conflict",
-        "a reply's publication key already names other content; the publication is left as it was",
         tier="anomaly",
     ),
     "harness_timeline_inputs_unmatched": telemetry_event(

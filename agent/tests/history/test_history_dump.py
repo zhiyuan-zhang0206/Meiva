@@ -25,7 +25,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock
 
-import psycopg
 import pytest
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import (
@@ -41,7 +40,6 @@ from langchain_core.messages.modifier import RemoveMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.runtime import Runtime
-from psycopg_pool import AsyncConnectionPool
 
 from agent.graph import claim_node
 from agent.graph.hooks.compact import auto_compact_for_llm, compose_summary_message
@@ -49,23 +47,20 @@ from agent.hooks import history_dump
 from agent.messages import NoteTag, system_note_message
 from agent.state import AgentState, ContextReset
 from agent.tests.scripted_model import ScriptedChatModel
+from agent.tests.test_compact import compact_summary_row, owning_inbox
 from base.agents.context import MeivaContext
+from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.agents.tests.units import spawn_agent
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
-from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config.domains.agent.settings import AgentCompactionSettings
-from base.config.service_read import ConfigAuthority
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.host.boundary.json_values import is_object_dict, is_object_list
-from base.host.boundary.untyped import object_of, object_sequence
+from base.host.boundary.untyped import object_of
 from base.host.env.agent_slices import HistoryDump
-from base.lm.catalog import ModelCatalog
 from base.packages.plugin_providers import build_model_catalog
 from base.paths import workspace_dir
 
@@ -199,7 +194,6 @@ def _runtime_with_llm(
         context=MeivaContext(
             meiva_home=home,
             user_home=home.parent,
-            ops_pool=None,
             llm=llm,
             event_publisher=MagicMock(),
             agent=fixture_slices(
@@ -215,7 +209,6 @@ def _runtime_with_llm(
                     else defaults(general__message_timestamps=timestamps_enabled)
                 ),
             ),
-            db=Database.from_settings(gate=database_gate),
             bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
             catalog=build_model_catalog(home=home),
             clock_factory=Clock.from_settings,
@@ -239,7 +232,7 @@ def _over_threshold_state() -> AgentState:
 
 def _make_runtime(
     *,
-    ops_pool: AsyncConnectionPool | None = None,
+    inbox: list[ClaimedInbound] | None = None,
     llm: BaseChatModel | None = None,
     database_gate: ProcessDbGate,
     home: Path,
@@ -249,7 +242,6 @@ def _make_runtime(
     ctx = MeivaContext(
         meiva_home=home,
         user_home=home.parent,
-        ops_pool=ops_pool,
         llm=llm if llm is not None else _fake_llm("synthetic summary"),
         event_publisher=MagicMock(),
         agent=fixture_slices(
@@ -260,29 +252,13 @@ def _make_runtime(
                 else defaults(general__message_timestamps=timestamps_enabled)
             ),
         ),
-        db=Database.from_settings(gate=database_gate),
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=home),
         clock_factory=Clock.from_settings,
     )
+    if inbox:
+        return owning_inbox(ctx, inbox)
     return Runtime(context=ctx)
-
-
-def _insert_inbound_kind(
-    db: psycopg.Connection, tid: int, content: str, kind: str, source: str = "system"
-) -> int:
-    with db.cursor() as cur:
-        cur.execute(
-            "INSERT INTO inbound_messages (agent_id, content, kind, source) "
-            "VALUES (%s, %s, %s, %s) RETURNING id",
-            (tid, content, kind, source),
-        )
-        row = cur.fetchone()
-        assert row is not None
-        new_id = object_sequence(row)[0]
-        assert isinstance(new_id, int)
-    db.commit()
-    return new_id
 
 
 def _config(tid: int) -> RunnableConfig:
@@ -514,27 +490,16 @@ async def test_auto_compact_proceeds_when_dump_fails(
 
 async def test_claim_compact_summary_parks_dump_note_after_summary(
     meiva_test_home: Path,
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
     database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
 ):
     """Enabled → the claim-node compact path (agent-written summary) dumps the
     pre-compact state.messages and parks the note after the summary in the
     fresh-context tail. The messages update is the REMOVE_ALL sentinel alone:
     no note, no AIMessage — nothing that could sit between a tool_use and its
     tool_result on the wire."""
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    _insert_inbound_kind(db_conn, tid, "agent-written summary", "compact_summary")
+    tid = 7
+    summary = [compact_summary_row(tid, "agent-written summary")]
     state = AgentState(
         messages=[
             SystemMessage(content="<sys>"),
@@ -547,7 +512,7 @@ async def test_claim_compact_summary_parks_dump_note_after_summary(
         state,
         _make_runtime(
             home=meiva_test_home,
-            ops_pool=aops_pool,
+            inbox=summary,
             llm=_fake_llm("LLM should not be called"),
             database_gate=database_gate,
             timestamps_enabled=False,
@@ -572,23 +537,12 @@ async def test_claim_compact_summary_parks_dump_note_after_summary(
 
 async def test_claim_compact_summary_no_note_when_disabled(
     meiva_test_home: Path,
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
     database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
 ):
     """Config off → claim-path compact tail is exactly today's (summary only)."""
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    _insert_inbound_kind(db_conn, tid, "agent-written summary", "compact_summary")
+    tid = 7
+    summary = [compact_summary_row(tid, "agent-written summary")]
     state = AgentState(
         messages=[SystemMessage(content="<sys>"), HumanMessage(content="old")],
         halted=False,
@@ -598,7 +552,7 @@ async def test_claim_compact_summary_no_note_when_disabled(
         state,
         _make_runtime(
             home=meiva_test_home,
-            ops_pool=aops_pool,
+            inbox=summary,
             llm=_fake_llm("LLM should not be called"),
             database_gate=database_gate,
             enabled=False,

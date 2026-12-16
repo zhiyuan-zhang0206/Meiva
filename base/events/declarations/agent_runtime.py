@@ -343,13 +343,6 @@ EVENTS: dict[str, EventSpec] = {
         payload=DeltaMessageSuffix,
         tier="noise",
     ),
-    # db resilience
-    "db_pool_acquire_timeout": telemetry_event(
-        "db_pool_acquire_timeout",
-        "db pool acquire timeout; host-level, no agent_id: the pool is shared by every agent the "
-        "process hosts and a borrow carries no agent, so it is attributed by machine",
-        tier="anomaly",
-    ),
     "db_pool_acquire_slow": telemetry_event(
         "db_pool_acquire_slow",
         "db pool acquire slow; host-level, no agent_id: the pool is shared by every agent the "
@@ -365,9 +358,6 @@ EVENTS: dict[str, EventSpec] = {
         payload=DbPoolRestoreTimeout,
         tier="anomaly",
         site="base/db/pooled_session.py:restore_pooled_session",
-    ),
-    "checkpoint_write_failed": telemetry_event(
-        "checkpoint_write_failed", "checkpoint write failed", tier="anomaly"
     ),
     "trace": telemetry_event("trace", "otel span export", tier="noise"),
     "history_dump": telemetry_event(
@@ -392,7 +382,6 @@ EVENTS: dict[str, EventSpec] = {
         payload=HookTiming,
         tier="noise",
     ),
-    "last_msg": telemetry_event("last_msg", "last-message check", tier="noise"),
     "pty_transcript": telemetry_event(
         "pty_transcript",
         "a pty session's transcript append failed (full disk, closed fd); the session keeps "

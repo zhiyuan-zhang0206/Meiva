@@ -12,6 +12,13 @@ from base.native_process.runtime_incarnation import CheckpointSeal, StopReceipt,
 from base.native_process.turn_identity import NativeTurn
 
 
+# meiva:note
+# The owner lost its admission while claiming. The caller must stop without changing a
+# replacement runtime's state.
+class RuntimeOwnershipLostError(RuntimeError):
+    pass
+
+
 @dataclass(frozen=True, slots=True)
 class StallTiming:
     scan_interval_s: float

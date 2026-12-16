@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import psycopg
 from langgraph.runtime import Runtime
 
 from agent.graph.claim.node import claim_node_impl
 from agent.graph.claim.tests.claim_support import thread_config
-from agent.ownership.inbound import RuntimeOwnershipLostError
+from agent.runtime.native_contract import RuntimeOwnershipLostError
 from agent.state import AgentState
 from base.agents.context import MeivaContext
 from base.agents.incarnation.lifecycle_signals import AgentRestart
@@ -17,10 +16,7 @@ from base.cluster.machine.tests.identity import machine_identity as machine_iden
 
 
 class TestLifecycleExceptions:
-    def test_agent_restart_not_caught_by_except_exception(
-        self,
-        db_conn: psycopg.Connection,
-    ) -> None:
+    def test_agent_restart_not_caught_by_except_exception(self) -> None:
         """AgentRestart inherits SystemExit so broad Exception handlers cannot swallow the signal."""
 
         def _raise() -> None:

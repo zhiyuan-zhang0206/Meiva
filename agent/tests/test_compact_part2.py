@@ -17,10 +17,8 @@ summary is complete memory; framework no longer appends any original messages (n
 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import cast
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
-import psycopg
 import pytest
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import (
@@ -33,7 +31,6 @@ from langchain_core.messages.modifier import RemoveMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.runtime import Runtime
-from psycopg_pool import AsyncConnectionPool
 
 from agent.graph.hooks.compact import (
     auto_compact_for_llm,
@@ -46,7 +43,6 @@ from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.host.boundary.json_values import is_object_list
@@ -98,20 +94,16 @@ def _fake_llm_seq(*summaries: str) -> ScriptedChatModel:
 
 
 def _runtime_with_llm(llm: BaseChatModel, database_gate: ProcessDbGate) -> Runtime[MeivaContext]:
-    # These unit tests have no DB. ops_pool=None is the container-mode value:
-    # the post-compact checkpoint trim treats it as a no-op (real-pool trimming is covered by
-    # base/agents/history/tests/test_compact_boundary.py and the aops_pool compact tests below).
+    # These unit tests have no DB and no inbox: the container-mode context.
     ctx = MeivaContext(
         meiva_home=resolve_meiva_home(),
         user_home=Path.home(),
-        ops_pool=None,
         llm=llm,
         event_publisher=MagicMock(),
         agent=fixture_slices(
             {"auto_compact_fraction": 1e-6, "compact_reminder_fraction": 1e-6},
             default_reader=defaults(),
         ),
-        db=Database.from_settings(gate=database_gate),
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),
         clock_factory=Clock.from_settings,
@@ -265,42 +257,6 @@ _COMPACT_SECTIONS = (
 
 
 # --- helpers (reusing pattern from test_claim.py) ---
-
-
-def _insert_compact_summary(db: psycopg.Connection, tid: int, content: str) -> None:
-    with db.cursor() as cur:
-        cur.execute(
-            "INSERT INTO inbound_messages (agent_id, content, kind) "
-            "VALUES (%s, %s, 'compact_summary')",
-            (tid, content),
-        )
-    db.commit()
-
-
-def _make_runtime(
-    ops_pool: object | None = None, llm: object | None = None, *, database_gate: ProcessDbGate
-) -> Runtime[MeivaContext]:
-    if ops_pool is None:
-        ops_pool = AsyncMock()
-    if llm is None:
-        llm = AsyncMock()
-    ctx = MeivaContext(
-        meiva_home=resolve_meiva_home(),
-        user_home=Path.home(),
-        ops_pool=cast("AsyncConnectionPool", ops_pool),
-        llm=cast("BaseChatModel", llm),
-        event_publisher=MagicMock(),
-        agent=fixture_slices(default_reader=defaults()),
-        db=Database.from_settings(gate=database_gate),
-        bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
-        catalog=build_model_catalog(home=meiva_home()),
-        clock_factory=Clock.from_settings,
-    )
-    return Runtime(context=ctx)
-
-
-def _config(tid: int) -> RunnableConfig:
-    return {"configurable": {"thread_id": str(tid)}}
 
 
 async def test_auto_compact_summary_message_carries_msg_type(

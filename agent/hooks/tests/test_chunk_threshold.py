@@ -3,11 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
 
-from agent.hooks.chunk_turn import Baseline, EnqueueChunk, plan_turn
-from agent.state_channels import CompactState
-from base.agents.history.hierarchy.chunk_plan import plan_replay
 from base.agents.history.hierarchy.chunks import chunk_threshold
 from base.config import settings
 from base.host.boundary.untyped import object_of
@@ -70,36 +66,3 @@ def test_the_ratio_setting_is_bounded_to_zero_exclusive_one_inclusive(ratio: flo
     with pytest.raises(ValueError):
         type(settings.agent).model_validate({"MEIVA_UNDERSTANDING_CHUNK_RATIO": ratio})
     type(settings.agent).model_validate({"MEIVA_UNDERSTANDING_CHUNK_RATIO": 1})
-
-
-def test_the_hook_and_the_build_cut_the_same_chunks(*, model_catalog: ModelCatalog) -> None:
-    """The hook's turn-by-turn cuts equal `plan_replay` at the same `chunk_threshold`."""
-    ratio = 0.002  # a real model, a small ratio: the threshold is about 750 tokens
-    threshold = chunk_threshold(_FLASH, ModelOverrides.from_pins({}), ratio, catalog=model_catalog)
-    msgs: list[AnyMessage] = [SystemMessage(content="head", id="h")]
-    for i in range(40):
-        msgs.append(HumanMessage(content=f"u{i}", id=f"u{i}"))
-        tokens = 2000 + 130 * i
-        msgs.append(
-            AIMessage(
-                content="x",
-                id=f"a{i}",
-                usage_metadata={"input_tokens": tokens, "output_tokens": 1, "total_tokens": tokens},
-            )
-        )
-    enqueued: list[tuple[int, int]] = []
-    compact = CompactState()
-    for i, msg in enumerate(msgs):
-        if isinstance(msg, AIMessage):
-            plan = plan_turn(compact, msgs[:i], msg, threshold=threshold)
-            if isinstance(plan, Baseline):
-                compact = plan.state
-            elif isinstance(plan, EnqueueChunk):
-                enqueued.append((plan.chunk.start_index, plan.chunk.end_index))
-                compact = plan.moved
-    live = [
-        (p.chunk.start_index, p.chunk.end_index)
-        for p in plan_replay(msgs, threshold=threshold)
-        if not p.closing
-    ]
-    assert len(live) > 3 and live == enqueued

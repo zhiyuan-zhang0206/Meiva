@@ -3,8 +3,8 @@
 # meiva:note
 # Cancel and timeout paths of the exec node. Under the cycling topology a cancel goes to
 # after_exec with halted=True, and claim then waits for the next inbound: the agent stands by.
-# The durable interrupt case runs the real watcher against a pending inbound row; every other
-# case runs a turn without an inbound queue (`ops_pool=None`), whose exec is uninterruptible,
+# The durable interrupt case runs the real watcher against a scripted Native stop; every other
+# case runs a turn without an admitted Native turn, whose exec is uninterruptible,
 # and scripts the child's outcome. Which outcome halts, what the envelope says and what is
 # written back is `plan_dispatch`'s decision, tested without a node in `test_exec_plans.py`.
 
@@ -12,12 +12,10 @@ import asyncio
 import threading
 from typing import cast
 
-import psycopg
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.types import Command
-from psycopg_pool import AsyncConnectionPool
 
 from agent.execution.protocol import ResultPayload
 from agent.graph.exec._result import ExecLifecycleKind
@@ -35,13 +33,13 @@ from agent.graph.exec.node import (
 )
 from agent.graph.exec.tests.cancel_fixture import ai_with_code
 from agent.graph.exec.tests.process_inputs import ProcessCall, ScriptedExecProcess, exec_runtime
+from agent.graph.interrupt.tests.native_stops import ScriptedStops
 from agent.state import AgentState
 from base.config.tests.configuration import defaults, fixture_slices
 from base.db.code_version_gate import ProcessDbGate
-from base.db.tests.identity_rows import create_agent
 from base.events.live.tests.live_capture import LiveEvents
 from base.log.tests.log_records import LogRecords
-from base.native_process.stop_timing import RESTART_INTERRUPT_GRACE_S
+from base.native_process.runtime_incarnation import StopKind
 from base.native_process.turn_identity import HostedTurnResources
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 
@@ -49,35 +47,26 @@ _CONFIG: RunnableConfig = {"configurable": {"thread_id": "7"}}
 
 
 # meiva:note
-# A terminate (user or system source) cancels the run with its attribution; a restart that has waited
-# its grace ends the run, says so, and marks the turn unfinished so the claim that takes it resumes
-# the turn instead of idling the agent. A native stop never reaches here: it cancels the turn Task.
+# A terminate (user or system source) cancels the run with its attribution; a restart the stop
+# authority hands over ends the run, says so, and marks the turn unfinished so the claim that takes
+# it resumes the turn instead of idling the agent.
 @pytest.mark.parametrize(
-    ("kind", "source", "waited_s", "marker", "unfinished"),
+    ("kind", "source", "marker", "unfinished"),
     [
-        ("restart", "user", RESTART_INTERRUPT_GRACE_S + 1, "[interrupted by restart]", True),
+        ("restart", "user", "[interrupted by restart]", True),
     ],
 )
 async def test_exec_node_preserves_durable_interrupt_attribution(
     hosted_resources: HostedTurnResources,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    kind: str,
+    kind: StopKind,
     source: str,
-    waited_s: float,
     marker: str,
     unfinished: bool,
     database_gate: ProcessDbGate,
 ) -> None:
     """The real watcher aborts once, preserves partial output, and leaves claim its command."""
-    agent_id = create_agent(db_conn)
-    command = db_conn.execute(
-        "INSERT INTO inbound_messages(agent_id,kind,source,content,created_at) "
-        "VALUES(%s,%s,%s,'',clock_timestamp() - make_interval(secs => %s)) RETURNING id",
-        (agent_id, kind, source, waited_s),
-    ).fetchone()
-    assert command is not None
-    db_conn.commit()
+    stops = ScriptedStops(1)
+    stops.queue(kind, source=source)
 
     class InterruptedProcess(ScriptedExecProcess):
         async def answer(
@@ -92,10 +81,8 @@ async def test_exec_node_preserves_durable_interrupt_attribution(
 
     result = await exec_node(
         AgentState(messages=[ai_with_code("pass")], halted=False),
-        exec_runtime(
-            hosted_resources=hosted_resources, ops_pool=aops_pool, database_gate=database_gate
-        ),
-        {"configurable": {"thread_id": str(agent_id)}},
+        exec_runtime(hosted_resources=stops.bind(hosted_resources), database_gate=database_gate),
+        {"configurable": {"thread_id": "1"}},
         process=process,
     )
     assert result.goto == "claim"
@@ -105,10 +92,7 @@ async def test_exec_node_preserves_durable_interrupt_attribution(
     assert cast(dict[str, object], result.update).get("interrupted_by_restart", False) is unfinished
     assert (kind == "restart") == ("cancelled by" not in message.content)
     assert "external side effect already happened" in message.content
-    assert db_conn.execute(
-        "SELECT status,claimed_at FROM inbound_messages WHERE id=%s",
-        (command[0],),
-    ).fetchone() == ("pending", None)
+    assert stops.native_turn.active_stop is None
 
 
 def _tool_content(command: Command[ExecGoto]) -> str:

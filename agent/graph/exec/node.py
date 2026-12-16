@@ -283,7 +283,6 @@ async def run_agent_code(
     config_overlay = ctx.require_agent().overlay()
     exec_started = time.monotonic()
     async with subscribe_interrupt(
-        ctx.ops_pool,
         agent_id,
         resources=ctx.hosted_resources,
     ) as cancel_event:

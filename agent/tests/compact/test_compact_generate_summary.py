@@ -13,7 +13,6 @@ from langchain_core.messages import (
     SystemMessage,
     ToolMessage,
 )
-from psycopg_pool import AsyncConnectionPool
 
 from agent.graph.hooks.compact import (
     COMPACTION_INSTRUCTION,
@@ -21,61 +20,11 @@ from agent.graph.hooks.compact import (
 )
 from agent.llm import execute_code
 from agent.tests.test_compact import make_fake_llm, pinned_slices
-from base.agents.history.closing_request import METADATA_KEY as CLOSING_METADATA_KEY
-from base.agents.history.closing_request import ClosingRequest
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.clock import SYSTEM_TIMERS
-from base.host.boundary.json_values import is_object_dict
 from base.lm.catalog import ModelCatalog
 from base.log.tests.log_records import LogRecords
 from base.packages.plugin_providers import build_model_catalog
 from base.paths import meiva_home
-
-
-async def _checkpoint(pool: AsyncConnectionPool, checkpoint_id: str) -> None:
-    async with pool.connection() as conn:
-        await conn.execute(
-            "INSERT INTO checkpoints (thread_id, checkpoint_ns, checkpoint_id, type, checkpoint,"
-            " metadata) VALUES ('1', '', %s, 'x', '{}'::jsonb, '{}'::jsonb)",
-            (checkpoint_id,),
-        )
-
-
-async def _metadata(pool: AsyncConnectionPool, checkpoint_id: str) -> dict[str, object]:
-    row: tuple[object, ...] | None
-    async with pool.connection() as conn:
-        row = await (
-            await conn.execute(
-                "SELECT metadata FROM checkpoints WHERE thread_id='1' AND checkpoint_id=%s",
-                (checkpoint_id,),
-            )
-        ).fetchone()
-    assert row is not None
-    metadata = row[0]
-    assert is_object_dict(metadata)
-    return metadata
-
-
-async def test_stamp_compact_boundary_writes_the_closing_request(
-    aops_pool: AsyncConnectionPool,
-) -> None:
-    from agent.graph.hooks import compact
-
-    closing = ClosingRequest(100, 5, "m1")
-    await _checkpoint(aops_pool, "cp-1")
-    await compact.stamp_compact_boundary(
-        aops_pool, 1, None, closing=closing, understanding_enabled=False, timers=SYSTEM_TIMERS
-    )
-    await _checkpoint(aops_pool, "cp-2")
-    await compact.stamp_compact_boundary(
-        aops_pool, 1, understanding_enabled=False, timers=SYSTEM_TIMERS
-    )
-
-    assert await _metadata(aops_pool, "cp-1") == {
-        "compact_boundary": True,
-        CLOSING_METADATA_KEY: closing.to_metadata(),
-    }
-    assert await _metadata(aops_pool, "cp-2") == {"compact_boundary": True}
 
 
 # meiva:note

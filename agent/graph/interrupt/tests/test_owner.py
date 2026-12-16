@@ -1,14 +1,10 @@
 import asyncio
 from typing import cast
 
-import psycopg
 import pytest
-from psycopg_pool import AsyncConnectionPool, PoolClosed
 
 from agent.graph.interrupt import subscribe_interrupt
-from agent.graph.interrupt.tests.parked_pool import ParkedPool
-from agent.graph.interrupt.tests.queued_commands import queue_command
-from base.db.tests.identity_rows import create_agent
+from agent.graph.interrupt.tests.native_stops import ParkedStops, ScriptedStops
 from base.log.tests.log_records import LogRecords
 from base.native_process.turn_identity import HostedServiceResources, HostedTurnResources
 
@@ -22,13 +18,22 @@ def _released() -> asyncio.Event:
     return released
 
 
+class _StopStoreGoneError(Exception):
+    pass
+
+
 async def test_a_poll_that_fails_in_flight_reaches_the_caller_unwrapped() -> None:
     service = HostedServiceResources()
-    scope = await service.turn()
-    never_opened: AsyncConnectionPool = AsyncConnectionPool("dbname=never_opened", open=False)
+    stops = ScriptedStops(1)
 
-    with pytest.raises(PoolClosed):
-        async with subscribe_interrupt(never_opened, 1, resources=scope, poll_s=_POLL_S) as event:
+    async def gone(restart: object) -> None:
+        raise _StopStoreGoneError
+
+    stops.native_turn.poll_stop = gone
+    scope = stops.bind(await service.turn())
+
+    with pytest.raises(_StopStoreGoneError):
+        async with subscribe_interrupt(1, resources=scope, poll_s=_POLL_S) as event:
             await asyncio.wait_for(event.wait(), _ARRIVAL_TIMEOUT_S)
     assert not service.failures
     await service.aclose()
@@ -36,13 +41,13 @@ async def test_a_poll_that_fails_in_flight_reaches_the_caller_unwrapped() -> Non
 
 async def test_primary_and_watcher_cleanup_unknown_both_survive() -> None:
     service = HostedServiceResources()
-    scope = await service.turn()
     primary, secondary = RuntimeError("body failed"), ValueError("watcher cleanup failed")
-    pool = ParkedPool(release=_released(), after_cancel=secondary)
+    stops = ParkedStops(release=_released(), after_cancel=secondary)
+    scope = stops.bind(await service.turn())
 
     with pytest.raises(RuntimeError) as observed:
-        async with subscribe_interrupt(pool.as_pool(), 1, resources=scope, poll_s=_POLL_S):
-            await pool.parked.wait()
+        async with subscribe_interrupt(1, resources=scope, poll_s=_POLL_S):
+            await stops.parked.wait()
             raise primary
     assert observed.value is primary
     cause = cast(ExceptionGroup[Exception], primary.__cause__)
@@ -56,10 +61,10 @@ async def test_late_unknown_is_visible_before_service_join_without_sibling_cance
     loguru_records: LogRecords,
 ) -> None:
     service = HostedServiceResources()
-    scope = await service.turn()
     release, sibling_alive = asyncio.Event(), asyncio.Event()
     failure = RuntimeError("late poll failed")
-    pool = ParkedPool(release=release, after_cancel=failure)
+    stops = ParkedStops(release=release, after_cancel=failure)
+    scope = stops.bind(await service.turn())
 
     async def other_turn() -> None:
         await release.wait()
@@ -67,9 +72,9 @@ async def test_late_unknown_is_visible_before_service_join_without_sibling_cance
         sibling_alive.set()
 
     async with subscribe_interrupt(
-        pool.as_pool(), 1, resources=scope, poll_s=_POLL_S, exit_timeout_s=0.02
+        1, resources=scope, poll_s=_POLL_S, exit_timeout_s=0.02
     ) as event:
-        await pool.parked.wait()
+        await stops.parked.wait()
     assert not event.is_set()
     assert not service.failures
     service.watch(other_turn(), name="other-agent")
@@ -85,19 +90,17 @@ async def test_late_unknown_is_visible_before_service_join_without_sibling_cance
 
 async def test_repeated_cancel_during_bounded_exit_still_hands_off_actual_task() -> None:
     service = HostedServiceResources()
-    scope = await service.turn()
     release = asyncio.Event()
     failure = ValueError("after repeated caller cancel")
-    pool = ParkedPool(release=release, after_cancel=failure)
+    stops = ParkedStops(release=release, after_cancel=failure)
+    scope = stops.bind(await service.turn())
 
     async def invoke() -> None:
-        async with subscribe_interrupt(
-            pool.as_pool(), 1, resources=scope, poll_s=_POLL_S, exit_timeout_s=0.03
-        ):
-            await pool.parked.wait()
+        async with subscribe_interrupt(1, resources=scope, poll_s=_POLL_S, exit_timeout_s=0.03):
+            await stops.parked.wait()
 
     caller = asyncio.create_task(invoke())
-    await pool.cancelled.wait()
+    await stops.cancelled.wait()
     caller.cancel()
     await asyncio.sleep(0)
     caller.cancel()
@@ -113,21 +116,21 @@ async def test_exit_abandons_a_wedged_watcher_within_the_bound_and_names_where_i
     hosted_resources: HostedTurnResources, loguru_records: LogRecords
 ) -> None:
     release = asyncio.Event()
-    pool = ParkedPool(release=release)
+    stops = ParkedStops(release=release)
 
     started = asyncio.get_running_loop().time()
     try:
         async with subscribe_interrupt(
-            pool.as_pool(), 1, resources=hosted_resources, poll_s=_POLL_S, exit_timeout_s=0.2
+            1, resources=stops.bind(hosted_resources), poll_s=_POLL_S, exit_timeout_s=0.2
         ):
-            await pool.parked.wait()
+            await stops.parked.wait()
         elapsed = asyncio.get_running_loop().time() - started
         assert elapsed < 2.0, f"exit took {elapsed:.2f}s — the bounded handoff did not bound"
         (abandoned,) = [
             m for m in loguru_records.messages("INFO") if "retained by its service" in m
         ]
         assert "wedged await chain" in abandoned
-        assert "in pending_interrupt\n" in abandoned
+        assert "in poll\n" in abandoned
     finally:
         release.set()
 
@@ -137,30 +140,26 @@ async def test_exit_abandons_a_wedged_watcher_within_the_bound_and_names_where_i
 
 
 async def test_exit_still_reaps_a_prompt_watcher_without_a_service_handoff(
-    aops_pool: AsyncConnectionPool,
     hosted_resources: HostedTurnResources,
     loguru_records: LogRecords,
 ) -> None:
-    async with subscribe_interrupt(aops_pool, 1, resources=hosted_resources, poll_s=_POLL_S):
+    scope = ScriptedStops(1).bind(hosted_resources)
+    async with subscribe_interrupt(1, resources=scope, poll_s=_POLL_S):
         await asyncio.sleep(5 * _POLL_S)
     assert not any("retained by its service" in r["message"] for r in loguru_records)
 
 
 async def test_a_watcher_that_swallowed_its_cancel_ends_at_its_poll_without_firing(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     hosted_resources: HostedTurnResources,
     loguru_records: LogRecords,
 ) -> None:
-    agent_id = create_agent(db_conn)
-    queue_command(db_conn, agent_id, "interrupt")
-    pool = ParkedPool(release=_released(), real=aops_pool)
+    stops = ParkedStops(release=_released(), handed_over="interrupt")
 
     async with subscribe_interrupt(
-        pool.as_pool(), agent_id, resources=hosted_resources, poll_s=_POLL_S, exit_timeout_s=1.0
+        1, resources=stops.bind(hosted_resources), poll_s=_POLL_S, exit_timeout_s=1.0
     ) as event:
-        await pool.parked.wait()
+        await stops.parked.wait()
 
-    assert pool.cancelled.is_set()
+    assert stops.cancelled.is_set()
     assert not event.is_set()
     assert not any("retained by its service" in r["message"] for r in loguru_records)

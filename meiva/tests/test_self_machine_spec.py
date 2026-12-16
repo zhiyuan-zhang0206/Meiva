@@ -93,7 +93,6 @@ def test_no_agent_machine_owner_stays_lazy_and_independent() -> None:
     with pytest.raises(MachineRoleMissing):
         machine.role()
     assert context.identity is None
-    assert context.db is None
     process_context.bind_context(replace(context, machine=_machine("other", None)))
     assert self_mod.MACHINE_SPEC == ("other", "")
     assert machine.name() == "explicit"

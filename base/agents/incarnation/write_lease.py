@@ -1,4 +1,4 @@
-# meiva:link agent/ownership/README.md
+# meiva:link agent/docs/agent-runtime/agent-runtime.md
 
 import sys
 from collections.abc import Mapping
