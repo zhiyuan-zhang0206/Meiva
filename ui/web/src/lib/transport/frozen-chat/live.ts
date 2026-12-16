@@ -266,7 +266,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
     },
     async activity(row: LiveChatAgent, hours: number | null, signal: AbortSignal): Promise<AgentInspectStatistics> {
       const session = authorize();
-      requireScope(session, row);
+      requireGrant(row, "activity");
       const query = new URLSearchParams({ generation: String(row.generation) });
       if (hours !== null) query.set("hours", String(hours));
       const payload = await request(resource(row, "activity", query), signal);

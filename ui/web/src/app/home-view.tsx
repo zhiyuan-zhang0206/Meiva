@@ -736,7 +736,6 @@ function HomeContent({
           />
           <HeaderBar
             label={activeLabel}
-            external={resumed?.external}
             onUnhide={resumed?.unhide ?? onUnhide}
             onOpenSidebar={() => store.setMobileSidebarOpen(true)}
             sidebarCollapsed={sidebar.collapsed}

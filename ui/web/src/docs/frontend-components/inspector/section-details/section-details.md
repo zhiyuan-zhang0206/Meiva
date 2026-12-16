@@ -5,7 +5,7 @@ contract) is in [Inspector Panel](../inspector.md)
 and the reads behind them in
 [reads and refresh](../queries-and-refresh.md).
 
-**Activity** carries the cost, calls, tokens and cache-hit cells in its own node: [Activity section](../activity.md). A cold failure gets the full error message (`InlineError`) in the body; background refresh failures stay silent while cached snapshots are retained.
+**Activity** carries the cost, calls, tokens and cache-hit cells in its own node: [Activity section](../activity.md). A cold failure gets the full error message (`InlineError`) in the body; background refresh failures stay silent while cached snapshots are retained. Current Chat omits the section entirely when the agent does not advertise `capabilities.activity` (for example external MCP agents with no host usage ledger).
 
 **Context** is the selected agent's context-window occupancy: a wide gauge
 (`ContextMeter`, fixed at its comfortable `w-32` track width outside the

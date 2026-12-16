@@ -3872,6 +3872,18 @@
               }
             ],
             "title": "Workspace Files"
+          },
+          "activity": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Activity"
           }
         },
         "required": [

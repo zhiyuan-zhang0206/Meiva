@@ -664,6 +664,7 @@ async def _assert_ui_roster_and_inbox(ui: httpx.AsyncClient, ext_uuid: str, ext_
     assert (cv_init["hidden"], cv_init["unread"], cv_init["seen_id"]) == (False, True, "0")
     caps = _OBJ.validate_python(ext_row["capabilities"])
     assert "mark_displays_read" not in caps and caps["advance_chat_seen"] is True
+    assert "activity" not in caps
     tl = await _ui_req(
         ui, "GET", f"/api/node/agents/{ext_uuid}/timeline?order=desc&limit=32&generation=0"
     )
