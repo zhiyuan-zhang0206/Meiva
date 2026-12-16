@@ -64,7 +64,7 @@ from .peer.peer_worker import PeerWorker, serve_peer_worker, start_peer_worker
 from .peer.queue_workers import QueueWake, run_outbox, sweep_queues
 from .provider_settings import harness_config, harness_configs_for, initial_known_principals
 from .provision import ProvisionedNode, ensure_placement_directory, provision, vault_memory_root
-from .routes import LocalRoutes, local_operator_routes, operator_worker_identities
+from .routes import HostCommands, LocalRoutes, local_operator_routes, operator_worker_identities
 from .schedules import (
     ScheduleLaunch,
     machine_grants,
@@ -501,13 +501,12 @@ async def _run_live_services(
         )
         if peer is not None:
             peer = replace(peer, status=live_status.peer)
+        b = process.browser
         mcp_bridge, mcp_router = build_external_mcp_router(
             state_dir=home / "state",
             local_node=config.node,
             darwin=process.darwin,
-            gateway_token_digest=process.local_token_digest
-            if process.browser is None
-            else process.browser.token_digest,
+            gateway_token_digest=b.token_digest if b else process.local_token_digest,
             clock=process.clock.now,
             allocate_uuid=partial(fresh_agent, process.clock),
             mint_secret=process.read_nonce or (lambda: str(fresh_agent(process.clock))),
@@ -564,6 +563,7 @@ async def _run_live_services(
             usage_activity=usage.query_activity,
             external_bridge=mcp_bridge,
             on_user_send=usage.observe_user_send,
+            commands=HostCommands.from_entries(home, process.environ, config.agents),
         )
         operator_activity = OperatorActivity(
             writes,

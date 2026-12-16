@@ -39,7 +39,7 @@ import { QuotePreview } from "./quote-preview";
 import { SendButton } from "@/components/ui/send-button";
 import { Textarea } from "@/components/ui/textarea";
 import { MessageDeliveryUnknownError } from "@/lib/transport/api";
-import { useApi, useWallNow } from "@/lib/transport/transport-context";
+import { useApi, useWallNow, type HostCommandCatalog } from "@/lib/transport/transport-context";
 import type { Diagnostics } from "@/lib/transport/transport";
 import { errMsg } from "@/lib/contracts/errors";
 import { clearMessageSent, markMessageSent } from "@/lib/format/interaction-timing";
@@ -81,6 +81,7 @@ interface Props {
   canSend?: boolean;
   supportsRichDelivery?: boolean;
   hostUploads?: HostAttachmentUpload;
+  hostCommands?: HostCommandCatalog;
   emptyConversation?: boolean;
   children?: React.ReactNode;
   onSend: (content: string, fileIds: string[], clientMessageId: string, quote?: ChatQuote) => Promise<boolean>;
@@ -106,6 +107,7 @@ export function Composer({
   canSend = true,
   supportsRichDelivery = true,
   hostUploads,
+  hostCommands,
   emptyConversation = false,
   onSend,
   onStop,
@@ -196,11 +198,13 @@ export function Composer({
     onUploadError,
   });
 
+  const hasCommands = hostCommands !== undefined || supportsRichDelivery;
   const { data: commandCatalog = NO_COMMANDS } = useQuery({
-    queryKey: ["agent-commands", agentId],
-    enabled: supportsRichDelivery,
-    queryFn: async () => {
+    queryKey: hostCommands ? ["host-agent-commands", hostCommands.key] : ["agent-commands", agentId],
+    enabled: hasCommands,
+    queryFn: async ({ signal }) => {
       try {
+        if (hostCommands) return await hostCommands.load(signal);
         return await (agentId == null ? client.getCommands() : client.getCommands(agentId));
       } catch (e) {
         diagnostics.warn(`[composer] getCommands failed: ${errMsg(e)}`);
@@ -210,7 +214,7 @@ export function Composer({
     staleTime: Infinity,
     retry: false,
   });
-  const commands = supportsRichDelivery ? commandCatalog : NO_COMMANDS;
+  const commands = hasCommands ? commandCatalog : NO_COMMANDS;
   const taRef = useRef<HTMLTextAreaElement>(null);
   const consumedQuoteRevision = useRef<number | null>(null);
   useEffect(() => {

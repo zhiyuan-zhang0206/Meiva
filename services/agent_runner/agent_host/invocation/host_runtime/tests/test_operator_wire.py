@@ -33,6 +33,7 @@ from base.cluster.authority.peer_contract.trust import canonical_json
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_archive
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
+from services.agent_runner.agent_host.invocation.external.host_commands import HostCommands
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.steps import HostSteps
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.usage_ledger import (
@@ -329,3 +330,126 @@ async def test_cross_node_browser_http_steps_relay(tmp_path: Path) -> None:
 
         r_unscoped = await http.get(f"/api/node/agents/{_RELAY_AGENT}/steps")
         assert r_unscoped.status_code == 404
+
+
+async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Path) -> None:
+    grant = OperatorPeerGrant(
+        domain="meiva.operator-peer-grant.v1",
+        cluster=CLUSTER,
+        ingress="air",
+        audience="mini",
+        agent=_RELAY_AGENT,
+        generation=0,
+        actions=("timeline",),
+    )
+    local_home = tmp_path / "home-air"
+    remote_home = tmp_path / "home-mini"
+    (local_home / "commands").mkdir(parents=True, exist_ok=True)
+    _ = (local_home / "commands" / "local-only.md").write_text("Local body", encoding="utf-8")
+    (remote_home / "commands").mkdir(parents=True, exist_ok=True)
+    _ = (remote_home / "commands" / "remote-only.md").write_text("Remote body", encoding="utf-8")
+
+    def _no_skills(_home: Path, _environ: object) -> tuple[()]:
+        return ()
+
+    writes_b = _build_node(tmp_path / "node-b", "mini", host_node="mini")
+    routes_b = LocalRoutes(
+        writes_b,
+        HostTurnExecutor(writes_b, _no_execute, lambda: _NOW),
+        {_RELAY_AGENT: Harness.CODEX},
+        OriginPrincipal(f"operator:{writes_b.node.membership.cluster_id}"),
+        {},
+        0,
+        {},
+        {},
+        commands=HostCommands(home=remote_home, environ={}, load_skills=_no_skills),  # type: ignore[arg-type]
+    )
+    activity_b = OperatorActivity(
+        writes_b, {_RELAY_AGENT: Harness.CODEX}, None, _no_schedules, {}, {}, lambda _: 0
+    )
+    relay_b = OperatorRelay(
+        writes_b,
+        routes_b.apply_operator,
+        (grant,),
+        None,
+        lambda: _NOW,
+        activity_b.read,
+        activity_b.children,
+    )
+
+    writes_a = _build_node(tmp_path / "node-a", "air", host_node="mini")
+    reachable = [True]
+
+    async def peer_handler(request: httpx.Request) -> httpx.Response:
+        if not reachable[0]:
+            raise httpx.ConnectError("peer offline")
+        assert request.url.path == OPERATOR_PEER_PATH
+        status, body, content_type = await relay_b.receive(request.content)
+        return httpx.Response(
+            status, stream=httpx.ByteStream(body), headers={"Content-Type": content_type}
+        )
+
+    async with AsyncExitStack() as stack:
+        peer_client = await stack.enter_async_context(
+            httpx.AsyncClient(transport=httpx.MockTransport(peer_handler))
+        )
+        exchange_a = AgentMessagePeerExchange(
+            peer_client, lambda _node: httpx.URL("https://mini.local")
+        )
+        routes_a = LocalRoutes(
+            writes_a,
+            HostTurnExecutor(writes_a, _no_execute, lambda: _NOW),
+            {},
+            OriginPrincipal(f"operator:{writes_a.node.membership.cluster_id}"),
+            {},
+            0,
+            {},
+            {},
+            commands=HostCommands(home=local_home, environ={}, load_skills=_no_skills),  # type: ignore[arg-type]
+        )
+        activity_a = OperatorActivity(writes_a, {}, None, _no_schedules, {}, {}, lambda _: 0)
+        relay_a = OperatorRelay(
+            writes_a,
+            routes_a.apply_operator,
+            (grant,),
+            exchange_a,
+            lambda: _NOW,
+            activity_a.read,
+            activity_a.children,
+        )
+        token = "t" * 40
+        app = create_browser_app(
+            local_route_caller(local_operator_routes(routes_a, None, relay_a)),
+            gateway_token_digest=hashlib.sha256(token.encode("ascii")).hexdigest(),
+            monotonic=lambda: 100.0,
+            wall_clock=_NOW.timestamp,
+            mint_session=lambda: "s" * 40,
+        )
+        http = await stack.enter_async_context(
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://127.0.0.1:8280",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        )
+        rows = TypeAdapter(list[dict[str, object]])
+
+        unscoped = await http.get("/api/node/commands")
+        assert unscoped.status_code == 200
+        assert {"compact", "local-only"} <= {
+            str(r["name"]) for r in rows.validate_json(unscoped.content)
+        }
+
+        relayed = await http.get(f"/api/node/agents/{_RELAY_AGENT}/commands?generation=0")
+        assert relayed.status_code == 200
+        relayed_names = {str(r["name"]) for r in rows.validate_json(relayed.content)}
+        assert "remote-only" in relayed_names
+        assert "local-only" not in relayed_names
+        assert "compact" not in relayed_names
+
+        reachable[0] = False
+        fallback = await http.get(f"/api/node/agents/{_RELAY_AGENT}/commands?generation=0")
+        assert fallback.status_code == 200
+        fallback_names = {str(r["name"]) for r in rows.validate_json(fallback.content)}
+        assert "local-only" in fallback_names
+        assert "compact" not in fallback_names

@@ -44,6 +44,7 @@ type InvokeAction = Literal[
     "steps",
     "workspace_files",
     "attachment",
+    "commands",
 ]
 type _InvokeFn = Callable[[InvokeAction, UUID7, int | None, dict[str, object]], Awaitable[Response]]
 _FILE_VALUES = TypeAdapter(dict[str, JsonValue])
@@ -115,6 +116,19 @@ async def _workspace_read(read: Awaitable[Response]) -> Response:
     return response
 
 
+def _unwrap_commands_response(response: Response) -> Response:
+    if response.status_code != 200:
+        return response
+    try:
+        parsed = _FILE_VALUES.validate_json(bytes(response.body))
+    except ValueError:
+        return response
+    commands = parsed.get("commands")
+    if isinstance(commands, list):
+        return JSONResponse(commands, headers={"Cache-Control": "no-store"})
+    return response
+
+
 def _register_question_and_display_routes(router: APIRouter, invoke: _InvokeFn) -> None:
     @router.get("/{agent}/questions")
     async def questions(agent: UUID7, generation: RequestedGeneration = None) -> Response:
@@ -123,6 +137,10 @@ def _register_question_and_display_routes(router: APIRouter, invoke: _InvokeFn) 
     @router.get("/{agent}/steps")
     async def steps(agent: UUID7, generation: RequestedGeneration = None) -> Response:
         return await invoke("steps", agent, generation, {})
+
+    @router.get("/{agent}/commands")
+    async def commands(agent: UUID7, generation: RequestedGeneration = None) -> Response:
+        return _unwrap_commands_response(await invoke("commands", agent, generation, {}))
 
     @router.post("/{agent}/questions/answers")
     @router.post("/{agent}/questions/answer")
@@ -392,6 +410,10 @@ def create_browser_app(
     app.include_router(node_schedules_router(sessions.authenticate, call_host))
     for extra in extra_routers:
         app.include_router(extra)
+
+    @app.get("/api/node/commands", dependencies=[Depends(sessions.authenticate)])
+    async def host_commands() -> Response:
+        return _unwrap_commands_response(await call_host("commands", {}))
 
     @app.get("/api/node/chat/live/agents", dependencies=[Depends(sessions.authenticate)])
     async def operator_live_agents() -> Response:

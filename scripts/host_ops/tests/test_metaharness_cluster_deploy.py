@@ -47,6 +47,7 @@ def _proxy_rules() -> Iterator[tuple[str, str, str]]:
     "method,path",
     [
         ("GET", "/api/node/agents"),
+        ("GET", "/api/node/commands"),
         ("GET", "/api/node/agents/aliases/405"),
         ("GET", "/api/node/chat/live/agents"),
         ("GET", "/api/node/status/live"),
@@ -63,6 +64,7 @@ def _proxy_rules() -> Iterator[tuple[str, str, str]]:
                 "history",
                 "workspace/to-user",
                 "questions",
+                "commands",
                 "files/list",
                 "files/content",
                 "files/raw",

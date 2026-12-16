@@ -9,7 +9,7 @@ import { useStore } from "@/lib/state/store";
 import { isRetryableLiveRosterError, type LiveChatClient } from "@/lib/transport/frozen-chat/live";
 import type { LiveChatAgent } from "@/lib/transport/frozen-chat/live-wire";
 import type { PendingSendIO } from "@/lib/transport/api";
-import { LiveChatViewProvider, useApi, type LiveContinuationView } from "@/lib/transport/transport-context";
+import { LiveChatViewProvider, useApi, type HostCommandCatalog, type LiveContinuationView } from "@/lib/transport/transport-context";
 
 import {
   chatViewScope,
@@ -114,6 +114,10 @@ export function LiveChat({ children, client, getJournal }: {
     ? (hours: number | null, signal: AbortSignal) => client.activity(grant, hours, signal)
     : undefined, [client, grant]);
   const attachmentUploads = useMemo(() => grant?.capabilities.attachments && journal !== null ? client.attachmentUploads(grant, journal.subtle) : undefined, [client, grant, journal]);
+  const hostCommands = useMemo<HostCommandCatalog | undefined>(() => grant ? {
+    key: `${grant.node}:${grant.agent}:${grant.generation}:${grant.harness}`,
+    load: (signal?: AbortSignal) => client.agentCommands(grant, signal),
+  } : undefined, [client, grant]);
   const readAttachment = useMemo(() => grant?.capabilities.attachments
     ? (id: string, signal: AbortSignal) => client.readAttachment(grant, id, signal)
     : undefined, [client, grant]);
@@ -222,7 +226,7 @@ export function LiveChat({ children, client, getJournal }: {
           useStore.getState().showToast(t("visibilityFailed", { error: String(error) }));
         })
         : undefined,
-      workspace, attachmentUploads, readAttachment,
+      workspace, attachmentUploads, hostCommands, readAttachment,
       workspaceFile: files.active,
       workspaceTabs: files.tabs,
       closeWorkspaceTab: workspace ? closeWorkspaceTab : undefined,
@@ -231,7 +235,7 @@ export function LiveChat({ children, client, getJournal }: {
       readActivity,
     },
   }), [
-    attachmentUploads, closeWorkspaceTab, continuation, externalInfo, files.active, files.tabs, liveAgents, liveContinuing, onReadingTail,
+    attachmentUploads, closeWorkspaceTab, hostCommands, continuation, externalInfo, files.active, files.tabs, liveAgents, liveContinuing, onReadingTail,
     openWorkspaceFile, readActivity, readAttachment, readDocument, failed, isFetching, loading, refetch, selected, t, updateView, workspace,
   ]);
   return (

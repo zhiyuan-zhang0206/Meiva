@@ -693,3 +693,24 @@ it("parses live agent steps snapshots and degrades gracefully on 404 and 405", a
   expect(isAgentStepsSnapshot({ steps: [], updated_at: null, max_visible_items: 0 })).toBe(false);
   expect(isAgentStepsSnapshot({ steps: [{ title: "Step", status: "pending", blocked_reason: null, status_changed_at: "not-a-date" }], updated_at: null, max_visible_items: 6 })).toBe(false);
 });
+
+it("fetches unscoped host commands and scoped per-agent commands", async () => {
+  const catalog = [
+    { name: "recap", description: "Recap", instruction_hint: "focus" },
+    { name: "meiva-guide", description: "Guide", instruction_hint: "" },
+  ];
+  const base = `/api/node/agents/${live.agent}`;
+  const { client, fetch } = await connected((path) => {
+    if (path === rosterPath) return Promise.resolve(Response.json({ agents: [live] }));
+    if (path === "/api/node/commands") return Promise.resolve(Response.json(catalog));
+    if (path === `${base}/commands?generation=3`) return Promise.resolve(Response.json(catalog));
+    return Promise.resolve(new Response(null, { status: 404 }));
+  });
+
+  const [row] = await client.roster(signalled);
+  expect(await client.commands(signalled)).toEqual(catalog);
+  expect(fetch.mock.calls.at(-1)?.[0]).toBe("/api/node/commands");
+
+  expect(await client.agentCommands(row, signalled)).toEqual(catalog);
+  expect(fetch.mock.calls.at(-1)?.[0]).toBe(`${base}/commands?generation=3`);
+});

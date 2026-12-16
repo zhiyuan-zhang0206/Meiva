@@ -1,4 +1,4 @@
-import type { AgentInspectStatistics, AgentStepsSnapshot, AgentUuid, AnswerQuestions, HostQuoteInput, LiveChatViewChange, LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
+import type { AgentInspectStatistics, AgentStepsSnapshot, AgentUuid, AnswerQuestions, CommandItem, HostQuoteInput, LiveChatViewChange, LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
 
 import { ApiError } from "../gateway/plans";
 import { record } from "./wire-values";
@@ -48,6 +48,26 @@ function sameGrant(left: LiveChatAgent, right: LiveChatAgent): boolean {
 function resource(row: LiveChatAgent, path: string, query = new URLSearchParams()): string {
   const parameters = query.size === 0 ? "" : `?${query}`;
   return `/api/node/agents/${row.agent}/${path}${parameters}`;
+}
+
+function readLiveCommands(payload: unknown): CommandItem[] {
+  const list = Array.isArray(payload)
+    ? payload
+    : (record(payload) && Array.isArray(payload.commands) ? payload.commands : null);
+  if (list === null) throw new ApiError(502, "Invalid command catalog.");
+  const items: CommandItem[] = [];
+  for (const entry of list) {
+    if (!record(entry) || typeof entry.name !== "string" ||
+        typeof entry.description !== "string" || typeof entry.instruction_hint !== "string") {
+      throw new ApiError(502, "Invalid command catalog entry.");
+    }
+    items.push({
+      name: entry.name,
+      description: entry.description,
+      instruction_hint: entry.instruction_hint,
+    });
+  }
+  return items;
 }
 
 type Stream = (path: string, signal: AbortSignal, emit: (frame: LiveChatFrame) => void) => Promise<void>;
@@ -187,6 +207,19 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       const payload = await request(resource(row, "questions", query), signal);
       requireScope(session, row);
       return readLiveQuestions(payload);
+    },
+    async commands(signal?: AbortSignal): Promise<CommandItem[]> {
+      authorize();
+      const payload = await request("/api/node/commands", signal);
+      return readLiveCommands(payload);
+    },
+    async agentCommands(row: LiveChatAgent, signal?: AbortSignal): Promise<CommandItem[]> {
+      const session = authorize();
+      requireScope(session, row);
+      const query = new URLSearchParams({ generation: String(row.generation) });
+      const payload = await request(resource(row, "commands", query), signal);
+      requireScope(session, row);
+      return readLiveCommands(payload);
     },
     async steps(row: LiveChatAgent, signal?: AbortSignal): Promise<AgentStepsSnapshot | undefined> {
       const session = authorize();

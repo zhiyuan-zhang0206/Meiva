@@ -35,14 +35,14 @@ type OperatorPermission = (
     | ChatViewAction
 )
 type OperatorAction = (
-    OperatorPermission | Literal["questions", "answer_questions", "steps", "activity"]
+    OperatorPermission | Literal["questions", "answer_questions", "steps", "activity", "commands"]
 )
 type OperatorQuery = OperatorAction | Literal["capabilities"]
 
 
 def operator_permission(action: OperatorQuery) -> OperatorPermission:
     match action:
-        case "capabilities" | "questions" | "steps" | "activity":
+        case "capabilities" | "questions" | "steps" | "activity" | "commands":
             return "timeline"
         case "answer_questions":
             return "send"

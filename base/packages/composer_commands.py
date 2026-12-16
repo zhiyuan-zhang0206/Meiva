@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple, Protocol, Self, TypedDict
@@ -231,3 +231,68 @@ class CommandCatalog:
         if not content.startswith("/"):
             return content
         return expand_command(content, self.discover())
+
+    def expand_for_external(
+        self,
+        content: str,
+        *,
+        exclude: Collection[str] = ("compact",),
+    ) -> str:
+        if not content.startswith("/") or not self.environment.enabled():
+            return content
+        skills = self.skills()
+        commands = discover_commands(skills, environment=self.environment)
+        skill_paths = {match_key(identifier(sk)): Path(sk["path"]) for sk in skills}
+        return expand_external_command(content, commands, skill_paths=skill_paths, exclude=exclude)
+
+
+# meiva:link base/packages/docs/composer-commands.md
+def _read_skill_body(skill_dir: Path) -> str:
+    raw = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+    try:
+        _, body = parse_frontmatter(raw)
+        return body.strip()
+    except FrontmatterError:
+        return raw.strip()
+
+
+# meiva:link base/packages/docs/composer-commands.md
+def _expand_one_external(inv: Invocation, skill_paths: Mapping[str, Path]) -> str:
+    name = inv.typed_name
+    if inv.command["skill_target"]:
+        skill_dir = skill_paths.get(match_key(inv.command["name"]))
+        if skill_dir is not None and (skill_dir / "SKILL.md").is_file():
+            skill_body = _read_skill_body(skill_dir)
+            out = (
+                f"/{name} invokes the {name} skill (skill directory: {skill_dir}):\n\n{skill_body}"
+            )
+        else:
+            out = f"/{name} invokes the {name} skill."
+        if inv.argument:
+            out += f"\n\nAdditional message: {inv.argument}"
+        return out
+    body = inv.command["body"]
+    out = f"Command /{name}:\n{body}"
+    if inv.argument:
+        out += f"\nAdditional message: {inv.argument}"
+    return out
+
+
+# meiva:link base/packages/docs/composer-commands.md
+def expand_external_command(
+    content: str,
+    commands: Sequence[Command],
+    *,
+    skill_paths: Mapping[str, Path] = {},
+    exclude: Collection[str] = (),
+) -> str:
+    if not content.startswith("/"):
+        return content
+    excluded = {match_key(name) for name in exclude}
+    filtered = (
+        [c for c in commands if match_key(c["name"]) not in excluded] if excluded else commands
+    )
+    chain = split_commands(content, filtered)
+    if chain is None:
+        return content
+    return "\n\n".join(_expand_one_external(inv, skill_paths) for inv in chain)
