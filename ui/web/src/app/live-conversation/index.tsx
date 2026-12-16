@@ -82,16 +82,16 @@ export function LiveChat({ children, client, getJournal }: {
   const failed = (isError || failureReason !== null) &&
     (roster.data === undefined || (selected !== null && continuing === undefined));
   const { agent, node, generation, harness, alias, kind } = continuing ?? {};
-  const { submit, stop, attachments, workspace_files: workspaceFiles } = continuing?.capabilities ?? {};
+  const { submit, stop, attachments, workspace_files: workspaceFiles, activity } = continuing?.capabilities ?? {};
   const grant = useMemo<LiveChatAgent | undefined>(() => {
     if (agent === undefined || node === undefined || generation === undefined || harness === undefined ||
         alias === undefined || submit === undefined || stop === undefined) return undefined;
     return {
       agent, node, generation, harness, alias,
       ...(kind !== undefined ? { kind } : {}),
-      capabilities: { submit, stop, attachments, workspace_files: workspaceFiles },
+      capabilities: { submit, stop, attachments, workspace_files: workspaceFiles, activity },
     };
-  }, [agent, alias, attachments, generation, harness, kind, node, stop, submit, workspaceFiles]);
+  }, [activity, agent, alias, attachments, generation, harness, kind, node, stop, submit, workspaceFiles]);
   const fileScope = grant && `${grant.agent}:${grant.node}:${grant.generation}`;
   const workspace = useMemo(() => grant?.capabilities.workspace_files ? client.workspace(grant) : undefined, [client, grant]);
   const files = useLiveWorkspaceTabs(workspace ? fileScope : undefined);
@@ -110,7 +110,7 @@ export function LiveChat({ children, client, getJournal }: {
   const readDocument = useMemo(() => grant?.capabilities.workspace_files
     ? (kind: LiveWorkspaceDocumentKind, signal: AbortSignal) => client.workspaceDocument(grant, kind, signal)
     : undefined, [client, grant]);
-  const readActivity = useMemo(() => grant
+  const readActivity = useMemo(() => grant?.capabilities.activity
     ? (hours: number | null, signal: AbortSignal) => client.activity(grant, hours, signal)
     : undefined, [client, grant]);
   const attachmentUploads = useMemo(() => grant?.capabilities.attachments && journal !== null ? client.attachmentUploads(grant, journal.subtle) : undefined, [client, grant, journal]);
@@ -206,12 +206,6 @@ export function LiveChat({ children, client, getJournal }: {
     settledViewOverrides,
   ]);
   const liveContinuing = continuing === undefined ? undefined : (liveAgents.find((row) => row.agent === continuing.agent) ?? continuing);
-  const externalInfo = useMemo(() => (liveContinuing && isExternalAgent(liveContinuing) ? {
-    harness: liveContinuing.harness,
-    host: liveContinuing.node,
-    status: liveContinuing.status ?? "online",
-    clientName: liveContinuing.client_name,
-  } : undefined), [liveContinuing]);
   const value = useMemo(() => ({
     agents: liveAgents, updateView, loading,
     failure: failed ? { retry: () => { void refetch({ cancelRefetch: false }); }, retrying: isFetching } : undefined,
@@ -219,7 +213,6 @@ export function LiveChat({ children, client, getJournal }: {
       ...continuation, address: selected, agent: liveContinuing.agent, generation: liveContinuing.generation,
       label: liveContinuing.alias === null ? liveConversationLabel(liveContinuing) : `Agent ${liveConversationLabel(liveContinuing)}`,
       inspector: liveContinuing,
-      external: externalInfo,
       onReadingTail,
       unhide: liveContinuing.chat_view?.hidden && liveContinuing.capabilities.set_chat_visibility
         ? () => void updateView(liveContinuing.agent, { action: "set_chat_visibility", hidden: false }).catch((error: unknown) => {
@@ -235,7 +228,7 @@ export function LiveChat({ children, client, getJournal }: {
       readActivity,
     },
   }), [
-    attachmentUploads, closeWorkspaceTab, hostCommands, continuation, externalInfo, files.active, files.tabs, liveAgents, liveContinuing, onReadingTail,
+    attachmentUploads, closeWorkspaceTab, hostCommands, continuation, files.active, files.tabs, liveAgents, liveContinuing, onReadingTail,
     openWorkspaceFile, readActivity, readAttachment, readDocument, failed, isFetching, loading, refetch, selected, t, updateView, workspace,
   ]);
   return (

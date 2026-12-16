@@ -12,8 +12,6 @@ import type { ReactNode } from "react";
 import { attachNativeTitlebar } from "@/components/app/bridge";
 import { SidebarIconButton } from "@/components/agent-sidebar/icon-button";
 import { AlertsCountPill, useAlertsLabel } from "@/components/notifications/alerts-badge";
-import type { LiveAgentStatus } from "@/lib/contracts/types";
-import { harnessDisplayName } from "@/lib/harness/harness";
 import type { AlertsSignal } from "@/lib/notifications/use-firing-alerts";
 import { cn } from "@/lib/format/utils";
 import {
@@ -25,16 +23,8 @@ import {
   MIN_W_0,
 } from "@/lib/layout/layout";
 
-export interface ExternalHeaderInfo {
-  readonly harness: string;
-  readonly host: string;
-  readonly status: LiveAgentStatus;
-  readonly clientName?: string | null;
-}
-
 interface Props {
   label: string;
-  external?: ExternalHeaderInfo;
   onUnhide?: () => void;
   onOpenSidebar: () => void;
   sidebarCollapsed: boolean;
@@ -64,7 +54,7 @@ interface Props {
   maxWidthCss?: string;
 }
 
-export function HeaderBar({ label, external, onUnhide, onOpenSidebar, sidebarCollapsed, onToggleSidebar, alerts = null, mobileAttentionCount = 0, mobileAttentionState = "ready", pinnedRight, children, maxWidthCss }: Props) {
+export function HeaderBar({ label, onUnhide, onOpenSidebar, sidebarCollapsed, onToggleSidebar, alerts = null, mobileAttentionCount = 0, mobileAttentionState = "ready", pinnedRight, children, maxWidthCss }: Props) {
   const t = useTranslations("nav");
   const agentText = useTranslations("agentRow");
   const sidebarT = useTranslations("sidebar");
@@ -156,7 +146,6 @@ export function HeaderBar({ label, external, onUnhide, onOpenSidebar, sidebarCol
             ) : null}
           </SidebarIconButton>
           <span className="truncate">{label}</span>
-          {external && <ExternalHeaderBadges external={external} />}
           {onUnhide && (
             <button
               type="button"
@@ -172,33 +161,5 @@ export function HeaderBar({ label, external, onUnhide, onOpenSidebar, sidebarCol
         <div className={cn("items-center gap-2", FLEX)}>{children}</div>
       </div>
     </header>
-  );
-}
-
-function ExternalHeaderBadges({ external }: { external: ExternalHeaderInfo }) {
-  const t = useTranslations("agentRow");
-  const statusKey = external.status === "running"
-    ? "statusWorking"
-    : external.status === "online"
-      ? "statusOnline"
-      : "statusIdling";
-  return (
-    <span className="hidden sm:inline-flex items-center gap-1.5 shrink-0 text-[11px] leading-none">
-      <span
-        data-testid="header-external-badge"
-        className="rounded bg-sidebar-accent px-1.5 py-0.5 font-medium text-foreground/80"
-      >
-        {harnessDisplayName(external.harness)}
-      </span>
-      <span
-        data-testid="header-external-host"
-        className="rounded border border-border/70 px-1.5 py-0.5 text-muted-foreground"
-      >
-        {external.host}
-      </span>
-      <span data-testid="header-external-status" className="text-muted-foreground">
-        {t(statusKey)}
-      </span>
-    </span>
   );
 }

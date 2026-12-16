@@ -453,3 +453,23 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
         fallback_names = {str(r["name"]) for r in rows.validate_json(fallback.content)}
         assert "local-only" in fallback_names
         assert "compact" not in fallback_names
+
+
+async def test_live_roster_marks_cluster_activity_capability(tmp_path: Path) -> None:
+    grant = OperatorPeerGrant(
+        domain="meiva.operator-peer-grant.v1",
+        cluster=CLUSTER,
+        ingress="air",
+        audience="mini",
+        agent=_RELAY_AGENT,
+        generation=0,
+        actions=("timeline",),
+    )
+    async with _relay_http(tmp_path, grant) as http:
+        r_roster = await http.get("/api/node/chat/live/agents")
+        assert r_roster.status_code == 200
+        roster_payload = _JSON_OBJ.validate_json(r_roster.content)
+        rows = TypeAdapter(list[dict[str, object]]).validate_python(roster_payload["agents"])
+        assert len(rows) == 1
+        agent = LiveOperatorAgent.model_validate_json(canonical_json(rows[0]))
+        assert agent.capabilities.activity is True
