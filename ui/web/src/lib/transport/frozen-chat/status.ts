@@ -94,6 +94,22 @@ function readOptionalCost(value: unknown): number | null | undefined {
   return nonnegative(value);
 }
 
+function readOptionalAttention(value: unknown): LiveHostUsage["attention"] | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  const row = object(value);
+  return {
+    switches: count(row.switches),
+    looks: count(row.looks),
+    glances: count(row.glances),
+    looks_without_message: count(row.looks_without_message),
+    focused_seconds: nonnegative(row.focused_seconds),
+    mean_look_seconds: row.mean_look_seconds === null ? null : nonnegative(row.mean_look_seconds),
+    quiet_seconds: row.quiet_seconds === null ? null : nonnegative(row.quiet_seconds),
+    messages: count(row.messages),
+  };
+}
+
 export function readNodeUsage(value: unknown, hours: LiveHostUsage["window_hours"]): LiveHostUsage {
   const data = object(value);
   if (data.scope !== "live_host_usage" || data.window_hours !== hours ||
@@ -104,6 +120,7 @@ export function readNodeUsage(value: unknown, hours: LiveHostUsage["window_hours
   const openaiCost = readOptionalCost(data.openai_cost_usd);
   const anthropicCost = readOptionalCost(data.anthropic_cost_usd);
   const googleCost = readOptionalCost(data.google_cost_usd);
+  const attention = readOptionalAttention(data.attention);
   const observed = data.activity === null ? null : object(data.activity);
   const activity = observed === null ? null : {
     agents: count(observed.agents), started: count(observed.started), completed: count(observed.completed),
@@ -118,6 +135,7 @@ export function readNodeUsage(value: unknown, hours: LiveHostUsage["window_hours
     ...(openaiCost !== undefined ? { openai_cost_usd: openaiCost } : {}),
     ...(anthropicCost !== undefined ? { anthropic_cost_usd: anthropicCost } : {}),
     ...(googleCost !== undefined ? { google_cost_usd: googleCost } : {}),
+    ...(attention !== undefined ? { attention } : {}),
   };
 }
 

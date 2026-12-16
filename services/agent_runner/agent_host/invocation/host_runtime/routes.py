@@ -94,7 +94,12 @@ from .interactions.usage_ledger import ActivityReader, dispatch_activity_query
 from .peer.chat_view import ChatViewSubmission, write_chat_view
 from .peer.live_chat import LiveChatWatch
 from .peer.operator_activity import WorkerIdentity, directory_worker, managed_worker
-from .peer.operator_relay import OperatorRelay
+from .peer.operator_relay import (
+    OperatorRelay,
+    UserSendObserver,
+    notify_inserted_user_send,
+    wrap_scoped_send_observer,
+)
 from .peer.operator_wire import LiveHostModel, OperatorAction
 
 _log = logging.getLogger(__name__)
@@ -181,6 +186,7 @@ class LocalRoutes:
     interrupt_reconciliation: Callable[..., Awaitable[tuple[HostTurnRecord, str]]] | None = None
     usage_activity: ActivityReader | None = None
     external_bridge: ExternalHttpBridge | None = None
+    on_user_send: UserSendObserver | None = None
 
     def build(
         self,
@@ -235,12 +241,15 @@ class LocalRoutes:
 
         async def call(body: bytes) -> JSONAnswer:
             request = model.model_validate_json(body)
+            target = parse_agent_uuid(request.agent)
             result = await operator(
-                action,
-                parse_agent_uuid(request.agent),
-                request.model_dump_json(exclude_unset=True).encode(),
+                action, target, request.model_dump_json(exclude_unset=True).encode()
             )
-            return await local(body) if result is None else result
+            if result is None:
+                return await local(body)
+            if action == "send":
+                notify_inserted_user_send(self.on_user_send, target, result)
+            return result
 
         return _errors(call)
 
@@ -260,11 +269,12 @@ class LocalRoutes:
         return _json(404, {"error": f"{action} requires a placement generation"})
 
     def scoped_handler(self, relay: OperatorRelay | None) -> RouteHandler:
-        return wrap_scoped_handler(
+        base = wrap_scoped_handler(
             self.external_bridge,
             self.refuse_scoped_operator if relay is None else relay.scoped,
             _errors,
         )
+        return wrap_scoped_send_observer(base, self.on_user_send)
 
     async def apply_operator(
         self,
@@ -488,6 +498,8 @@ class LocalRoutes:
         result = await asyncio.to_thread(commit)
         if result.inserted:
             self._timeline_changed(agent, result.receipt.generation)
+            if self.on_user_send is not None:
+                self.on_user_send(agent, operation_key=result.receipt.inbox_operation_id)
         return _json(200, {**_receipt(result.receipt), "inserted": result.inserted})
 
     def _timeline_changed(self, agent: UUID, generation: int) -> None:
@@ -710,15 +722,12 @@ class LocalRoutes:
 def local_operator_routes(
     routes: LocalRoutes, delivery: AgentMessageDelivery | None, relay: OperatorRelay | None
 ) -> RouteMap:
-    if relay is None:
-        return {
-            **routes.build(delivery),
-            ("POST", "/host-local/operator-scoped"): routes.scoped_handler(None),
-        }
-    return {
-        **routes.build(delivery, operator=relay.forward, operator_roster=relay.live_roster),
-        ("POST", "/host-local/operator-scoped"): routes.scoped_handler(relay),
-    }
+    built = (
+        routes.build(delivery)
+        if relay is None
+        else routes.build(delivery, operator=relay.forward, operator_roster=relay.live_roster)
+    )
+    return {**built, ("POST", "/host-local/operator-scoped"): routes.scoped_handler(relay)}
 
 
 def operator_worker_identities(

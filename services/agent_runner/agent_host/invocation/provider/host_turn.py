@@ -165,10 +165,8 @@ class HostHarnessConfig:
             raise ValueError("Workspace MCP reads require Antigravity")
         if self.codex_workspace_tools and self.harness is not Harness.CODEX:
             raise ValueError("Managed Codex workspace tools require Codex")
-        if self.observe_claude_rate_limit is not None and (
-            self.harness is not Harness.CLAUDE_CODE or not self.managed_claude_credentials
-        ):
-            raise ValueError("Claude rate limit observation requires a managed subscription")
+        if self.observe_claude_rate_limit is not None and self.harness is not Harness.CLAUDE_CODE:
+            raise ValueError("Claude rate limit observation requires Claude Code")
         for path in (self.workspace, self.executable, self.provider_home):
             if not path.is_absolute():
                 raise ValueError("Owner harness paths must be absolute")

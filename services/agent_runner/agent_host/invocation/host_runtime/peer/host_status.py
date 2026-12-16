@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Coroutine, Sequence
+from collections.abc import Callable, Coroutine, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
@@ -9,6 +9,7 @@ from pathlib import Path
 from sqlite3 import Error as SQLiteError
 
 from base.agents.inbox.host_write import NotCurrentHostError
+from base.api_contracts.agent_contract import Harness
 from base.api_contracts.status import (
     LiveHostPeerObservation,
     LiveHostState,
@@ -252,17 +253,17 @@ class HostStatusService:
     ) -> LiveSubscriptionBalances:
         now = self.clock()
         values: dict[tuple[str, str], SubscriptionBalance] = {}
-        synthetic_agy: list[SubscriptionBalance] = []
+        synthetic_by_provider: dict[str, list[SubscriptionBalance]] = {}
         unavailable = _collect_peer_sources(
-            [self.node, *names], [local, *remote], values, synthetic_agy, failed, now
+            [self.node, *names], [local, *remote], values, synthetic_by_provider, failed, now
         )
         _collect_node_balances(
             values,
-            synthetic_agy,
+            synthetic_by_provider,
             tuple(e for e in replicated if e.observed_at is None or e.observed_at <= now),
             now,
         )
-        _apply_synthetic_antigravity(values, synthetic_agy, now)
+        _apply_synthetic_balances(values, synthetic_by_provider, now)
         all_satisfied = bool(values) and all(
             _is_fresh_balance(entry, now) for entry in values.values()
         )
@@ -277,7 +278,7 @@ def _collect_peer_sources(
     nodes: Sequence[str],
     sources: Sequence[tuple[SubscriptionBalance, ...] | None],
     values: dict[tuple[str, str], SubscriptionBalance],
-    synthetic_agy: list[SubscriptionBalance],
+    synthetic_by_provider: dict[str, list[SubscriptionBalance]],
     failed: frozenset[str] | None,
     now: datetime,
 ) -> set[str]:
@@ -290,7 +291,7 @@ def _collect_peer_sources(
         if any(entry.observed_at is not None and entry.observed_at > now for entry in entries):
             unavailable.add(node)
             continue
-        _collect_node_balances(values, synthetic_agy, entries, now)
+        _collect_node_balances(values, synthetic_by_provider, entries, now)
     return unavailable
 
 
@@ -321,18 +322,17 @@ def _is_better_balance(
 
 def _collect_node_balances(
     values: dict[tuple[str, str], SubscriptionBalance],
-    synthetic_agy: list[SubscriptionBalance],
+    synthetic_by_provider: dict[str, list[SubscriptionBalance]],
     entries: tuple[SubscriptionBalance, ...],
     now: datetime,
 ) -> None:
     for entry in entries:
         if (
-            entry.provider == "antigravity"
-            and entry.account == "antigravity"
+            entry.account == entry.provider
             and bool(entry.windows)
             and entry.observed_at is not None
         ):
-            synthetic_agy.append(entry)
+            synthetic_by_provider.setdefault(entry.provider, []).append(entry)
             continue
         key = entry.provider, entry.account
         existing = values.get(key)
@@ -340,20 +340,21 @@ def _collect_node_balances(
             values[key] = entry
 
 
-def _apply_synthetic_antigravity(
+def _apply_synthetic_balances(
     values: dict[tuple[str, str], SubscriptionBalance],
-    synthetic: list[SubscriptionBalance],
+    synthetic_by_provider: Mapping[str, Sequence[SubscriptionBalance]],
     now: datetime,
 ) -> None:
-    if not synthetic:
-        return
-    best = max(synthetic, key=lambda entry: entry.observed_at or now)
-    explicit = [key for key in values if key[0] == "antigravity"]
-    if not explicit:
-        values[("antigravity", "antigravity")] = best
-        return
-    if len(explicit) == 1 and _is_better_balance(best, values[explicit[0]], now):
-        values[explicit[0]] = best.model_copy(update={"account": explicit[0][1]})
+    for provider, synthetic in synthetic_by_provider.items():
+        if not synthetic:
+            continue
+        best = max(synthetic, key=lambda entry: entry.observed_at or now)
+        explicit = [key for key in values if key[0] == provider]
+        if not explicit:
+            values[(provider, provider)] = best
+            continue
+        if len(explicit) == 1 and _is_better_balance(best, values[explicit[0]], now):
+            values[explicit[0]] = best.model_copy(update={"account": explicit[0][1]})
 
 
 def _merge_local_sources(
@@ -385,12 +386,27 @@ def host_status(
     peer: HostStatusPeer | None,
     *,
     user_home: Path,
+    environ: Mapping[str, str] | None = None,
     on_persist_balance: Callable[[SubscriptionBalance], None] | None = None,
     local_host_balances: Callable[[], tuple[SubscriptionBalance, ...]] | None = None,
     cluster_balances: Callable[[], tuple[SubscriptionBalance, ...]] = tuple,
 ) -> HostStatusService:
-    antigravity = (config.antigravity, user_home) if config.antigravity is not None else None
-    codex = (config.codex, user_home / ".codex") if config.codex is not None else None
+    antigravity = (
+        (
+            config.antigravity,
+            NodeConfig.default_external_provider_home(Harness.ANTIGRAVITY.value, user_home),
+        )
+        if config.antigravity is not None
+        else None
+    )
+    codex = (
+        (
+            config.codex,
+            NodeConfig.default_external_provider_home(Harness.CODEX.value, user_home),
+        )
+        if config.codex is not None
+        else None
+    )
     balances = LocalSubscriptionBalances(
         home,
         config.node,
@@ -399,6 +415,8 @@ def host_status(
         clock,
         antigravity=antigravity,
         codex=codex,
+        claude=config.claude,
+        environ={} if environ is None else environ,
         on_persist=on_persist_balance,
     )
     local_reader = (

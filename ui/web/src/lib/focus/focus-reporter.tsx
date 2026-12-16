@@ -6,12 +6,13 @@ import { useEffect, useRef, useState } from "react";
 import { useBrowser } from "../browser/browser-provider";
 import { ATTENTION_HEARTBEAT_MS } from "../contracts/constants-generated";
 import { API_BASE } from "../transport/api-base";
-import { useApi, useStreamHub, useWallNow } from "../transport/transport-context";
+import { useApi, useFrozenChat, useStreamHub, useWallNow } from "../transport/transport-context";
 import type { PageHandle } from "../transport/transport";
 import { attendedAgent, IDLE_CHECK_MS, INPUT_EVENTS, isIdle } from "./focus-plan";
 
 export function FocusReporter({ presentedAgentId }: { presentedAgentId: number | null }) {
   const api = useApi();
+  const frozenChat = useFrozenChat();
   const browser = useBrowser();
   const { page } = useStreamHub().transport;
   const [clientId] = useState(() => api.newOperationKey());
@@ -45,6 +46,10 @@ export function FocusReporter({ presentedAgentId }: { presentedAgentId: number |
     const endByBeacon = () => {
       if (open.current === null) return;
       open.current = null;
+      if (frozenChat) {
+        api.recordAttentionFocus({ client_id: clientId, agent_id: null }, { keepalive: true }).catch(() => undefined);
+        return;
+      }
       browser.beacon.send(
         `${API_BASE}/api/attention/focus`,
         JSON.stringify({ client_id: clientId, agent_id: null }),
@@ -59,7 +64,7 @@ export function FocusReporter({ presentedAgentId }: { presentedAgentId: number |
       page.removeEventListener("visibilitychange", onVisibility);
       page.defaultView?.removeEventListener("pagehide", endByBeacon);
     };
-  }, [browser, clientId, page]);
+  }, [api, browser, clientId, frozenChat, page]);
 
   return null;
 }

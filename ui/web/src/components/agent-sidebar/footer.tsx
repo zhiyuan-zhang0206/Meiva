@@ -84,7 +84,6 @@ export function StatusCards({
   const failedWithoutData = errMsg !== null && summary === undefined;
   const firstLoad = summary === undefined && error === null && fetching;
   const placeholder = failedWithoutData && !frozen ? "!" : "—";
-  const win = STATS_WINDOW_LABELS[windowHours];
   const windowMismatch = summary !== undefined && summary.window_hours !== windowHours;
   const appliedWindowHours =
     !windowMismatch &&
@@ -93,7 +92,6 @@ export function StatusCards({
       ? stats.applied_window_hours
       : null;
   const windowedPlaceholder = windowMismatch ? "…" : placeholder;
-  const windowedTitle = windowMismatch ? t("statusPanelUpdatingFor", { win }) : null;
   const tokens = stats?.tokens ?? liveUsage?.tokens ?? null;
   const costUsd = stats?.cost_usd ?? liveUsage?.cost_usd ?? null;
   const subscriptionCostUsd = stats?.subscription_cost_usd ?? liveUsage?.subscription_cost_usd ?? null;
@@ -103,7 +101,7 @@ export function StatusCards({
   const liveHasMetrics =
     liveUsage !== undefined &&
     (liveUsage.tokens !== null || liveUsage.cost_usd !== null || liveUsage.subscription_cost_usd !== null);
-  const coreCards: { label: string; value: string; title?: string }[] = [
+  const coreCards: { label: string; value: string }[] = [
     {
       label: t("tokens"),
       value: windowMismatch
@@ -111,12 +109,6 @@ export function StatusCards({
         : tokens
           ? formatTokensCompact(tokens.input + tokens.output)
           : placeholder,
-      title:
-        windowedTitle ??
-        errMsg ??
-        (tokens && tokens.cache_hit_pct !== null
-          ? t("tokensTitleDetail", { inp: tokens.input.toLocaleString(), out: tokens.output.toLocaleString(), cache: tokens.cache_hit_pct })
-          : t("tokensTitle", { win })),
     },
     {
       label: t("cacheHit"),
@@ -125,7 +117,6 @@ export function StatusCards({
         : tokens
           ? tokens.cache_hit_pct === null ? "N/A" : `${tokens.cache_hit_pct.toFixed(2)}%`
           : placeholder,
-      title: windowedTitle ?? errMsg ?? t("cacheHitTitle", { win }),
     },
     // meiva:note
     // Two cost cards, one per billing mode, mirroring the inspector's labels. Both are always
@@ -140,12 +131,6 @@ export function StatusCards({
         : costUsd !== null
           ? `$${costUsd.toFixed(2)}`
           : placeholder,
-      title:
-        windowedTitle ??
-        errMsg ??
-        (costUsd !== null
-          ? t("costApiTitleDetail", { win, amount: costUsd.toFixed(2) })
-          : t("costApiTitle", { win })),
     },
     {
       label: t("costSubscription"),
@@ -154,98 +139,53 @@ export function StatusCards({
         : subscriptionCostUsd !== null
           ? `$${subscriptionCostUsd.toFixed(2)}`
           : placeholder,
-      title:
-        windowedTitle ??
-        errMsg ??
-        (subscriptionCostUsd !== null
-          ? t("costSubscriptionTitleDetail", { win, amount: subscriptionCostUsd.toFixed(2) })
-          : t("costSubscriptionTitle", { win })),
     },
   ];
-  const providerCards: { label: string; value: string; title?: string }[] = [
-    {
-      label: t("openaiCost"),
-      cost: openaiCostUsd,
-      title: t("openaiCostTitle", { win }),
-      detail:
-        openaiCostUsd != null
-          ? t("openaiCostTitleDetail", { win, amount: openaiCostUsd.toFixed(2) })
-          : undefined,
-    },
-    {
-      label: t("anthropicCost"),
-      cost: anthropicCostUsd,
-      title: t("anthropicCostTitle", { win }),
-      detail:
-        anthropicCostUsd != null
-          ? t("anthropicCostTitleDetail", { win, amount: anthropicCostUsd.toFixed(2) })
-          : undefined,
-    },
-    {
-      label: t("googleCost"),
-      cost: googleCostUsd,
-      title: t("googleCostTitle", { win }),
-      detail:
-        googleCostUsd != null
-          ? t("googleCostTitleDetail", { win, amount: googleCostUsd.toFixed(2) })
-          : undefined,
-    },
-  ].map(({ label, cost, title, detail }) => ({
+  const providerCards: { label: string; value: string }[] = [
+    { label: t("openaiCost"), cost: openaiCostUsd },
+    { label: t("anthropicCost"), cost: anthropicCostUsd },
+    { label: t("googleCost"), cost: googleCostUsd },
+  ].map(({ label, cost }) => ({
     label,
     value: windowMismatch
       ? windowedPlaceholder
       : cost != null
         ? `$${cost.toFixed(2)}`
         : placeholder,
-    title: windowedTitle ?? errMsg ?? detail ?? (frozen && cost == null ? t("statusMetricUnavailable") : title),
   }));
   // meiva:link base/agents/inbox/attention/README.md
-  const attention = stats?.attention;
-  const attentionCards: { label: string; value: string; title?: string }[] = [
+  const attention = stats?.attention ?? liveUsage?.attention;
+  const attentionCards: { label: string; value: string }[] = [
     {
       label: t("attentionSwitches"),
       value: attention ? String(attention.switches) : placeholder,
-      title: attention
-        ? t("attentionSwitchesTitleDetail", {
-            win,
-            looks: attention.looks,
-            without: attention.looks_without_message,
-          })
-        : t("attentionSwitchesTitle", { win }),
     },
     {
       label: t("attentionGlances"),
       value: attention ? String(attention.glances) : placeholder,
-      title: t("attentionGlancesTitle", { win }),
     },
     {
       label: t("attentionMeanLook"),
       value: attention
         ? attention.mean_look_seconds === null ? "—" : formatDuration(attention.mean_look_seconds * 1000)
         : placeholder,
-      title: t("attentionMeanLookTitle", { win }),
     },
     {
       label: t("attentionQuietHours"),
       value: attention?.quiet_seconds != null
         ? `${Math.round(attention.quiet_seconds / 60)}m`
         : attention ? t("attentionTimeZoneUnset") : placeholder,
-      title: attention?.quiet_seconds === null
-        ? t("attentionTimeZoneUnsetTitle")
-        : t("attentionQuietHoursTitle", { win }),
     },
   ].map((card) => ({
     ...card,
     value: windowMismatch ? windowedPlaceholder : card.value,
-    title: windowedTitle ?? errMsg ?? card.title,
   }));
   const valueClass = failedWithoutData
     ? "font-mono tabular-nums text-sm text-destructive"
     : "font-mono tabular-nums text-sm";
-  const renderUsageCard = (card: { label: string; value: string; title?: string }) => (
+  const renderUsageCard = (card: { label: string; value: string }) => (
     <div
       key={card.label}
-      title={card.title}
       className={cn("gap-0.5 px-2 py-1.5 rounded bg-sidebar-accent/40", MIN_W_0, FLEX, FLEX_COL)}
     >
       <span className="truncate text-[10px] tracking-wide text-muted-foreground">
@@ -330,15 +270,11 @@ export function StatusCards({
           </div>
         )}
         {liveUsage && !windowMismatch && (
-          <div className="grid grid-cols-2 gap-1 px-3 pb-2.5" data-testid="status-host-activity">
-            {[
-              { label: t("statusObservedAgents"), value: liveUsage.activity?.agents },
-              { label: t("statusStartedTurns"), value: liveUsage.activity?.started },
-              { label: t("statusCompletedTurns"), value: liveUsage.activity?.completed },
-              { label: t("statusFailedTurns"), value: liveUsage.activity?.failed },
-              { label: t("statusTurnsToReview"), value: liveUsage.activity?.reconciliation_required },
-              { label: t("statusRunningTurns"), value: liveUsage.running },
-            ].map(({ label, value }) => renderUsageCard({ label, value: value?.toLocaleString() ?? "—" }))}
+          <div className="grid grid-cols-1 gap-1 px-3 pb-2.5" data-testid="status-host-activity">
+            {renderUsageCard({
+              label: t("statusObservedAgents"),
+              value: liveUsage.activity?.agents.toLocaleString() ?? "—",
+            })}
           </div>
         )}
         <div className="grid grid-cols-2 gap-1 px-3 pb-2.5">
@@ -349,7 +285,7 @@ export function StatusCards({
           <div className="pb-1 text-[10px] tracking-wide text-muted-foreground">
             {t("attentionSection")}
           </div>
-          {frozen
+          {frozen && !attention
             ? <p className="text-muted-foreground">{t("statusAttentionUnavailable")}</p>
             : <div className="grid grid-cols-2 gap-1">{attentionCards.map(renderUsageCard)}</div>}
         </div>
