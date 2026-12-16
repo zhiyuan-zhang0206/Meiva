@@ -5,9 +5,7 @@ exports = ["analysis", "branch_protection.py", "ensure_plugins_loaded_context_ce
 "call_sites.py" = ["analysis"]
 "impact_census.py" = ["analysis"]
 "module_moves.py" = ["analysis"]
-"tests/test_input_closures.py" = ["input_closures.py"]
 "tests" = ["analysis", "branch_protection.py", "call_sites.py", "impact_census.py", "module_moves.py", "where_used.py"]
-"tests/census" = ["ensure_plugins_loaded_context_census.py"]
 "where_used.py" = ["analysis"]
 
 [external]

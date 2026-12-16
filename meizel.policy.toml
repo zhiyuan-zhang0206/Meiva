@@ -361,7 +361,6 @@ config-readers = [
 # constants that use it without being part of the lattice (`path::NAME`).
 [clock-lattice]
 family-modules = [
-    "base/deploy/timing.py",
     "base/deploy/progress_timeout.py",
     "base/native_process/stop_timing.py",
     "base/deploy/schedule_timing.py",
@@ -372,7 +371,6 @@ family-modules = [
 "base/agents/observation/ended_with.py::BUDGET" = "the turn-end value 'budget', not a clock: the string a turn_end record carries when a budget rail (a truncated stream or an exhausted retry budget) ended the turn"
 "base/daemon/schedules/watcher.py::AT_SESSION_TTL_GRACE_SECONDS" = "independent: the at-watcher session's post-fire reclamation window (wake delivery + exit-notice latency); the TTL reaper's poll cadence only delays the kill beyond it — no lattice neighbour and no ordering safety depends on this value"
 "base/events/contract.py::DELIVERY_STALLED_KEYS" = "SQL key set for the delivery_stalled view, not a clock"
-"base/events/live/redis_listener.py::_CONSUME_ABANDON_GRACE" = "independent: pubsub consume-abandon window, no lattice neighbour"
 "base/host/proc.py::_REAP_TIMEOUT_S" = "independent: single wait_procs bound when reaping a process tree, no lattice neighbour"
 "base/host/proc.py::_TERMINATE_GRACE_S" = "independent: TERM->KILL ladder wait in the terminate step, no lattice neighbour"
 "base/lm/registry.py::claude_thinking_budget_tokens" = "token/character budget, not a time value"

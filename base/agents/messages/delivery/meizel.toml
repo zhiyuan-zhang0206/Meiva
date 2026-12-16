@@ -1,5 +1,4 @@
-exports = ["retry.py", "retry_io.py"]
+exports = ["retry.py"]
 
 [purity]
 "." = "strict"
-"retry_io.py" = { mode = "off", why = "Extends PostgreSQL transport classification with pool admission failures for delivery callers." }

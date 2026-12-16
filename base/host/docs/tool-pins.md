@@ -9,6 +9,4 @@ UV_VERSION and UV_ASSET_SHA256 are the canonical uv pin: scripts/provision/toolc
 
 PNPM_VERSION is the canonical pnpm pin: ui/web/package.json (`packageManager`), scripts/provision/node.sh, the macOS host-dependency remediation string and every pnpm/action-setup workflow step embed the same version, and drift fails the pin contract tests.
 
-PGBOUNCER_APT_VERSION and REDIS_APT_VERSION are the canonical apt-series pins; the CI install steps embed the same strings and drift fails the pin tests.
-
 Parent: [Host primitives](host.md).

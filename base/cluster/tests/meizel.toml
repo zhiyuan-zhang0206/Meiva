@@ -1,3 +1,1 @@
 [uses]
-"test_machines.py" = ["machines"]
-"test_storage_ownership.py" = ["_pg_test_child.py"]

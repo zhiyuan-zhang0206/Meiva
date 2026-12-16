@@ -1,4 +1,3 @@
-exports = ["runner_logins.py", "unit_capability_support.py"]
+exports = []
 
 [uses]
-"test_unit_capability.py" = ["unit_capability_support.py"]

@@ -1,5 +1,3 @@
-exports = ["runner_login.py"]
+exports = []
 
 [uses]
-"test_exec_subprocess.py" = ["sleep_child.py"]
-"test_exec_subprocess_live_events.py" = ["test_exec_subprocess.py"]

@@ -2,7 +2,6 @@ exports = ["capture"]
 
 [uses]
 "otlp" = ["capture"]
-"test_audit_events_record.py" = ["capture"]
 "test_emitter_lifecycle.py" = ["_emitter_lifecycle_child.py"]
 "test_lower_telemetry_exit.py" = ["_lower_exit_child.py"]
 "test_observability.py" = ["otlp"]
