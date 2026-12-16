@@ -750,7 +750,7 @@ it("gates live activity reads on capabilities.activity", async () => {
   };
   const { client, fetch } = await connected((path) => {
     if (path === rosterPath) return Promise.resolve(Response.json({ agents: [withoutActivity, withActivity] }));
-    if (path === `/api/node/agents/${withActivity.agent}/activity?generation=3&hours=24`) {
+    if (path === `/api/agents/${withActivity.agent}/activity?generation=3&hours=24`) {
       return Promise.resolve(Response.json(stats));
     }
     return Promise.resolve(new Response(null, { status: 404 }));
