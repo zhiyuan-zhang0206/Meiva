@@ -15,8 +15,6 @@ def _import_entry(entry: str) -> None:
         import services.derived.memory_search.daemon  # pyright: ignore[reportUnusedImport]
     elif entry == "browser-mcp":
         import services.desktop.browser.mcp_daemon  # pyright: ignore[reportUnusedImport]
-    elif entry == "agent-host":
-        import services.agent_runner.agent_host.daemon  # noqa: F401  # pyright: ignore[reportUnusedImport]
     else:
         raise SystemExit(f"unknown entry {entry!r}")
 
