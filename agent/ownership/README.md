@@ -84,6 +84,6 @@ release of the old generation and commits the command. A turn that needs to
 resume gets a continuation note in that transaction. The next admission mints
 a new generation.
 
-The operator's `meiva agents release` drains the runtime and its resources while
+An operator release drains the runtime and its resources while
 preserving the identity and transcript. Release settles the current inbox,
 clears the recovery halt and cancels unfinished schedules owned by the agent.

@@ -32,7 +32,6 @@ fails, and root teardown preserves its primary and secondary errors.
 | `redis-acl` | gateway with local data plane | Runtime-credential authenticated PING. No ACL writes or instance start. |
 | `pgbouncer` | gateway with local enabled pooler | Admin-console authentication and required public listener. It does not mistake a failed Postgres query for a dead pooler. No ensure or restart. |
 | `browser-reach` | selected root browser unit | Temporary browser fetch, contrasted with a host HTTP request. Failed host baseline or unusable CDP is unavailable; browser-only failure is DOWN. |
-| `observatory-station` | gateway with remote observability URL | Authenticated remote OTLP protocol request. Missing credential or unresolved target is unavailable. A failure is episode-logged only: the station hosts the observability backends, so no alert can carry it. |
 | `lgtm-write-path` | selected root Loki unit | Unique Loki write/read probe. Failed and persistently throttled paths retain their registered events; no backend restart. |
 
 Redis and PgBouncer diagnostics use their configured endpoints and existing
@@ -75,17 +74,11 @@ original worker. Stop never waits on that callback's lock; the same bounded join
 and honest unfinished-worker result apply.
 
 Readiness of native LGTM services belongs to their actual root service specs.
-External station reachability is a remote protocol claim and carries no authority
-over that station's native processes. [Root wiring](meiva_root_glue.md)
-keeps these ownership boundaries explicit.
+[Root wiring](meiva_root_glue.md) keeps these ownership boundaries explicit.
 
-The deployment wiring captures one loaded image and owns one DB gate shared by
-the station target reader and the log writer. Health rounds receive that same
-image and a cold `ClientSet`; only startup opens the pipeline. Stop joins the
-actual writer after both observation owners, including when an observation
-close fails. A logging startup failure retains its original error and closes
-any pipeline it constructed. The generic drill wiring opens no DB resources.
-
-The station adapter retains its explicit unit home, endpoint configuration and
-HTTP port. Its authentication and outcome contract is owned by
-[Station probe](../../../wake/heartbeat/docs/station-probe.md).
+The deployment wiring captures one loaded image and owns the DB gate of the log
+writer. Health rounds receive that same image and a cold `ClientSet`; only
+startup opens the pipeline. Stop joins the actual writer after both observation
+owners, including when an observation close fails. A logging startup failure
+retains its original error and closes any pipeline it constructed. The generic
+drill wiring opens no DB resources.

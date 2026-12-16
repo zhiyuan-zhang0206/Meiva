@@ -29,9 +29,8 @@ needs an agent owner. After the handoff, the foreground continues the live
 interaction or ends the turn waiting for the human or an agreed result.
 
 On the native Meiva harness, entry records the prior `exec_timeout_seconds` in a
-durable workspace ledger and tightens the single-call ceiling via
-[`meiva agents restart`](../../../../meiva/self/README.md) (`--config`),
-restoring the saved value on exit. This single-call bound complements the
+durable workspace ledger and tightens the single-call ceiling with a self-restart that carries a config
+overlay, restoring the saved value on exit. This single-call bound complements the
 responsibility contract; it does not bound a sequence of short calls or the
 reasoning between them.
 

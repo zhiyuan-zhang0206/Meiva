@@ -22,24 +22,20 @@ report the result and end the turn.
   shares no conversation, so the `message` must carry the handoff, see
   [Switching Harnesses](#switching-harnesses--handoff-process)).
 - `interrupt` — stop the agent's running turn now so it reads your message
-  (`meiva.agents.interrupt(agent_id, message)`, `meiva agents interrupt <id> -m "..." --source ...`).
+  (`meiva.agents.interrupt(agent_id, message)`).
   The mandatory `message` is your reason: the agent is told its turn was
   interrupted by you and then receives the message as a chat from you. The agent
   stays alive; its background work and shell sessions keep running. Use
   `send_message` when you do not need the running turn to stop.
-- `hide` / `unhide` — change whether the agent appears in the user's sidebar
-  (`meiva agents hide <id>` or `meiva agents unhide <id>`).
-  `display_to_user` controls sidebar visibility independently of work status.
+- `display_to_user` controls whether the agent appears in the user's sidebar,
+  independently of work status.
   Set it explicitly at spawn to make a new agent visible. A human contacting the
   agent can make it visible again.
-- `release` — a CLI-only operator recovery command (`meiva agents release <id> [--hide]
-  [--message TEXT] [--source SOURCE]`). It stops the current turn, closes the
+- `release` — an operator recovery operation. It stops the current turn, closes the
   resident harness and owned shells, and cancels its unfinished schedules. The agent becomes idle with its history and workspace.
   A later message can start a new turn. The optional message is read on that turn.
-- `transfer` (CLI only: `meiva agents transfer <id> --to <machine> --operation-key KEY --message "..."`
-  or `--no-message`) — move an idle native agent and its
-  workspace directory to another machine. Immediate transfers require a quiescent
-  target; use `--at` below to schedule a future attempt, including for yourself.
+- `transfer` — move an idle native agent and its workspace directory to another
+  machine. A transfer requires a quiescent target.
 
 State machine: `working ⇄ idle`.
 
@@ -50,14 +46,11 @@ Agent-to-agent and external-to-agent communication:
   `list_agents(query=...)` to find agents by label or exact ID. Each row's
   `spawner` names its recorded spawner.
 - **From a shell (human operator or external coding agent):** use the host's
-  `meiva` CLI (`meiva agents ls`, `meiva agents timeline <agent_id> [--limit N] [--before-seq SEQ]`,
-  and `meiva agents send <agent_id> "<content>" --source <provenance>`).
-  `--source` is required and declares who is speaking:
-  - External coding agents pass `--source external_agent:<subject>[:<instance>]`
-    (for example `external_agent:claude_code`, `external_agent:codex:run-1`, or
-    `external_agent:antigravity`), keeping external-agent turns distinct from
-    the human operator on the target agent's timeline.
-  - Pass `--source user` only when acting directly as the human operator.
+  `meiva` CLI (`meiva agents ls`, `meiva agents timeline <agent_id> [--limit N] [--after-id ID]`,
+  and `meiva agents send <agent_id> "<content>" --new-operation`).
+  - `send` carries operator chat only: `--source` accepts only `user` (the default).
+  - A new send needs `--new-operation`, which prints its retry key; after a lost
+    response, repeat the send with `--client-message-id KEY` instead.
   - Never craft raw HTTP requests against gateway endpoints using local cluster
     secrets; always go through `meiva agents send` so provenance and idempotency
     contracts hold.
@@ -78,28 +71,24 @@ harness the same way: `meiva.agents.spawn(..., config_overlay={"harness": "codex
 (`spawn` has no separate `harness` argument).
 
 Each harness has its own conversation context. The new harness receives the
-restart handoff in its first note, with a command to retrieve the previous
-epoch's recent history:
+restart handoff in its first note. Read the agent's recent conversation with:
 
 ```bash
-meiva agents timeline <agent_id> --epoch previous --limit 50
+meiva agents timeline <agent_id> --limit 50
 ```
 
 Write the handoff in the restart message across all entry points. If it is
 longer than a few paragraphs, write it to a file and point to its path.
 
-- **CLI**: `meiva agents restart <agent_id> -m "<handoff or path>" --config '{"harness": "codex", "llm_model": "<model>", "reasoning_effort": "<effort>"}'`
 - **Gateway REST API**: `POST /api/agents/{agent_id}/restart` with body `{"message": "<handoff or path>", "config_overlay": {"harness": "...", "llm_model": "<model>", "reasoning_effort": "<effort>"}}`
-- **From the agent itself** (any harness): add `--source agent:<agent_id> --at-turn-end`
-  to the CLI command. The gateway validates and queues the request. End your turn
-  after the CLI confirms acceptance. Your message arrives as the first note on the
-  new harness.
+- **Local Agent Host CLI**: `meiva agents configure <agent_id> --model <model> --harness codex --reasoning-effort <effort>`
+  changes the runtime for subsequent turns (`--clear` restores the birth configuration).
+  It carries no message, so it delivers no handoff.
 
 ### Preconditions, Invariants & Handoff Process
 1. **Agent State**: The agent must be idle. A working
-   agent will be rejected with `409 Conflict` (a self restart from the CLI
-   waits for the current turn to end). Scheduled `--at` submissions accept running
-   targets and check for quiescence once when the schedule fires.
+   agent will be rejected with `409 Conflict` (a self restart
+   waits for the current turn to end).
 2. **Mandatory Message**: `message` is mandatory across all restart calls (minimum
    1 non-whitespace character). For a harness switch it is also the handoff (item 4).
 3. **Model Compatibility**: A harness switch must name the target harness's `llm_model`
@@ -132,55 +121,24 @@ When switching harnesses on restart:
 ### What the timeline shows after a switch
 The agent's timeline (web UI, `GET /api/agents/{id}/timeline/v2`) stays continuous across
 switches: scrolling back past a switch reaches the earlier harness's conversation, with one
-small "Harness switch · <from> → <to>" item in the work block at the point of the switch. The CLI command above reads one page from the preceding epoch.
-Use the returned `older_before_seq` with `--before-seq` and `--epoch previous`
-to continue within that epoch. Content availability depends on the original
-checkpoint or the machine holding the CLI record.
+small "Harness switch · <from> → <to>" item in the work block at the point of the switch. `meiva agents timeline` reads one page of the agent's recent conversation; pass the
+returned `next_after_id` as `--after-id` to read the next page. Content availability
+depends on the original checkpoint or the machine holding the CLI record.
 
 ## Introspection
 
-Read your effective runtime selection and stored overrides through the CLI:
+Read the fleet and pending schedules through the CLI:
 
 ```bash
-meiva agents get <id>
-meiva agents get <id> --json
-meiva agents inbox <id> --full
+meiva agents ls --query <id>
 meiva schedules ls
-meiva schedules cancel <schedule_id>
+meiva schedules stop <schedule_key>
 ```
 
-`get` reports `harness`, effective `llm_model`, `reasoning_effort`, and the stored
-`config_overlay`. The effective model comes from the overlay or birth pin, and the
-selected model's tuning can supply an unset effort. The model projection can be
-unknown when the stored pin or catalog is unavailable. The startup identity header carries the current harness,
-model and non-empty reasoning effort too. No new Python SDK query is needed.
-Use `inbox` to read lifecycle notices and `schedules ls` to inspect pending attempts;
-keep the returned schedule ID so you can cancel an attempt before it fires.
-
-### Scheduled transfer and restart
-
-**Availability:** These `--at` examples require deployment of the companion
-scheduled agent lifecycle implementation (PR B). Check the deployed
-`meiva agents transfer --help` and `meiva agents restart --help` for `--at`
-before using them.
-
-```bash
-meiva agents transfer <id> --to <machine> --operation-key <key> --message "Move after this turn" --at +60s --source agent:<caller_id>
-meiva agents restart <id> -m "Scheduled peer switch; handoff: <path>" --config '{"harness": "codex", "llm_model": "<model>", "reasoning_effort": "<effort>"}' --at +60s --source agent:<caller_id>
-```
-
-`--at` accepts relative times such as `+60s` / `+10m` or an ISO-8601 timestamp,
-and requires explicit `--source`. Immediate calls retain their existing behavior.
-Submission validates non-status prerequisites and returns `schedule_id` and `run_at`.
-For transfer, retain the key before sending and reuse it with the original options to recover the receipt.
-At that time, the operation makes one attempt and requires an idle agent;
-a still-running target causes failure and an outcome notice so the actors can coordinate.
-
-For a self restart, use `--at-turn-end` and end your turn after acceptance. For a
-self transfer, finish your turn before `run_at`. For a peer, a running target receives a heads-up to wrap up; sleeping targets stay asleep
-until a successful operation. Agent callers receive the outcome; running targets
-also receive a refusal notice if they were still busy. Inspect or cancel the
-schedule using the commands above when plans change.
+`ls` reports each agent's node, harness and generation. The startup identity header
+carries the current harness, model and non-empty reasoning effort. Use `schedules ls`
+to inspect pending attempts; keep the returned schedule key so you can stop an
+attempt before it fires.
 
 ## Command (user-level command)
 
@@ -262,8 +220,9 @@ meiva.agents.spawn(
 The agent's model selection is stored on its row at spawn. Live settings
 without per-agent overrides continue to follow cluster configuration.
 
-To change an agent's config after spawn, run
-`meiva agents restart <id> --message "<reason>" --config <json>`.
+To change an agent's model, harness or reasoning effort after spawn, run
+`meiva agents configure <id> --model <model> [--harness <harness>] [--reasoning-effort <effort>]`;
+it applies to subsequent turns.
 
 #### User settings
 

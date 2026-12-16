@@ -61,7 +61,7 @@ An interrupt of an agent with no running turn writes only its optional message a
 
 The Native foreground stop path handles an interrupt request. The external
 foreground watcher reads `kind='interrupt'`. A restart interrupts after the
-grace described below. The operator's `meiva agents release` drains and
+grace described below. An operator release drains and
 reclaims an agent's runtime resources. See [Agent Runtime Ownership](../../ownership/README.md).
 
 Node-level discard semantics differ, and deliberately so:
