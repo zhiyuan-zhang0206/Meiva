@@ -22,7 +22,7 @@ of a turn does not touch background work, but it does end the foreground command
 | LRU bound (`MEIVA_HOST_AGENT_CACHE_SIZE`, 32) | same function |
 | Config change rebuilds the runtime | `cached_runtime` retires the old one |
 | Terminate, restart, crash, cancelled turn | `AgentHost.drop_agent` |
-| Host shutdown, `meiva restart`, `meiva update` | `AgentHost._close_runtimes` |
+| Host shutdown, `meiva restart` | `AgentHost._close_runtimes` |
 | A turn faults or the stream ends | `HarnessBridge._retire` |
 | Harness switch | a new runtime is built for the new harness; the old record stays on disk |
 

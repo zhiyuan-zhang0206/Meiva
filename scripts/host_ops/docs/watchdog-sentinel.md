@@ -18,10 +18,9 @@ notification and returns nonzero. The two conditions have independent persisted
 repeat windows. Failed submissions stay retryable. A lock covers the read,
 submission and receipt so overlapping ticks submit at most once.
 
-A planned update holds the sentinel. `meiva update down` and `up`
-(`cli/fleet_update/fleet_alert_silence.py`) keep the end of the window's Grafana
-silence in `<home>/ops/alert-window-until` (one UTC ISO timestamp: `down` writes
-the requested expiry, `up` shortens it to the 10-minute settle grace). Until that
+A planned update holds the sentinel. The end of the window is kept in
+`<home>/ops/alert-window-until` (one UTC ISO timestamp); nothing in the repository writes it any
+more, so an operator who wants a quiet window writes it by hand. Until that
 instant a tick only logs `held planned update window` and neither queries nor
 notifies, on both legs, because the update stops the gateway, Prometheus and
 Grafana on purpose and the heartbeat series needs a webhook delivery after the

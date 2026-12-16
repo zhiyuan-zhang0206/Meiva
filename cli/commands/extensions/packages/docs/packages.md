@@ -30,7 +30,7 @@ meiva skill scan <name-or-path>                 # re-run the supply-chain scan (
 Runs the fail-soft loader (`meiva.sdk_surface.extensions.load_extensions`) and exits 1 when it skipped a plugin:
 `RESULT enabled=N failed=M rc=R`, then `RED plugin=<name> <error> (at <file>:<line>)`. Read-only (no hook
 runs, nothing written, no failure telemetry); covers the agent-boot load path, not a plugin's `services.py`
-or `provider.py`. `meiva update up` runs it on every host.
+or `provider.py`.
 
 ## `meiva plugins inspect` — the catalog
 

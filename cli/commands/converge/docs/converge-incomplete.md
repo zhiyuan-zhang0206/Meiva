@@ -22,9 +22,4 @@ writes it on the failure path and clears it after the last step;
 `status.py` reads it. Only the host's prod install records it — a converge from
 a dev worktree leaves the prod home's marker untouched.
 
-`up` in `cli/fleet_update.py` reads the same file over SSH after a failed start,
-so its per-host failure line names the step and reason instead of the last line
-of console output; a failed host no longer stops the remaining hosts, and the run
-exits `3` (partial) rather than `1`.
-
-Parent: [Fleet update window guarantees](../../../docs/fleet-update-window/fleet-update-window.md).
+Parent: [CLI](../../../docs/cli.md).

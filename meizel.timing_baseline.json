@@ -227,11 +227,6 @@
       "comparison": "elapsed < N"
     },
     {
-      "path": "cli/tests/fleet_update/test_fleet_update_leases.py",
-      "function": "test_the_confirm_window_holds_the_stops_open",
-      "comparison": "time.monotonic() - started >= N"
-    },
-    {
       "path": "gateway/tests/routers/cluster_endpoints/test_roster_snapshots.py",
       "function": "test_a_fresh_read_of_blackhole_hosts_is_bounded_by_one_dial_budget",
       "comparison": "elapsed < N"

@@ -21,7 +21,7 @@ the operating choices below do not redefine either component.
   **Guardrails**: any existing profile directory is never touched, including an
   empty or partial first copy (idempotent across restarts; prod's multi-GB logged-in
   profile survives every start); non-interactive
-  paths (root revival, boot autostart, a `cli.fleet_update` start) never prompt and
+  paths (root revival, boot autostart) never prompt and
   always take the fresh default; a host with no daily Chrome degrades silently to
   fresh.
   Converge selects the daily-profile candidate from its captured user session home and OS
@@ -51,10 +51,7 @@ the operating choices below do not redefine either component.
   one is still quit by hand.
 - **Browser lifetime**: restart and `--keep-browser` stops preserve the detached
   Chrome process while stopping the `meiva-browser` keeper unit so `meiva-root`
-  itself can stop and be replaced across updates; a
-  cluster update (`cli.fleet_update down`) keeps or stops it as the operator
-  chose with `--keep-browser|--stop-browser`, forwarded unchanged to each host's
-  `meiva stop`; the fleet never infers it from the diff. `meiva stop` takes the
+  itself can stop and be replaced across updates. `meiva stop` takes the
   same explicit `--keep-browser|--stop-browser` choice. The profile and its logins survive either choice. `meiva start`
   adopts a running cluster Chrome and relaunches a stopped one. Explicit force stop
   and cluster destroy additionally sweep owned Chrome processes outside the

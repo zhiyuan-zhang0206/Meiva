@@ -44,7 +44,7 @@ the chosen mode is explicit. By default, the `.pyc` files of installed packages
 exist before the first service imports them. uv compiles only what it installs
 into site-packages: the checkout's editable source gets its `.pyc` from the first
 import, and a package already installed uncompiled is not recompiled.
-`cli/fleet_update.py` passes `--compile-bytecode` to its `uv sync`; ephemeral
+A production `uv sync` passes `--compile-bytecode`; ephemeral
 development worktrees (`scripts/setup-worktree.sh`) pass `--no-compile-bytecode`
 so site-packages remain CoW-cloned from the uv cache with zero `.pyc` writes.
 

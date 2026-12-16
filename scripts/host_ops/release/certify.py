@@ -26,13 +26,6 @@ if sys.path[:1] != [str(_REPO_ROOT)]:
 from base.host.boundary.json_values import is_object_dict  # noqa: E402
 from base.host.boundary.options import attribute, options  # noqa: E402
 from base.host.boundary.untyped import object_of  # noqa: E402
-from cli.fleet_update.plan.release_target import (  # noqa: E402
-    ChannelPointer,
-    ReleaseCertificate,
-    format_tag_message,
-    mint_release_tag,
-    parse_release_tag,
-)
 from scripts.host_ops.release import tag as release_tag  # noqa: E402
 from scripts.host_ops.release.git_tags import (  # noqa: E402
     append_github_output,
@@ -44,6 +37,13 @@ from scripts.host_ops.release.git_tags import (  # noqa: E402
     resolved_commit,
     tree_paths_changed,
     write_annotated_tag,
+)
+from scripts.host_ops.release.release_target import (  # noqa: E402
+    ChannelPointer,
+    ReleaseCertificate,
+    format_tag_message,
+    mint_release_tag,
+    parse_release_tag,
 )
 
 _CLIENT_APP_PATHS = ("ui/app",)

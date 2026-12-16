@@ -12,7 +12,7 @@ Meiva agents act by **writing code**, not by picking from a menu of tools. They
 form a **fleet** — a graph of peers that spawn, fork, and message one another —
 and they can **read and modify their own source**, shipping changes through
 PR → CI → merge and then rolling the new code across the running cluster with
-`meiva update`.
+the agent-host deployer.
 
 The core is deliberately small. From day one every layer is built asking *can
 this scaffolding be stripped once the model is strong enough to not need it?* —
@@ -32,18 +32,8 @@ screenshots, and FAQ: **[QUICKSTART.md](../QUICKSTART.md)**.
 
 ### 1. Self-Evolving — the cluster upgrades itself
 
-Meiva's cluster upgrades itself. New code lands on `main`, and
-`meiva update run` updates every unit: agents
-drain at their turn boundary (a wedged process holds the stop until its
-timeout; only the operator's explicit `--force` cuts it short), the cluster
-stops, each unit's source checkout switches to the released commit, and the
-units start again. An update is an attended, full-cluster outage by design,
-and a gateway failure stops the half, the operator
-fixes the cause and reruns it — each half is idempotent; a failing runner is deferred
-and never holds the rest of the cluster down. An authorized operator
-agent can submit the complete update to an OS-owned job, then drain and resume
-with the rest of the cluster; see the
-[agent update guide](../meiva_builtins/skills/platform/meiva-guide/ops/references/agent-update.md).
+Meiva's cluster upgrades itself. New code lands on `main`, and the agent-host
+deployer (`scripts/host_ops/host_deploy/`) stages and activates it on every host.
 
 → [Why: self-rolling release](decisions/runtime/updates/release/2026-05-09-self-rolling-release.md)
 
@@ -237,7 +227,6 @@ for the full surface.
 | `meiva stop` / `meiva restart` | tear down / bounce this host; every keep-or-stop choice, `--mode` and `--timeout` is an explicit argument (see the [runbook](conventions/runbook.md#start--check--restart)) |
 | `meiva status` | one-screen view: sessions, pg/redis/pgbouncer, healthchecks |
 | `meiva logs` | list live service sessions or tail one |
-| `meiva update` | roll the latest merged code across a networked cluster over SSH (`run`, or `down` then `up`) — the only update path |
 | `meiva cluster status/destroy` | multi-machine roster + decommission of this host's cluster |
 | `.venv/bin/meiva init --no-serve-gateway --serve-agent-runner --gateway-url <url> --db-capability <bundle>` | init of a split-deployment agent-runner joining a gateway, then `meiva start --all-services` (its checkout's CLI — `meiva` on PATH does not exist yet; with the bundle's `MEIVA_DB_CAPABILITY_KEY` exported) |
 | `meiva agents` | observe + control agents (ls / timeline / send / interrupt / restart / release) |

@@ -21,10 +21,6 @@
 - What `meiva start` treats as already-up, what it waits for, and when an unready
   service becomes exit code 4 are one subject, in
   [Start readiness](../lifecycle/docs/start-readiness.md).
-- A fleet update is `meiva update run` (`cli/fleet_update/`):
-  one invocation stops, switches, starts and verifies all listed units. Separate
-  `down` and `up` commands support manual release work and recovery; see
-  [Fleet update over SSH](../../docs/fleet-update.md).
 - Host-level Application Firewall and Redis bridge wiring are one subject:
   [Converge host wiring](../converge/docs/converge-host-wiring.md).
 - Converge-managed copies and their drift policy:

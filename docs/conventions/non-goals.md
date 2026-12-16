@@ -144,7 +144,7 @@ first and ask "what changed that made it worth doing".
   shape "just in case some agent-runner hasn't upgraded yet". Trigger:
   fleet grows large enough that not every host can be updated
   together in the same hour. Reason: the fleet today is 1 gateway + 1-2
-  agent-runners, and `cli.fleet_update` updates them within minutes — every
+  agent-runners, and one deploy updates them within minutes — every
   rolling-upgrade compat branch shipped so far (#437) was deleted the
   same day (#444). Compat code at fleet size 1-2 is dead-on-arrival
   investment that confuses the next reviewer.

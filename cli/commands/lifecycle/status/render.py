@@ -75,7 +75,7 @@ def host_resource_lines(reading: HostReading | HostReadingFailed) -> tuple[str, 
 # meiva:note
 # The prod source ($MEIVA_HOME/source) branch state, on any installed host. A source-run
 # home executes that checkout. Source-mode releases materialize as a detached HEAD at the
-# released commit (fleet_update switches every checkout to `--detach NEW`), so a detached
+# released commit (a release switches every checkout to `--detach NEW`), so a detached
 # tree is the designed steady state, not drift, and `checkout main` would diverge this host
 # from the fleet release. A feature branch here means someone developed in the prod tree
 # instead of a worktree: un-reviewed code on the next restart.

@@ -10,10 +10,8 @@
 #
 # DELIBERATE TWIN, not an accident and not an oversight. The same shape is copied in
 # `meizel.source_text` -- the checker runs from pre-commit and from `check.sh` inside a bare
-# checkout, where no `base` package exists -- and in `cli/fleet_update/untyped.py`, whose package is
-# copied to a bare operator checkout and probed under `python -S`, where it may import no other
-# first-party module. Neither copy may import this one, so the three move together: a change to the
-# rules of one belongs in all three, and merging them breaks a bare checkout.
+# checkout, where no `base` package exists. That copy may not import this one, so the two move
+# together: a change to the rules of one belongs in both, and merging them breaks a bare checkout.
 
 from __future__ import annotations
 

@@ -502,11 +502,11 @@ Copy it to `$MEIVA_HOME/lgtm/alerting/contact.yml`, replace the example agent ID
 station, then reload Grafana alerting provisioning. Its error/critical route continues to the
 heartbeat route. The built-in policy notifies nobody. Receiver setup
 
-A planned outage is a silence, not a gate in the services: `meiva update down` creates
-one silence in this Grafana (matcher `alertname=~".+"`, disk alerts excepted: `metric="host_disk"`,
-`attributes_check="disk_usage"`; createdBy `meiva-fleet-update`; expiry and a comment naming the
-target) and `up` expires it. Silenced rules keep evaluating, so a condition that outlives the window
-notifies when the silence ends.
+A planned outage is a silence, not a gate in the services: create one silence in this Grafana
+(matcher `alertname=~".+"`, disk alerts excepted: `metric="host_disk"`,
+`attributes_check="disk_usage"`; an expiry and a comment naming the work) and expire it afterwards.
+Silenced rules keep evaluating, so a condition that outlives the window notifies when the silence
+ends.
 
 ## Events-stream cutover (task #1197, done)
 

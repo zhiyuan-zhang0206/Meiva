@@ -134,18 +134,13 @@ the external effect but before its result becomes durable.
 
 ## Updating and moving the data plane
 
-`meiva update run` executes the complete update. Its `down` half
-stops every unit with `meiva stop --yes` and the operator's explicit stop choices
+An update stops every unit with `meiva stop --yes` and the operator's explicit stop choices
 (shell sessions, browser, extras, `--keep-service` or `--keep-no-services`, mode,
-timeout; the gateway also gets its data-plane choice), and `up` starts them with the
-operator's explicit service selection (the runbook's "Updating a networked cluster
-in source mode"). The fleet never decides what to keep.
-It judges a host's stop by two facts, both required: `meiva stop` exited 0, and the
+timeout; the gateway also gets its data-plane choice), and starts them with the
+operator's explicit service selection. Nothing decides what to keep on the operator's behalf.
+A host's stop is judged by two facts, both required: `meiva stop` exited 0, and the
 host's `run/lifecycle-op.json` then records a stop that is complete with result rc 0.
-It judges a start by `meiva start`'s exit code, which is 0 only after readiness, then
-the roster, package-refresh and drift checks. A host counts as already stopped (a rerun of `down`)
-only when that journal's last operation is such a stop and no meiva-root is running.
-The separate halves remain available for manual release work and recovery.
+A start is judged by `meiva start`'s exit code, which is 0 only after readiness.
 A stored-script upgrade uses the
 [script-only maintenance operator entry](../../../schedules/README.md#script-repair-while-the-agent-host-is-stopped)
 with the existing installed runtime. It refuses while an agent host holds the home's
