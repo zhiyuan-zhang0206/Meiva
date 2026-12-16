@@ -1,4 +1,4 @@
-# meiva:link services/agent_runner/agent_host/lifecycle/docs/owner-local.md
+# meiva:link services/agent_runner/agent_host/lifecycle/docs/host-local.md
 import asyncio
 import logging
 import random
@@ -13,7 +13,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.runnables import RunnableConfig
 
 from agent.checkpoint import AgentGraph
-from agent.execution.parent_facts import OwnerExecAttachment, ParentFacts
+from agent.execution.parent_facts import HostExecAttachment, ParentFacts
 from agent.graph import build_graph
 from agent.graph.node_log import flush_node_exit_aggregate
 from agent.runtime.native.graph_hooks import CompleteAbort
@@ -83,8 +83,8 @@ class _GraphHooks:
     def configure(self, agent_id: int, ctx: MeivaContext) -> RunnableConfig:
         return graph_config(
             agent_id,
-            ["meiva", "owner-local"],
-            {"agent_id": agent_id, "owner_local": True},
+            ["meiva", "host-local"],
+            {"agent_id": agent_id, "host_local": True},
             ctx.require_agent().kernel.checkpoint_interval,
             incarnation=ctx.original_incarnation,
         )
@@ -181,7 +181,7 @@ class NativeGraph:
         if sdk is not None:
             parent = replace(
                 parent,
-                owner_sdk=OwnerExecAttachment(
+                host_sdk=HostExecAttachment(
                     sdk.path,
                     partial(
                         sdk.register_native_child,

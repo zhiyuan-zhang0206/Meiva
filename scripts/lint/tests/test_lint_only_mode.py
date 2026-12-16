@@ -24,7 +24,7 @@ import pytest
 from meizel.api import framework_dirs, lint_common, roles_at, select_packages, source_tree
 
 from base.host.proc import run_bounded
-from scripts.content_lint import lint_no_cjk, lint_no_tailnet
+from scripts.content_lint import lint_no_cjk, lint_no_domain_owner, lint_no_tailnet
 from scripts.lint import (
     async_no_sync_blocking,
     code_structure,
@@ -135,6 +135,7 @@ class Case:
 
 _CJK = chr(0x4E2D)
 _TAILNET_IP = ".".join(["100", "64", "1", "2"])  # spelled in pieces: the lint scans this file too
+_DOMAIN_OWNER = "_".join(["owner", "runtime"])  # spelled in pieces: the lint scans this file too
 
 CASES = [
     Case(
@@ -234,6 +235,12 @@ CASES = [
         lint_no_tailnet,
         "docs/a.md",
         f"see {_TAILNET_IP}\n",
+        needs_git=True,
+    ),
+    Case(
+        lint_no_domain_owner,
+        "docs/a.md",
+        f"import {_DOMAIN_OWNER}\n",
         needs_git=True,
     ),
 ]

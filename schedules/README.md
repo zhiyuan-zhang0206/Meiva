@@ -217,12 +217,12 @@ system rows default to the gateway when no machine is explicit.
   - `unregistered`: assigned machine does not exist in the `machines` table.
   - `unreachable`: assigned machine has no active heartbeats or units.
   - `stalled`: machine is unreachable and the schedule is currently active or enabled.
-- **Cross-machine log capture RPC**: Remote reads dispatch `schedule_capture` to `agent_ops`; schedules read owner-local `latest.log`.
+- **Cross-machine log capture RPC**: Remote reads dispatch `schedule_capture` to `agent_ops`; schedules read host-local `latest.log`.
 
 ## Deployment notes
 
 - **The DB is authoritative.** The manager materializes each schedule's script
-  from the `schedules` table to its system or owner-local schedule directory; editing
+  from the `schedules` table to its system or host-local schedule directory; editing
   only the on-disk copy is overwritten at the next launch/restart. Change a
   schedule through `meiva schedules update` / the API, never by editing the
   materialized file.

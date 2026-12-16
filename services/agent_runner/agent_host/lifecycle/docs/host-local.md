@@ -1,6 +1,6 @@
-# Owner-local agent host
+# Host-local agent host
 
-The standalone owner-local host runs Claude Code, Codex and Antigravity from
+The standalone host-local host runs Claude Code, Codex and Antigravity from
 explicit node configuration. It takes the same per-home `run/agent_host.lock`
 as the existing agent host. It
 uses the node's signed membership log and each local Agent's SQLite authority.
@@ -177,7 +177,7 @@ This profile accepts text chat, runs `execute_code` in a local subprocess, and
 commits prefix replies and cancellation evidence through SQLite. Node gateway
 reads expose committed replies. Plugin state, live SSE,
 open questions, Agent schedules, heartbeat, and central usage accounting
-require separate owner-local implementations. The profile disables SDK
+require separate host-local implementations. The profile disables SDK
 modules that depend on cluster or legacy workspace authority.
 
 For an imported Agent, configure its signed local `ORIGIN`, the original

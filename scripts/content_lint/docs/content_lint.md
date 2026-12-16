@@ -8,8 +8,9 @@ lints: [scripts/lint/ — Code and AST Safety Lints](../../lint/docs/lint.md).
 ## The linters
 
 - `lint_no_tailnet.py` — bans 100.64.0.0/10 host literals; allows CIDR, frozen `docs/decisions/`, and `# tailnet-ip-ok:` test lines. Pre-commit + `repo-language` CI (2026-08-03/04 Gateway-URL, 2026-08-20 public-repo rulings).
+- `lint_no_domain_owner.py` — bans MetaHarness domain `owner` identifiers repo-wide; allows frozen historical/migration paths, non-domain exclusions (DOM, POSIX, schedule-owner, PG runtime owner, PlacementLink v1), and `# domain-owner-ok:` test/migration lines. Pre-commit + `repo-language` CI.
 - `lint_no_cjk.py` — repo-wide whole-repo scan (git ls-files) banning raw CJK outside the documented locale-copy exemption (`locales/` trees, `.po`) (user ruling 2026-08-27).
-- `meizel.lint_common` (the installed checker) — target resolution, UTF-8 reads, and `file:line` output shared by `lint_no_cjk.py` and `lint_no_tailnet.py`, over the `SourceTree` each script's entry builds ([`meizel/checkout.source_tree`](https://github.com/zhiyuan-zhang0206/meizel/blob/main/meizel/checkout.source_tree)); the tracked-file listing is [`meizel/checkout.tracked_files`](https://github.com/zhiyuan-zhang0206/meizel/blob/main/meizel/checkout.tracked_files).
+- `meizel.lint_common` (the installed checker) — target resolution, UTF-8 reads, and `file:line` output shared by `lint_no_cjk.py`, `lint_no_domain_owner.py`, and `lint_no_tailnet.py`, over the `SourceTree` each script's entry builds ([`meizel/checkout.source_tree`](https://github.com/zhiyuan-zhang0206/meizel/blob/main/meizel/checkout.source_tree)); the tracked-file listing is [`meizel/checkout.tracked_files`](https://github.com/zhiyuan-zhang0206/meizel/blob/main/meizel/checkout.tracked_files).
 - `lint_migrations.py` — timestamp-id + applied-set scheme checks: filename format, unique names, no merged migration modified/deleted/renamed (against the `origin/main` merge-base or `--base`), `db/schema.sql` baseline/folded-migration stamping, and a later-drop plan for every `*_backfill_*` snapshot table; **no expand-contract check** (that's a documentation discipline, not lint).
 - `lint_audit_record.py` — every `category=audit` emit site must record the event to Postgres (`record_audit` / `record_audit_standalone`, `base/telemetry/audit_events.py`) before emitting it; sites that predate the primitives are an exact `path::function -> count` map in the script (growth and shrinkage both fail).
 - `check_cross_branch_migrations.py` — tripwire: fails if the single-branch premise this repo's migrations rest on breaks. Its required host runs non-interactive Git with a 60-second query budget; an expired budget leaves the premise unverified and exits with failure.
@@ -34,7 +35,7 @@ suite (no-args default scope, hard-error on an unresolvable target,
 out-of-repo targets scan under their absolute path) is documented once:
 [scripts/lint/ — Code and AST Safety Lints](../../lint/docs/lint.md).
 
-`lint_no_cjk.py` and `lint_no_tailnet.py` also expose `main(argv, *, repo_root)`
+`lint_no_cjk.py`, `lint_no_domain_owner.py`, and `lint_no_tailnet.py` also expose `main(argv, *, repo_root)`
 for callers scanning an explicitly chosen repository. Without `repo_root`, both
 use their own checkout, including standalone CLI invocation. The public entry
 owns target validation, default Git-index scope, exclusions, diagnostics, and

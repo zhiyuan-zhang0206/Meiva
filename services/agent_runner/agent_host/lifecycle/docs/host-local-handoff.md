@@ -1,4 +1,4 @@
-# Owner-local handoff
+# Host-local handoff
 
 The operator drives a planned handoff between enrolled nodes. Both nodes use
 the same signed membership root and their own Ed25519 signing key. The source
@@ -11,7 +11,7 @@ and signed artifacts.
 
 - Select a canonical UUIDv7, the current owner, the target, and one unique
   operation key. Keep the same keys and membership throughout the operation.
-- Verify the source is using the owner-local writer and the destination is
+- Verify the source is using the host-local writer and the destination is
   configured to use the copied workspace and provider records. The receiver
   supports an absent database or a pure route database on the same placement
   prefix. A direct return from the current owner to its predecessor can
@@ -26,7 +26,7 @@ and signed artifacts.
 - Pause old scheduling and launcher entry points for the agent. Allow current
   work to reach a durable stop. Stop and keep stopped any process that can
   write its workspace, provider tree, or delegated schedule actions. The
-  SQLite writer's freeze also prevents new owner-local inbox, turn and
+  SQLite writer's freeze also prevents new host-local inbox, turn and
   schedule admission. A known running provider, turn or schedule process
   blocks export. Preserve uncertain work for reconciliation.
 - Hold the node homes, outgoing database and supplied file trees under

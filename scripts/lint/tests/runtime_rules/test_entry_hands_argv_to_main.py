@@ -48,6 +48,7 @@ _ENTRIES = [
     ("scripts/content_lint/lint_audit_record.py", None),
     ("scripts/content_lint/lint_core_content_manifests.py", None),
     ("scripts/content_lint/lint_no_cjk.py", None),
+    ("scripts/content_lint/lint_no_domain_owner.py", None),
     ("scripts/content_lint/lint_no_tailnet.py", None),
     ("scripts/data_plane_ops/recover_schedule_occurrence.py", None),
     ("scripts/data_plane_ops/rotate_cluster_secret.py", None),

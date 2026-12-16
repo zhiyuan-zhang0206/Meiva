@@ -137,7 +137,7 @@ def _host(
     genesis = signed_membership()
     trust = verify_document(genesis)
     log = MembershipLog(CLUSTER, public_key(KEYS["operator"]), trust.revision.digest)
-    owner_node = HostLocalNode(
+    host_node = HostLocalNode(
         state,
         state / "node.db",
         log,
@@ -146,7 +146,7 @@ def _host(
         timeout_s=0,
         commit_gate=Lock() if gate is None else gate,
     )
-    host = HostLocalWrites(owner_node, admit_inbound=admit_inbound, waker=_Wake(wake))
+    host = HostLocalWrites(host_node, admit_inbound=admit_inbound, waker=_Wake(wake))
     host.append_membership(genesis)
     source = signed_link(
         index=0,
@@ -216,7 +216,7 @@ def _seed_owner_schedules(
     return definition
 
 
-def test_owner_schedule_child_runs_offline_once_through_restart_and_handoff(tmp_path: Path) -> None:
+def test_host_schedule_child_runs_offline_once_through_restart_and_handoff(tmp_path: Path) -> None:
     source_path, target_path = tmp_path / "source", tmp_path / "target"
     source, target = _host(source_path, "mini"), _host(target_path, "air")
     origin = signed_origin()

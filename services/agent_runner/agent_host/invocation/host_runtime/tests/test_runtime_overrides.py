@@ -77,7 +77,7 @@ async def _assert_roster(
     assert reply.json()["agents"][0]["host_model"] == {"model": model, "reasoning_effort": effort}
 
 
-async def test_owner_runtime_changes_live_and_survives_restart(
+async def test_host_runtime_changes_live_and_survives_restart(
     tmp_path: Path,
     unused_tcp_port: int,
 ) -> None:

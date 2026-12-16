@@ -406,6 +406,7 @@ def _assert_triggers(conn: sqlite3.Connection) -> None:
                 triggers[name] = sql
             case _:
                 raise AssertionError(f"unexpected trigger row: {row!r}")
+    # domain-owner-ok: sqlite migration from legacy owner schema
     legacy_names = {
         f"{prefix}_revision_{event}"
         for prefix in (

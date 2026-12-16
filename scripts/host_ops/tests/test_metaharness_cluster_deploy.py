@@ -145,6 +145,7 @@ def test_status_falls_back_to_legacy_owner_turns(tmp_path: Path) -> None:
     with closing(sqlite3.connect(database)) as conn:
         # domain-owner-ok: rolling-deploy fallback test for pre-migration agent.db
         _ = conn.execute("CREATE TABLE owner_turns (status TEXT)")
+        # domain-owner-ok: rolling-deploy fallback test for pre-migration agent.db
         _ = conn.executemany("INSERT INTO owner_turns VALUES (?)", [("running",), ("completed",)])
         conn.commit()
     host = Host(str(tmp_path), str(tmp_path), str(database), "/httpd.conf", [], [])

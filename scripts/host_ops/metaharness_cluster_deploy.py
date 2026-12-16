@@ -183,6 +183,7 @@ def _read_host(data: object, *, consolidated_agent_host: bool = False) -> Host:
     values = _object(data)
     consolidated = consolidated_agent_host or bool(values.get("consolidated_agent_host", False))
     paths = [_absolute(values.get(key)) for key in ("stage_root", "source_basis")]
+    # domain-owner-ok: rolling-deploy fallback for pre-migration cluster manifest
     raw_host_db = values["host_db"] if "host_db" in values else values.get("owner_db")
     paths.extend([_absolute(raw_host_db), _absolute(values.get("httpd_conf"))])
     if not all(re.fullmatch(r"/[A-Za-z0-9_./-]+", path) for path in paths[:2]):

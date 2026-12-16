@@ -81,7 +81,7 @@ async def _no_execute(_request: HostTurnInput) -> HostTurnResult:
     raise AssertionError("not executed")
 
 
-def _build_node(home: Path, node_name: str, *, owner_node: str) -> HostLocalWrites:
+def _build_node(home: Path, node_name: str, *, host_node: str) -> HostLocalWrites:
     home.mkdir(parents=True, exist_ok=True)
     membership = signed_membership()
     log = MembershipLog(
@@ -93,13 +93,13 @@ def _build_node(home: Path, node_name: str, *, owner_node: str) -> HostLocalWrit
     (home / str(_RELAY_AGENT)).mkdir(parents=True, exist_ok=True)
     origin = signed_link(
         index=0,
-        host=owner_node,
+        host=host_node,
         kind=LinkKind.ORIGIN,
         previous=None,
         signer=OPERATOR,
         agent=_RELAY_AGENT,
     )
-    if node_name == owner_node:
+    if node_name == host_node:
         writes.activate(_RELAY_AGENT, (origin,))
     else:
         writes.observe(_RELAY_AGENT, (origin,))
@@ -107,7 +107,7 @@ def _build_node(home: Path, node_name: str, *, owner_node: str) -> HostLocalWrit
 
 
 def _build_remote_owner_relay(tmp_path: Path, grant: OperatorPeerGrant) -> OperatorRelay:
-    writes_b = _build_node(tmp_path / "node-b", "mini", owner_node="mini")
+    writes_b = _build_node(tmp_path / "node-b", "mini", host_node="mini")
     prices = PriceBook(load_archive(), {})
     with writes_b.local_turn_transaction(_RELAY_AGENT, write=True) as (conn, _):
         _ = write_agent_steps(
@@ -221,7 +221,7 @@ async def _relay_http(
     tmp_path: Path, grant: OperatorPeerGrant
 ) -> "AsyncGenerator[httpx.AsyncClient]":
     relay_b = _build_remote_owner_relay(tmp_path, grant)
-    writes_a = _build_node(tmp_path / "node-a", "air", owner_node="mini")
+    writes_a = _build_node(tmp_path / "node-a", "air", host_node="mini")
 
     async def peer_handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path == OPERATOR_PEER_PATH

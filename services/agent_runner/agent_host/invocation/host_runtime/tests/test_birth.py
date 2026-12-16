@@ -146,7 +146,7 @@ def test_external_provider_permissions_use_approved_node_or_agent_settings(
     assert options.sdk_disable == ("agents",)
 
 
-def test_live_owner_model_is_scoped_to_the_loaded_handoff_profile(tmp_path: Path) -> None:
+def test_live_host_model_is_scoped_to_the_loaded_handoff_profile(tmp_path: Path) -> None:
     request, agent = birth_fixture(tmp_path)
     node = read_config(request.config, home=request.home)
     switched = AgentConfig.model_validate(

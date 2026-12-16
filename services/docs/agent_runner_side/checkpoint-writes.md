@@ -143,7 +143,7 @@ Hosted Native stop fencing, polling and terminal stop settlement use the
 operations pool through `hosted_native_stops`. The Hosted turn driver also
 uses PostgreSQL for abort settlement and timeline boundaries. The standalone
 owner selects the Native graph for a configured and admitted
-[Native prefix profile](../../agent_runner/agent_host/lifecycle/docs/owner-local.md).
+[Native prefix profile](../../agent_runner/agent_host/lifecycle/docs/host-local.md).
 
 LangGraph can submit the root START pending writes before its asynchronous
 input checkpoint writer reaches SQLite, including during synchronous graph
