@@ -32,7 +32,7 @@ Note: `post_reply` has been superseded by `display_to_user` and is not exposed i
 
 - `claim_identity(client_name, label, harness?)`
   - Claims or refreshes a stable external agent identity (smallest unused positive `alias >= 1` + `uuid`) on the connected host, and binds it to the active MCP session (and OAuth principal when authenticated via OAuth).
-  - `harness` defaults to `"external_mcp"` (set e.g. `"claude_duet"`, `"claude_code"`, `"codex"`, or `"antigravity"` when applicable).
+  - `harness` defaults to `"external_mcp"` (supported values: `"antigravity"`, `"claude_code"`, `"claude_duet"`, `"codex"`, `"chatgpt"`, `"external_mcp"`).
 - `set_label(label)`
   - Sets or clears (`""`) the calling agent's human-readable label displayed in Meiva's sidebar and agent directory.
 - `get_inbox(unread_only=True, after_id=0, limit=50)`
@@ -76,7 +76,7 @@ Note: `post_reply` has been superseded by `display_to_user` and is not exposed i
     - `query`: match label or numeric alias
     - `kind`: `"cluster"` or `"external"`
     - `host`: filter by host/node name
-    - `harness`: filter by harness (`"meiva"`, `"claude_code"`, `"codex"`, `"antigravity"`, `"external_mcp"`, `"claude_duet"`)
+    - `harness`: filter by harness (`"meiva"`, `"antigravity"`, `"claude_code"`, `"claude_duet"`, `"codex"`, `"chatgpt"`, `"external_mcp"`)
     - `status`: `"online"`, `"running"`, or `"idling"`
     - `before_alias`, `limit`: descending alias pagination
 - `get_status(agent)`

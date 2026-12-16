@@ -151,15 +151,14 @@ def create_external_mcp_router(
         principal = _require_auth(request)
         session_id = request.headers.get("mcp-session-id")
         client_name_hdr = request.headers.get("x-meiva-client-name")
-        resolved_uuid = (
-            agent_uuid
-            if agent_uuid is not None
-            else await service.resolve_caller_uuid(
-                principal=principal,
-                session_id=session_id,
-                client_name_header=client_name_hdr,
-            )
+        bound_uuid = await service.resolve_caller_uuid(
+            principal=principal,
+            session_id=session_id,
+            client_name_header=client_name_hdr,
         )
+        if bound_uuid is not None and agent_uuid is not None and agent_uuid != bound_uuid:
+            raise HTTPException(403, "Caller is bound to a different external agent UUID")
+        resolved_uuid = bound_uuid if bound_uuid is not None else agent_uuid
         return _sse_stream_response(
             request,
             hub,
