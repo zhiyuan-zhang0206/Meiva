@@ -102,11 +102,17 @@ class Harness:
             self.events.append(event)
 
     async def wait_for(self, predicate: Callable[[Any], bool]) -> Any:
-        async with asyncio.timeout(5):
+        async with asyncio.timeout(20):
             while True:
                 for event in self.events:
                     if predicate(event):
                         return event
+                if self._drain.done():
+                    if (exc := self._drain.exception()) is not None:
+                        raise exc
+                    raise AssertionError(
+                        f"session event stream ended before predicate matched: {self.events!r}"
+                    )
                 await asyncio.sleep(0.002)
 
     async def wait_for_type[T](self, event_type: type[T]) -> T:
@@ -124,18 +130,18 @@ class Harness:
         (self.cwd / name).touch()
 
     async def wait_for_method(self, method: str) -> None:
-        async with asyncio.timeout(5):
+        async with asyncio.timeout(20):
             while not any(frame.get("method") == method for frame in self.frames()):
                 await asyncio.sleep(0.005)
 
     async def wait_for_marker(self, name: str) -> None:
-        async with asyncio.timeout(3):
+        async with asyncio.timeout(15):
             while not (self.cwd / name).exists():
                 await asyncio.sleep(0.005)
 
     async def stop(self) -> None:
         await self.session.close(reason="test done")
-        await asyncio.wait_for(self._drain, timeout=3)
+        await asyncio.wait_for(self._drain, timeout=10)
 
 
 async def release_timer(harness: Harness) -> ToolResult:

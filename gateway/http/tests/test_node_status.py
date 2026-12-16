@@ -1,4 +1,3 @@
-from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -18,6 +17,7 @@ from gateway.http.tests.node_fixture import (
     GATEWAY_TOKEN,
     configure_node,
     get_when,
+    lease_fixture_ports,
     serve_fixture,
     start_gateway,
     start_host,
@@ -69,15 +69,11 @@ def _states(response: httpx.Response) -> dict[str, object]:
     return {str(row["node"]): row["state"] for row in rows}
 
 
-async def test_node_status_reads_the_live_fleet_without_archive_or_agents(
-    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
-) -> None:
+async def test_node_status_reads_the_live_fleet_without_archive_or_agents(tmp_path: Path) -> None:
     local, remote = tmp_path.resolve() / "local", tmp_path.resolve() / "remote"
     local.mkdir()
     remote.mkdir()
-    owner_port, owner_peer, remote_port, remote_peer, gateway_port = (
-        unused_tcp_port_factory() for _ in range(5)
-    )
+    owner_port, owner_peer, remote_port, remote_peer, gateway_port = lease_fixture_ports(5)
     local_config = _owner_profile(
         local, "mini", owner_port, owner_peer, {"air": f"http://127.0.0.1:{remote_peer}"}
     )
@@ -151,14 +147,12 @@ def _assert_balances_payload(result: httpx.Response, fixture: SubscriptionBalanc
 
 
 async def test_subscription_balances_follow_signed_owners_without_agent_history(
-    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+    tmp_path: Path,
 ) -> None:
     mini, air = tmp_path.resolve() / "mini", tmp_path.resolve() / "air"
     mini.mkdir()
     air.mkdir()
-    mini_port, mini_peer, air_port, air_peer, mini_gateway, air_gateway = (
-        unused_tcp_port_factory() for _ in range(6)
-    )
+    mini_port, mini_peer, air_port, air_peer, mini_gateway, air_gateway = lease_fixture_ports(6)
     mc = _owner_profile(mini, "mini", mini_port, mini_peer, {"air": f"http://127.0.0.1:{air_peer}"})
     ac = _owner_profile(air, "air", air_port, air_peer, {"mini": f"http://127.0.0.1:{mini_peer}"})
     _quota_config(mc, (("one", "codex"), ("duplicate", "claude")))
@@ -202,15 +196,11 @@ async def test_subscription_balances_follow_signed_owners_without_agent_history(
         assert refused.status_code == 401
 
 
-async def test_cluster_usage_and_replicated_balances_sync_via_host_db(
-    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
-) -> None:
+async def test_cluster_usage_and_replicated_balances_sync_via_host_db(tmp_path: Path) -> None:
     mini, air = tmp_path.resolve() / "mini", tmp_path.resolve() / "air"
     mini.mkdir()
     air.mkdir()
-    mini_port, mini_peer, air_port, air_peer, air_gateway = (
-        unused_tcp_port_factory() for _ in range(5)
-    )
+    mini_port, mini_peer, air_port, air_peer, air_gateway = lease_fixture_ports(5)
     mc = _owner_profile(mini, "mini", mini_port, mini_peer, {"air": f"http://127.0.0.1:{air_peer}"})
     ac = _owner_profile(air, "air", air_port, air_peer, {"mini": f"http://127.0.0.1:{mini_peer}"})
     _quota_config(ac, (("antigravity-388", "antigravity"),))
@@ -305,15 +295,11 @@ async def test_cluster_usage_and_replicated_balances_sync_via_host_db(
             assert entry.windows[0].remaining_percent == 62.5
 
 
-async def test_attention_focus_ingests_and_replicates_to_peer_live_usage(
-    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
-) -> None:
+async def test_attention_focus_ingests_and_replicates_to_peer_live_usage(tmp_path: Path) -> None:
     mini, air = tmp_path.resolve() / "mini", tmp_path.resolve() / "air"
     mini.mkdir()
     air.mkdir()
-    mini_port, mini_peer, air_port, air_peer, mini_gateway, air_gateway = (
-        unused_tcp_port_factory() for _ in range(6)
-    )
+    mini_port, mini_peer, air_port, air_peer, mini_gateway, air_gateway = lease_fixture_ports(6)
     mc = _owner_profile(mini, "mini", mini_port, mini_peer, {"air": f"http://127.0.0.1:{air_peer}"})
     ac = _owner_profile(air, "air", air_port, air_peer, {"mini": f"http://127.0.0.1:{mini_peer}"})
 
