@@ -29,7 +29,6 @@ from .node_fixture import (
     get_when,
     serve_fixture,
     signed_aliases,
-    start_gateway,
     start_host,
 )
 from .node_operator_fixture import configure_operator_relay
@@ -150,11 +149,10 @@ async def test_signed_live_roster_shows_current_agent_schedule_metadata(
     if worker_node == "mini":
         _add_migrated_worker(ingress, node="air", agent=_GRANDCHILD, parent_alias=43)
     async with (
-        serve_fixture(source, "ingress.log", partial(start_host, source, ingress)),
-        serve_fixture(target, "owner.log", partial(start_host, target, owner)),
         serve_fixture(
-            source, "gateway.log", partial(start_gateway, source, gateway_port, ingress_port)
+            source, "ingress.log", partial(start_host, source, ingress, browser_port=gateway_port)
         ),
+        serve_fixture(target, "owner.log", partial(start_host, target, owner)),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
             headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},

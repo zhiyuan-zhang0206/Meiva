@@ -17,11 +17,12 @@ from gateway.http.tests.node_fixture import (
     get_when,
     operator_key,
     serve_fixture,
-    start_gateway,
     start_host,
 )
 from gateway.http.tests.node_operator_fixture import configure_operator_relay
-from gateway.http.tests.test_node_operator_relay_process import seed_prior_chat
+from gateway.http.tests.test_node_operator_relay_process import (
+    seed_prior_chat,
+)
 
 _AGENT = f"/api/agents/{AGENT}"
 _FILES = f"{_AGENT}/files"
@@ -68,11 +69,10 @@ async def _relay(
     cfg["agents"] = [profile]
     _ = target.write_text(json.dumps(cfg))
     async with (
-        serve_fixture(ingress, "ingress.log", partial(start_host, ingress, origin)),
-        serve_fixture(owner, "owner.log", partial(start_host, owner, target)),
         serve_fixture(
-            ingress, "gateway.log", partial(start_gateway, ingress, gateway_port, ingress_port)
+            ingress, "ingress.log", partial(start_host, ingress, origin, browser_port=gateway_port)
         ),
+        serve_fixture(owner, "owner.log", partial(start_host, owner, target)),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
             trust_env=False,

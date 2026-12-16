@@ -43,7 +43,7 @@ every other role by scram.
 
 - Login rate limiting resolved (2026-09-01): `POST /api/auth/login` uses the
   per-IP `LoginRateLimiter` in [`base/cluster/rate_limit.py`](../../../base/cluster/rate_limit.py);
-  [`gateway/http/auth/router.py`](../../../gateway/http/node_session.py) returns 429 with
+  [`services/agent_runner/browser_http/session.py`](../../../services/agent_runner/browser_http/session.py) returns 429 with
   `Retry-After` during lockout, and
   `gateway/tests/bootstrap/test_login_endpoint.py`
   pins the threshold, reset, expiry, and IP-isolation contract.

@@ -17,10 +17,12 @@ from gateway.http.tests.node_fixture import (
     get_when,
     operator_key,
     serve_fixture,
-    start_gateway,
     start_host,
 )
-from gateway.http.tests.node_operator_fixture import configure_operator_relay, operator_grant
+from gateway.http.tests.node_operator_fixture import (
+    configure_operator_relay,
+    operator_grant,
+)
 
 _OBJECT = TypeAdapter(dict[str, JsonValue])
 _ROWS = TypeAdapter(list[dict[str, JsonValue]])
@@ -248,14 +250,11 @@ async def test_work_steps_use_scoped_sse_and_survive_owner_restart(
     _ = owner.write_text(json.dumps(config))
     ingress = f"http://127.0.0.1:{source_gateway}"
     local = f"http://127.0.0.1:{target_gateway}"
+    receiver = partial(start_host, target, owner, browser_port=target_gateway)
 
     async with (
-        serve_fixture(source, "origin.log", partial(start_host, source, origin)),
         serve_fixture(
-            source, "ingress.log", partial(start_gateway, source, source_gateway, source_port)
-        ),
-        serve_fixture(
-            target, "gateway.log", partial(start_gateway, target, target_gateway, target_port)
+            source, "origin.log", partial(start_host, source, origin, browser_port=source_gateway)
         ),
         httpx.AsyncClient(trust_env=False, timeout=10) as client,
     ):
@@ -263,7 +262,7 @@ async def test_work_steps_use_scoped_sse_and_survive_owner_restart(
             client, f"{ingress}{_TIMELINE}", lambda response: response.status_code == 401
         )
         client.headers["Authorization"] = f"Bearer {GATEWAY_TOKEN}"
-        async with serve_fixture(target, "owner.log", partial(start_host, target, owner)):
+        async with serve_fixture(target, "owner.log", receiver):
             _ = await get_when(
                 client, f"{ingress}{_TIMELINE}", lambda response: response.status_code == 200
             )
@@ -286,7 +285,7 @@ async def test_work_steps_use_scoped_sse_and_survive_owner_restart(
         def settled(response: httpx.Response) -> bool:
             return response.status_code == 200 and _rows(response) == before
 
-        async with serve_fixture(target, "reopened.log", partial(start_host, target, owner)):
+        async with serve_fixture(target, "reopened.log", receiver):
             assert _rows(await get_when(client, f"{local}{_TIMELINE}", settled)) == before
             assert _rows(await get_when(client, f"{ingress}{_TIMELINE}", settled)) == before
             assert (await client.get(f"{ingress}{_AGENT}/timeline?generation=1")).status_code == 409
