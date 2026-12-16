@@ -41,7 +41,6 @@ from gateway.http.tests.node_fixture import (
     get_when,
     seed_old_publications,
     serve_fixture,
-    start_gateway,
     start_host,
 )
 
@@ -243,8 +242,9 @@ async def test_import_history_resolves_only_frozen_locally_owned_provider_record
     )
     before = sha256(database.read_bytes()).hexdigest()
     async with (
-        serve_fixture(home, "owner.log", partial(start_host, home, config)),
-        serve_fixture(home, "gateway.log", partial(start_gateway, home, gateway_port, owner_port)),
+        serve_fixture(
+            home, "owner.log", partial(start_host, home, config, browser_port=gateway_port)
+        ),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
             headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
@@ -286,8 +286,9 @@ async def test_node_import_history_requires_proof_and_local_ownership(
     config = configure_node(home, owner_port, history_receipt=sha256(proof).hexdigest())
     history = f"{_AGENT_ROUTE}/history"
     async with (
-        serve_fixture(home, "owner.log", partial(start_host, home, config)),
-        serve_fixture(home, "gateway.log", partial(start_gateway, home, gateway_port, owner_port)),
+        serve_fixture(
+            home, "owner.log", partial(start_host, home, config, browser_port=gateway_port)
+        ),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
             headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
@@ -428,8 +429,9 @@ async def test_blocked_import_has_independent_read_only_history(
     )
     before = sha256(database.read_bytes()).digest()
     async with (
-        serve_fixture(home, "owner.log", partial(start_host, home, config)),
-        serve_fixture(home, "gateway.log", partial(start_gateway, home, gateway_port, owner_port)),
+        serve_fixture(
+            home, "owner.log", partial(start_host, home, config, browser_port=gateway_port)
+        ),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
             headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},

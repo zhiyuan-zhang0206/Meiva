@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, FastAPI
 
 from base.db.sqlite.write import read_transaction
 from base.host.net.auth import new_session_id
-from gateway.http.node_session import NodeSessions
+from services.agent_runner.browser_http.session import NodeSessions
 
 _FIRST = "http://127.0.0.1:3000"
 _SECOND = "http://127.0.0.1:18391"

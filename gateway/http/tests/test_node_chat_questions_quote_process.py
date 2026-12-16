@@ -17,7 +17,6 @@ from gateway.http.tests.node_fixture import (
     get_when,
     operator_key,
     serve_fixture,
-    start_gateway,
     start_host,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnResult
@@ -66,8 +65,9 @@ async def _relay_fixture(
         config["agents"] = [agent]
     _ = owner.write_text(json.dumps(config))
     async with (
-        serve_fixture(source, "ingress.log", partial(start_host, source, origin)),
-        serve_fixture(source, "gateway.log", partial(start_gateway, source, gateway, ingress)),
+        serve_fixture(
+            source, "ingress.log", partial(start_host, source, origin, browser_port=gateway)
+        ),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway}",
             trust_env=False,
