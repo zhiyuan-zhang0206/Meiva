@@ -108,10 +108,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "tests the cost of the root leak guard plugin, tests/fixtures/leak_guard.py",
     ),
-    "tests/ci/test_owned_gateway_port.py": (
-        "contract",
-        "runs the real-uvicorn inherited-socket proof with the e2e harness (tests/e2e/process_support.py), wired by .github/workflows/e2e-owned-port.yml",
-    ),
     "tests/ci/test_path_scopes.py": (
         "contract",
         "tests the PATH_SCOPES plugin, tests/fixtures/path_scopes.py",
@@ -159,10 +155,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
     "tests/ci/test_workflow_paths.py": (
         "contract",
         "scans every .github/workflows file for unfiltered pull_request/push triggers",
-    ),
-    "tests/components/cli/test_converge_lgtm_contract.py": (
-        "contract",
-        "the rendered LGTM configs equal the repository's deploy/lgtm provisioning files (loki.yaml, datasources.yml) and the native Loki template ships the noise-reducing log level",
     ),
     "tests/components/cli/test_main_dispatch_contract.py": (
         "contract",
@@ -316,21 +308,9 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "runs the shell of .github/workflows/ci-rerun.yml against a mock GitHub API",
     ),
-    "tests/contracts/test_db_check_enum_sync.py": (
-        "contract",
-        "keeps Python enums in step with the CHECK constraints in db/schema.sql",
-    ),
     "tests/harness/test_home_isolation.py": (
         "contract",
         "checks the process state established by the repository conftest and verifies that a nested conftest defers to it",
-    ),
-    "tests/harness/test_e2e_residue_sweep.py": (
-        "contract",
-        "tests the e2e residue reaper, tests/e2e/process_support.py",
-    ),
-    "tests/harness/test_e2e_truncate_retry.py": (
-        "contract",
-        "tests the deadlock-retried TRUNCATE helper, tests/e2e/_truncate.py",
     ),
     "tests/harness/test_env_guard_canary.py": (
         "contract",
@@ -367,10 +347,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
     "tests/contracts/test_lint_marker_contract.py": (
         "contract",
         "scans every system-note writer in agent/, meiva_builtins/ and demos/ for a NoteTag value",
-    ),
-    "tests/contracts/test_lint_truncate_isolation.py": (
-        "contract",
-        "keeps the per-test TRUNCATE list in step with db/schema.sql and migrations/",
     ),
     "tests/contracts/test_workflow_trigger_contract.py": (
         "contract",
