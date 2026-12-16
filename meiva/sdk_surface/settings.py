@@ -1,11 +1,11 @@
 """Internal config — the SDK's composition root helpers.
 
-`database()`, `bus()` and `agent_setting()` build what an `meiva.*`
+`database()` and `agent_setting()` build what an `meiva.*`
 function needs from this process's settings; the connections a process holds live on its bound
-`MeivaContext` (`meiva.context.sql` / `.redis` / `.gateway`, `base.agents.context.clients`).
+`MeivaContext` (`base.agents.context.clients`). The SDK boot hands that context no database or
+Redis client of its own: `database()` answers only the factory a root handed its clients.
 
-URL source: `base.config.settings` is the single source of truth. An empty SQL URL names no
-process resource; the default database factory refuses it before a connection can reach libpq.
+URL source: `base.config.settings` is the single source of truth.
 """
 
 import random
@@ -92,18 +92,11 @@ def model_overrides() -> ModelOverrides:
     )
 
 
-# DB_URL / REDIS_URL / GATEWAY_URL are exposed via module __getattr__ (PEP
-# 562) so each access reads the current `settings.X` value rather than a
-# load-time snapshot. This removes the conftest "must mutate settings before
-# this module is imported" invariant: tests can flip settings.data_plane.db_url at any
-# point and the next meiva DB op picks it up.
+# GATEWAY_URL is exposed via module __getattr__ (PEP 562) so each access reads the current
+# `settings.gateway` value rather than a load-time snapshot.
 
 
 def __getattr__(name: str) -> str:
-    if name == "DB_URL":
-        return settings.data_plane.db_url
-    if name == "REDIS_URL":
-        return settings.data_plane.redis_url
     if name == "GATEWAY_URL":
         from base.cluster.machine import gateway_api_base
 
@@ -121,27 +114,10 @@ def __getattr__(name: str) -> str:
 
 
 def database() -> DatabaseHandle:
-    """A fresh handle from this SDK context's original database owner."""
+    """A fresh handle from the database factory a root handed this SDK context's clients; a
+    context whose clients carry none raises."""
 
     return process_context.current_context().clients.database()
-
-
-class _EventBus(Protocol):
-    def publish_best_effort_sync(
-        self,
-        payload: str,
-        *,
-        channel: str | None = None,
-        decode_responses: bool = True,
-        context: str = "",
-    ) -> int | None: ...
-
-
-# meiva:note
-# The live event bus of the bound context, which the process root built with its retry jitter drawn
-# from the process's random generator. A context that carries none fails explicitly.
-def bus() -> _EventBus:
-    return process_context.current_context().require_bus()
 
 
 class _PluginConfigReader(Protocol):

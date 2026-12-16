@@ -1,15 +1,13 @@
-exports = ["harness", "lifecycle_plans.py", "plans.py", "wake.py"]
+exports = ["harness", "lifecycle_plans.py", "plans.py"]
 
 [uses]
-"__init__.py" = ["harness", "lifecycle_plans.py", "plans.py", "wake.py"]
+"__init__.py" = ["harness", "lifecycle_plans.py", "plans.py"]
 "harness" = []
 
 [dynamic-attrs]
 "__init__.py" = "the module hook lazily serves AGENT_ID and MACHINE_SPEC by name, each resolved on first read because an eager import would close a cycle through the bound context"
-"wake.py" = "_LazyRedis is the structural type of a proxy that forwards any attribute to the redis client it builds on first use; a declaration with no body"
 
 [purity]
-"__init__.py" = { mode = "off", why = "the meiva.self facade: attach and compact read the bound context and the database row, run the SQL plans.py returns in a transaction, emit the audit and telemetry events and publish the wake; the harness rules and compaction text are decided by the pure lifecycle_plans.py, the statements by plans.py and the wake channel by wake.py" }
+"__init__.py" = { mode = "off", why = "the meiva.self facade: attach and compact read the bound context and the database row, run the SQL plans.py returns in a transaction, and emit the audit and telemetry events; the harness rules and compaction text are decided by the pure lifecycle_plans.py and the statements by plans.py" }
 "lifecycle_plans.py" = "strict"
 "plans.py" = "strict"
-"wake.py" = "strict"

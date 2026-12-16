@@ -193,7 +193,8 @@ def _record_skill_invoked(skill: Skill) -> None:
     Postgres, then the unified stream). Nothing is buffered or deduplicated in
     this process: every SKILL.md read is one event, and the consumer
     (`meiva_self_evolution`'s `_skills_touched`) reads the set of skills, not row
-    counts. Skipped outside an agent process (no identity to attribute to).
+    counts. Skipped outside an agent process (no identity to attribute to) and in a
+    context whose clients carry no database handle factory.
 
     Attribution must never take an agent down, so the write is the *reported*
     kind: a failed write logs an error with its traceback and emits an
@@ -207,6 +208,11 @@ def _record_skill_invoked(skill: Skill) -> None:
     except RuntimeError:
         return
     _note_skill_read(identifier(skill))
+    # meiva:note
+    # The durable audit row needs a database handle factory a root handed this context; the SDK boot
+    # builds none, so a context without one keeps only the in-process read note above.
+    if context is None or not context.clients.has_database:
+        return
 
     # Function-local: meiva.sdk_surface.settings is the composition root and pulls the shell stack; only
     # recording needs it, and the gateway's import closure must not (test_gateway_consumer_guard).
@@ -217,9 +223,9 @@ def _record_skill_invoked(skill: Skill) -> None:
     )
     from meiva.sdk_surface.settings import database
 
-    capture_owner = None if context is None else context.sdk_capture
-    producer = None if context is None else context.clients.event_producer()
-    machine = None if context is None else context.machine
+    capture_owner = context.sdk_capture
+    producer = context.clients.event_producer()
+    machine = context.machine
     record_audit_reported(
         database(),
         prepare_event_log(

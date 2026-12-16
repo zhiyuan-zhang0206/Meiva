@@ -27,17 +27,16 @@ import socket
 import threading
 import time
 from collections.abc import Callable, Generator
-from typing import cast
 
 import psycopg
 import pytest
-import redis
 
 from base.agents.context.clients import ClientSet
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.config.tests.configuration import snapshot_process_config
 from base.db import connect_url
-from meiva.boot import derived_clients
+from meiva.boot import clients_over
+from meiva.boot_external import harness_database_factory
 
 # The control test waits this long and asserts a bare connect is STILL pending;
 # the fail-fast tests assert they finished inside it. Comfortably above
@@ -154,11 +153,13 @@ def test_assert_schema_current_fails_fast(silent_peer_url: str) -> None:
 
 
 # meiva:note
-# The process clients of a configuration that names `db_url` as the cluster database.
+# The process clients of an external harness attachment whose configuration names `db_url` as the
+# cluster database: the one SDK root that still hands its clients a database factory.
 def _clients_for(db_url: str) -> ClientSet:
     config = snapshot_process_config()
     config.set_field("db_url", db_url)
-    return derived_clients(config, ConfiguredMachineIdentity(config))
+    machine = ConfiguredMachineIdentity(config)
+    return clients_over(config, machine, harness_database_factory(config=config, machine=machine))
 
 
 def test_meiva_db_connect_fails_fast(silent_peer_url: str) -> None:
@@ -181,20 +182,3 @@ def test_meiva_db_connect_never_prepares(db_url: str) -> None:
         assert clients.sql.prepare_threshold is None
     finally:
         clients.close()
-
-
-def test_connect_redis_applies_resilience_kwargs() -> None:
-    config = snapshot_process_config()
-    config.set_field("redis_url", "redis://127.0.0.1:1/0")
-    clients = derived_clients(config, ConfiguredMachineIdentity(config))
-    try:
-        kw = cast(redis.Redis, clients.redis._get()).connection_pool.connection_kwargs
-    finally:
-        clients.close()
-
-    assert kw["decode_responses"] is True
-    assert kw["socket_keepalive"] is True
-    assert kw["socket_connect_timeout"] == 5.0
-    assert kw["health_check_interval"] == 30
-    assert "socket_keepalive_options" in kw
-    assert kw["socket_timeout"] == 10.0

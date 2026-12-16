@@ -24,12 +24,9 @@ if "_LOADED_IMAGE" not in globals():
 # (`meiva.context.sql` / `.redis`), served by the module class below. The agent's own identity
 # (AGENT_ID) lives under meiva.self alongside meiva.self.MACHINE_SPEC, not here.
 #
-# DB_URL / REDIS_URL / GATEWAY_URL are *not* re-exported here as module
-# attributes — they live on meiva.sdk_surface.settings as lazy __getattr__ entries that
-# read the current settings.X on each access. This module's own __getattr__
-# (defined below) forwards `meiva.DB_URL` etc. to _settings, preserving the
-# external API while removing the "must mutate settings before import"
-# invariant.
+# GATEWAY_URL is *not* re-exported here as a module attribute — it lives on
+# meiva.sdk_surface.settings as a lazy __getattr__ entry that reads the current settings on each
+# access. This module's own __getattr__ (defined below) forwards `meiva.GATEWAY_URL` to _settings.
 from base.agents.context import MeivaContext
 from base.agents.context.clients import LazyConnection as _LazyConnection
 from base.cluster.machine import MachineIdentityReader as _MachineIdentityReader
@@ -216,7 +213,7 @@ def ensure_plugins_loaded(
     )
 
 
-_SDK_SETTING_FORWARDS = ("DB_URL", "REDIS_URL", "GATEWAY_URL")
+_SDK_SETTING_FORWARDS = ("GATEWAY_URL",)
 
 
 # meiva:note
@@ -228,11 +225,8 @@ _SDK_SETTING_FORWARDS = ("DB_URL", "REDIS_URL", "GATEWAY_URL")
 # at runtime, and typing them `object` moved the error from "unknown attribute" to "attribute
 # access on object" in 15 files (259 errors) without making any of them checkable.
 #
-# DB_URL / REDIS_URL / GATEWAY_URL forward to meiva.sdk_surface.settings (which in turn
-# reads the live `settings.X`). Putting the forward here rather than copying
-# into the module dict keeps every access fresh — code that mutates
-# settings.data_plane.db_url at runtime (test conftest, eval driver) is immediately
-# visible to `meiva.DB_URL` readers without import-order gymnastics.
+# GATEWAY_URL forwards to meiva.sdk_surface.settings (which in turn reads the live settings).
+# Putting the forward here rather than copying into the module dict keeps every access fresh.
 def __getattr__(name: str) -> Any:
     if _init_complete:
         _guard_default_logging()

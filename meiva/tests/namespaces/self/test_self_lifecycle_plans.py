@@ -2,8 +2,8 @@
 # `meiva/self/lifecycle_plans.py` unit tests: whether the harness a process runs under may take a
 # lifecycle action (on the context, an attached capture and the stored row), whether the caller is
 # an attached controller, the overlay a restart stores with the receipt of a withdrawn model, and
-# the texts of a compaction. Asserted by value; the entries against a real database are covered by
-# `test_self_lifecycle.py`.
+# the texts of a compaction. Asserted by value; compaction against a real database is covered by
+# `meiva/tests/failures/test_self_compact_publish.py`.
 # meiva:link meiva/self/README.md
 
 from __future__ import annotations

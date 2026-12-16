@@ -14,11 +14,11 @@ from base.agents.tests.units import spawn_agent
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config.service_read import ConfigAuthority
+from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
-from base.events.live.bus import EventBus
 from base.lm.catalog import ModelCatalog
 from meiva import files as _files
-from meiva.tests.fixtures.pin_agent import pin_agent
+from meiva.tests.fixtures.pin_agent import pin_agent, snapshot_clients_over
 
 
 class TestFilesEntries:
@@ -126,14 +126,12 @@ class TestUnderstandEntries:
 class TestSelfEntries:
     def test_compact_summary_unwraps(
         self,
-        db_url: str,
         redis_url: str,
         db_conn: psycopg.Connection[Any],
         model_catalog: ModelCatalog,
         config_authority: ConfigAuthority,
         database_gate: ProcessDbGate,
         machine_identity: MachineIdentityReader,
-        event_bus: EventBus,
     ) -> None:
         """The summary tuple unwraps before the framework's boot guard runs —
         the DB write then receives the unwrapped string."""
@@ -145,7 +143,10 @@ class TestSelfEntries:
             database_gate=database_gate,
             machine=machine_identity,
         )
-        pin_agent(agent_id, bus=event_bus)
+        pin_agent(
+            agent_id,
+            clients=snapshot_clients_over(lambda: Database.from_settings(gate=database_gate)),
+        )
         with pytest.raises(SystemHalt):
             self_mod.compact(("summary",))  # pyright: ignore[reportArgumentType]
         row = db_conn.execute(

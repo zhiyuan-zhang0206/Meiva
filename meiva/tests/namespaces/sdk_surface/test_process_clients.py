@@ -2,7 +2,6 @@ import sys
 from pathlib import Path
 
 import pytest
-import redis
 
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.config import ConfigBoot
@@ -11,6 +10,7 @@ from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.host.proc import run_bounded
 from meiva.boot import clients_over, derived_clients
+from meiva.boot_external import harness_database_factory
 
 _CHILD = Path(__file__).with_name("child_gateway_credentials.py")
 
@@ -21,20 +21,25 @@ def config_boot() -> ConfigBoot:
 
 
 # meiva:note
-# An empty database URL is refused by the process clients' own factory, before any connection
-# can be dialled: the failure is the SDK's RuntimeError, not libpq's connection error that an
-# empty DSN would produce if it reached the driver.
-def test_default_sql_refuses_a_missing_resource_before_dial(config_boot: ConfigBoot) -> None:
+# The SDK boot builds no database or Redis client of its own: the clients it derives refuse both
+# before anything is dialled, even when the configuration names a cluster database and Redis.
+def test_sdk_clients_carry_no_database_and_no_redis(
+    db_url: str, redis_url: str, config_boot: ConfigBoot
+) -> None:
+    config_boot.set_field("db_url", db_url)
+    config_boot.set_field("redis_url", redis_url)
     clients = derived_clients(config_boot, ConfiguredMachineIdentity(config_boot))
-    config_boot.set_field("db_url", "")
     try:
-        with pytest.raises(RuntimeError, match="MEIVA_DB_URL not set"):
+        assert not clients.has_database
+        with pytest.raises(RuntimeError, match="no database handle factory"):
             clients.sql.execute("SELECT 1")
+        with pytest.raises(RuntimeError, match="no Redis client factory"):
+            clients.redis.ping()
     finally:
         clients.close()
 
 
-def test_process_custom_database_is_independent_of_the_default(
+def test_a_root_that_hands_over_a_database_gets_it_and_the_default_does_not(
     db_url: str,
     config_boot: ConfigBoot,
     database_gate: ProcessDbGate,
@@ -43,40 +48,38 @@ def test_process_custom_database_is_independent_of_the_default(
     machine = ConfiguredMachineIdentity(config_boot)
     custom = clients_over(config_boot, machine, lambda: database)
     default = derived_clients(config_boot, machine)
-    config_boot.set_field("db_url", "")
     try:
+        assert custom.has_database
         assert custom.sql.execute("SELECT 44").fetchone() == (44,)
-        with pytest.raises(RuntimeError, match="MEIVA_DB_URL not set"):
+        with pytest.raises(RuntimeError, match="no database handle factory"):
             default.sql.execute("SELECT 1")
     finally:
         custom.close()
         default.close()
 
 
-def test_process_resources_resolve_after_overlay_and_again_after_close(
-    db_url: str,
-    redis_url: str,
-    config_boot: ConfigBoot,
+# meiva:note
+# The external harness attachment's database factory reads the URL at first use: an empty URL is
+# refused before any dial, a URL set after the clients were built is the one dialled, and the
+# clients read it again after they close.
+def test_harness_database_resolves_after_overlay_and_again_after_close(
+    db_url: str, config_boot: ConfigBoot
 ) -> None:
+    machine = ConfiguredMachineIdentity(config_boot)
     config_boot.set_field("db_url", "")
-    config_boot.set_field("redis_url", "")
-    clients = derived_clients(config_boot, ConfiguredMachineIdentity(config_boot))
-    config_boot.set_field("db_url", db_url)
-    config_boot.set_field("redis_url", redis_url)
+    clients = clients_over(
+        config_boot, machine, harness_database_factory(config=config_boot, machine=machine)
+    )
     try:
-        assert clients.sql.execute("SELECT 43").fetchone() == (43,)
-        assert clients.redis.set("process-clients-overlay", "ready")
-        assert clients.redis.get("process-clients-overlay") == "ready"
-        native = clients.redis._get()
-        assert type(native) is redis.Redis
-        assert native.connection_pool.connection_kwargs["socket_timeout"] == 10.0
-        clients.close()
-        config_boot.set_field("db_url", "")
-        config_boot.set_field("redis_url", "")
         with pytest.raises(RuntimeError, match="MEIVA_DB_URL not set"):
             clients.sql.execute("SELECT 1")
-        with pytest.raises(RuntimeError, match="MEIVA_REDIS_URL not set"):
-            clients.redis.ping()
+        clients.close()
+        config_boot.set_field("db_url", db_url)
+        assert clients.sql.execute("SELECT 43").fetchone() == (43,)
+        clients.close()
+        config_boot.set_field("db_url", "")
+        with pytest.raises(RuntimeError, match="MEIVA_DB_URL not set"):
+            clients.sql.execute("SELECT 1")
     finally:
         clients.close()
 

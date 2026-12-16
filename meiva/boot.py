@@ -1,11 +1,12 @@
 # meiva:note
 # The SDK entry completes its own namespace imports before allowing lazy plugin loading.
 # A bare non-agent import leaves context unbound and does not import database, Redis,
-# HTTP or model connection stacks. Process clients retain their supplied configuration
-# and build connections only on first use; installation clients outlive an attachment,
-# while bound calls retain the attachment's own clients. A reload must preserve the
-# first-loaded code image and process-context slots instead of relabeling or clearing
-# already-running code.
+# HTTP or model connection stacks. The SDK boot builds no database or Redis client: the
+# process clients it assembles carry only a database factory a root hands over. Process
+# clients retain their supplied configuration and build connections only on first use;
+# installation clients outlive an attachment, while bound calls retain the attachment's
+# own clients. A reload must preserve the first-loaded code image and process-context
+# slots instead of relabeling or clearing already-running code.
 #
 # Booting an external process is `meiva/boot_external.py`: the same work whoever borrowed the
 # identity, next to the SDK process bootstrap it builds on. The plugin-state codec stays here:
@@ -22,13 +23,12 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Protocol, assert_never
+from typing import assert_never
 
 from base.agents.context import MeivaContext, deferred_event_bus
 from base.agents.context.clients import (
     ClientSet,
     DatabaseFactory,
-    DatabaseHandle,
     GatewayHandle,
 )
 from base.agents.context.gateway_client.transport import GatewayTransportInputs
@@ -45,7 +45,6 @@ from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.config import ConfigBoot
 from base.host.boundary.untyped import object_mapping
 from base.host.env.agent_env import AGENT_ID_ENV
-from base.host.exit_codes import hard_exit
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.log import guard_default_logging
@@ -67,33 +66,6 @@ from meiva.sdk_surface.pure.plans.load_plan import (
     plan_load,
     plan_missing_name,
 )
-
-
-# meiva:note
-# The one classmethod of redis-py's client class that `_redis` calls. redis-py types `from_url`'s
-# keyword arguments as unknown, so the class is taken as this view, a parameter annotation.
-class _RedisFromUrl(Protocol):
-    def from_url(self, url: str, *, decode_responses: bool, **kwargs: object) -> object: ...
-
-
-def _open_redis(client_class: _RedisFromUrl, url: str, resilience: Mapping[str, object]) -> object:
-    return client_class.from_url(
-        url,
-        decode_responses=True,
-        **{**resilience, "socket_timeout": 10.0},
-    )
-
-
-def _redis(url: str) -> object:
-    import redis as redis_lib
-
-    from base.events.live.redis_client import RESILIENCE_KWARGS
-
-    if not url:
-        raise RuntimeError(
-            "MEIVA_REDIS_URL not set — Redis ops should not be called in container mode"
-        )
-    return _open_redis(redis_lib.Redis, url, RESILIENCE_KWARGS)
 
 
 # meiva:note
@@ -139,53 +111,20 @@ def process_sampling_owner(
     return owner
 
 
-def database_factory(*, config: ConfigBoot, machine: MachineIdentityReader) -> DatabaseFactory:
-    from threading import Lock
-
-    from base.native_process.code_version import CodeVersion
-
-    version = CodeVersion(process_context.loaded_code_image())
-    lock = Lock()
-
-    gate: object = None
-
-    def database() -> DatabaseHandle:
-        nonlocal gate
-        from base.cluster.dataplane.direct_url import ClusterDirectUrl
-        from base.db import Database
-        from base.db.code_version_gate import ProcessDbGate
-        from base.db.config import db_config_from_boot
-        from base.paths.home import resolve_meiva_home
-
-        if not config.view.data_plane.db_url:
-            raise RuntimeError(
-                "MEIVA_DB_URL not set — SQL ops should not be called in container mode"
-            )
-        with lock:
-            if not isinstance(gate, ProcessDbGate):
-                gate = ProcessDbGate(version=version.get, process="unknown", end_process=hard_exit)
-            process_gate = gate
-        return Database(
-            db_config_from_boot(config),
-            gate=process_gate,
-            direct_url=ClusterDirectUrl(machine.host, home=resolve_meiva_home()),
-        )
-
-    return database
-
-
 # meiva:note
 # The clients one SDK process owner builds from its prepared configuration. Nothing connects at
 # construction: every connection, the event pipeline and the MCP client set build on first use,
 # reading `config` then. The root names every owner the clients share: the `machine` identity it
-# also gives its logger and event pipeline, the `database` factory it holds and the `gateway_url`
-# (a string or a resolver called on first use). `clients_over` derives the endpoint and
-# `derived_clients` also the database, from the configuration and the identity.
+# also gives its logger and event pipeline, the `gateway_url` (a string or a resolver called on
+# first use) and, only when it holds one itself, a `database` factory. The SDK builds no database
+# or Redis client of its own: a set built here without a `database` has no SQL connection and no
+# Redis client to offer, and asking for one raises. `clients_over` derives the endpoint from the
+# configuration.
 def process_clients(
     *,
     config: ConfigBoot,
     machine: MachineIdentityReader,
-    database: DatabaseFactory,
+    database: DatabaseFactory | None = None,
     gateway_url: str | Callable[[], str],
     home: Path | None = None,
     rng: random.SystemRandom | None = None,
@@ -219,7 +158,6 @@ def process_clients(
         gateway_url=gateway_url,
         database=database,
         pipeline_factory=pipeline,
-        redis=lambda: _redis(config.view.data_plane.redis_url),
         gateway=lambda url: _gateway(url, config=config),
         factories={
             McpClients: mcp_clients,
@@ -233,12 +171,12 @@ def process_clients(
 
 
 # meiva:note
-# The clients of a root that holds its own database factory: the gateway endpoint derives from the
-# configuration.
+# The clients of a root over its configuration and machine identity: the gateway endpoint derives
+# from the configuration. A root that still holds its own database factory hands it over here.
 def clients_over(
     config: ConfigBoot,
     machine: MachineIdentityReader,
-    database: DatabaseFactory,
+    database: DatabaseFactory | None = None,
     *,
     home: Path | None = None,
     rng: random.SystemRandom | None = None,
@@ -255,9 +193,9 @@ def clients_over(
 
 # meiva:note
 # The clients of a root that owns nothing but its configuration and its machine identity: the
-# database factory and the gateway endpoint derive from them.
+# gateway endpoint derives from them, and the set carries no database.
 def derived_clients(config: ConfigBoot, machine: MachineIdentityReader) -> ClientSet:
-    return clients_over(config, machine, database_factory(config=config, machine=machine))
+    return clients_over(config, machine)
 
 
 def context_from_description(
@@ -276,7 +214,6 @@ def context_from_description(
         clients=process_clients(
             config=config,
             machine=machine,
-            database=database_factory(config=config, machine=machine),
             gateway_url=gateway_url,
         ),
         machine=machine,

@@ -83,7 +83,7 @@ def _run_probe(
     return cast("dict[str, Any]", json.loads(line.removeprefix("REPORT ")))
 
 
-def test_cold_harness_attaches_on_config_authority_and_shell_capture(
+def test_cold_harness_attaches_on_config_authority_and_shell_capture_needs_the_host(
     tmp_path: Path,
     db_conn: psycopg.Connection[Any],
     db_url: str,
@@ -138,14 +138,17 @@ def test_cold_harness_attaches_on_config_authority_and_shell_capture(
     assert authority_report["default_lines"] == 170
 
     assert capture_report["installed_at_import"] is False
-    assert capture_report["installed_after"] is True
-    assert "ConfigAuthority" not in capture_report.get("message", "")
+    assert capture_report["error"] == "RuntimeError"
+    assert "no agent host connection" in capture_report["message"]
+    assert "ConfigAuthority" not in capture_report["message"]
 
 
-def test_cold_unbound_process_shell_capture_omitting_lines_refuses_identity_not_config_authority(
+def test_cold_unbound_process_shell_capture_omitting_lines_refuses_without_the_host(
     tmp_path: Path,
 ) -> None:
     report = _run_probe("capture_error", 1, home=tmp_path)
     assert report["installed_at_import"] is False
     assert report["error"] == "RuntimeError"
-    assert "Cannot use shell sessions: this process has no agent identity" in report["message"]
+    assert (
+        "Cannot use shell sessions: this process has no agent host connection" in report["message"]
+    )

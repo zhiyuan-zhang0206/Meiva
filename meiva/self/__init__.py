@@ -7,7 +7,6 @@ from uuid import UUID
 from base.agents.incarnation.lifecycle_signals import SystemHalt
 from meiva.files import workspace_base_for
 from meiva.sdk_surface import attachment_transport, process_context
-from meiva.sdk_surface import settings as _settings
 from meiva.sdk_surface.pure.render.hidden import (
     HARNESS_HIDDEN_SELF_MEMBERS as HARNESS_HIDDEN_SELF_MEMBERS,
 )
@@ -162,19 +161,6 @@ def set_label(text: str) -> None:
     gateway_client.patch_label(agent_identity.require_agent_id(), text or "", source="self")
 
 
-def _publish_self_inbound_wake() -> None:
-    """Best-effort wake for a self-inserted inbound (restart / compact), over
-    the agent's own SDK redis handle (`meiva.context.redis`); see `meiva.self.wake`."""
-    from meiva.sdk_surface import agent_identity
-    from meiva.self import wake
-
-    wake.publish_inbound_wake(
-        process_context.current_context().redis,
-        agent_identity.require_agent_id(),
-        events_channel=_settings.settings.data_plane.events_channel,
-    )
-
-
 def _run(cur: _Cursor, statements: tuple[plans.SqlStatement, ...]) -> None:
     for statement in statements:
         cur.execute(statement.sql, statement.params)
@@ -201,10 +187,6 @@ def compact(summary: str) -> NoReturn:
     from base.telemetry import emit_prepared
     from base.telemetry.audit_events import prepare_event_log, record_audit
 
-    # meiva:note
-    # Taken before the commit: a context without an event bus fails here, not after the summary
-    # is durable and the wake + SystemHalt below have been skipped.
-    bus = _settings.bus()
     notice = lifecycle_plans.compact_notice(summary)
     # The inbound and its audit fact commit together.
     ctx = process_context.current_context()
@@ -222,22 +204,4 @@ def compact(summary: str) -> NoReturn:
             ),
         )
     emit_prepared(compact_event, producer=ctx.clients.event_producer())
-    # Best-effort: a publish failure must not stop the wake + SystemHalt below.
-    # The durable compact_summary inbound is already committed; if this live-UI
-    # event is lost the frontend recovers on its next fetch. Routed through the
-    # never-raise primitive so redis can never interrupt this lifecycle exit.
-    # Imported here, not at module scope: `import meiva` must not pull the redis /
-    # live-events stacks into every exec child (startup-path laziness, an earlier task).
-    from base.events.live.projection import CompactRequest
-
-    bus.publish_best_effort_sync(
-        CompactRequest(
-            agent_id=agent_identity.require_agent_id(),
-            content=notice.request_content,
-        ).model_dump_json(),
-        context="compact_request",
-    )
-    # Also wake the claim node via Redis pub/sub (redundant for same-process
-    # but ensures cross-process scenarios also receive the wake).
-    _publish_self_inbound_wake()
     raise SystemHalt

@@ -161,9 +161,9 @@ def test_underscore_names_never_lazy_load(counter: Path, unit_home: Path) -> Non
     assert report["executions"] == 0
 
 
-def test_db_url_forward_wins_over_lazy_load(counter: Path, unit_home: Path) -> None:
+def test_gateway_url_forward_wins_over_lazy_load(counter: Path, unit_home: Path) -> None:
     report = run("forwarded_setting", counter, unit_home, launched=True)
-    assert report == {"db_url_is_str": True, "executions": 0}
+    assert report == {"gateway_url_is_str": True, "executions": 0}
 
 
 def test_ensure_plugins_loaded_idempotent(counter: Path, unit_home: Path) -> None:
