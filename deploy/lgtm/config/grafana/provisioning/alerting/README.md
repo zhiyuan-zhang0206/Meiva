@@ -394,7 +394,6 @@ and trailing window carry the debounce. A condition that stops resolves itself w
 
 | uid | Event | `for` | Severity | Replaces |
 |-----|-------|-------|----------|----------|
-| `meiva-ops-schedule-verify-failed` | `schedule_verify_failed` | 0m | error | the verify sweep's direct post |
 | `meiva-ops-schedule-stalled` | `schedule_stalled` (24h) | 0m | warning | the event had no rule |
 | `meiva-ops-schedule-convergence-abandoned` | `schedule_convergence_abandoned` (24h) | 0m | warning | nothing: the manager's reap and sync retries had no bound and no report |
 | `meiva-ops-machine-offline-warning` / `-error` | `machine_probe_failed` per machine | 3m / 10m | warning / error | the machine-offline rows and their clock |

@@ -69,9 +69,8 @@ child_id = meiva.agents.spawn(
 
 `meiva agents` has no `spawn` verb: creating an agent needs an acting agent
 identity, which the SDK takes from the agent (or attached harness session) that
-calls it. A shell outside Meiva either starts one from the console UI or asks an
-existing agent to spawn it (`meiva agents send <agent_id> "..." --source
-external_agent:<subject>`). A remote MCP client uses the `spawn_agent` tool.
+calls it. A shell outside Meiva starts one from the console UI. A remote MCP
+client uses the `spawn_agent` tool.
 
 From an attached harness shell, `meiva harness exec` reads the Python program from
 standard input:
@@ -99,7 +98,8 @@ question in the user's persistent queue. There is no public `meiva.attach` call.
 ### Steering, supervising, and switching harnesses
 
 - **Message and steer normally:** Call `meiva.agents.send_message(agent_id, content)`
-  from an agent, or `meiva agents send <id> "<text>" --source ...` from a shell.
+  from an agent, or, as the operator, `meiva agents send <id> "<text>" --new-operation`
+  from a shell.
   While a harness turn is running, non-control inbound messages (`user`,
   `agent`, `external_agent`, `system_note`) are batch-steered mid-turn into the
   active harness session. If the agent is idle, the message wakes it for its next turn.
@@ -107,51 +107,36 @@ question in the user's persistent queue. There is no public `meiva.attach` call.
   or `meiva agents timeline <id> [--limit N]`.
 - **Switch an existing agent's harness:** An idle agent can
   switch harnesses bidirectionally (`meiva` <-> external or external <-> external)
-  via `meiva agents restart <id> --message <handoff> --config <json>`. Put the
-  handoff in the message or link to a file with longer context. Each harness has
-  its own conversation context. Read the departing harness's recent history
-  with `meiva agents timeline <id> --epoch previous --limit 50`. Follow
+  on restart. Put the handoff in the restart message or link to a file with
+  longer context. Each harness has its own conversation context. Read the agent's
+  recent conversation with `meiva agents timeline <id> --limit 50`. On the local
+  Agent Host, `meiva agents configure <id> --model <model> --harness <harness>`
+  changes the runtime for subsequent turns without a handoff message. Follow
   the preconditions and handoff contract in
   [agents](../agents/SKILL.md#switching-harnesses--handoff-process).
 
-### Introspection and scheduled lifecycle
+### Introspection
 
-Use `meiva agents get <id> [--json]` to read the effective `llm_model`,
-`reasoning_effort`, `harness`, and stored `config_overlay`. The startup identity
-header also states the current harness and model selection. Read lifecycle notices
-with `meiva agents inbox <id> --full`; inspect and cancel pending attempts with
-`meiva schedules ls` and `meiva schedules cancel <schedule_id>`.
-See [agent introspection and scheduled operations](../agents/SKILL.md#introspection).
-
-To switch yourself at turn end, run `meiva agents restart <id> --source agent:<id>
---at-turn-end --message "<handoff or path>" --config <json>`. Name the target
-harness, model and effort in the overlay, then end your turn after acceptance.
-`--at +60s` (or `+10m`, or an ISO timestamp) schedules a one-shot future attempt
-instead.
-
-A scheduled cross-machine move of a quiescent native agent uses
-`meiva agents transfer <id> --to <machine> --operation-key <key> --message
-"<reason>" --at +60s --source agent:<your_id>`. Finish the turn before the
-returned `run_at`: each schedule attempts once and refuses a running target.
-When coordinating a peer, use your own source identity; a running peer receives
-a heads-up and both actors receive busy-target failure notices. Keep the schedule
-ID for cancellation if plans change.
+The startup identity header states the current harness and model selection.
+`meiva agents ls --query <id>` reports the agent's node, harness and generation;
+inspect and stop pending attempts with `meiva schedules ls` and
+`meiva schedules stop <schedule_key>`.
+See [agent introspection](../agents/SKILL.md#introspection).
 
 ## Shell Sessions Messaging Meiva Agents
 
 When an external coding agent session running outside Meiva (or from a shell)
 inspects or messages a numbered Meiva agent on the host, use the host's `meiva`
-CLI (`~/.local/bin/meiva`) with explicit external provenance:
+CLI (`~/.local/bin/meiva`):
 
 ```bash
 meiva agents ls
 meiva agents timeline <agent_id> --limit 20
-meiva agents send <agent_id> "<message>" --source external_agent:<subject>[:<instance>]
 ```
 
-where `<subject>` names the client, such as `claude_code`, `codex`, or
-`antigravity`. Never pass `--source user` when acting as an external agent, and
-never craft raw HTTP requests against gateway endpoints. The operator HTTP API is
+`meiva agents send` carries operator chat only (`--source user`), so it cannot
+mark a message as coming from an external agent. Never send as the operator when
+acting as an external agent, and never craft raw HTTP requests against gateway endpoints. The operator HTTP API is
 served under `/api/*` (for example `/api/agents`); the old `/api/node/*` routes
 are removed, so a script or note that still names them is stale.
 
