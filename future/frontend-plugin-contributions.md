@@ -364,7 +364,7 @@ composer/plugin extension point.
   the plugin's value row and must survive as a `plugin_stats` primary key),
   `GET /api/ui/contributions` carries them attributed, and
   `GET /api/stats/dashboard` carries the values read from `plugin_stats`
-  (`base/packages/plugins/surface/stats.py`, one upsert-only row per `(plugin, id)`). The
+  (one upsert-only row per `(plugin, id)`; the Postgres writer has since been retired). The
   console joins the two halves and renders cards below the built-in grid —
   deliberately NOT windowed: a plugin value is a point in time and the window
   selector must not pretend to aggregate it.

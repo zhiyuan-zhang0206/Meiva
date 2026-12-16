@@ -1,14 +1,12 @@
-exports = ["__init__.py", "discovery.py", "faces.py", "plugin_loader.py", "preparation_guard.py", "registry.py", "scaffold.py", "schedule_face.py", "ui_declarations.py"]
+exports = ["__init__.py", "discovery.py", "faces.py", "plugin_loader.py", "preparation_guard.py", "registry.py", "scaffold.py"]
 
 [uses]
 "faces.py" = ["__init__.py", "discovery.py", "plugin_loader.py", "preparation_guard.py", "registry.py"]
 "registry.py" = ["__init__.py", "discovery.py", "preparation_guard.py"]
 "preparation_guard.py" = ["__init__.py"]
-"ui_declarations.py" = ["schedule_face.py"]
 
 [external]
 "plugin_loader.py" = "loads discovered plugins, built-in or user-installed; core does not depend on them"
-"schedule_face.py" = "loads discovered plugin schedule and ui_stats faces and syntax-checks contributed schedule scripts"
 
 [dynamic-attrs]
 "plugin_loader.py" = "binds a plugin submodule as an attribute of its parent package after a by-path load, as the import system does; the names are the plugin's own module names"

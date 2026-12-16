@@ -11,7 +11,6 @@ from meiva_builtins.plugins.meiva_usage.probes import (
     HttpJsonRequest,
     HttpStatusError,
     probe_anthropic,
-    probe_collector,
     probe_openai,
 )
 from meiva_builtins.plugins.meiva_usage.types import UsageProbeError
@@ -495,58 +494,3 @@ def test_probe_anthropic_http_errors() -> None:
             platform="darwin",
             http_fetch=mock_502,
         )
-
-
-def test_probe_collector_dispatcher_openai_and_anthropic() -> None:
-    now = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
-    today_epoch = int(datetime(2026, 11, 1, 0, 0, tzinfo=UTC).timestamp())
-
-    c_oai = CollectorConfig(
-        id="oai",
-        label="OpenAI",
-        provider="openai",
-        machine="host-a",
-        key_env="OPENAI_KEY",
-    )
-    r_oai = probe_collector(
-        c_oai,
-        user_home=Path("/nonexistent"),
-        environ={"OPENAI_KEY": "key"},
-        now=now,
-        platform="darwin",
-        http_fetch=lambda _req: {
-            "data": [
-                {
-                    "start_time": today_epoch,
-                    "results": [{"amount": {"value": 1.25, "currency": "usd"}}],
-                }
-            ],
-            "has_more": False,
-        },
-    )
-    assert r_oai["oai"].value == "$1.25 (30d)"
-
-    c_ant = CollectorConfig(
-        id="ant",
-        label="Anthropic",
-        provider="anthropic",
-        machine="host-a",
-        key_env="ANTHROPIC_KEY",
-    )
-    r_ant = probe_collector(
-        c_ant,
-        user_home=Path("/nonexistent"),
-        environ={"ANTHROPIC_KEY": "key"},
-        now=now,
-        platform="darwin",
-        http_fetch=lambda _req: {
-            "data": [
-                {
-                    "starting_at": "2026-11-01T00:00:00Z",
-                    "results": [{"amount": "250", "currency": "USD"}],
-                }
-            ],
-            "has_more": False,
-        },
-    )
-    assert r_ant["ant"].value == "$2.50 (30d)"

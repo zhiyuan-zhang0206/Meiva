@@ -31,7 +31,7 @@ two IDs, `<id>-gemini` and `<id>-claude-gpt`.
 
 ### 2. Probes (`probes/`)
 
-`probe_collector` dispatches one probe for a collector and returns its readings. A probe that
+Each provider has its own probe function that returns a card reading. A probe that
 sees HTTP 429 raises `UsageRateLimitedError` (a `UsageProbeError` subclass chosen from the
 status code); the DeepSeek, OpenAI and Anthropic probes do.
 
