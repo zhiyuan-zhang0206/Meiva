@@ -25,7 +25,6 @@ import socket
 import sys
 from pathlib import Path
 from typing import assert_never
-from urllib.parse import unquote
 
 import psutil
 
@@ -49,15 +48,6 @@ from cli.commands.converge.rendered_file import warn_sealed_inputs, write_render
 from cli.commands.converge.spec import ConvergeCtx
 from cli.commands.observability.inputs import CollectorSettings, collector_settings_from_boot
 from cli.commands.observability.plans.authority import host_port
-from cli.commands.observability.plans.collector.data_plane import (
-    DataPlaneFragments,
-    data_plane_fragments,
-    pgbouncer_blocks,
-    plan_data_plane_receivers,
-    postgres_receiver_block,
-    receiver_endpoint,
-    redis_receiver_block,
-)
 from cli.commands.observability.plans.collector.exporters import (
     ExporterShape,
     exporter_shape,
@@ -90,74 +80,6 @@ from services.supervision.roster.service_spec import ServiceSpec
 
 def _config_template(repo: Path) -> str:
     return (repo / "deploy/otel-collector/otel-collector.yaml").read_text(encoding="utf-8")
-
-
-# meiva:note
-# This home's own Postgres receiver block: its socket, its port and the monitoring role.
-#
-# Everything comes from the home's registry record and identity; nothing is read from a database
-# URL but the database name, so no credential can reach the rendered file. The cluster modules
-# are imported where they are used: the converge step table imports this module on every CLI
-# start.
-def _postgres_block(meiva_home: Path, db_url: str) -> str:
-    from base.cluster import db_identity, get_record
-    from base.cluster.authority import MONITOR_ROLE
-    from base.cluster.dataplane.pg_admin import pg_socket_path
-
-    record = get_record(meiva_home)
-    if record is None:
-        raise RuntimeError(
-            "cannot build the otel-collector postgres receiver: no registry record "
-            f"for home {meiva_home}"
-        )
-    return postgres_receiver_block(
-        socket_dir=pg_socket_path(meiva_home).as_posix(),
-        port=record.ports["postgres"],
-        user=MONITOR_ROLE,
-        database=db_identity(db_url),
-    )
-
-
-# meiva:note
-# The config fragments for this unit's own data plane, or empty ones for a unit that scrapes none. The Redis receiver always authenticates with the admin
-# password, so the URL it was handed is rebuilt with it before the password is read back out.
-# The cluster modules are imported where they are used, for the same start-up reason as
-# `_postgres_block`.
-def _data_plane_fragments(
-    roles: MachineRoles | None,
-    meiva_home: Path,
-    settings: CollectorSettings,
-    *,
-    pg_enabled: bool = True,
-) -> DataPlaneFragments:
-    from base.host.env.dotenv_boot import PLACEHOLDER_DB_URL
-
-    plane = settings.data_plane
-    no_db_url = not plane.db_url.strip() or plane.db_url == PLACEHOLDER_DB_URL
-    plan = plan_data_plane_receivers(
-        roles=roles,
-        placeholder_db_url=no_db_url,
-        otlp_enabled=settings.observability.telemetry_otlp_enabled,
-        remote_plane=plane.is_remote,
-        pg_enabled=pg_enabled,
-    )
-    if not (plan.postgres or plan.redis):
-        return DataPlaneFragments()
-    from base.cluster import redis_admin_url
-    from base.cluster.dataplane.pooler import logfile_path
-
-    admin = split_url(redis_admin_url(plane.redis_url, plane.redis_admin_password))
-    return data_plane_fragments(
-        plan,
-        postgres_block=_postgres_block(meiva_home, plane.db_url) if plan.postgres else "",
-        redis_block=redis_receiver_block(
-            endpoint=receiver_endpoint(split_url(plane.redis_url), "redis"),
-            password=unquote(admin.password or ""),
-        ),
-        pgbouncer=(
-            pgbouncer_blocks(log_path=logfile_path(meiva_home)) if plan.pgbouncer else ("", "", "")
-        ),
-    )
 
 
 # meiva:note
@@ -289,7 +211,6 @@ def generate_config(
         bearer_override if bearer_override is not None else telemetry_bearer(meiva_home.resolve())
     )
     bases = lgtm_fanout_bases(obs, remote=roles != frozenset({"agent-runner"}))
-    data_plane = _data_plane_fragments(roles, meiva_home, settings, pg_enabled=pg_enabled)
     shape = exporter_shape(roles, observability_url_set=bool(obs.observability_url))
     service_includes, service_excludes = (
         (None, None) if pg_enabled else _pg_free_service_logs(meiva_home)
@@ -305,7 +226,6 @@ def generate_config(
         self_metrics_port=obs.otel_collector_metrics_port,
         local_ingress_endpoint=host_port(LOCAL_INGRESS_HOST, obs.telemetry_otlp_port),
         harness_ingress_endpoint=host_port("127.0.0.1", obs.harness_otlp_port),
-        data_plane=data_plane,
         exporters=_exporters(shape, settings, bearer=bearer, bases=bases),
         remote=remote_receiver_fragments(
             roles, host=machine.host(), token=bearer, ingress_port=obs.telemetry_otlp_port
