@@ -5,6 +5,7 @@ from .agy_http import HttpAgyConversationPort
 from .agy_port import (
     AgyConversationPort,
     AgyConversationState,
+    AgySubagentInfo,
     FakeAgyConversationPort,
     RecordedAgyMessage,
 )
@@ -12,6 +13,7 @@ from .agy_port import (
 __all__ = [
     "AgyConversationPort",
     "AgyConversationState",
+    "AgySubagentInfo",
     "AntigravityRuntimeAdapter",
     "FakeAgyConversationPort",
     "HttpAgyConversationPort",

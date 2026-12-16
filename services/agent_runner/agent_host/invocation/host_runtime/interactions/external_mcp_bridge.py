@@ -35,6 +35,7 @@ from ..host_db import (
     ExternalAgentRecord,
     ExternalAgentStore,
     ExternalScheduleStore,
+    HostRuntimeStateMixin,
     ensure_host_db,
     host_db_connection,
 )
@@ -80,7 +81,9 @@ def _spawn_op_key(allocate_uuid: Callable[[], UUID], prefix: str) -> str:
 
 
 @dataclass(slots=True)
-class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostSyncMixin):
+class HostExternalMcpBridge(
+    HostOAuthMixin, HostScheduleSubscriptionMixin, HostRuntimeStateMixin, HostSyncMixin
+):
     host_db_path: Path
     local_node: str
     darwin: bool

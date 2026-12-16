@@ -67,6 +67,8 @@ Note: `post_reply` has been superseded by `display_to_user` and is not exposed i
   - Reports intermediate L2 work steps (`agent_reasoning`, `agent_code`, `code_output`) for the calling external agent turn so Meiva UI renders them inside collapsible Working blocks.
   - Each step requires `item_id`, `kind`, and `payload` (or `summary`), with optional `source`, `created_at`, `started_at`, `ended_at`, and `activity_pending`.
   - Steps are idempotently upserted by `(agent_uuid, turn_key, item_id)` (`turn_key` defaults to `inbox:<inbox_id>` or `display:<display_id>` when omitted).
+- `report_runtime_state(status?, subagents?)`
+  - Reports the calling external agent's live runtime status (`"online"`, `"running"`, or `"idling"`) and active harness-internal subagents (`external_id`, `status`, optional `label`, `started_at`, `last_active_at`, `active_workers_count`).
 
 ### Agent Discovery & Orchestration
 

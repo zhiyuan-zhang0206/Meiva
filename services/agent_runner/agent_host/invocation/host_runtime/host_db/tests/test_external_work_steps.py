@@ -8,6 +8,10 @@ from uuid import UUID
 from services.agent_runner.agent_host.invocation.host_runtime.host_db.external_agents import (
     ExternalAgentStore,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.host_db.external_runtime_state import (
+    project_external_subagents,
+    update_external_runtime_state,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.host_db.external_work_steps import (
     WorkStepInput,
 )
@@ -153,3 +157,81 @@ def test_work_steps_peer_sync_convergence(tmp_path: Path) -> None:
         assert len(synced) == 1
         assert synced[0].payload == "exit 0"
         assert synced[0].turn_key == "conv:1:turn:1"
+
+
+def test_runtime_state_and_subagents_peer_sync_convergence(tmp_path: Path) -> None:
+    db_a = ensure_host_db(tmp_path / "mini" / "state")
+    db_b = ensure_host_db(tmp_path / "air" / "state")
+    store = ExternalAgentStore()
+    agent_uuid = str(UUID("0190a000-0000-7000-8000-000000009042"))
+
+    with host_db_connection(db_a) as conn_a:
+        _ = store.claim_identity(
+            conn_a,
+            client_name="agy-runtime-peer",
+            label="Agy 18",
+            harness="antigravity",
+            connected_host="mini",
+            now="2026-12-16T10:00:00Z",
+            allocate_uuid=lambda: agent_uuid,
+        )
+        updated = update_external_runtime_state(
+            conn_a,
+            store,
+            agent_uuid=agent_uuid,
+            status="running",
+            subagents=[
+                {
+                    "external_id": "sub-active",
+                    "label": "Researcher",
+                    "status": "running",
+                    "started_at": "2026-12-16T10:00:01Z",
+                    "last_active_at": "2026-12-16T10:00:05Z",
+                    "active_workers_count": 1,
+                },
+                {
+                    "external_id": "sub-finished",
+                    "label": "Done helper",
+                    "status": "idling",
+                    "active_workers_count": 0,
+                },
+            ],
+            now="2026-12-16T10:00:05Z",
+        )
+        has_subs, projected = project_external_subagents(updated)
+        assert has_subs is True
+        assert [row["external_id"] for row in projected] == ["sub-active"]
+        assert projected[0]["harness"] == "antigravity"
+        assert projected[0]["source"] == "harness"
+        assert projected[0]["active_workers_count"] == 1
+        events, _ = read_outbox_since(conn_a, since_seq=0)
+
+    with host_db_connection(db_b) as conn_b:
+        applied = apply_peer_sync_batch(
+            conn_b,
+            peer_host="mini",
+            events=events,
+            latest_seq=0,
+            observed_at="2026-12-16T10:00:06Z",
+        )
+        assert applied == len(events)
+        synced = store.get_by_uuid(conn_b, agent_uuid)
+        assert synced is not None
+        assert synced.status == "running"
+        has_synced_subs, synced_subs = project_external_subagents(synced)
+        assert has_synced_subs is True
+        assert [row["external_id"] for row in synced_subs] == ["sub-active"]
+
+    with host_db_connection(db_a) as conn_a:
+        cleared = update_external_runtime_state(
+            conn_a,
+            store,
+            agent_uuid=agent_uuid,
+            status="online",
+            subagents=[],
+            now="2026-12-16T10:00:20Z",
+        )
+        has_after, after_subs = project_external_subagents(cleared)
+        assert has_after is True
+        assert after_subs == []
+        assert cleared.status == "online"

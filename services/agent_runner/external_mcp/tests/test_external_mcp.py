@@ -118,9 +118,10 @@ async def _assert_tools_catalog_and_removed_tools(
         "memory_read",
         "set_steps",
         "report_work_steps",
+        "report_runtime_state",
     }
     assert expected_tools == set(by_name)
-    assert len(by_name) == 23
+    assert len(by_name) == 24
     assert "human user" in str(by_name["display_to_user"]["description"]).lower()
     assert "agent-to-agent" in str(by_name["send_message"]["description"]).lower()
     for removed_tool in ("subscribe_events", "unsubscribe_events", "list_subscriptions"):
@@ -158,6 +159,7 @@ async def test_mcp_tools_list_and_spawn_unit() -> None:
             "list_open_questions",
             "set_steps",
             "report_work_steps",
+            "report_runtime_state",
         ):
             props = OBJ.validate_python(
                 OBJ.validate_python(by_name[self_tool]["inputSchema"])["properties"]

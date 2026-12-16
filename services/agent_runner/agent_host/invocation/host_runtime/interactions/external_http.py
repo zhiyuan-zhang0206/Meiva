@@ -33,9 +33,10 @@ from ..host_db import (
     ExternalAgentStore,
     ExternalInboxItem,
     ExternalReplyItem,
-    ExternalScheduleStore,
     ExternalWorkStepItem,
     WorkStepInput,
+    active_running_inbox_id,
+    build_external_roster_rows,
 )
 from ..host_db.external_work_steps import utc_iso_or_none
 from ..peer.chat_view import ChatViewSubmission
@@ -144,43 +145,7 @@ class ExternalWatch:
 def external_roster_rows(
     store: ExternalAgentStore, conn: Connection, *, live: bool
 ) -> list[dict[str, object]]:
-    schedules_by_agent: dict[str, list[dict[str, object]]] = {}
-    for sched in ExternalScheduleStore().list_schedules(conn):
-        if sched.enabled and sched.status != "cancelled":
-            schedules_by_agent.setdefault(sched.target_agent_uuid, []).append(sched.to_live_wire())
-    rows: list[dict[str, object]] = []
-    for ext in store.list_agents(conn):
-        trimmed_label = ext.label.strip()[:256]
-        status = ext.status if ext.status in {"online", "running", "idling"} else "online"
-        chat_view = store.read_chat_view(conn, ext.uuid)
-        ext_schedules = schedules_by_agent.get(ext.uuid, [])
-        rows.append(
-            {
-                "agent": ext.uuid,
-                "generation": 0,
-                "harness": ext.harness,
-                "node": ext.connected_host,
-                "alias": str(ext.alias) if live else ext.alias,
-                "kind": "external",
-                "status": status,
-                "client_name": ext.client_name,
-                "last_seen_at": ext.last_seen_at,
-                "chat_view": chat_view.model_dump(mode="json"),
-                "label": trimmed_label if trimmed_label else None,
-                "active_schedules": ext_schedules,
-                "active_schedules_count": len(ext_schedules),
-                "capabilities": {
-                    "submit": True,
-                    "stop": False,
-                    "answer_questions": True,
-                    "set_chat_visibility": True,
-                    "advance_chat_seen": True,
-                    "mark_chat_unread": True,
-                    "clear_chat_unread": True,
-                },
-            }
-        )
-    return rows
+    return build_external_roster_rows(store, conn, live=live)
 
 
 @dataclass(frozen=True, slots=True)
@@ -296,25 +261,39 @@ def _work_span_fields(steps: Sequence[ExternalWorkStepItem], *, active: bool) ->
     return fields
 
 
+def _inbox_entry_status(
+    record: ExternalInboxItem,
+    attached: Sequence[ExternalWorkStepItem],
+    reply_inbox_ids: set[int],
+    *,
+    force_running: bool,
+) -> tuple[bool, str]:
+    is_running = force_running or (
+        bool(attached)
+        and any(s.activity_pending is True for s in attached)
+        and record.id not in reply_inbox_ids
+    )
+    if is_running:
+        return True, "running"
+    if record.acked_at is not None or attached:
+        return False, "completed"
+    return False, "received"
+
+
 def _build_inbox_timeline_entry(
     record: ExternalInboxItem,
     seq_id: int,
     attached: Sequence[ExternalWorkStepItem],
     reply_inbox_ids: set[int],
+    *,
+    force_running: bool = False,
 ) -> dict[str, object]:
     is_operator = record.from_principal in {
         "user",
         "operator",
     } or record.from_principal.startswith("operator:")
-    is_running = (
-        bool(attached)
-        and any(s.activity_pending is True for s in attached)
-        and record.id not in reply_inbox_ids
-    )
-    status = (
-        "running"
-        if is_running
-        else ("completed" if (record.acked_at is not None or attached) else "received")
+    is_running, status = _inbox_entry_status(
+        record, attached, reply_inbox_ids, force_running=force_running
     )
     entry: dict[str, object] = {
         "inbox_id": seq_id,
@@ -404,6 +383,14 @@ def external_timeline_entries(
         work_rows, inbox_items, reply_items
     )
     reply_inbox_ids = {rep.inbox_id for rep in reply_items if rep.inbox_id is not None}
+    active_inbox_id = active_running_inbox_id(
+        conn,
+        store,
+        agent_uuid,
+        inbox_items,
+        reply_items,
+        [turn.steps for turn in unlinked_turns],
+    )
 
     events: list[
         tuple[str, int, int, ExternalInboxItem | ExternalReplyItem | _UnlinkedWorkTurn]
@@ -421,7 +408,11 @@ def external_timeline_entries(
             inbox_id_to_seq[record.id] = seq_id
             entries.append(
                 _build_inbox_timeline_entry(
-                    record, seq_id, steps_by_inbox.get(record.id, []), reply_inbox_ids
+                    record,
+                    seq_id,
+                    steps_by_inbox.get(record.id, []),
+                    reply_inbox_ids,
+                    force_running=(record.id == active_inbox_id),
                 )
             )
         elif isinstance(record, ExternalReplyItem):

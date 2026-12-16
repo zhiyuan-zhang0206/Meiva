@@ -42,6 +42,7 @@ _SELF_SCOPED_TOOLS: Final[frozenset[str]] = frozenset(
         "list_open_questions",
         "set_steps",
         "report_work_steps",
+        "report_runtime_state",
     }
 )
 
@@ -97,6 +98,14 @@ class ClusterMcpBackend(Protocol):
         turn_key: str | None = None,
         inbox_id: int | None = None,
         display_id: int | None = None,
+    ) -> dict[str, object]: ...
+
+    async def report_runtime_state(
+        self,
+        agent_uuid: str,
+        *,
+        status: str | None = None,
+        subagents: Sequence[Mapping[str, object]] | None = None,
     ) -> dict[str, object]: ...
 
     async def list_agents(
@@ -380,6 +389,11 @@ class McpService:
             }
         if name == "set_steps":
             return await self.backend.set_steps(caller_uuid, validate_set_steps(args))
+        if name == "report_runtime_state":
+            status, subagents = McpArgs.runtime_state(args)
+            return await self.backend.report_runtime_state(
+                caller_uuid, status=status, subagents=subagents
+            )
         return await self._report_work_steps(caller_uuid, args)
 
     async def _report_work_steps(

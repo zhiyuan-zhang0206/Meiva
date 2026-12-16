@@ -10,10 +10,13 @@ from base.lm.harness.session.transcript import RawRow
 from base.lm.harness.session.transcript.entries import (
     AnyEntry,
     Failure,
+    HumanInput,
+    Interrupt,
     Reasoning,
     ToolCall,
     ToolResult,
     ToolStatus,
+    TurnEnd,
 )
 
 WorkStepKind = Literal["agent_reasoning", "agent_code", "code_output"]
@@ -59,11 +62,22 @@ def _truncate(text: str, limit: int) -> str:
 
 
 @dataclass(frozen=True, slots=True)
+class AttachedSubagent:
+    external_id: str
+    label: str | None = None
+    status: Literal["running", "idling"] = "running"
+    started_at: str | None = None
+    last_active_at: str | None = None
+    active_workers_count: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class AttachedSessionState:
     session_id: str
     run_state: str
     summary: str | None = None
     update_time: str | None = None
+    subagents: tuple[AttachedSubagent, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,6 +185,19 @@ def _tool_result_step(entry: ToolResult, limit: int) -> ProjectedWorkStep:
     )
 
 
+def _unanswered_call_ids(entries: Sequence[AnyEntry]) -> frozenset[str]:
+    open_calls: set[str] = set()
+    for entry in entries:
+        if isinstance(entry, ToolCall):
+            if not is_user_display_tool(entry.name):
+                open_calls.add(entry.call_id)
+        elif isinstance(entry, ToolResult):
+            open_calls.discard(entry.call_id)
+        elif isinstance(entry, (HumanInput, TurnEnd, Interrupt, Failure)):
+            open_calls.clear()
+    return frozenset(open_calls)
+
+
 def entries_to_work_steps(
     entries: Sequence[AnyEntry],
     *,
@@ -178,6 +205,7 @@ def entries_to_work_steps(
 ) -> list[ProjectedWorkStep]:
     steps: list[ProjectedWorkStep] = []
     skipped_calls: set[str] = set()
+    unanswered_calls = _unanswered_call_ids(entries)
     for entry in entries:
         if isinstance(entry, Reasoning):
             step = _reasoning_step(entry, max_payload_chars)
@@ -196,7 +224,7 @@ def entries_to_work_steps(
                     source=entry.name,
                     created_at=at_iso,
                     started_at=at_iso,
-                    activity_pending=False,
+                    activity_pending=entry.call_id in unanswered_calls,
                 )
             )
         elif isinstance(entry, ToolResult):
