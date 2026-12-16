@@ -3,11 +3,12 @@ import pytest
 from base.config.domains.daemon.settings import DaemonSettings
 
 # meiva:note
-# The settings of the retired delivery-watchdog interval scan and of the retired upkeep
+# The settings of the retired delivery-watchdog daemon and of the retired upkeep
 # daemons (events-maintenance, TTL reaper) are deleted. A host whose `.env` still sets their
 # keys must start: every retired key is inert, not an alias, so the domain neither fails
 # validation on it nor carries it as a field.
 _RETIRED = {
+    "delivery_watchdog_enabled": "MEIVA_DELIVERY_WATCHDOG_ENABLED",
     "delivery_watchdog_interval_seconds": "MEIVA_DELIVERY_WATCHDOG_INTERVAL_SECONDS",
     "delivery_watchdog_threshold_seconds": "MEIVA_DELIVERY_WATCHDOG_THRESHOLD_SECONDS",
     "delivery_watchdog_stale_claimed_idling_threshold_seconds": (

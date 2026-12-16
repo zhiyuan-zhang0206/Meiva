@@ -100,7 +100,7 @@ def healthz_daemon(
     """A roster entry for a standard ``/healthz`` daemon.
 
     Args:
-        session: lowercase kebab service name, the unit id (``delivery-watchdog``).
+        session: lowercase kebab service name, the unit id (``memory-indexer``).
         module: the entry module ``python -m`` runs. Written out, never guessed from
             the session: four daemons live in a package of another name.
         capabilities: which machine capabilities run it.
