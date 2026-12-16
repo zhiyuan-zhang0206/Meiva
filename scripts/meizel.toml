@@ -1,4 +1,4 @@
-exports = ["agent_surface.py", "hooks", "audit", "ci", "codegen", "data_plane_ops", "host_ops", "lint", "model_registry", "provision", "structure", "verify"]
+exports = ["agent_surface.py", "hooks", "audit", "ci", "codegen", "host_ops", "lint", "model_registry", "provision", "structure", "verify"]
 
 [uses]
 "audit" = ["ci"]

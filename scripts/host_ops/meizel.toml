@@ -1,7 +1,7 @@
-exports = ["check_worktree_remove.py", "host_deploy", "metaharness_observability.py", "onboarding", "release"]
+exports = ["check_worktree_remove.py", "host_deploy", "metaharness_observability.py", "onboarding", "recover_schedule_occurrence.py", "release"]
 
 [uses]
-"tests" = ["admission_run.py", "guard_editable_venv.py", "host_deploy", "host_memory_sample.py", "metaharness_observability.py", "run_with_token.py"]
+"tests" = ["admission_run.py", "guard_editable_venv.py", "host_deploy", "host_memory_sample.py", "metaharness_observability.py", "recover_schedule_occurrence.py", "run_with_token.py"]
 
 [external]
 
@@ -12,3 +12,4 @@ exports = ["check_worktree_remove.py", "host_deploy", "metaharness_observability
 "guard_editable_venv.py" = { kinds = ["cwd", "environ", "home", "argv"], why = "Dependency-free pre-uv preflight entry: main() reads the inherited VIRTUAL_ENV, defaults to the current checkout directory before Settings can import, and expands the `~` the operator names in the checkout and VIRTUAL_ENV exactly once, then hands both values down; it also reads its command line (argv): the `__main__` guard reads argv[1:] once and hands it to main" }
 "host_memory_sample.py" = { kinds = ["clock", "home", "pid", "argv"], why = "host memory sampler CLI reads the current user slice by UID, timestamps the sample, and appends to ~/.meiva/logs/host-memory.jsonl; the __main__ guard reads argv[1:] once and hands it to main" }
 "run_with_token.py" = { kinds = ["environ", "home", "argv"], why = "Run-with-token CLI entry: it reads its own process environment to build the child's and resolves the home whose installed capability supplies the bearer, then execs the caller's command with that token in the child environment only; it also reads its command line (argv): the `__main__` guard reads argv[1:] once and hands it to main" }
+"recover_schedule_occurrence.py" = { kinds = ["argv", "clock", "platform"], why = "Operator schedule recovery CLI reads command-line flags, captures current UTC time when --now is omitted, and passes sys.platform == 'darwin' to sqlite write_transaction; __main__ hands sys.argv[1:] once to main" }
