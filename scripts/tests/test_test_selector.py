@@ -761,9 +761,9 @@ def test_okf_test_data_and_operational_markdown_are_not_documentation(tmp_path: 
         "base/lm/tests/docs/expected.md",
         "tests/docs/expected.md",
         "schedules/docs/example.md",
-        "gateway/docs/AGENTS.md",
+        "services/docs/AGENTS.md",
         "meiva_builtins/skills/meiva-guide/docs/SKILL.md",
-        "gateway/gateway.md",
+        "services/services.md",
     ]
     for path in checkout_paths:
         _write(repo_root, path)
