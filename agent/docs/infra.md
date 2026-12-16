@@ -18,7 +18,6 @@ Meiva's infrastructure layer—provides underlying capabilities for agent runtim
 
 - [Agent Turn Loop](loop.md) — The agent host owns database pools and inbound scheduling
 - [Language Model Provider Layer](../../base/lm/docs/lm/lm.md) — The LLM invocation chain depends on the observe usage logging
-- [Gateway & CLI](../../gateway/docs/gateway.md) — The gateway depends on infra services (heartbeat, labeler)
 
 ## Entry Points
 

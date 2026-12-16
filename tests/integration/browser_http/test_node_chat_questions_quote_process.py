@@ -12,15 +12,15 @@ from pydantic import JsonValue, TypeAdapter
 from base.cluster.authority.peer_contract.tests.signing import AGENT, OTHER_AGENT
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.boundary.untyped import object_of
-from gateway.http.tests.node_fixture import (
+from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnResult
+from services.agent_runner.agent_host.invocation.provider.codex_record import prove_codex_host_turn
+from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
     get_when,
     operator_key,
     serve_fixture,
     start_host,
 )
-from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnResult
-from services.agent_runner.agent_host.invocation.provider.codex_record import prove_codex_host_turn
 
 from .node_operator_fixture import configure_operator_relay
 from .test_node_operator_relay_process import (

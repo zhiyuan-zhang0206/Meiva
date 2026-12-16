@@ -1019,7 +1019,7 @@ jobs:
           else
             uv run pytest "${base_args[@]}" \
               --splits ${{ strategy.job-total }} --group ${{ matrix.group }} --splitting-algorithm least_duration \
-              --cov=agent --cov=meiva --cov=cli --cov=gateway --cov=base --cov=ui \
+              --cov=agent --cov=meiva --cov=cli --cov=base --cov=ui \
               --cov=ops --cov=services --cov=meiva_builtins
           fi
           # The same population again under the shifted clock, judged by the baseline ratchet
@@ -1502,7 +1502,7 @@ jobs:
             --file-shard-check=tmp/file-shards/plan.json --file-shard-group=${{ matrix.group }} \
             --file-shard-report=tmp/file-shards/collection-a1.json \
             --file-shard-runtime-report=tmp/file-shards/runtime-a1.json \
-            --cov=agent --cov=meiva --cov=cli --cov=gateway --cov=base --cov=ui \
+            --cov=agent --cov=meiva --cov=cli --cov=base --cov=ui \
             --cov=ops --cov=services --cov=meiva_builtins \
             --junit-xml=tmp/junit-backend-shard-${{ matrix.group }}-a1.xml -o junit_family=xunit1 \
             -o faulthandler_timeout=300 \
@@ -1523,7 +1523,7 @@ jobs:
               --file-shard-check=tmp/file-shards/plan.json --file-shard-group=${{ matrix.group }} \
               --file-shard-report=tmp/file-shards/collection-a2.json \
               --file-shard-runtime-report=tmp/file-shards/runtime-a2.json \
-              --cov=agent --cov=meiva --cov=cli --cov=gateway --cov=base --cov=ui \
+              --cov=agent --cov=meiva --cov=cli --cov=base --cov=ui \
               --cov=ops --cov=services --cov=meiva_builtins \
               --junit-xml=tmp/junit-backend-shard-${{ matrix.group }}-a2.xml -o junit_family=xunit1 \
               -o faulthandler_timeout=300
@@ -1824,7 +1824,7 @@ jobs:
           mkdir -p tmp
           set +e
           uv run pytest -m flaky --omit-static-tests --ignore=tests/e2e -q \
-            --cov=agent --cov=meiva --cov=cli --cov=gateway --cov=base --cov=ui \
+            --cov=agent --cov=meiva --cov=cli --cov=base --cov=ui \
             --cov=ops --cov=services --cov=meiva_builtins \
             --junit-xml=tmp/junit-backend-serial.xml -o junit_family=xunit1
           status=$?
@@ -2745,7 +2745,7 @@ jobs:
       - uses: ./.github/actions/uv-sync
       - name: Exercise the Node gateway with its owner process fixtures
         id: pytest-node
-        run: .venv/bin/python -m pytest -q gateway/http/tests/test_node*.py -p no:tests.fixtures.clock_shift --junit-xml=tmp/junit-node-gateway.xml
+        run: .venv/bin/python -m pytest -q tests/integration/browser_http/test_node*.py services/agent_runner/browser_http/tests/test_node*.py -p no:tests.fixtures.clock_shift --junit-xml=tmp/junit-node-gateway.xml
       - name: Verify Node gateway test execution
         if: ${{ !cancelled() }}
         uses: ./.github/actions/require-test-gate

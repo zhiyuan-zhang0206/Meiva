@@ -12,7 +12,7 @@ import pytest
 from pydantic import JsonValue, TypeAdapter
 
 from base.cluster.authority.peer_contract.tests.signing import AGENT, OTHER_AGENT
-from gateway.http.tests.node_fixture import (
+from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
     get_when,
     lease_fixture_ports,
@@ -20,7 +20,7 @@ from gateway.http.tests.node_fixture import (
     serve_fixture,
     start_host,
 )
-from gateway.http.tests.node_operator_fixture import (
+from tests.integration.browser_http.node_operator_fixture import (
     configure_operator_relay,
     operator_grant,
 )

@@ -20,7 +20,6 @@ Semantic indexing daemon for the memory pool — patrols `**/*.md` under `gatewa
 - `services/derived/memory_indexer/backends/pgvector.py` — pgvector backend over the cluster Postgres (**v2 / fallback-only** — see Notes)
 - `services/derived/memory_indexer/backends/numpy.py` — numpy backend over the local exact-search service (19531)
 - [Language Model Provider Layer](../../../../base/lm/docs/lm/lm.md) — Gemini API (`GEMINI_API_KEY`)
-- [Gateway & CLI](../../../../gateway/docs/gateway.md) — Gateway hosts this service
 
 ## Entry Points
 - `services/derived/memory_indexer/daemon.py` — main loop; `MemoryIndexerInputs.from_boot` reads the root's inputs once (`config.py`)

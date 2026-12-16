@@ -24,7 +24,7 @@
 ## Key dependencies
 
 - [Message Metadata Contract](../agents/messages/docs/kwargs.md) — the sibling contract module: the message-level half, typing the `meiva_*` metadata inside a message's `additional_kwargs` where this module types the HTTP wire between the two processes
-- [Gateway & CLI](../../gateway/docs/gateway.md) — Agent creation commits identity and input through `base/agents/birth/spawn.py`. Runner-side launch and input delivery use `ops/lifecycle/`.
+- [Services](../../services/docs/services.md) — Agent creation commits identity and input through `base/agents/birth/spawn.py`. Runner-side launch and input delivery use `ops/lifecycle/`.
 - [Agent Lifecycle](../../agent/docs/lifecycle.md) — the host applies native lifecycle commands under exact-incarnation ownership.
 
 ## Entry points

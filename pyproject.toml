@@ -112,7 +112,6 @@ packages = [
     "meiva_builtins",
     "base",
     "cli",
-    "gateway",
     "ops",
     "services",
     # meizel:roles END
@@ -385,7 +384,6 @@ testpaths = [
     "meiva_builtins/**/tests",
     "base/**/tests",
     "cli/**/tests",
-    "gateway/**/tests",
     "ops/**/tests",
     "services/**/tests",
     "scripts/**/tests",
@@ -467,7 +465,6 @@ source = [
     "meiva_builtins",
     "base",
     "cli",
-    "gateway",
     "ops",
     "services",
     "ui",
@@ -547,7 +544,6 @@ include = [
     "meiva_builtins",
     "base",
     "cli",
-    "gateway",
     "ops",
     "services",
     "scripts",
@@ -1236,11 +1232,6 @@ reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "gateway"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
 root = "ops"
 reportAny = "error"
 reportExplicitAny = "error"
@@ -1542,7 +1533,6 @@ tests_dir = [
 also_copy = [
     "base",
     "agent",
-    "gateway",
     "meiva",
     "cli",
     "services",
