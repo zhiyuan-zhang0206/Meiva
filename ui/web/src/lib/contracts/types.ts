@@ -349,7 +349,7 @@ export type SystemStatus = Schemas["SystemStatus"];
 // --- Plugin status card contributions (GET /api/ui/contributions) ---
 //
 // What the cluster's enabled plugins declare under `contributions.ui`
-// (`stats` / `statsFace`) in their meiva-plugin.json.
+// (`stats`) in their meiva-plugin.json.
 
 export type UiStatContribution = Schemas["UiStatContribution"];
 export type UiContributionsResponse = Schemas["UiContributionsResponse"];

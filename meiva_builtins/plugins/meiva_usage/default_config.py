@@ -11,7 +11,7 @@ from typing import Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from base.packages.plugins.extensions import PluginContributions
-from base.packages.plugins.surface.schedules import StatCardSpec
+from base.packages.plugins.surface.stats_types import StatCardSpec
 
 ENV_NAME_RE = r"^[A-Z][A-Z0-9_]*$"
 CARD_ID_RE = r"^[a-z0-9][a-z0-9_-]*$"

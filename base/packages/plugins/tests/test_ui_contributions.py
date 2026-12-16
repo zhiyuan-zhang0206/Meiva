@@ -33,14 +33,12 @@ def test_full_declaration_normalizes() -> None:
             {"id": "codex-user", "label": "Codex · user"},
             {"id": "deepseek-balance", "label": "DeepSeek balance"},
         ],
-        statsFace="ui_stats.py",
     )
     assert parsed == {
         "stats": [
             {"id": "codex-user", "label": "Codex · user"},
             {"id": "deepseek-balance", "label": "DeepSeek balance"},
         ],
-        "statsFace": "ui_stats.py",
     }
 
 
@@ -73,7 +71,7 @@ def test_stat_card_duplicate_and_fields() -> None:
     _rejects("expected an object", stats=["a"])
 
 
-@pytest.mark.parametrize("retired_key", ["widgets", "nav", "themes", "agentInspect"])
+@pytest.mark.parametrize("retired_key", ["widgets", "nav", "themes", "agentInspect", "statsFace"])
 def test_unknown_and_retired_contribution_types_fail(retired_key: str) -> None:
     empty: list[object] = []
     _rejects(f"unknown contribution type {retired_key!r}", **{retired_key: empty})
@@ -99,20 +97,9 @@ def test_every_problem_is_reported_at_once() -> None:
     with pytest.raises(ManifestError) as exc:
         _ui(
             stats=[{"id": "Bad ID", "label": "x"}, {"id": "ok", "label": ""}],
-            statsFace="../bad.py",
+            widgets=[],
         )
     text = str(exc.value)
     assert "stats[0].id" in text
     assert "stats[1].label" in text
-    assert "statsFace" in text
-
-
-def test_ui_stats_face_valid() -> None:
-    parsed = _ui(statsFace="ui_stats.py")
-    assert parsed == {"statsFace": "ui_stats.py"}
-
-
-def test_ui_stats_face_invalid() -> None:
-    _rejects("statsFace", statsFace="../bad.py")
-    _rejects("statsFace", statsFace=".hidden.py")
-    _rejects("statsFace", statsFace="subdir/ui_stats.py")
+    assert "widgets" in text

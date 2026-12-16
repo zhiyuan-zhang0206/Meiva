@@ -17,7 +17,6 @@ from meiva_builtins.plugins.meiva_usage.probes import (
     default_codex_rpc_runner,
     find_codex_binary,
     probe_codex,
-    probe_collector,
     probe_deepseek,
 )
 from meiva_builtins.plugins.meiva_usage.types import UsageProbeError
@@ -228,29 +227,3 @@ print(json.dumps({
     assert "rateLimits" in res
     rate_limits: Any = res["rateLimits"]
     assert rate_limits["primary"]["usedPercent"] == 35.0
-
-
-def test_probe_collector_dispatcher() -> None:
-    c = CollectorConfig(
-        id="ds-card",
-        label="DeepSeek",
-        provider="deepseek",
-        machine="test-box",
-        key_env="DS_KEY",
-    )
-
-    def fake_fetch(req: HttpJsonRequest) -> dict[str, Any]:
-        return {
-            "is_available": True,
-            "balance_infos": [{"currency": "CNY", "total_balance": "50.00"}],
-        }
-
-    reading = probe_collector(
-        c,
-        user_home=Path("/nonexistent"),
-        environ={"DS_KEY": "sk-test"},
-        now=datetime.now(UTC),
-        platform="darwin",
-        http_fetch=fake_fetch,
-    )
-    assert reading["ds-card"].value == "CNY 50.00"

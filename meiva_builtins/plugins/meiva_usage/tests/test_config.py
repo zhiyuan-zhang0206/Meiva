@@ -5,7 +5,7 @@ from typing import Any, cast
 import pytest
 from pydantic import BaseModel
 
-from base.packages.plugins.surface.schedules import StatCardSpec
+from base.packages.plugins.surface.stats_types import StatCardSpec
 from meiva_builtins.plugins.meiva_usage.default_config import (
     ANTIGRAVITY_CLAUDE_GPT_SUFFIX,
     ANTIGRAVITY_GEMINI_SUFFIX,
