@@ -6,6 +6,8 @@ import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from services.agent_runner.host_deploy.contracts import resolve_host_config_path
+
 
 def resolve_entry_target(
     home: Path,
@@ -29,7 +31,7 @@ def resolve_entry_target(
         venv_python = source_root / ".venv" / "bin" / "python"
     if not venv_python.exists():
         raise FileNotFoundError(f"Release virtualenv python not found under {release_root}")
-    config_path = (resolved_home / "node.json") if config is None else config.resolve()
+    config_path = resolve_host_config_path(resolved_home) if config is None else config.resolve()
     cmd = [
         str(venv_python),
         "-m",

@@ -25,6 +25,7 @@ from services.agent_runner.host_deploy import (
     default_spawn_detached,
     host_plist_label,
 )
+from services.agent_runner.host_deploy.contracts import resolve_host_config_path
 
 
 @dataclass(slots=True)
@@ -60,7 +61,9 @@ def build_default_deployer(
     )
     return NodeDeployer(
         home=resolved_home,
-        config_path=(resolved_home / "node.json") if config is None else config.resolve(),
+        config_path=(
+            resolve_host_config_path(resolved_home) if config is None else config.resolve()
+        ),
         user_home=(Path.home() if user_home is None else user_home).resolve(),
         port=port,
         browser_port=browser_port,

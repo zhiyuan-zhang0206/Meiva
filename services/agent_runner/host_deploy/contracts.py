@@ -33,6 +33,13 @@ PathLookup = Callable[[str], str | None]
 DiskFreeLookup = Callable[[Path], int]
 
 
+def resolve_host_config_path(home: Path) -> Path:
+    """The host startup config: host.json, or the legacy node.json while only that exists."""
+    canonical = home / "host.json"
+    legacy = home / "node.json"
+    return canonical if canonical.exists() or not legacy.exists() else legacy
+
+
 @dataclass(frozen=True, slots=True)
 class HostLayout:
     host_home: Path
@@ -63,7 +70,7 @@ class HostLayout:
 
     @property
     def config_path(self) -> Path:
-        return self.host_home / "node.json"
+        return resolve_host_config_path(self.host_home)
 
     @property
     def state_dir(self) -> Path:

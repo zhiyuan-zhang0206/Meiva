@@ -598,3 +598,15 @@ def test_resolve_machine_reads_node_json_when_dotenv_is_absent(tmp_path: Path) -
     assert telemetry.resolve_machine(missing, home=tmp_path) == "codex-user"
     _ = (tmp_path / ".env").write_text("MEIVA_MACHINE_NAME=dotenv-wins\n", encoding="utf-8")
     assert telemetry.resolve_machine(missing, home=tmp_path) == "dotenv-wins"
+
+
+def test_resolve_machine_prefers_host_json_over_node_json(tmp_path: Path) -> None:
+    from base.cluster.machine import MachineNameMissing
+
+    (tmp_path / "node.json").write_text(json.dumps({"node": "legacy"}), encoding="utf-8")
+    (tmp_path / "host.json").write_text(json.dumps({"node": "canonical"}), encoding="utf-8")
+
+    def missing() -> str:
+        raise MachineNameMissing("unset")
+
+    assert telemetry.resolve_machine(missing, home=tmp_path) == "canonical"

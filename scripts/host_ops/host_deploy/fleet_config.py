@@ -19,6 +19,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
     read_local_token,
 )
 from services.agent_runner.host_deploy import PeerControllerConfig
+from services.agent_runner.host_deploy.contracts import resolve_host_config_path
 
 _SAFE_TOKEN_RE = re.compile(r"^[A-Za-z0-9._:/@-]+$")
 _DEFAULT_EXTRA_PATH: Final[str] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
@@ -266,7 +267,7 @@ def load_fleet_config(path: Path) -> FleetConfig:
 
 def load_peer_controller(controller_home: Path, *, owner_uid: int) -> PeerControllerConfig:
     resolved_home = controller_home.resolve()
-    cfg = read_config(resolved_home / "node.json", home=resolved_home)
+    cfg = read_config(resolve_host_config_path(resolved_home), home=resolved_home)
     if cfg.peer is None:
         raise ValueError(f"Controller node config at {resolved_home} has no 'peer' section")
     key_bytes = cfg.peer.read_enrolled_key(home=resolved_home, owner_uid=owner_uid)

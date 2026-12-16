@@ -261,8 +261,31 @@ def runtime_arguments(argv: list[str], env: Mapping[str, str], *, user_home: Pat
     if "--host-config" in {arg.partition("=")[0] for arg in argv[2:]}:
         return argv
     home = env.get("MEIVA_NODE_HOME")
-    path = Path(home).expanduser() if home else user_home / ".meiva-node"
-    return [*argv, "--host-config", str(path / "node.json")]
+    if home:
+        path = Path(home).expanduser()
+    elif (user_home / ".meiva/host").is_dir() or not (user_home / ".meiva-node").is_dir():
+        path = user_home / ".meiva/host"
+    else:
+        path = user_home / ".meiva-node"
+    return [*argv, "--host-config", str(_host_config_in(path))]
+
+
+def _host_config_in(home: Path) -> Path:
+    """host.json, or the legacy node.json while only that exists."""
+    canonical = home / "host.json"
+    legacy = home / "node.json"
+    return canonical if canonical.exists() or not legacy.exists() else legacy
+
+
+def _readable_host_config(path: Path) -> Path:
+    path = path.expanduser()
+    if path.name != "host.json" or path.exists():
+        return path
+    found = _host_config_in(path.parent)
+    legacy_home = Path("~/.meiva-node").expanduser()
+    if not found.exists() and path.parent == Path("~/.meiva/host").expanduser():
+        return _host_config_in(legacy_home)
+    return found
 
 
 class _HostConfig(BaseModel):
@@ -288,7 +311,7 @@ def _post_host_local(
     payload: dict[str, object],
 ) -> int:
     try:
-        host = _HostConfig.model_validate_json(host_config.expanduser().read_bytes())
+        host = _HostConfig.model_validate_json(_readable_host_config(host_config).read_bytes())
         config = _Config(url=f"http://127.0.0.1:{host.port}", token_file=host.local_token_file)
         with _open_client(config) as client:
             response = client.post(path, json=payload)

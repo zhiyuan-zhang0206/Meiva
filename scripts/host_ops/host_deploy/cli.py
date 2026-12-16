@@ -213,7 +213,7 @@ def _register_fleet_command(
         "--controller-home",
         type=Path,
         default=None,
-        help="Controller host home providing node.json/node-key.hex/deploy-artifacts for peer deploy.",
+        help="Controller host home providing host.json/node-key.hex/deploy-artifacts for peer deploy.",
     )
     _ = fleet.add_argument("--dry-run", action="store_true", default=False)
     _ = fleet.add_argument(

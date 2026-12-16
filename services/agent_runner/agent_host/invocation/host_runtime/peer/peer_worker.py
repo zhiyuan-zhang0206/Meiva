@@ -27,6 +27,7 @@ from services.agent_runner.host_deploy import (
     PeerDeployService,
     build_deploy_route_table,
 )
+from services.agent_runner.host_deploy.contracts import resolve_host_config_path
 
 from ..config import NodeConfig, PeerConfig, read_local_token
 from .agent_calls import AgentPeerCalls
@@ -151,7 +152,7 @@ def _deploy_peer_routes(
     node_cfg, cfg_path, u_home, u_uid, is_darwin = deploy_context
     deploy_svc = PeerDeployService(
         host_home=home,
-        config_path=(home / "node.json") if cfg_path is None else cfg_path,
+        config_path=resolve_host_config_path(home) if cfg_path is None else cfg_path,
         user_home=u_home,
         local_node=node_cfg.node,
         port=node_cfg.port,
