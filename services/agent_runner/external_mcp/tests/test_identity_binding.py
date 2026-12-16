@@ -20,6 +20,7 @@ async def test_self_scoped_tools_fail_fast_when_unbound_and_after_close_unit() -
             ("ask", {"questions": [{"title": "Proceed?"}]}),
             ("close_question", {"question_id": 1}),
             ("list_open_questions", {}),
+            ("set_steps", {"steps": [{"title": "Phase 1", "status": "in_progress"}]}),
             (
                 "report_work_steps",
                 {

@@ -14,6 +14,7 @@ The human user's attention is often on Meiva Web/App UI. Replying solely in the 
 |---|---|---|
 | `display_to_user` | Human user (Meiva UI) | Persists status, progress, results, or final answers in SQLite, renders them on the agent's Meiva timeline, and increments the UI unread counter until the user views the conversation. Optional `suggestions` appear as quick-reply candidates in the UI composer. |
 | `ask`, `close_question`, `list_open_questions` | Human user (Meiva UI) | Opens structured persistent questions (`text`, `single_select`, `multi_select`) in the Meiva UI question panel. Submitted user answers arrive in `get_inbox` as `Re: question #<id>` blocks. Close superseded questions with `close_question`. |
+| `set_steps` | Human user (Meiva UI) | Replaces (or clears with `[]`) the pinned user-facing progress checklist (`AgentStepsSnapshot`) displayed above the Meiva UI composer. Strictly distinct from `report_work_steps` (which uploads L2 execution work-block trace items). |
 | `send_message` | Agents only (cluster or external peers) | Agent-to-Agent orchestration only. **Never** call `send_message` to reply to a human user. |
 
 ## Recommended Turn Loop for External MCP Agents
@@ -21,8 +22,9 @@ The human user's attention is often on Meiva Web/App UI. Replying solely in the 
 1. **Register once per session:** Call `claim_identity(client_name=..., label=..., harness=...)` (for example `harness="claude_duet"` or `"external_mcp"`). Use `set_label` if the role changes.
 2. **Read & acknowledge inbox:** Call `get_inbox(agent_alias=..., unread_only=True)`, process the user or peer messages (including `Re: question #<id>` answer blocks), and call `ack_inbox(agent_alias=..., inbox_ids=[...])`.
 3. **Respond on the right channel:**
-   - For status updates, answers, or results for a human user: call `display_to_user(agent_alias=..., content=..., suggestions=[...], inbox_id=..., operation_key=...)`.
-   - For structured decisions or clarifications from a human user: call `ask(agent_alias=..., questions=[...], operation_key=...)`.
+   - For status updates, answers, or results for a human user: call `display_to_user(content=..., suggestions=[...], inbox_id=..., operation_key=...)`.
+   - For a high-level user-facing progress checklist above the composer: call `set_steps(steps=[{"title": ..., "status": ...}])` at stage transitions, replans, completion, or external waits (`blocked` + `blocked_reason`).
+   - For structured decisions or clarifications from a human user: call `ask(questions=[...], operation_key=...)`.
    - For delegating or coordinating with cluster/peer agents: call `send_message(to=..., content=..., from_alias=..., operation_key=...)`, `spawn_agent(...)`, `get_status(agent=...)`, `get_last_message(agent=...)`, or `interrupt_agent(agent=..., message=...)`.
 
 ## Tool Capabilities Reference

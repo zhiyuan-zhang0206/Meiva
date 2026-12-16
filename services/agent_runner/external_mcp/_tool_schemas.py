@@ -2,6 +2,12 @@ from __future__ import annotations
 
 from typing import Final
 
+from base.api_contracts.user_delivery import (
+    MAX_AGENT_STEPS,
+    MAX_STEP_BLOCKED_REASON_CHARS,
+    MAX_STEP_TITLE_CHARS,
+)
+
 MCP_EVENTS: Final[tuple[dict[str, object], ...]] = (
     {
         "name": "inbox.message_received",
@@ -409,6 +415,48 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
                 },
             },
             "required": ["steps"],
+        },
+    },
+    {
+        "name": "set_steps",
+        "description": (
+            "Replace (or clear with []) the calling external agent's pinned user-facing progress "
+            "checklist shown above the Meiva UI composer. Each item has title, status "
+            "('pending', 'in_progress', 'done', 'blocked', 'skipped'), and blocked_reason "
+            "(required iff status is 'blocked'). Update only at stage transitions, replans, "
+            "completion, or external waits. Strictly distinct from report_work_steps, which "
+            "uploads execution work-block trace items."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "steps": {
+                    "type": "array",
+                    "maxItems": MAX_AGENT_STEPS,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "title": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": MAX_STEP_TITLE_CHARS,
+                            },
+                            "status": {
+                                "type": "string",
+                                "enum": ["pending", "in_progress", "done", "blocked", "skipped"],
+                            },
+                            "blocked_reason": {
+                                "type": ["string", "null"],
+                                "maxLength": MAX_STEP_BLOCKED_REASON_CHARS,
+                            },
+                        },
+                        "required": ["title", "status"],
+                        "additionalProperties": False,
+                    },
+                },
+            },
+            "required": ["steps"],
+            "additionalProperties": False,
         },
     },
 )

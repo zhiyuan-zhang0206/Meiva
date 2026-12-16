@@ -1,0 +1,88 @@
+from __future__ import annotations
+
+from datetime import timedelta
+
+import httpx
+
+from ._fakes import OBJ, ROWS, TEST_TOKEN, call_tool, init_session, make_unit_app
+
+
+async def test_mcp_set_steps_validation_and_timestamps_unit() -> None:
+    app, now_box, _backend = make_unit_app()
+    hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
+    async with httpx.AsyncClient(
+        base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
+    ) as client:
+        session_hdrs = await init_session(client, hdrs)
+        claimed = await call_tool(
+            client,
+            1,
+            "claim_identity",
+            {"client_name": "steps-agent", "label": "Steps Agent"},
+            session_hdrs,
+        )
+        claimed_uuid = str(OBJ.validate_python(claimed["structuredContent"])["uuid"])
+
+        first = await call_tool(
+            client,
+            2,
+            "set_steps",
+            {
+                "steps": [
+                    {"title": "Inspect schema", "status": "in_progress"},
+                    {"title": "Write tests", "status": "pending"},
+                ]
+            },
+            session_hdrs,
+        )
+        assert first["isError"] is False
+        first_data = OBJ.validate_python(first["structuredContent"])
+        assert first_data["agent_uuid"] == claimed_uuid
+        assert first_data["max_visible_items"] == 6
+        first_steps = ROWS.validate_python(first_data["steps"])
+        assert len(first_steps) == 2
+        t0_iso = first_steps[0]["status_changed_at"]
+
+        now_box[0] = now_box[0] + timedelta(minutes=2)
+        second = await call_tool(
+            client,
+            3,
+            "set_steps",
+            {
+                "steps": [
+                    {"title": "Inspect schema", "status": "done"},
+                    {"title": "Write tests", "status": "pending"},
+                    {
+                        "title": "Await approval",
+                        "status": "blocked",
+                        "blocked_reason": "Operator sign-off",
+                    },
+                ]
+            },
+            session_hdrs,
+        )
+        assert second["isError"] is False
+        second_steps = ROWS.validate_python(
+            OBJ.validate_python(second["structuredContent"])["steps"]
+        )
+        assert second_steps[0]["status_changed_at"] != t0_iso
+        assert second_steps[1]["status_changed_at"] == t0_iso
+        assert second_steps[2]["blocked_reason"] == "Operator sign-off"
+
+        cleared = await call_tool(client, 4, "set_steps", {"steps": []}, session_hdrs)
+        assert cleared["isError"] is False
+        assert OBJ.validate_python(cleared["structuredContent"])["steps"] == []
+
+        bad_cases: tuple[tuple[int, dict[str, object]], ...] = (
+            (10, {}),
+            (11, {"steps": "not-a-list"}),
+            (12, {"steps": [], "extra": 1}),
+            (13, {"steps": [{"title": "x", "status": "invalid"}]}),
+            (14, {"steps": [{"title": "x", "status": "blocked"}]}),
+            (15, {"steps": [{"title": "x", "status": "done", "blocked_reason": "why"}]}),
+            (16, {"steps": [{"title": "   ", "status": "pending"}]}),
+            (17, {"steps": [{"title": f"s{i}", "status": "pending"} for i in range(31)]}),
+        )
+        for rpc_id, bad_args in bad_cases:
+            bad = await call_tool(client, rpc_id, "set_steps", bad_args, session_hdrs)
+            assert bad["isError"] is True

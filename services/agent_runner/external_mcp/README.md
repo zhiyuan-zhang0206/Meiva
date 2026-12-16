@@ -21,6 +21,7 @@ External MCP tools keep human-facing output, structured questions, and peer orch
 |---|---|---|
 | `display_to_user` | **Human user** (Meiva UI) | Publishes status updates, progress, results, and final answers to the user. Persisted durably in SQLite and rendered in Meiva UI with unread notification state. Optional `suggestions` provide quick-reply candidates in the UI composer. |
 | `ask`, `close_question`, `list_open_questions` | **Human user** (Meiva UI) | Creates structured persistent questions (`text`, `single_select`, `multi_select`) rendered as interactive question cards in Meiva UI. When the user submits answers, they arrive in the agent's inbox (`get_inbox`) formatted with `Re: question #<id>` blocks. |
+| `set_steps` | **Human user** (Meiva UI) | Replaces (or clears with `[]`) the pinned user-facing progress checklist (`AgentStepsSnapshot`) displayed above the Meiva UI composer. Strictly distinct from `report_work_steps` (which uploads L2 execution work-block trace items). |
 | `send_message` | **Agents only** (cluster or external peers) | Agent-to-Agent orchestration only. **Never** use `send_message` when replying to the human user. |
 
 Note: `post_reply` has been superseded by `display_to_user` and is not exposed in the tool catalog.
@@ -58,6 +59,10 @@ Note: `post_reply` has been superseded by `display_to_user` and is not exposed i
   - Lists currently unresolved questions for the calling agent.
 - `close_question(question_id)`
   - Withdraws an open question that is no longer needed.
+- `set_steps(steps)`
+  - Replaces (or clears with `[]`) the calling external agent's pinned user-facing progress checklist shown above the Meiva UI composer (`AgentStepsSnapshot`, up to 30 items).
+  - Each item requires `title` (1..200 chars) and `status` (`"pending"`, `"in_progress"`, `"done"`, `"blocked"`, `"skipped"`), plus `blocked_reason` (required iff `status == "blocked"`).
+  - Update only at stage transitions, replans, completion, or external waits; strictly separate from `report_work_steps`.
 - `report_work_steps(steps, turn_key?, inbox_id?, display_id?)`
   - Reports intermediate L2 work steps (`agent_reasoning`, `agent_code`, `code_output`) for the calling external agent turn so Meiva UI renders them inside collapsible Working blocks.
   - Each step requires `item_id`, `kind`, and `payload` (or `summary`), with optional `source`, `created_at`, `started_at`, `ended_at`, and `activity_pending`.
