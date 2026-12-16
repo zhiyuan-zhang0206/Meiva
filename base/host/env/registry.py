@@ -161,17 +161,9 @@ _PASSTHROUGH_ROWS = (
 # consumer (derive_env, daemon.health, start, dotenv_boot's force set) follows
 # automatically.
 _HEALTH_PORT_SERVICES: tuple[str, ...] = (
-    "labeler",
-    "heartbeat",
-    "events_maintenance",
-    # The supervised pg-backup scheduler has its own per-unit health endpoint.
-    "pg_backup",
     "memory_indexer",
     "ops",
-    "delivery_watchdog",
     "agent_host",
-    "ttl_reaper",
-    "schedule_manager",
 )
 
 

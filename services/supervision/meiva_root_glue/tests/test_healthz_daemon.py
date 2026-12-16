@@ -210,10 +210,10 @@ _MALFORMED: list[tuple[dict[str, object], str]] = [
     ({"stop_ceiling_s": math.nan}, "positive finite"),
     ({"health_name": "no_such_daemon", "curl_url": "http://localhost:1/healthz"}, "no port"),
     (
-        {"health_name": "heartbeat", "curl_url": "http://localhost:1/api/health"},
+        {"health_name": "memory_indexer", "curl_url": "http://localhost:1/api/health"},
         "serves /healthz",
     ),
-    ({"health_name": "heartbeat"}, "serves /healthz"),
+    ({"health_name": "memory_indexer"}, "serves /healthz"),
     ({"home_healthz": True}, "declares home_healthz"),
     ({"home_healthz": True, "curl_url": "http://localhost:1/api/health"}, "declares home_healthz"),
     ({"capabilities": _BOTH, "requires_db": True}, "declares no db_access"),

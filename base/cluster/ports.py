@@ -25,8 +25,6 @@ class ClusterPorts(TypedDict):
     gateway: int
     frontend: int
     app: int
-    heartbeat: int
-    labeler: int
     memory_indexer: int
     ops: int
     browser: int
@@ -34,12 +32,7 @@ class ClusterPorts(TypedDict):
     postgres: int
     redis: int
     pgbouncer: int
-    events_maintenance: int
-    delivery_watchdog: int
     agent_host: int
-    pg_backup: int
-    ttl_reaper: int
-    schedule_manager: int
     memory_search: int
 
 

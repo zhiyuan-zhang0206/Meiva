@@ -702,6 +702,9 @@ root = "base/cluster/tests"
 root = "base/config/domains/daemon/tests"
 
 [[tool.pyright.executionEnvironments]]
+root = "base/config/domains/services/tests"
+
+[[tool.pyright.executionEnvironments]]
 root = "base/config/domains/tests"
 
 [[tool.pyright.executionEnvironments]]

@@ -11,8 +11,6 @@ def _rec(tmp_path: Path):
         ports={
             "gateway": 18000,
             "frontend": 18001,
-            "heartbeat": 18002,
-            "labeler": 18004,
             "memory_indexer": 18006,
             "ops": 18007,
             "browser": 18009,
@@ -20,14 +18,9 @@ def _rec(tmp_path: Path):
             "postgres": 18011,
             "redis": 18012,
             "pgbouncer": 18013,
-            "events_maintenance": 18014,
             "app": 18015,
             # The birth shape: every slot of the fixed table carries a key.
-            "delivery_watchdog": 18016,
             "agent_host": 18019,
-            "pg_backup": 18021,
-            "ttl_reaper": 18025,
-            "schedule_manager": 18026,
             "memory_search": 18024,
         },
         gateway_home=str(tmp_path / ".meiva-t1"),

@@ -69,7 +69,7 @@ def _other_endpoint_spec(service: str, url: str, answer: DaemonProbe) -> Service
 
 
 _FOREIGN = (
-    "identity mismatch on http://localhost:8103/healthz: home='/home/meiva/.meiva' != "
+    "identity mismatch on http://localhost:8105/healthz: home='/home/meiva/.meiva' != "
     "'/home/other/.meiva' \u2014 another unit's daemon holds this port"
 )
 
@@ -79,11 +79,11 @@ _FOREIGN = (
 
 
 def test_a_foreign_units_daemon_on_a_health_port_is_a_conflict() -> None:
-    labeler = _healthz_spec("labeler", 8103, DaemonProbe.port_taken(_FOREIGN))
+    indexer = _healthz_spec("memory-indexer", 8105, DaemonProbe.port_taken(_FOREIGN))
 
-    occupied = probe.occupied_health_ports((labeler,))
+    occupied = probe.occupied_health_ports((indexer,))
 
-    assert [o.spec.session for o in occupied] == ["labeler"]
+    assert [o.spec.session for o in occupied] == ["memory-indexer"]
     assert occupied[0].detail == _FOREIGN
 
 
@@ -92,9 +92,9 @@ def test_a_foreign_units_daemon_on_a_health_port_is_a_conflict() -> None:
 # to use and finds its own daemons: a start that refused here would make restart impossible on
 # exactly the hosts that are working.
 def test_our_own_running_daemon_is_not_a_conflict() -> None:
-    labeler = _healthz_spec("labeler", 8103, DaemonProbe.up("pid 4242"))
+    indexer = _healthz_spec("memory-indexer", 8105, DaemonProbe.up("pid 4242"))
 
-    assert probe.occupied_health_ports((labeler,)) == ()
+    assert probe.occupied_health_ports((indexer,)) == ()
 
 
 # meiva:note
@@ -102,14 +102,14 @@ def test_our_own_running_daemon_is_not_a_conflict() -> None:
 # reaches the pid arm only after name and home matched). Both are cleared by the launch that
 # follows, so neither may stop the start.
 def test_a_dead_or_cold_port_is_not_a_conflict() -> None:
-    labeler = _healthz_spec(
-        "labeler", 8103, DaemonProbe.down("healthz unreachable: URLError: refused")
+    indexer = _healthz_spec(
+        "memory-indexer", 8105, DaemonProbe.down("healthz unreachable: URLError: refused")
     )
     ops = _healthz_spec(
         "ops", 8113, DaemonProbe.down("healthz pid=9 != pidfile pid=8 \u2014 a stray process")
     )
 
-    assert probe.occupied_health_ports((labeler, ops)) == ()
+    assert probe.occupied_health_ports((indexer, ops)) == ()
 
 
 # meiva:note
@@ -123,18 +123,18 @@ def test_only_daemon_health_ports_are_gated() -> None:
     browser = _other_endpoint_spec(
         "browser", "http://localhost:9222/json/version", DaemonProbe.port_taken("another Chrome")
     )
-    labeler = _healthz_spec("labeler", 8103, DaemonProbe.up("pid 1"))
+    indexer = _healthz_spec("memory-indexer", 8105, DaemonProbe.up("pid 1"))
 
-    assert probe.occupied_health_ports((gateway, browser, labeler)) == ()
+    assert probe.occupied_health_ports((gateway, browser, indexer)) == ()
 
 
 def test_every_conflicting_port_is_reported_not_just_the_first() -> None:
     specs = (
-        _healthz_spec("labeler", 8103, DaemonProbe.port_taken("a")),
+        _healthz_spec("memory-indexer", 8105, DaemonProbe.port_taken("a")),
         _healthz_spec("ops", 8113, DaemonProbe.port_taken("b")),
     )
 
-    assert [o.spec.session for o in probe.occupied_health_ports(specs)] == ["labeler", "ops"]
+    assert [o.spec.session for o in probe.occupied_health_ports(specs)] == ["memory-indexer", "ops"]
 
 
 # meiva:note
@@ -162,9 +162,9 @@ def test_a_clear_roster_starts_normally(capsys: pytest.CaptureFixture[str]) -> N
 
 
 def test_an_optional_port_conflict_does_not_block_a_core_start() -> None:
-    labeler = _healthz_spec("labeler", 8103, DaemonProbe.port_taken(_FOREIGN))
+    indexer = _healthz_spec("memory-indexer", 8105, DaemonProbe.port_taken(_FOREIGN))
 
-    assert refuse_occupied_health_ports((labeler,)) == 0
+    assert refuse_occupied_health_ports((indexer,)) == 0
 
 
 # meiva:note

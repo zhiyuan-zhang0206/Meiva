@@ -9,8 +9,8 @@ needs it and must import neither `base.config` nor `base.cluster`.
 
 A home's recorded `ports` must cover every key in this table.
 `cli.start_identity` refuses missing slots and filters retired ones when it
-reads a record. The numbers 8108 and 8117 to 8120 belong to retired slots and
-are reserved.
+reads a record. The numbers 8103, 8107 to 8110, 8116 and 8117 to 8122 belong to
+retired slots and are reserved.
 
 Tests never use these numbers: every port a test binds or dials comes from the
 kernel or from a private range above 21000, and `base/cluster/tests/test_fixed_ports.py`
@@ -31,8 +31,6 @@ FIXED_PORTS: dict[str, int] = {
     "gateway": 8000,
     "frontend": 3000,
     "app": 3001,
-    "heartbeat": 8107,
-    "labeler": 8103,
     "memory_indexer": 8105,
     "ops": 8113,
     "browser": 9222,
@@ -40,12 +38,7 @@ FIXED_PORTS: dict[str, int] = {
     "postgres": 5433,
     "redis": 6380,
     "pgbouncer": 6433,
-    "events_maintenance": 8109,
-    "delivery_watchdog": 8110,
     "agent_host": 8114,
-    "pg_backup": 8116,
-    "ttl_reaper": 8121,
-    "schedule_manager": 8122,
     # The memory search service's TCP port (not a health port — its healthcheck
     # probes the real /search endpoint).
     "memory_search": 19531,
