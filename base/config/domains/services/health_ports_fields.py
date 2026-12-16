@@ -58,27 +58,6 @@ def health_port_field(
 class ServiceHealthPortFields:
     """The per-unit daemon /healthz port overrides."""
 
-    labeler_health_port: int | None = health_port_field(
-        "labeler", title="Conversation labeler health port"
-    )
-    heartbeat_health_port: int | None = health_port_field(
-        "heartbeat", title="Heartbeat service health port"
-    )
-    delivery_watchdog_health_port: int | None = health_port_field(
-        "delivery_watchdog", title="Message watchdog health port"
-    )
-    events_maintenance_health_port: int | None = health_port_field(
-        "events_maintenance", title="Event maintenance service health port"
-    )
-    pg_backup_health_port: int | None = health_port_field(
-        "pg_backup", title="Postgres backup service health port"
-    )
-    ttl_reaper_health_port: int | None = health_port_field(
-        "ttl_reaper", title="Expired resource cleanup service health port"
-    )
-    schedule_manager_health_port: int | None = health_port_field(
-        "schedule_manager", capability="common", title="Schedule manager health port"
-    )
     memory_indexer_health_port: int | None = health_port_field(
         "memory_indexer", title="Memory indexer health port"
     )

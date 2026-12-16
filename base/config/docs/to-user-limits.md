@@ -1,9 +1,9 @@
 # To user panel limits
 
-The panel's read-side guards are cluster config (`settings.to_user`): the ops
-listener on the agent's home machine judges every document and resource, and the
-gateway repeats the streaming guard, so both process kinds consume the fields and
-all three process profiles carry the domain. The defaults widen the
+The panel's read-side guards are cluster config (`settings.to_user`). Their
+readers sit in the agent-face closure, so only the agent process profile carries
+the domain; the runner and gateway profiles dropped it when the ops listener's
+reader and the standalone gateway wrapper were removed. The defaults widen the
 first-version hardcoded bounds
 ([limits decision](../../../docs/decisions/frontend/documents/2026-10-17-to-user-panel-limits-configurable.md)).
 

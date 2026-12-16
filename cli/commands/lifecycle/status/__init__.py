@@ -1,5 +1,5 @@
 # meiva:note
-# `meiva status` — one-screen view of services, infra, host relays, and cron.
+# `meiva status` — one-screen view of services, infra, host resources, and cron.
 #
 # The local session/infra probes are the bootstrap-exemption supplement: they work even
 # when the gateway is down (e.g. mid-restart), and the gateway can only see itself. So
@@ -9,9 +9,9 @@
 # The command is a shell around a plan. `cmd_status` reads a few facts about this host,
 # `plan.plan_status` decides which sections print and in which order, and each step here
 # performs the one probe or reading it names and prints what the module that owns the
-# wording (`roster`, `render`, `gateway`) returns for it. The service rows, the data-plane
-# view and the relay PING come from their owners' own probes (`print_service_row`,
-# `print_data_plane_status`, `print_redis_bridge_status`) and are printed as they run.
+# wording (`roster`, `render`, `gateway`) returns for it. The service rows and the data-plane
+# view come from their owners' own probes (`print_service_row`, `print_data_plane_status`)
+# and are printed as they run.
 
 from __future__ import annotations
 
@@ -42,7 +42,6 @@ from base.telemetry.lgtm_local import LgtmSettings
 from cli.commands._repo import roles_or_none
 from cli.commands.cluster.control import fetch_gateway_cluster_status
 from cli.commands.converge import incomplete
-from cli.commands.converge.redis_bridge import print_redis_bridge_status
 from cli.commands.data_plane.bringup import print_data_plane_status
 from cli.commands.data_plane.config import data_plane_config_from_boot
 from cli.commands.lifecycle import root_driver
@@ -60,7 +59,6 @@ from cli.commands.lifecycle.status.plan import (
     PrintServiceRows,
     ProbeDataPlane,
     ProbeLgtm,
-    ProbeRedisBridge,
     ReadGateway,
     ReadHostResources,
     ReadRelease,
@@ -168,10 +166,6 @@ def _execute(
             print_lgtm_status(
                 LgtmSettings.from_fields(delivered_config(command.config).get_field),
                 home=command.home,
-            )
-        case ProbeRedisBridge():
-            print_redis_bridge_status(
-                command.home, host=command.host, machine=command.machine, config=command.config
             )
         case ReadSourceDrift():
             _emit(

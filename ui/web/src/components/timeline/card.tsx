@@ -14,6 +14,7 @@ import {
   Eye,
   FileText,
   Info,
+  Mail,
   Paperclip,
   Settings,
   Sparkles,
@@ -87,6 +88,26 @@ function systemInboundMeta(source: string | null): {
   return { icon: Info, title: "System", titleKey: "timeline.system" };
 }
 
+export function inboundChatAuthor(
+  item: BackendTimelineItem,
+  roster?: Parameters<typeof inboundAgentSender>[1],
+): string | null {
+  if (item.kind !== "inbound_chat") return null;
+  const kind = inboundKind(item.source);
+  if (kind === "human") return "Human";
+  if (kind === "agent") {
+    const { id, label, alias } = inboundAgentSender(item.source ?? "", roster);
+    if (label) return alias ? `${label} (#${alias})` : label;
+    const displayId = alias ? `#${alias}` : id;
+    const unknown = !alias && isAgentUuid(id);
+    return unknown ? "Agent" : `Agent ${displayId}`;
+  }
+  if (kind === "external_agent") {
+    return `External agent ${externalAgentName(item.source ?? "")}`;
+  }
+  return null;
+}
+
 export function messageCardConfig(
   item: BackendTimelineItem, roster?: Parameters<typeof inboundAgentSender>[1],
 ): CardConfig | null {
@@ -156,13 +177,25 @@ export function messageCardConfig(
       if (kind === "agent") {
         const { id, label, alias } = inboundAgentSender(item.source ?? "", roster);
         const displayId = alias ? `#${alias}` : id;
-        const unknown = !alias && isAgentUuid(id);
+        const unknown = !alias && !label && isAgentUuid(id);
+        if (unknown) {
+          return {
+            rich: null,
+            icon: Mail,
+            title: "Message from another agent",
+            titleKey: "timeline.unknownAgent",
+            fixedDefault: false,
+            showTimestamp: true,
+            copy: true,
+          };
+        }
+        const sender = label ? (alias ? `${label} (#${alias})` : label) : `Agent ${displayId}`;
         return {
           rich: null,
-          icon: Bot,
-          title: label ? (alias ? `${label} (#${alias})` : label) : unknown ? "Agent message" : `Agent ${displayId}`,
-          titleKey: label ? undefined : unknown ? "timeline.unknownAgent" : "timeline.agent",
-          titleValues: label || unknown ? undefined : { id: displayId },
+          icon: Mail,
+          title: `Message from ${sender}`,
+          titleKey: "timeline.agent",
+          titleValues: { sender },
           fixedDefault: false,
           showTimestamp: true,
           copy: true,
@@ -172,8 +205,8 @@ export function messageCardConfig(
         const name = externalAgentName(item.source ?? "");
         return {
           rich: null,
-          icon: Bot,
-          title: `External agent ${name}`,
+          icon: Mail,
+          title: `Message from external agent ${name}`,
           titleKey: "timeline.externalAgent",
           titleValues: { name },
           fixedDefault: false,

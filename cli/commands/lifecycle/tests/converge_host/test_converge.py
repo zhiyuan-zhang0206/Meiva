@@ -28,7 +28,6 @@ from cli.commands.converge.plans.shell_rc import (
     with_path_block,
     with_zshenv_block,
 )
-from cli.commands.converge.redis_bridge import retire_launchd_redis_bridge
 from cli.commands.converge.spec import ConvergeCtx, ConvergeStep
 from cli.commands.lifecycle import converge_host
 
@@ -487,9 +486,7 @@ def test_host_wiring_leaves_existing_editable_install_unchanged(
 # The prod install of a unit that is not configured yet runs the step table clean.
 #
 # The unit-state steps are deferred, so the permissions helper (`ctx.helper` refuses to
-# answer) is never reached, and the host-global wiring lands in the user's home. The standalone
-# Redis-bridge retirement is left out: it drives the real `launchctl` of the machine running the
-# suite (it reads `sys.platform`, not `ctx.host`), which no test of this table may do.
+# answer) is never reached, and the host-global wiring lands in the user's home.
 def test_a_fresh_unit_converges_every_step_that_needs_no_unit_configuration(
     ctx: ConvergeCtx, default_home: Path
 ) -> None:
@@ -510,11 +507,6 @@ def test_a_fresh_unit_converges_every_step_that_needs_no_unit_configuration(
     seeded_library = seeded_bin.parent / "lib/postgresql"
     seeded_library.mkdir(parents=True)
     (seeded_library / "vector.so").touch()
-    steps = tuple(
-        step
-        for step in converge_host.CONVERGE_STEPS
-        if step.apply is not retire_launchd_redis_bridge
-    )
     unconfigured = replace(
         ctx,
         repo=repo,
@@ -523,7 +515,7 @@ def test_a_fresh_unit_converges_every_step_that_needs_no_unit_configuration(
         host=fake_host(uid=os.getuid()),
     )
 
-    converge_host.run_converge(unconfigured, steps, prod_install=True)
+    converge_host.run_converge(unconfigured, converge_host.CONVERGE_STEPS, prod_install=True)
 
     assert (default_home / ".local" / "bin" / "meiva").is_symlink()
     assert (meiva_home / "logs").is_dir()

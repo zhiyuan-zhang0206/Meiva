@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -35,7 +36,11 @@ MODULE = ROOT / "scripts/provision/prepush_branch_diff.py"
 # The nested branch-diff run.
 
 
-def test_git_push_refreshes_origin_once_for_all_branch_checks(tmp_path: Path) -> None:
+# meiva:note
+# A checkout whose pre-push dispatcher runs every branch check as a probe that records the hook
+# id, the base it resolved and the pushed head; `main` is already on its bare origin. Returns the
+# checkout, the probed hooks, the record file and that base commit.
+def _branch_check_probe(tmp_path: Path) -> tuple[Path, list[dict[str, Any]], Path, str]:
     repo = tmp_path / "checkout"
     init_probe_repo(repo)
     remote = tmp_path / "remote.git"
@@ -87,6 +92,11 @@ def test_git_push_refreshes_origin_once_for_all_branch_checks(tmp_path: Path) ->
     runner.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m pre_commit "$@"\n')
     runner.chmod(0o755)
     subprocess.run([str(runner), "install", "--hook-type", "pre-push"], cwd=repo, check=True)
+    return repo, checks, seen, base
+
+
+def test_git_push_refreshes_origin_once_for_all_branch_checks(tmp_path: Path) -> None:
+    repo, checks, seen, base = _branch_check_probe(tmp_path)
     trace = tmp_path / "git-trace.jsonl"
 
     for branch in ("first", "second"):

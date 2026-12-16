@@ -57,13 +57,10 @@ from cli.commands.cluster.plans.service_probe_plan import (
     ProbeOutcome,
     RosterGate,
     Unavailable,
-    bridge_failure,
-    expects_redis_bridge,
     failing_services,
     launch_scope,
     sessions_to_probe,
 )
-from cli.commands.converge.redis_bridge import probe_redis_bridge
 from cli.commands.probe import probe_service
 from cli.database.runtime import CommandRuntime
 from services.supervision.meiva_root_glue.manifests import launched_services
@@ -219,9 +216,7 @@ def read_schema_skew(database_factory: DatabaseFactory) -> bool:
 
 
 # meiva:note
-# Probe every service this host's roles should be running and return the failing ones. The
-# gateway's Redis relay rides along: it is a gateway-host listener with the same alert-only
-# class as a dead service.
+# Probe every service this host's roles should be running and return the failing ones.
 def read_service_failures(command: CommandRuntime, launched: LaunchRecord) -> tuple[str, ...]:
     roles = roles_or_none(machine=command.machine)
     if roles is None:
@@ -241,19 +236,7 @@ def read_service_failures(command: CommandRuntime, launched: LaunchRecord) -> tu
     for spec in (spec for spec, _why in roster if spec.session in wanted):
         probe = probe_service(spec)
         outcomes.append(ProbeOutcome(spec.session, probe.alive, probe.detail))
-    failing = failing_services(outcomes)
-    if not expects_redis_bridge(roles):
-        return failing
-    status = probe_redis_bridge(
-        command.home, host=command.host, machine=command.machine, config=command.config
-    )
-    bridge = bridge_failure(
-        required=status.required,
-        serving=status.serving,
-        endpoint=status.endpoint,
-        detail=status.detail,
-    )
-    return failing if bridge is None else (*failing, bridge)
+    return failing_services(outcomes)
 
 
 # meiva:note

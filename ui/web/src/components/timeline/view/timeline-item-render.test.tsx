@@ -292,7 +292,7 @@ describe("toggle chip: summary on expanded items", () => {
 });
 
 describe("ItemView: inbound_chat source-driven rendering", () => {
-  it("source='agent:5' → renders secondary CardHeader 'Agent 5'", () => {
+  it("source='agent:5' → renders secondary CardHeader 'Message from Agent 5'", () => {
     render(
       <TimelineView
         items={[
@@ -305,7 +305,7 @@ describe("ItemView: inbound_chat source-driven rendering", () => {
       />,
     );
     revealCollapsedCards();
-    expect(screen.getByText("Agent 5")).toBeTruthy();
+    expect(screen.getByText("Message from Agent 5")).toBeTruthy();
     expect(screen.getByText("from agent 5")).toBeTruthy();
     expect(screen.queryByTestId("user-message-bubble")).toBeNull();
   });

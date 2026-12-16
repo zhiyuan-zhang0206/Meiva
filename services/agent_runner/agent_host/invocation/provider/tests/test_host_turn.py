@@ -83,6 +83,24 @@ async def test_owner_observes_only_the_opened_claude_session(config: HostHarness
     assert (event.rate_limit_type, event.utilization) == ("seven_day", 0.25)
 
 
+async def test_host_observes_claude_unified_windows_via_sdk(config: HostHarnessConfig) -> None:
+    observed: list[RateLimitObserved] = []
+
+    async def collect(signal: RateLimitObserved) -> None:
+        observed.append(signal)
+
+    ready = replace(config, observe_claude_rate_limit=collect)
+    result = await _run(ready, "unified-key", "fixture unified quotas")
+    assert result.status == "completed" and result.session_id is not None
+    assert [
+        (event.session_id, event.rate_limit_type, event.utilization, event.resets_at, event.status)
+        for event in observed
+    ] == [
+        (result.session_id, "five_hour", 0.15, 1797800000, "allowed"),
+        (result.session_id, "seven_day", 1.0, 1797861600, "rejected"),
+    ]
+
+
 async def test_fresh_and_resume_use_the_same_record_in_separate_processes(
     config: HostHarnessConfig,
 ) -> None:

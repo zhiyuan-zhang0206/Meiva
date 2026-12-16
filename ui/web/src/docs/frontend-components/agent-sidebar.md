@@ -63,8 +63,8 @@ below:
 
 In archived Chat, the same popover reads the authenticated signed usage snapshot from
 `/api/status/usage`. Its seven windows end at the displayed snapshot time, and
-changing the window applies only to the open application. Above the token/cost grid,
-only `Agents with activity` is shown (`status-host-activity`). The cards distinguish an
+changing the window applies only to the open application. Inside the token/cost grid,
+`Active Agents` is shown (`status-host-activity`). The cards distinguish an
 observed zero from a missing metric. **Balances** reads configured subscription
 quotas through a separate authenticated Node route. It marks the last measured
 percentage stale at its freshness or reset deadline and shows missing readings
