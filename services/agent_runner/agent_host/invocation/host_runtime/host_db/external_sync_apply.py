@@ -6,6 +6,9 @@ import sqlite3
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from pydantic import TypeAdapter
+
+from base.api_contracts.user_delivery import StepItem
 from base.host.boundary.untyped import object_of
 
 
@@ -308,6 +311,29 @@ def _apply_external_chat_view(
     )
 
 
+_STEP_LIST_ADAPTER: TypeAdapter[list[StepItem]] = TypeAdapter(list[StepItem])
+
+
+def _apply_external_steps(
+    conn: sqlite3.Connection, *, payload: Mapping[str, object], updated_at: str
+) -> None:
+    agent_uuid = _req_str(payload, "agent_uuid")
+    steps_json = _json_str_field(payload, "steps_json", "[]")
+    _ = _STEP_LIST_ADAPTER.validate_json(steps_json)
+    row_updated = _opt_str(payload, "updated_at") or updated_at
+    _ = conn.execute(
+        """
+        INSERT INTO external_agent_steps (agent_uuid, steps_json, updated_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT(agent_uuid) DO UPDATE SET
+            steps_json = excluded.steps_json,
+            updated_at = excluded.updated_at
+        WHERE excluded.updated_at >= external_agent_steps.updated_at
+        """,
+        (agent_uuid, steps_json, row_updated),
+    )
+
+
 def apply_external_sync_event(
     conn: sqlite3.Connection,
     *,
@@ -336,5 +362,8 @@ def apply_external_sync_event(
         return True
     if kind == "external_work_step":
         _apply_external_work_step(conn, payload=payload, updated_at=updated_at)
+        return True
+    if kind == "external_steps":
+        _apply_external_steps(conn, payload=payload, updated_at=updated_at)
         return True
     return False

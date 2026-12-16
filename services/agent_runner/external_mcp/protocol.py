@@ -16,6 +16,7 @@ from ._validation import (
     McpEventParams,
     validate_ask_questions,
     validate_relative_memory_path,
+    validate_set_steps,
     validate_work_steps,
 )
 from .webhooks import CallbackEndpointError, EventHub, safe_url_host, validate_webhook_url
@@ -39,6 +40,7 @@ _SELF_SCOPED_TOOLS: Final[frozenset[str]] = frozenset(
         "ask",
         "close_question",
         "list_open_questions",
+        "set_steps",
         "report_work_steps",
     }
 )
@@ -82,6 +84,10 @@ class ClusterMcpBackend(Protocol):
     async def close_question(self, agent_uuid: str, question_id: int) -> dict[str, object]: ...
 
     async def list_open_questions(self, agent_uuid: str) -> list[dict[str, object]]: ...
+
+    async def set_steps(
+        self, agent_uuid: str, steps: Sequence[Mapping[str, object]]
+    ) -> dict[str, object]: ...
 
     async def report_work_steps(
         self,
@@ -372,6 +378,8 @@ class McpService:
                 "agent_uuid": caller_uuid,
                 "questions": await self.backend.list_open_questions(caller_uuid),
             }
+        if name == "set_steps":
+            return await self.backend.set_steps(caller_uuid, validate_set_steps(args))
         return await self._report_work_steps(caller_uuid, args)
 
     async def _report_work_steps(

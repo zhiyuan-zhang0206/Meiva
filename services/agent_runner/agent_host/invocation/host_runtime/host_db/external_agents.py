@@ -7,14 +7,17 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TypeGuard
 
+from base.agents.to_user.steps.model import AgentSteps
 from base.api_contracts.ask import AnswerQuestions, AskBatch, AskResult
 from base.api_contracts.live_chat import ChatViewState, ChatViewWrite
+from base.api_contracts.user_delivery import AgentStepsSnapshot, StepItemIn
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of, object_sequence
 
 from . import (
     external_displays,
     external_questions,
+    external_steps,
     external_subscriptions,
     external_work_steps,
 )
@@ -755,3 +758,23 @@ class ExternalAgentStore:
         self, conn: sqlite3.Connection, agent_uuid: str, *, turn_key: str | None = None
     ) -> list[ExternalWorkStepItem]:
         return external_work_steps.list_work_steps(conn, agent_uuid, turn_key=turn_key)
+
+    def read_steps(self, conn: sqlite3.Connection, agent_uuid: str) -> AgentSteps:
+        return external_steps.read_external_steps(conn, agent_uuid)
+
+    def write_steps(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        agent_uuid: str,
+        items: Sequence[StepItemIn],
+        now: datetime,
+        max_visible_items: int = 6,
+    ) -> AgentStepsSnapshot:
+        return external_steps.write_external_steps(
+            conn,
+            agent_uuid=agent_uuid,
+            items=items,
+            now=now,
+            max_visible_items=max_visible_items,
+        )

@@ -242,6 +242,9 @@ class McpStreamableClient:
             args["operation_key"] = operation_key
         return await self.call_tool("ask", args)
 
+    async def set_steps(self, steps: Sequence[Mapping[str, object]]) -> dict[str, object]:
+        return await self.call_tool("set_steps", {"steps": [dict(s) for s in steps]})
+
     async def report_work_steps(
         self,
         steps: Sequence[Mapping[str, object]],

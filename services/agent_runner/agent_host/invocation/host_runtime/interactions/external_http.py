@@ -717,9 +717,12 @@ async def handle_external_http_action(
         return await _handle_question_action(bridge, ext, agent_uuid, action, raw)
 
     if action == "steps":
-        return operator_json(
-            200, AgentStepsSnapshot(steps=[], updated_at=None).model_dump(mode="json")
-        )
+
+        def read_steps() -> AgentStepsSnapshot:
+            with bridge.open_db(read_only=True) as conn:
+                return bridge.store.read_steps(conn, ext.uuid).to_snapshot()
+
+        return operator_json(200, (await asyncio.to_thread(read_steps)).model_dump(mode="json"))
 
     return operator_json(404, {"error": f"action {action!r} is not supported for external agents"})
 

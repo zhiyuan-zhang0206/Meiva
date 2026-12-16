@@ -189,7 +189,7 @@ def _provider_environment(config: HostHarnessConfig) -> dict[str, str]:
     return environ
 
 
-def _provider_instructions(
+def provider_instructions(
     tools: HostToolLaunch | None,
     *,
     live_reply: bool = False,
@@ -235,7 +235,7 @@ def _provider_instructions(
 def _agy_sdk_input(
     entry: HarnessInput, tools: HostToolLaunch | None, *, display_to_user: bool = True
 ) -> HarnessInput:
-    instructions = _provider_instructions(tools, display_to_user=display_to_user)
+    instructions = provider_instructions(tools, display_to_user=display_to_user)
     if instructions is None:
         return entry
     return entry.with_lead_text(lambda text: f"{instructions}\n\n{text}")
@@ -260,7 +260,7 @@ def _claude(
         allowed_tools=_MANAGED_CLAUDE_WORK_TOOLS if approve_work_tools else (),
         new_session_id=fresh,
         local_mcp=None,
-        system_prompt_append=_provider_instructions(
+        system_prompt_append=provider_instructions(
             config.tools, live_reply=live_reply, display_to_user=config.display_to_user
         ),
     )
@@ -279,7 +279,7 @@ def open_host_codex_session(
     environ["CODEX_HOME"] = str(config.provider_home)
     full_access = config.harness_skip_permissions
     settings = CodexConfig(
-        developer_instructions=_provider_instructions(
+        developer_instructions=provider_instructions(
             config.tools, live_reply=live_reply, display_to_user=config.display_to_user
         ),
         cwd=config.workspace,
@@ -593,6 +593,7 @@ async def run_host_turn(
                 work=work,
                 steering=steering,
                 on_session=on_session,
+                display_to_user=config.display_to_user,
             )
         case Harness.ANTIGRAVITY:
             return await _run_session(
@@ -605,6 +606,7 @@ async def run_host_turn(
                 work=work,
                 steering=steering,
                 on_session=on_session,
+                display_to_user=config.display_to_user,
             )
         case _:
             return HostHarnessOutcome("not_submitted", resume, "unsupported owner harness")
@@ -656,6 +658,7 @@ async def _run_claude(
         observe_claude_rate_limit=config.observe_claude_rate_limit,
         steering=steering,
         on_session=on_session,
+        display_to_user=config.display_to_user,
     )
     return replace(
         outcome,
@@ -677,6 +680,7 @@ async def _run_session(
     observe_claude_rate_limit: ClaudeRateLimitObserver | None = None,
     steering: ProviderChatSteering | None = None,
     on_session: Callable[[BackgroundWorkReporting], AbstractContextManager[None]] | None = None,
+    display_to_user: bool = True,
 ) -> HostHarnessOutcome:
     observed = ObservedHostTurn(drafts=drafts, work=work, steering=steering)
     submitted = False
@@ -689,7 +693,11 @@ async def _run_session(
         if tools is not None:
             registrations.enter_context(tools.register(session.cli_pid))
         submitted = True
-        return _agy_sdk_input(entry, tools) if isinstance(session, AgySession) else entry
+        return (
+            _agy_sdk_input(entry, tools, display_to_user=display_to_user)
+            if isinstance(session, AgySession)
+            else entry
+        )
 
     try:
         await session.start(resume=resume)

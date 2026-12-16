@@ -33,6 +33,7 @@ from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostHarnessConfig,
     HostToolLaunch,
     open_host_codex_session,
+    provider_instructions,
 )
 
 _T0 = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
@@ -103,6 +104,29 @@ def test_provider_instructions_advertise_set_steps_only_when_enabled(tmp_path: P
     )
     assert "meiva.ui.set_steps" not in hidden_instructions
     assert USER_MESSAGE_STEPS_REMINDER not in hidden_instructions
+
+
+def test_provider_instructions_advertise_set_steps_without_native_bridging(tmp_path: Path) -> None:
+    disabled = HostToolLaunch(
+        tmp_path / "sdk.sock", Path(sys.executable), lambda _: nullcontext(), may_set_steps=False
+    )
+    enabled = HostToolLaunch(
+        tmp_path / "sdk.sock", Path(sys.executable), lambda _: nullcontext(), may_set_steps=True
+    )
+    # Provider instructions (used by Claude Code, Codex, and Antigravity) advertise only
+    # meiva.ui.set_steps when enabled and visible, never native TodoWrite/update_steps bridging.
+    inst_enabled = provider_instructions(enabled, display_to_user=True) or ""
+    assert "meiva.ui.set_steps" in inst_enabled
+    assert USER_MESSAGE_STEPS_REMINDER in inst_enabled
+    assert "TodoWrite" not in inst_enabled and "update_steps" not in inst_enabled
+
+    inst_disabled = provider_instructions(disabled, display_to_user=True) or ""
+    assert "meiva.ui.set_steps" not in inst_disabled
+    assert USER_MESSAGE_STEPS_REMINDER not in inst_disabled
+
+    inst_hidden = provider_instructions(enabled, display_to_user=False) or ""
+    assert "meiva.ui.set_steps" not in inst_hidden
+    assert USER_MESSAGE_STEPS_REMINDER not in inst_hidden
 
 
 async def test_owner_harness_prepare_input_injects_steps_reminders_and_context(
@@ -186,6 +210,22 @@ async def test_owner_harness_prepare_input_injects_steps_reminders_and_context(
     prompt_peer = await adapter._prepare_input(peer_req, visible_cfg, fresh_session=False)
     assert USER_MESSAGE_STEPS_REMINDER not in prompt_peer.text
     assert STEPS_COMPACT_REMINDER not in prompt_peer.text
+
+    disabled_tools = HostToolLaunch(
+        home / "sdk.sock", Path(sys.executable), lambda _: nullcontext(), may_set_steps=False
+    )
+    disabled_cfg = HostHarnessConfig(
+        Harness.CLAUDE_CODE,
+        home,
+        {"HOME": str(home)},
+        Path(sys.executable),
+        home,
+        tools=disabled_tools,
+        display_to_user=True,
+    )
+    prompt_disabled = await adapter._prepare_input(user_req, disabled_cfg, fresh_session=True)
+    assert "Audit routes" not in prompt_disabled.text
+    assert STEPS_COMPACT_REMINDER not in prompt_disabled.text
 
 
 def test_schedule_work_reads_active_claude_and_codex_sessions(tmp_path: Path) -> None:

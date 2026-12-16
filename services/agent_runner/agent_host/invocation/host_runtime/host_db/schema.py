@@ -6,7 +6,7 @@ from typing import Final, TypeGuard
 from base.db.sqlite.agent_migration import migrate_host_db_legacy_owner_schema
 from base.host.boundary.untyped import object_sequence
 
-HOST_SCHEMA_VERSION: Final[int] = 10
+HOST_SCHEMA_VERSION: Final[int] = 11
 
 _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
     """
@@ -400,6 +400,13 @@ _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
         response_json TEXT NOT NULL,
         created_at TEXT NOT NULL,
         PRIMARY KEY (agent_uuid, operation_key)
+    ) STRICT
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS external_agent_steps (
+        agent_uuid TEXT PRIMARY KEY,
+        steps_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
     ) STRICT
     """,
 )

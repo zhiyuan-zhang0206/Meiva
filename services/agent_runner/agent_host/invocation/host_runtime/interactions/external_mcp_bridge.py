@@ -16,6 +16,7 @@ from fastapi import APIRouter
 from base.agents.incarnation.host_sdk import AgentDirectoryRow
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.ask import parse_ask_items
+from base.api_contracts.user_delivery import parse_steps_items
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
@@ -457,6 +458,27 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
                 ]
 
         return await asyncio.to_thread(run)
+
+    async def set_steps(
+        self, agent_uuid: str, steps: Sequence[Mapping[str, object]]
+    ) -> dict[str, object]:
+        parsed = parse_steps_items(list(steps))
+
+        def run() -> tuple[str, dict[str, object]]:
+            with self.open_db() as conn:
+                ext = self._get_ext(conn, agent_uuid)
+                snap = self.store.write_steps(
+                    conn, agent_uuid=ext.uuid, items=parsed, now=self.clock()
+                )
+            return ext.uuid, {
+                "agent_alias": ext.alias,
+                "agent_uuid": ext.uuid,
+                **snap.model_dump(mode="json"),
+            }
+
+        ext_uuid, payload = await asyncio.to_thread(run)
+        self._notify_watch(ext_uuid)
+        return payload
 
     async def report_work_steps(
         self,

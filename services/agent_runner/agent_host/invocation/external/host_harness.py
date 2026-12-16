@@ -256,7 +256,11 @@ class HostHarnessAdapter:
         files = inbound_attachments(inbound.payload_json)
         images = await self._inline_images(request, config.harness, files)
         steps_context: str | None = None
-        if (handoff is not None or fresh_session) and config.display_to_user:
+        if (
+            (handoff is not None or fresh_session)
+            and config.display_to_user
+            and (config.tools is None or config.tools.may_set_steps)
+        ):
             steps = await asyncio.to_thread(self._read_steps, inbound.receipt.agent)
             if rendered := steps_context_text(steps):
                 steps_context = f"{rendered}\n\n{STEPS_COMPACT_REMINDER}"

@@ -247,7 +247,7 @@ def test_v9_to_v10_migrates_owner_number_tables_and_schedule_generations(tmp_pat
     db_path = state_dir / "host.db"
     _seed_v9_host_db(db_path)
 
-    assert HOST_SCHEMA_VERSION == 10
+    assert HOST_SCHEMA_VERSION == 11
     _ = ensure_host_db(state_dir, applied_at="2026-12-15T12:00:00Z")
     _ = ensure_host_db(state_dir, applied_at="2026-12-15T12:05:00Z")
 
@@ -288,7 +288,7 @@ def test_v9_to_v10_migrates_owner_number_tables_and_schedule_generations(tmp_pat
         assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
         assert conn.execute(
             "SELECT version FROM schema_migrations ORDER BY version"
-        ).fetchall() == [(9,), (10,)]
+        ).fetchall() == [(9,), (HOST_SCHEMA_VERSION,)]
 
 
 def test_ensure_host_db_migrates_legacy_schedule_tables_and_triggers(
