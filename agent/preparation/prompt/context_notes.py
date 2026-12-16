@@ -11,7 +11,6 @@ from langchain_core.messages import HumanMessage
 
 from agent.messages import NoteTag, system_note_message
 from base.agents.context import MeivaContext
-from base.agents.messages.delivery.retry_io import retryable_database_error
 from base.agents.messages.reply_intent import delivery_disabled_entries
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.to_user import (
@@ -37,7 +36,6 @@ from .note_text import (
     Workspace,
     agent_id_text,
     exec_timeout_text,
-    label_from_row,
     machine_name_text,
     timezone_text,
     workspace_display,
@@ -187,25 +185,13 @@ def sdk_expand_note(ctx: MeivaContext) -> HumanMessage | None:
     )
 
 
-_LABEL_QUERY_ATTEMPTS = 3
-
-
 def own_label(ctx: MeivaContext, agent_id: int) -> str | None:
     if ctx.native_owner_prompt is not None:
         if ctx.require_identity().agent_id != agent_id:
             raise ValueError("Native owner label belongs to a different agent")
         return ctx.native_owner_prompt.label
 
-    for attempt in range(1, _LABEL_QUERY_ATTEMPTS + 1):
-        try:
-            with ctx.sql.cursor() as cur:
-                cur.execute("SELECT label FROM agents WHERE id=%s", (agent_id,))
-                return label_from_row(cur.fetchone())
-        except Exception as exc:
-            if attempt >= _LABEL_QUERY_ATTEMPTS or not retryable_database_error(exc):
-                raise
-            ctx.sql.close()
-    raise AssertionError("unreachable")
+    return None
 
 
 def machine_clause(ctx: MeivaContext) -> str | None:

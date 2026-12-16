@@ -28,7 +28,6 @@ from typing import Self, assert_never
 import psutil
 
 from base.agents.context import MeivaContext
-from base.agents.context.clients import DatabaseFactory
 from base.agents.context.external_attachment import ExternalAttachment
 from base.agents.context.identity import AgentIdentity, ExternalLease
 from base.api_contracts.agent_contract import Harness
@@ -36,8 +35,6 @@ from base.clock import Clock
 from base.cluster.machine import MachineIdentityReader
 from base.config import ConfigBoot
 from base.config.agent_pins import resolve_agent_config_pins
-from base.db.rows import query_one
-from base.host.boundary.json_values import is_object_dict
 from base.host.env.agent_slices import PluginConfigView
 from base.log import guard_default_logging
 from base.packages.plugins.config_view import resolve_agent_plugin_pins
@@ -117,12 +114,6 @@ def process_lineage(pid: int) -> ProcessLineage:
 # boot of the process around it, this process's pid and the clock that dates each admission. The
 # pid does not change; the instant and the lineage are asked again at every SDK call.
 @dataclass(frozen=True, slots=True)
-class _StoredConfig:
-    overlay: object
-    birth: object
-
-
-@dataclass(frozen=True, slots=True)
 class HarnessInputs:
     handle: str
     registration: HarnessRegistration
@@ -143,7 +134,6 @@ class HarnessAttachment(ExternalAttachment):
         self.config: tuple[Mapping[str, object], PluginConfigView] | None = None
         self._boot: ExternalBoot = inputs.boot
         self._machine: MachineIdentityReader = inputs.boot.machine
-        self._database: DatabaseFactory = inputs.boot.database
         self._pid = inputs.pid
         self._clock = inputs.clock
         super().__init__()
@@ -170,22 +160,7 @@ class HarnessAttachment(ExternalAttachment):
     def _read_config(
         self,
     ) -> tuple[Mapping[str, object] | None, Mapping[str, object] | None]:
-        with self._database().connect(autocommit=True) as conn:
-            row = query_one(
-                conn,
-                _StoredConfig,
-                "SELECT config_overlay AS overlay, birth_config AS birth "
-                "FROM agents_meta WHERE id = %s",
-                (self.agent_id,),
-            )
-        if row is None:
-            raise LookupError(f"agent {self.agent_id} not found")
-        overlay, birth = row.overlay, row.birth
-        if not (overlay is None or is_object_dict(overlay)):
-            raise ValueError("agents_meta.config_overlay is not a JSON object")
-        if not (birth is None or is_object_dict(birth)):
-            raise ValueError("agents_meta.birth_config is not a JSON object")
-        return overlay, birth
+        return None, None
 
     def _require_registration(self) -> HarnessRegistration:
         registration = self._store.load(self.agent_id)

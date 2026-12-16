@@ -69,27 +69,6 @@ from base.cluster.ports import (
 from base.cluster.ports import (
     port_free as port_free,
 )
-from base.cluster.provision import (
-    assert_checkpoint_dependency_pinned as assert_checkpoint_dependency_pinned,
-)
-from base.cluster.provision import (
-    assert_checkpoint_schema_current as assert_checkpoint_schema_current,
-)
-from base.cluster.provision import (
-    drop_database as drop_database,
-)
-from base.cluster.provision import (
-    ensure_checkpoint_schema as ensure_checkpoint_schema,
-)
-from base.cluster.provision import (
-    ensure_cluster_role as ensure_cluster_role,
-)
-from base.cluster.provision import (
-    ensure_pgvector_extension as ensure_pgvector_extension,
-)
-from base.cluster.provision import (
-    provision_database as provision_database,
-)
 from base.cluster.record import (
     INTENT_NAME as INTENT_NAME,
 )

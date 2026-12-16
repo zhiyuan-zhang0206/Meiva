@@ -28,7 +28,6 @@ from typing import assert_never
 from base.agents.context import MeivaContext, deferred_event_bus
 from base.agents.context.clients import (
     ClientSet,
-    DatabaseFactory,
     GatewayHandle,
 )
 from base.agents.context.gateway_client.transport import GatewayTransportInputs
@@ -124,7 +123,6 @@ def process_clients(
     *,
     config: ConfigBoot,
     machine: MachineIdentityReader,
-    database: DatabaseFactory | None = None,
     gateway_url: str | Callable[[], str],
     home: Path | None = None,
     rng: random.SystemRandom | None = None,
@@ -156,7 +154,6 @@ def process_clients(
 
     return ClientSet(
         gateway_url=gateway_url,
-        database=database,
         pipeline_factory=pipeline,
         gateway=lambda url: _gateway(url, config=config),
         factories={
@@ -176,7 +173,6 @@ def process_clients(
 def clients_over(
     config: ConfigBoot,
     machine: MachineIdentityReader,
-    database: DatabaseFactory | None = None,
     *,
     home: Path | None = None,
     rng: random.SystemRandom | None = None,
@@ -184,7 +180,6 @@ def clients_over(
     return process_clients(
         config=config,
         machine=machine,
-        database=database,
         gateway_url=gateway_endpoint(config),
         home=home,
         rng=rng,

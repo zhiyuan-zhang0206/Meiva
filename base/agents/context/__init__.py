@@ -48,7 +48,7 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, Self
 
-from base.agents.context.clients import ClientSet, LazyConnection
+from base.agents.context.clients import ClientSet
 from base.agents.context.identity import AgentIdentity
 from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
@@ -417,16 +417,6 @@ class MeivaContext:
         if self.operation_ids is not None:
             return str(self.operation_ids.next_uid())
         return str(new_uuid(self.require_rng()))
-
-    @property
-    def sql(self) -> LazyConnection:
-        """The cluster database as one autocommit connection."""
-        return self.clients.sql
-
-    @property
-    def redis(self) -> LazyConnection:
-        """The cluster Redis client."""
-        return self.clients.redis
 
     @property
     def gateway(self) -> httpx.Client:
