@@ -2,8 +2,8 @@
 
 Serializes desktop actions through `PermissionsHelper.app` (`helper_client`) with
 physical-pixel Retina scaling, Vision OCR (`find_text`, `click_text`, `snapshot`),
-screen ownership leases (`session.py`), and auditing (PostgreSQL or local `0600`
-SQLite `<home>/state/computer-audit.sqlite3` in PG-free `--home` mode).
+screen ownership leases (`session.py`), and auditing (local `0600`
+SQLite `<home>/state/computer-audit.sqlite3`).
 
 Run: `.venv/bin/python -m services.desktop.computer.mcp_daemon [--home <node-home>]`
 """
@@ -29,16 +29,11 @@ from pydantic import TypeAdapter
 
 from base.clock import SYSTEM_TIMERS, Clock, Timers
 from base.clock.configuration import clock_config_from_boot
-from base.cluster.dataplane.direct_url import ClusterDirectUrl
-from base.cluster.machine import GatewayAccess, MachineNameMissing
-from base.cluster.machine.boot import gateway_access_from_boot
+from base.cluster.machine import MachineNameMissing
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.config import CONFIG_FETCH_ENV, ConfigBoot, settings
-from base.db import Database
-from base.db.code_version_gate import ProcessDbGate
 from base.host.boundary.json_values import is_object_dict
 from base.host.env.agent_env import MEIVA_HOME_ENV
-from base.host.exit_codes import hard_exit
 from base.host.permissions_helper.client import PermissionsHelperError
 from base.host.remote_hosts import (
     RemoteHostConfig,
@@ -49,13 +44,12 @@ from base.host.remote_hosts import (
 from base.host.system.hostport import Host
 from base.host.system.probes import permissions_helper_incapability
 from base.log import logger
-from base.native_process.code_version import CodeVersion
 from base.native_process.loaded_commit import LoadedCommit
 from base.paths import computer_mcp_socket, ensure_mcp_socket_parent, meiva_home
 from base.sessions.helperproc import helper_client
 from base.telemetry import build_pipeline
 from base.telemetry.process_logging import init_gateway_process
-from services.desktop.remote import ClusterToolCaller, RemoteTransportRouter
+from services.desktop.remote import RemoteTransportRouter
 
 from . import session
 from .config import (
@@ -210,41 +204,33 @@ class ComputerMcpDaemon(session.LocalTargetMixin):
     def __init__(
         self,
         config: ComputerUseConfig,
-        db: Database | None,
         sock: str,
         *,
         helper: DesktopHelper | None,
         clock: Clock,
         home: Path,
         local_machine: str | None = None,
-        gateway_access: GatewayAccess | None = None,
         user_home: Path | None = None,
         remote_helper_factory: Callable[[RemoteHostConfig, int | None], DesktopHelper]
         | None = None,
-        cluster_tool_caller: ClusterToolCaller | None = None,
         source_sha: str | None = None,
         audit_store: SqliteAuditStore | None = None,
         darwin_sqlite: bool = False,
     ) -> None:
         self._source_sha = source_sha
-        self._db, self._helper, self._clock, self._home, self._sock = db, helper, clock, home, sock
+        self._helper, self._clock, self._home, self._sock = helper, clock, home, sock
         self._audit_store: SqliteAuditStore | None = (
             audit_store
             if audit_store is not None
-            else (
-                SqliteAuditStore(audit_db_path(home), darwin=darwin_sqlite) if db is None else None
-            )
+            else SqliteAuditStore(audit_db_path(home), darwin=darwin_sqlite)
         )
         self._router: RemoteTransportRouter[DesktopHelper] = RemoteTransportRouter(
-            db=db,
             clock=clock,
             home=home,
             local_machine=local_machine,
-            gateway_access=gateway_access,
             user_home=user_home,
             lease_s=config.computer_use_lease_s,
             remote_helper_factory=remote_helper_factory,
-            cluster_tool_caller=cluster_tool_caller,
         )
         self._targets = session.TargetSessionRegistry(config, timers=clock)
         # Phase 2 audit envelope: task_id -> computer_session_start/end.
@@ -257,13 +243,9 @@ class ComputerMcpDaemon(session.LocalTargetMixin):
         return self._targets.state_for(target_uri)
 
     def close(self) -> None:
-        self._targets.cancel_all_reminders()
         self._router.close()
         if self._audit_store is not None:
             self._audit_store.close()
-
-    async def run_reminder_loop(self, stop: asyncio.Event) -> None:
-        await self._targets.run_reminder_loop(stop, db=self._db, now_fn=self._clock.now)
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
@@ -348,10 +330,6 @@ class ComputerMcpDaemon(session.LocalTargetMixin):
                 target_host=str(raw_host or "local"),
             )
         tool_args = {k: v for k, v in args.items() if k != "host"}
-        if target.kind == "meiva":
-            return await self._call_cluster_tool(
-                target.name, target.canonical_uri, tool, tool_args, agent_id, req_id
-            )
         state = self._targets.state_for(target.canonical_uri)
         if tool == "acquire_control":
             return await self._acquire_control(agent_id, tool_args, req_id, target, state)
@@ -391,7 +369,6 @@ class ComputerMcpDaemon(session.LocalTargetMixin):
     ) -> Response:
         outcome, error, body = verdict
         session.emit_computer_action(
-            self._db,
             agent_id,
             tool,
             args,
@@ -434,17 +411,14 @@ class ComputerMcpDaemon(session.LocalTargetMixin):
             await asyncio.to_thread(run_sync) if is_ssh else run_sync()
         )
         if aborted:
-            state.cancel_reminder()
             _ = await state.screen.release(None)
             state.mouse_holder = None
         elif newly_acquired and agent_id is not None and (helper is None or (is_ssh and error)):
-            state.cancel_reminder()
             _ = await state.screen.release(agent_id)
         elif agent_id is not None and helper is not None:
             now_dt = self._clock.now()
             session.note_task_session(
                 self._task_sessions,
-                self._db,
                 agent_id,
                 tool,
                 tool_args,
@@ -465,31 +439,6 @@ class ComputerMcpDaemon(session.LocalTargetMixin):
             target_host=target.canonical_uri,
             helper=None if is_ssh else helper,
             app_name=app_name,
-        )
-
-    async def _call_cluster_tool(
-        self,
-        machine: str,
-        target_uri: str,
-        tool: str,
-        tool_args: dict[str, object],
-        agent_id: int | None,
-        req_id: int,
-    ) -> Response:
-        outcome, error, result = "ok", None, None
-        try:
-            result = await asyncio.to_thread(
-                self._router.call_cluster_peer,
-                machine,
-                tool=tool,
-                args=tool_args,
-                agent_id=agent_id,
-                stamp=snapshot_stamp(self._clock.now()),
-            )
-        except Exception as exc:
-            outcome, error = "error", f"{type(exc).__name__}: {exc}"
-        return self._audit_reply(
-            req_id, agent_id, tool, tool_args, (outcome, error, result), target_host=target_uri
         )
 
     async def _acquire_control(
@@ -603,12 +552,10 @@ def tracked_client(
 async def run(
     sock: str,
     *,
-    database: Callable[[], Database | None] | None = None,
     helper: DesktopHelper | None,
     clock: Clock,
     home: Path,
     local_machine: str | None = None,
-    gateway_access: GatewayAccess | None = None,
     user_home: Path | None = None,
     source_sha: str | None = None,
     config: ComputerUseConfig | None = None,
@@ -618,13 +565,11 @@ async def run(
     resolved_config = computer_use_config() if config is None else config
     daemon = ComputerMcpDaemon(
         resolved_config,
-        None if database is None else database(),
         sock,
         helper=helper,
         clock=clock,
         home=home,
         local_machine=local_machine,
-        gateway_access=gateway_access,
         user_home=user_home,
         source_sha=source_sha,
         audit_store=audit_store,
@@ -648,7 +593,6 @@ async def run(
             asyncio.get_running_loop(), resolved_config.computer_use_loop_stall_s, timers=clock
         )
         stop = asyncio.Event()
-        reminder_task = clients.create_task(daemon.run_reminder_loop(stop))
         for sig in (signal.SIGTERM, signal.SIGINT):
             with suppress(NotImplementedError):
                 asyncio.get_running_loop().add_signal_handler(sig, stop.set)
@@ -656,7 +600,6 @@ async def run(
             await stop.wait()
         finally:
             stop.set()
-            _ = reminder_task.cancel()
             watchdog.stop()
             server.close()
             try:
@@ -672,27 +615,6 @@ async def run(
             with suppress(OSError):
                 path.unlink()
             logger.info("[computer-mcp] shutting down")
-
-
-@dataclass(frozen=True)
-class DaemonEntry:
-    image: LoadedCommit
-    machine: ConfiguredMachineIdentity
-    gate: ProcessDbGate
-    direct_url: ClusterDirectUrl
-
-
-def prepare_entry(image: LoadedCommit, machine_config: ConfigBoot, *, home: Path) -> DaemonEntry:
-    machine = ConfiguredMachineIdentity(machine_config)
-    gate = ProcessDbGate(
-        version=CodeVersion(image).get, process="computer-mcp", end_process=hard_exit
-    )
-    return DaemonEntry(
-        image=image,
-        machine=machine,
-        gate=gate,
-        direct_url=ClusterDirectUrl(machine.host, home=home),
-    )
 
 
 @dataclass(frozen=True)
@@ -712,22 +634,18 @@ def parse_args(argv: Sequence[str] | None = None) -> ComputerMcpArgs:
     )
 
 
-def _boot_config(home: Path | None) -> tuple[ConfigBoot, Path, bool]:
+def _boot_config(home: Path | None) -> tuple[ConfigBoot, Path]:
     if home is not None:
         resolved = home.expanduser().resolve()
         env = {**os.environ, MEIVA_HOME_ENV: str(resolved), CONFIG_FETCH_ENV: "skip"}
         config = ConfigBoot(environment=env)
         config.boot()
-        return config, resolved, True
+        return config, resolved
     env = dict(os.environ)
-    pg_free = not env.get("MEIVA_DB_URL")
-    if pg_free and CONFIG_FETCH_ENV not in env:
-        env[CONFIG_FETCH_ENV] = "skip"
-        config = ConfigBoot(environment=env)
-    else:
-        config = ConfigBoot()
+    _ = env.setdefault(CONFIG_FETCH_ENV, "skip")
+    config = ConfigBoot(environment=env)
     config.boot()
-    return config, meiva_home().resolve(), pg_free
+    return config, meiva_home().resolve()
 
 
 def _safe_machine_name(machine: ConfiguredMachineIdentity) -> str:
@@ -740,14 +658,8 @@ def _safe_machine_name(machine: ConfiguredMachineIdentity) -> str:
 def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     image = LoadedCommit.capture()
-    machine_config, process_home, pg_free = _boot_config(args.home)
+    machine_config, process_home = _boot_config(args.home)
     machine = ConfiguredMachineIdentity(machine_config)
-    database: Callable[[], Database | None] | None
-    if pg_free:
-        database = None
-    else:
-        entry = prepare_entry(image, machine_config, home=process_home)
-        database = lambda: Database.from_settings(gate=entry.gate, direct_url=entry.direct_url)  # noqa: E731
     clock = Clock(clock_config_from_boot(machine_config), timers=SYSTEM_TIMERS)
     pipeline = build_pipeline(
         machine=machine,
@@ -777,12 +689,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     asyncio.run(
         run(
             sock,
-            database=database,
             helper=local_helper,
             clock=clock,
             home=process_home,
             local_machine=_safe_machine_name(machine),
-            gateway_access=gateway_access_from_boot(machine_config),
             user_home=Path.home(),
             source_sha=image.sha,
             config=from_daemon_settings(machine_config.view.daemon),

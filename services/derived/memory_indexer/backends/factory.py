@@ -25,28 +25,25 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from base.db import Database
 from services.derived.memory_indexer.backends.base import MemorySearchBackend
 
 
-def _numpy_backend(
-    database: Database, dim: int, fingerprint: str, *, uri: str, readonly: bool
-) -> MemorySearchBackend:
+def _numpy_backend(dim: int, fingerprint: str, *, uri: str, readonly: bool) -> MemorySearchBackend:
     # meiva:note
     # NumPyBackend is a thin HTTP client — the vector space lives in the
-    # memory_search service process, so database/dim are accepted for the
+    # memory_search service process, so dim is accepted for the
     # uniform factory signature only. The fingerprint guards every HTTP operation.
     from services.derived.memory_indexer.backends.numpy import NumPyBackend
 
-    del database, dim
+    del dim
     return NumPyBackend(uri=uri, fingerprint=fingerprint, readonly=readonly)
 
 
 # meiva:note
-# Uniform constructor shape `(database, dim, fingerprint, uri, readonly)`.
-BACKENDS: dict[str, Callable[[Database, int, str, str, bool], MemorySearchBackend]] = {
-    "numpy": lambda database, dim, fingerprint, uri, readonly: _numpy_backend(
-        database, dim, fingerprint, uri=uri, readonly=readonly
+# Uniform constructor shape `(dim, fingerprint, uri, readonly)`.
+BACKENDS: dict[str, Callable[[int, str, str, bool], MemorySearchBackend]] = {
+    "numpy": lambda dim, fingerprint, uri, readonly: _numpy_backend(
+        dim, fingerprint, uri=uri, readonly=readonly
     ),
 }
 
@@ -59,7 +56,6 @@ BACKENDS: dict[str, Callable[[Database, int, str, str, bool], MemorySearchBacken
 def get_backend(
     name: str,
     *,
-    database: Database,
     dim: int,
     fingerprint: str,
     uri: str,
@@ -70,4 +66,4 @@ def get_backend(
     except KeyError:
         known = ", ".join(sorted(BACKENDS))
         raise ValueError(f"unknown memory search backend {name!r} (known: {known})") from None
-    return ctor(database, dim, fingerprint, uri, readonly)
+    return ctor(dim, fingerprint, uri, readonly)

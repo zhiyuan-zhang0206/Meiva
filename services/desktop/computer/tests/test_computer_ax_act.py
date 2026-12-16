@@ -14,7 +14,6 @@ from typing import Any, TypedDict
 import pytest
 
 from base.clock.tests.fakes import system_clock
-from base.db import Database
 from base.host.boundary.json_values import is_object_dict
 from base.host.permissions_helper.client import (
     AxNode,
@@ -182,17 +181,16 @@ def app() -> FakeAxApp:
 
 
 @pytest.fixture
-def audit_log(database: Database) -> AuditLog:
-    log = AuditLog(database)
+def audit_log() -> AuditLog:
+    log = AuditLog(meiva_home())
     log.clear()
     return log
 
 
 @pytest.fixture
-def daemon(database: Database, app: FakeAxApp) -> ComputerMcpDaemon:
+def daemon(app: FakeAxApp) -> ComputerMcpDaemon:
     return ComputerMcpDaemon(
         computer_use_config(),
-        database,
         sock="/nonexistent-test.sock",
         helper=app,
         clock=system_clock(),
@@ -455,10 +453,9 @@ async def test_a_failed_set_value_leaves_the_value_out_of_the_audit_too(
     assert TYPED_TEXT not in json.dumps(list(audit_log))
 
 
-async def test_ax_act_is_declared_with_its_required_arguments(database: Database) -> None:
+async def test_ax_act_is_declared_with_its_required_arguments() -> None:
     daemon = ComputerMcpDaemon(
         computer_use_config(),
-        database,
         sock="/nonexistent-test.sock",
         helper=FakeAxApp(),
         clock=system_clock(),

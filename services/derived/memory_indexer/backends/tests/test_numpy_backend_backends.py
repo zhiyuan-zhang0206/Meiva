@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import random
 
-from base.db import Database
-from base.db.code_version_gate import ProcessDbGate
 from base.host.env import port_lease
 from services.derived.memory_indexer.backends import probe
 
@@ -16,10 +14,9 @@ def _free_port() -> int:
     return port_lease.lease_ports(1, rng=random.SystemRandom())[0]
 
 
-def test_probe_numpy_unreachable_is_actionable(*, database_gate: ProcessDbGate) -> None:
+def test_probe_numpy_unreachable_is_actionable() -> None:
     result = probe.probe_backend(
         "numpy",
-        Database.from_settings(gate=database_gate),
         uri=f"http://127.0.0.1:{_free_port()}",
         fingerprint="test-space",
     )
@@ -28,9 +25,7 @@ def test_probe_numpy_unreachable_is_actionable(*, database_gate: ProcessDbGate) 
     assert "MEIVA_MEMORY_SEARCH_BACKEND=numpy" in (result.message or "")
 
 
-def test_probe_unknown_backend_is_fatal(*, database_gate: ProcessDbGate) -> None:
-    result = probe.probe_backend(
-        "qdrant", Database.from_settings(gate=database_gate), uri="http://127.0.0.1:1"
-    )
+def test_probe_unknown_backend_is_fatal() -> None:
+    result = probe.probe_backend("qdrant", uri="http://127.0.0.1:1")
     assert result.fatal
     assert "unknown memory search backend" in (result.message or "")

@@ -8,7 +8,6 @@ import pytest
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config import ConfigBoot
 from base.config.tests.configuration import data_plane_environment
-from base.db import Database
 from base.host.env import port_lease
 from base.native_process.loaded_commit import LoadedCommit
 from base.paths import meiva_home
@@ -25,7 +24,7 @@ def _free_port() -> int:
 
 
 async def test_run_unknown_provider_fails_before_health_server(
-    capsys: pytest.CaptureFixture[str], database: Database, tmp_path: Path
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     health_port = _free_port()
     boot = ConfigBoot(environment=data_plane_environment())
@@ -36,7 +35,6 @@ async def test_run_unknown_provider_fails_before_health_server(
         await daemon.run(
             runtime=tmp_path / "run",
             config=boot,
-            database=lambda: database,
             image=LoadedCommit(Path(), None),
             root=tmp_path / "memory",
             tuning=MemoryIndexerConfig(),

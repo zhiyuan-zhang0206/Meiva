@@ -4,7 +4,6 @@ from typing import Any
 
 import pytest
 
-from base.db.code_version_gate import ProcessDbGate
 from base.host.permissions_helper.client import PermissionsHelperError
 
 from ..slices import AuditLog
@@ -26,9 +25,9 @@ def _stops(fake_helper: FakeHelper) -> int:
 
 
 async def test_a_successful_release_ends_the_badge(
-    fake_helper: FakeHelper, audit_log: AuditLog, *, database_gate: ProcessDbGate
+    fake_helper: FakeHelper, audit_log: AuditLog
 ) -> None:
-    d = computer_daemon(database_gate=database_gate, helper=fake_helper)
+    d = computer_daemon(helper=fake_helper)
     assert (await call(d, "type_text", {"text": "hi"}))["ok"] is True
     assert _stops(fake_helper) == 0, "an action alone must not talk to the badge"
     released = await call(d, "release_control")
@@ -37,9 +36,9 @@ async def test_a_successful_release_ends_the_badge(
 
 
 async def test_a_refused_release_keeps_the_badge(
-    fake_helper: FakeHelper, audit_log: AuditLog, *, database_gate: ProcessDbGate
+    fake_helper: FakeHelper, audit_log: AuditLog
 ) -> None:
-    d = computer_daemon(database_gate=database_gate, helper=fake_helper)
+    d = computer_daemon(helper=fake_helper)
     assert (await call(d, "type_text", {"text": "hi"}))["ok"] is True
     refused = await call(d, "release_control", agent_id=8)
     assert refused["ok"] is False
@@ -60,11 +59,9 @@ async def test_a_failed_stop_is_logged_and_the_release_still_succeeds(
     loguru_records: list[dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
     failure: Exception,
-    *,
-    database_gate: ProcessDbGate,
 ) -> None:
     fake_helper.indicator_stop_error = failure
-    d = computer_daemon(database_gate=database_gate, helper=fake_helper)
+    d = computer_daemon(helper=fake_helper)
     assert (await call(d, "type_text", {"text": "hi"}))["ok"] is True
     released = await call(d, "release_control")
     assert released["ok"] is True

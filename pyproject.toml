@@ -354,7 +354,6 @@ check-typed-exception = true
 "meiva/sdk_surface/help.py" = ["TID251"]
 "meiva/sdk_surface/discovery.py" = ["TID251"]
 # An operator CLI: its report on stdout is the contract.
-"services/derived/memory_indexer/memory_search_reconcile.py" = ["T201"]
 # tests may import contextvars to exercise the propagation contracts
 "meiva/tests/test_turn_identity_meiva.py" = ["TID251"]
 "agent/graph/tests/test_turn_scoped_retry.py" = ["TID251"]
