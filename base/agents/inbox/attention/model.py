@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from zoneinfo import ZoneInfo
 
 __all__ = [
@@ -71,13 +71,13 @@ class Segment:
 class QuietHours:
     start_hour: int
     end_hour: int
-    timezone: str | None
+    timezone: str | tzinfo | None
 
     def __post_init__(self) -> None:
         for hour in (self.start_hour, self.end_hour):
             if not 0 <= hour <= 23:
                 raise ValueError(f"quiet hour must be within 0..23, got {hour}")
-        if self.timezone is not None:
+        if isinstance(self.timezone, str):
             _ = ZoneInfo(self.timezone)
 
     def label(self) -> str:
@@ -86,7 +86,7 @@ class QuietHours:
     def intervals(self, start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
         if self.timezone is None or self.start_hour == self.end_hour or end <= start:
             return []
-        zone = ZoneInfo(self.timezone)
+        zone = ZoneInfo(self.timezone) if isinstance(self.timezone, str) else self.timezone
         first = start.astimezone(zone).date() - timedelta(days=1)
         last = end.astimezone(zone).date()
         out: list[tuple[datetime, datetime]] = []

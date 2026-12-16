@@ -2,7 +2,7 @@ import asyncio
 import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
@@ -120,6 +120,7 @@ class LocalHostActivity:
     clock: Callable[[], datetime]
     host_db: Path | None = None
     mint_span_id: Callable[[], str] | None = None
+    system_timezone: str | tzinfo | None = None
     _available: bool = field(default=False, init=False)
     _attention: HostAttentionService = field(init=False, repr=False)
 
@@ -131,6 +132,7 @@ class LocalHostActivity:
             self.darwin,
             self.clock,
             self.mint_span_id,
+            default_timezone=self.system_timezone,
         )
 
     def initialize(self) -> None:
@@ -758,6 +760,7 @@ def prepare_usage_services(
     user_home: Path,
     list_agents: Callable[[], tuple[UUID, ...]],
     mint_span_id: Callable[[], str] | None = None,
+    system_timezone: str | tzinfo | None = None,
 ) -> HostUsageServices:
     births = {e.agent: facts for e in config.agents if (facts := e.managed_birth) is not None}
     activity = LocalHostActivity(
@@ -767,6 +770,7 @@ def prepare_usage_services(
         now,
         host_db=balances.host_db,
         mint_span_id=mint_span_id,
+        system_timezone=system_timezone,
     )
     activity.initialize()
     usage_ledger = build_usage_ledger(
