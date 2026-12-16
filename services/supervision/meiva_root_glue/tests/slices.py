@@ -115,9 +115,6 @@ def probe_config(**overrides: Any) -> ProbeConfig:
     base = ProbeConfig(
         home=Path("/unused"),
         helper_socket=Path("/unused/permissions-helper.sock"),
-        redis_url="redis://localhost:6380",
-        db_url="postgresql://localhost/meiva_main",
-        pgbouncer_enabled=False,
         gateway_health_url="http://127.0.0.1:8000/api/health",
         browser_cdp_port=9222,
         browser_profile=Path("/unused/chrome-profile"),

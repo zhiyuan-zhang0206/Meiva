@@ -27,17 +27,10 @@ fails, and root teardown preserves its primary and secondary errors.
 
 | Diagnostic | Registration | Evidence |
 |---|---|---|
-| `venv` | POSIX | This executing checkout's dependency metadata and isolated `-I -B` imports of Meiva, Pydantic, Psycopg, and FastAPI, a heavy import. Both legs share the check's deadline; no inherited PYTHONPATH or VIRTUAL_ENV. Missing uv is unavailable; a leg that expires, cannot start or is killed is INCONCLUSIVE; only a run that finished with a violation is DOWN. |
+| `venv` | POSIX | This executing checkout's dependency metadata and isolated `-I -B` imports of Meiva, Pydantic, and FastAPI, a heavy import. Both legs share the check's deadline; no inherited PYTHONPATH or VIRTUAL_ENV. Missing uv is unavailable; a leg that expires, cannot start or is killed is INCONCLUSIVE; only a run that finished with a violation is DOWN. |
 | `permissions-helper` | Every macOS root | Connected Unix peer and ping PID must match the live native parent of the root process, with birth/lineage rechecked after reply; failures retain launchd classification. One `permissions_helper_unhealthy` event per episode; no helper bootout, bootstrap, or upgrade. |
-| `redis-acl` | gateway with local data plane | Runtime-credential authenticated PING. No ACL writes or instance start. |
-| `pgbouncer` | gateway with local enabled pooler | Admin-console authentication and required public listener. It does not mistake a failed Postgres query for a dead pooler. No ensure or restart. |
 | `browser-reach` | selected root browser unit | Temporary browser fetch, contrasted with a host HTTP request. Failed host baseline or unusable CDP is unavailable; browser-only failure is DOWN. |
 | `lgtm-write-path` | selected root Loki unit | Unique Loki write/read probe. Failed and persistently throttled paths retain their registered events; no backend restart. |
-
-Redis and PgBouncer diagnostics use their configured endpoints and existing
-credentials without native process custody inspection. Neither diagnostic
-inherits a maintenance stop verb or imports `cli`; authenticated read-only
-protocol observations cannot start resources or repair credentials.
 
 Status includes expected diagnostics before any sample, with null sample time and
 verdict. Each subsequent sample includes its verdict, detail, and the consecutive

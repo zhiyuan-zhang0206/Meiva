@@ -510,7 +510,6 @@ def test_helper_diagnostics_are_macos_only(*, machine_identity: ConfiguredMachin
         check.name
         for check in checks_for(
             set(),
-            machine=machine_identity,
             macos=False,
             clock=system_clock(),
             config=probe_config(),
@@ -521,37 +520,12 @@ def test_helper_diagnostics_are_macos_only(*, machine_identity: ConfiguredMachin
         check.name
         for check in checks_for(
             set(),
-            machine=machine_identity,
             macos=True,
             clock=system_clock(),
             config=probe_config(),
         )
     }
     assert names == {"venv", "permissions-helper"}
-
-
-def test_redis_acl_uses_runtime_ping_without_native_custody() -> None:
-    class _FakeRedisConnection:
-        def __init__(self) -> None:
-            self.pings = 0
-
-        def __enter__(self) -> _FakeRedisConnection:
-            return self
-
-        def __exit__(self, _exc_type: object, _exc: object, _tb: object, /) -> None:
-            return None
-
-        def ping(self) -> bool:
-            self.pings += 1
-            return True
-
-    conn = _FakeRedisConnection()
-    assert not hasattr(probes, "RedisConnectionCustody")
-    assert probes.redis_acl(
-        redis_url="redis://localhost:6380",
-        connection=conn,
-    ).alive
-    assert conn.pings == 1
 
 
 def test_each_root_roster_owns_its_helper_episode_reporter(
@@ -564,7 +538,6 @@ def test_each_root_roster_owns_its_helper_episode_reporter(
         check
         for check in checks_for(
             set(),
-            machine=machine_identity,
             macos=True,
             clock=system_clock(),
             config=probe_config(),
@@ -575,7 +548,6 @@ def test_each_root_roster_owns_its_helper_episode_reporter(
         check
         for check in checks_for(
             set(),
-            machine=machine_identity,
             macos=True,
             clock=system_clock(),
             config=probe_config(),

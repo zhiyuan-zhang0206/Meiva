@@ -26,7 +26,6 @@ file to this directory and no row to this table.
 | `protocol_probe.py` | Read-only diagnostic helper | Endpoint routing and bounded Unix ping |
 | `permissions_helper.py` | Read-only diagnostic helper | Parent helper ping and launchd failure classification |
 | `prod_venv.py` | Read-only diagnostic helper | Bounded dependency check and isolated import smoke |
-| `redis_acl.py` | Read-only diagnostic helper | Runtime-credential Redis PING |
 
 `protocol_probe.py` routes service endpoints and observes their application responses without a process/socket census. Endpoint-specific probes return their canonical `DaemonProbe` directly; LGTM and root diagnostics do not import the Unix endpoint router to invoke a probe. Each call remains at the original observation point, with its prerequisite gates, error classification and result detail intact.
 Destructive lifecycle ownership remains separate from these read-only probes.
