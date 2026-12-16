@@ -62,7 +62,7 @@ describe("StatusCards attention block", () => {
     expect(block.querySelectorAll("[title]")).toHaveLength(0);
   });
 
-  it("distinguishes no prior look and an unset time zone from measured zero", async () => {
+  it("distinguishes no prior look and missing quiet-hours from measured zero", async () => {
     state.agents = [makeAgent({ agent_id: 1 })];
     state.stats = makeStats({
       attention: {
@@ -80,7 +80,9 @@ describe("StatusCards attention block", () => {
     openStatus();
     const meanLook = (await screen.findByText("Mean look")).closest("div");
     await waitFor(() => expect(meanLook?.textContent).toBe("Mean look—"));
-    expect(screen.getByText("Time zone unset")).toBeTruthy();
+    const quiet = screen.getByText("Quiet-hours looking").closest("div");
+    expect(quiet?.textContent).toBe("Quiet-hours looking—");
+    expect(screen.queryByText("Time zone unset")).toBeNull();
   });
 });
 
@@ -523,7 +525,11 @@ describe("current Host Usage popover", () => {
     expect(screen.queryByText("$0.00")).toBeNull();
     fireEvent.click(retry);
     expect(await screen.findByText(/Observed on mini since/)).toBeTruthy();
-    expect(screen.getByText("Agents with activity").closest("div")?.textContent).toBe("Agents with activity2");
+    const activeAgentsCard = screen.getByText("Active Agents").closest("div");
+    expect(activeAgentsCard?.textContent).toBe("Active Agents2");
+    expect(activeAgentsCard?.parentElement?.className).toContain("grid-cols-2");
+    expect(activeAgentsCard?.parentElement).toBe(screen.getByText("Tokens").closest("div")?.parentElement);
+    expect(screen.queryByText("Agents with activity")).toBeNull();
     expect(screen.queryByText("Turns started")).toBeNull();
     expect(screen.queryByText("Turns completed")).toBeNull();
     expect(screen.queryByText("Turns failed")).toBeNull();
@@ -538,12 +544,12 @@ describe("current Host Usage popover", () => {
     expect(select.value).toBe("24");
     expect(Array.from(select.options).map(({ text }) => text)).toEqual(["5m", "1h", "6h", "24h", "3d", "7d", "30d"]);
     fireEvent.change(select, { target: { value: "6" } });
-    await waitFor(() => expect(screen.getByText("Agents with activity").closest("div")?.textContent).toBe("Agents with activity5"));
+    await waitFor(() => expect(screen.getByText("Active Agents").closest("div")?.textContent).toBe("Active Agents5"));
     fireEvent.keyDown(select, { key: "Escape" });
     await waitFor(() => expect(screen.queryByText("Usage")).toBeNull());
     openStatus();
     expect(await screen.findByText("Current Agent Host usage is unavailable.")).toBeTruthy();
-    expect(screen.queryByText("Agents with activity")).toBeNull();
+    expect(screen.queryByText("Active Agents")).toBeNull();
     expect(usage.mock.calls.map(([hours]) => hours)).toEqual([24, 24, 6, 6]);
     expect(transport.getStatsDashboard).not.toHaveBeenCalled();
     expect(transport.putSetting).not.toHaveBeenCalled();

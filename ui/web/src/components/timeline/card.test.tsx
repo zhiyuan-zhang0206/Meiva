@@ -10,6 +10,7 @@
  * afterEach(cleanup), which unmounts and clears those intervals per test.
  * De-quarantined 2026-08-24.
  */
+import { Bot, Mail } from "lucide-react";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent } from "@testing-library/react";
 import { render } from "@/lib/transport/tests/wall-clock-render";
@@ -111,9 +112,10 @@ describe("messageCardConfig", () => {
     expect(cfg!.rich).toBe("output");
   });
 
-  it("agent_chat → no rich, title='Meiva', expanded by default in both primary and secondary contexts", () => {
+  it("agent_chat → Bot icon, no rich, title='Meiva', expanded by default in both primary and secondary contexts", () => {
     const cfg = messageCardConfig(item("agent_chat"));
     expect(cfg!.rich).toBeNull();
+    expect(cfg!.icon).toBe(Bot);
     expect(cfg!.title).toBe("Meiva");
     expect(cfg!.fixedDefault).toBe(true);
     expect(cfg!.copy).toBe(true);
@@ -138,24 +140,51 @@ describe("messageCardConfig", () => {
     expect(cfg!.title).toBe("Human");
   });
 
-  it("inbound_chat source=agent:42 → Agent 42", () => {
+  it("inbound_chat source=agent:42 → Mail icon and Message from Agent 42", () => {
     const cfg = messageCardConfig(item("inbound_chat", { source: "agent:42" }));
-    expect(cfg!.title).toBe("Agent 42");
+    expect(cfg!.icon).toBe(Mail);
+    expect(cfg!.icon).not.toBe(Bot);
+    expect(cfg!.title).toBe("Message from Agent 42");
+    expect(cfg!.titleKey).toBe("timeline.agent");
+    expect(cfg!.titleValues).toEqual({ sender: "Agent 42" });
     expect(cfg!.fixedDefault).toBe(false);
   });
 
-  it("resolves the sender of historical UUID sources from the live roster", () => {
+  it("resolves the sender of historical UUID sources from the live roster with Mail icon", () => {
     const id = "01a27447-9673-7cd2-8e83-bc8b399fd9f1";
     const inbound = item("inbound_chat", { source: `agent:${id}` });
-    expect(messageCardConfig(inbound)?.title).toBe("Agent message");
-    expect(messageCardConfig(inbound, new Map([[id, { alias: "9934" }]]))?.title).toBe("Agent #9934");
-    expect(messageCardConfig(inbound, new Map([[id, { label: "Gateway Sessions" }]]))?.title).toBe("Gateway Sessions");
-    expect(messageCardConfig(inbound, new Map([[id, { alias: "9934", label: "Gateway Sessions" }]]))?.title)
-      .toBe("Gateway Sessions (#9934)");
+
+    const unknownCfg = messageCardConfig(inbound);
+    expect(unknownCfg?.icon).toBe(Mail);
+    expect(unknownCfg?.title).toBe("Message from another agent");
+    expect(unknownCfg?.titleKey).toBe("timeline.unknownAgent");
+
+    const aliasCfg = messageCardConfig(inbound, new Map([[id, { alias: "9934" }]]));
+    expect(aliasCfg?.icon).toBe(Mail);
+    expect(aliasCfg?.title).toBe("Message from Agent #9934");
+    expect(aliasCfg?.titleKey).toBe("timeline.agent");
+    expect(aliasCfg?.titleValues).toEqual({ sender: "Agent #9934" });
+
+    const labelCfg = messageCardConfig(inbound, new Map([[id, { label: "Gateway Sessions" }]]));
+    expect(labelCfg?.icon).toBe(Mail);
+    expect(labelCfg?.title).toBe("Message from Gateway Sessions");
+    expect(labelCfg?.titleKey).toBe("timeline.agent");
+    expect(labelCfg?.titleValues).toEqual({ sender: "Gateway Sessions" });
+
+    const bothCfg = messageCardConfig(inbound, new Map([[id, { alias: "9934", label: "Gateway Sessions" }]]));
+    expect(bothCfg?.icon).toBe(Mail);
+    expect(bothCfg?.title).toBe("Message from Gateway Sessions (#9934)");
+    expect(bothCfg?.titleKey).toBe("timeline.agent");
+    expect(bothCfg?.titleValues).toEqual({ sender: "Gateway Sessions (#9934)" });
   });
 
-  it("keeps external agent messages collapsed in settled and live work", () => {
+  it("keeps external agent messages collapsed with Mail icon and Message from wording", () => {
     const cfg = messageCardConfig(item("inbound_chat", { source: "external_agent:codex" }));
+    expect(cfg?.icon).toBe(Mail);
+    expect(cfg?.icon).not.toBe(Bot);
+    expect(cfg?.title).toBe("Message from external agent codex");
+    expect(cfg?.titleKey).toBe("timeline.externalAgent");
+    expect(cfg?.titleValues).toEqual({ name: "codex" });
     expect(cfg?.fixedDefault).toBe(false);
   });
 
@@ -495,5 +524,15 @@ describe("CardHeader", () => {
 
     fireEvent.click(toggle);
     expect(onToggle).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders CardHeader with Message from sender wording for a named and aliased inbound agent", () => {
+    const id = "01a27447-9673-7cd2-8e83-bc8b399fd9f1";
+    const inboundItem = item("inbound_chat", { source: `agent:${id}`, payload: "Status update" });
+    const cfg = messageCardConfig(inboundItem, new Map([[id, { label: "Claude Duet", alias: "17" }]]))!;
+    const { container } = renderWithQuery(
+      <CardHeader item={inboundItem} config={cfg} expanded={false} onToggle={noop} />,
+    );
+    expect(container.textContent).toContain("Message from Claude Duet (#17)");
   });
 });

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from statistics import median
 from zoneinfo import ZoneInfo
 
@@ -47,6 +47,7 @@ def hourly_report(
     last_hour = summarize(spans, sends, since=now - REPORT_WINDOW, until=now, quiet=quiet)
     if not last_hour.active:
         return None
+    zone = ZoneInfo(timezone) if isinstance(timezone, str) else timezone
     midnight = local_midnight(now, timezone)
     today = summarize(spans, sends, since=midnight, until=now, quiet=quiet)
     previous_days = [
@@ -58,7 +59,7 @@ def hourly_report(
         for day in range(1, BASELINE_DAYS + 1)
     ]
     return report_text(
-        local=now.astimezone(ZoneInfo(timezone)),
+        local=now.astimezone(zone),
         quiet=quiet,
         last_hour=last_hour,
         today=today,
@@ -70,8 +71,9 @@ def hourly_report(
     )
 
 
-def local_midnight(now: datetime, timezone: str) -> datetime:
-    local = now.astimezone(ZoneInfo(timezone))
+def local_midnight(now: datetime, timezone: str | tzinfo) -> datetime:
+    zone = ZoneInfo(timezone) if isinstance(timezone, str) else timezone
+    local = now.astimezone(zone)
     return local.replace(hour=0, minute=0, second=0, microsecond=0)
 
 
