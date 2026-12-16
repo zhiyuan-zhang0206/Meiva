@@ -1,7 +1,6 @@
-exports = ["checkpoint.py", "execution.py", "frozen_absences.py", "graph_hooks.py", "legacy_checkpoint.py", "seal.py", "session.py", "sqlite_checkpoint.py", "sqlite_saver.py", "turn.py"]
+exports = ["execution.py", "frozen_absences.py", "graph_hooks.py", "seal.py", "session.py", "sqlite_checkpoint.py", "sqlite_saver.py", "turn.py"]
 
 [uses]
-"checkpoint.py" = ["seal.py"]
 "execution.py" = ["graph_hooks.py", "turn.py"]
 "session.py" = ["execution.py", "graph_hooks.py"]
 "sqlite_checkpoint.py" = ["frozen_absences.py"]

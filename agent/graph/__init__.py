@@ -6,8 +6,8 @@
 # (other packages import it directly — plugin registration points, the exec
 # child's protocol, etc.). Three node families are subpackages, one package per
 # node (`claim/`, `llm/`, `exec/`) — each re-exports its node from `node.py`, so
-# callers do not name the file. External harnesses run outside this graph under
-# `agent/runtime/external/`. Two more packages group what the nodes
+# callers do not name the file. External harnesses never run on this graph.
+# Two more packages group what the nodes
 # read: `prompt/` (system prompt and standing context notes) and `recall/`
 # (passive memory recall):
 #

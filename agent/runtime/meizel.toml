@@ -1,5 +1,4 @@
-exports = ["control", "external", "native", "native_contract.py", "native_faults.py", "turn_stamp.py"]
+exports = ["control", "native", "native_contract.py", "native_faults.py", "turn_stamp.py"]
 
 [uses]
-"external" = ["control", "turn_stamp.py"]
 "native" = ["native_contract.py", "native_faults.py"]

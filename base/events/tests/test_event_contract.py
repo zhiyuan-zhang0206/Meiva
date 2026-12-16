@@ -198,8 +198,6 @@ def test_computer_session_events_registered_as_audit() -> None:
 def test_recovery_breaker_alert_events_are_routed_to_loki() -> None:
     events = (
         "recovery_breaker_halt",
-        "harness_turn_stalled",
-        "harness_quota_exhausted",
         "recovery_breaker_active",
     )
     for name in events:
