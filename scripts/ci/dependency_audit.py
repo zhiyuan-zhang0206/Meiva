@@ -435,8 +435,6 @@ def run_json(argv: list[str], cwd: Path, *, run: AuditProcess) -> dict[str, obje
 
 # meiva:link scripts/ci/docs/dependency-audit.md
 PINS: tuple[tuple[str, str, str], ...] = (
-    ("zonky Postgres", "base/cluster/dataplane/runtime_binaries.py", r'^PG_VERSION = "([^"]+)"'),
-    ("pgvector", "base/cluster/dataplane/runtime_binaries.py", r'^PGVECTOR_VERSION = "([^"]+)"'),
     (
         "otelcol-contrib",
         "base/deploy/release/collector/plan.py",
@@ -466,9 +464,7 @@ def zonky_latest(pinned: str, metadata_xml: str) -> str:
     return max(same_major, key=_version_key)
 
 
-def latest_binaries(
-    gh_api: Fetch, fetch_text: Callable[[str], str], root: Path = _REPO_ROOT
-) -> list[Binary]:
+def latest_binaries(gh_api: Fetch, root: Path = _REPO_ROOT) -> list[Binary]:
     pins = {name: pinned_version(path, pattern, root) for name, path, pattern in PINS}
 
     def release(repo: str) -> str:
@@ -477,28 +473,7 @@ def latest_binaries(
             raise TypeError(f"{repo} latest release is not an object")
         return _required_token(data, "tag_name")
 
-    tags = gh_api("repos/pgvector/pgvector/tags?per_page=100")
-    if not is_object_list(tags):
-        raise TypeError("pgvector tags are not a list")
-    pgvector_tags = [
-        name
-        for tag in tags
-        if is_object_dict(tag) and re.fullmatch(r"v\d+\.\d+\.\d+", name := str_field(tag, "name"))
-    ]
-    maven = "https://repo1.maven.org/maven2/io/zonky/test/postgres/embedded-postgres-binaries-linux-amd64"
     return [
-        Binary(
-            "zonky Postgres",
-            pins["zonky Postgres"],
-            zonky_latest(pins["zonky Postgres"], fetch_text(f"{maven}/maven-metadata.xml")),
-            "maven central (same major)",
-        ),
-        Binary(
-            "pgvector",
-            pins["pgvector"],
-            max(pgvector_tags, key=_version_key),
-            "pgvector/pgvector tags",
-        ),
         Binary(
             "otelcol-contrib",
             pins["otelcol-contrib"],
@@ -637,7 +612,7 @@ def main(argv: list[str], *, run: AuditProcess, open_url: UrlOpener) -> int:
         *python_vulnerabilities(uv_json, partial(_fetch_json, open_url=open_url)),
         *pnpm_vulnerabilities(pnpm_json, dev_roots),
     ]
-    binaries = latest_binaries(partial(_gh_api, run=run), partial(_fetch_text, open_url=open_url))
+    binaries = latest_binaries(partial(_gh_api, run=run))
 
     report = render(vulnerabilities, binaries)
     args.out.write_text(report, encoding="utf-8")

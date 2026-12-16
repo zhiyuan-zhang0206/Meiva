@@ -85,11 +85,7 @@ LIBRARY_BLOCKING_NAMES = {
 # in `DEFINITION_DIRS` (see `stale_repo_helpers`).
 REPO_BLOCKING_HELPERS = {
     # DB helpers (sync database access on a fresh connection)
-    "insert_inbound_message",
-    "insert_inbound_message_in_transaction",
     "publish_agent_updated_sync",
-    "latest_checkpoint_id",
-    "lookup_role",
     "process_provider_keys",
     "write_fields",
     # the cross-process registry lock (blocks the calling thread while another

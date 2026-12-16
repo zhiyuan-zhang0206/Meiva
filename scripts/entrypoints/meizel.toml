@@ -1,5 +1,6 @@
 [uses]
 "agent.py" = ["spawn_request.py"]
+"tests" = ["spawn_request.py"]
 
 [roots]
 "agent.py" = { kinds = ["random", "settings"], why = "CLI bootstrap entrypoint: main() composes the gateway access from settings once and draws the fresh UUID4 idempotency key the spawn request carries" }

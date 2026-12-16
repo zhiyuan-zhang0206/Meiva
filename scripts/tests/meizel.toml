@@ -1,1 +1,2 @@
 [uses]
+"test_test_selector.py" = ["child_estimate_seconds.py"]
