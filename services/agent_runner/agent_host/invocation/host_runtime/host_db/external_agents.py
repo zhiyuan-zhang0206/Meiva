@@ -121,6 +121,7 @@ class ExternalInboxItem:
     operation_key: str
     created_at: str
     acked_at: str | None
+    quote_json: str | None = None
 
     @classmethod
     def from_row(cls, raw_row: object) -> ExternalInboxItem:
@@ -134,6 +135,7 @@ class ExternalInboxItem:
             operation_key=_cell_str(row[5]),
             created_at=_cell_str(row[6]),
             acked_at=_cell_opt_str(row[7]),
+            quote_json=_cell_opt_str(row[8]) if len(row) > 8 else None,
         )
 
 
@@ -347,12 +349,13 @@ class ExternalAgentStore:
         content: str,
         operation_key: str,
         now: str,
+        quote_json: str | None = None,
     ) -> tuple[ExternalInboxItem, bool]:
         existing_raw = object_of(
             conn.execute(
                 """
                 SELECT id, agent_uuid, from_principal, from_alias, content,
-                       operation_key, created_at, acked_at
+                       operation_key, created_at, acked_at, quote_json, quote_json
                 FROM external_agent_inbox WHERE agent_uuid = ? AND operation_key = ?
                 """,
                 (agent_uuid, operation_key),
@@ -361,12 +364,8 @@ class ExternalAgentStore:
         if existing_raw is not None:
             return ExternalInboxItem.from_row(existing_raw), False
         cursor = conn.execute(
-            """
-            INSERT INTO external_agent_inbox (
-                agent_uuid, from_principal, from_alias, content, operation_key, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (agent_uuid, from_principal, from_alias, content, operation_key, now),
+            "INSERT INTO external_agent_inbox (agent_uuid, from_principal, from_alias, content, operation_key, created_at, quote_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (agent_uuid, from_principal, from_alias, content, operation_key, now, quote_json),
         )
         if cursor.lastrowid is None:
             raise RuntimeError("Failed to insert external_agent_inbox row")
@@ -382,6 +381,7 @@ class ExternalAgentStore:
                 "operation_key": operation_key,
                 "created_at": now,
                 "acked_at": None,
+                "quote_json": quote_json,
             },
             updated_at=now,
             compact_entity=False,
@@ -390,7 +390,7 @@ class ExternalAgentStore:
             conn.execute(
                 """
                 SELECT id, agent_uuid, from_principal, from_alias, content,
-                       operation_key, created_at, acked_at
+                       operation_key, created_at, acked_at, quote_json, quote_json
                 FROM external_agent_inbox WHERE id = ?
                 """,
                 (int(cursor.lastrowid),),
@@ -411,7 +411,7 @@ class ExternalAgentStore:
         if unread_only:
             sql = """
                 SELECT id, agent_uuid, from_principal, from_alias, content,
-                       operation_key, created_at, acked_at
+                       operation_key, created_at, acked_at, quote_json
                 FROM external_agent_inbox
                 WHERE agent_uuid = ? AND id > ? AND acked_at IS NULL
                 ORDER BY id ASC LIMIT ?
@@ -419,7 +419,7 @@ class ExternalAgentStore:
         else:
             sql = """
                 SELECT id, agent_uuid, from_principal, from_alias, content,
-                       operation_key, created_at, acked_at
+                       operation_key, created_at, acked_at, quote_json
                 FROM external_agent_inbox
                 WHERE agent_uuid = ? AND id > ?
                 ORDER BY id ASC LIMIT ?
@@ -449,7 +449,7 @@ class ExternalAgentStore:
                     conn.execute(
                         """
                         SELECT id, agent_uuid, from_principal, from_alias, content,
-                               operation_key, created_at, acked_at
+                               operation_key, created_at, acked_at, quote_json
                         FROM external_agent_inbox WHERE id = ?
                         """,
                         (item_id,),
@@ -469,6 +469,7 @@ class ExternalAgentStore:
                             "operation_key": item.operation_key,
                             "created_at": item.created_at,
                             "acked_at": item.acked_at,
+                            "quote_json": item.quote_json,
                         },
                         updated_at=now,
                         compact_entity=False,

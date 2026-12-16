@@ -110,7 +110,7 @@ function makeInputItem(
     hostWorkTurn,
     inbound_id: entry.inbox_id,
     browser_send_id: entry.browser_send_id,
-    runtimeQuoteEligible: entry.input_source === "operator",
+    runtimeQuoteEligible: true,
     ...(entry.input_source === "operator" && entry.status === "failed" && entry.failure_reason === "not_submitted"
       ? { hostSendNotSubmitted: true } : {}),
     quote: hostQuote(entry, agent),
@@ -125,16 +125,17 @@ function makeWorkItem(
   hostWorkTurn: HostWorkTurnMeta | undefined,
 ): BackendTimelineItem {
   const origin = liveOrigin(agent, originEntry);
+  const partial = hostWorkTurn?.active === true && item.activity_pending === true;
   return {
     show_timestamp: item.created_at !== undefined,
-    runtimeQuoteEligible: false,
     ...item,
+    runtimeQuoteEligible: !partial,
     item_id: `${origin}:work:${item.item_id}`,
     source: item.source ?? null,
     created_at: item.created_at ?? null,
     inbound_id: null,
     hostWorkTurn: isPublicWork(item) ? undefined : hostWorkTurn,
-    partial: hostWorkTurn?.active === true && item.activity_pending === true,
+    partial,
   };
 }
 
