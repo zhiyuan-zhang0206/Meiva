@@ -33,7 +33,6 @@ def skill_ctx(
     repo: Path,
     tmp_path: Path,
     *,
-    operator_database: Callable[[], Any],
     producer: Callable[[], EventPipeline],
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
 ) -> ConvergeCtx:
@@ -47,7 +46,6 @@ def skill_ctx(
         roles=None,
         config=config,
         machine=machine,
-        database_factory=operator_database,
         producer=producer,
         helper=refuse_helper,
         host=fake_host(uid=os.geteuid()),

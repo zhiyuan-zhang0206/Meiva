@@ -79,17 +79,8 @@ compact version and the supported memory, panel and skill channels. It also
 records whether the frozen parent history contains an assistant reply.
 An export can use a null checkpoint ID for a checked-empty agent. Private or
 unknown plugin state requires review before a normalized seed is supplied.
-Run the offline importer against the selected database on the current runner.
-Its export mode samples an idle agent with no write lease in a read-only
-transaction. Review the proposed seed before applying it.
-
-```sh
-umask 077
-python -m scripts.host_ops.import_external_preparation --export-agent 123 --home "$MEIVA_HOME" > seed.json
-python -m scripts.host_ops.import_external_preparation seed.json --home "$MEIVA_HOME"
-```
-
-The command reads `MEIVA_DB_URL` from the environment. It normalizes the
+The legacy offline Postgres CLI importer (`import_external_preparation.py`) has
+been retired; the library helpers in this package still normalize the
 supported channels from the exact frozen checkpoint and compares them with the
 seed. Before committing the receipt it takes the owner lock and rechecks the
 idle writer fence, placement, harness, epoch and checkpoint ID. It rejects an

@@ -18,20 +18,10 @@ import pytest
 import cli.main as _main
 from base import telemetry
 from base.clock.tests.fakes import system_clock
-from base.cluster.dataplane.direct_url import ClusterDirectUrl
 from base.cluster.machine import MachineIdentityReader
-from base.db import Database
-from base.db.code_version_gate import ProcessDbGate
-from base.db.config import DbConfig
-from base.host.env.dotenv_boot import PLACEHOLDER_DB_URL
 from base.telemetry import EventPipeline
-from cli.database import (
-    OperatorEventPipeline,
-    open_operator_database,
-    operator_event_pipeline,
-)
+from cli.database import OperatorEventPipeline, operator_event_pipeline
 from cli.database.runtime import CommandRuntime
-from cli.database.tests.cli_tests import operator_database as operator_database
 from cli.database.tests.command_inputs import command_runtime as command_runtime
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -79,7 +69,6 @@ def test_logging_and_dispatch_borrow_the_same_producer(
                 args,
                 declared=tmp_path,
                 producer_factory=producer_factory,
-                open_database=open_operator_database,
             )
             == 0
         )
@@ -94,7 +83,6 @@ def test_logging_and_dispatch_borrow_the_same_producer(
 def _cold_report(args: argparse.Namespace) -> int:
     from cli.commands.management import schedules_verify
 
-    args.database_factory.adopt_login(PLACEHOLDER_DB_URL)
     args.check_file = None
     args.no_notify = False
     return schedules_verify.h_schedules_verify(args)
@@ -104,15 +92,7 @@ def test_cold_reporter_delivers_through_main_owned_pipeline(tmp_path: Path) -> N
     event = "schedule_verify_failed"
     result = 2
     events: list[telemetry.Event] = []
-    gates: list[ProcessDbGate] = []
     pipelines: list[telemetry.EventPipeline] = []
-
-    # Handles are never dialed; the command's work opens its handles through one real operator gate.
-    def open_database(
-        config: DbConfig, gate: ProcessDbGate, direct_url: ClusterDirectUrl
-    ) -> Database:
-        gates.append(gate)
-        return open_operator_database(config, gate, direct_url)
 
     def producer_factory(
         machine: MachineIdentityReader, home: Path, command: CommandRuntime
@@ -129,26 +109,20 @@ def test_cold_reporter_delivers_through_main_owned_pipeline(tmp_path: Path) -> N
             rng=command.rng,
         )
 
-    def dispatch(args: argparse.Namespace) -> int:
-        args.database_factory()
-        return _cold_report(args)
-
     args = _main.parse_command_args(["pty", "status"])
-    args.func = dispatch
+    args.func = _cold_report
     before_process_pipeline = telemetry.process_state["pipeline"]
     assert (
         _main.dispatch_parsed(
             args,
             declared=tmp_path,
             producer_factory=producer_factory,
-            open_database=open_database,
         )
         == result
     )
     assert telemetry.process_state["pipeline"] is before_process_pipeline
     assert len(pipelines) == 1 and pipelines[0].stopped
     assert [record.event_name for record in events] == [event]
-    assert gates and all(gate is gates[0] for gate in gates)
 
 
 def test_quiet_command_does_not_construct_pipeline(
@@ -177,7 +151,6 @@ def test_quiet_command_does_not_construct_pipeline(
             args,
             declared=tmp_path,
             producer_factory=_main.operator_producer,
-            open_database=open_operator_database,
         )
         == 0
     )
@@ -259,7 +232,6 @@ def test_command_close_preserves_original_writer_error_and_primary(
             args,
             declared=tmp_path,
             producer_factory=producer_factory,
-            open_database=open_operator_database,
         )
     assert caught.value is (primary if body_fails else cleanup)
     assert pipeline.stopped
@@ -361,7 +333,6 @@ def test_bootstrap_failure_keeps_credentials_and_gateway_url_out_of_stderr(
                     otlp_endpoint=command.otlp_endpoint,
                     rng=command.rng,
                 ),
-                open_database=open_operator_database,
             )
             == 1
         )
