@@ -7,8 +7,8 @@ and execution children use the agent profile, while runner support daemons use
 the runner profile. The bidirectional consumption guard detects both missing
 domains and domains left behind after their last consumer is removed.
 
-Gateway endpoints and agent-published timeline snapshots both consume display
-defaults. Agent lifecycle notification and delivery consume daemon settings.
+Gateway endpoints consume display defaults; the agent profile has none since the
+SDK's shell capture stopped reading its configured default. Agent lifecycle notification and delivery consume daemon settings.
 Runner browser MCP consumes sandbox connection timeouts, ops lifecycle consumes
 the model setting, and support-daemon event emission consumes observability
 settings. The To user read guards (`to_user`) belong to the agent profile alone:
