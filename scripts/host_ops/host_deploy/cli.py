@@ -13,6 +13,7 @@ from pathlib import Path
 
 from .adopt import AdoptionSpec, apply_adoption
 from .contracts import DeployResult, HostLayout, PruneResult
+from .deploy_report import inspect_release, render_fleet_timings
 from .fleet import TransportMode, default_runner, deploy_fleet, load_fleet_config
 from .fs_ops import read_symlink_target
 from .node_deploy import build_default_deployer
@@ -215,6 +216,23 @@ def _register_fleet_command(
         help="Controller host home providing node.json/node-key.hex/deploy-artifacts for peer deploy.",
     )
     _ = fleet.add_argument("--dry-run", action="store_true", default=False)
+    _ = fleet.add_argument(
+        "--force-rebuild",
+        action="store_true",
+        default=False,
+        help="Rebuild web on every target even when its build inputs are unchanged.",
+    )
+
+
+def _register_inspect_command(
+    subparsers: argparse._SubParsersAction[argparse.ArgumentParser], default_home: Path
+) -> None:
+    inspect = subparsers.add_parser(
+        "inspect", help="Show the per-stage timing breakdown recorded for a release."
+    )
+    _ = inspect.add_argument("release_id")
+    _ = inspect.add_argument("--host-home", "--home", dest="home", type=Path, default=default_home)
+    _ = inspect.add_argument("--json", action="store_true", dest="as_json", default=False)
 
 
 class _CliArgs(argparse.Namespace):
@@ -265,6 +283,9 @@ class _CliArgs(argparse.Namespace):
     transport: TransportMode
     controller_home: Path | None
     dry_run: bool
+    force_rebuild: bool
+    release_id: str
+    as_json: bool
 
 
 def _run_host_command(args: _CliArgs, user_home: Path) -> int:
@@ -423,9 +444,22 @@ def _run_fleet_command(args: _CliArgs, *, owner_uid: int) -> int:
         monotonic=time.monotonic,
         sleep=time.sleep,
         mint_nonce=lambda: secrets.token_hex(16),
+        force_rebuild=args.force_rebuild,
     )
     _ = sys.stdout.write(json.dumps(asdict(result), indent=2) + "\n")
+    if not result.dry_run:
+        _ = sys.stderr.write("\n" + render_fleet_timings(result) + "\n")
     return 0 if result.ok else 1
+
+
+def _run_inspect_command(args: _CliArgs) -> int:
+    inspected = inspect_release(args.home, args.release_id)
+    if inspected is None:
+        _ = sys.stderr.write(f"No deploy record for {args.release_id} under {args.home}\n")
+        return 1
+    text, doc = inspected
+    _ = sys.stdout.write((json.dumps(doc, indent=2) if args.as_json else text) + "\n")
+    return 0
 
 
 def main(argv: Sequence[str]) -> int:
@@ -440,12 +474,15 @@ def main(argv: Sequence[str]) -> int:
     _register_web_commands(subparsers, default_home)
     _register_adopt_and_status(subparsers, default_home)
     _register_fleet_command(subparsers, user_home, default_repo)
+    _register_inspect_command(subparsers, default_home)
 
     args = _CliArgs()
     _ = parser.parse_args(list(argv), namespace=args)
 
     if args.command == "status":
         return _run_status_command(args.home)
+    if args.command == "inspect":
+        return _run_inspect_command(args)
     if args.command == "fleet":
         return _run_fleet_command(args, owner_uid=os.geteuid())
     if args.command == "host":

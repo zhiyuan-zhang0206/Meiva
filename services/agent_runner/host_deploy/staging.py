@@ -4,14 +4,12 @@ import asyncio
 import hashlib
 import shutil
 from collections.abc import Awaitable, Callable
-from datetime import UTC
 from pathlib import Path
 
 import httpx
 
 from base.daemon.http_transport import STREAM_CHUNK_BYTES
 from base.host.net.peer_exchange import PeerHTTPStatusError
-from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord, read_release_record
 
 from .config import LocalDeployConfig
 from .contracts import (
@@ -19,20 +17,19 @@ from .contracts import (
     DeployResult,
     DiskFreeLookup,
     HostLayout,
+    Monotonic,
     SubprocessRunner,
 )
+from .deploy_timings import StageRecorder, monotonic_from_clock
 from .fs_ops import (
     default_disk_free_bytes,
     default_run_subprocess,
     prune_backups,
     prune_releases,
     read_symlink_target,
-    safe_extract_tar_gz,
     write_deploy_status,
-    write_text_atomic,
 )
-from .node_deploy import run_backend_preflight
-from .web_deploy import validate_web_release
+from .release_build import WebStageOutcome, stage_backend_bundle, stage_web_bundle
 from .wire import ComponentName, ReleaseAnnouncement, SignedDeployAction
 
 BundleFetcher = Callable[[ComponentName, Path], Awaitable[None]]
@@ -156,199 +153,148 @@ async def stream_bundle_to_disk(
         raise
 
 
-def _build_backend_release(
+async def _prepare_component(
+    component: ComponentName,
     *,
+    staging_dir: Path,
     layout: HostLayout,
     config_path: Path,
     user_home: Path,
     deploy_cfg: LocalDeployConfig,
-    tar_path: Path,
-    extract_dir: Path,
-    release_dir: Path,
     announcement: ReleaseAnnouncement,
-    run_subprocess: SubprocessRunner,
+    fetch_bundle: BundleFetcher,
     clock: Clock,
-) -> None:
-    source_dir = release_dir / "source"
-    safe_extract_tar_gz(tar_path, extract_dir)
-    if not (
-        extract_dir / "services" / "agent_runner" / "agent_host" / "invocation" / "host_runtime"
-    ).is_dir():
-        raise FileNotFoundError(f"Invalid backend bundle source tree in {tar_path}")
-    _ = shutil.move(str(extract_dir), str(source_dir))
-
-    record = read_release_record(source_dir)
-    if record is None:
-        committed_at = clock().astimezone(UTC).isoformat()
-        fallback = ReleaseRecord(
-            commit=announcement.commit_sha,
-            code_version=1,
-            committed_at=committed_at,
-        )
-        write_text_atomic(source_dir / RELEASE_RECORD, fallback.to_json())
-    elif record.commit != announcement.commit_sha:
-        raise ValueError(
-            f"Bundle .meiva-release.json commit {record.commit} != {announcement.commit_sha}"
-        )
-
-    sync_env: dict[str, str] = {
-        "HOME": str(user_home.resolve()),
-        "PATH": deploy_cfg.extra_path,
-    }
-    if deploy_cfg.uv_cache_dir is not None:
-        sync_env["UV_CACHE_DIR"] = str(deploy_cfg.uv_cache_dir)
-    code, output = run_subprocess(
-        [
-            str(deploy_cfg.uv_bin),
-            "--directory",
-            str(source_dir),
-            "sync",
-            "--frozen",
-            "--no-dev",
-            "--python",
-            str(deploy_cfg.python_bin),
-        ],
-        sync_env,
-        cwd=source_dir,
-    )
-    if code != 0:
-        raise RuntimeError(f"uv sync failed (exit={code}): {output.strip()}")
-
-    venv_link = release_dir / ".venv"
-    venv_python = source_dir / ".venv" / "bin" / "python"
-    if not venv_python.exists():
-        raise FileNotFoundError(f"Expected synced python not found: {venv_python}")
-    venv_link.symlink_to(Path("source") / ".venv")
-
-    tmp_meiva_home = layout.deploy_staging_dir / f".preflight-{release_dir.name}"
-    tmp_meiva_home.mkdir(parents=True, exist_ok=True)
-    try:
-        run_backend_preflight(
-            venv_python=venv_python,
-            source_root=source_dir,
-            home=layout.host_home,
-            config_path=config_path,
-            user_home=user_home,
-            meiva_home=tmp_meiva_home,
-            path_env=deploy_cfg.extra_path,
-            run_subprocess=run_subprocess,
-        )
-    finally:
-        shutil.rmtree(tmp_meiva_home, ignore_errors=True)
-
-
-def _stage_backend_bundle(
-    *,
-    layout: HostLayout,
-    config_path: Path,
-    user_home: Path,
-    deploy_cfg: LocalDeployConfig,
-    tar_path: Path,
-    extract_dir: Path,
-    announcement: ReleaseAnnouncement,
     run_subprocess: SubprocessRunner,
-    clock: Clock,
-) -> Path:
-    release_dir = layout.releases_dir / announcement.release_id
-    if release_dir.exists():
-        shutil.rmtree(release_dir)
-    release_dir.mkdir(parents=True, exist_ok=True)
-    try:
-        _build_backend_release(
+    recorder: StageRecorder,
+    force_rebuild: bool,
+) -> WebStageOutcome | None:
+    tar_dest = staging_dir / f"{component}.tar.gz"
+    with recorder.stage("bundle_fetch", component=component) as meta:
+        await fetch_bundle(component, tar_dest)
+        if tar_dest.is_file():
+            meta["bytes"] = tar_dest.stat().st_size
+    extract_dir = staging_dir / f"{component}-extract"
+    if component == "backend":
+        _ = await asyncio.to_thread(
+            stage_backend_bundle,
             layout=layout,
             config_path=config_path,
             user_home=user_home,
             deploy_cfg=deploy_cfg,
-            tar_path=tar_path,
+            tar_path=tar_dest,
             extract_dir=extract_dir,
-            release_dir=release_dir,
             announcement=announcement,
             run_subprocess=run_subprocess,
             clock=clock,
+            recorder=recorder,
         )
-    except Exception:
-        shutil.rmtree(release_dir, ignore_errors=True)
-        raise
-    return release_dir
+        return None
+    return await asyncio.to_thread(
+        stage_web_bundle,
+        layout=layout,
+        user_home=user_home,
+        deploy_cfg=deploy_cfg,
+        tar_path=tar_dest,
+        extract_dir=extract_dir,
+        announcement=announcement,
+        run_subprocess=run_subprocess,
+        recorder=recorder,
+        force_rebuild=force_rebuild,
+    )
 
 
-def _build_web_release(
-    *,
-    user_home: Path,
-    deploy_cfg: LocalDeployConfig,
-    tar_path: Path,
-    extract_dir: Path,
-    web_release_dir: Path,
-    run_subprocess: SubprocessRunner,
-) -> None:
-    if deploy_cfg.node_bin is None or deploy_cfg.pnpm_bin is None:
-        raise ValueError("web deployment requires node_bin and pnpm_bin in deploy config")
-    safe_extract_tar_gz(tar_path, extract_dir)
-    nested = extract_dir / "ui" / "web"
-    root_dir = nested if nested.is_dir() else extract_dir
-    _ = shutil.move(str(root_dir), str(web_release_dir))
-
-    path_parts = [
-        str(deploy_cfg.node_bin.parent),
-        str(deploy_cfg.pnpm_bin.parent),
-        deploy_cfg.extra_path,
-    ]
-    web_env: dict[str, str] = {
-        "HOME": str(user_home.resolve()),
-        "PATH": ":".join(path_parts),
-        "NODE_ENV": "production",
-        "NEXT_TELEMETRY_DISABLED": "1",
-        "MEIVA_NODE_CHAT": "1",
-        "MEIVA_NODE_GATEWAY_URL": f"http://127.0.0.1:{deploy_cfg.browser_port}",
-    }
-    install_cmd = [
-        str(deploy_cfg.pnpm_bin),
-        "--dir",
-        str(web_release_dir),
-        "install",
-        "--frozen-lockfile",
-    ]
-    if deploy_cfg.pnpm_store_path is not None:
-        install_cmd.extend(["--store-dir", str(deploy_cfg.pnpm_store_path)])
-    code, output = run_subprocess(install_cmd, web_env, cwd=web_release_dir)
-    if code != 0:
-        raise RuntimeError(f"pnpm install failed (exit={code}): {output.strip()}")
-
-    build_cmd = [str(deploy_cfg.pnpm_bin), "--dir", str(web_release_dir), "build"]
-    build_code, build_out = run_subprocess(build_cmd, web_env, cwd=web_release_dir)
-    if build_code != 0:
-        raise RuntimeError(f"pnpm build failed (exit={build_code}): {build_out.strip()}")
-
-    _ = validate_web_release(web_release_dir)
-
-
-def _stage_web_bundle(
+async def _run_prepare_legs(
     *,
     layout: HostLayout,
+    config_path: Path,
     user_home: Path,
     deploy_cfg: LocalDeployConfig,
-    tar_path: Path,
-    extract_dir: Path,
     announcement: ReleaseAnnouncement,
+    fetch_bundle: BundleFetcher,
+    clock: Clock,
     run_subprocess: SubprocessRunner,
-) -> Path:
-    web_release_dir = layout.web_releases_dir / announcement.release_id
-    if web_release_dir.exists():
-        shutil.rmtree(web_release_dir)
-    web_release_dir.parent.mkdir(parents=True, exist_ok=True)
+    disk_free_bytes: DiskFreeLookup,
+    recorder: StageRecorder,
+    force_rebuild: bool,
+) -> list[WebStageOutcome | BaseException | None]:
+    release_id = announcement.release_id
+    staging_dir = layout.deploy_staging_dir / release_id
+    if staging_dir.exists():
+        shutil.rmtree(staging_dir)
+    staging_dir.mkdir(parents=True, exist_ok=True)
     try:
-        _build_web_release(
-            user_home=user_home,
-            deploy_cfg=deploy_cfg,
-            tar_path=tar_path,
-            extract_dir=extract_dir,
-            web_release_dir=web_release_dir,
-            run_subprocess=run_subprocess,
+        with recorder.stage("disk_headroom"):
+            ensure_disk_headroom(
+                layout,
+                min_free_mb=deploy_cfg.min_free_mb,
+                keep_releases=deploy_cfg.keep_releases,
+                disk_free_bytes=disk_free_bytes,
+                active_release_id=release_id,
+            )
+        # Every component runs to completion before staging_dir is removed, so a failing leg
+        # never leaves a sibling thread writing into a deleted tree.
+        return list(
+            await asyncio.gather(
+                *(
+                    _prepare_component(
+                        component,
+                        staging_dir=staging_dir,
+                        layout=layout,
+                        config_path=config_path,
+                        user_home=user_home,
+                        deploy_cfg=deploy_cfg,
+                        announcement=announcement,
+                        fetch_bundle=fetch_bundle,
+                        clock=clock,
+                        run_subprocess=run_subprocess,
+                        recorder=recorder,
+                        force_rebuild=force_rebuild,
+                    )
+                    for component in announcement.components
+                ),
+                return_exceptions=True,
+            )
         )
-    except Exception:
-        shutil.rmtree(web_release_dir, ignore_errors=True)
-        raise
-    return web_release_dir
+    finally:
+        shutil.rmtree(staging_dir, ignore_errors=True)
+
+
+def _record_staged(
+    layout: HostLayout,
+    announcement: ReleaseAnnouncement,
+    outcomes: list[WebStageOutcome | BaseException | None],
+    recorder: StageRecorder,
+    clock: Clock,
+) -> DeployResult:
+    web_outcome = next((o for o in outcomes if isinstance(o, WebStageOutcome)), None)
+    web_unchanged = web_outcome is not None and web_outcome.unchanged
+    recorder.flush(
+        extra={
+            "cache_hits": ["web"] if web_unchanged else [],
+            "skipped_components": ["web"] if web_unchanged else [],
+            "web_unchanged": web_unchanged,
+        }
+    )
+    result = DeployResult(
+        release_id=announcement.release_id,
+        status="staged",
+        current_target=str(cur) if (cur := read_symlink_target(layout.current_link)) else None,
+        previous_target=str(prev) if (prev := read_symlink_target(layout.previous_link)) else None,
+        backup_dir=None,
+        message=(
+            f"Staged {', '.join(announcement.components)} for release {announcement.release_id}"
+        ),
+    )
+    write_deploy_status(
+        layout.deploy_runs_dir / f"{announcement.release_id}.json",
+        result,
+        now=clock(),
+        extra={
+            "commit_sha": announcement.commit_sha,
+            "components": list(announcement.components),
+        },
+    )
+    return result
 
 
 async def prepare_peer_release(
@@ -362,66 +308,37 @@ async def prepare_peer_release(
     clock: Clock,
     run_subprocess: SubprocessRunner = default_run_subprocess,
     disk_free_bytes: DiskFreeLookup = default_disk_free_bytes,
+    force_rebuild: bool = False,
+    monotonic: Monotonic | None = None,
 ) -> DeployResult:
-    release_id = announcement.release_id
-    staging_dir = layout.deploy_staging_dir / release_id
-    if staging_dir.exists():
-        shutil.rmtree(staging_dir)
-    staging_dir.mkdir(parents=True, exist_ok=True)
+    """Fetch and build every announced component, backend and web legs running concurrently."""
+    recorder = StageRecorder(
+        release_id=announcement.release_id,
+        leg="prepare",
+        clock=clock,
+        monotonic=monotonic or monotonic_from_clock(clock),
+        status_path=layout.deploy_runs_dir / f"{announcement.release_id}.json",
+    )
+    recorder.begin_run()
     try:
-        ensure_disk_headroom(
-            layout,
-            min_free_mb=deploy_cfg.min_free_mb,
-            keep_releases=deploy_cfg.keep_releases,
+        outcomes = await _run_prepare_legs(
+            layout=layout,
+            config_path=config_path,
+            user_home=user_home,
+            deploy_cfg=deploy_cfg,
+            announcement=announcement,
+            fetch_bundle=fetch_bundle,
+            clock=clock,
+            run_subprocess=run_subprocess,
             disk_free_bytes=disk_free_bytes,
-            active_release_id=release_id,
+            recorder=recorder,
+            force_rebuild=force_rebuild,
         )
-        for component in announcement.components:
-            tar_dest = staging_dir / f"{component}.tar.gz"
-            await fetch_bundle(component, tar_dest)
-            extract_dir = staging_dir / f"{component}-extract"
-            if component == "backend":
-                _ = await asyncio.to_thread(
-                    _stage_backend_bundle,
-                    layout=layout,
-                    config_path=config_path,
-                    user_home=user_home,
-                    deploy_cfg=deploy_cfg,
-                    tar_path=tar_dest,
-                    extract_dir=extract_dir,
-                    announcement=announcement,
-                    run_subprocess=run_subprocess,
-                    clock=clock,
-                )
-            else:
-                _ = await asyncio.to_thread(
-                    _stage_web_bundle,
-                    layout=layout,
-                    user_home=user_home,
-                    deploy_cfg=deploy_cfg,
-                    tar_path=tar_dest,
-                    extract_dir=extract_dir,
-                    announcement=announcement,
-                    run_subprocess=run_subprocess,
-                )
-    finally:
-        shutil.rmtree(staging_dir, ignore_errors=True)
-
-    result = DeployResult(
-        release_id=release_id,
-        status="staged",
-        current_target=str(cur) if (cur := read_symlink_target(layout.current_link)) else None,
-        previous_target=str(prev) if (prev := read_symlink_target(layout.previous_link)) else None,
-        backup_dir=None,
-        message=f"Staged {', '.join(announcement.components)} for release {release_id}",
-    )
-    write_deploy_status(
-        layout.deploy_runs_dir / f"{release_id}.json",
-        result,
-        now=clock(),
-        extra={
-            "commit_sha": announcement.commit_sha,
-            "components": list(announcement.components),
-        },
-    )
-    return result
+    except BaseException:
+        recorder.flush()
+        raise
+    failure = next((o for o in outcomes if isinstance(o, BaseException)), None)
+    if failure is not None:
+        recorder.flush()
+        raise failure
+    return _record_staged(layout, announcement, outcomes, recorder, clock)

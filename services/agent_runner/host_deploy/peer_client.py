@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import hashlib
 import io
 import json
@@ -7,6 +8,7 @@ import logging
 import subprocess
 import tarfile
 from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,13 +16,14 @@ from typing import Literal
 
 import httpx
 
-from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.host.net.peer_exchange import PeerHTTPStatusError
 from base.native_process.code_version import first_parent_count
 from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
 
 from .contracts import Clock, HostLayout, Monotonic, Sleep
+from .deploy_timings import StageRecorder
 from .fs_ops import prune_backups
 from .wire import (
     DEPLOY_ACTIVATE_PATH,
@@ -68,49 +71,71 @@ def _hash_file_streaming(path: Path) -> tuple[str, int]:
     return digest.hexdigest(), total
 
 
-def _append_release_record_to_tar_gz(
+_TAR_BLOCK = 512
+_ZERO_BLOCK = bytes(_TAR_BLOCK)
+_GZIP_LEVEL = 6
+
+
+def _plain_tar(raw: bytes) -> bytes:
+    return gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw
+
+
+def _tar_content_end(raw: bytes) -> tuple[int, bool]:
+    """Offset of the end-of-archive marker, and whether the release record is already present.
+
+    Walks 512-byte headers only (size fields skip member bodies), so the cost is one header parse
+    per member rather than a read of every member's data.
+    """
+    view = memoryview(raw)
+    pos = 0
+    has_record = False
+    while pos + _TAR_BLOCK <= len(raw):
+        block = bytes(view[pos : pos + _TAR_BLOCK])
+        if block == _ZERO_BLOCK:
+            return pos, has_record
+        try:
+            info = tarfile.TarInfo.frombuf(block, "utf-8", "surrogateescape")
+        except tarfile.TarError as exc:
+            raise ValueError(f"invalid tar header at offset {pos}: {exc}") from exc
+        if info.name.removeprefix("./") == RELEASE_RECORD:
+            has_record = True
+        pos += _TAR_BLOCK + -(-info.size // _TAR_BLOCK) * _TAR_BLOCK
+    return min(pos, len(raw)), has_record
+
+
+def append_release_record_to_tar_gz(
     raw_tar_bytes: bytes, *, commit_sha: str, code_version: int, committed_at: str
 ) -> bytes:
-    """Wrap raw uncompressed tar bytes with .meiva-release.json and gzip-compress."""
-    record_bytes = (
-        ReleaseRecord(
-            commit=commit_sha,
-            code_version=code_version,
-            committed_at=committed_at,
-        )
-        .to_json()
-        .encode("utf-8")
-    )
+    """Splice ``.meiva-release.json`` onto a raw tar and gzip it in one native pass.
 
-    out_buf = io.BytesIO()
-    with (
-        tarfile.open(fileobj=io.BytesIO(raw_tar_bytes), mode="r:*") as src_tf,
-        tarfile.open(fileobj=out_buf, mode="w:gz") as dst_tf,
-    ):
-        has_record = False
-        for member in src_tf.getmembers():
-            if member.name.lstrip("./") == RELEASE_RECORD:
-                has_record = True
-            fileobj = src_tf.extractfile(member) if member.isfile() else None
-            dst_tf.addfile(member, fileobj)
+    The record is a single extra tar member written before the end-of-archive marker; existing
+    members are never re-read, re-parsed or re-encoded. ``mtime=0`` keeps the output deterministic.
+    """
+    raw = _plain_tar(raw_tar_bytes)
+    end, has_record = _tar_content_end(raw)
+    out = io.BytesIO()
+    with gzip.GzipFile(fileobj=out, mode="wb", compresslevel=_GZIP_LEVEL, mtime=0) as gz:
+        _ = gz.write(memoryview(raw)[:end])
         if not has_record:
+            record_bytes = (
+                ReleaseRecord(
+                    commit=commit_sha, code_version=code_version, committed_at=committed_at
+                )
+                .to_json()
+                .encode("utf-8")
+            )
             info = tarfile.TarInfo(name=RELEASE_RECORD)
             info.size = len(record_bytes)
             info.mode = 0o644
-            dst_tf.addfile(info, io.BytesIO(record_bytes))
-    return out_buf.getvalue()
+            _ = gz.write(info.tobuf(tarfile.GNU_FORMAT, "utf-8", "surrogateescape"))
+            _ = gz.write(record_bytes)
+            _ = gz.write(bytes(-len(record_bytes) % _TAR_BLOCK))
+        _ = gz.write(bytes(2 * _TAR_BLOCK))
+    return out.getvalue()
 
 
-def _gzip_tar_bytes(raw_tar_bytes: bytes) -> bytes:
-    out_buf = io.BytesIO()
-    with (
-        tarfile.open(fileobj=io.BytesIO(raw_tar_bytes), mode="r:*") as src_tf,
-        tarfile.open(fileobj=out_buf, mode="w:gz") as dst_tf,
-    ):
-        for member in src_tf.getmembers():
-            fileobj = src_tf.extractfile(member) if member.isfile() else None
-            dst_tf.addfile(member, fileobj)
-    return out_buf.getvalue()
+def gzip_tar_bytes(raw_tar_bytes: bytes) -> bytes:
+    return gzip.compress(_plain_tar(raw_tar_bytes), compresslevel=_GZIP_LEVEL, mtime=0)
 
 
 def _commit_iso_utc(repo_path: Path, sha: str, *, fallback_iso: str) -> str:
@@ -135,11 +160,35 @@ def stage_release_artifacts(
     archive_builder: Callable[[Path, str, str | None], bytes],
     clock: Clock,
     keep_artifacts: int = 3,
+    recorder: StageRecorder | None = None,
 ) -> dict[ComponentName, BundleArtifact]:
     release_dir = artifacts_root / release_id
     release_dir.mkdir(parents=True, exist_ok=True)
-    artifacts: dict[ComponentName, BundleArtifact] = {}
+    with _scope(recorder, "archive_stage") as scope_meta:
+        artifacts = _stage_components(
+            release_dir,
+            commit_sha=commit_sha,
+            repo_path=repo_path,
+            components=components,
+            archive_builder=archive_builder,
+            clock=clock,
+        )
+        for comp, art in artifacts.items():
+            scope_meta[f"{comp}_bytes"] = art.num_bytes
+    _ = prune_backups(artifacts_root, keep=keep_artifacts, protected_names={release_id})
+    return artifacts
 
+
+def _stage_components(
+    release_dir: Path,
+    *,
+    commit_sha: str,
+    repo_path: Path,
+    components: Sequence[ComponentName],
+    archive_builder: Callable[[Path, str, str | None], bytes],
+    clock: Clock,
+) -> dict[ComponentName, BundleArtifact]:
+    artifacts: dict[ComponentName, BundleArtifact] = {}
     for comp in components:
         dest = release_dir / f"{comp}.tar.gz"
         tmp = dest.with_suffix(".tar.gz.part")
@@ -149,7 +198,7 @@ def stage_release_artifacts(
                 version = first_parent_count(repo_path, commit_sha)
             except Exception:
                 version = 1
-            gz_bytes = _append_release_record_to_tar_gz(
+            gz_bytes = append_release_record_to_tar_gz(
                 raw,
                 commit_sha=commit_sha,
                 code_version=version,
@@ -160,7 +209,7 @@ def stage_release_artifacts(
                 ),
             )
         else:
-            gz_bytes = _gzip_tar_bytes(raw)
+            gz_bytes = gzip_tar_bytes(raw)
         _ = tmp.write_bytes(gz_bytes)
         _ = tmp.replace(dest)
         sha_hex, num_bytes = _hash_file_streaming(dest)
@@ -170,8 +219,6 @@ def stage_release_artifacts(
             sha256=sha_hex,
             num_bytes=num_bytes,
         )
-
-    _ = prune_backups(artifacts_root, keep=keep_artifacts, protected_names={release_id})
     return artifacts
 
 
@@ -254,23 +301,29 @@ def deploy_target_via_peer(
     mint_nonce: Callable[[], str],
     prepare_timeout_s: float = 600.0,
     poll_s: float = 0.5,
+    force_rebuild: bool = False,
+    recorder: StageRecorder | None = None,
 ) -> dict[str, object]:
     base = target_peer_url.rstrip("/")
     ann = signed_announcement.announcement
 
-    prepare_payload = (
-        DeployPrepareRequest(signed_announcement=signed_announcement, wait=True)
-        .model_dump_json()
-        .encode("utf-8")
-    )
-    _ = _post_json(
-        client,
-        f"{base}{DEPLOY_PREPARE_PATH}",
-        prepare_payload,
-        bearer_token=controller.bearer_token,
-        peer_host=controller.node,
-        timeout_s=prepare_timeout_s,
-    )
+    prepare_doc = DeployPrepareRequest(
+        signed_announcement=signed_announcement, wait=True, force_rebuild=force_rebuild
+    ).model_dump(mode="json")
+    if not force_rebuild:
+        # Older targets reject unknown keys, so the flag is only sent when it is set.
+        del prepare_doc["force_rebuild"]
+    prepare_payload = json.dumps(prepare_doc).encode("utf-8")
+    with _scope(recorder, "prepare", target=target_node):
+        prepared = _post_json(
+            client,
+            f"{base}{DEPLOY_PREPARE_PATH}",
+            prepare_payload,
+            bearer_token=controller.bearer_token,
+            peer_host=controller.node,
+            timeout_s=prepare_timeout_s,
+        )
+    _record_bundle_transfer(recorder, prepared, target_node)
 
     act_req = DeployActionRequest(
         cluster=controller.cluster,
@@ -292,23 +345,89 @@ def deploy_target_via_peer(
         signer_kind=controller.signer_kind,
         signer_node=controller.node if controller.signer_kind == "node" else None,
     )
-    _ = _post_json(
-        client,
-        f"{base}{DEPLOY_ACTIVATE_PATH}",
-        signed_act.model_dump_json().encode("utf-8"),
-        bearer_token=controller.bearer_token,
-        peer_host=controller.node,
-        timeout_s=30.0,
-    )
+    with _scope(recorder, "activate_trigger", target=target_node):
+        _ = _post_json(
+            client,
+            f"{base}{DEPLOY_ACTIVATE_PATH}",
+            signed_act.model_dump_json().encode("utf-8"),
+            bearer_token=controller.bearer_token,
+            peer_host=controller.node,
+            timeout_s=30.0,
+        )
 
-    overall_budget = drain_timeout_s + health_timeout_s + web_health_timeout_s + 60.0
-    deadline = monotonic() + overall_budget
+    with _scope(recorder, "status_poll", target=target_node):
+        return _poll_terminal_status(
+            client=client,
+            controller=controller,
+            target_node=target_node,
+            base=base,
+            release_id=ann.release_id,
+            budget_s=drain_timeout_s + health_timeout_s + web_health_timeout_s + 60.0,
+            clock=clock,
+            monotonic=monotonic,
+            sleep=sleep,
+            mint_nonce=mint_nonce,
+            poll_s=poll_s,
+        )
+
+
+def _scope(
+    recorder: StageRecorder | None, name: str, *, target: str | None = None
+) -> AbstractContextManager[dict[str, object]]:
+    if recorder is None:
+        return nullcontext(dict[str, object]())
+    return recorder.stage(name) if target is None else recorder.stage(name, target=target)
+
+
+def _record_bundle_transfer(
+    recorder: StageRecorder | None, prepared: dict[str, object], target_node: str
+) -> None:
+    """Report the target-observed bundle fetch as the controller's upload time for this host."""
+    if recorder is None:
+        return
+    fetched = _bundle_fetch_seconds(prepared.get("stages"))
+    if fetched:
+        recorder.add(
+            "bundle_upload",
+            duration_s=max(fetched),
+            target=target_node,
+            source="target_bundle_fetch",
+        )
+
+
+def _bundle_fetch_seconds(stages: object) -> list[float]:
+    if not is_object_list(stages):
+        return []
+    found: list[float] = []
+    for stage in stages:
+        if is_object_dict(stage) and stage.get("name") == "bundle_fetch":
+            duration = stage.get("duration_s")
+            if isinstance(duration, int | float):
+                found.append(float(duration))
+    return found
+
+
+def _poll_terminal_status(
+    *,
+    client: httpx.Client,
+    controller: PeerControllerConfig,
+    target_node: str,
+    base: str,
+    release_id: str,
+    budget_s: float,
+    clock: Clock,
+    monotonic: Monotonic,
+    sleep: Sleep,
+    mint_nonce: Callable[[], str],
+    poll_s: float,
+) -> dict[str, object]:
+    deadline = monotonic() + budget_s
     while True:
         status_req = DeployActionRequest(
             cluster=controller.cluster,
             target_node=target_node,
             action="status",
-            release_id=ann.release_id,
+            release_id=release_id,
             source_node=controller.node,
             issued_at_ms=int(clock().timestamp() * 1000),
             nonce=mint_nonce(),
@@ -335,7 +454,7 @@ def deploy_target_via_peer(
             _log.debug("Transient poll failure while waiting for %s: %s", target_node, exc)
         if monotonic() >= deadline:
             raise TimeoutError(
-                f"Timed out waiting for peer deploy status on {target_node} ({ann.release_id})"
+                f"Timed out waiting for peer deploy status on {target_node} ({release_id})"
             )
         sleep(poll_s)
 

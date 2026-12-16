@@ -94,6 +94,7 @@ class SignedReleaseAnnouncement(_StrictWire):
 class DeployPrepareRequest(_StrictWire):
     signed_announcement: SignedReleaseAnnouncement
     wait: bool = True
+    force_rebuild: bool = False
 
 
 class DeployActionRequest(_StrictWire):
