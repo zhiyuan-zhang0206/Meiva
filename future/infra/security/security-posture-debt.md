@@ -42,7 +42,7 @@ every other role by scram.
 ## Resolved since the assessment
 
 - Login rate limiting resolved (2026-09-01): `POST /api/auth/login` uses the
-  per-IP `LoginRateLimiter` in [`base/cluster/rate_limit.py`](../../../base/cluster/rate_limit.py);
+  per-IP `LoginRateLimiter` (`base/cluster/rate_limit.py`, since removed);
   [`services/agent_runner/browser_http/session.py`](../../../services/agent_runner/browser_http/session.py) returns 429 with
   `Retry-After` during lockout, and
   `gateway/tests/bootstrap/test_login_endpoint.py`

@@ -11,7 +11,7 @@ exports = ["authority", "checkpoint_schema.py", "dataplane", "derive.py", "front
 "postgres.py" = ["port_preflight.py"]
 "provision.py" = ["checkpoint_schema.py", "dataplane", "derive.py"]
 "record.py" = ["ports.py"]
-"tests" = ["__init__.py", "checkpoint_schema.py", "dataplane", "derive.py", "frontend_build.py", "listener_plan.py", "machine", "machines.py", "ownership.py", "port_preflight.py", "ports.py", "postgres.py", "provision.py", "rate_limit.py", "transport_encryption.py"]
+"tests" = ["__init__.py", "checkpoint_schema.py", "dataplane", "derive.py", "frontend_build.py", "listener_plan.py", "machine", "machines.py", "ownership.py", "port_preflight.py", "ports.py", "postgres.py", "provision.py", "transport_encryption.py"]
 
 [roots]
 "frontend_build.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
@@ -19,7 +19,6 @@ exports = ["authority", "checkpoint_schema.py", "dataplane", "derive.py", "front
 
 [purity]
 "listener_plan.py" = "strict"
-"rate_limit.py" = "strict"
 "transport_encryption.py" = "strict"
 
 [debt.ambient-read]
