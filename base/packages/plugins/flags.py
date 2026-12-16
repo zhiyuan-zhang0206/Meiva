@@ -5,7 +5,7 @@
 #
 #     def contribute() -> PluginContributions:
 #         return PluginContributions(
-#             flags=("daemon.ttl_reaper_poll_interval_seconds",)
+#             flags=("daemon.health_probe_agent_min",)
 #         )
 #
 # Config-face admission and SDK installation validate every declared key. Services
@@ -13,7 +13,7 @@
 #
 #     from base.packages.plugins.flags import read_declared_flag
 #
-#     interval = read_declared_flag("daemon.ttl_reaper_poll_interval_seconds", contribute().flags)
+#     agent_min = read_declared_flag("daemon.health_probe_agent_min", contribute().flags)
 #
 # Declaration is mandatory: ``read_declared_flag`` rejects a key absent from the
 # supplied declaration. Keys are fully qualified as ``<domain>.<field>``. The namespace is
