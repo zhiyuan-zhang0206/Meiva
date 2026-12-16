@@ -30,9 +30,8 @@ between rounds writes ordinary files in that directory. The shipped examples
 use `state.json` for:
 
 - the database-stall three-sample window and alert cooldown;
-- QA keepalive failure streaks;
-- the self-evolution Tuesday-to-Friday follow-up arm; and
-- `meiva_usage` provider-rate-limit pacing.
+- QA keepalive failure streaks; and
+- the self-evolution Tuesday-to-Friday follow-up arm.
 
 Entries that previously stored state under `$MEIVA_HOME/run/` copy that file
 into the workspace on their first declarative round. The source file stays in
