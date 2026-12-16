@@ -33,7 +33,6 @@ from cli.commands.observability.inputs import CollectorSettings
 from cli.commands.observability.otel_collector import generate_config
 from cli.commands.observability.plans.lgtm.render import NativeRenderValues, render_config
 from cli.commands.observability.plans.observability_config import (
-    DataPlaneInputs,
     ObservabilityConfig,
 )
 from services.supervision.healthchecks.otel_collector import probe_collector_at, queue_pressure
@@ -197,7 +196,6 @@ def _default_collector_settings(spec: RenderSpec, *, station_url: str) -> Collec
         lgtm_tempo_retention_hours=168,
         lgtm_storage_dir=str(spec.lgtm_storage_dir) if spec.lgtm_storage_dir else "",
     )
-    plane = DataPlaneInputs(db_url="", redis_url="", redis_admin_password="", is_remote=False)
     defaults = ObservabilitySettings()
     download = collector_plan.DownloadLimits(
         total_budget_s=defaults.otel_collector_download_budget_s,
@@ -206,7 +204,7 @@ def _default_collector_settings(spec: RenderSpec, *, station_url: str) -> Collec
         retry_backoff_s=defaults.otel_collector_download_retry_backoff_s,
         progress_interval_s=defaults.otel_collector_download_progress_interval_s,
     )
-    return CollectorSettings(observability=obs, data_plane=plane, download=download)
+    return CollectorSettings(observability=obs, download=download)
 
 
 def _roles_for(role: NodeRole) -> MachineRoles:

@@ -9,7 +9,6 @@ from base.db.code_version_gate import ProcessDbGate
 from services.derived.memory_indexer.backends import factory
 from services.derived.memory_indexer.backends.base import KIND_DESC, pk_of
 from services.derived.memory_indexer.backends.numpy import NumPyBackend
-from services.derived.memory_indexer.backends.pgvector import PGVectorBackend
 
 _DIM = 8
 _FP = "test:gemini:dim=8"
@@ -44,9 +43,7 @@ def test_factory_default_is_numpy(*, database_gate: ProcessDbGate) -> None:
     )
 
 
-@pytest.mark.parametrize(
-    ("name", "backend_class"), [("numpy", NumPyBackend), ("pgvector", PGVectorBackend)]
-)
+@pytest.mark.parametrize(("name", "backend_class"), [("numpy", NumPyBackend)])
 def test_factory_dispatches_on_the_name_it_is_given(
     name: str, backend_class: type, *, database_gate: ProcessDbGate
 ) -> None:
@@ -79,7 +76,7 @@ def test_pk_of_roundtrips_path_kind_chunk() -> None:
 
 
 def test_empty_upsert_many_is_noop_before_connect(*, database_gate: ProcessDbGate) -> None:
-    for name in (PGVectorBackend.name, NumPyBackend.name):
+    for name in (NumPyBackend.name,):
         backend = factory.get_backend(
             name,
             database=Database.from_settings(gate=database_gate),
@@ -91,7 +88,7 @@ def test_empty_upsert_many_is_noop_before_connect(*, database_gate: ProcessDbGat
 
 
 def test_readonly_backends_refuse_mutations(*, database_gate: ProcessDbGate) -> None:
-    for name in (PGVectorBackend.name, NumPyBackend.name):
+    for name in (NumPyBackend.name,):
         backend = factory.get_backend(
             name,
             database=Database.from_settings(gate=database_gate),
