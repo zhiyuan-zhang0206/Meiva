@@ -31,7 +31,7 @@ def publish_inbound_wake(db: DatabaseLike, bus: EventBus, agent_id: int, payload
         logger.warning(
             "inbound wake publish to {ch!r} rejected by redis ({exc!r}) — the "
             "cluster redis ACL user lacks this channel; instant wake off, agents "
-            "fall back to their SELECT recheck. Check ensure_cluster_redis_acl.",
+            "fall back to their SELECT recheck. Check the cluster redis ACL grants.",
             ch=channel,
             exc=exc,
         )

@@ -435,7 +435,7 @@ class RedisInboundListener:
             "({exc!r}) — the cluster redis ACL user is not granted this channel. "
             "Falling back to the SELECT recheck for wake (instant pub/sub wake off "
             "until the ACL grants &{ch}); re-run `meiva start` with this unit's explicit service selection (see `meiva start --help`) / check "
-            "ensure_cluster_redis_acl.",
+            "the cluster redis ACL grants.",
             a=self._agent_id,
             ch=self._channel,
             exc=exc,

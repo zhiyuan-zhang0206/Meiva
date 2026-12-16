@@ -581,7 +581,7 @@ def _make_scoped_user(user: str, channel_grant: str) -> None:
     """Create/replace an ACL user scoped to `channel_grant` (e.g. `&meiva:x:*`) —
     full key + command access, password == username. `resetchannels` clears the
     default channel grant first, so the user reaches ONLY the granted pattern,
-    modelling `ensure_cluster_redis_acl`'s `resetchannels &<prefix>:*`."""
+    modelling the prod cluster ACL's `resetchannels &<prefix>:*`."""
 
     r = EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS).sync_redis()
     try:
