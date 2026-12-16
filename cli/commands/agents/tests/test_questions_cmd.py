@@ -18,7 +18,7 @@ from cli.commands.agents.questions import (
     cmd_questions_list,
     cmd_questions_skip,
 )
-from cli.commands.cluster.tests.gateway_server import Reply, access_to, serving
+from cli.commands.observability.tests.gateway_server import Reply, access_to, serving
 
 OPEN = ("GET", "/api/questions/open")
 OPEN_TARGET = "/api/questions/open"

@@ -26,19 +26,16 @@ after its last renewal.
 an adapter loads and saves only its own harness's record (`BaseHarnessSession.harness`),
 so one provider's transcript is never resumed under another provider's session.
 
-Records written before one-record-per-harness lived in `<agent_id>.json`. Host
-converge (`harness session records layout`, right after the home skeleton) migrates
-them once: each file is written to its harness's document, then removed; a record
-with no harness field is named `meiva`, the only harness that predates the field;
-a file that is not a valid record fails the step naming the file. The registry has
-no read path for the old layout: while such a file remains, a load refuses and says
-to run `meiva converge`. The migration prints how many records it moved; a converged
-home has no `<agent_id>.json` files and prints nothing.
+Records written before one-record-per-harness lived in `<agent_id>.json`.
+`migrate_single_slot_records` migrates them once: each file is written to its
+harness's document, then removed; a record with no harness field is named `meiva`,
+the only harness that predates the field; a file that is not a valid record fails
+naming the file. The registry has no read path for the old layout: while such a file
+remains, a load refuses (its message still names the retired converge verb). A
+migrated home has no `<agent_id>.json` files.
 
-The step is part of the converge table that every `meiva start` runs,
-also one that finds the application root still running (`--keep-shell-sessions`); on
-2026-11-11 only the cold-start path ran it and runners that kept their root were left with
-old-layout records. `meiva harness verify-sessions` lists every record the registry would
-refuse (old layout or unreadable). Any later change to
-the record's fields lands the same way: a migration inside this step, never a read path for
-the old shape.
+The migration ran as a host converge step (`harness session records layout`, right
+after the home skeleton) of the legacy cluster start, which was retired with the
+cluster lifecycle CLI; nothing currently runs it. `meiva harness verify-sessions`
+lists every record the registry would refuse (old layout or unreadable). Any later
+change to the record's fields needs a migration, never a read path for the old shape.

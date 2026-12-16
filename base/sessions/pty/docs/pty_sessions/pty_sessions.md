@@ -92,9 +92,7 @@ creating process held does not ride into the shell unless it is forwarded.
 
 A session ends with its shell, a `kill`, `close_all`, or a service stop. A
 client restart (an agent, an agent host or a gateway) does not end it; a
-service-level stop does: `meiva stop` requires an explicit choice,
-`--keep-shell-sessions` or `--close-shell-sessions`; `meiva restart` requires the same
-choice; a crash or reboot ends them.
+crash or reboot does.
 Creation, death, kill, signals and the operator freeze are in
 [session lifetime](session-lifetime.md).
 
@@ -102,9 +100,10 @@ Creation, death, kill, signals and the operator freeze are in
 
 `close_all` runs the one closure inside the service; a ledger lets the
 next start sweep what a crashed service left running. Both are described in
-[closure and ledger](closure-and-ledger.md). `meiva stop` turns the
-closure's answer into owner notices (`ops/pty_close_notices/`) and fails on a
-surviving shell; known job leftovers are diagnostic; new allocations are refused meanwhile.
+[closure and ledger](closure-and-ledger.md). The retired cluster stop turned the
+closure's answer into owner notices (`ops/pty_close_notices/`, which no current command
+calls) and failed on a surviving shell; known job leftovers are diagnostic; new allocations
+are refused meanwhile.
 A crash sweep records its result in local logs. It neither sends owner notices
 nor stages or replays a batch across restarts. Existing notice files remain
 untouched for operator inspection.
@@ -127,8 +126,7 @@ untouched for operator inspection.
 Above it: `meiva.shell.sessions`, the gateway ScheduleManager, the
 `ops.cluster_status`
 capture/kill, the worktree-removal guard (`base/deploy/git/worktree_guard.py`,
-read-only: it never creates a home) and `meiva stop`'s shell-session closure
-(`cli/commands/lifecycle/stop/shell_sessions.py`). Every creation path crosses the same
+read-only: it never creates a home). Every creation path crosses the same
 allocation lock.
 
 ## Boundaries

@@ -22,8 +22,7 @@ the machine's `pty-sessions` service for agents' interactive shells. Key facts:
 
 Each session's record (pid, start time) lives at `<meiva_home>/run/sessions/
 <session-name>.json` (agent shells live in the `pty-sessions` service's ledger, `<meiva_home>/run/pty-sessions.json`); its combined stdout+stderr goes to
-`<meiva_home>/logs/<session-name>.out.log`. `meiva cluster status` enumerates the
-same sessions. Raw session
+`<meiva_home>/logs/<session-name>.out.log`. Raw session
 output is queried in Loki, not tailed by a CLI: the collector's
 `filelog/sessions` receiver admits only agent shell transcripts, while
 `filelog/services` admits gateway/daemon/schedule stdout and excludes all
@@ -52,8 +51,7 @@ survive ordinary turn completion and gateway and agent-host restarts, so
 background work (Claude Code, watchers, a long training run)
 outlives the process that started it. The machine's `pty-sessions` service holds
 them, so restarting those processes cannot kill them; only
-their own `kill`, their shell exiting, `meiva stop` or `meiva restart` with `--close-shell-sessions` (updates
-included; they close shell sessions, `meiva stop --mode force` without notices), a restart
+their own `kill`, their shell exiting, a restart
 or crash of the service, or a machine reboot ends them. After a service crash, the next start sweeps leftover shells from the
 service's ledger.
 

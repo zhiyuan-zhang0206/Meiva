@@ -18,7 +18,7 @@ The gateway runs `python -m services.wake.heartbeat.daemon` under root supervisi
   snapshot after commit, so the existing frontend fold updates immediately;
   `unknown → online` is not broadcast because both render online and a
   fleet-sized first-pass burst would carry no visible change.
-- **Forgotten stop**: the same pass reports a host whose announced `meiva stop`
+- **Forgotten stop**: the same pass reports a host whose announced stop (`stopped_at`)
   outlived its maintenance window — see
   [Stopped-too-long signal](heartbeat-stopped-too-long.md).
 

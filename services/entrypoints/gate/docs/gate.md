@@ -28,7 +28,6 @@ of login state, gateway availability, and app availability. It accepts only GET.
 The roster wraps that protocol check with captured root ownership and native
 listener ancestry before and after the request. An unrelated listener, an
 unknown process birth, or an unobservable root cannot certify readiness.
-`meiva status` reports Gate in its ordinary root/probe service table.
 
 For product requests, auth forwards the session cookie to `/api/auth/check`; an
 authenticated response permits proxying the app. A gateway or app transport
@@ -37,8 +36,8 @@ transition, a service, or the host. Gate keeps no update state: a release
 transition stops Gate with the rest of root, so no listener exists to describe
 it.
 The login and unavailable pages are dependency-free static assets loaded at
-boot. The login page also redeems the one-time `#ticket=` fragment of the link
-`meiva start` prints (clearing it from the address bar first), and reloads into the
+boot. The login page also redeems a one-time `#ticket=` login link fragment
+(clearing it from the address bar first), and reloads into the
 app once the gateway sets the session cookie; a refused ticket leaves the
 password form usable. Next.js navigation request headers and response security headers cross
 the proxy. Normal root startup loads the candidate code and static assets.

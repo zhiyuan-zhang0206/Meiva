@@ -78,8 +78,8 @@ first and ask "what changed that made it worth doing".
   that already provides one. Trigger: basically won't do — this only becomes
   worth building if Meiva's primary usage shifts from an always-on fleet back to
   a single foreground CLI session, which is a different product than the one
-  this repo builds. (`meiva status` / `meiva cluster status` remain simple
-  one-shot ops commands; this non-goal is about a persistent TUI, not those.)
+  this repo builds. (One-shot ops commands such as `meiva agents ls` remain;
+  this non-goal is about a persistent TUI, not those.)
 - **Self-CODE-evolution**: agent modifies its own *code* — `meiva.*`, the kernel, the
   system-prompt-*building* code — trigger: evaluation harness (SWE-bench + GAIA subset)
   + the disposable-container sandbox land first; without both, no go. The fuse is real

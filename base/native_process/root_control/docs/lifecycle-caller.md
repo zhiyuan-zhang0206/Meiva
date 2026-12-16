@@ -49,12 +49,15 @@ attribution is evidence, never a boot gate.
 The intent record answers "what is this unit's state"; it cannot answer "who
 stopped the whole cluster, when, from which host, with which command" without
 reading every unit's file. So the requester records that fact itself, as an
-`audit_event` named `lifecycle_request` (`base/events/declarations/root.py`):
+`audit_event` named `lifecycle_request` (`base/events/declarations/root.py`).
+The lifecycle stop and start of the legacy cluster lifecycle CLI were the
+requesters; they were retired with that CLI, and the rows below describe what
+they recorded:
 
-- one row per **batch** — `meiva stop` records `down` (or `force-down` when it
-  escalates) with every unit it is about to take down; `meiva start` records `up`
-  with the units it is about to resume, and a cold start records the whole roster
-  it is about to launch;
+- one row per **batch** — the stop recorded `down` (or `force-down` when it
+  escalated) with every unit it was about to take down; the start recorded `up`
+  with the units it was about to resume, and a cold start the whole roster
+  it was about to launch;
 - written **before** the first request leaves the process, so a request that
   hangs, is refused, or outlives its caller still names the caller;
 - `caller` carries the same block the wire carries — one fact, two readers;
@@ -82,29 +85,27 @@ environment and home, which
 also yields the `CommandAudit` the body calls `exited(code)` on. Recording goes
 through `record_audit_reported`, not a standalone write: `audit_events` is the
 system of record and the unified stream its projection, and a database that is
-already down is exactly the state `meiva start` repairs — the record must never
-fail the command that repairs it.
+already down is exactly the state the lifecycle start repaired — the record must
+never fail the command that repairs it.
 
 ## Protocol compatibility
 
 The `caller` field is **not** backward compatible. A root older than this change
 rejects the whole request (`invalid_request: unknown request field(s): ['caller']`),
-and the client surfaces it — so `meiva stop` fails against an old root, while
-`meiva start` answers with a generation/digest mismatch and asks for a stop
-first. The supported flow is unaffected: the fleet stops on the old checkout
-before pulling. A bare `git pull` followed by `meiva restart` on a dev box is
-not — stop with the old checkout, or kill the root, before pulling.
+and the client surfaces it — so the lifecycle stop failed against an old root,
+while the start answered with a generation/digest mismatch and asked for a stop
+first.
 
 ## Known boundaries
 
-- A cold start (`meiva start` with no live root) sends no `up` request to any
-  root, so nothing on the wire carries a caller. It records one `up` row with
-  the roster it is about to launch **before** the manifest is published and the
-  root spawned, so a start that dies during bring-up still names who asked for
-  it (task #5535). A warm start keeps the per-batch rows `reconcile_units`
+- A cold start (a start with no live root) sent no `up` request to any
+  root, so nothing on the wire carried a caller. It recorded one `up` row with
+  the roster it was about to launch **before** the manifest was published and the
+  root spawned, so a start that died during bring-up still named who asked for
+  it (task #5535). A warm start kept the per-batch rows `reconcile_units`
   writes.
-- `meiva stop` sends `down` with `force=True`, so its rows carry
-  `verb="force-down"` while a restart's down leg carries `"down"`. The field is
+- The lifecycle stop sent `down` with `force=True`, so its rows carry
+  `verb="force-down"` while a restart's down leg carried `"down"`. The field is
   faithful to the wire verb; use `caller.argv` for the command that was run.
 - `MEIVA_AGENT_ID` is self-declared and forgeable. The caller block is
   **evidence, not authentication**.

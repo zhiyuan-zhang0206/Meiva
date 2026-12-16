@@ -111,7 +111,7 @@ class ScheduleManagerState(TypedDict):
 EVENTS: dict[str, EventSpec] = {
     "schedule_recovery_gated": telemetry_event(
         "schedule_recovery_gated",
-        "the serving-receipt gate has refused schedule relaunches for longer than the configured window — the published receipt does not name the live root (a helper-reseeded root publishes none) and `meiva start` is needed; one event per episode",
+        "the serving-receipt gate has refused schedule relaunches for longer than the configured window — the published receipt does not name the live root (a helper-reseeded root publishes none); one event per episode",
         payload=ScheduleRecoveryGated,
         tier="anomaly",
         site="services/wake/schedule_manager/manager.py:_emit_gate_held",

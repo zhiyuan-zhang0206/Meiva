@@ -11,22 +11,18 @@
 #
 # One module per domain:
 #
-# - ``host`` — init/start/stop/restart/status/converge/firewall
+# - ``firewall`` — the macOS Application Firewall allowlist of this host
 # - ``observability`` (alias ``obs``)
-# - ``query`` — the read-only cluster queries (events, metrics, stats, tasks)
-# - ``cluster`` — the whole-cluster verbs
-# - ``auth`` — the web login password
 # - ``cli.commands.agents.parsers`` — agents + notices, beside their implementations
 # - ``cli.commands.agents.impersonation_parsers`` — external sessions and relays
 # - ``logs`` — local log rotation and retention
 # - ``jobs`` — the heartbeat expectation set of the generated OS jobs
 # - ``cli.commands.extensions.parsers`` — plugins, skill, MCP, memory and packages
-# - ``management`` — config + presets + schedules
+# - ``management`` — schedules
 
 from __future__ import annotations
 
 import argparse
-import subprocess
 from pathlib import Path
 from typing import TypeGuard
 
@@ -34,71 +30,38 @@ from cli.commands.agents.parsers import add_agents_parser, node_connection, sele
 from cli.commands.extensions.parsers.mcp import add_mcp_parser, add_memory_parser
 from cli.commands.extensions.parsers.packages import add_packages_parser
 from cli.commands.extensions.parsers.plugins import add_plugins_parser, add_skill_parser
-from cli.parsers.auth import add_auth_parser
-from cli.parsers.cluster import add_cluster_parser
 from cli.parsers.computer import add_computer_parser
+from cli.parsers.firewall import add_firewall_parser
 from cli.parsers.harness import add_harness_parser
-from cli.parsers.host import (
-    add_converge_parser,
-    add_firewall_parser,
-    add_init_parser,
-    add_restart_parser,
-    add_start_parser,
-    add_status_parser,
-    add_stop_parser,
-)
 from cli.parsers.jobs import add_jobs_parser
 from cli.parsers.logs import add_logs_parser
-from cli.parsers.management import (
-    add_config_parser,
-    add_schedules_parser,
-)
+from cli.parsers.management import add_schedules_parser
 from cli.parsers.observability import add_observability_parser
 from cli.parsers.permissions import add_permissions_parser
 from cli.parsers.pty import add_pty_parser
-from cli.parsers.query import (
-    add_events_parser,
-    add_metrics_parser,
-    add_stats_parser,
-)
 
 __all__ = ["build_parser", "command_options", "node_connection", "parse_args"]
 
 
-def build_parser(
-    *,
-    retained_children: list[subprocess.Popen[bytes]] | None = None,
-) -> argparse.ArgumentParser:
+def build_parser() -> argparse.ArgumentParser:
     # meiva:note
     # Build the full `meiva` argparse tree; each subparser binds ``func=`` here. The registration
     # order below IS the `meiva --help` listing order — keep it in sync with the command surface.
     parser = argparse.ArgumentParser(
         prog="meiva",
-        description="Meiva cluster ops: native pg/redis + service sessions + cron healthchecks.",
+        description="Meiva host operator commands: agents, schedules, extensions, logs and jobs.",
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    add_init_parser(sub)
-    add_start_parser(sub, retained_children=retained_children)
-    add_stop_parser(sub, retained_children=retained_children)
-    add_restart_parser(sub, retained_children=retained_children)
-    add_status_parser(sub)
     add_pty_parser(sub)
     add_harness_parser(sub)
-    add_converge_parser(sub)
     add_firewall_parser(sub)
     add_permissions_parser(sub)
-    add_auth_parser(sub)
-    add_observability_parser(sub, retained_children=retained_children)
-    add_cluster_parser(sub)
+    add_observability_parser(sub)
     add_computer_parser(sub)
-    add_events_parser(sub)
-    add_metrics_parser(sub)
-    add_stats_parser(sub)
     add_jobs_parser(sub)
     add_logs_parser(sub)
     add_agents_parser(sub)
-    add_config_parser(sub)
     add_schedules_parser(sub)
     add_plugins_parser(sub)
     add_skill_parser(sub)
@@ -112,15 +75,13 @@ def build_parser(
 def parse_args(
     argv: list[str],
     *,
-    retained_children: list[subprocess.Popen[bytes]] | None = None,
     node_token_file: Path | None = None,
 ) -> argparse.Namespace:
     # meiva:note
     # Parse the operator command without dispatch or Settings construction. The entry names the
     # arguments it parsed; nothing here reads `sys.argv`. Help and invalid arguments retain
-    # argparse's output and SystemExit codes. Lifecycle handlers keep the supplied child-owner list
-    # when the caller later dispatches the returned namespace.
-    parser = build_parser(retained_children=retained_children)
+    # argparse's output and SystemExit codes.
+    parser = build_parser()
     args = parser.parse_args(argv)
     select_agent_mode(parser, args, node_token_file=node_token_file)
     return args
@@ -135,8 +96,8 @@ def _is_subparsers_action(
 def command_options() -> dict[tuple[str, ...], set[str]]:
     # meiva:note
     # Long options accepted at each command path, including the `meiva` root. Aliases have their
-    # own paths. Options belong only to the parser accepting them, so a start option never
-    # certifies the same spelling on stop. Return a fresh snapshot for documentation checks
+    # own paths. Options belong only to the parser accepting them, so an option of one verb never
+    # certifies the same spelling on another. Return a fresh snapshot for documentation checks
     # without loading command runtimes.
     root = build_parser()
     by_path: dict[tuple[str, ...], set[str]] = {}

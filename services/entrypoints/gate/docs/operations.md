@@ -4,8 +4,7 @@ Use a browser-facing HTTPS reverse proxy when several visible console windows
 exhaust HTTP/1.1's six connections with SSE. Keep `MEIVA_GATEWAY_URL` and the
 existing listener ports as the runner/control-plane addresses. On the gateway
 unit, set `MEIVA_BROWSER_ORIGINS=https://<entry-host>[,https://<other-host>...]`
-(comma-separated origins only, no path; the first one is the primary entry, the one
-`meiva start` prints in its login link). Several entries serve one cluster at once,
+(comma-separated origins only, no path; the first one is the primary entry). Several entries serve one cluster at once,
 for example a private-network name and a public name, each its own reverse proxy
 with the same routes. An invalid or repeated entry refuses startup.
 The normal frontend build derives its browser setting from this field; do not

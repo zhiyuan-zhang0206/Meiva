@@ -1,18 +1,13 @@
-exports = ["agents", "auth.py", "cluster", "converge", "data_plane", "duration.py", "extensions", "harness.py", "jobs", "lifecycle", "management", "observability", "permissions.py", "probe.py", "tests"]
+exports = ["agents", "converge", "duration.py", "extensions", "harness.py", "jobs", "management", "observability", "permissions.py", "probe.py", "tests"]
 
 [uses]
-"_repo.py" = ["_setup.py"]
-"agents" = ["cluster"]
 "probe.py" = ["probe_report.py"]
-"cluster" = ["_repo.py", "converge", "observability", "probe.py"]
-"converge" = ["_repo.py"]
+"agents" = ["observability"]
 "jobs" = []
-"data_plane" = ["converge"]
-"extensions" = ["_repo.py", "converge", "duration.py"]
-"lifecycle" = ["_repo.py", "_setup.py", "cluster", "converge", "data_plane", "extensions", "observability", "probe.py"]
-"management" = ["cluster"]
+"management" = ["observability"]
+"extensions" = ["converge", "duration.py"]
 "observability" = ["converge"]
-"tests" = ["_repo.py", "_setup.py", "cluster", "converge", "data_plane", "extensions", "lifecycle", "observability", "permissions.py", "probe.py", "probe_report.py"]
+"tests" = ["converge", "extensions", "observability", "permissions.py", "probe.py", "probe_report.py"]
 
 [external]
 "harness.py" = "runs the Python file or stdin the operator names, inside a harness attachment: the operator-authored program is run content, not a dependency of this repository"

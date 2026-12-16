@@ -60,9 +60,7 @@ def _producer(
 try:
     result = main.dispatch_parsed(
         argparse.Namespace(func=dispatch),
-        ["status"],
         declared=resolve_meiva_home(),
-        checkout=Path(__file__).resolve().parents[3],
         producer_factory=_producer,
         open_database=open_operator_database,
     )

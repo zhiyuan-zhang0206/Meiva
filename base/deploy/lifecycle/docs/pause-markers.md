@@ -1,6 +1,6 @@
 # Pause markers a start removes
 
-`meiva stop` used to take a maintenance hold: `run/deploy-pause-owner.json` plus the lock beside
+The legacy cluster stop used to take a maintenance hold: `run/deploy-pause-owner.json` plus the lock beside
 it, walked through phases and left on disk. The hold was deleted on 2026-10-20
 ([decision](../../../../docs/decisions/runtime/processes/2026-10-20-delete-maintenance-hold.md))
 and nothing reads or writes the file any more.
@@ -21,9 +21,10 @@ so, because nothing there proves the claim wrong. Each removal and each decision
 prints one line in the start's output.
 
 The same rule reads the stop journal: `run/lifecycle-op.json` records that a stop completed, but
-only a liveness check turns that record into "this home is stopped now"
-([Start readiness verdict](../../../../cli/commands/lifecycle/docs/readiness-verdict.md) owns the readiness that gates
-this phase).
+only a liveness check turns that record into "this home is stopped now".
+
+The legacy cluster lifecycle CLI whose start ran this sweep was retired; `sweep` in
+`base/deploy/lifecycle/pause_markers.py` now has no caller outside its tests.
 
 ## What it deliberately leaves alone
 

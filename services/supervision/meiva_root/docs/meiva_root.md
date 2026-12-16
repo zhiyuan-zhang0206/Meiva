@@ -27,9 +27,8 @@ glue selects services and supplies health and diagnostic participants: [Root dep
 root does not know rollout publication authority or cluster installation.
 Working-tree source is not sealed into `launch_digest` at admission: each
 supervised unit is an OS subprocess that loads the checkout's current code when
-spawned, so a stop that preserves shell sessions (`--keep-shell-sessions`)
-followed by a checkout update and `meiva start` reuses the live root without
-refusing; operators must still stop affected units or root explicitly when
+spawned, so a stop that preserves shell sessions followed by a checkout update
+and a new start reuses the live root without refusing; operators must still stop affected units or root explicitly when
 running code must be replaced.
 
 ## Native ancestry and lifetime

@@ -57,8 +57,8 @@ home carrying its own `<home>/source` checkout is changed only by that checkout
 environment has that cluster's DB URL *and* its home, while still carrying its own
 `migrations/`, and the checkout rule is what refuses it.
 
-The ordinary mutation authority check runs only when something is actually pending, so an agent-runner's
-ordinary `meiva start` — which calls this and applies nothing — is unaffected. An
+The ordinary mutation authority check runs only when something is actually pending, so an agent-runner
+that calls this with nothing pending is unaffected. An
 empty `machine_units` means a fresh birth (step 2.5 migrates before step 3
 registers the unit) and is allowed.
 
@@ -104,9 +104,10 @@ retransmission timeout.
 
 ## Notes
 
-- Ordinary pending migrations are applied as
-  a step of `meiva start`, early in boot — after Postgres is up and before the
-  assertion — so any restart crossing a schema change catches the DB up.
+- Ordinary pending migrations were applied as a step of the legacy cluster
+  lifecycle CLI's start, early in boot — after Postgres was up and before the
+  assertion. That CLI was retired, and no current `meiva` verb applies them;
+  `scripts/ci/migration_smoke.py` calls `apply_pending_migrations` directly.
 - A migration that changes a trigger or function body must add an exercise line
   to `scripts/ci/test_migrations_apply.sh`: `CREATE OR REPLACE FUNCTION` does **not**
   validate PL/pgSQL column references at apply time, so a body bug surfaces only
@@ -122,7 +123,6 @@ Contributor steps and validation commands: [database migration guide](../../../.
 ## Key Dependencies
 
 - [Base Library](../../../docs/base.md) — the base-layer overview
-- [CLI](../../../../cli/docs/cli.md) — `meiva start`, which applies and rolls back
 
 The daemon-shutdown child in `tests/schema_gate.py` deliberately replaces
 schema admission so the signal test does not dial a live cluster. It exercises

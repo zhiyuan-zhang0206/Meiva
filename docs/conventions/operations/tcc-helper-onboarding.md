@@ -36,8 +36,9 @@ missing grant in the middle of a task.
   while anything is missing; `meiva permissions onboard` raises the dialogs a
   person can still answer and then re-probes; `meiva permissions defer` records
   "later"; `meiva permissions restart-helper` prints how to recreate the helper
-  under custody (stop this unit, then start it again; see `meiva stop --help` and `meiva start --help`) so a fresh Screen Recording
-  grant is re-read -- it runs no process control of its own.
+  under custody so a fresh Screen Recording grant is re-read -- it runs no process
+  control of its own. Its sentence still names the stop and start of the retired
+  cluster lifecycle CLI, which no longer exist.
 
 Rules the implementation keeps:
 

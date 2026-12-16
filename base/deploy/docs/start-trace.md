@@ -1,19 +1,17 @@
 # Start phase timings
 
-`base/deploy/start_trace.py` records one span per phase of a single `meiva start`
-and prints them before the command exits. It exists to answer "why did start take
-that long" from one run instead of from guesses.
+`base/deploy/start_trace.py` recorded one span per phase of a single start of the
+legacy cluster lifecycle CLI and printed them before the command exited, to answer
+"why did start take that long" from one run instead of from guesses. That CLI was
+retired, and nothing in the tree calls the module now; this page describes what it
+recorded.
 
 ## Enabling it
 
-`MEIVA_START_TIMING=1` (also `true`, `yes`, `on`). The CLI entry reads the
-environment and hands the answer to `start_trace.begin`, together with its own pid and
-start time, so no module below the CLI consults the environment, the process id or the wall
+`MEIVA_START_TIMING=1` (also `true`, `yes`, `on`). The start's CLI entry read the
+environment and handed the answer to `start_trace.begin`, together with its own pid and
+start time, so no module below the CLI consulted the environment, the process id or the wall
 clock on its own. The start time and pid name the JSON copy.
-
-```bash
-MEIVA_START_TIMING=1 meiva start --all-services
-```
 
 ## What a run prints
 

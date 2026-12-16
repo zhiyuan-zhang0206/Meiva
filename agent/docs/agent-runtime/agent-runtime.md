@@ -96,8 +96,7 @@ context for compaction and to END for idle or lifecycle control. Routing uses
   owned POSIX process group. Cleanup reaps its child and
   drains its invocation-owned output pipe to EOF under a finite tail budget.
 - Persistent shell sessions are held by the machine's `pty-sessions` service and
-  survive normal agent restart and cluster pause. `meiva stop` and `meiva restart`
-  close them.
+  survive normal agent restart and cluster pause.
 
 ## Related contracts
 

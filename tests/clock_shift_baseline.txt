@@ -52,8 +52,5 @@ gateway/tests/observability/test_metrics_router.py::test_metrics_agents_multi_ag
 gateway/tests/observability/test_metrics_router.py::test_metrics_agents_window_filters_old_rows
 gateway/tests/routers/cluster_endpoints/test_roster_snapshots.py::test_the_machines_endpoint_follows_the_same_two_modes
 gateway/tests/routers/cluster_endpoints/test_roster_snapshots.py::test_the_roster_endpoint_reads_the_snapshot_and_fresh_dials
-tests/components/lifecycle/db_authority/test_api_tokens.py::test_a_human_minted_session_dies_with_the_rotated_secret
-tests/components/lifecycle/db_authority/test_api_tokens.py::test_a_session_cookie_names_its_credential_only_through_a_keyed_mac
-tests/components/lifecycle/db_authority/test_api_tokens.py::test_a_session_records_which_credential_minted_it
 
 # the code or the test reads the real system clock or a real file/process timestamp next to an injected time (class inferred from the first failure message of each file)

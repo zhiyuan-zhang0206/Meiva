@@ -7,11 +7,10 @@ the operating choices below do not redefine either component.
 
 - **Profile source — fresh vs. seeded from your daily Chrome**: the dedicated
   profile is normally created empty, so the agent signs in to every site itself.
-  On the **first** `meiva start` on a browser-capable host, when the profile is
-  still absent **and** a human is at the TTY, converge's `_ensure_browser`
-  (`services/desktop/browser/profile.py:ensure_browser_profile`) offers to seed it by
+  `services/desktop/browser/profile.py:ensure_browser_profile` can instead seed it by
   **copying your daily Chrome profile** (macOS `~/Library/Application Support/Google/Chrome`,
-  Linux `~/.config/google-chrome`) into `$MEIVA_HOME/chrome-profile/` instead. Copying
+  Linux `~/.config/google-chrome`) into `$MEIVA_HOME/chrome-profile/` when the profile is
+  still absent **and** a human is at the TTY. Copying
   hands the agent your full logged-in identity (cookies, sessions, saved
   passwords, signed-in accounts) so it acts as you without a re-login — a security
   trade-off, so it is opt-in behind an explicit confirmation and the default is a
@@ -20,52 +19,47 @@ the operating choices below do not redefine either component.
   running (copying live SQLite risks a corrupt import — quit Chrome and retry).
   **Guardrails**: any existing profile directory is never touched, including an
   empty or partial first copy (idempotent across restarts; prod's multi-GB logged-in
-  profile survives every start); non-interactive
-  paths (root revival, boot autostart) never prompt and
+  profile survives every restart); non-interactive
+  paths never prompt and
   always take the fresh default; a host with no daily Chrome degrades silently to
-  fresh.
-  Converge selects the daily-profile candidate from its captured user session home and OS
-  system. Provisioning checks that directory only after preserving any existing destination
-  and skipping non-interactive starts; it does not resolve the user's home again.
+  fresh. Its caller was the first-start host convergence of the legacy cluster
+  lifecycle CLI, which was retired; nothing in the tree calls it now.
 - **Capability and readiness:** consult the [browser gating owner](../../../docs/agent_runner_side/browser/browser/gating.md).
-  `meiva status` surfaces skipped capability reasons. On macOS, a waiting session
+  On macOS, a waiting session
   needs the service account's active GUI login and readable login Keychain;
   resolve the reported prerequisite instead of unlocking or editing the profile
   through an agent. Set `MEIVA_BROWSER_ENABLED=false` when choosing to opt out.
 - **Service-owned — don't start Chrome by hand**: the `meiva-browser`
   session is the single owner of the CDP port and `$MEIVA_HOME/chrome-profile/`. A
   manually-launched Chrome on that profile takes the singleton profile lock, so
-  the daemon's Chrome forwards-then-exits and the session dies — `meiva
-  status` cannot infer service ownership from a successful `/json/version`
+  the daemon's Chrome forwards-then-exits and the session dies — service
+  ownership cannot be inferred from a successful `/json/version`
   alone. The browser probe binds the listener to this home's profile and process
   identity; see the shared browser owner above for orphan reconciliation. The daemon guards the collision: `main()` probes the CDP
   port first and refuses with a clear message rather than exec'ing a second
-  Chrome into the lock. To (re)take service ownership, stop the squatter, then
-  `meiva start` (or let the next root health round revive the session once the port is
-  free) — and the refusal message now names that remedy itself. When the squatter
+  Chrome into the lock. To (re)take service ownership, stop the squatter and let
+  the next root health round revive the session once the port is free. When the squatter
   is one of *ours* (a Chrome left outside the session by a `SingletonLock`
-  handoff), `meiva stop --mode force` sweeps it, so there is no pid hunt: it kills
-  every Chrome running on this cluster's `--user-data-dir`. A Chrome on some other
+  handoff), `services/desktop/browser/orphan.py` names it by this cluster's
+  `--user-data-dir`, so there is no pid hunt. A Chrome on some other
   profile is deliberately left alone — it cannot be positively identified as ours,
   and the operator's own browser is the thing that must never be killed — so that
   one is still quit by hand.
-- **Browser lifetime**: restart and `--keep-browser` stops preserve the detached
-  Chrome process while stopping the `meiva-browser` keeper unit so `meiva-root`
-  itself can stop and be replaced across updates. `meiva stop` takes the
-  same explicit `--keep-browser|--stop-browser` choice. The profile and its logins survive either choice. `meiva start`
-  adopts a running cluster Chrome and relaunches a stopped one. Explicit force stop
-  and cluster destroy additionally sweep owned Chrome processes outside the
-  recorded session tree (`services/desktop/browser/orphan.py`).
-- **Tabs survive a deliberate stop**: `meiva stop --stop-browser` records the
-  open tabs to `<home>/run/browser-session.json` before the services phase
-  signals the browser, and the next `meiva start` relaunches Chrome with
+- **Browser lifetime**: the profile and its logins survive every restart of the
+  `meiva-browser` session. The stop, restart and destroy verbs that chose whether to
+  keep the detached Chrome process (and swept owned Chrome processes outside the
+  recorded session tree) belonged to the legacy cluster lifecycle CLI, which was retired.
+- **Tabs survive a recorded stop**: `session_restore.record_for_stop` records the
+  open tabs to `<home>/run/browser-session.json` before the browser is signalled
+  (its caller was the retired legacy stop verb), and the next launch of the
+  browser daemon relaunches Chrome with
   `--restore-last-session`, re-applies the recorded pins and tab groups, and
-  prints `browser session: restored N/M tabs; pin/group reapplied K/J`. `K/J`
+  reports `browser session: restored N/M tabs; pin/group reapplied K/J`. `K/J`
   counts the recorded pins and grouped tabs that are **in place**, not the ones
   this pass changed — Chrome restores some of them itself, and a run that
   repaired nothing would otherwise report `0/J` for a correct layout and read
   as a failure. A crash
-  never restores, and `--keep-browser` records nothing. The ledger holds URLs,
+  never restores. The ledger holds URLs,
   titles, pins and group titles only — never cookies, tokens or headers. Do not
   reach for Chrome's "continue where you left off" preference instead: measured
   on Chrome 156 it restores an incomplete set and drops grouped tabs

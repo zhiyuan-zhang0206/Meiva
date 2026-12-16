@@ -12,7 +12,6 @@ from base.host.env.registry import health_port_env_aliases
 
 _FIXED_PORTS: Mapping[str, int] = {
     "memory_indexer": 8105,
-    "ops": 8113,
     "agent_host": 8114,
 }
 
@@ -34,6 +33,7 @@ _RETIRED_ALIASES = (
     "MEIVA_PG_BACKUP_HEALTH_PORT",
     "MEIVA_TTL_REAPER_HEALTH_PORT",
     "MEIVA_SCHEDULE_MANAGER_HEALTH_PORT",
+    "MEIVA_OPS_HEALTH_PORT",
 )
 
 
@@ -79,10 +79,9 @@ def test_overridden_settings_give_the_override_in_every_row(tmp_path: Path) -> N
 
 
 def test_a_partial_override_moves_only_the_overridden_rows(tmp_path: Path) -> None:
-    rows = _rows(tmp_path, {"ops": 18113, "agent_host": 18114})
+    rows = _rows(tmp_path, {"agent_host": 18114})
     assert {name: row.port for name, row in rows.items()} == {
         **_FIXED_PORTS,
-        "ops": 18113,
         "agent_host": 18114,
     }
 

@@ -1,6 +1,3 @@
 "cli.database.tests.cli_tests" = [
     "test_python_install.py",
-    "test_redis_binary_selection.py",
-    "test_start_identity.py",
-    "test_start_runtime.py",
 ]

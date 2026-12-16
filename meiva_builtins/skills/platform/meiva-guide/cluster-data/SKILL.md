@@ -19,21 +19,16 @@ to a read-only query only when none fits.
 | One agent's status, machine, harness, last activity | `meiva agents get <agent_id> [--json]` |
 | Whether a message reached an agent and whether it was picked up (pending, claimed, done; chat, system notes, heartbeats) | `meiva agents inbox <agent_id> [--status pending\|claimed\|done] [--kind K] [--source S] [--hours H] [--limit N] [--full]` (newest first; content is a 200-character preview unless `--full`) |
 | What an agent has been doing | `meiva agents timeline <agent_id> [--limit N] [--before-seq SEQ]` |
-| Audit, telemetry and log events: what happened, when, on which machine (debugging an agent or an alert: start at [troubleshooting](../troubleshooting/SKILL.md)) | `meiva events ls [--agent ID] [--name EVENT] [--category audit\|telemetry\|log] [--level L] [--machine M] [--hours H] [--limit N]` (newest first; default window: the last 24 hours; `--json` for scripts) |
-| How many events of each kind, machine, level or agent | `meiva events count --by event_name\|machine\|level\|agent_id\|category` with the same filters |
-| What each agent costs (calls, tokens, cost, cache hit) | `meiva metrics agents [--days N] [--json]` (costliest first) |
-| Fleet cost and tokens over a window, warning and error totals, balances and quotas that plugins report | `meiva stats [--hours 0\|1\|6\|24\|72\|168\|720] [--json]` (the plugin cards, such as provider balances, are listed under the totals) |
 | Schedules and their runs | `meiva schedules ls`, `meiva schedules get <name>`, `meiva schedules runs <name> [--limit N]`, `meiva schedules logs <name> [--lines N]` |
 | Open questions waiting for the user | `meiva questions list [--agent ID]` |
 | Files of an agent, delivering something to the user | `meiva.files`, `meiva.ui` |
-| Service health | `meiva status` |
 
 `meiva <command> --help` owns the exact flags. When the table has a row for your
 question, stop there.
 
 ## 2. Query the database read-only
 
-Searching message text across agents, cost split per model and day, and the scheduler's bookkeeping have no entry. Events, logs, spans and metrics are not a SQL job: `meiva events`, Loki, Tempo and Prometheus hold them ([troubleshooting](../troubleshooting/SKILL.md)); Postgres keeps only the persisted subset, so a query there can wrongly show "did not happen". Your process environment carries
+Searching message text across agents, cost split per model and day, and the scheduler's bookkeeping have no entry. Events, logs, spans and metrics are not a SQL job: Loki, Tempo and Prometheus hold them ([troubleshooting](../troubleshooting/SKILL.md)); Postgres keeps only the persisted subset, so a query there can wrongly show "did not happen". Your process environment carries
 `MEIVA_DB_URL`, the cluster's database address, so a query is one call away:
 
 ```python
@@ -81,9 +76,7 @@ How to use it:
 | `llm_usage_ledger` | One row per LLM usage record; the ground truth for cost | `occurred_at`, `agent_id`, `machine`, `billing` (`api` or `subscription`), `model`, `calls`, `tokens_in`, `tokens_out`, `cost_usd` (NULL when unpriced) |
 | `agent_questions`, `machines`, `machine_status_snapshot` | Open questions for the user; which machines are in the cluster and how they look | see `db/schema.sql` |
 
-`event_name` values come from the emitting code. To find the one you want, list the
-names that occurred in a short window with `meiva events count --by event_name --hours 24`,
-then filter on it with `meiva events ls --name <event_name>`. For what an agent or machine
+`event_name` values come from the emitting code. For what an agent or machine
 did around a time, go to [troubleshooting](../troubleshooting/SKILL.md) before writing SQL.
 
 ### Example queries
@@ -98,9 +91,8 @@ ORDER BY updated_at DESC
 LIMIT 50;
 ```
 
-Spend per agent and model over the last week. Start with `meiva stats` and `meiva metrics agents --days 7`
-(per-agent totals without the model split); query the ledger only for a split they lack, and count
-`billing = 'subscription'` rows separately from API spend:
+Spend per agent and model over the last week. Count `billing = 'subscription'` rows
+separately from API spend:
 
 ```sql
 SELECT agent_id, model, billing, sum(calls) AS calls, sum(tokens_in) AS tokens_in,

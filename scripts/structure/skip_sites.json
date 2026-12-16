@@ -17,21 +17,12 @@
   "base/tests/test_qwen_live_smoke.py": [
     "skipif(not _LIVE_KEY)"
   ],
-  "cli/commands/data_plane/tests/pooler/test_pooler_clients.py": [
-    "skipif(not pgbouncer_available())"
-  ],
   "cli/commands/extensions/tests/test_external_skills_adversarial.py": [
     "skipif(not hasattr(Path, 'chmod'))"
   ],
   "cli/commands/extensions/tests/test_mcp_install.py": [
     "skipif(shutil.which('uv') is None)",
     "skipif(shutil.which('uv') is None)"
-  ],
-  "cli/commands/lifecycle/tests/stop/test_data_plane_stop.py": [
-    "skip('native pgbouncer is not installed')"
-  ],
-  "cli/commands/tests/test_single_box.py": [
-    "skipif(not (Path(base_pooler.pgbouncer_bin()).exists() or shutil.which(base_pooler.pgbouncer_bin())))"
   ],
   "meiva/tests/namespaces/sdk_surface/test_help_profile.py": [
     "skip('no model declares a help doc style yet')"

@@ -14,13 +14,13 @@ Meiva's **key environment variables** and their propagation chain. These variabl
 ### Cluster & Data Plane
 | Variable | Set at | Purpose |
 |------|--------|------|
-| `MEIVA_CLUSTER_SECRET` | gateway `meiva init` | The gateway's human bearer (API, one-time login tickets; not the web login password); never served by bootstrap, never held by a remote unit, never a Postgres or Redis password |
+| `MEIVA_CLUSTER_SECRET` | gateway init (retired legacy cluster lifecycle CLI) | The gateway's human bearer (API, one-time login tickets; not the web login password); never served by bootstrap, never held by a remote unit, never a Postgres or Redis password |
 | `MEIVA_API_TOKEN` | launch environment | The write generation's machine API token of the process's class (runner class for agents; exec children inherit it); the bearer SDK and service clients present first, and a process launched with the agent or runner profile that lacks one raises instead of presenting `MEIVA_CLUSTER_SECRET`; delivered only while the API is authenticated. Also persisted at 0600 in `$MEIVA_HOME/run/meiva-root/manifests.json` (root's own record of what it launched) until the next start rewrites it; inert once a release fence revokes the generation |
 | `MEIVA_DB_URL` | launch environment / bootstrap | The write generation's class login delivered by the launcher (runner class for agents; a remote agent-runner's installed unit capability); `.env` and bootstrap carry only the credential-free endpoint. Same `manifests.json` persistence as `MEIVA_API_TOKEN` above |
 | `MEIVA_REDIS_URL` | gateway `.env` / bootstrap | Redis runtime ACL URL; its password remains embedded and is never separately forwarded to agents |
-| `MEIVA_HOME` | `meiva start` / converge | Data plane root directory, also **is** the cluster identity itself |
+| `MEIVA_HOME` | the agent host's LaunchAgent, as the deployer renders it (`python -m scripts.host_ops.host_deploy host render-plist`; `--meiva-home`, default the host home) | Data plane root directory, also **is** the cluster identity itself |
 
-Cluster identity is **path-only** (`base/cluster/`, #629/#633): there is no `MEIVA_CLUSTER` environment variable—the single-machine self-referencing identity is `$MEIVA_HOME` itself; the human-readable label (`home_label()`) is computed from the basename of the home directory for display only, not persisted anywhere; the identity given to a remote agent-runner is the gateway URL + its issued capability bundle, passed to `meiva init --serve-agent-runner --gateway-url ... --machine-name ... --machine-host ...` on its first run. The old `MEIVA_CLUSTER` field is retired: nothing in the current start/identity code reads it, so a legacy gateway payload that still sends it has no effect.
+Cluster identity is **path-only** (`base/cluster/`, #629/#633): there is no `MEIVA_CLUSTER` environment variable—the single-machine self-referencing identity is `$MEIVA_HOME` itself; the human-readable label (`home_label()`) is computed from the basename of the home directory for display only, not persisted anywhere; the identity given to a remote agent-runner was the gateway URL + its issued capability bundle, which the retired legacy cluster init installed on the runner's first run. The old `MEIVA_CLUSTER` field is retired: nothing in the current start/identity code reads it, so a legacy gateway payload that still sends it has no effect.
 
 ### Network & Host
 | Variable | Set at | Purpose |
@@ -45,7 +45,7 @@ Cluster identity is **path-only** (`base/cluster/`, #629/#633): there is no `MEI
 ## Propagation Chain
 
 Environment variables propagate along two paths:
-1. **Process fork**: `meiva start` → session backend → agent main process; child processes inherit the launcher's environment.
+1. **Process fork**: child processes inherit the launcher's environment (for the agent host, the environment its LaunchAgent sets).
 2. **session / service child**: `meiva.shell.sessions.new()` creates new sessions whose environment comes from the **positive allowlists** in `base/host/env/registry.py` (`child_env(environ)` — gateway / runner daemon and session children) — **not** the complete environment of the current process (Task #856 Phase C). Only host-scope facts (machine identity, per-unit health ports, `MEIVA_HOME`, the gateway URL) and the ambient keys below ride; ambient host facts a child cannot re-source are copied non-empty from the launcher's environment — the display sockets / `HOME`, the temp-dir vars, and the machine's network proxy configuration (`HTTP(S)_PROXY` / `ALL_PROXY` / `NO_PROXY`, both spellings — issue #2095: the frontend build's next/font fetch egresses through it, and the values live only in the machine's own environment, never in the repo); cluster-scope values (db/redis URLs, the cluster secret, provider keys) are deliberately not forwarded — the child re-sources them at its own boot (gateway fetch on a runner, its own `.env` on a gateway-capable unit) — and non-modeled identity like `MEIVA_AGENT_ID` never rides into a daemon/session child.
 
 ## Key Dependencies

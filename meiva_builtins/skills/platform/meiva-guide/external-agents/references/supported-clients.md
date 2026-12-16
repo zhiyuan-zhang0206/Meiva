@@ -1,8 +1,10 @@
 # Client skill directories Meiva publishes into
 
-`meiva start` runs one host-global converge step that copies the complete
-`meiva-guide` skill into the user-level skill directory of each external agent CLI
-on the machine. This page is the evidence behind the
+`converge_external_agent_skill` in `cli/commands/extensions/external_skills.py`
+copies the complete `meiva-guide` skill into the user-level skill directory of each
+external agent CLI on the machine. It ran as a host-global step of the legacy
+cluster lifecycle CLI's start; that CLI was retired, and no current `meiva` verb
+calls it. This page is the evidence behind the
 `_CLIENTS` registry in `cli/commands/extensions/external_skills.py`. When a
 tool changes its layout, change the registry row and this table together.
 

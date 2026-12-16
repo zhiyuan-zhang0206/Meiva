@@ -1,9 +1,14 @@
 # Browser session restore
 
-A `meiva stop --stop-browser` ends the headed Chrome, and the tabs open in it are
+A stop that ends the headed Chrome ends the tabs open in it, and those tabs are
 the user's work. Since the browser runs on one dedicated, persistent profile
 (`$MEIVA_HOME/chrome-profile/`), the *logins* always survived a stop; this
 feature makes the **tabs** survive it too.
+
+The legacy cluster lifecycle CLI's stop and start, which wrote the ledger
+(`record_for_stop`) and printed the self-proof line (`report`), were retired, so
+nothing currently calls either; the browser daemon's launch half and the
+`browser-mcp` reapply still run.
 
 ## Two halves: the ledger, and Chrome's own session
 
@@ -29,7 +34,7 @@ the browser.
 
 ## What was measured (Chrome 156.0.8078.47, macOS)
 
-With a throwaway profile and the SIGTERM a `meiva stop` sends:
+With a throwaway profile and the SIGTERM a stop sends:
 
 - SIGTERM is a **clean** exit: `profile.exit_type` becomes `SessionEnded` and
   `Default/Sessions/Session_*` is written.
@@ -58,7 +63,7 @@ not", never a lost tab.
 
 ## The self-proof line
 
-`meiva start` prints one line, in two independent counts:
+The start printed one line, in two independent counts:
 
 ```
   browser session: restored 9/9 tabs; pin/group reapplied 2/2
@@ -98,9 +103,9 @@ a first run, which adopts what sat in agent groups at that moment. See
 
 ## What does not set up a restore
 
-- `--keep-browser`: the browser is never stopped, so nothing is recorded and no
-  ledger is written.
+- A stop that keeps the browser: the browser is never stopped, so nothing is
+  recorded and no ledger is written.
 - A crash, a `kill -9`, or the watchdog relaunching a dead Chrome: no `pending`
   field, so the launcher passes no flag.
-- `meiva start` that does not launch the browser (e.g. `--only-service gateway`):
-  the ledger stays `pending: restore` for the start that does.
+- A start that does not launch the browser: the ledger stays `pending: restore`
+  for the start that does.

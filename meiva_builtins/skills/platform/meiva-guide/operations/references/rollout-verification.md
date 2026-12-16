@@ -6,8 +6,9 @@ another working directory.
 
 ## Post-rollout verification checklist (accumulated from real rollouts)
 
-`cluster status` aligned is NOT enough — pid probes only check existence, not
-code version. After every rollout, verify:
+A host status that looks aligned is NOT enough — the deployer's `status` reads the
+`current` release link, not the code a running process loaded. After every rollout,
+verify:
 
 1. **Service process start times ≈ deploy completion time** on every host:
    `ps -eo pid,lstart,command | grep <home>/source` — a process started before
@@ -25,7 +26,8 @@ code version. After every rollout, verify:
    running old code. Use the exact official service lifecycle after proving
    its unit/process identity, then verify the replacement generation.
 4. **win browser daemon**: restarter does not keep it alive; an empty pidfile
-   means only `meiva start` relaunches it.
+   means it is down and stays down (the legacy cluster start that relaunched it
+   was retired).
 5. **schedules**: `meiva schedules ls` — a stale `meiva-schedule-*` session from
    before the rollout duplicates the new one and trips the breaker.
 6. **gate** (launchd): outside watchdog coverage — kickstart if the

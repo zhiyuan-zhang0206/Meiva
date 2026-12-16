@@ -7,9 +7,9 @@ another working directory.
 ## Observe first
 
 Before the per-symptom checks below, establish what the cluster recorded for the affected
-agent, machine or service in the window, from any machine and without ssh:
-`meiva events ls --machine <m> --agent <id> --hours 6`, then the Loki window and the trace
-for any `trace_id` it shows ([troubleshooting](../../troubleshooting/SKILL.md)). Only then read
+agent, machine or service in the window, from any machine and without ssh: the Loki window
+by `agent_id` and `machine`, then the trace for any `trace_id` it shows
+([troubleshooting](../../troubleshooting/SKILL.md)). Only then read
 `netstat`/`lsof`, `ps` and log files on the host; a check that finds nothing in one store
 (events carry nothing below INFO; DEBUG lives in the host's log files) does not show the thing did not happen.
 
@@ -29,8 +29,10 @@ from real incidents; the concrete sizes and dates are illustrative.
   cluster was never stopped; a worktree no longer owns one).
 - Response: checkpoints are never deleted automatically (never-delete ruling);
   the events-maintenance daemon only samples table sizes and runs the blob
-  vacuum. Reclaiming space is an operator-led capacity decision. Stop a leftover cluster at an orphan home with `MEIVA_HOME=<home> meiva stop --yes --close-shell-sessions --stop-browser --stop-extras --keep-no-services --stop-infra --mode smooth --timeout 300 --no-message` (drop `--stop-infra` on a pure runner)
-  *then* delete the directory; delete verified-obsolete backups only with
+  vacuum. Reclaiming space is an operator-led capacity decision. The legacy cluster
+  lifecycle CLI that stopped a leftover cluster was retired, so confirm with `ps`/`lsof`
+  that nothing still runs from an orphan home (escalate if something does) *before*
+  deleting the directory; delete verified-obsolete backups only with
   user approval.
 
 ### Memory / heap growth
@@ -65,7 +67,7 @@ from real incidents; the concrete sizes and dates are illustrative.
 
 - Symptoms: services dying in a loop, sessions not found, "duplicate
   session" launch failures, watchdog respawn fights.
-- Checks: `meiva status` (session vs probe columns), session records
+- Checks: session records
   (`run/sessions/*.json`), the session-backend in use
   (`get_backend()` vs `get_shell_backend()`).
 - Causes: **service** sessions live in `PosixProcSessionBackend` while **PTY** sessions (agent shells, watchers,
@@ -78,8 +80,8 @@ from real incidents; the concrete sizes and dates are illustrative.
   (same agent-id-derived ports) — tear down the whole unit, not just the dir.
 - Response: match the backend to the session type (PTY → `get_shell_backend`),
   kill stale sessions by exact name (`=name`, prefix matching kills siblings),
-  remove the whole stale unit (`MEIVA_HOME=<home> meiva stop --yes …` with every choice explicit + bootout probes +
-  delete plist).
+  remove the whole stale unit (kill its sessions by exact name, bootout its probes,
+  delete their plists).
 
 ### Schedules not running / breaker tripped
 

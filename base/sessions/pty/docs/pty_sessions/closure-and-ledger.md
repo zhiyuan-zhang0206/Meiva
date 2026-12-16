@@ -5,7 +5,7 @@
 `close_all` runs `closure.py` inside the service. It closes known shell sessions
 with bounded signaling to known shell/foreground groups. Shell birth
 identity is retained. Signal failures raise and surviving shells fail closure;
-known job leftovers are reported without themselves failing `meiva stop`.
+known job leftovers are reported without themselves failing closure.
 New allocations are refused during closure. No all-descendant disappearance
 proof is made. See [session kill](../session-kill.md).
 

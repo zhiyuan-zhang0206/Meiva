@@ -33,7 +33,7 @@ TERM to whatever it left in the group and escalates to SIGKILL of the group past
 window, as for any unit. Force (`--mode force`, an escaped window) still signals the group.
 The setting lives in root's manifest, frozen when root starts, and the signalling code in
 the root process: a change reaches a running root only through a stop and start of root
-(`meiva restart --only agent-host` does not reload it).
+(restarting the agent-host unit alone does not reload it).
 
 ## Steps
 
@@ -43,8 +43,8 @@ the root process: a change reaches a running root only through a stop and start 
    A refused wake loses nothing: its inbound stays pending in Postgres.
    The same step records whether an operator asked for the exit: the exit reads
    `status_journal.operator_stop_in_progress` once, when the signal arrives — true
-   while a `meiva stop` / `meiva restart` journal (`run/lifecycle-op.json`, which a
-   fleet update's per-host stop also writes) is open, before the deadline that
+   while an operator stop or restart journal (`run/lifecycle-op.json`, written by the
+   stop and restart verbs of the legacy cluster lifecycle CLI, which was retired) is open, before the deadline that
    operation recorded (the stop's timeout; the restart's stop plus start budget), and
    its writer is alive. The journal must also record this machine's current boot
    time (within five seconds of timestamp jitter): a previous boot's monotonic
@@ -60,8 +60,8 @@ the root process: a change reaches a running root only through a stop and start 
    in any other exit, or outside one, carries no cause and alerts.
 2. **One lifecycle command per running turn.**
    `serve_until_exit` consumes `$MEIVA_HOME/run/host-exit-message.json` once
-   (`base/deploy/lifecycle/host_exit_message.py`; staged by `meiva stop`/`restart`
-   or by `watch_plugins_for_restart`'s `PLUGINS_RESTART_MESSAGE`, with any stale
+   (`base/deploy/lifecycle/host_exit_message.py`; staged by
+   `watch_plugins_for_restart`'s `PLUGINS_RESTART_MESSAGE`, with any stale
    file cleared at daemon boot). For each running turn the exit writes a
    `kind='restart'`, `source='system:restart'` inbound carrying that optional
    `message` in `content` through `base.agents.inbox.insert`, the same row a
@@ -167,8 +167,7 @@ resumes nothing.
 
 The generated manifest places the agent-host alone in stop tier `0`
 (`STOPS_FIRST` in `meiva_root_glue/manifests.py`). Root's whole-tree stop
-(`all_stop_waves`, used when launchd or systemd stops root) and
-`meiva stop`/`meiva restart` (`root_driver.down_units`) both drain tier `0` to
+(`all_stop_waves`, used when launchd or systemd stops root) drains tier `0` to
 completion before signaling later stop waves concurrently, so the agent-host
 stops first: its draining turns still call ops, browser-mcp and the gateway, and
 the data plane stops last. Root answers `down` only once the unit has exited.

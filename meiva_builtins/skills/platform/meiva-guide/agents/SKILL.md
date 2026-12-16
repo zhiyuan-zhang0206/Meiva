@@ -67,7 +67,7 @@ human-readable role/name that persists once set; it is also stated in the
 agent's own agent-ID context note at each window establishment.
 
 SDK reference: `meiva.agents` (`spawn` / `send_message` / `interrupt` /
-`get_status` / `get_last_message` / `list_agents`). Run `meiva cluster machines` to find agent runners.
+`get_status` / `get_last_message` / `list_agents`).
 
 ## Switching Harnesses & Handoff Process
 
@@ -231,17 +231,10 @@ which layer you're touching before picking the tool.
 
 #### Cluster / host config
 
-| Path | Command / URL | Notes |
-|---|---|---|
-| **CLI** | `meiva config get [KEY] [--machine M]` | Read all or one field |
-| | `meiva config set KEY=VALUE [...] [--machine M]` | Write; restart hint printed |
-| | `meiva config unset KEY [...] [--machine M]` | Revert to default |
-| **REST API** | `GET/PUT /api/config[?machine=M]` | Same surface the CLI uses; reducer semantics (absent key = left untouched, null = unset) |
-| **Frontend** | `/control/config` | Machine selector + capability sections; bool toggles, text edits, sensitive-field masking |
-| **Direct .env edit** | Edit `$MEIVA_HOME/.env` then restart | Last resort; prefer `meiva config set` which validates + routes correctly |
-
-`--machine` targets a remote agent-runner's host fields; omit for the
-cluster/gateway view.
+The config verbs of the `meiva` CLI and the gateway's `GET/PUT /api/config` route
+were retired with the legacy cluster lifecycle CLI; the agent host serves no config
+route. Edit `$MEIVA_HOME/.env` on the host whose field it is, then restart the
+process that reads it.
 
 #### Agent per-agent config
 

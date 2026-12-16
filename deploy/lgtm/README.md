@@ -3,8 +3,7 @@
 The LGTM host is the cluster's observability backend for logs, metrics, traces,
 and the Grafana UI. It is required while the gateway serves `/ops` and the
 inspect endpoints: gateway read paths query Loki and Prometheus, Grafana
-evaluates alert rules, the events-maintenance rollup reads Loki, and `meiva
-cluster health` audits Loki event history.
+evaluates alert rules, and the events-maintenance rollup reads Loki.
 
 ## Lifecycle ownership
 
@@ -12,13 +11,11 @@ The observability station owns its native services by home path. Default
 ports preserve the single-station layout; isolated homes require explicit,
 non-overlapping native listen ports. Provider identity has two equivalent forms:
 
-- **`$MEIVA_HOME/lgtm-host` marker** (legacy): `meiva observability on` writes the marker and
-  enables the four backend services through normal `meiva start`, whose converge
-  installs any missing pinned native binaries.
+- **`$MEIVA_HOME/lgtm-host` marker** (legacy): written by the observability switch of the
+  retired cluster lifecycle CLI; a home that still carries it is treated as the station.
 - **`observability-station` unit capability** (declarative): a machine that
-  declares the capability (`meiva init --serve-observability-station`, or
-  `MEIVA_MACHINE_SERVE_OBSERVABILITY_STATION` in the home's `.env`) converges the full
-  native set — pinned binaries, rendered configs, storage dirs — with no marker, and its
+  declares the capability (`MEIVA_MACHINE_SERVE_OBSERVABILITY_STATION` in the home's `.env`)
+  is the station with no marker, and its
   producer OTLP export, collector lifecycle, and Loki read
   gates all treat it as the station. The capability is orthogonal to
   `MEIVA_OBSERVABILITY_URL`: the role decides who PROVIDES the stack, the switch
@@ -28,7 +25,7 @@ With either form present, Loki, Prometheus, Tempo, and Grafana are ordinary `mei
 services on Darwin arm64 and Linux amd64: the ops roster defines their commands
 and readiness, and every converge prepares the binaries and rendered
 configuration of the selected backends without registering any OS job. A probe
-never restarts a backend. `meiva observability status` and `meiva status` show each backend's
+never restarts a backend. `meiva observability status` shows each backend's
 root-owned readiness verdict. A home with neither form never installs or runs
 these backends.
 
@@ -93,12 +90,8 @@ first start on the new path) or accept the history loss.
 
 ### Isolated listeners
 
-The four backends are `meiva-root` services of the home that owns them, started
-and stopped only by that home's `meiva start` and `meiva stop` (see Start, stop, and
-rollback below). Converge registers no launchd job, systemd unit, or other OS
-job for them, and nothing enumerates or retires another home's processes.
-`meiva observability on` does not configure boot orchestration; the application root's boot
-job is separate.
+The four backends belong to the home that owns them (see Start, stop, and
+rollback below), and nothing enumerates or retires another home's processes.
 
 Host-scoped ports default to the existing values:
 
@@ -252,20 +245,24 @@ the window before changing anything.
 
 ## Start, stop, and rollback
 
+The legacy cluster lifecycle CLI that started and stopped these backends was retired.
+`scripts/host_ops/metaharness_observability.py` renders their configuration and runs them,
+with the collector, as launchd jobs (run from the repository root):
+
 ```bash
-meiva stop --yes --close-shell-sessions --stop-browser --stop-extras --keep-no-services --stop-infra --mode smooth --timeout 300
-                               # planned shutdown before changing the root generation
-meiva observability on --all-services   # mark the station and start the named selection (it must include the backends)
-meiva observability status              # root-owned protocol readiness
-meiva stop --yes --close-shell-sessions --stop-browser --stop-extras --keep-no-services --stop-infra --mode smooth --timeout 300
-meiva observability off --disable-service loki --disable-service prometheus --disable-service tempo --disable-service grafana
-                               # retract the station and start without the backends; data persists
+.venv/bin/python -m scripts.host_ops.metaharness_observability render --node-home "$MEIVA_HOME" --node-name <node> --role station
+                               # collector config in $MEIVA_HOME/otel-collector/, backend configs in $MEIVA_HOME/otel/
+.venv/bin/python -m scripts.host_ops.metaharness_observability plists --node-home "$MEIVA_HOME" --node-name <node> --role station --action load
+                               # write the launchd plists and bootstrap them
+.venv/bin/python -m scripts.host_ops.metaharness_observability plists --node-home "$MEIVA_HOME" --node-name <node> --role station --action unload
+                               # boot the jobs out; data persists
 ```
 
-All four local backends are ordinary root services. Converge prepares assets and
-configuration; it never registers or restarts per-backend OS jobs. A repeated
-start reuses an unchanged root generation. A changed service set or configuration
-requires normal stop before start; it cannot terminate active agent work implicitly.
+The script installs no binaries: each job runs the native binary already under
+`lgtm/native/` in the node home, or in the legacy home (`--legacy-home`, default `~/.meiva`).
+Its port defaults are its own (`--grafana-port` 3000, `--loki-grpc-port` 9096,
+`--tempo-grpc-port` 9095); pass the port flags to keep the ports in the tables above. A changed
+configuration takes effect through `render` and an unload and load of the jobs.
 
 If rolling back to an installer without release sealing, stop Grafana first.
 When that installer must replace the sealed release, run

@@ -162,7 +162,6 @@ _PASSTHROUGH_ROWS = (
 # automatically.
 _HEALTH_PORT_SERVICES: tuple[str, ...] = (
     "memory_indexer",
-    "ops",
     "agent_host",
 )
 

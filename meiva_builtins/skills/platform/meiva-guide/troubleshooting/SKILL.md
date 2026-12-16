@@ -11,41 +11,40 @@ from any machine answers what grepping five hosts over ssh would.
 
 | Id | Where it appears |
 |---|---|
-| `agent_id` | `meiva events ls --agent`, Loki label `agent_id`, Tempo `span.meiva.agent_id` (int) and `resource.meiva.agent_id` (string) |
-| `trace_id` (32 hex) | the `trace_id` field of every event and log line, `meiva events ls --trace`, Tempo trace id |
+| `agent_id` | Loki label `agent_id`, Tempo `span.meiva.agent_id` (int) and `resource.meiva.agent_id` (string) |
+| `trace_id` (32 hex) | the `trace_id` field of every event and log line, Tempo trace id |
 
-Also join on `machine` (Loki index label, `meiva events ls --machine`, Tempo `resource.meiva.machine`).
+Also join on `machine` (Loki index label, Tempo `resource.meiva.machine`).
 
 ## The path
 
 Take the steps in order and stop when you have the cause.
 
-1. **Read the alert first.** An alert message carries `Events: meiva events ls ...`
-   (the exact filter that fired) and a Grafana link. Run the command as written.
-2. **Structured events.** `meiva events ls --agent <id> --hours 6` (add `--machine`,
-   `--level warning`, `--name`, `--from/--to` with an offset; `meiva events count --by event_name`
-   lists what occurred). Runs on every machine, no ssh. Telemetry and log events are Loki's 7
-   days, audit events Postgres' permanent record.
-3. **Loki window query**, for what `meiva events` does not do (LogQL aggregates, `| json` fields). See
-   [Query the stack from any machine](#query-the-stack-from-any-machine).
-4. **A `trace_id` opens the whole causal chain.** `meiva events ls --trace <id>` and
-   `{machine="<m>"} | trace_id="<id>"` in Loki give the events; Tempo gives the span tree
-   (durations, node path, LLM calls, cross-service hops). See [Traces](#traces).
-5. **Metrics for "is it slow, saturated or rising"**: Grafana dashboard `meiva-ops-main`, or PromQL
+1. **Read the alert first.** It names what fired and carries a Grafana link.
+2. **Loki window query** by `agent_id` and `machine` (add `level`, `event_name`, a fixed
+   window; LogQL aggregates and `| json` fields). Runs from every machine, no ssh. See
+   [Query the stack from any machine](#query-the-stack-from-any-machine). Telemetry and log
+   events are Loki's 7 days; audit events are Postgres' permanent record
+   ([cluster-data](../cluster-data/SKILL.md)).
+3. **A `trace_id` opens the whole causal chain.** `{machine="<m>"} | trace_id="<id>"` in Loki
+   gives the events; Tempo gives the span tree (durations, node path, LLM calls,
+   cross-service hops). See [Traces](#traces).
+4. **Metrics for "is it slow, saturated or rising"**: Grafana dashboard `meiva-ops-main`, or PromQL
    below. Never use Prometheus `meiva_llm_usage_*_total` for cost (`increase()` loses
-   each new process's first sample); cost is `meiva stats` / `meiva metrics agents`.
-6. **Last: the DEBUG files on the machine itself** ([Local files](#local-files-last)). Only
-   DEBUG lives there alone; reach for it once 1-5 say where to look.
+   each new process's first sample); cost is the `llm_usage_ledger` table
+   ([cluster-data](../cluster-data/SKILL.md)).
+5. **Last: the DEBUG files on the machine itself** ([Local files](#local-files-last)). Only
+   DEBUG lives there alone; reach for it once 1-4 say where to look.
 
 ## Wrong store means a false "it did not happen"
 
 Zero rows from one store does not mean the thing did not happen. Before concluding
 "never ran / nothing lost":
 
-- `meiva events` reads Loki for telemetry and log events and Postgres for audit events, so it
-  sees what Loki sees, never DEBUG. Lifecycle request/result events are audit events written to
-  Postgres by the CLI and are almost absent from Loki, so `--category audit` is where they are.
-  Check the declaration in `base/events/declarations/` to know the category.
+- Loki holds telemetry and log events, never DEBUG. Lifecycle request/result events are audit
+  events written to Postgres and are almost absent from Loki, so the `audit_events` table
+  ([cluster-data](../cluster-data/SKILL.md)) is where they are. Check the declaration in
+  `base/events/declarations/` to know the category.
 - Loki keeps 7 days (168h, `deploy/lgtm/native/config/loki.yaml`) and never DEBUG. Older: only audit
   events in Postgres (telemetry and log events are stored nowhere else).
 - Always narrow by `machine`: one agent id's query without it can read as another host.
@@ -156,5 +155,5 @@ a stack trace the events only summarize. Go to the machine that owns the agent (
 | Alerts, process, disk, connectivity, schedules, delivery | [operations](../operations/SKILL.md) |
 | Cost and cluster tables | [cluster-data](../cluster-data/SKILL.md) |
 
-Not for: fleet trends (use the dashboards and alert rules), deploying LGTM (`deploy/lgtm/README.md`,
-`meiva observability`), computer-use traces (`/api/computer/traces`).
+Not for: fleet trends (use the dashboards and alert rules), deploying LGTM (`deploy/lgtm/README.md`;
+`meiva observability status` reads this host's stack), computer-use traces (`/api/computer/traces`).

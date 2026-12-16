@@ -28,30 +28,12 @@ callers (SDK, internal steps, tests), which bypass argparse.
 User ruling 2026-10-20: no automatic judgement and no default parameter;
 everything is specified explicitly
 ([decision](../../decisions/runtime/updates/release/2026-10-20-explicit-lifecycle-choices.md),
-which also records what each verb fixes by its own meaning). It covers every lifecycle verb — `meiva stop`, `meiva start`
-and `meiva restart` — and the `cmd_*` /
-`do_*` functions they call.
-
-- **Every choice is a required argument.** A keep-or-stop choice is a pair of
-  flags (`--keep-shell-sessions`/`--close-shell-sessions`,
-  `--keep-browser`/`--stop-browser`, `--keep-extras`/`--stop-extras`,
-  `--keep-infra`/`--stop-infra`, `--keep-service NAME…`/`--keep-no-services`,
-  `--yes`/`--prompt`); a mode, a budget or a service selection is a required
-  value. A missing choice is a usage error (exit 2) that names **every** missing
-  choice at once (`refuse_usage` in `cli/parsers/host.py`), so an operator
-  never discovers them one retry at a time.
-- **Machine facts only refuse.** A host's capabilities decide which choices
-  apply — a gateway requires `--keep-infra|--stop-infra`, any other host refuses
-  them, unreadable capabilities refuse the verb — and how a step is carried out
-  (macOS starts through a LaunchAgent). They never answer a choice for the
-  operator. Nothing is inferred from a diff, the environment or an earlier run:
-  `meiva start` persists no selection and a bare start is a usage error;
-  `meiva observability on|off` and standalone `meiva converge` take the same selection.
-- **Callers forward verbatim.** fleet update passes the operator's choices to
-  each host's `meiva stop` / `meiva start` unchanged; internal callers pass
-  keyword-only arguments that have no default.
-- **No retained default.** The exception below does not apply to lifecycle
-  verbs; none of them carries a `task #4092 cli-default inventory` marker.
+which also records what each verb fixes by its own meaning). It covered the
+stop, start and restart verbs of the legacy cluster lifecycle CLI, which was
+retired, and the `cmd_*` / `do_*` functions they called. Those verbs carried
+every keep-or-stop choice as a required pair of flags, named every missing choice
+in one usage error (exit 2), inferred nothing from a diff, the environment or an
+earlier run, and carried no retained default.
 
 ## The exception: a retained default, with a reason
 
@@ -92,8 +74,8 @@ typed, so a mismatch means the parser and its handler disagree, and it fails the
 time the verb runs rather than being reported as a usage error.
 
 The entry binds a few values beside the flags (`args.runtime`, `args.database_factory`,
-`args.producer`, `args.site`). Each has a class and an accessor next to it
-(`cli.database.runtime.runtime_of`, `cli.start_runtime.site_of`) that wraps
+`args.producer`). Each has a class and an accessor next to it
+(`cli.database.runtime.runtime_of`) that wraps
 `base.host.boundary.options.attribute`. A dataclass is declared in the parser module and uses only
 types that module can import without loading Settings; the accessor and the
 `cmd_*` implementation are imported inside the handler, as before.

@@ -46,9 +46,10 @@ The root keeper restarts an unexpectedly exited root (or a failed spawn) with
 backoff (20 s, then 40 s), but only through three consecutive unstable failures — an exit
 before the root has been up for ten seconds counts, a longer run resets the
 count. The third failure leaves the keeper in `exited`: no restart is pending, the
-last exit stays in `root_status`, and the seed wait of `meiva start` reports it. The
-keeper does not restart root again until an operator's `meiva start` seeds it, which
-gives a fresh budget; `meiva stop` records the stop intent as for any idle keeper.
+last exit stays in `root_status`, and the seed wait of the legacy cluster lifecycle
+CLI's start (since retired) reported it. The keeper does not restart root again until
+a new `root_seed` seeds it, which gives a fresh budget; that CLI's stop recorded the
+stop intent as for any idle keeper.
 
 The daemon dispatches socket requests serially. Its screen-capture child is a
 Foundation `Process`, and the request waits for that child to exit before

@@ -71,8 +71,8 @@ lifecycle command ([the caller record](../../base/native_process/root_control/do
 It reads the caller block, the spawn evidence and the source commit once, when the scope opens,
 from the command's environment and home, and writes every request
 and the outcome through the command's own factory. The audit is a write-only sink and never gates
-the command: writing a row stays best-effort (a database that is down is the state `meiva start`
-repairs), and so does opening the scope. A caller that cannot be read (a working directory that no
+the command: writing a row stays best-effort (a database that is down must not stop the
+command), and so does opening the scope. A caller that cannot be read (a working directory that no
 longer exists) prints one warning line on stderr and the command runs unaudited. A source checkout
 with no readable commit is not a fault; the rows carry `head_sha: null`. The request row carries
 `spawn` beside `caller`: the parent process's command line and the `SSH_CONNECTION` the shell

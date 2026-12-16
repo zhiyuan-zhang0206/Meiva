@@ -334,9 +334,9 @@ def test_health_port_default(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert health_port("agent_host", read_field=unconfigured) == 8114
     assert health_port("memory_indexer", read_field=unconfigured) == 8105
-    assert health_port("ops", read_field=unconfigured) == 8113
-    with pytest.raises(KeyError):
-        _ = health_port("labeler", read_field=unconfigured)
+    for retired in ("labeler", "ops"):
+        with pytest.raises(KeyError):
+            _ = health_port(retired, read_field=unconfigured)
 
 
 def test_health_ports_are_isolated_from_prod_defaults() -> None:

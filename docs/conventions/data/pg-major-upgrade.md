@@ -29,11 +29,16 @@ Until that change ships, this document is the target procedure and the
 acceptance list; a rehearsal on a scratch home is possible earlier with the
 platform packages alone.
 
+The legacy cluster lifecycle CLI that froze, provisioned and started a home's
+data plane was retired. The steps below that stop or start the home therefore
+name no command, and the procedure cannot run as written until it is revised
+for what replaces them.
+
 ## Preconditions (all paths)
 
 - The bump is approved (approved-stable) and the expand change is deployed on
   the target.
-- Freeze the home: `meiva stop --yes --close-shell-sessions --stop-browser --stop-extras --keep-no-services --stop-infra --mode smooth --timeout 300 --no-message` (a full local stop; agents drain first).
+- Freeze the home: a full local stop, agents drained first.
   PgBouncer and Redis are untouched by a Postgres major; no change needed.
 - A fresh recovery point: the newest daily logical dump verified by the restore
   drill (`db-restore.md`). Keep the old major's binaries and the old data
@@ -47,14 +52,13 @@ platform packages alone.
 
 ## Path A — pg_upgrade
 
-1. `meiva stop --yes --close-shell-sessions --stop-browser --stop-extras --keep-no-services --stop-infra --mode smooth --timeout 300 --no-message`; confirm a clean stop.
+1. Stop the home completely; confirm a clean stop.
 2. Install the 18 binaries for this host's resolution mode: the vendored tree
    when the expand change ships it, else the platform packages
    (apt: `postgresql-18` + `postgresql-18-pgvector`; macOS: the
    `postgresql@18` keg — update the pin list). Do not remove the 17 binaries.
 3. `initdb` a new data directory beside the live one with the same recipe the
-   home's clusters use (same OS user, `UTF8`/`C`; see
-   `cli/commands/data_plane/cluster_instance.py`). `pg_upgrade` copies the old
+   home's clusters used (same OS user, `UTF8`/`C`). `pg_upgrade` copies the old
    cluster's configuration files over, and nothing Meiva writes lives in the
    data directory (its settings are launch arguments), so there is nothing
    to hand-merge.
@@ -66,7 +70,7 @@ platform packages alone.
    the old directory unusable as-is.
 6. Swap directories on the same filesystem: keep the old one
    (`mv pg pg-17-old; mv pg-new pg`).
-7. `meiva start --all-services` (converge re-validates the toolchain), then wait
+7. Start the home again, then wait
    for the next daily dump, or trigger one, so the first recovery point of the
    18 cluster exists.
 8. Post-upgrade hygiene: `vacuumdb --all --analyze-in-stages` (optimizer
@@ -78,23 +82,23 @@ platform packages alone.
 Use when path A is blocked. The home is frozen in both paths, so a dump taken
 after the stop covers every committed transaction.
 
-1. `meiva stop --yes --close-shell-sessions --stop-browser --stop-extras --keep-no-services --stop-infra --mode smooth --timeout 300 --no-message`, then start only the 17
+1. Stop the home completely, then start only the 17
    Postgres for the dump (the writers stay stopped).
 2. Dump it through the private owner socket the scheduled dump uses
    (`services.backup.dump_source()`):
    `pg_dump --format=custom --file=<scratch>/meiva_main.dump <owner conninfo>`; confirm it
    with `pg_restore --list`, then stop that Postgres.
 3. Move the live directory aside (`mv $MEIVA_HOME/pg $MEIVA_HOME/pg-17-old`) and
-   bring up the 18 cluster through Meiva's own provisioning: `meiva start --all-services` (the
-   missing data directory is `initdb`ed by the same code path as a fresh
-   install; roles, the write generation, the schema and its migrations are the
-   repository's, not hand-built). Stop the writers again before loading.
+   bring up the 18 cluster through Meiva's own provisioning (the missing data
+   directory is `initdb`ed by the same code path as a fresh install; roles, the
+   write generation, the schema and its migrations are the repository's, not
+   hand-built). Stop the writers again before loading.
 4. Load the dump **data-only**, so the schema stays the migration-owned shape:
    `pg_restore --data-only --dbname=<socket URL> <scratch>/meiva_main.dump`
    (add `--disable-triggers` only if foreign keys force it, as the admin role).
    Sequence values are data; verify them during acceptance and `setval`
    where needed.
-5. `meiva start --all-services` fully; wait for the next daily dump, or trigger
+5. Start the home fully; wait for the next daily dump, or trigger
    one, so the 18 cluster has its first recovery point.
 6. Verify against the acceptance list — including a per-table count comparison
    with the scratch copy (still on disk) for the key tables.
@@ -106,7 +110,7 @@ rehearsal).
 
 ## Acceptance (both paths)
 
-- `meiva status` clean; no pending migrations; the health probe green.
+- No pending migrations; the health probe green.
 - Row counts against the source for the key tables (`agents`, `checkpoints`,
   `checkpoint_blobs`, `checkpoint_writes`, `tasks`, `inbound_messages`) and a
   conversation read back through the checkpoint reader — the same check the

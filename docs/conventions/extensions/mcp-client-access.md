@@ -15,15 +15,10 @@ API accepts.
 ## Enable the endpoint
 
 The endpoint ships **off** — flag-gated so a cluster that does not use it is
-completely unaffected (off, `/mcp` answers 404):
-
-```bash
-meiva config set MEIVA_MCP_ENDPOINT_ENABLED true
-# then restart the gateway: the flag is read at gateway start
-```
-
-The flag is an ordinary cluster-pinned setting (config API, `meiva config set`, or the
-gateway `.env`); `/mcp` adds no authority beyond the API.
+completely unaffected (off, `/mcp` answers 404). The flag,
+`MEIVA_MCP_ENDPOINT_ENABLED`, is an ordinary cluster-pinned setting in the gateway
+`.env`, read at gateway start, so the gateway restarts after a change; `/mcp` adds
+no authority beyond the API.
 
 ## Connect a client
 

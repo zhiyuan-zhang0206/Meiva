@@ -2,8 +2,8 @@
 
 This is the remaining implementation plan for the September 25 architecture
 revision. Current implemented behavior belongs in
-[Meiva Root](../../../services/supervision/meiva_root/docs/meiva_root.md) and
-[start identity](../../../cli/docs/start_identity.md). The earlier
+[Meiva Root](../../../services/supervision/meiva_root/docs/meiva_root.md); the start
+identity doc went with the retired cluster lifecycle CLI. The earlier
 [decision](../../../docs/decisions/runtime/processes/startup/2026-09-12-process-lifecycle-final-state.md) remains a
 historical record; its same-PID replacement and intermediate migration paths
 are not implementation requirements for this revision.

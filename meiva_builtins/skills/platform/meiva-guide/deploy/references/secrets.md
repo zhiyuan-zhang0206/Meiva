@@ -33,27 +33,27 @@ private `$MEIVA_HOME/db-authority/`: one gateway and one runner login inheriting
 the `NOLOGIN` groups `meiva_gateway` / `meiva_runner`. The schema owner is `NOLOGIN`
 and the gateway `.env` holds only the credential-free endpoint. A remote runner
 receives the runner login, its API token and the (independent, randomly minted)
-telemetry token only in a sealed capability bundle the gateway operator issues for that unit (`meiva cluster
-db-authority issue-unit`; the login and token are shared by every runner unit of
-the generation), installed into its private `$MEIVA_HOME/db-authority/`;
+telemetry token only in a sealed capability bundle the gateway operator issued for that
+unit through the legacy cluster lifecycle CLI (the login and token are shared by every
+runner unit of the generation), installed into its private `$MEIVA_HOME/db-authority/`;
 bootstrap never serves a database login or the human secret. Runner Redis has the independent `MEIVA_REDIS_PASSWORD`, embedded
 only in the bootstrap URL; Redis `default`/`requirepass` uses
 `MEIVA_REDIS_ADMIN_PASSWORD`, file-only on the gateway. A remote-managed plane
 keeps its provider URLs and `MEIVA_RUNNER_DB_PASSWORD` for its gateway-local
 agents; it has no write generation to issue to remote runners.
 
-Every gateway home gets a control-plane secret at `meiva init`, and the gateway refuses to start without one. The capabilities given to `meiva init` decide only how it is used:
+Every gateway home got a control-plane secret when the legacy cluster lifecycle
+CLI initialized it, and the gateway refused to start without one. A home serving
+the gateway had its secret minted automatically and kept it on the gateway; a
+runner-only home held no bearer and received a capability bundle instead (a runner
+home recording `MEIVA_CLUSTER_SECRET` was refused). That CLI was retired, and with it
+home initialization, start, capability-bundle issue and install, and setting the web
+UI login password from the command line. The agent-host deployer
+(`python -m scripts.host_ops.host_deploy`) neither mints nor rotates these
+credentials.
 
-| `meiva init` shape | Secret |
-|---|---|
-| `--serve-gateway --serve-agent-runner` | Minted automatically; the CLI, SDK and local services present machine tokens of the write generation (generation 0, minted at first start), and the web UI login password is separate: `meiva auth set-password --prompt`. Listeners stay on loopback until `--machine-host` declares a private-network address. Redis gets its generated admin and runtime passwords. |
-| `--serve-gateway --no-serve-agent-runner` | Minted automatically. It stays on the gateway; runners receive capability bundles instead. |
-| `--serve-agent-runner --no-serve-gateway` | No bearer: supply the capability bundle's transport key as `MEIVA_DB_CAPABILITY_KEY` for `meiva init` (and again for a later `install-unit`). A runner home recording `MEIVA_CLUSTER_SECRET` refuses. |
-
-The initialization journal binds credentials before their first effects.
-Repeated start or an interrupted init preserves them. Do not edit the journal or copy a
-new environment template over the generated file. Credential rotation is a
-separate authorized operation; it is not performed by a start retry.
+Do not copy a new environment template over a generated `.env`. Credential
+rotation is a separate authorized operation.
 
 Runner bootstrap serves the Redis runtime credential and no database login or
 human secret; the gateway's database authority store, human bearer and

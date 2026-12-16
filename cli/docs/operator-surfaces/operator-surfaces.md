@@ -90,30 +90,6 @@ Otherwise the CLI looks in `~/.meiva-node` and then on mounted macOS cutover
 volumes. Choose an explicit home if several mounted Node homes are available.
 Commands use the legacy runtime when there is no stand-down marker or local token.
 
-## Read-only cluster queries
-
-These verbs are thin clients of the gateway's read routes: they forward the filters you name,
-print a table (or `--json`, the gateway's response unchanged) and leave windows and page sizes to
-the gateway. A refusal prints the gateway's reason on stderr and exits 1. None of them touches the
-database or takes a free-form query; an agent that needs an answer from cluster data uses these
-instead of SQL or hand-built HTTP calls.
-
-- `meiva events ls [--category audit|telemetry|log] [--name EVENT] [--agent ID] [--trace ID]
-  [--machine M] [--level L] [--tier T] [--hours H | --from ISO --to ISO] [--limit N]
-  [--total] [--json]`: newest-first slice of the unified event stream
-  (`GET /api/events`). Without a window the gateway reads the last 24 hours. Audit events are
-  permanent; telemetry and log events are the last seven days. A page that has older events
-  ends with the `--to` that asks for the next one.
-- `meiva events count --by event_name|machine|level|agent_id|category` plus the same filters:
-  the matching events counted per value of one dimension, largest group first
-  (`GET /api/events/counts`; the stores count under the events read timeout, and a window with
-  more than 1000 distinct values is refused).
-- `meiva metrics agents [--days N] [--json]`: one row per agent over the last
-  N days (cost, calls, tokens, cache hit), costliest first
-  (`GET /api/metrics/agents`; the aggregation runs in the gateway's SQL over the usage ledger).
-- `meiva stats [--hours 0|1|6|24|72|168|720] [--json]`: the fleet's tokens, cost (API and
-  subscription), warning and error totals over a window, then the plugin status cards such as
-  provider balances (`GET /api/stats/dashboard`; `0` is the last five minutes).
 ## Harness attachment
 
 - `meiva harness exec [--file PATH] [--handle H] [--agent-id N] [--session-id S]`: run one
@@ -126,7 +102,6 @@ instead of SQL or hand-built HTTP calls.
 
 ## Local and package operations
 
-- [`meiva config get/set/unset`](../config.md)
 - `meiva pty freeze/status/resume`: host-wide PTY allocation gate.
 - `meiva logs rotate`: top-level copytruncate rotation for service stdout and
   native backend logs at 64 MiB or a UTC-day boundary; zero-byte files are not
@@ -147,9 +122,10 @@ instead of SQL or hand-built HTTP calls.
   `schedules/manifest.json` templates for built-in rows that `up` resyncs) and checks its imports, the names
   it reads and its calls into repo code in this checkout. Each script is checked by its own child
   interpreter; half this host's CPUs of them run at once and the verdicts keep the stored order.
-- `meiva observability on/off/status/render` (short alias `meiva obs`; the former `lgtm`
-  verb is retired): observability-stack toggle on this host, represented by its marker and
-  native lifecycle. The runtime tree stays `$MEIVA_HOME/lgtm/`.
+- `meiva observability status/render` (short alias `meiva obs`; the former `lgtm`
+  verb and the `on`/`off` toggle are retired): reads this host's observability stack (its
+  marker, containers and readiness probes) and renders the meiva-ops dashboard. The runtime
+  tree stays `$MEIVA_HOME/lgtm/`.
 
 ## Public client wire proof
 
