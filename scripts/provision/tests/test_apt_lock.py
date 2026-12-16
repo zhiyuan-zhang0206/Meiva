@@ -19,10 +19,7 @@ from scripts.provision.apt_lock import (
 )
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
-_ACTIONS = (
-    _REPO_ROOT / ".github/actions/install-playwright-deps/action.yml",
-    _REPO_ROOT / ".github/actions/install-pg-redis/action.yml",
-)
+_ACTIONS = (_REPO_ROOT / ".github/actions/install-playwright-deps/action.yml",)
 
 # meiva:note
 # The holder is a real second process taking the same fcntl write lock apt takes, started

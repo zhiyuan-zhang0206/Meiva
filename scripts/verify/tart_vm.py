@@ -77,9 +77,7 @@ def guest_script(body: str) -> str:
 # The repository's own macOS provisioning (Homebrew postgresql@17, redis@8.2, pgbouncer and
 # pgvector; the pinned uv). Installing what a golden image already has is a no-op, so a
 # commit that moves a pin is verified against its own provisioning. Node comes from the image.
-TOOLCHAIN = guest_script(
-    f'cd "{GUEST_SOURCE}"\nbash scripts/provision/database.sh\nbash scripts/provision/toolchain.sh'
-)
+TOOLCHAIN = guest_script(f'cd "{GUEST_SOURCE}"\nbash scripts/provision/toolchain.sh')
 PYTHON = guest_script(f'cd "{GUEST_SOURCE}" && uv sync --locked')
 
 

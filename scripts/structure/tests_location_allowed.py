@@ -120,10 +120,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "checks the .pre-commit-config.yaml hook file patterns and the default scans of the lints against the whole tree's test directories",
     ),
-    "tests/ci/test_pgbouncer_pin.py": (
-        "contract",
-        "keeps .github/actions/install-pg-redis and scripts/provision/database.sh on one PgBouncer pin",
-    ),
     "tests/ci/prepush/test_prepush_branch_diff.py": (
         "contract",
         "runs scripts/hooks/prepush-branch-lint.sh and its scratch-checkout runner in throwaway repositories",
@@ -143,10 +139,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
     "tests/ci/test_pyright_test_environments.py": (
         "contract",
         "checks the pyright test environments in pyproject.toml against every tests/ directory",
-    ),
-    "tests/ci/test_redis_pin.py": (
-        "contract",
-        "keeps the install paths that read scripts/provision/database.sh on one Redis series",
     ),
     "tests/ci/test_schedule_identity.py": (
         "contract",
