@@ -16,14 +16,12 @@ from base.clock.configuration import clock_config_from_boot
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config import ConfigBoot
-from base.events.live.bus import EventBus
 from base.paths.home import resolve_meiva_home
 from meiva.boot import derived_clients
 from meiva.sdk_surface import metering, process_context
 from meiva.sdk_surface.installation import installed
-from meiva.tests.fixtures.pin_agent import pin_agent
 
-__all__ = ["pinned_bus", "sdk_environment", "sdk_identity", "sdk_metering"]
+__all__ = ["sdk_environment", "sdk_identity", "sdk_metering"]
 
 
 @pytest.fixture
@@ -75,25 +73,3 @@ def sdk_metering(sdk_environment: MeivaContext) -> Iterator[None]:
     current = installed()
     if current is not None and current.metered:
         metering.uninstall(current.metered)
-
-
-# meiva:note
-# The event bus of a test that publishes through the SDK: the `event_bus` fixture's, built as a
-# process root builds it over the live settings (so over the test's Redis), drawing its retry
-# jitter from a seeded generator. It binds a context that carries the bus, so every `pin_agent`
-# after it inherits the bus as it inherits the clock. Only a test that publishes asks for it: the
-# contexts the other fixtures build carry no bus, so a root that forgets one still fails its test.
-@pytest.fixture
-def pinned_bus(event_bus: EventBus) -> Iterator[EventBus]:
-    try:
-        previous = meiva.context
-    except AttributeError:
-        previous = None
-    pin_agent(None, bus=event_bus)
-    try:
-        yield event_bus
-    finally:
-        if previous is None:
-            process_context.unbind_context()
-        else:
-            process_context.bind_context(previous)

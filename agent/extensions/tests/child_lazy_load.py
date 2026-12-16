@@ -153,7 +153,7 @@ def forwarded_setting(counter: Path) -> dict[str, object]:
     _as_exec_entry()
 
     return {
-        "db_url_is_str": isinstance(_served(attrgetter("DB_URL")), str),
+        "gateway_url_is_str": isinstance(_served(attrgetter("GATEWAY_URL")), str),
         "executions": _executions(counter),
     }
 

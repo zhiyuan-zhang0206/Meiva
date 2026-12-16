@@ -151,6 +151,11 @@ class ClientSet:
 
     # ── the three base clients ───────────────────────────────────────────
 
+    @property
+    def has_database(self) -> bool:
+        """Whether this set was handed a database handle factory (`database` raises otherwise)."""
+        return self._database is not None
+
     def database(self) -> DatabaseHandle:
         """Build a handle using this context's supplied factory and retained gate.
 

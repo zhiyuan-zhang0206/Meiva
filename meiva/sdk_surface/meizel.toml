@@ -27,7 +27,7 @@ exports = ["agent_identity.py", "attachment_transport.py", "batch.py", "discover
 "metering.py" = "wraps and restores the (parent, attr) routines of the meter surface, which is the live SDK surface including plugin namespaces"
 "plugins.py" = "installs and removes plugin namespaces and members on the meiva package; the names are what each plugin declares"
 "sdk_disable.py" = "applies the operator's MEIVA_SDK_DISABLE entries by name, and DisabledSDKModule is a sentinel that answers any attribute with the disable error"
-"settings.py" = "the plugin-config proxy meiva.sdk_surface.settings.plugins.<name> answers for the plugins registered at run time; the module hook also serves the three lazy URL constants"
+"settings.py" = "the plugin-config proxy meiva.sdk_surface.settings.plugins.<name> answers for the plugins registered at run time; the module hook also serves the lazy GATEWAY_URL constant"
 "wraps.py" = "applies plugin wrap declarations to (parent, attr) targets that plugins name in the live SDK tree"
 
 [roots]
@@ -48,7 +48,7 @@ exports = ["agent_identity.py", "attachment_transport.py", "batch.py", "discover
 "metering.py" = { mode = "off", why = "the wrapping half of SDK usage metering: it walks the live namespace, decides from the live attributes whether a target still needs a recorder, writes the recorders over the public routines and runs every call through the telemetry owner with the caller's provenance; what makes a callable a recorder, what stripping or restoring one leaves, how the walk tells members apart, the MCP call name and the identity stamped on a call are decided by the pure pure/plans/metering/recorder_plan.py and meter_plan.py" }
 "plugins.py" = "strict"
 "sdk_disable.py" = "strict"
-"settings.py" = { mode = "off", why = "the single producer of the handles a `meiva.*` free function asks for: this process's `DatabaseHandle`, its event bus, its clock, the running agent's settings and the `DB_URL` / `REDIS_URL` / `GATEWAY_URL` values. The clients a bound context carries are built once by `meiva/boot.py`; nothing else resolves settings for the SDK namespace" }
+"settings.py" = { mode = "off", why = "the single producer of the handles a `meiva.*` free function asks for: this process's `DatabaseHandle`, its clock, the running agent's settings and the `GATEWAY_URL` value. The clients a bound context carries are built once by `meiva/boot.py`; nothing else resolves settings for the SDK namespace" }
 "skill_sources.py" = "strict"
 "validation.py" = "strict"
 "process_context.py" = { mode = "off", why = "the owner of the SDK's two process-local slots: it holds and binds `MeivaContext` and `LoadedCommit` on the `meiva` module so a reload neither resets nor duplicates them, and builds the context a launched script gets on its first read. Reads of that slot go through `agent_identity`, the identity door; nothing else binds it" }

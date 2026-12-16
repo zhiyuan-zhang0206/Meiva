@@ -1,5 +1,2 @@
-exports = ["live_shell.py"]
-
 [uses]
-"conftest.py" = ["live_shell.py"]
 "test_shell_sessions_identity.py" = ["child_sessions_probe.py"]

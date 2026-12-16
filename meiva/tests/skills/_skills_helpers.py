@@ -13,6 +13,8 @@ from pathlib import Path
 import psycopg
 import pytest
 
+from base.db import Database
+from base.db.code_version_gate import ProcessDbGate
 from base.packages.extensions import install_registry
 from base.paths import meiva_home, skills_dir
 from meiva.tests.fixtures.pin_agent import pin_agent, snapshot_clients_over
@@ -79,9 +81,11 @@ class AuditedAgent:
 
 
 @pytest.fixture
-def audited_agent(db_conn: psycopg.Connection, database_gate: object) -> AuditedAgent:
+def audited_agent(db_conn: psycopg.Connection, database_gate: ProcessDbGate) -> AuditedAgent:
     agent_id = 10_000_000 + uuid.uuid4().int % 1_000_000_000
-    pin_agent(agent_id)
+    pin_agent(
+        agent_id, clients=snapshot_clients_over(lambda: Database.from_settings(gate=database_gate))
+    )
     return AuditedAgent(agent_id, db_conn)
 
 

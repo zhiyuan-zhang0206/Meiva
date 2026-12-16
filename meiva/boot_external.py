@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import assert_never
 
 from base.agents.context import BusFactory, MeivaContext, deferred_event_bus
-from base.agents.context.clients import ClientSet, DatabaseFactory
+from base.agents.context.clients import ClientSet, DatabaseFactory, DatabaseHandle
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.configuration import clock_config_from_boot
 from base.cluster.machine import MachineIdentityReader
@@ -31,9 +31,52 @@ from base.host.env.agent_env import (
     MEIVA_HOME_ENV,
     host_sdk_socket_from,
 )
+from base.host.exit_codes import hard_exit
 from base.log import guard_default_logging
 from base.packages.plugins.loading import StateGate
-from meiva.boot import clients_over, database_factory, initialize_context
+from meiva.boot import clients_over, initialize_context
+from meiva.sdk_surface import process_context
+
+
+# meiva:note
+# The cluster database an owned external attachment reads its agent's stored configuration from
+# (`meiva/self/harness/attachment.py`). The SDK boot itself builds no database; this factory is the
+# external-harness attachment's own until that path stops reading the cluster database.
+def harness_database_factory(
+    *, config: ConfigBoot, machine: MachineIdentityReader
+) -> DatabaseFactory:
+    from threading import Lock
+
+    from base.native_process.code_version import CodeVersion
+
+    version = CodeVersion(process_context.loaded_code_image())
+    lock = Lock()
+
+    gate: object = None
+
+    def database() -> DatabaseHandle:
+        nonlocal gate
+        from base.cluster.dataplane.direct_url import ClusterDirectUrl
+        from base.db import Database
+        from base.db.code_version_gate import ProcessDbGate
+        from base.db.config import db_config_from_boot
+        from base.paths.home import resolve_meiva_home
+
+        if not config.view.data_plane.db_url:
+            raise RuntimeError(
+                "MEIVA_DB_URL not set — SQL ops should not be called in container mode"
+            )
+        with lock:
+            if not isinstance(gate, ProcessDbGate):
+                gate = ProcessDbGate(version=version.get, process="unknown", end_process=hard_exit)
+            process_gate = gate
+        return Database(
+            db_config_from_boot(config),
+            gate=process_gate,
+            direct_url=ClusterDirectUrl(machine.host, home=resolve_meiva_home()),
+        )
+
+    return database
 
 
 # meiva:note
@@ -136,7 +179,7 @@ def own_external_process(config: ConfigBoot) -> OwnedBoot:
     from base.paths.home import resolve_meiva_home
 
     machine = ConfiguredMachineIdentity(config)
-    database = database_factory(config=config, machine=machine)
+    database = harness_database_factory(config=config, machine=machine)
     rng = random.SystemRandom()
     return OwnedBoot(
         config=config,

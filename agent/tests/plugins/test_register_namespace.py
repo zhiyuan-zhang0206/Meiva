@@ -13,7 +13,7 @@
 # FrameworkConflict / PluginConflict all under RegisterNamespaceError, mutually exclusive) -
 # Module type validation (int/None/str -> InvalidNamespaceModuleError, fail-fast) - Name
 # validation (invalid identifier / underscore prefix, raise separately) - Name collision
-# (framework built-in / top-level attr served by __getattr__ like DB_URL / a name an earlier
+# (framework built-in / top-level attr served by __getattr__ like GATEWAY_URL / a name an earlier
 # plugin already holds) - undo + reinstall scenario (cleans up, leaves the framework untouched,
 # the name is reusable) - sys.modules['meiva'] consistency - `import meiva.<name>` / `from meiva
 # import <name>` resolve through sys.modules (ModuleType and SimpleNamespace equivalent; the
@@ -177,10 +177,10 @@ def test_install_namespace_conflict_with_framework_raises(installer: _Installer)
 
 
 def test_install_namespace_conflict_with_getattr_served_attr_raises(installer: _Installer):
-    """`DB_URL` is a top-level attr served by `__getattr__` (not in dir(meiva) but hasattr True);
-    collision also is FrameworkNamespaceConflictError."""
-    with pytest.raises(meiva.FrameworkNamespaceConflictError, match=r"meiva\.DB_URL"):
-        installer.namespace("DB_URL", _make_module("x"))
+    """`GATEWAY_URL` is a top-level attr served by `__getattr__` (not in dir(meiva) but hasattr
+    True); collision also is FrameworkNamespaceConflictError."""
+    with pytest.raises(meiva.FrameworkNamespaceConflictError, match=r"meiva\.GATEWAY_URL"):
+        installer.namespace("GATEWAY_URL", _make_module("x"))
 
 
 # meiva:note
@@ -203,11 +203,12 @@ def test_install_namespace_refuses_disabled_sentinel(installer: _Installer):
 
 
 def test_install_namespace_case_sensitive_check(installer: _Installer):
-    """`db_url` lowercase and `DB_URL` are not the same name (case-sensitive). Design intent: Python
-    attributes are case-sensitive; plugin author writing lowercase `db_url` should not be
-    ambiguously blocked by framework — it receives a real new namespace. This is by design, not a bug."""
-    installer.namespace("db_url", _make_module("db_url"))
-    assert _call(_installed("db_url"), "greet") == "hello from db_url"
+    """`gateway_url` lowercase and `GATEWAY_URL` are not the same name (case-sensitive). Design
+    intent: Python attributes are case-sensitive; plugin author writing lowercase `gateway_url`
+    should not be ambiguously blocked by framework — it receives a real new namespace. This is by
+    design, not a bug."""
+    installer.namespace("gateway_url", _make_module("gateway_url"))
+    assert _call(_installed("gateway_url"), "greet") == "hello from gateway_url"
 
 
 def test_install_namespace_taken_by_another_plugin_raises_with_plugin_name(installer: _Installer):
