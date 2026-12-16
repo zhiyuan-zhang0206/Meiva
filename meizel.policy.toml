@@ -34,7 +34,6 @@ skills-scope = "names"
 
 [sections.single-owner]
 "*" = "reasons"
-postgres-dial-owners = "names"
 sqlite-connect-owners = "names"
 usage-ledger-insert-owners = "names"
 usage-ledger-reprice-owners = "names"
@@ -277,9 +276,6 @@ pure-callees = [
     "pathlib.Path",
     "pathlib.PurePath",
     "pathlib.PurePosixPath",
-    "psycopg.sql.Identifier",
-    "psycopg.sql.Literal",
-    "psycopg.sql.SQL",
     "pydantic.ConfigDict",
     "pydantic.Field",
     "pydantic.TypeAdapter",
@@ -385,21 +381,11 @@ family-modules = [
 
 # single-owner (scripts.rules.owners.decisions): modules that bypass a decision's one owner, per decision.
 [single-owner]
-postgres-dial-owners = [
-    "base/db/connections.py",
-]
-
 sqlite-connect-owners = ["base/db/sqlite/write.py"]
 usage-ledger-insert-owners = ["base/db/usage_ledger.py"]
 usage-ledger-reprice-owners = []
 usage-ledger-writer-owners = ["base/lm/usage/__init__.py", "base/lm/usage/receipt.py"]
 bootstrap-mirror-owners = ["base/host/env/bootstrap.py"]
-
-[single-owner.postgres-dial]
-"base/cluster/dataplane/pg_admin.py" = "the OS-user administrator's peer-socket authority (roles, grants, schema DDL, owner sessions) behind its own postmaster custody check; the FC-10 cutover scripts dial through it, so its transport stays as rehearsed until the cutover lands"
-"base/cluster/dataplane/pg_foreground.py" = "readiness probe of the foreground throwaway postmaster base/cluster/dataplane/pg_tools.py started, under the same home-free constraint"
-"base/cluster/dataplane/pg_stall_watchdog.py" = "probes the throwaway Postgres base/cluster/dataplane/pg_tools.py started, under the same home-free constraint"
-"base/cluster/dataplane/pg_tools.py" = "provisions the throwaway Postgres it just started; run config-free by scripts/ci/migration_smoke.py"
 
 [single-owner.sqlite-connect]
 "base/lm/usage/receipt.py" = "legacy usage receipt spool owns its separate file and lock until authority storage cutover"
