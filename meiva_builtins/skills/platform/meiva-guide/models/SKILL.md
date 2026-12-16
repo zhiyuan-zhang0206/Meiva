@@ -64,7 +64,7 @@ unknown model; repair it by naming a current id from the roster.
 Which models the operator wants used, and which are stopped, is configuration,
 not skill text:
 
-- A **per-agent config** (the spawn overlay, or `meiva agents restart <id> --config <json>`)
+- A **per-agent config** (the spawn overlay, or `meiva agents configure <id> --model <model>`)
   pins one agent.
 - The registry's roster flags express availability: a model with
   `spawnable=False` cannot be selected, and `superseded_by` hides a

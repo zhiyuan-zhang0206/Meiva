@@ -1,10 +1,10 @@
-exports = ["cleanup_after.py", "computer.py", "control.py", "observe.py", "parsers.py", "pty.py", "tests", "timeline.py"]
+exports = ["computer.py", "parsers.py", "pty.py", "tests"]
 
 [uses]
-"visibility.py" = ["control.py"]
 "host_parsers.py" = ["node_client.py"]
-"parsers.py" = ["visibility.py", "control.py", "host_parsers.py", "node_client.py", "observe.py", "questions.py", "timeline.py"]
-"tests" = ["computer.py", "control.py", "observe.py", "parsers.py", "questions.py"]
+"node_client.py" = ["node_questions.py"]
+"parsers.py" = ["host_parsers.py", "node_client.py"]
+"tests" = ["computer.py", "node_questions.py", "parsers.py"]
 
 [purity]
 "__init__.py" = "strict"

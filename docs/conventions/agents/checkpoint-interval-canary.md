@@ -42,15 +42,15 @@ granularity for write volume and must go through this protocol.
    state — e.g. the Memory Arbiter or the health steward). Each canary gets a
    per-agent overlay for the proposed interval above `4` (config overlay wins
    over cluster `.env`; do NOT set the cluster-wide `.env` value first).
-2. **Restart the canaries** (`restart_required=agent`):
-   `meiva agents restart <id> --message "checkpoint interval canary"` (or the frontend agent settings page).
+2. **Restart the canaries** (`restart_required=agent`) from the frontend agent
+   settings page.
 3. **Verify write reduction** (the thing the flag exists for): watch the
    checkpoint write rate / `checkpoint_blobs` growth over one full day against
    the pre-canary baseline. Compare the result with N=4 before accepting a
    larger recovery window.
 4. **Release and message recovery check** (the thing that could regress):
-   for each canary, run `meiva agents release <id>` mid-turn. When the command
-   reports release, send the same agent a follow-up and confirm:
+   release each canary mid-turn. When the release is
+   reported, send the same agent a follow-up and confirm:
    - the agent comes back with its conversation state intact;
    - up to N-1 super-steps replay and the final state is consistent
      (no stuck "in flight" node, no duplicate-visible inbound loss — the

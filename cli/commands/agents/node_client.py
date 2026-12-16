@@ -18,9 +18,11 @@ from pydantic import UUID7, BaseModel, ConfigDict, Field, TypeAdapter, Validatio
 
 from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
 from base.api_contracts.runtime_event import LegacyAgentAlias
-from base.host.boundary.options import options, raw
+from base.host.boundary.options import options
 from base.host.net.auth import bearer_header
 from base.paths.home import home_from_env
+
+from .node_questions import AnswerOptions, QuestionsOptions, answer_questions, print_questions
 
 _AGENTS = "/api/agents"
 _NODE_ERROR = TypeAdapter(dict[str, object])
@@ -89,22 +91,18 @@ _RECEIPT = TypeAdapter(_Receipt)
 class _Connection:
     node_config: Path | None
     node_token_file: Path | None
-    agents_cmd: Literal["ls", "timeline", "send"]
+    agents_cmd: Literal["ls", "timeline", "send", "questions", "answer"]
 
 
 @dataclass(frozen=True)
 class _ListOptions:
-    display_to_user: bool | None
     query: str
-    before_id: int | None
     limit: int
 
 
 @dataclass(frozen=True)
 class _TimelineOptions:
     agent_id: int | UUID
-    before_seq: str | None
-    epoch: str | None
     after_id: int | None
     limit: int | None
 
@@ -114,8 +112,6 @@ class _SendOptions:
     agent_id: int | UUID
     source: str
     content: str
-    tail_file: str | None
-    completion: bool
     client_message_id: str | None
     node_operation_id: UUID | None
 
@@ -169,27 +165,6 @@ def discover_node_connection(
     return (argv, token) if token is not None else None
 
 
-def select_agent_mode(
-    parser: argparse.ArgumentParser,
-    args: argparse.Namespace,
-    *,
-    node_token_file: Path | None,
-    commands: set[str],
-) -> None:
-    if raw(args, "cmd") != "agents" or raw(args, "agents_cmd") in {"configure", "reconcile"}:
-        return
-    if raw(args, "node_config") is not None or node_token_file is not None:
-        if raw(args, "agents_cmd") not in commands:
-            parser.error("--node-config supports agents ls, send and timeline")
-        args.node_token_file = node_token_file
-        args.func = run_node_command
-    elif (
-        isinstance(getattr(args, "agent_id", None), UUID)
-        or getattr(args, "after_id", None) is not None
-    ):
-        parser.error("UUID targets and --after-id require a Node connection")
-
-
 def discover_node_token(
     env: Mapping[str, str], *, user_home: Path, shared: Path = Path("/Users/Shared")
 ) -> Path | None:
@@ -224,8 +199,6 @@ def _usable_token(path: Path) -> Path | None:
 
 
 def _list(client: httpx.Client, opts: _ListOptions) -> None:
-    if opts.display_to_user is not None or opts.before_id is not None:
-        raise ValueError("Node agent lists support --query and --limit")
     if not 1 <= opts.limit <= 200:
         raise ValueError("Node agent list --limit must be between 1 and 200")
     response = client.get(_AGENTS).raise_for_status()
@@ -248,8 +221,6 @@ def _list(client: httpx.Client, opts: _ListOptions) -> None:
 
 
 def _timeline(client: httpx.Client, config: _Config, opts: _TimelineOptions) -> None:
-    if opts.before_seq is not None or opts.epoch is not None:
-        raise ValueError("Node timelines page forward with --after-id")
     params = {"after_id": opts.after_id, "limit": opts.limit}
     agent = config.agent(client, opts.agent_id)
     response = client.get(
@@ -261,7 +232,7 @@ def _timeline(client: httpx.Client, config: _Config, opts: _TimelineOptions) -> 
 
 
 def _send(client: httpx.Client, config: _Config, opts: _SendOptions) -> None:
-    if opts.source != "user" or opts.tail_file is not None or opts.completion:
+    if opts.source != "user":
         raise ValueError("Node sends support --source user for operator chat")
     key = opts.client_message_id
     if opts.node_operation_id is not None:
@@ -431,6 +402,10 @@ def run_node_command(args: argparse.Namespace) -> int:
                     _timeline(client, config, options(args, _TimelineOptions))
                 case "send":
                     _send(client, config, options(args, _SendOptions))
+                case "questions":
+                    print_questions(client, config.agent, options(args, QuestionsOptions))
+                case "answer":
+                    return answer_questions(client, config.agent, options(args, AnswerOptions))
     except ValidationError:
         print(
             "meiva agents: invalid Node connection configuration or gateway response",

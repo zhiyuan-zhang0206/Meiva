@@ -24,10 +24,6 @@ Creates a new agent, returns its agent_id.
 
 `fork_from` is a parameter of `spawn`, not a standalone function. Pass the id of an existing agent, and the new agent will copy its full conversation state — suitable for splitting work: after the parent agent accumulates context, fork a child agent to continue a specific subtask.
 
-### `meiva agents restart <id> --message <reason>`
-
-Restart the agent under the same ID. For a self restart, add `--source agent:<id> --at-turn-end` and end the current turn after acceptance.
-
 ### `meiva.agents.interrupt(agent_id: int, message: str) -> bool`
 
 Interrupt the agent's running turn and tell it why. `message` is required. The agent is first told its turn was
@@ -38,9 +34,8 @@ either way, like `send_message`). Background work and shell sessions continue in
 ## Work and visibility
 
 Agents move between working and idle. Workers report results and end the turn.
-`send_message` wakes an idle peer with follow-up. Set sidebar visibility with
-`meiva agents hide <id>` and `meiva agents unhide <id>`. Operators can reclaim runtime resources with
-`meiva agents release <id> [--hide]`.
+`send_message` wakes an idle peer with follow-up. Operators can reclaim runtime
+resources with a release.
 
 ## Typical Usage Patterns
 

@@ -3209,10 +3209,9 @@ groups:
           description: >-
             A harness stalled or exhausted quota, a model provider permanently
             rejected a turn, or the delivery watchdog still sees a live halted
-            agent. Run `meiva agents ls` to find live halted agents and
-            `meiva agents get ID` for the recorded cause. In Loki, filter by the
-            agent ID and the harness_turn_stalled, harness_quota_exhausted or
-            recovery_breaker_halt event to inspect the failing turn. Fix the
+            agent. In Loki, filter by the agent ID and the harness_turn_stalled,
+            harness_quota_exhausted or recovery_breaker_halt event to find the
+            recorded cause and inspect the failing turn. Fix the
             provider or harness failure before restarting the agent. This alert
             covers the last 15 minutes of halts and positive live fleet samples.
         data:

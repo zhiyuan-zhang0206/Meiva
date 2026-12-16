@@ -2,37 +2,23 @@
 
 ## Agent and context commands
 
-- `meiva agents ls/get/timeline/inbox/send/interrupt/compact/restart/release/hide/unhide/transfer`: `ls` renders the
-  authenticated agent summary projection as stable `id / status / machine /
-  display_to_user / label` columns. The directory includes visible and hidden agents by default.
-  Use `--visible` or `--hidden` to filter by visibility. `get ID [--json]`
-  prints one agent's status, machine, harness and activity clocks (`GET /api/agents/{id}`).
-  `inbox ID [--status pending|claimed|done] [--kind K] [--source S] [--hours H] [--limit N]
-  [--full] [--json]` reads the agent's inbound queue, newest first (`GET
-  /api/agents/{id}/inbound`): every status and kind, not only what is still queued; content is a
-  200-character preview unless `--full`; one agent's rows only, never a content search across
-  agents. `timeline` reads standing context and recent conversation items. `send` delivers a chat
-  message and wakes an idle agent and requires explicit
-  `--source` provenance (`user`, `external_agent:<subject>[:<instance>]`,
-  `shell:N`, `watcher:N`, or `schedule:N`;
-  [external caller provenance](../../../base/agents/messages/docs/external_caller.md)).
-  `restart` requires `--message TEXT`. `transfer --to MACHINE` requires
-  `--message TEXT | --no-message` and a caller-chosen `--operation-key KEY`. `interrupt` requires
-  `--message TEXT` (and `--source`) and `compact` takes neither. `transfer` relocates an idle
-  native agent and its workspace across machines and refuses running agents with
-  409. `hide` and `unhide` change sidebar visibility.
-  `release <id> [--hide]` is an operator recovery command that closes the resident harness and
-  owned shells and cancels owner-bound schedules according to their policy. A later message
-  wakes the same agent. Retain the transfer key before sending. After a lost response, repeat the same transfer with
-  the original `--operation-key KEY` to recover its result
-  (agent transfer).
-- `meiva questions list/answer/skip`: the gateway settles all of an agent's open questions in one
-  submission, so `answer --agent N` takes one `--answer ID=TEXT` (a numbered reply) or `--skip ID`
-  for every open question of that agent and posts them with the open set it just read; a partial
-  cover exits 2 without posting, and a changed set (409) prints the latest ids and exits 1 with
-  nothing settled. `skip --agent N` skips every open question of that agent after confirmation
-  (`--force` skips confirmation). A submission is one
-  keyed attempt (`principal-v1`) with a fresh key per invocation.
+- `meiva agents ls/timeline/send`: `ls [--query Q] [--limit N]` prints the agents the Node
+  gateway knows as `alias / uuid / node / harness / generation` columns, filtered by a
+  case-insensitive substring of those columns. `timeline ID [--limit N] [--after-id ID]` reads
+  the agent's recent conversation as JSON; `--after-id` is the exclusive inbox cursor from a prior
+  page. `send ID TEXT` delivers operator chat (`--source user`, the only provenance the gateway
+  takes) and wakes an idle agent. A new send needs `--new-operation`, which prints its retry key
+  before submission; after a lost response, repeat the send with `--client-message-id KEY` to
+  recover the original delivery instead of sending twice.
+- `meiva agents configure ID --model M [--harness H] [--reasoning-effort E] | --clear` changes the
+  local Agent Host runtime for subsequent turns (`--clear` restores the birth configuration), and
+  `meiva agents reconcile` records turn reconciliation on the local Agent Host.
+- `meiva agents questions ID` / `meiva agents answer ID`: the gateway settles all of an agent's
+  open questions in one submission, so `answer` takes one `--answer ID=TEXT` (a numbered reply) or
+  `--skip ID` for every open question of that agent, or `--skip-all`, and posts them with the open
+  set it just read; a partial cover exits 1 without posting, and a changed set (409) prints the
+  latest ids and exits 1 with nothing settled. A new submission prints its `--operation-key KEY`;
+  repeat it with that key to retry.
 - `meiva memory init`: explicitly provisions the memory-pool checkout and
   plugin-owned templates. Branch validation runs here, never during converge or
   start.
