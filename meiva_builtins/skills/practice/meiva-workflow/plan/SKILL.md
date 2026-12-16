@@ -32,6 +32,19 @@ coordination explicit improves the work. Scale its depth to the need:
 A short sequence with its key checkpoint is often enough. Continue settled,
 authorized work while planning only what dependencies or uncertainty require.
 
+## Lock Language and Invariants First
+
+Before decomposing substantial or multi-agent work, settle the shared frame:
+
+- **Ubiquitous language.** Reuse the established terms of the domain unless a
+  rename was explicitly decided; do not coin parallel names for existing ideas.
+- **Invariant boundaries.** State what must remain intact, such as existing
+  capabilities users rely on and agreements already made.
+- **No smuggled scope.** Do not fold unrequested restrictions or temporary
+  transition scaffolding into the core deliverable.
+- **Rule conflicts.** Check early whether any stale rule or skill conflicts with
+  the user's explicit authorization; the user's explicit instruction prevails.
+
 ## Principles
 
 1. **Understand before decomposing.** Don't skip directly to listing steps. Spend time understanding the structure of the problem domain first.
