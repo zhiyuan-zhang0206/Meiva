@@ -1010,9 +1010,6 @@ root = "services/agent_runner/pty_sessions/tests"
 root = "services/agent_runner/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "services/agent_runner/understanding/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "services/backup/artifact/tests"
 
 [[tool.pyright.executionEnvironments]]

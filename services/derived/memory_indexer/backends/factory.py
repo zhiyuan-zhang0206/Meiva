@@ -42,22 +42,10 @@ def _numpy_backend(
     return NumPyBackend(uri=uri, fingerprint=fingerprint, readonly=readonly)
 
 
-def _pgvector_backend(
-    database: Database, dim: int, fingerprint: str, *, uri: str, readonly: bool
-) -> MemorySearchBackend:
-    del uri  # This backend has no HTTP endpoint.
-    from services.derived.memory_indexer.backends.pgvector import PGVectorBackend
-
-    return PGVectorBackend(database, dim=dim, fingerprint=fingerprint, readonly=readonly)
-
-
 # meiva:note
 # Uniform constructor shape `(database, dim, fingerprint, uri, readonly)`.
 BACKENDS: dict[str, Callable[[Database, int, str, str, bool], MemorySearchBackend]] = {
     "numpy": lambda database, dim, fingerprint, uri, readonly: _numpy_backend(
-        database, dim, fingerprint, uri=uri, readonly=readonly
-    ),
-    "pgvector": lambda database, dim, fingerprint, uri, readonly: _pgvector_backend(
         database, dim, fingerprint, uri=uri, readonly=readonly
     ),
 }
