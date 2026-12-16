@@ -209,9 +209,6 @@ _DERIVED_FIELDS = frozenset(
         "memory_search_uri",
         "browser_cdp_port",
         "permissions_helper_port",
-        "db_url",
-        "redis_url",
-        "redis_admin_password",
         "events_channel",
     }
 )
