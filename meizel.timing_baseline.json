@@ -207,11 +207,6 @@
       "comparison": "time.monotonic() - started < N"
     },
     {
-      "path": "ops/cluster_status/tests/test_status_snapshot.py",
-      "function": "test_a_pool_with_no_free_connection_degrades_within_the_probe_bound",
-      "comparison": "waited < N"
-    },
-    {
       "path": "scripts/tests/test_test_selector.py",
       "function": "test_real_repository_map_covers_the_tree_and_stays_fine_grained",
       "comparison": "elapsed < N"
