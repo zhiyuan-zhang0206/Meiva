@@ -14,12 +14,10 @@ from services.derived.embeddinggemma.launch import EmbeddingGemmaSettings, launc
 from services.supervision.roster.embeddinggemma_settings import embeddinggemma_settings
 
 __all__ = [
-    "BridgeFact",
     "BrowserFact",
     "CollectorFact",
     "ComputerFact",
     "EmbeddingGemmaFact",
-    "FlagFact",
     "GateFact",
     "GateKind",
     "GateSettings",
@@ -28,14 +26,12 @@ __all__ = [
     "gate_reason",
 ]
 
-GateKind = Literal[
-    "flag", "browser", "computer-mcp", "station", "collector", "bridge", "embeddinggemma", "none"
-]
+GateKind = Literal["browser", "computer-mcp", "station", "collector", "embeddinggemma", "none"]
 
 
 # meiva:note
 # The settings every gate of the roster reads: the enablement flag of each optional session, the
-# browser's binary, and the two data-plane urls the relay gate asks about. The roster's assembly
+# browser's binary, and the two data-plane urls the computer-mcp gate asks about. The roster's assembly
 # collects them once (`composition.gate_settings`) and hands the value to `spec.gate_reason`, so a
 # gate is a decision over facts and the settings those facts start from, never a configuration
 # read of its own.
@@ -44,7 +40,6 @@ class GateSettings:
     browser_enabled: bool
     chrome_binary: str
     permissions_helper_enabled: bool
-    delivery_watchdog_enabled: bool
     embeddinggemma: EmbeddingGemmaSettings
     db_url: str
     redis_url: str
@@ -58,18 +53,10 @@ class GateSettings:
             browser_enabled=bool(read_field("browser_enabled")),
             chrome_binary=str(read_field("chrome_binary")),
             permissions_helper_enabled=bool(read_field("permissions_helper_enabled")),
-            delivery_watchdog_enabled=bool(read_field("delivery_watchdog_enabled")),
             embeddinggemma=embeddinggemma_settings(read_field),
             db_url=str(read_field("db_url")),
             redis_url=str(read_field("redis_url")),
         )
-
-
-# meiva:note
-# A session whose only gate is one settings flag.
-@dataclass(frozen=True)
-class FlagFact:
-    enabled: bool
 
 
 # meiva:note
@@ -105,41 +92,18 @@ class CollectorFact:
     allowed: bool
 
 
-# meiva:note
-# redis-bridge: the refusal text when the relay is misconfigured (None when it is not), and
-# whether this host needs a relay at all.
-@dataclass(frozen=True)
-class BridgeFact:
-    unconfigured: str | None
-    has_endpoint: bool
-
-
 @dataclass(frozen=True)
 class EmbeddingGemmaFact:
     settings: EmbeddingGemmaSettings
     self_host: str
 
 
-GateFact = (
-    FlagFact
-    | BrowserFact
-    | ComputerFact
-    | StationFact
-    | CollectorFact
-    | BridgeFact
-    | EmbeddingGemmaFact
-)
-
-_FLAG_REASONS = {
-    "delivery-watchdog": "disabled (MEIVA_DELIVERY_WATCHDOG_ENABLED off)",
-}
+GateFact = BrowserFact | ComputerFact | StationFact | CollectorFact | EmbeddingGemmaFact
 
 
 # meiva:note
 # Which gate a core session answers to; "none" is a session that is never gated.
 def gate_kind(session: str) -> GateKind:
-    if session in _FLAG_REASONS:
-        return "flag"
     match session:
         case "browser" | "browser-mcp":
             return "browser"
@@ -149,8 +113,6 @@ def gate_kind(session: str) -> GateKind:
             return "station"
         case "otel-collector":
             return "collector"
-        case "redis-bridge":
-            return "bridge"
         case "embeddinggemma":
             return "embeddinggemma"
         case _:
@@ -166,8 +128,6 @@ def gate_reason(session: str, fact: GateFact | None) -> str | None:
             raise ValueError(f"session {session!r} is gated and needs its gate fact")
         return None
     match fact:
-        case FlagFact(enabled=enabled):
-            return _flag_reason(session, enabled=enabled)
         case BrowserFact(enabled=enabled, incapability=incapability):
             return incapability if enabled else "disabled (MEIVA_BROWSER_ENABLED off)"
         case ComputerFact(
@@ -183,31 +143,17 @@ def gate_reason(session: str, fact: GateFact | None) -> str | None:
 
 
 def _placement_reason(
-    fact: StationFact | CollectorFact | BridgeFact | EmbeddingGemmaFact,
+    fact: StationFact | CollectorFact | EmbeddingGemmaFact,
 ) -> str | None:
     match fact:
         case StationFact(is_station=is_station):
             return None if is_station else "this home is not an observability station"
         case CollectorFact(allowed=allowed):
             return None if allowed else _COLLECTOR_REFUSED
-        case BridgeFact(unconfigured=unconfigured, has_endpoint=has_endpoint):
-            return _bridge_reason(unconfigured, has_endpoint=has_endpoint)
         case EmbeddingGemmaFact(settings=settings, self_host=self_host):
             return launch_problem(settings, self_host=self_host)
         case _:
             assert_never(fact)
-
-
-def _flag_reason(session: str, *, enabled: bool) -> str | None:
-    if session not in _FLAG_REASONS:
-        raise ValueError(f"session {session!r} has no settings-flag gate")
-    return None if enabled else _FLAG_REASONS[session]
-
-
-def _bridge_reason(unconfigured: str | None, *, has_endpoint: bool) -> str | None:
-    if unconfigured is not None:
-        return unconfigured
-    return None if has_endpoint else "no off-box Redis ingress on this host"
 
 
 _HELPER_OFF = "disabled (MEIVA_PERMISSIONS_HELPER_ENABLED off)"
