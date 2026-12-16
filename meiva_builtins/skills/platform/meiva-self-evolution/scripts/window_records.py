@@ -105,7 +105,7 @@ def select_agents(ids: Sequence[int], meta_ids: Set[int], test_ids: Set[int]) ->
 
 
 # meiva:note
-# The window's rows per agent id, read by `collect.py`: telemetry events, audit events, inbounds, lifecycle rows, task-receipt counts, transcripts and the skills each agent loaded.
+# The window's rows per agent id, read by the collection shell: telemetry events, audit events, inbounds, lifecycle rows, task-receipt counts, transcripts and the skills each agent loaded.
 @dataclass(frozen=True)
 class WindowRows:
     events: Mapping[int, list[Event]]

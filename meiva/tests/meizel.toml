@@ -1,8 +1,5 @@
 exports = ["fixtures"]
 
-[external]
-"test_self_evolution_evaluate.py" = "loads a built-in skill script by path to test it; skill content is discovered, core does not depend on it"
-
 [uses]
 "bootstrap" = ["fixtures"]
 "failures" = ["fixtures"]
@@ -16,6 +13,5 @@ exports = ["fixtures"]
 "test_files.py" = ["fixtures"]
 "test_log_batching.py" = ["bootstrap"]
 "test_metering_meiva.py" = ["bootstrap"]
-"test_self_evolution_evaluate.py" = ["fixtures"]
 "test_turn_identity_meiva.py" = ["fixtures"]
 "test_validation_meiva.py" = ["fixtures"]

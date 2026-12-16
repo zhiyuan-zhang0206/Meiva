@@ -1,4 +1,4 @@
-exports = ["aggregate.py", "core", "grafana_dashboard.py", "logql.py", "plugin_metrics.py", "tests", "usage.py"]
+exports = ["core", "grafana_dashboard.py", "logql.py", "plugin_metrics.py", "tests"]
 
 [uses]
 "__init__.py" = ["core"]
@@ -6,7 +6,7 @@ exports = ["aggregate.py", "core", "grafana_dashboard.py", "logql.py", "plugin_m
 "grafana_dashboard.py" = ["plugin_metrics.py"]
 "logql.py" = ["plugin_metric_errors.py"]
 "plugin_metrics.py" = ["logql.py", "plugin_metric_errors.py"]
-"tests" = ["aggregate.py", "core", "plugin_metrics.py", "usage.py"]
+"tests" = ["core", "plugin_metrics.py"]
 
 [purity]
 "grafana_dashboard.py" = "strict"

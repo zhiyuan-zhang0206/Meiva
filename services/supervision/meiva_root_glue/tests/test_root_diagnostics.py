@@ -14,13 +14,11 @@ from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.daemon.health import DaemonProbe, ProbeVerdict
-from base.db import Database
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
 from base.native_process.loaded_commit import LoadedCommit
 from base.telemetry.delivery.pipeline import EventPipeline
 from services.supervision.meiva_root.probes import ProbeRunner
-from services.supervision.meiva_root_glue import diagnostic_probes as probes
 from services.supervision.meiva_root_glue.diagnostics import (
     Diagnostic,
     DiagnosticMonitor,
@@ -601,37 +599,3 @@ class _ProbeConnection:
 
     def __exit__(self, *_exc: object) -> bool:
         return False
-
-
-class _ProbeDatabase:
-    def __init__(self, error: BaseException | None = None, row: tuple[int, ...] = (1,)) -> None:
-        self.connection = _ProbeConnection(error, row)
-        self.dials = 0
-
-    def connect(self, *, autocommit: bool = False) -> _ProbeConnection:
-        self.dials += 1
-        self.connection.autocommit = autocommit
-        return self.connection
-
-
-def test_database_recovery_probe_answers_with_select_one() -> None:
-    database = _ProbeDatabase()
-    result = probes.database_recovery_probe(lambda: cast("Database", database))()
-    assert result.alive
-    assert database.dials == 1
-    assert database.connection.autocommit is True
-    assert database.connection.cursor_instance.executed == ["SELECT 1"]
-
-
-def test_database_recovery_probe_separates_unreachable_from_unobserved() -> None:
-    import psycopg
-
-    unreachable = _ProbeDatabase(psycopg.OperationalError("connection refused"))
-    down = probes.database_recovery_probe(lambda: cast("Database", unreachable))()
-    assert down.verdict.value == "down"
-    assert "OperationalError" in down.detail
-
-    unobserved = _ProbeDatabase(RuntimeError("gate refused"))
-    unavailable = probes.database_recovery_probe(lambda: cast("Database", unobserved))()
-    assert unavailable.verdict.value == "unavailable"
-    assert "RuntimeError" in unavailable.detail

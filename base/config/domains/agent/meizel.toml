@@ -1,4 +1,4 @@
-exports = ["completion_policy.py", "eval.py", "runtime.py", "settings.py"]
+exports = ["eval.py", "settings.py"]
 
 [uses]
 "runtime.py" = ["completion_policy.py"]

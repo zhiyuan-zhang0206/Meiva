@@ -1,3 +1,2 @@
 [loads]
 "test_minimal_dispatch.py" = ["meiva_builtins/skills"]
-"test_agent_usage.py" = ["meiva_builtins/skills"]

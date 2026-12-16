@@ -7,7 +7,7 @@ an ensure, start, stop, launchd repair, or session command.
 from __future__ import annotations
 
 import shutil
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -15,7 +15,6 @@ from urllib.parse import urlsplit
 
 from base.clock import Clock
 from base.daemon.health import DaemonProbe
-from base.db import Database
 from base.host.proc import CommandRunner
 from base.native_process.ownership import OwnedProcess
 from services.desktop.browser.probe import probe_browser as _default_probe_browser
@@ -139,33 +138,6 @@ def browser_reach(
         return DaemonProbe.down(f"browser-specific reachability failure: {detail}")
 
     return protocol()
-
-
-# meiva:note
-# One bounded `SELECT 1` — the dependency signal that closes an open breaker. The
-# outage made every machine's agent host exit on a database renewal
-# failure, and once the database answered again nothing brought them back (task
-# #5315); while a breaker is open, one cheap round trip per health round says
-# whether the dependency recovered. A wedged cluster fails the observation, never
-# the process: the probe runner's deadline turns an overdue worker into UNAVAILABLE,
-# and an unobserved database never closes a breaker.
-# meiva:link services/supervision/meiva_root_glue/docs/meiva_root_glue.md
-def database_recovery_probe(database: Callable[[], Database]) -> Callable[[], DaemonProbe]:
-
-    def probe() -> DaemonProbe:
-        import psycopg
-
-        try:
-            with database().connect(autocommit=True) as conn, conn.cursor() as cur:
-                cur.execute("SELECT 1")
-                cur.fetchone()
-        except psycopg.OperationalError as exc:
-            return DaemonProbe.down(f"database unreachable: {type(exc).__name__}")
-        except Exception as exc:
-            return DaemonProbe.unavailable(f"database probe failed: {type(exc).__name__}")
-        return DaemonProbe.up("database answered")
-
-    return probe
 
 
 def lgtm_write_path(*, loki_url: str, clock: Clock) -> DaemonProbe:

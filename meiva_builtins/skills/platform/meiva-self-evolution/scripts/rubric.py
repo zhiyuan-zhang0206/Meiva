@@ -1,6 +1,6 @@
 """Rubric = the loss function of the evaluation loop.
 
-Pure functions over one trace record (the shape `collect.py` produces). No LLM,
+Pure functions over one trace record (the shape `record.py` produces). No LLM,
 no DB. Two dimensions the loop optimizes a skill against:
 
     completion  did the task actually get done — output produced, code

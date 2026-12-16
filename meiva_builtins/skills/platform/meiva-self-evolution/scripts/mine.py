@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Cluster a week's failed / fumbled runs by what acted in them.
 
-Reads a dataset file written by `collect.py`, keeps only the records labeled
+Reads a dataset file of records, keeps only the records labeled
 `failed` or `fumbled`, and groups them twice: by each skill in `skills_touched`
 (records with no attributed skill land in an `(unattributed)` bucket), and by
 each plugin contribution in `plugins_activated`. The output is a compact
@@ -42,7 +42,7 @@ from pydantic import TypeAdapter
 from base.host.boundary.options import options
 from base.host.boundary.untyped import object_of
 
-# `collect` is a sibling in this skill's own scripts/ dir, not an importable
+# `record` is a sibling in this skill's own scripts/ dir, not an importable
 # package (PYTHONSAFEPATH=1 keeps a script's own directory off sys.path) —
 # restore it for the sibling import used below. Structure Rule 6 recognizes
 # this exact __file__-derived, within-skill shape as the endorsed guard.
@@ -165,10 +165,11 @@ def render(clusters: dict[str, list[Record]], empty: str = "") -> str:
 
 
 def _default_dataset(home: Path, now: datetime) -> Path:
-    from collect import dataset_path
     from events_window import week_label
 
-    return dataset_path(home, week_label(now))
+    out_dir = home / "self_evolution" / "dataset"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    return out_dir / f"{week_label(now)}.jsonl"
 
 
 # meiva:note

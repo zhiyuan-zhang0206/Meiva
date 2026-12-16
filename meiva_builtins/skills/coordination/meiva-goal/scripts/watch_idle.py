@@ -16,65 +16,23 @@
 #   machine credentials as the agent that launched it.
 # - `meiva.agents.send_message(meiva.self.AGENT_ID, content)` delivers `content` back to you (the launching agent)
 #   as a new incoming message.
-# - Connection settings are read from the launching agent's own configuration, so
-#   the watcher always listens on the same event stream the watched agent reports
-#   to.
-# - `socket_timeout=None` is mandatory: redis-py 8 defaults it to 5s, which kills
-#   pubsub.listen()'s long blocking read the moment the event stream goes quiet
-#   for a few seconds (observed: the watcher died mid-watch and would
-#   have missed the target's idle). If the stream still dies (redis restart,
-#   connection loss), the watcher falls back to polling the target's status so
-#   the goal loop never stalls.
+# - The watcher only polls the target's status through the SDK
+#   (`meiva.agents.get_status`), so an already-idle target wakes the launcher on the
+#   first read and no event-stream connection is needed.
 
-import json
 import time
-from collections.abc import Iterator
-from contextlib import closing
-from typing import Protocol, Self, TypeGuard
-
-import redis
 
 import meiva
-from base.config import settings
-from base.host.boundary.json_values import is_object_dict
-from base.host.boundary.untyped import object_of
 
 # meiva:note
 # Substitute before launching: the id of the agent you want to watch.
 TARGET_AGENT_ID = 0
 
 # meiva:note
-# An agent reports a lifecycle update every time its status changes. "idling"
+# An agent's status changes every time it starts or ends a turn. "idling"
 # means it ended its turn and is waiting for the next message -- the moment to
 # check whether the goal is met.
 IDLE_STATUS = "idling"
-
-
-class _PubSub(Protocol):
-    def subscribe(self, channel: str) -> None: ...
-
-    def listen(self) -> Iterator[dict[str, object]]: ...
-
-    def close(self) -> None: ...
-
-
-class _RedisClient(Protocol):
-    @classmethod
-    def from_url(
-        cls, url: str, *, decode_responses: bool, socket_timeout: float | None
-    ) -> Self: ...
-
-    def pubsub(self) -> _PubSub: ...
-
-
-def _is_redis_client_cls(value: object) -> TypeGuard[type[_RedisClient]]:
-    return isinstance(value, type)
-
-
-def _is_target_idle(event: dict[str, object], target_id: int) -> bool:
-    if event.get("role") != "agent_updated" or event["agent_id"] != target_id:
-        return False
-    return meiva.agents.get_status(target_id) == IDLE_STATUS
 
 
 def _notify(target_id: int) -> None:
@@ -88,17 +46,14 @@ def _notify(target_id: int) -> None:
         raise SystemExit(2) from None
 
 
-def _watch_via_poll(target_id: int, interval_s: float = 5.0) -> None:
-    # meiva:note
-    # Fallback: poll the target's status until it idles, then remind once.
-    #
-    #     Used when the event stream is unavailable, when the target may ALREADY be
-    #     idle before the watcher starts, or when a pubsub read died mid-watch. It
-    #     reads the same authoritative status as the event path. A transient read
-    #     error only skips one round; the 6h background shell TTL remains the
-    #     outer safety bound, so a persistently failing read also wakes the launching
-    #     agent eventually (via the watcher's own exit).
-    #
+# meiva:note
+# Poll the target's status until it idles, then remind once.
+#
+# A transient read error only skips one round; the 6h background shell TTL remains the outer
+# safety bound, so a persistently failing read also wakes the launching agent eventually (via the
+# watcher's own exit). The watch exits after one reminder; a later idle transition needs a fresh
+# launch.
+def watch(target_id: int, interval_s: float = 5.0) -> None:
     failing = False
     while True:
         try:
@@ -116,53 +71,6 @@ def _watch_via_poll(target_id: int, interval_s: float = 5.0) -> None:
             _notify(target_id)
             return
         time.sleep(interval_s)
-
-
-# meiva:note
-# Subscribe before reading status so an already-idle target wakes the launcher immediately.
-# The watch exits after one reminder; a later idle transition needs a fresh launch.
-def watch(target_id: int, *, redis_cls: object = redis.Redis) -> None:
-    if not _is_redis_client_cls(redis_cls):
-        raise TypeError("redis.Redis is not a class")
-    try:
-        client = redis_cls.from_url(
-            settings.data_plane.redis_url,
-            decode_responses=True,
-            # meiva:note
-            # A quiet subscription must survive beyond redis-py's default timeout.
-            socket_timeout=None,
-        )
-        with closing(client.pubsub()) as pubsub:
-            pubsub.subscribe(settings.data_plane.events_channel)
-            if meiva.agents.get_status(target_id) != IDLE_STATUS:
-                for message in pubsub.listen():
-                    if message["type"] != "message":
-                        continue
-                    payload = message["data"]
-                    if not isinstance(payload, str):
-                        continue
-                    event = object_of(json.loads, payload)
-                    if not is_object_dict(event):
-                        continue
-                    if _is_target_idle(event, target_id):
-                        break
-                else:
-                    return
-    except (
-        redis.TimeoutError,
-        redis.ConnectionError,
-        TimeoutError,
-        ConnectionError,
-        OSError,
-        meiva.agents.GatewayUnavailable,
-    ):
-        # meiva:note
-        # The stream could not connect or died mid-watch. The
-        # target may idle -- or already have -- while we are blind: poll the
-        # table so the launching agent does not stall silently.
-        _watch_via_poll(target_id)
-        return
-    _notify(target_id)
 
 
 if __name__ == "__main__":

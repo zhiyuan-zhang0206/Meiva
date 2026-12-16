@@ -2,19 +2,14 @@
 
 an earlier Task slice S1 (parent #3689). The dashboard renderer
 (``base.telemetry.metrics.grafana_dashboard``) is a pure function of its spec lists; this
-module collects the plugin specs from the two content sources (decision A2):
-
-- **repo** — the checkout's ``meiva_builtins/plugins/*/metrics.py``, imported
-  and their ``contribute()`` declarations admitted into a data registry (the
-  inspector's loader pattern, an earlier task);
-- **installed** — the enabled ``kind='plugin'`` rows of the extension
-  registry, unpacked from their blobs and imported; panel presence follows
-  "installed and enabled", not local runnability.
+module collects the plugin specs from the checkout: the
+``meiva_builtins/plugins/*/metrics.py`` modules are imported and their ``contribute()``
+declarations admitted into a data registry (the inspector's loader pattern, an earlier task).
 
 A module that fails to import or declare is skipped loudly
 (``plugin_load_report``) and the remaining plugins still render — never a
 half-written dashboard; a declaration is admitted whole or not at all. Suppliers are impure by design (module imports,
-filesystem, database); the renderer stays clean of all three.
+filesystem); the renderer stays clean of both.
 """
 
 from __future__ import annotations
@@ -22,17 +17,11 @@ from __future__ import annotations
 import importlib
 import importlib.util
 import sys
-from collections.abc import Generator, Iterable
-from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 
-import psycopg
-
-from base.log import logger
-from base.packages.extensions import registry
-from base.packages.plugins import data_registry, load_report
+from base.packages.plugins import data_registry
 from base.paths.scratch import ScratchSpace
 from base.telemetry.metrics.plugin_metrics import MetricSpec
 
@@ -131,110 +120,18 @@ def _import_plugin_metrics(module_name: str, metrics_py: Path) -> ModuleType:
     return module
 
 
-def _installed_faces(
-    conn: psycopg.Connection, skip_names: Iterable[str], *, scratch: ScratchSpace
-) -> tuple[list[data_registry.DeclaredFace | None], list[str], list[str]]:
-    """(declarations, plugin names, plugins that could not even be read) of the enabled installed
-    plugins. The declaration is taken while the unpacked tree exists, so the manifest gate and the
-    import both see it."""
-    faces: list[data_registry.DeclaredFace | None] = []
-    names: list[str] = []
-    unreadable: list[str] = []
-    already = set(skip_names)
-    for extension in registry.list_enabled(conn, kind="plugin"):
-        if extension.is_repo_source or extension.name in already:
-            continue
-        if extension.content_hash is None:  # pragma: no cover — schema-forbidden
-            logger.error("plugin {name} has no content hash — skipped", name=extension.name)
-            unreadable.append(extension.name)
-            continue
-        archive = registry.get_blob(conn, extension.content_hash)
-        if archive is None:  # pragma: no cover — schema-forbidden
-            logger.error(
-                "plugin {name} points at content_hash {digest} with no blob — skipped",
-                name=extension.name,
-                digest=extension.content_hash,
-            )
-            unreadable.append(extension.name)
-            continue
-        try:
-            with _unpacked_plugin(extension.name, archive, scratch=scratch) as tree:
-                metrics_py = tree / "metrics.py"
-                if not metrics_py.is_file():
-                    logger.error(
-                        "plugin {name} ships no metrics.py — no dashboard panels",
-                        name=extension.name,
-                    )
-                    continue
-                names.append(extension.name)
-                faces.append(
-                    data_registry.load_declaration(
-                        extension.name,
-                        lambda name=extension.name, path=metrics_py: _import_plugin_metrics(
-                            f"meiva_installed_plugins.{name}.metrics", path
-                        ),
-                        (tree, data_registry.METRICS_KEY),
-                    )
-                )
-        except (KeyboardInterrupt, SystemExit):
-            raise
-        except BaseException as exc:
-            load_report.report_plugin_load_failure(extension.name, exc)
-            unreadable.append(extension.name)
-    return faces, names, unreadable
-
-
-def load_installed_plugin_specs(
-    conn: psycopg.Connection, *, skip_names: Iterable[str] = (), scratch: ScratchSpace
-) -> PluginSpecs:
-    """Load the enabled installed plugins from the registry (kind='plugin').
-
-    Row presence and ``default_enabled`` decide what ships panels — the
-    content comes from the blob, unpacked into a scratch directory for the
-    import; repo-source rows carry no blob and are the repo supplier's job.
-    ``skip_names`` holds plugins the caller already loaded (e.g. from the
-    checkout) — they are not imported twice. A row whose blob is missing, or
-    whose ``metrics.py`` fails to import or declare, is reported and skipped;
-    the rest still load.
-    """
-    faces, names, unreadable = _installed_faces(conn, skip_names, scratch=scratch)
-    specs = _specs_of(faces, names)
-    return PluginSpecs(specs=specs.specs, loaded=specs.loaded, failed=[*unreadable, *specs.failed])
-
-
 # meiva:note
-# Unpack a plugin blob into a tree the caller's space mints; yields the tree root and removes
-# the tree when the context exits.
-@contextmanager
-def _unpacked_plugin(name: str, archive: bytes, *, scratch: ScratchSpace) -> Generator[Path]:
-    with scratch.make(prefix=f"meiva-plugin-{name}-") as tree:
-        registry.unpack_tree(archive, tree)
-        yield tree
-
-
+# The scratch space is accepted for the callers that still pass one; the checkout supplier needs none.
 def collect_plugin_specs(
-    conn: psycopg.Connection | None = None,
     plugins_dir: Path = REPO_PLUGINS_DIR,
     *,
     scratch: ScratchSpace,
 ) -> PluginSpecs:
-    """The dual supplier: repo plugins (checkout) plus enabled installed
-    plugins (registry rows + blobs), deduplicated by plugin name — a name
-    already loaded from the checkout is not loaded again from the registry.
-    Both sources are admitted into one data registry, so a metric name two
-    plugins claim is refused for the second."""
+    """The checkout supplier: the repo plugins, admitted into one data registry (a metric name
+    two plugins claim is refused for the second)."""
+    del scratch
     faces, names = _repo_faces(plugins_dir)
-    unreadable: list[str] = []
-    if conn is not None:
-        installed_faces, installed_names, unreadable = _installed_faces(
-            conn, names, scratch=scratch
-        )
-        faces.extend(installed_faces)
-        names.extend(installed_names)
-    merged = _specs_of(faces, names)
-    return PluginSpecs(
-        specs=merged.specs, loaded=merged.loaded, failed=[*unreadable, *merged.failed]
-    )
+    return _specs_of(faces, names)
 
 
 def render_dashboard_json(*, scratch: ScratchSpace) -> tuple[str, tuple[str, ...]]:
