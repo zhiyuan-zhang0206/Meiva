@@ -5,7 +5,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Protocol
 
 _NODE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _SHA_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -13,7 +13,19 @@ _SHA_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 Clock = Callable[[], datetime]
 Monotonic = Callable[[], float]
 Sleep = Callable[[float], None]
-SubprocessRunner = Callable[[Sequence[str], dict[str, str] | None], tuple[int, str]]
+
+
+class SubprocessRunner(Protocol):
+    def __call__(
+        self,
+        args: Sequence[str],
+        env: dict[str, str] | None,
+        /,
+        *,
+        cwd: Path | None = None,
+    ) -> tuple[int, str]: ...
+
+
 UrlProbe = Callable[[str, float], bool]
 HealthProbe = Callable[[str, float], tuple[bool, str | None]]
 DetachedSpawner = Callable[[Sequence[str], Path], int]

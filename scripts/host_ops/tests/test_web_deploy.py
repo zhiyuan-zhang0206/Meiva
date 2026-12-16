@@ -128,7 +128,9 @@ def test_web_stage_and_activate_probes_login(tmp_path: Path) -> None:
     restarts: list[list[str]] = []
     probed_urls: list[str] = []
 
-    def fake_run(args: Sequence[str], _env: dict[str, str] | None) -> tuple[int, str]:
+    def fake_run(
+        args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
+    ) -> tuple[int, str]:
         restarts.append(list(args))
         return 0, ""
 
@@ -185,7 +187,9 @@ def test_web_auto_rollback_preserves_previous_and_manual_rollback(tmp_path: Path
     restarts: list[list[str]] = []
     mono = [0.0]
 
-    def fake_run(args: Sequence[str], _env: dict[str, str] | None) -> tuple[int, str]:
+    def fake_run(
+        args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
+    ) -> tuple[int, str]:
         restarts.append(list(args))
         return 0, ""
 
@@ -254,13 +258,18 @@ def test_web_prune_keeps_newest_and_never_deletes_current_or_previous(tmp_path: 
     home.mkdir()
     user_home.mkdir()
 
+    def noop_run(
+        _args: Sequence[str], _env: dict[str, str] | None = None, *, cwd: Path | None = None
+    ) -> tuple[int, str]:
+        return 0, ""
+
     deployer = WebDeployer(
         home=home,
         user_home=user_home,
         port=8290,
         uid=501,
         clock=lambda: datetime(2026, 12, 15, 13, 0, tzinfo=UTC),
-        run_subprocess=lambda _args, _env: (0, ""),
+        run_subprocess=noop_run,
         probe_url=lambda _url, _t: True,
     )
 
@@ -296,7 +305,9 @@ def test_web_deploy_graceful_restart_on_activate_and_rollback(tmp_path: Path) ->
     running_pid: list[int | None] = [7701]
     mono = [0.0]
 
-    def fake_run(args: Sequence[str], _env: dict[str, str] | None) -> tuple[int, str]:
+    def fake_run(
+        args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
+    ) -> tuple[int, str]:
         calls.append(list(args))
         if args[:2] == ["launchctl", "print"]:
             pid = running_pid[0]

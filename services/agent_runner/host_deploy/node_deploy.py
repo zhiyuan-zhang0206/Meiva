@@ -127,12 +127,13 @@ def run_backend_preflight(
     path_env: str,
     run_subprocess: SubprocessRunner,
 ) -> None:
+    resolved_source = source_root.resolve()
     env = {
         "PATH": path_env,
         "HOME": str(user_home.resolve()),
         "MEIVA_HOME": str(meiva_home),
         "MEIVA_CONFIG_FETCH": "skip",
-        "PYTHONPATH": str(source_root.resolve()),
+        "PYTHONPATH": str(resolved_source),
     }
     code, output = run_subprocess(
         [
@@ -143,6 +144,7 @@ def run_backend_preflight(
             str(config_path.resolve()),
         ],
         env,
+        cwd=resolved_source,
     )
     if code != 0:
         raise RuntimeError(f"Release preflight failed (exit={code}): {output.strip()}")
