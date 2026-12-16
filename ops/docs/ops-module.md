@@ -13,13 +13,13 @@ coordination. Its design rationale is recorded in
 | Private production files | `ops/private_files/` (read-only verifier of the registered files; `verdicts` and `report` judge and render what the shell found) |
 | Agent lifecycle | `ops/agents/` (birth and wake); `ops/lifecycle/` (lifecycle RPC ops) |
 | RPC | `ops/rpc_schemas/` (wire vocabulary); `ops/cluster/rpc.py` (gateway client) and `ops/cluster/rpc_plans.py` (its decisions) |
-| Op clusters the ops server dispatches | `ops/lifecycle/`, `ops/cluster/operations.py`, `ops/host_config.py`, `ops/inventory/` |
+| Op clusters the ops server dispatches | `ops/lifecycle/`, `ops/cluster/operations.py`, `ops/inventory/` |
 | Stop and restart | the agent host settles its own running turns on SIGTERM (the legacy cluster lifecycle CLI that orchestrated stop and restart was retired) |
 
 Each package door is the module it grew from; `ops.agents`,
 `ops.rpc_schemas` and `ops.cluster.operations_status`
 kept their import paths. Module names never repeat the package name, so the
-op clusters read `ops.lifecycle`, `ops.cluster.operations.operations`, `ops.host_config`
+op clusters read `ops.lifecycle`, `ops.cluster.operations.operations`
 and `ops.inventory`. `ops/private_files/` owns the private-file
 verifier and its manifest.
 Its operator entry point remains `python -m ops.private_files`.
