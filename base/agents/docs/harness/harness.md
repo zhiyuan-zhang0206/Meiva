@@ -60,8 +60,7 @@ Harness is a property of the agent initialized at birth and switchable on restar
   The agent wakes automatically with a continuation note. An idling agent may switch harness via
   `POST /api/agents/{id}/restart` with `config_overlay={"harness": "..."}` and a
   mandatory `message`. The update trigger that once made the column immutable was retired to
-  enable controlled operator and agent transitions. A running agent switches itself with
-  `meiva agents restart <id> --source agent:<id> --at-turn-end --message <handoff> --config <json>`: the
+  enable controlled operator and agent transitions. A running agent switches itself at turn end: the
   same validation, then a pending command the host applies when the turn ends
   ([decision](../../../../docs/decisions/agents/graph/2026-11-11-self-restart-at-turn-end.md)).
 

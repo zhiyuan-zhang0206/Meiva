@@ -100,5 +100,5 @@ before acting; readings alone do not authorize a production change.
 ## Sessions
 
 Read [sessions](references/sessions.md) when inspecting session names, logs,
-environment forwarding, or shell survival. Shell sessions can continue between turns. `meiva agents release <id> [--hide]`
+environment forwarding, or shell survival. Shell sessions can continue between turns. A release
 closes the targeted agent's sessions.

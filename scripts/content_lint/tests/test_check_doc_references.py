@@ -163,9 +163,9 @@ def test_a_subcommand_that_does_not_exist_is_reported(tmp_path: Path) -> None:
 
 def test_a_flag_after_a_placeholder_argument_is_still_checked(tmp_path: Path) -> None:
     doc = tmp_path / "doc.md"
-    doc.write_text('Wrong: `meiva agents restart <id> -m "x" --overlay harness=codex`.\n')
+    doc.write_text('Wrong: `meiva agents send <id> "x" --overlay harness=codex`.\n')
     assert check_doc(doc, check_doc_references.meiva_flags()) == [
-        (1, "`meiva agents restart --overlay` — no such flag")
+        (1, "`meiva agents send --overlay` — no such flag")
     ]
 
 

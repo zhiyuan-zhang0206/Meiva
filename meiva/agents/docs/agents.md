@@ -15,7 +15,7 @@ Agents move between working and idle. Report results and end the turn when work 
 ### Visibility
 
   Human contact may make the agent visible again.
-- Operators reclaim resources with `meiva agents release <id> [--hide]`. The agent keeps its conversation and workspace.
+- Operators reclaim resources with a release. The agent keeps its conversation and workspace.
 
 ### Communication
 - `send_message(agent_id, content)` — send a message to a peer agent and wake it if idle. The call returns without waiting for a reply.
@@ -62,6 +62,3 @@ The runtime assigns each creation or fork an operation UID and reuses it when re
 tool call settles in the child: [Fork copy boundary](fork-copy-boundary.md).
 
 Launch recovery for an accepted agent is handled by the gateway.
-
-Manage restarts and sidebar visibility from the CLI with `meiva agents restart`,
-`meiva agents hide`, and `meiva agents unhide`.

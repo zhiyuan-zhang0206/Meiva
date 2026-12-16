@@ -6,9 +6,9 @@
   root downtime includes its entry port; it has no separate OS job or detached
   launcher. See [Fleet UI Gate](../../../services/entrypoints/gate/docs/gate.md).
 
-- `agents/observe.py` holds `meiva agents get` and `meiva agents inbox` (gateway read routes).
-- `agents/timeline.py` exposes the existing timeline API as `meiva agents timeline`
-  and its exact `context` alias.
+- `agents/node_client.py` holds `meiva agents ls`, `timeline` and `send` (Node gateway
+  routes) and `configure` and `reconcile` (local Agent Host routes).
+- `agents/node_questions.py` holds `meiva agents questions` and `meiva agents answer`.
 
 - The host's macOS Application Firewall allowlist is read and synced by `meiva firewall status`
   and `meiva firewall sync` (`converge/firewall_command.py`).
