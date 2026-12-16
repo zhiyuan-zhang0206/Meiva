@@ -18,7 +18,7 @@ HANDLE_ENV = "MEIVA_HARNESS_HANDLE"
 HOME_ENV = "MEIVA_HOME"
 
 BLOCKED_EXIT_CODE = 1
-PLATFORM_WORDS = ("meiva", "meizel", "antigravity")
+PLATFORM_WORDS = ("meiva", "meizel")
 COMMIT_SCAN_LIMIT = 500
 
 _GLOBAL_VALUE_OPTIONS = frozenset(
@@ -69,8 +69,7 @@ _PUSH_SHORT_VALUE_OPTIONS = frozenset("o")
 _TIP_FLAGS = frozenset({"--branches", "--tags", "--all"})
 
 _TRAILER_PATTERNS = (
-    ("an AI attribution trailer", re.compile(r"co-authored-by:.*(meiva|claude)", re.IGNORECASE)),
-    ("an AI generation footer", re.compile(r"generated with.*claude code", re.IGNORECASE)),
+    ("a Meiva attribution trailer", re.compile(r"co-authored-by:.*\bmeiva\b", re.IGNORECASE)),
     ("a platform path", re.compile(r"\.meiva/", re.IGNORECASE)),
 )
 

@@ -63,14 +63,15 @@ non-empty **and** an argument is literally `push`. Only then does it start
    `--branches`, `--mirror` and `--tags` — and every commit message the push would add
    (`git log <tips> --not --remotes=<remote>` when the target has tracking refs, else the
    newest 500 commits of the tips; other remotes' tracking refs never narrow the scan).
-   A remote ref name is refused when it contains `meiva`, `meizel` or `antigravity`
+   A remote ref name is refused when it contains `meiva` or `meizel`
    (any case), or this agent's exact id as a delimited token
    (`(?:^|[-_/.#])<id>(?:$|[-_/.])`, so `fix-4367` passes for agent 8720). The id is
    `MEIVA_AGENT_ID`, else the agent whose registration file under
    `<MEIVA_HOME>/harness/registrations/` holds the sha256 of `MEIVA_HARNESS_HANDLE`; no
    database is read, and without an id only the platform words apply. A commit is refused
-   when its message has `Co-authored-by: ... meiva|claude`, `Generated with ... Claude Code`,
-   or a `.meiva/` path.
+   when its message has a Meiva attribution trailer (`Co-authored-by: ... meiva`) or a
+   `.meiva/` path; generic coding-agent trailers such as Claude / Claude Code and
+   `antigravity` branch names are allowed.
 5. Blocks with exit code 1 and a message naming each hit and the command that fixes it
    (`git branch -m`, `git commit --amend`, `git rebase -i`); otherwise it `exec`s the real
    `git`.
