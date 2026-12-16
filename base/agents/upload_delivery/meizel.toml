@@ -1,12 +1,9 @@
-exports = ["host_attachments.py", "models.py", "paths.py", "source.py", "staging.py", "storage.py"]
+exports = ["host_attachments.py", "models.py", "paths.py"]
 
 [uses]
 "models.py" = ["naming.py", "paths.py"]
 "host_attachments.py" = ["naming.py", "paths.py"]
-"source.py" = ["models.py", "naming.py", "paths.py", "staging.py", "storage.py"]
-"staging.py" = ["models.py", "naming.py", "paths.py", "storage.py"]
-"storage.py" = ["models.py", "paths.py"]
-"tests" = ["models.py", "naming.py", "paths.py", "source.py"]
+"tests" = ["models.py", "naming.py", "paths.py"]
 
 [purity]
 "__init__.py" = "strict"
