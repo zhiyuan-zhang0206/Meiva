@@ -3,6 +3,7 @@ import os
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractContextManager, AsyncExitStack, suppress
 from dataclasses import dataclass, replace
+from datetime import datetime
 from sqlite3 import Connection
 from typing import Annotated, Literal, Protocol
 from uuid import UUID
@@ -31,6 +32,7 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnInput,
+    HostTurnRecord,
     HostTurnResult,
     HostTurnStatus,
 )
@@ -287,6 +289,30 @@ class RuntimeHarnesses:
 
     def read_input_timestamp(self, agent: UUID, result: HostTurnResult, key: str) -> str | None:
         return self._reader(agent, result).read_input_timestamp(agent, result, key)
+
+    def recover_startup(self, agent: UUID) -> bool:
+        return self._adapter(agent).recover_startup(agent)
+
+    async def reconcile_agy_turn(
+        self,
+        agent: UUID,
+        inbox_id: int,
+        *,
+        generation: int,
+        operator: str,
+        decided_at: datetime,
+        session_id: str | None = None,
+        dry_run: bool = False,
+    ) -> tuple[HostTurnRecord, str]:
+        return await self._adapter(agent).reconcile_agy_turn(
+            agent,
+            inbox_id,
+            generation=generation,
+            operator=operator,
+            decided_at=decided_at,
+            session_id=session_id,
+            dry_run=dry_run,
+        )
 
     def prove_reconciliation(
         self,

@@ -10,11 +10,13 @@ from base.agents.inbox.host_write import AgentFrozenError, NotCurrentHostError
 from base.agents.runtime_events.host_provider_writer import (
     acquire_provider_writer,
     holds_provider_writer,
+    provider_writer_pending,
     release_provider_writer,
 )
 from base.agents.to_user.delivery.sqlite_store import append_publication_reference
 from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of, object_sequence
+from base.log import logger
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn_store import record_directory_activity
 from services.agent_runner.agent_host.invocation.provider.agy_background_record import (
@@ -74,6 +76,31 @@ class HostAgyBackground:
                     (str(writer), generation, unconfirmed),
                 )
             release_provider_writer(conn, writer=writer, generation=generation)
+
+    def retire_stale_writer(self, agent: UUID) -> bool:
+        """Retire a dead-process provider writer lock on startup recovery if writable."""
+        with self.writes.local_turn_transaction(agent, write=True) as (conn, authority):
+            if not authority.writable or not provider_writer_pending(conn):
+                return False
+            row = object_of(
+                conn.execute(
+                    "SELECT writer, generation FROM host_provider_writer WHERE singleton = 1"
+                ).fetchone
+            )
+            match row:
+                case (str() as raw_writer, int() as writer_generation):
+                    writer = UUID(raw_writer)
+                case _:
+                    raise ValueError("Invalid Antigravity provider writer row")
+            if writer_generation > authority.placement.generation:
+                return False
+            release_provider_writer(conn, writer=writer, generation=writer_generation)
+        logger.warning(
+            "Retired stale Antigravity provider writer {} for agent {} on startup recovery",
+            writer,
+            agent,
+        )
+        return True
 
     def publish(
         self,

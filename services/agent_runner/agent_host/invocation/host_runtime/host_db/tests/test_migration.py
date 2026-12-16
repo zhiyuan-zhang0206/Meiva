@@ -289,3 +289,88 @@ def test_v9_to_v10_migrates_owner_number_tables_and_schedule_generations(tmp_pat
         assert conn.execute(
             "SELECT version FROM schema_migrations ORDER BY version"
         ).fetchall() == [(9,), (10,)]
+
+
+def test_ensure_host_db_migrates_legacy_schedule_tables_and_triggers(
+    tmp_path: Path,
+) -> None:
+    state_dir = tmp_path / "legacy_sched_state"
+    state_dir.mkdir()
+    db_path = state_dir / "host.db"
+    _seed_v9_host_db(db_path)
+    with closing(sqlite3.connect(db_path)) as conn:
+        # domain-owner-ok: sqlite migration from legacy owner schema
+        _ = conn.executescript(
+            """
+            CREATE TABLE owner_schedule_definitions (
+                schedule_id INTEGER PRIMARY KEY CHECK (schedule_id > 0),
+                definition_json TEXT NOT NULL
+            ) STRICT;
+            CREATE TABLE owner_schedule_read_scope (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                owner_agent_id INTEGER NOT NULL,
+                revision INTEGER NOT NULL CHECK (revision >= 0)
+            ) STRICT;
+            CREATE TABLE owner_schedule_read_entries (
+                schedule_id INTEGER PRIMARY KEY,
+                payload TEXT NOT NULL
+            ) STRICT;
+            CREATE TABLE owner_schedule_read_runtime (
+                schedule_id INTEGER PRIMARY KEY,
+                payload TEXT NOT NULL
+            ) STRICT;
+            INSERT INTO owner_schedule_definitions VALUES (9, '{"kind":"cron"}');
+            INSERT INTO owner_schedule_read_scope VALUES (1, 405, 1);
+            INSERT INTO owner_schedule_read_entries VALUES (9, '{"id":9}');
+            INSERT INTO owner_schedule_read_runtime VALUES (9, '{"running":false}');
+            """
+        )
+        for prefix in (
+            "owner_schedule_definitions",  # domain-owner-ok: sqlite migration from legacy owner schema
+            "schedule_occurrences",
+            "owner_schedule_read_entries",  # domain-owner-ok: sqlite migration from legacy owner schema
+            "owner_schedule_read_runtime",  # domain-owner-ok: sqlite migration from legacy owner schema
+        ):
+            for event in ("INSERT", "UPDATE", "DELETE"):
+                # domain-owner-ok: sqlite migration from legacy owner schema
+                _ = conn.execute(
+                    f"""
+                    CREATE TRIGGER {prefix}_revision_{event.lower()}
+                    AFTER {event} ON {prefix}
+                    BEGIN
+                      UPDATE owner_schedule_read_scope SET revision=revision+1 WHERE singleton=1;
+                    END
+                    """  # noqa: S608
+                )
+        conn.commit()
+
+    _ = ensure_host_db(state_dir, applied_at="2026-12-16T01:00:00Z")
+    _ = ensure_host_db(state_dir, applied_at="2026-12-16T01:05:00Z")
+
+    with host_db_connection(db_path) as conn:
+        tables = _table_names(conn)
+        # domain-owner-ok: sqlite migration from legacy owner schema
+        assert {
+            "owner_schedule_definitions",
+            "owner_schedule_read_scope",
+            "owner_schedule_read_entries",
+            "owner_schedule_read_runtime",
+        }.isdisjoint(tables)
+        assert {
+            "host_schedule_definitions",
+            "host_schedule_read_scope",
+            "host_schedule_read_entries",
+            "host_schedule_read_runtime",
+        } <= tables
+        scope_cols = _col_names(conn, "host_schedule_read_scope")
+        # domain-owner-ok: sqlite migration from legacy owner schema
+        assert "owner_agent_id" not in scope_cols and "host_agent_id" in scope_cols
+        _ = conn.execute('UPDATE host_schedule_read_entries SET payload = \'{"id":9,"v":2}\'')
+        assert conn.execute(
+            "SELECT host_agent_id, revision FROM host_schedule_read_scope"
+        ).fetchone() == (
+            405,
+            2,
+        )
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]

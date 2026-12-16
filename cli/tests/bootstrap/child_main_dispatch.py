@@ -97,6 +97,7 @@ def _parse_real_subcommands() -> None:
     loaded = {name for name in sys.modules if name.startswith("cli.commands.")}
     assert loaded == {
         "cli.commands.agents",
+        "cli.commands.agents.host_parsers",
         "cli.commands.agents.parsers",
         "cli.commands.extensions",
         "cli.commands.extensions.parsers",

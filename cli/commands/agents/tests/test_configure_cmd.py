@@ -122,3 +122,86 @@ def test_configure_parser_accepts_host_config_only(tmp_path: Path) -> None:
         ["agents", "configure", "405", f"--host-config={host_cfg}", "--model", "gpt-5"],
         None,
     )
+
+
+def test_reconcile_sends_authenticated_host_request(tmp_path: Path) -> None:
+    received: list[tuple[str, str | None, object]] = []
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            received.append(
+                (self.path, self.headers.get("Authorization"), object_of(lambda: json.loads(body)))
+            )
+            self.send_response(200)
+            self.end_headers()
+            _ = self.wfile.write(b"{}")
+
+    token_file = tmp_path / "host-token"
+    _ = token_file.write_text("b" * 40)
+    token_file.chmod(0o600)
+    with ThreadingHTTPServer(("127.0.0.1", 0), _Handler) as server:
+        runner = Thread(target=server.serve_forever)
+        runner.start()
+        try:
+            _ = (tmp_path / "node.json").write_text(
+                json.dumps({"port": server.server_port, "local_token_file": str(token_file)})
+            )
+            _run_agents(
+                tmp_path,
+                "reconcile",
+                "405",
+                "--inbox-id",
+                "12",
+                "--generation",
+                "3",
+                "--dry-run",
+            )
+            _run_agents(
+                tmp_path,
+                "reconcile",
+                "405",
+                "--inbox-id",
+                "12",
+                "--generation",
+                "3",
+                "--session-id",
+                "sess-1",
+                "--provider-turn-id",
+                "turn-9",
+            )
+        finally:
+            server.shutdown()
+            runner.join(5)
+    assert received == [
+        (
+            "/host-local/reconcile",
+            "Bearer " + "b" * 40,
+            {"agent": 405, "inbox_id": 12, "generation": 3, "dry_run": True},
+        ),
+        (
+            "/host-local/reconcile",
+            "Bearer " + "b" * 40,
+            {
+                "agent": 405,
+                "inbox_id": 12,
+                "generation": 3,
+                "dry_run": False,
+                "session_id": "sess-1",
+                "provider_turn_id": "turn-9",
+            },
+        ),
+    ]
+
+
+def _run_agents(home: Path, command: str, agent_id: str, *flags: str) -> None:
+    connection = node_connection(
+        ["agents", command, agent_id, *flags],
+        {"MEIVA_NODE_HOME": str(home)},
+        user_home=home,
+    )
+    assert connection is not None
+    parser = argparse.ArgumentParser()
+    add_agents_parser(parser.add_subparsers(dest="cmd"))
+    args = parser.parse_args(connection[0])
+    assert options(args, _HandlerOptions).func(args) == 0

@@ -53,7 +53,9 @@ class OperatorCancelTurn(StrictJSON):
 
 class OperatorReconcileTurn(OperatorReadTurn):
     generation: Annotated[int, Field(ge=0, le=MAX_SEQ)]
-    session_id: Annotated[str, Field(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")]
+    session_id: (
+        Annotated[str, Field(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")] | None
+    ) = None
     provider_turn_id: Annotated[str, Field(max_length=256, pattern=r"\S")] | None = None
     dry_run: bool
 
