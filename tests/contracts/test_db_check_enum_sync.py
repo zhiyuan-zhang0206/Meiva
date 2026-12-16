@@ -13,7 +13,6 @@ from base.api_contracts.agent_contract import (
     LivenessState,
 )
 from base.cluster.machine import MachineRole
-from base.events.signals import SignalSeverity
 from base.packages.extensions.registry import ExtensionKind
 
 _SCHEMA = re.sub(
@@ -30,7 +29,6 @@ _CASES: dict[tuple[str, str], set[str]] = {
     ("inbound_messages", "kind"): {s.value for s in InboundKind},
     ("machines", "role"): set(get_args(MachineRole)),
     ("extensions", "kind"): set(get_args(ExtensionKind)),
-    ("signal_state", "severity"): {s.value for s in SignalSeverity},
 }
 
 
