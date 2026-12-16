@@ -190,7 +190,7 @@ it("folds consecutive Host wakeups and hidden replies through the last queued in
   const merged = groups[2];
   expect(merged.kind === "turn" && merged.members.map(({ item }) => item)).toEqual(items.slice(2));
   expect(inboundKind(items[2].source)).toBe("agent");
-  expect(messageCardConfig(items[2])?.title).toBe("Gateway Sessions");
+  expect(messageCardConfig(items[2])?.title).toBe("Message from Gateway Sessions");
 
   entries[3] = { ...running, status: "reconciliation_required", ended_at: stopped };
   expect(groupTimelineSegments(currentTimelineItems(undefined, entries, "", agent))[2]).toMatchObject({

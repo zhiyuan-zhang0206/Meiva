@@ -299,7 +299,7 @@ describe("work block expansion", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("Working for 5s")).toBeTruthy();
     expect(screen.getByText("1 turn · 1 agent message")).toBeTruthy();
-    const message = screen.getByRole("button", { name: "Agent 7" });
+    const message = screen.getByRole("button", { name: "Message from Agent 7" });
     expect(message.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByText("incoming update")).toBeNull();
     expect(screen.queryByText("live thought")).toBeNull();
@@ -427,7 +427,7 @@ describe("work block expansion", () => {
     fireEvent.click(runButton);
     expect(runHeader.textContent).toContain("1 agent message");
     expect(runButton.textContent).not.toContain("1 agent message");
-    const message = screen.getByRole("button", { name: "Agent 7" });
+    const message = screen.getByRole("button", { name: "Message from Agent 7" });
     expect(message.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByText("ping")).toBeNull();
     fireEvent.click(message);

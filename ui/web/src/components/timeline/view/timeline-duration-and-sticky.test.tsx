@@ -983,7 +983,7 @@ it("keeps the running Agent card in the merged work block and settles the comple
   expect(screen.getAllByTestId("turn-toggle")).toHaveLength(1);
   expect(screen.getByTestId("turn-toggle").textContent).toContain("Working for 3m");
   revealCollapsedCards();
-  const card = screen.getByText("Gateway Sessions");
+  const card = screen.getByText("Message from Gateway Sessions");
   expect(card.closest("[data-virtual-group]")).toBe(screen.getByTestId("turn-toggle").closest("[data-virtual-group]"));
   const settled = { ...running, hostWorkTurn: { ...running.hostWorkTurn, active: false, endedAt: new Date(now).toISOString() } };
   rerender(<TimelineView items={[prior, settled, queued]} />);
