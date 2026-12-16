@@ -26,38 +26,16 @@ and a real resource.
 - `meiva/shell/background.py:start_host` — runs a background command in a session the
   agent host allocates; the host delivers the completion notice. A run that fails after
   its session exists removes the launch file and kills the session, whatever step failed.
-- `meiva/shell/background_plan.py` (strict) — the single line a background session runs
-  (`notified_line`), the launch file that carries it and the notify policy (`NotifyPolicy`:
-  `notify_policy` turns the caller's text into a member or refuses it with a `ValueError`,
-  and `notified_line` takes only members).
+- `meiva/shell/background_plan.py` (strict) — the log-flush constants a background run's
+  line is built from and the launch file that carries that line. `background.py` builds the
+  line itself (`host_background_line`): the command, its log tee, the `[exit N]` marker and
+  the host completion call when the host issued a completion token.
 - `meiva/shell/log_ring.py` (strict) — where the logs live and which ones the per-workspace
-  ring evicts; live-session logs and logs awaiting completion delivery survive the cap.
+  ring evicts; live-session logs survive the cap.
 
 ## Tests
 
-The pure planners (`session_plan`, `session_env`, `background_plan`, `log_ring`,
-`completion_plan`) and completion recovery are tested with values in `meiva/shell/tests`.
+The pure planners (`session_plan`, `session_env`, `background_plan`, `log_ring`) and the line a background
+run executes are tested with values and a real bash in `meiva/shell/tests`.
 The host side of a session, its allocation, deadline and completion, is tested with the
 agent host in `services/agent_runner/agent_host/invocation/host_runtime/tests`.
-
-## Completion recovery boundary
-
-A completed command and an accepted completion notice are separate outcomes.
-The shell preserves the command status even when the gateway is unavailable.
-It publishes a `.undelivered` intent beside its output before sending; failed
-or uncertain sends leave that intent and log available for operator recovery.
-The original send and replay use the same gateway client-message identity,
-so acceptance followed by a lost response can be retried without another message.
-This applies to shell-level completions, including watchers; it does not replay
-a watcher's own application messages or rerun its program.
-
-When replay is needed after an outage, an operator can inspect `.undelivered`
-intent files beside the shell output logs and resubmit them with the preserved
-client-message identity (the legacy standalone recovery helper script has been
-retired).
-
-Malformed receipts remain visible as errors; failed or timed-out sends retain
-their intent. Acceptance clears only the intent, leaving the ordinary log ring
-to reclaim output later. Pending delivery can therefore exceed the normal log
-cap and needs operator attention during a sustained outage. Processes killed
-before they publish a completion intent retain the existing no-notice gap.
