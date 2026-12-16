@@ -21,7 +21,7 @@ from base.host.boundary.untyped import object_of
 from base.packages.plugins import load_report
 from base.packages.plugins.extensions import ExtensionRegistry, PluginContributions
 from base.packages.plugins.gate import check_manifest
-from base.telemetry.metrics.plugin_metrics import DuplicateMetric, validate_spec_sql
+from base.telemetry.metrics.plugin_metrics import DuplicateMetric, validate_spec_queries
 
 # The manifest key owned by the metrics face.
 METRICS_KEY = "metrics"
@@ -87,7 +87,7 @@ def _admitted(face: DeclaredFace, taken_metrics: dict[str, str]) -> PluginContri
                 f"names are global, prefix with the plugin name."
             )
         names.add(spec.name)
-        validate_spec_sql(spec)
+        validate_spec_queries(spec)
     return dataclasses.replace(
         contributions,
         metrics=tuple(spec.model_copy(update={"plugin": plugin}) for spec in contributions.metrics),
