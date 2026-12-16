@@ -32,8 +32,6 @@ directory. The manifest is the single expression of the built-in policy
 | `debt-sweep-daily` | cron `30 6 * * *` | product | **enabled** |
 | `adversarial-eval-weekly` | cron `0 4 * * 3` | product | **enabled** |
 | `memory-arbiter` | cron `0 4,7 * * *` | product | **enabled** |
-| `self-evolution-daily` | cron `0 0 * * *` | product | **enabled** |
-| `self-evolution-weekly` | cron `0 0 * * 2,5` | product | **enabled** |
 | `model-update-tracker` | cron `0 6 * * *` | product | **enabled** |
 | `harness-cli-update` | cron `30 4 * * *` per machine | product | **enabled** |
 | `claude-auth-keepalive` | cron `10 0,6,12,18 * * *` per machine | product | **enabled** |

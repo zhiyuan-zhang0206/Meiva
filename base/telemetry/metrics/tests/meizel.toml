@@ -1,4 +1,0 @@
-exports = ["telemetry_stream.py"]
-
-[uses]
-"test_agent_rollups.py" = ["telemetry_stream.py"]

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, MutableMapping, Sequence
 from datetime import datetime
-from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeGuard
 
@@ -20,13 +19,11 @@ import meiva
 from base.api_contracts.agent_contract import Harness
 from base.cluster.machine import MachineIdentityReader
 from base.config import ConfigBoot
-from base.db import Database
 from base.host.boundary.untyped import object_of
 from base.host.env.agent_slices import ModelOverrides, agent_setting
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_contract import ProviderBinding
 from base.lm.catalog.provider_keys import ProviderKeys
-from base.log import logger
 from base.paths import workspace_dir
 from base.telemetry.observability import endpoint_override_is_explicit
 from base.telemetry.otlp.trace_config import TraceConfig
@@ -152,33 +149,6 @@ def init_process_scope(
 
     environ.update(trace.traceloop_environment())
     initialize_tracing(machine=machine, home=home, config=trace, readiness=readiness, now=now)
-
-
-def land_cluster_extensions(db: Database, *, home: Path) -> None:
-    from base import paths
-    from base.packages.extensions import materialize, plugin_enable
-
-    try:
-        with db.connect() as conn:
-            plugin_enable.materialize(conn, home=home)
-            result = materialize.materialize_skills(
-                conn,
-                dest_root=paths.skills_dir(home),
-                last_written=partial(materialize.last_written_hash, home=home),
-            )
-    except Exception as exc:
-        logger.warning(
-            "[extensions] could not read the cluster registry at boot ({}); this "
-            "machine retains its extension cache and retries on the next start",
-            exc,
-        )
-        return
-    if result.changed:
-        logger.info(
-            "[extensions] landed {} skill(s), updated {}",
-            len(result.landed),
-            len(result.updated),
-        )
 
 
 async def boot_agent_scope(

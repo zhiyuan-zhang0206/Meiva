@@ -32,7 +32,6 @@ drain returns and its other owned cleanup has completed.
 ## Documented components
 
 - [Settings-free daemon HTTP transport](http-transport.md) — Settings-free daemon HTTP transport.
-- [Completion Notice Vocabulary](../schedules/docs/completion-notices.md) — Completion Notice Vocabulary.
 
 ## Loop liveness ownership
 

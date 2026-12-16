@@ -6,8 +6,6 @@
 "memory-steward-schedule.py" = ["jobs", "plans"]
 "model-update-tracker-schedule.py" = ["jobs", "plans"]
 "qa-keepalive-schedule.py" = ["jobs"]
-"self-evolution-daily-schedule.py" = ["jobs", "plans"]
-"self-evolution-weekly-schedule.py" = ["jobs", "plans"]
 "log-cred-mask-monthly-schedule.py" = ["jobs", "plans"]
 "tests" = ["debt-sweep-daily-schedule.py", "jobs", "log-cred-mask-monthly-schedule.py", "plans"]
 
@@ -19,8 +17,6 @@
 "memory-steward-schedule.py" = { kinds = ["environ", "home"], why = "Schedule process entry reads the home it runs under and its scheduler identity before dispatching one memory-maintenance run" }
 "model-update-tracker-schedule.py" = { kinds = ["environ", "home", "pid"], why = "Schedule process entry reads the home it runs under, its subprocess environment, report recipient and scheduler identity before constructing one ModelTracker run; it also names its own interpreter (sys.executable) for the command it builds" }
 "qa-keepalive-schedule.py" = { kinds = ["environ", "clock", "home"], why = "Schedule process entry reads the home it runs under, the site values (health URL, probed host, owner) and supplies the keeper with a clock, so every round is a function of one instant" }
-"self-evolution-daily-schedule.py" = { kinds = ["environ", "home", "pid"], why = "Schedule process entry reads the home it runs under, its report recipient and scheduler identity before constructing one DailyScan run; it also names its own interpreter (sys.executable) for the command it builds" }
-"self-evolution-weekly-schedule.py" = { kinds = ["environ", "home"], why = "Schedule process entry reads the home it runs under, its event API environment and scheduler identity before composing one weekly run" }
 "log-cred-mask-monthly-schedule.py" = { kinds = ["clock", "environ", "home", "argv", "pid"], why = "Schedule process entry reads the home it runs under, its scheduler identity and start instant before composing the monthly credential sweep; it also reads its command line (argv) in its `__main__` guard (`--once`, `--no-notify`), as the process entry, and names its own interpreter (sys.executable) for the command it builds" }
 # meiva:note
 # The first two entries predate 2026-10-26; the third was approved that day.
@@ -40,4 +36,3 @@
 
 [debt.restricted-python]
 "log-cred-mask-monthly-schedule.py#python subprocess that runs something other than a literal repository file" = { count = 1, owner = "#6018", until = "waits for meizel to have a declarative surface for running an external command (the way [roots] declares clock and environ reads): [external] and [loads] do not exempt this shape (checked 2026-10-26, and the python-commands rule names no allowance), and the scanner at $MEIVA_HOME/log-cred-mask/monthly_sweep.py is an operator tool that by design never ships in this repository, so no repository path exists to name" }
-"self-evolution-daily-schedule.py#python subprocess that runs something other than a literal repository file" = { count = 1, owner = "#6018", until = "waits for meizel to have a declarative surface for running an external command: the same exit as the credential sweep. The target is the installed copy of the self-evolution skill script under $MEIVA_HOME/skills/meiva-self-evolution/reference/daily_scan.py, because the host that fires the schedule has the installed skill, not this checkout" }

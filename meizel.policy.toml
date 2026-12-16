@@ -53,7 +53,6 @@ plugin-mechanism-files = "reasons"
 "agent/graph/tests/test_agent_traceback.py" = "executes agent-style code to check how its traceback is rendered"
 "agent/tests/plugins/test_register_namespace.py" = "imports SDK namespaces that plugins install at run time; they have no module file"
 "meiva/tests/namespaces/sdk_surface/test_help_renderer.py" = "executes generated module source to render help for it"
-"meiva/tests/test_self_evolution_evaluate.py" = "loads a built-in skill script by path to test it; skill content is discovered, core does not depend on it"
 "meiva_builtins/plugins/meiva_fleet/tests/child_launched_boot.py" = "resolves the plugin namespace (meiva.memory) the SDK installs at run time; they have no module file to import statically"
 "meiva_builtins/tests/test_watcher_wake_delivery.py" = "executes skill reference scripts up to a marker assignment"
 "base/agents/sdk/tests/test_sdk_telemetry.py" = "wraps builtins.__import__ so one import raises"
@@ -112,7 +111,6 @@ plugin-mechanism-files = "reasons"
 [loads]
 "scripts/ci/pull_requests/gate/merge_ready.py" = ["scripts/ci/pull_requests/gate"]
 "meiva/boot.py" = ["agent/extensions"]
-"meiva_builtins/skills/coordination/meiva-dynamic-workflow/tests/test_agent_usage.py" = ["meiva_builtins/skills"]
 "meiva_builtins/skills/coordination/meiva-dynamic-workflow/tests/test_minimal_dispatch.py" = ["meiva_builtins/skills"]
 "meiva_builtins/skills/tests/skill_script.py" = ["meiva_builtins/skills"]
 "meiva_builtins/tests/test_watcher_wake_delivery.py" = ["meiva_builtins/skills"]
@@ -203,7 +201,6 @@ bus = [
 [ambient-readers.clock]
 "base.clock.Clock()" = "builds the clock a root hands down; its Timers decide what time it is"
 "base.clock.SYSTEM_TIMERS" = "the real interval clock, sleep and wall-clock source of the process"
-"ops.cluster_status.cluster_now()" = "returns the current time"
 
 [ambient-readers.settings]
 "base.clock.Clock.from_settings()" = "reads the clock configuration from the process settings; the clock it builds runs on the system timers"

@@ -21,22 +21,16 @@ from types import MappingProxyType
 from base.agents.context.clients import ClientSet
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.configuration import clock_config_from_boot
-from base.cluster.dataplane.direct_url import ClusterDirectUrl
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.config import ConfigBoot, get_field, settings
-from base.db import Database
-from base.db.code_version_gate import ProcessDbGate
-from base.db.config import db_config_from_boot
 from base.deploy.progress_timeout import (
     CRITICAL_SERVICE_SESSIONS,
     NON_CRITICAL_SERVICE_READY_TIMEOUT_S,
     SERVICE_READY_TIMEOUT_S,
 )
-from base.host.exit_codes import hard_exit
 from base.host.proc import CommandRunner
 from base.host.system.hostport import Host
 from base.native_process.child_env import inherited_process_env
-from base.native_process.code_version import CodeVersion
 from base.native_process.loaded_commit import LoadedCommit
 from base.native_process.os_platform import Platform
 from base.telemetry import build_pipeline
@@ -52,7 +46,6 @@ from services.supervision.meiva_root.wiring import (
 from services.supervision.meiva_root_glue.diagnostic_probes import (
     ProbeConfig,
     build_diagnostics,
-    database_recovery_probe,
 )
 from services.supervision.meiva_root_glue.diagnostics import (
     Diagnostic,
@@ -412,18 +405,7 @@ def build_wiring(
     )
     machine = ConfiguredMachineIdentity(config)
     clock = context.clock
-    version = CodeVersion(image)
-    gate = ProcessDbGate(version=version.get, process="meiva-root", end_process=hard_exit)
-
-    def database() -> Database:
-        return Database(
-            db_config_from_boot(config),
-            gate=gate,
-            direct_url=ClusterDirectUrl(machine.host, home=home),
-        )
-
     clients = ClientSet(
-        database=database,
         pipeline_factory=lambda: build_pipeline(
             machine=machine,
             home=home,
@@ -464,7 +446,6 @@ def build_wiring(
         context,
         registry,
         health_config=HealthConfig(confirm_live_timeouts=frozenset({"agent-host"})),
-        db_recovery_probe=database_recovery_probe(database),
         rounds=RoundsInputs(
             diagnostics=DiagnosticMonitor(resolved_diagnostics, clock=clock),
             clients=clients,

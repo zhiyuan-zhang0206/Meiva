@@ -2,7 +2,7 @@ exports = ["composer_commands.py", "dashboard_supply.py", "docs", "extensions", 
 
 [uses]
 "composer_commands.py" = ["docs", "extensions", "plugins", "skills"]
-"dashboard_supply.py" = ["extensions", "plugins"]
+"dashboard_supply.py" = ["plugins"]
 "extensions" = ["plugins", "skills"]
 "mcp_config.py" = ["extensions", "plugins"]
 "note_files.py" = ["docs"]
@@ -11,7 +11,7 @@ exports = ["composer_commands.py", "dashboard_supply.py", "docs", "extensions", 
 "plugin_providers.py" = ["plugins"]
 "plugins" = ["plugin_config_contracts.py", "plugin_config_images.py", "skills"]
 "skills" = ["docs"]
-"tests" = ["composer_commands.py", "extensions", "note_files.py", "plugin_config_admin.py", "plugin_config_images.py", "plugin_providers.py", "plugins", "skills", "text_budget.py"]
+"tests" = ["composer_commands.py", "note_files.py", "plugin_config_admin.py", "plugin_config_images.py", "plugin_providers.py", "plugins", "skills", "text_budget.py"]
 
 [external]
 "dashboard_supply.py" = "loads discovered plugins, built-in or user-installed; core does not depend on them"

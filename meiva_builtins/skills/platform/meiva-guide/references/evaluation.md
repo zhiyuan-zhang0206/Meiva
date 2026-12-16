@@ -140,7 +140,7 @@ authorization requirements.
 
 For dataset-derived, replay-safe read/compute tasks in an Meiva deployment, load
 `meiva.skills.meiva_self_evolution.evaluation` using `meiva.help` and follow that
-skill's `scripts/evaluate.py` launch/poll/gather flow. This separate built-in
+skill's replay guidance. This separate built-in
 is available through Meiva's capability index, not bundled with an external
 Guide copy; confirm its availability before choosing replay. It requires dataset trace
 records and a live agent identity for launch; it does not ingest the case JSON
