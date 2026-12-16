@@ -31,7 +31,7 @@ it". The two never mix, and neither replaces the other; see the
   release is an annotated Git tag minted from the exact UTC second of certification (for example
   `v2026.11.01.183045`), carrying an embedded `meiva-release/v1` JSON block
   (`---BEGIN MEIVA RELEASE CERTIFICATE---` ... `---END MEIVA RELEASE CERTIFICATE---`) verified by
-  `cli/fleet_update/plan/release_target.py:parse_tag_certificate` and written by
+  `scripts/host_ops/release/release_target.py:parse_tag_certificate` and written by
   `scripts/host_ops/release/certify.py`. Lightweight tags, forged CalVer tags without a valid
   certificate block, or tags whose peeled commit disagrees with the certificate's 40-hex `sha`
   are rejected. No `release/<version>.json` files or reverse commits are written to `main`.
@@ -61,13 +61,10 @@ it". The two never mix, and neither replaces the other; see the
   The certificate still names the target commit and the issuing gate run, whose summary
   identifies the successful verification attempt when reused. Pull-request checks, nightly
   duration measurements and hotfix or other non-main targets follow their own verification paths.
-- **Enforced deployment gate (`cli.fleet_update`).** `cli.fleet_update` (`down` and `run`)
-  resolves its target through `cli/fleet_update/plan/release_target.py:resolve_update_target`
-  before opening any SSH session: `--channel stable|latest` (defaulting to `latest` when omitted)
-  or explicit preview opt-in `--track-branch <branch>` (which tracks the latest commit on
-  `origin/<branch>` and prints
-  `target: UNRELEASED branch <branch> @ <sha> (preview / rapid-iteration mode)`). Any uncertified
-  or tampered tag or channel pointer exits 2 before touching any host.
+- **Target resolution.** `scripts/host_ops/release/release_target.py:resolve_update_target`
+  resolves a target from `--channel stable|latest` or an explicit preview `--track-branch
+  <branch>` (the latest commit on `origin/<branch>`); any uncertified or tampered tag or channel
+  pointer is refused.
 - **Ancestry & train regression isolation.** `scripts/host_ops/release/base.py` verifies whether a
   target commit descends from a certified release tag (`git merge-base --is-ancestor`). When a
   scheduled Release Train batch uncovers a cross-PR regression between `channel/latest` and `main`

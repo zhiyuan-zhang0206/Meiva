@@ -25,8 +25,8 @@ if sys.path[:1] != [str(_REPO_ROOT)]:
 
 # meiva:link scripts/docs/scripts.md
 from base.host.boundary.options import options  # noqa: E402
-from cli.fleet_update.plan.release_target import parse_release_tag  # noqa: E402
 from scripts.host_ops.release.git_tags import resolved_commit  # noqa: E402
+from scripts.host_ops.release.release_target import parse_release_tag  # noqa: E402
 
 TagAction = Literal["create", "skip", "refuse"]
 

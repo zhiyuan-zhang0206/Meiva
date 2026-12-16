@@ -4,9 +4,8 @@
 # with a bare `git -C ~/.meiva/source worktree add` skips that script, but it shares the
 # production checkout's installed hooks, so the commit or push is where it can still be
 # stopped. Registered on the pre-commit and pre-push stages only — never on
-# post-checkout or anything else `git worktree add` / `checkout` triggers, because the
-# fleet update preflight (`fleet_pre_root_check.sh`, `fleet_pre_verify.sh`) makes a
-# legitimate temporary read-only worktree of the production checkout.
+# post-checkout or anything else `git worktree add` / `checkout` triggers, because a
+# legitimate temporary read-only worktree of the production checkout must stay possible.
 set -euo pipefail
 
 # shellcheck source=scripts/hooks/prod-source.sh

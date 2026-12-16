@@ -72,7 +72,7 @@ plugin carries are dash-named like any other.
 
 ## Loading Sources
 
-`~/.meiva/skills/` is the sole load directory, synced by the converge step (`meiva start` / `meiva update` / `meiva converge`) from repo skills (`<repo>/meiva_builtins/skills/*`) and plugin skills (`<repo>/meiva_builtins/plugins/<p>/skills/*`) (plugin skills land in `~/.meiva/skills/<p>/…`, namespace layer is the folder layer). Top-level directories must be enabled in the install-registry (`meiva skill register <name>`) or are ignored. Duplicate SKILL.md files across paths are deduplicated by full-file SHA256 (including frontmatter).
+`~/.meiva/skills/` is the sole load directory, synced by the converge step (`meiva start` / `meiva converge`) from repo skills (`<repo>/meiva_builtins/skills/*`) and plugin skills (`<repo>/meiva_builtins/plugins/<p>/skills/*`) (plugin skills land in `~/.meiva/skills/<p>/…`, namespace layer is the folder layer). Top-level directories must be enabled in the install-registry (`meiva skill register <name>`) or are ignored. Duplicate SKILL.md files across paths are deduplicated by full-file SHA256 (including frontmatter).
 
 A mount root's `INDEX.md` is ignored; its `SKILL.md` is retained. Auto-promotion
 of a same-named child preserves the old child access path but omits its duplicate

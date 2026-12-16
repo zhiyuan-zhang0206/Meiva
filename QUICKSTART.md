@@ -227,17 +227,9 @@ Every stop choice is explicit and a missing one exits 2 with the full list. Drop
 
 ### How to update
 
-A production cluster runs every unit from its own `$MEIVA_HOME/source` checkout and
-is updated from the operator's development checkout by stopping every unit,
-switching every checkout and starting again:
-
-```bash
-.venv/bin/meiva update down --channel latest --gateway GATEWAY --runner RUNNER --log-dir DIR
-.venv/bin/meiva update up --gateway GATEWAY --runner RUNNER --log-dir DIR
-```
-
-See [the runbook](docs/conventions/runbook.md#updating-a-networked-cluster-in-source-mode)
-for the two halves. Never `git pull` + `meiva start` by hand on a production checkout.
+Hosts are deployed by the agent-host deployer (`python -m scripts.host_ops.host_deploy --help`);
+see [the runbook](docs/conventions/runbook.md#updating-a-networked-cluster). Never `git pull` +
+`meiva start` by hand on a production checkout.
 
 ---
 

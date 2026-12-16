@@ -33,11 +33,6 @@
   "cli/commands/tests/test_single_box.py": [
     "skipif(not (Path(base_pooler.pgbouncer_bin()).exists() or shutil.which(base_pooler.pgbouncer_bin())))"
   ],
-  "cli/tests/fleet_update/test_fleet_update_hosts.py": [
-    "skip(f'{shell} is not installed')",
-    "skip(f'{shell} is not installed')",
-    "skip(f'{shell} is not installed')"
-  ],
   "meiva/tests/namespaces/sdk_surface/test_help_profile.py": [
     "skip('no model declares a help doc style yet')"
   ],

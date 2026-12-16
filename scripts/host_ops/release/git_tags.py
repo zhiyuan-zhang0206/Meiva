@@ -1,7 +1,7 @@
 # meiva:note
 # Shared Git tag and commit queries/mutations for `scripts/host_ops/release/*`. Fixed argv only
 # (never `shell=True`), delegating all certificate and channel parsing to
-# `cli.fleet_update.plan.release_target`.
+# `scripts.host_ops.release.release_target`.
 # meiva:link docs/conventions/engineering/host-versioning.md
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from cli.fleet_update.plan.release_target import (
+from scripts.host_ops.release.release_target import (
     CERTIFICATE_SCHEMA,
     Channel,
     ChannelPointer,

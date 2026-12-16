@@ -39,6 +39,6 @@ The step is part of the converge table that every `meiva start` runs,
 also one that finds the application root still running (`--keep-shell-sessions`); on
 2026-11-11 only the cold-start path ran it and runners that kept their root were left with
 old-layout records. `meiva harness verify-sessions` lists every record the registry would
-refuse (old layout or unreadable); `meiva update up` runs it on every host. Any later change to
+refuse (old layout or unreadable). Any later change to
 the record's fields lands the same way: a migration inside this step, never a read path for
 the old shape.

@@ -8,7 +8,6 @@ import pytest
 
 from base.host.proc import run_bounded
 from base.paths.home import home_checkout_error
-from cli.fleet_update.plan.host_commands import HOME, MEIVA
 
 
 def _home_with_source(tmp_path: Path) -> Path:
@@ -139,8 +138,6 @@ def test_gate_does_not_echo_the_argv(tmp_path: Path) -> None:
         [],
         ["--help"],
         ["-h"],
-        ["update", "--help"],
-        ["update", "run", "--gateway", "gw", "--rev", "0" * 40],
     ],
 )
 def test_gate_passes_bare_meiva_and_a_lone_help_flag(argv: list[str], tmp_path: Path) -> None:
@@ -165,8 +162,3 @@ def test_gate_passes_everything_for_a_home_without_a_source(
     argv: list[str], tmp_path: Path
 ) -> None:
     assert _gate(argv, tmp_path / "dev", user_home=tmp_path, home=tmp_path) == (None, "")
-
-
-def test_the_fleet_updater_runs_the_homes_own_cli_on_every_host() -> None:
-    assert 'S="$H/source"' in HOME
-    assert MEIVA == 'MEIVA_HOME="$H" "$S/.venv/bin/meiva"'

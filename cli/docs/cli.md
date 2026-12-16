@@ -22,7 +22,6 @@ Operator inputs are described in [Operator database composition](../database/REA
 | `meiva status` | status (services, pg/redis, the end-to-end private-network Redis bridge view and an incomplete converge), settings-lite |
 | `meiva converge` | replays idempotent host wiring (symlink/PATH/dirs/plugin images and the macOS Redis bridge), usually via `meiva start`; it never touches the memory pool |
 | `meiva firewall status` / `meiva firewall sync` | macOS Application Firewall allowlist manifest: `status` renders each manifest purpose, glob, resolved path, and Allow/Block/Missing state; `sync` applies it (repair + prune stale rules), falling back to non-interactive `sudo -n` and reporting manual commands when elevation is required |
-| `meiva update run` / `meiva update down` / `meiva update up` | Updates listed source-mode units over SSH from a separate operator checkout (`run` executes `down` then `up`; see [Fleet update over SSH](fleet-update.md)) |
 
 ### `meiva cluster` Subcommands
 

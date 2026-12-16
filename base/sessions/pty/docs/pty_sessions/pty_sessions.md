@@ -94,9 +94,7 @@ A session ends with its shell, a `kill`, `close_all`, or a service stop. A
 client restart (an agent, an agent host or a gateway) does not end it; a
 service-level stop does: `meiva stop` requires an explicit choice,
 `--keep-shell-sessions` or `--close-shell-sessions`; `meiva restart` requires the same
-choice; a crash or reboot ends them; a fleet update forwards the
-operator's explicit shell-session choice to each stop
-([Fleet update over SSH](../../../../../cli/docs/fleet-update.md)).
+choice; a crash or reboot ends them.
 Creation, death, kill, signals and the operator freeze are in
 [session lifetime](session-lifetime.md).
 

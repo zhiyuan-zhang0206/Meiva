@@ -122,7 +122,7 @@ Contributor steps and validation commands: [database migration guide](../../../.
 ## Key Dependencies
 
 - [Base Library](../../../docs/base.md) — the base-layer overview
-- [CLI](../../../../cli/docs/cli.md) — `meiva start` and `meiva update`, which apply and roll back
+- [CLI](../../../../cli/docs/cli.md) — `meiva start`, which applies and rolls back
 
 The daemon-shutdown child in `tests/schema_gate.py` deliberately replaces
 schema admission so the signal test does not dial a live cluster. It exercises
@@ -234,5 +234,5 @@ name and satisfy its dependencies in the fresh-install path. Keep the original
 SQL file for live upgrades. A later feature may use the new objects only after
 checking all its required markers and schema contracts.
 
-Before the first apply, follow the
-[fleet compatibility procedure](../../../../cli/fleet_update/docs/structure.md#forward-migration-preflight).
+Before the first apply, check that every host that will read the new objects already runs code
+that understands them.

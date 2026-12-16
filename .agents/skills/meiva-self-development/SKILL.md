@@ -40,8 +40,8 @@ protection; the old orchestrator controls the first rollout of a new safeguard.
 
 ## Deployment gates
 
-Use the runbook's "Updating a networked cluster in source mode" procedure
-(`meiva update --help`). Do not copy historical
+Deploy through the agent-host deployer (`scripts/host_ops/host_deploy/`,
+`python -m scripts.host_ops.host_deploy --help`). Do not copy historical
 drain timeouts or assume old code understands a new flag. Record before rollout:
 
 - Exact machine, user, unit home and ports. Local process listings cannot
