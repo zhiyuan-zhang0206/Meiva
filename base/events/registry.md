@@ -334,7 +334,6 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 | `schedule_not_progressing` | a resident schedule's own next-round deadline passed while its session stayed live | anomaly | schedule_id, status, overdue_seconds, alive_by | — | events |
 | `schedule_stalled` | enabled non-completed schedule has had nothing running it for more than two hours — no session, or a session whose runner process is gone | anomaly | schedule_id, status, silent_seconds, session_missing_seconds, evidence, runner_detail, beat_written_at | — | events |
 | `schedule_convergence_abandoned` | the schedule manager stopped retrying a schedule whose session survives its reap or whose live session's launch provenance is unreadable, and recorded the schedule as an error; an explicit new revision lifts the stop | anomaly | schedule_id, reason, blocked_seconds | — | events |
-| `schedule_verify_failed` | meiva schedules verify found in-store schedule scripts that fail dry-import, an undefined-name read or call-signature binding, or the sweep itself failed | anomaly | checked, red, tool_error, detail | — | events |
 | `schedule_manager_state` | current per-machine counts of stalled, process-lost, and custody-blocked schedules | noise | stalled, process_lost, convergence_abandoned | — | events |
 
 ## 4. Log (bare logs, category=log)

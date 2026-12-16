@@ -110,6 +110,7 @@
   "meiva-ops-root-unit-restart-failed",
   "meiva-ops-root-unit-stop-escalated",
   "meiva-ops-root-unit-unowned-alive",
+  "meiva-ops-schedule-verify-failed",
   "meiva-ops-service-start-unready",
   "meiva-ops-trace-disk-watermark"
 ]

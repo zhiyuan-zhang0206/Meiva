@@ -119,8 +119,8 @@ question in the user's persistent queue. There is no public `meiva.attach` call.
 
 The startup identity header states the current harness and model selection.
 `meiva agents ls --query <id>` reports the agent's node, harness and generation;
-inspect and cancel pending attempts with `meiva schedules ls` and
-`meiva schedules cancel <schedule_id>`.
+inspect and stop pending attempts with `meiva schedules ls` and
+`meiva schedules stop <schedule_key>`.
 See [agent introspection](../agents/SKILL.md#introspection).
 
 ## Shell Sessions Messaging Meiva Agents

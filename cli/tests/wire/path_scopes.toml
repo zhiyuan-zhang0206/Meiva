@@ -1,7 +1,0 @@
-# Fixture modules governing the migrated public parser and client contracts.
-"cli.database.tests.cli_tests" = [
-    "test_schedules_parser.py",
-]
-"meiva.tests.fixtures.sdk" = [
-    "test_schedules_parser.py",
-]
