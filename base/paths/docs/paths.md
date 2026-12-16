@@ -71,8 +71,7 @@ $MEIVA_HOME/
 
 There is no separate host state directory: the host runs one cluster, so what a
 host shares lives in its home — the vendored Postgres runtime (`runtime/`), the
-initdb template (`pg-template-17/`), coding-session owner records
-(`coding-session-owners/`) and the PTY allocation gate (`pty-allocation-freeze.json`
+initdb template (`pg-template-17/`) and the PTY allocation gate (`pty-allocation-freeze.json`
 + its stable `pty-allocation.lock`). Pointing `MEIVA_HOME` at a temporary directory
 therefore isolates all of them. The home lists no clusters: each home describes
 only itself.

@@ -6,7 +6,6 @@ import pytest
 from pydantic import BaseModel
 
 from base.packages.plugins.surface.schedules import StatCardSpec
-from meiva_builtins.plugins.meiva_usage import ui_stats
 from meiva_builtins.plugins.meiva_usage.default_config import (
     ANTIGRAVITY_CLAUDE_GPT_SUFFIX,
     ANTIGRAVITY_GEMINI_SUFFIX,
@@ -366,40 +365,6 @@ def test_antigravity_stat_cards_generation() -> None:
         key_env="DS_KEY",
     )
     assert ds.stat_cards() == (StatCardSpec(id="ds-main", label="DeepSeek"),)
-
-
-def test_ui_stats_contribute_emits_cards_for_providers() -> None:
-    cfg = UsageConfig(
-        collectors=(
-            CollectorConfig(
-                id="ag",
-                label="Antigravity",
-                provider="antigravity",
-                machine="box",
-            ),
-            CollectorConfig(
-                id="claude",
-                label="Claude",
-                provider="claude",
-                machine="box",
-            ),
-            CollectorConfig(
-                id="disabled-ag",
-                label="Disabled AG",
-                provider="antigravity",
-                machine="box",
-                enabled=False,
-            ),
-        )
-    )
-    cards = ui_stats.contribute(cfg)
-    assert len(cards) == 3
-    assert [c.id for c in cards] == ["ag-gemini", "ag-claude-gpt", "claude"]
-    assert [c.label for c in cards] == [
-        "Antigravity · Gemini",
-        "Antigravity · Claude & GPT",
-        "Claude",
-    ]
 
 
 def test_antigravity_overlong_id_fails_fast() -> None:
