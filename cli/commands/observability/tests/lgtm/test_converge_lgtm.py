@@ -23,7 +23,6 @@ from cli.commands.observability import lgtm_native
 from cli.commands.observability.inputs import LgtmSettings
 from cli.commands.observability.plans.observability_config import AlertWebhookInputs
 from cli.commands.observability.tests.lgtm.lgtm_harness import (
-    LOOPBACK_DB,
     STUB_DASHBOARD,
     LgtmUnit,
     lgtm_unit,
@@ -129,23 +128,31 @@ def test_a_remote_observatory_is_rendered_into_the_datasources_and_the_webhook(
 ) -> None:
     lgtm_unit.machine.set(host="10.0.0.10")
 
-    lgtm_unit.render(
-        settings=settings_with(observability_url="http://10.0.0.46"),
-        direct_db_url="postgresql://grafana_ro@10.0.0.72:5433/meiva_main",
-    )
+    lgtm_unit.render(settings=settings_with(observability_url="http://10.0.0.46"))
 
     env = lgtm_unit.runtime_env()
     assert env["MEIVA_TELEMETRY_LOKI_URL"] == "http://10.0.0.46:3100"
     assert env["MEIVA_TELEMETRY_PROMETHEUS_URL"] == "http://10.0.0.46:9090"
-    # meiva:note
-    # PG is the cluster's own database: it follows the data-plane URL, not the observatory, so
-    # moving the observatory leaves the SQL datasource on the gateway.
-    assert env["MEIVA_PG_URL"] == "10.0.0.72:5433"
     assert env["MEIVA_ALERTS_WEBHOOK_URL"] == "http://10.0.0.10:8000/api/alerts"
     by_uid = datasources(lgtm_unit)
     assert by_uid["loki"] == "$__env{MEIVA_TELEMETRY_LOKI_URL}"
     assert by_uid["prometheus"] == "$__env{MEIVA_TELEMETRY_PROMETHEUS_URL}"
-    assert by_uid["ops"] == "$__env{MEIVA_PG_URL}"
+    assert set(by_uid) == {"tempo", "loki", "prometheus"}
+
+
+# meiva:note
+# File provisioning never removes a datasource it no longer lists, so an instance that provisioned
+# the retired cluster Postgres datasource keeps it, and its dead SQL panel, until the file names
+# it under `deleteDatasources`.
+def test_the_retired_cluster_datasource_is_deleted_from_a_provisioned_grafana(
+    lgtm_unit: LgtmUnit,
+) -> None:
+    lgtm_unit.render()
+
+    file = lgtm_unit.native / "config/provisioning/datasources/datasources.yml"
+    rendered = yaml.safe_load(file.read_text(encoding="utf-8"))
+    assert rendered["deleteDatasources"] == [{"name": "Postgres (meiva read-only)", "orgId": 1}]
+    assert "postgres" not in {entry["type"] for entry in rendered["datasources"]}
 
 
 def test_without_an_observatory_the_webhook_is_loopback_even_for_a_routable_machine(
@@ -198,51 +205,6 @@ def test_the_real_grafana_launcher_receives_a_webhook_url_with_shell_syntax_as_l
     assert result.returncode == 0, result.stderr
     assert not (tmp_path / "webhook-command-ran").exists()
     assert json.loads(result.stdout) == f"{base}/api/alerts"
-
-
-@pytest.mark.parametrize(
-    ("observatory", "db_url", "expected"),
-    [
-        ("", "postgresql://reader:synthetic-secret@127.0.0.1:5433/meiva", "127.0.0.1:5433"),
-        ("", "postgresql://reader:synthetic-secret@db.test:25432/meiva", "db.test:25432"),
-        ("", "postgresql://reader:synthetic-secret@[::1]:20027/meiva", "[::1]:20027"),
-        ("", "postgresql:///meiva?host=/tmp/meiva-test&port=20027", "127.0.0.1:20027"),
-        ("", "postgresql://reader@db.test/meiva?port=25432", "db.test:25432"),
-        ("", "postgresql://reader@db.test/meiva", "db.test:5432"),
-        ("http://observatory.test", "postgresql://reader@db.test:25432/meiva", "db.test:25432"),
-    ],
-)
-def test_the_pg_endpoint_follows_the_connection_url_and_never_carries_its_credentials(
-    lgtm_unit: LgtmUnit,
-    capsys: pytest.CaptureFixture[str],
-    observatory: str,
-    db_url: str,
-    expected: str,
-) -> None:
-    lgtm_unit.render(settings=settings_with(observability_url=observatory), direct_db_url=db_url)
-
-    assert lgtm_unit.runtime_env()["MEIVA_PG_URL"] == expected
-    assert "synthetic-secret" not in (lgtm_unit.native / "config/runtime.env").read_text(
-        encoding="utf-8"
-    )
-    captured = capsys.readouterr()
-    assert "synthetic-secret" not in captured.out + captured.err
-    assert lgtm_unit.runtime_env()["MEIVA_TELEMETRY_LOKI_URL"] == (
-        "http://observatory.test:3100" if observatory else "http://127.0.0.1:3100"
-    )
-
-
-def test_a_loopback_database_under_a_remote_observatory_renders_loopback_and_warns(
-    lgtm_unit: LgtmUnit, capsys: pytest.CaptureFixture[str]
-) -> None:
-    lgtm_unit.render(
-        settings=settings_with(observability_url="http://10.0.0.46"),
-        direct_db_url="postgresql:///meiva_main?host=/tmp/meiva-pg-meiva-test&port=5433",
-    )
-
-    assert lgtm_unit.runtime_env()["MEIVA_PG_URL"] == "127.0.0.1:5433"
-    assert lgtm_unit.runtime_env()["MEIVA_TELEMETRY_LOKI_URL"] == "http://10.0.0.46:3100"
-    assert "data-plane db_url" in capsys.readouterr().err
 
 
 def test_a_malformed_observability_url_warns_and_falls_back_to_loopback(
@@ -334,7 +296,6 @@ def test_a_rendered_loki_config_that_breaks_the_deploy_invariants_writes_nothing
             lgtm_unit.home,
             settings=lgtm_settings(),
             storage_dir=lgtm_unit.native / "data",
-            direct_db_url=LOOPBACK_DB,
             dashboard=STUB_DASHBOARD,
             producer=lgtm_unit.producer,
             machine=lgtm_unit.machine,

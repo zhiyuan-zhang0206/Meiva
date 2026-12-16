@@ -174,7 +174,6 @@ def test_the_native_data_volume_is_the_home_by_default_and_the_configured_direct
         services=frozenset(BACKENDS),
         settings=lgtm_settings(),
         storage_dir=storage,
-        database_factory=operator_database,
         producer=lgtm_unit.producer,
         machine=lgtm_unit.machine,
         host=host_on(DARWIN_ARM64),
