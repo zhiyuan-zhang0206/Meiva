@@ -1,7 +1,0 @@
-exports = ["recovery_admission.py", "restart_cluster.py", "resurrection", "scripted_model.py", "test_hosted_lifecycle.py"]
-
-[uses]
-"restart_cluster.py" = ["scripted_model.py"]
-"test_graceful_exit.py" = ["child_graceful_exit.py", "restart_cluster.py", "scripted_model.py"]
-"test_restart_resume.py" = ["restart_cluster.py", "scripted_model.py"]
-"test_hosted_backlog_recovery.py" = ["recovery_admission.py"]

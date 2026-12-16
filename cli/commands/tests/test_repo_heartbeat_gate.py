@@ -33,5 +33,5 @@ def test_surviving_services_keep_capability_scoping(command_machine: MachineIden
     runner_sessions = _annotated_sessions("agent-runner", machine=command_machine)
     assert {"gate", "frontend", "memory-indexer", "memory-search"} <= gateway_sessions
     assert {"gate", "frontend", "memory-indexer", "memory-search"}.isdisjoint(runner_sessions)
-    assert "agent-host" in runner_sessions
+    assert "agent-host" not in runner_sessions
     assert "agent-host" not in gateway_sessions

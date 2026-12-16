@@ -26,7 +26,7 @@ from base.daemon.endpoints import ServiceEndpoints
 from base.daemon.health import DaemonProbe
 from base.daemon.tests.fakes import pin_endpoints
 from base.host.env.health_ports import DEFAULT_PORTS
-from base.native_process.stop_timing import HOST_STOP_CEILING_S, STOP_MARGIN_S
+from base.native_process.stop_timing import STOP_MARGIN_S
 from base.packages.plugin_config_admin import update_all_disk_images
 from base.packages.plugins.enable_config import discover_plugins
 from base.paths import meiva_home, run_dir
@@ -233,18 +233,16 @@ def test_a_malformed_spec_fails_where_it_is_written(
 
 def test_the_roster_has_standard_daemons_and_each_one_has_a_port_slot() -> None:
     specs = _healthz_specs()
-    assert "agent-host" in specs
+    assert specs
     for spec in specs.values():
         assert spec.health_name in DEFAULT_PORTS, spec.session
 
 
 # meiva:note
-# The standard daemons with a declared stop window: the agent-host's graceful exit drains
-# running turns to their restart; it outlasts root's default TERM window, so its roster entry
-# declares `HOST_STOP_CEILING_S`. Each window must be exactly its ceiling plus the margin; every
-# other standard daemon declares none and renders none.
-# meiva:link services/agent_runner/agent_host/lifecycle/docs/graceful-exit.md
-_DECLARED_STOP_CEILINGS = {"agent-host": HOST_STOP_CEILING_S}
+# The standard daemons with a declared stop window: each window must be exactly its ceiling
+# plus the margin; every other standard daemon declares none and renders none. None declares one
+# since the old agent-host daemon was retired.
+_DECLARED_STOP_CEILINGS: dict[str, float] = {}
 
 
 def test_every_standard_daemon_renders_as_exec_python_dash_m_its_module(unit_home: Path) -> None:
@@ -704,9 +702,9 @@ def test_the_literal_finder_refuses_an_unproven_dependency_instance(change: str)
 
 def test_the_literal_finder_exposes_a_real_daemon_shutdown_name_mismatch() -> None:
     module, call, health_name = (
-        "services.agent_runner.agent_host.daemon",
-        'install_graceful_shutdown("agent_host")',
-        "agent_host",
+        "services.derived.memory_search.daemon",
+        'install_graceful_shutdown("memory_search")',
+        "memory_search",
     )
     source = (_REPO / (module.replace(".", "/") + ".py")).read_text()
     assert call in source

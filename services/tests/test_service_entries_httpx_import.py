@@ -23,7 +23,6 @@ ENTRIES: dict[str, str] = {
     "memory-indexer": "gateway",
     "memory-search": "gateway",
     "browser-mcp": "runner",
-    "agent-host": "agent",
 }
 _PROBE = Path(__file__).with_name("child_httpx_probe.py")
 

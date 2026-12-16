@@ -12,18 +12,11 @@ from base.config import ConfigBoot, get_field
 from base.daemon.endpoints import ServiceEndpoints
 from base.daemon.health import DaemonProbe, probe_daemon
 from base.paths import meiva_home, run_dir
-from services.agent_runner.agent_host import daemon as agent_host
 from services.derived.memory_indexer import daemon as memory_indexer
 from services.supervision.roster import composition
 from services.supervision.roster.service_spec import ServiceSpec
 
-_DAEMON_MODULES: dict[str, ModuleType] = {
-    module.__name__: module
-    for module in (
-        agent_host,
-        memory_indexer,
-    )
-}
+_DAEMON_MODULES: dict[str, ModuleType] = {module.__name__: module for module in (memory_indexer,)}
 
 
 # meiva:note
@@ -63,9 +56,7 @@ def test_every_standard_daemon_records_the_pidfile_its_probe_reads(
 ) -> None:
     for spec in _standard_daemons():
         module = _DAEMON_MODULES[spec.cmd.rsplit(" ", 1)[1]]
-        operation: Callable[..., Path] = (
-            agent_host.pidfile_path if module is agent_host else module._pidfile
-        )
+        operation: Callable[..., Path] = module._pidfile
         parameters = inspect.signature(operation).parameters
         if not parameters:
             actual = operation()

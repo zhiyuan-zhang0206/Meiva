@@ -353,7 +353,6 @@ check-typed-exception = true
 "base/packages/plugins/context.py" = ["TID251"]
 "meiva/sdk_surface/help.py" = ["TID251"]
 "meiva/sdk_surface/discovery.py" = ["TID251"]
-"services/agent_runner/agent_host/runtime.py" = ["TID251"]
 # An operator CLI: its report on stdout is the contract.
 "services/derived/memory_indexer/memory_search_reconcile.py" = ["T201"]
 # tests may import contextvars to exercise the propagation contracts
@@ -991,15 +990,6 @@ root = "services/agent_runner/agent_host/invocation/provider/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "services/agent_runner/agent_host/invocation/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/agent_runner/agent_host/recovery/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/agent_runner/agent_host/scheduling/record_recovery/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/agent_runner/agent_host/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "services/agent_runner/browser_http/tests"

@@ -193,5 +193,5 @@ def test_runner_ignores_an_unused_tempo_intake_url(
         config.set_field("telemetry_tempo_endpoint", previous)
 
     assert any(service.session == "tempo" for service in declared)
-    assert {"agent-host", "otel-collector"} <= {service.session for service in active}
+    assert {"otel-collector"} <= {service.session for service in active}
     assert all(service.session != "tempo" for service in active)

@@ -26,7 +26,6 @@ from base.deploy.schema.migrations import (
 )
 from base.deploy.schema.tests.migration_support import throwaway_database
 from base.native_process.runtime_incarnation import RuntimeIncarnation
-from services.agent_runner.agent_host.scheduling.pending_wakes import scan_rows
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _RETIRE_TERMINATED = "20261205T051025_retire-terminated-agent-schema"
@@ -209,7 +208,6 @@ async def test_retirement_preserves_halt_for_background_wake(
     )
     assert _apply_migrations(conn) == [_RETIRE_TERMINATED]
     async with AsyncConnectionPool[psycopg.AsyncConnection](url) as pool:
-        assert await scan_rows(pool, "test-runner") == []
         assert not await admit_pending_wake(pool, aid)
 
     assert conn.execute(
@@ -237,7 +235,6 @@ async def test_retirement_allows_claimed_restart_to_finish(
     )
     assert _apply_migrations(conn) == [_RETIRE_TERMINATED]
     async with AsyncConnectionPool[psycopg.AsyncConnection](url) as pool:
-        assert await scan_rows(pool, "test-runner") == [aid]
         result = await apply_hosted_lifecycle(pool, incarnation, resume_turn=True)
 
     assert result is not None and result.kind == "restart"

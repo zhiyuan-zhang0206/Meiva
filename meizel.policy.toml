@@ -122,7 +122,6 @@ plugin-mechanism-files = "reasons"
 "base/events/tests/test_declarations_layout.py" = ["base/events/declarations"]
 "schedules/tests/children/run_scripts.py" = ["schedules"]
 "scripts/host_ops/tcc/tests/test_tcc_onboard_helper_grants.py" = ["scripts/host_ops/tcc"]
-"services/agent_runner/agent_host/tests/agent_host/child_sdk_host_posture.py" = ["services/agent_runner/agent_host"]
 "services/supervision/meiva_root/probes.py" = ["services/supervision/healthchecks"]
 "tests/ci/test_path_scopes.py" = ["tests/path_scoped"]
 "tests/components/schedules/test_goal_watch_filter.py" = ["meiva_builtins/skills"]
@@ -413,7 +412,6 @@ bootstrap-mirror-owners = ["base/host/env/bootstrap.py"]
 
 [single-owner.sqlite-connect]
 "base/lm/usage/receipt.py" = "legacy usage receipt spool owns its separate file and lock until authority storage cutover"
-"services/agent_runner/agent_host/tests/runtime/shutdown/test_usage_receipt_shutdown.py" = "reads the separate usage receipt spool to verify shutdown persistence"
 "services/derived/memory_indexer/embeddings/tests/test_usage_receipts.py" = "reads the separate usage receipt spool in a fixture"
 
 # no-os-environ (scripts.rules.state.no_os_environ): environment variables that tests may set live, and
@@ -477,8 +475,6 @@ rule-inputs = [
 
 # type-checking (meizel.language.type_checking): files allowed an `if TYPE_CHECKING:` block.
 [type-checking.files]
-"services/agent_runner/agent_host/daemon.py" = "Daemon boot serves External turns before Native graph/saver initialization; these types are annotation-only until the first Native turn constructs the resources."
-"services/agent_runner/agent_host/host.py" = "The shared Host keeps Native graph/saver types annotation-only; the Native branch alone loads the implementations and External admissions never import them."
 "agent/graph/__init__.py" = "PEP 562 lazy re-export: the node set is a heavy import on paths (the exec child) that never use the names; TYPE_CHECKING restores the real signatures for static checkers without putting them back on the import path."
 "agent/process_boot.py" = "Exec-child start path: `agent/tests/execution/test_lazy_child_imports.py` probes that importing this module leaves the LM stack unloaded, while `boot_agent_scope` answers the caller's `AgentRuntime.llm` — the chat-model class is annotation-only here, and the model itself is built by `base.lm.factory` at that call site."
 "meiva_builtins/plugins/lm_alibaba/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references; an earlier task)."

@@ -44,7 +44,6 @@ _AGENT_RUNNER_SESSIONS = {
     "prometheus",
     "tempo",
     "grafana",
-    "agent-host",
     "browser",
     "browser-mcp",
     "mcp-daemon",
@@ -55,14 +54,6 @@ _AGENT_RUNNER_SESSIONS = {
     "cloudflared",
     "tailscale",
 }
-
-
-def test_agent_host_spec_launches_under_the_agent_profile() -> None:
-    agent_host = next(
-        s for s in composition.build_services(home=meiva_home()) if s.session == "agent-host"
-    )
-    assert agent_host.profile == "agent"
-    assert service_spec.profile_marker(agent_host) == "agent"
 
 
 def test_profile_override_wins_over_derivation_and_no_marker() -> None:
@@ -125,20 +116,6 @@ def test_gateway_roster_ordering_is_load_bearing() -> None:
     assert order.index("memory-search") < order.index("memory-indexer")
 
 
-def test_agent_runner_roster_ordering(*, machine_identity: MachineIdentityReader) -> None:
-    order = [
-        s.session
-        for s, _r in spec.services_for_capabilities_annotated(
-            frozenset({"agent-runner"}),
-            settings=composition.gate_settings(),
-            machine=machine_identity,
-            host=fake_host(),
-            home=meiva_home(),
-        )
-    ]
-    assert order.index("agent-host") < order.index("browser")
-
-
 def test_application_roster_has_one_supervision_authority() -> None:
     services = {
         service.session: service for service in composition.build_services(home=meiva_home())
@@ -156,9 +133,9 @@ def test_application_roster_has_one_supervision_authority() -> None:
         "ops",
         "schedule-manager",
         "exec-host",
+        "agent-host",
     ):
         assert retired not in services
-    assert services["agent-host"].requires_db is False
     assert services["computer-mcp"].requires_db is False
     assert all("services.watchdog.daemon" not in service.cmd for service in services.values())
 

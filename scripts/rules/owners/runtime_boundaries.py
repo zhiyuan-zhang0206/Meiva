@@ -11,8 +11,7 @@ from meizel.api import Fact, lint_common
 _CLAIM = "agent/graph/claim/"
 _EXTERNAL = "agent/runtime/external/"
 _CONTROL = "agent/runtime/control/"
-_EXTERNAL_DRIVER = "services/agent_runner/agent_host/lifecycle/external_driver.py"
-_EXTERNAL_EXECUTION = (_EXTERNAL, _CONTROL, "agent/preparation/", _EXTERNAL_DRIVER)
+_EXTERNAL_EXECUTION = (_EXTERNAL, _CONTROL, "agent/preparation/")
 _FOREGROUND = (_CLAIM, _EXTERNAL)
 _ADMISSION = "gateway/message_admission/"
 _HISTORY = "base/agents/history/"

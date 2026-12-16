@@ -1,4 +1,0 @@
-exports = ["test_agent_host_shutdown.py"]
-
-[uses]
-"test_agent_host_shutdown.py" = ["child_shutdown.py"]
