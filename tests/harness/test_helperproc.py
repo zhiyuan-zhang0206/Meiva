@@ -172,7 +172,7 @@ def test_new_session_preserves_argv_and_non_login_shell(
         calls.append(req["argv"])
         return {"ok": True, "result": {"pid": os.getpid(), "reused": False}}
 
-    argv = [sys.executable, "-m", "services.agent_runner.agent_host.daemon"]
+    argv = [sys.executable, "-m", "services.agent_runner.agent_host"]
     with _helper_socket_server(handle_spawn) as fake_client:
         backend = helperproc.HelperProcSessionBackend(lambda: fake_client, SYSTEM_TIMERS, unit_home)
         assert backend.new_session("meiva-agent", argv, unit_home, env={})
