@@ -55,8 +55,7 @@ rejects a loopback non-runner URL on a cluster with a human secret.
 A home born before the data plane always authenticated has empty Redis
 credentials, a LOGIN schema owner, a LOGIN `meiva_runner`, trust `pg_hba` lines
 and no database authority ledger. `meiva start` refuses it before any native
-effect, and `scripts/data_plane_ops/rotate_data_plane_secrets.py` refuses it too; nothing
-converts it. Re-birth it as a new home.
+effect; nothing converts it. Re-birth it as a new home.
 
 Verify that a home carries no retired credential key without printing
 credentials:
@@ -69,56 +68,12 @@ meiva status
 Only the two Redis key names may print; do not echo values, paste URLs into
 tickets, or put passwords in command arguments.
 
-## Routine data-plane rotation
+## Credential rotation
 
-PostgreSQL has nothing to rotate: the owner never logs in, and the application
-logins are the home's one write generation, which nothing replaces.
-`scripts/data_plane_ops/rotate_data_plane_secrets.py` rotates the Redis credentials only; they
-do not rotate with the write generation
-([decision](../../decisions/runtime/updates/execution/converge/2026-09-27-write-generation-rollout-choices.md)).
-
-Run it on the gateway checkout that owns the target cluster, in a gateway
-process context (not an agent shell). It defaults to dry-run and has no
-`--home` flag.
-
-```bash
-.venv/bin/python scripts/data_plane_ops/rotate_data_plane_secrets.py
-.venv/bin/python scripts/data_plane_ops/rotate_data_plane_secrets.py --scope admin --execute
-.venv/bin/python scripts/data_plane_ops/rotate_data_plane_secrets.py --scope runner --execute
-```
-
-`--scope admin` rotates the Redis `default` password (`requirepass`);
-`--scope runner` rotates the Redis ACL runtime password; the default is both.
-After runner scope, restart the gateway and every enrolled runner so each
-reloads its Redis URL. Each execute writes a 0600 recovery file beneath
-`$MEIVA_HOME/backups/secret-rotation/`; on failure, re-run the exact printed
-`--execute --resume <state-file>` command rather than editing one side by hand.
-
-Resume validates the saved JSON before plan output, preflight, confirmation or
-rotation effects. Every field written by the journal is required, including
-`started_at` and `phase`; fresh-state defaults never repair a truncated journal.
-Scope is `admin`, `runner` or `both`; phase is `minted`, `admin`, `runner`,
-`verified` or `env_written`. A phase records the last completed step: resume
-still retries the complete four-step sequence with the persisted credentials.
-Invalid field types and unknown vocabulary are refused without displaying their
-values. PostgreSQL-era journals retain the Redis-only refusal; start a new
-rotation rather than converting them.
-
-## Emergency bearer rotation
-
-`MEIVA_CLUSTER_SECRET` does not rotate with the data plane, and machine callers
-never hold it. Rotate it only for a confirmed leak:
-
-```bash
-.venv/bin/python scripts/data_plane_ops/rotate_cluster_secret.py              # dry run
-.venv/bin/python scripts/data_plane_ops/rotate_cluster_secret.py --execute
-```
-
-The script stages the next secret (`backups/secret-rotation/bearer.pending`),
-journals the rotation as fingerprints (`backups/secret-rotation/bearer.json`),
-verifies the pinned logical-backup passphrase (the secret never touches it;
-a home without a pin pins `sha256(secret)` here), and only then writes the new
-secret into the gateway `.env`; a re-run
-resumes an interrupted rotation from its journal. Restart the gateway. No remote
-unit needs a new capability bundle: its machine API token and its telemetry relay
-token do not derive from the secret. Sessions a login ticket opened end with the old secret; password sessions are unaffected.
+The rotation scripts (`rotate_data_plane_secrets.py` for the Redis credentials and
+`rotate_cluster_secret.py` for `MEIVA_CLUSTER_SECRET`) were retired with the PostgreSQL /
+Redis data plane: production hosts run the PG-free host runtime and none of them holds these
+credentials. PostgreSQL never had a rotatable password here (the owner never logs in, and the
+application logins are the home's one write generation). On a legacy gateway home, change a
+credential by editing its gateway `.env` and restarting the gateway and every enrolled runner.
+The logical-backup passphrase stays pinned across a change of the human secret.

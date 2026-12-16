@@ -742,41 +742,18 @@ loopback.
 
 ## Credential rotation
 
-`MEIVA_CLUSTER_SECRET` is the gateway's human bearer (API, one-time login tickets; not the web login password); no
-remote unit holds it, and machine API tokens rotate with every write
-generation. Run
-[`scripts/data_plane_ops/rotate_cluster_secret.py`](../../scripts/data_plane_ops/rotate_cluster_secret.py)
-(`--execute`) to rotate it; a rotation leaves every remote unit as it is. Rotating the secret never touches the
-logical-backup passphrase `$MEIVA_HOME/backups/logical-backup.passphrase`: a gateway
-home's birth mints and pins it, independent of the secret; a home born earlier carries
-`sha256(secret)`, pinned once, so every earlier logical backup keeps decrypting (an
-empty-secret home carries a minted one instead). The script verifies the pin before it
-writes the new secret, and journals each step with fingerprints, never secrets.
+`MEIVA_CLUSTER_SECRET` is the gateway's human bearer (API, one-time login tickets; not the web
+login password); no remote unit holds it, and machine API tokens rotate with every write
+generation. The rotation scripts for it and for the Redis credentials were retired with the
+PostgreSQL / Redis data plane; see
+[Data-plane credential split](data/data-plane-secret-split.md#credential-rotation).
+The logical-backup passphrase `$MEIVA_HOME/backups/logical-backup.passphrase` never changes
+with the secret: a gateway home's birth mints and pins it; a home born earlier carries
+`sha256(secret)`, pinned once, so every earlier logical backup keeps decrypting.
 **The pinned file is backup-critical material**: nothing re-derives it, and losing it
 makes every logical backup of the home unreadable; escrow a copy with the gateway's
 backup keys ([decision](../decisions/data/backup/2026-09-28-backup-passphrase-minted-at-birth.md),
-[passphrase](../../services/backup/artifact/docs/passphrase.md)). Restart the
-gateway. No remote unit is affected: its machine API token and telemetry token do not
-derive from the secret, so no new capability bundle is needed. It does not change
-Postgres, Redis, ACLs, or PgBouncer.
-
-Routine data-plane rotation is independent and uses
-[`scripts/data_plane_ops/rotate_data_plane_secrets.py`](../../scripts/data_plane_ops/rotate_data_plane_secrets.py):
-
-```bash
-.venv/bin/python scripts/data_plane_ops/rotate_data_plane_secrets.py                 # dry-run, both scopes
-.venv/bin/python scripts/data_plane_ops/rotate_data_plane_secrets.py --scope admin --execute
-.venv/bin/python scripts/data_plane_ops/rotate_data_plane_secrets.py --scope runner --execute
-```
-
-Run this script in a gateway context, not an agent shell: agent contexts see the
-runner-projected `MEIVA_DB_URL` and agent-profile environment hygiene, so the script
-refuses them. See [Data-plane credential split](data/data-plane-secret-split.md#routine-data-plane-rotation)
-for the exact invocation command.
-
-Both scripts are gateway-home scoped, default to read-only, and save 0600 resume
-state on failure. The complete upgrade, verification, runner-restart, and
-recovery procedure is [Data-plane credential split](data/data-plane-secret-split.md).
+[passphrase](../../services/backup/artifact/docs/passphrase.md)).
 
 **Provider API key rotation** — mint the new key in each console, then
 `meiva config set KEY=VALUE` (a merge patch over just that key; it prints

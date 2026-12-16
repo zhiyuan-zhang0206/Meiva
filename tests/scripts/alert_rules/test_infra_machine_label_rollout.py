@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import json
+import sys
 
 import yaml
 
-from scripts.data_plane_ops.tests.alert_rules.rule_helpers import (
+from tests.scripts.alert_rules.rule_helpers import (
     INFRA_RULE_METRICS,
     RULES,
     load_rules,
@@ -117,4 +118,4 @@ def promtool_fixture() -> dict[str, object]:
 
 
 if __name__ == "__main__":
-    print(yaml.safe_dump(promtool_fixture()), end="")
+    sys.stdout.write(yaml.safe_dump(promtool_fixture()))

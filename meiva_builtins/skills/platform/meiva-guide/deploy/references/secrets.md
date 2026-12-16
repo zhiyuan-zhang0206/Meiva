@@ -25,10 +25,8 @@ generation's tokens. It does not authenticate Postgres, PgBouncer, or Redis:
 the internal data plane always authenticates with its own credentials,
 whatever the bearer, nor the logical backups: their passphrase is minted and
 pinned at birth (`$MEIVA_HOME/backups/logical-backup.passphrase`, keep it with the
-backup keys). Rotate the secret only with `scripts/data_plane_ops/rotate_cluster_secret.py`;
-the config API refuses to write it. A rotation changes the bearer and ends the browser
-sessions a one-time login ticket opened; it touches no remote unit (the telemetry token is an
-independent random value, not derived from the secret) and not the web login password.
+backup keys). The config API refuses to write it. The telemetry token is an
+independent random value, not derived from the secret, and the web login password is separate.
 
 Postgres application logins are write generations recorded in the gateway's
 private `$MEIVA_HOME/db-authority/`: one gateway and one runner login inheriting

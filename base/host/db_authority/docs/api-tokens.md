@@ -39,8 +39,7 @@ either leaves it, and every remote unit's capability, valid. To replace it, dele
 the gateway home, stop and start the gateway (its converge mints a new one) and issue every remote unit
 a new bundle.
 
-The human-bearer rotation (`scripts/data_plane_ops/rotate_cluster_secret.py`) keeps the
-logical-backup passphrase pinned (`services/backup/artifact/passphrase.py`:
-minted at birth, `sha256(secret)` for a home born earlier), then changes the
-secret. No remote unit is affected: it holds a machine API token and the telemetry
-token, neither of which comes from the human secret.
+The logical-backup passphrase stays pinned across a change of the human secret
+(`services/backup/artifact/passphrase.py`: minted at birth, `sha256(secret)` for a home
+born earlier). No remote unit is affected by such a change: it holds a machine API token
+and the telemetry token, neither of which comes from the human secret.

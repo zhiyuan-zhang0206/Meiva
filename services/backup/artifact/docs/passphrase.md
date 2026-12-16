@@ -13,7 +13,6 @@ key, so a home without the file refuses to back up or restore
   `sha256(secret)`, pinned once at their conversion. An empty secret's
   derivation is a public constant, so such a home carries a minted passphrase
   instead.
-- **Secret rotation** (`scripts/data_plane_ops/rotate_cluster_secret.py`) never touches it.
 
 ## Escrow
 

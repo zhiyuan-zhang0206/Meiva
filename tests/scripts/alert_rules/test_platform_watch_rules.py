@@ -4,7 +4,7 @@ from typing import Any, NamedTuple
 
 import pytest
 
-from scripts.data_plane_ops.tests.alert_rules.rule_helpers import (
+from tests.scripts.alert_rules.rule_helpers import (
     load_rules,
     rule_query_exprs,
 )

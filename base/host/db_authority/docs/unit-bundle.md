@@ -26,8 +26,7 @@ about itself, and the credentials work without any installation.
 The write generation is the home's only one and nothing replaces it, so a bundle
 and its key stay inside the operator's channel; the secrets the bundle reached
 beyond the generation are rotated separately: the Redis runtime
-password bootstrap served with
-`scripts/data_plane_ops/rotate_data_plane_secrets.py --scope runner`, the
+password bootstrap served (by editing the gateway `.env`), the
 provider keys at each provider, and the telemetry token by deleting the gateway
 home's `db-authority/telemetry-token`, stopping and starting the gateway (its converge mints a new one)
 and issuing every remote unit a new bundle (no script rotates it, and a human-secret rotation

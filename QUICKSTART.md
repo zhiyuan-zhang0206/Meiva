@@ -81,9 +81,7 @@ starts reconcile the running cluster against the edited file.
 > credentials automatically. It is not the password of the web UI login: that is a separate
 > password you set with `meiva auth set-password --prompt`. Whether other machines
 > can reach the cluster is a separate setting: a single box listens on loopback only until you
-> declare a private-network address (`--machine-host` / `MEIVA_MACHINE_HOST`). To replace the secret
-> of a running cluster use
-> [`scripts/data_plane_ops/rotate_cluster_secret.py`](scripts/data_plane_ops/rotate_cluster_secret.py).
+> declare a private-network address (`--machine-host` / `MEIVA_MACHINE_HOST`).
 >
 > For the full config reference, see [`.env.example`](.env.example) and the
 > [secrets reference](meiva_builtins/skills/platform/meiva-guide/deploy/references/secrets.md).

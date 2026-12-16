@@ -219,7 +219,7 @@ that binary:
 
 ```bash
 fixture="$(mktemp)"
-.venv/bin/python -m scripts.data_plane_ops.tests.alert_rules.test_infra_machine_label_rollout \
+.venv/bin/python -m tests.scripts.alert_rules.test_infra_machine_label_rollout \
   > "$fixture"
 "$PROMTOOL" test rules "$fixture"
 ```

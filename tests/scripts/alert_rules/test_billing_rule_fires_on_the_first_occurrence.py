@@ -6,7 +6,7 @@ import re
 import pytest
 import yaml
 
-from scripts.data_plane_ops.tests.alert_rules.rule_helpers import (
+from tests.scripts.alert_rules.rule_helpers import (
     INFRA_RULE_METRICS,
     RULES,
     assert_latency_query_scopes_to_route_class,
