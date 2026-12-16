@@ -130,13 +130,13 @@ def test_free_floating_background_work_names_the_service_loop_alternative(
 ) -> None:
     _write(
         _repo,
-        "gateway/work.py",
+        "ops/work.py",
         "import asyncio\n\nasync def kick(job):\n    asyncio.create_task(job())\n",
     )
 
     assert lcs.main([], repo_root=_repo, baseline_base="HEAD", parse_ast=ast.parse) == 1
     output = capsys.readouterr().out
-    assert "gateway/work.py:4:" in output
+    assert "ops/work.py:4:" in output
     assert "`asyncio-task` `kick`" in output
     assert "its own service loop" in output
     assert "per-iteration `async with asyncio.TaskGroup()`" in output
