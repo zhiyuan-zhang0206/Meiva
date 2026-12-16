@@ -241,48 +241,6 @@ class DaemonSettings(
         },
     )
 
-    ttl_reaper_poll_interval_seconds: float = Field(
-        title="Expired resource cleanup interval (seconds)",
-        default=60.0,
-        alias="MEIVA_TTL_REAPER_POLL_INTERVAL_SECONDS",
-        description="TTL reaper service poll interval in seconds for expired pages, browser sessions, notices and explicitly time-limited persistent shell sessions.",
-        json_schema_extra={
-            "capability": "gateway",
-            "restart_required": "all",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
-    schedule_fire_log_retention_days: int = Field(
-        title="Schedule claim retention (days)",
-        default=30,
-        alias="MEIVA_SCHEDULE_FIRE_LOG_RETENTION_DAYS",
-        description="Days of schedule_fire_log claims kept by the TTL reaper's retention prune. schedule_fire_log is the at-most-once claim ledger of schedule slots; the prune deletes every row whose slot is older than this window.",
-        json_schema_extra={
-            "capability": "gateway",
-            "restart_required": "all",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
-    schedule_fire_log_cleanup_interval_seconds: float = Field(
-        title="Schedule claim cleanup interval (seconds)",
-        default=86400.0,
-        alias="MEIVA_SCHEDULE_FIRE_LOG_CLEANUP_INTERVAL_SECONDS",
-        description="How often the TTL reaper runs the schedule_fire_log retention prune (the clock is kept in maintenance_state, so a restart does not reset it). One bounded DELETE per pass; the default keeps a single daily pass.",
-        json_schema_extra={
-            "capability": "gateway",
-            "restart_required": "all",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
     health_probe_agent_min: int = Field(
         title="Minimum active agents for health check",
         default=1,
@@ -303,32 +261,6 @@ class DaemonSettings(
         description="Minimum age (seconds) of an unconsumed pending inbound before a running agent is considered wedged. Default 2400s (40 min) — exec_node_timeout_seconds (1200s) + LLM retry budget plus margin. Raise for agents doing long-running work; lower for tighter detection.",
         json_schema_extra={
             "capability": "agent-runner",
-            "restart_required": "all",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
-    events_maintenance_interval_seconds: float = Field(
-        title="Event maintenance interval (seconds)",
-        default=3600.0,
-        alias="MEIVA_EVENTS_MAINTENANCE_INTERVAL_SECONDS",
-        description="Events-maintenance daemon poll interval (seconds): how often it runs its maintenance steps (unknown-writer audit, checkpoint size sample, blob vacuum, usage-ledger repricing). Hourly keeps the durable ledger priced and the samples dense.",
-        json_schema_extra={
-            "restart_required": "all",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
-    events_maintenance_pass_deadline_s: float = Field(
-        title="Event maintenance timeout (seconds)",
-        default=1500.0,
-        alias="MEIVA_EVENTS_MAINTENANCE_PASS_DEADLINE_S",
-        description="Hard deadline in seconds for one hourly events-maintenance pass. Exceeding this bound wedges the loop for watchdog respawn.",
-        json_schema_extra={
             "restart_required": "all",
             "writable": True,
             "sensitive": False,
