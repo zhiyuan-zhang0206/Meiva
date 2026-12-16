@@ -3,10 +3,12 @@ from __future__ import annotations
 import asyncio
 import os
 import random
+from collections import deque
 from collections.abc import Sequence
+from dataclasses import replace
+from pathlib import Path
 from typing import cast
 
-import psycopg
 import pytest
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage
@@ -15,33 +17,29 @@ from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph.message import add_messages
 from langgraph.runtime import Runtime
 from langgraph.types import Command
-from psycopg_pool import AsyncConnectionPool
 
 from agent.graph._init_context import init_context_node
 from agent.graph.claim.node import claim_node
 from agent.graph.hooks.compact import auto_compact_will_fire, compact_reminder
 from agent.graph.hooks.tests.scripted_model import HangingSummarizer, ScriptedModel
-from agent.graph.interrupt.tests.queued_commands import queue_command
+from agent.graph.interrupt.tests.native_owner import as_native_owner
+from agent.graph.interrupt.tests.native_stops import ScriptedStops
 from agent.graph.llm.node import llm_node
 from agent.state import AgentState, CompactState, checkpoint_msgpack_allowlist
-from base.agents.context import MeivaContext
+from base.agents.context import AgentIdentity, MeivaContext
+from base.agents.messages.inbound import ClaimedInbound
+from base.agents.messages.lifecycle_text import interrupt_note
 from base.agents.tests.langgraph_views import command_update, update_messages
-from base.agents.tests.units import spawn_agent
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
-from base.cluster.machine import MachineIdentityReader
-from base.config.service_read import ConfigAuthority
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
-from base.db.tests.identity_rows import create_agent
 from base.events.live.bus import EventBus
 from base.events.live.publisher import AgentEventPublisher
 from base.events.live.tests.live_capture import LiveEvents
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_mapping, object_of
-from base.lm.catalog import ModelCatalog
-from base.native_process.stop_timing import RESTART_INTERRUPT_GRACE_S
+from base.native_process.runtime_incarnation import StopKind
 from base.native_process.turn_identity import HostedTurnResources
 from base.packages.composer_commands import CommandCatalog
 from base.packages.plugin_providers import build_model_catalog
@@ -59,36 +57,59 @@ def _rng() -> random.Random:
 # The watcher polls on its production cadence here, so a cancel queued while the summary runs is
 # noticed within one poll interval; these windows leave generous room for it.
 _INTERRUPT_WINDOW_S = 15.0
+_TID = 7
+
+
+def _chat(row_id: int, tid: int, content: str) -> ClaimedInbound:
+    return ClaimedInbound(id=row_id, agent_id=tid, content=content, kind="chat", source="user")
+
+
+# meiva:note
+# The lifecycle note a user's stop leaves in the inbox for the next claim.
+def _interrupt_note(row_id: int, tid: int) -> ClaimedInbound:
+    return ClaimedInbound(
+        id=row_id,
+        agent_id=tid,
+        content=interrupt_note("user", with_message=False),
+        kind="system_note",
+        source="user",
+        payload={"note_tag": "lifecycle_interrupt", "passive": True},
+    )
 
 
 def _runtime(
     model: object,
     *,
     hosted_resources: HostedTurnResources,
-    ops_pool: AsyncConnectionPool,
     event_publisher: AgentEventPublisher,
     database_gate: ProcessDbGate,
+    inbox: Sequence[list[ClaimedInbound]] = (),
 ) -> Runtime[MeivaContext]:
-    return Runtime(
-        context=MeivaContext(
-            meiva_home=resolve_meiva_home(),
-            environ=os.environ,
-            hosted_resources=hosted_resources,
-            ops_pool=ops_pool,
-            llm=cast(BaseChatModel, model),
-            rng=seeded_rng(),
-            event_publisher=event_publisher,
-            agent=fixture_slices(
-                {"auto_compact_fraction": 1e-6, "compact_reminder_fraction": 1e-6},
-                default_reader=defaults(),
-            ),
-            db=Database.from_settings(gate=database_gate),
-            bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
-            catalog=build_model_catalog(home=meiva_home()),
-            clock_factory=Clock.from_settings,
-            commands=CommandCatalog.system(skills=list, home=meiva_home()),
-        )
+    pending = deque(inbox)
+
+    async def claim() -> list[ClaimedInbound]:
+        return pending.popleft() if pending else []
+
+    ctx = MeivaContext(
+        meiva_home=resolve_meiva_home(),
+        environ=os.environ,
+        identity=AgentIdentity(agent_id=_TID, owns_loop=True),
+        user_home=Path.home(),
+        hosted_resources=hosted_resources,
+        llm=cast(BaseChatModel, model),
+        rng=seeded_rng(),
+        event_publisher=event_publisher,
+        agent=fixture_slices(
+            {"auto_compact_fraction": 1e-6, "compact_reminder_fraction": 1e-6},
+            default_reader=defaults(),
+        ),
+        bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
+        catalog=build_model_catalog(home=meiva_home()),
+        clock_factory=Clock.from_settings,
+        commands=CommandCatalog.system(skills=list, home=meiva_home()),
     )
+    owner = as_native_owner(ctx, resolve_meiva_home())
+    return Runtime(context=replace(owner, claim_native_inbox=claim))
 
 
 @pytest.mark.parametrize(
@@ -100,14 +121,13 @@ def _runtime(
 )
 async def test_auto_compaction_cancels_at_llm_node_without_replacing_context(
     hosted_resources: HostedTurnResources,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     live_events: LiveEvents,
     database_gate: ProcessDbGate,
-    kind: str,
+    kind: StopKind,
     expected: dict[str, bool],
 ) -> None:
-    tid = create_agent(db_conn)
+    tid = _TID
+    stops = ScriptedStops(tid)
     model = HangingSummarizer()
     state = AgentState(
         messages=[HumanMessage(content="uncompacted original work " * 30)],
@@ -116,8 +136,7 @@ async def test_auto_compaction_cancels_at_llm_node_without_replacing_context(
     )
     runtime = _runtime(
         model,
-        hosted_resources=hosted_resources,
-        ops_pool=aops_pool,
+        hosted_resources=stops.bind(hosted_resources),
         event_publisher=live_events.publisher,
         database_gate=database_gate,
     )
@@ -131,7 +150,7 @@ async def test_auto_compaction_cancels_at_llm_node_without_replacing_context(
     )
     try:
         await asyncio.wait_for(model.started.wait(), timeout=_INTERRUPT_WINDOW_S)
-        queue_command(db_conn, tid, kind, waited_s=RESTART_INTERRUPT_GRACE_S + 2)
+        stops.queue(kind)
         result = await asyncio.wait_for(invocation, timeout=_INTERRUPT_WINDOW_S)
     finally:
         invocation.cancel()
@@ -142,10 +161,6 @@ async def test_auto_compaction_cancels_at_llm_node_without_replacing_context(
     assert state.compact.version == 4
     assert state.context_reset.tail == []
     assert state.messages[0].content == "uncompacted original work " * 30
-    assert db_conn.execute(
-        "SELECT status,claimed_at FROM inbound_messages WHERE agent_id=%s",
-        (tid,),
-    ).fetchall() == [("pending", None)]
     compact_events = [
         event
         for event in map(object_mapping, await live_events.events())
@@ -177,17 +192,11 @@ def _apply[N](state: AgentState, command: Command[N]) -> AgentState:
 
 @pytest.mark.parametrize("marker", ["compact_summary", "compact_request"])
 async def test_compaction_returns_through_claim_then_generates_before_compacting_again(
-    redis_url: str,
     hosted_resources: HostedTurnResources,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     live_events: LiveEvents,
     marker: str,
     *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
     database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
 ) -> None:
     model = ScriptedModel(
         AIMessage(content="the retained summary is still above the ceiling " * 30),
@@ -197,19 +206,14 @@ async def test_compaction_returns_through_claim_then_generates_before_compacting
             usage_metadata={"input_tokens": 500, "output_tokens": 5, "total_tokens": 505},
         ),
     )
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
+    tid = _TID
     config: RunnableConfig = {"configurable": {"thread_id": str(tid)}}
     runtime = _runtime(
         model,
         hosted_resources=hosted_resources,
-        ops_pool=aops_pool,
         event_publisher=live_events.publisher,
         database_gate=database_gate,
+        inbox=[[_interrupt_note(1, tid)], [_chat(2, tid, "continue")]],
     )
     state = AgentState(messages=[HumanMessage(content="old work " * 100)], halted=False)
     compacted = await llm_node(state, runtime, config, rng=_rng())
@@ -225,18 +229,16 @@ async def test_compaction_returns_through_claim_then_generates_before_compacting
     state = state.model_copy(update={"messages": _round_tripped(state.messages)})
     catalog = build_model_catalog(home=meiva_home())
     assert not auto_compact_will_fire(state, runtime.context.require_agent(), catalog=catalog)
-    queue_command(db_conn, tid, "interrupt")
+    # meiva:note
+    # The stop lands as the watcher leaves it: the turn halted, and the stop's passive note waiting
+    # in the inbox for the next claim.
+    state = state.model_copy(update={"halted": True})
     cancelled = await claim_node(state, runtime, config)
     assert cancelled.goto == "claim"
     state = _apply(state, cancelled)
     assert state.halted
     assert not auto_compact_will_fire(state, runtime.context.require_agent(), catalog=catalog)
 
-    db_conn.execute(
-        "INSERT INTO inbound_messages(agent_id,kind,source,content) VALUES(%s,'chat','user','continue')",
-        (tid,),
-    )
-    db_conn.commit()
     resumed = await claim_node(state, runtime, config)
     assert resumed.goto == "before_turn"
     state = _apply(state, resumed)

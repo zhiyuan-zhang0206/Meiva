@@ -82,6 +82,7 @@ Emit sites and consumers: see the comments at each emit point.
 | `record_binding_split` | operator sealed an original record and continued the epoch from a verified seam | business | binding_id, epoch, old_machine, old_locator, old_revision, old_source_identity, old_clone_floor_ref, old_complete_position, old_ordinal, old_anchor_digest, old_seal_id, archive_locator, archive_sha256, archive_cut, archive_anchor_digest, archive_seal_id, new_binding_id, new_machine, new_locator, new_cut, new_anchor_digest, seam_uuid, pending_rows, unavailable_rows, unavailable_approved_by, unavailable_reason | events |
 | `record_recovery_reanchored` | a committed record repair resumed at a verified line boundary | anomaly | binding_id, old_position, old_ordinal, anchor_position, new_position, new_ordinal, skipped_bytes, unavailable_locators, reason | events |
 | `record_recovery_ambiguous_digest` | record recovery held its cut because the rewritten record contains an ambiguous row digest | anomaly | binding_id, position, ordinal, anchor_digest, reason | events |
+| `status_change` | agent status transition, as the audit rows written before the Native host recorded it | business | from, to, unapplied_handoff_receipt, reason, admission_attempt_id, runtime_host, runtime_generation, write_lease_id, write_lease_machine, write_lease_harness, write_lease_epoch, write_lease_session_id, runtime_activation_version | events |
 | `exit` | agent process exited | business | — | events |
 | `label_change` | agent label changed | business | — | events |
 | `skill_invoked` | skill invoked by an agent | business | — | events |
@@ -119,18 +120,14 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 | `shell_ttl_renewed` | shell TTL deadline renewed | observation | session_id, ttl_s, prev_expires_at, new_expires_at | — | events |
 | `screen_capture_notify_failed` | screenshot notify failed | anomaly | — | — | events |
 | `delta_message_suffix` | message history write-body transfer and retained suffix counts; excludes snapshot seed | noise | thread_id, checkpoint_ns, checkpoint_id, candidate_writes, fetched_rows, fetched_bytes, body_batches, retained_writes, reset_found | — | events |
-| `db_pool_acquire_timeout` | db pool acquire timeout; host-level, no agent_id: the pool is shared by every agent the process hosts and a borrow carries no agent, so it is attributed by machine | anomaly | — | — | events |
 | `db_pool_acquire_slow` | db pool acquire slow; host-level, no agent_id: the pool is shared by every agent the process hosts and a borrow carries no agent, so it is attributed by machine | anomaly | name, elapsed, slot_wait_ms, check_ms, check_attempts, pool_size, pool_available, requests_waiting, connections_errors | — | events |
 | `db_pool_restore_timeout` | db pool restore timeout; host-level, no agent_id: the restore runs on a pooled connection shared by every agent the process hosts, so it is attributed by machine | anomaly | name, budget_ms, elapsed_ms, ended_by | — | events |
-| `checkpoint_write_failed` | checkpoint write failed | anomaly | — | — | events |
 | `trace` | otel span export | noise | — | — | events |
 | `history_dump` | pre-compact history dumped to workspace | noise | — | — | events |
 | `passive_recall` | passive memory recall | noise | body, search_ms, injected | — | events |
 | `skill_recall` | skill recall | noise | candidates, offered, stage, outcome, latency_ms, work, reason | — | events |
 | `hook_timing` | hook-runner pass — per-hook wall durations, attributing a slow before_llm / before_exec node to its hooks from events alone | noise | hook_ms | — | events |
-| `last_msg` | last-message check | noise | — | — | events |
 | `pty_transcript` | a pty session's transcript append failed (full disk, closed fd); the session keeps running with an incomplete transcript | anomaly | — | — | events |
-| `status_change` | agent status transition — both telemetry (loguru) and audit (audit_events) sides emit this name | noise | from, to, unapplied_handoff_receipt, reason, admission_attempt_id, runtime_host, runtime_generation, write_lease_id, write_lease_machine, write_lease_harness, write_lease_epoch, write_lease_session_id, runtime_activation_version | — | events |
 | `turn_fault_lost_inbound` | a harness turn faulted before producing any text; the inbounds that started it were consumed and are never redelivered | anomaly | harness, turn_key, inbound_ids, reason | — | events |
 | `inbound_consumed_unknown` | a claimed inbound was consumed without knowing whether its work ran (host crash / aborted turn); the row is marked in its payload and is never redelivered — this event is the only record of what was lost | anomaly | inbound_id, kind, age_s, content_preview | — | events |
 | `delivery_stalled` | delivery backlog | anomaly | inbound_id, age_s | — | events |
@@ -166,9 +163,6 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 | `spawn_overlay_model_normalized` | the spawn row INSERT settled a withdrawn llm_model in the overlay to its registered fallback — the last-mile guard for client paths that compose the map outside the gateway preflight | anomaly | — | — | events |
 | `host_turn_stall_timeout` | the hosted stall guard aborted a graph.ainvoke whose turn clock (base/agents/observation/turn_progress.py: node enters + completed LLM steps) was silent past MEIVA_HOST_TURN_NO_PROGRESS_TIMEOUT_SECONDS (turn activity = node enter, completed LLM step, streamed chunk) — the turn-level injection guard of task #2417. The invocation was cancelled and unwound; the row settles to idling; the next wake resumes from the checkpoint | anomaly | — | — | events |
 | `host_turn_stall_uncancellable` | a stalled invocation that had been cancelled for the bounded unwind window REFUSED to unwind (blocked where asyncio cannot interrupt it — a C call). The host cannot fix this in-process: it signals a daemon restart so the supervisor recovers the turn from its checkpoint | anomaly | — | — | events |
-| `host_turn_corpse_marked` | a hosted turn crashed and its first unresolved failure was recorded as last_turn_fatal_at | anomaly | — | — | events |
-| `corpse_stamp_failed` | the host could not record last_turn_fatal_at after a turn crashed | anomaly | — | — | events |
-| `inbound_reconcile` | claimed inbounds consumed after interruption | noise | — | — | events |
 | `launchd_retirement` | launchctl print still lists a job after its bootout; the retired job keeps running the code it was loaded with while its plist is already gone | anomaly | — | — | events |
 | `recovery_breaker_active` | periodic fleet count of agents halted by the recovery circuit breaker; emitted only while the count is positive | anomaly | count | — | events |
 | `node_enter` | LangGraph node entered — sink-filtered out of the event stream (PR #1758); log files only | noise | — | — | file |
@@ -189,13 +183,11 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 | `runtime_timeline_timing_coverage` | host runtime timeline coverage for one turn, including matched observations and file-derived times | observation | — | — | events |
 | `antigravity_input_binding_unproven` | an Antigravity input association lacked row proof or its committed state blocked export | anomaly | — | — | events |
 | `runtime_publication_unattributed` | visible runtime reply rows held for missing or ambiguous publication attribution | anomaly | — | — | events |
-| `runtime_harness_switch_failed` | a harness switch command ended with a failed receipt and kept the current harness | anomaly | — | — | events |
 | `harness_record_row_unread` | a row of a harness CLI's record has a kind the reader does not know and is skipped; reported once for each kind per process; host-level, no agent_id: the report is deduplicated across every agent the process reads records for | anomaly | — | — | events |
 | `harness_timing_ambiguous` | native reasoning timing has ambiguous record identities; those measurements remain unknown | anomaly | count | — | events |
 | `harness_timing_collection_failed` | native reasoning timing could not be collected; provider execution and the original record remain available | anomaly | — | — | events |
 | `harness_timing_record_unavailable` | the native timing record could not be located; provider execution is unchanged | anomaly | — | — | events |
 | `harness_timing_unreadable` | the native timing sidecar is unreadable; the original record remains readable with unknown timing | anomaly | — | — | events |
-| `harness_reply_key_conflict` | a reply's publication key already names other content; the publication is left as it was | anomaly | — | — | events |
 | `harness_timeline_inputs_unmatched` | inputs in a harness's CLI record match no inbox row within the row cap the read scans; they are not shown | anomaly | — | — | events |
 | `harness_registration_renewal_failed` | an external harness session could not renew its registration | anomaly | — | — | events |
 | `harness_registration_unreadable` | a harness registration row could not be read during the sweep and is left in place | anomaly | — | — | events |
@@ -209,7 +201,6 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 | `runtime_usage_receipt_conflict` | two usage reports for the same runtime call disagree with its frozen evidence | anomaly | agent_id, receipt_id | — | events |
 | `llm_usage_unpriced` | a completed LLM call had no price in the catalog (unknown model or a missing cache-write rate) | anomaly | model, cause, missing_classes | — | events |
 | `llm_turn_aborted` | turn aborted after retries | anomaly | error_class, provider, status, context_overflow, cause | LLM_ERROR | events |
-| `recovery_breaker_halt` | recovery circuit breaker tripped — consecutive permanent provider rejections halted automatic recovery until a fresh chat or operator recovery (task #3617) | anomaly | — | — | events |
 | `compact_turn_aborted` | turn aborted because compaction failed | anomaly | — | — | events |
 | `llm_provider_error` | LLM provider failure | anomaly | error_class, provider, status, error_type, fatal, billing, vendor, model | LLM_ERROR | events |
 | `thinking_block_sanitized` | thinking block sanitized | noise | — | — | events |
@@ -221,8 +212,6 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 | `circuit_breaker_open` | heartbeat circuit breaker opened | noise | — | — | events |
 | `circuit_breaker_closed` | heartbeat circuit breaker closed | noise | — | — | events |
 | `heartbeat_circuit_open` | heartbeat consumed while the breaker is open | noise | — | — | events |
-| `compact_boundary_stamp` | compact boundary stamp failed (segment anchor not recorded) | noise | — | — | events |
-| `open_questions_unavailable` | an agent's open questions could not be read; the list was left out of its context | noise | — | — | events |
 | `llm_retry` | LLM retry sequence completion | observation | outcome, duration_seconds | — | events |
 | `harness_cli_update_round` | one external harness CLI update round — status, updated/failed counts, and outcome details | observation | status, updated_count, failed_count, reason, outcomes | — | events |
 | `claude_auth_keepalive_round` | one Claude Code login keepalive round — status, the reason it did not succeed, and the keepalive command's exit code | observation | status, reason, exit_code, expires_soon, login_expires_at, slot_timestamp_seconds, login_expiry_timestamp_seconds | — | events |

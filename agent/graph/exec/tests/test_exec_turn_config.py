@@ -105,7 +105,6 @@ async def test_concurrent_turn_configs_reach_real_children_without_cross_talk(
                 meiva_home=resolve_meiva_home(),
                 agent=slices
                 or fixture_slices({"llm_model": "deepseek-flash"}, default_reader=defaults()),
-                db=database,
                 bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
                 clients=snapshot_clients_over(lambda: database),
                 identity=AgentIdentity(agent_id=agent_id, owns_loop=True),
@@ -161,7 +160,6 @@ def _execution_context(
     context = MeivaContext(
         meiva_home=resolve_meiva_home(),
         agent=agent,
-        db=database,
         bus=event_bus,
         clients=snapshot_clients_over(lambda: database),
         identity=AgentIdentity(agent_id=agent_id, owns_loop=True),

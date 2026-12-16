@@ -6,7 +6,6 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from langgraph.runtime import Runtime
-from psycopg_pool import AsyncConnectionPool
 
 from agent.execution.protocol import ResultPayload
 from agent.graph.exec._child_boundary import ParentFacts
@@ -16,7 +15,6 @@ from base.agents.sdk.operation_ids import ExecutionIdentity
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.deploy.release import editable_install
 from base.events.live.bus import EventBus
@@ -119,13 +117,12 @@ def real_parent(
 
 
 # meiva:note
-# A turn context for the exec node. With no pool the turn has no inbound queue and its exec
-# runs uninterruptibly, like an eval or container turn; a test that must interrupt passes the
-# test database's pool and inserts a real pending row.
+# A turn context for the exec node. Without an admitted Native turn the exec runs
+# uninterruptibly, like an eval or container turn; a test that must interrupt binds a scripted
+# stop authority to `hosted_resources` and queues the stop.
 def exec_runtime(
     *,
     database_gate: ProcessDbGate,
-    ops_pool: AsyncConnectionPool | None = None,
     hosted_resources: HostedTurnResources | None = None,
     event_publisher: AgentEventPublisher | None = None,
     agent: AgentSlices | None = None,
@@ -134,10 +131,8 @@ def exec_runtime(
         context=MeivaContext(
             meiva_home=resolve_meiva_home(),
             hosted_resources=hosted_resources,
-            ops_pool=ops_pool,
             event_publisher=event_publisher or idle_publisher(),
             agent=agent or fixture_slices(default_reader=defaults()),
-            db=Database.from_settings(gate=database_gate),
             bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
             catalog=build_model_catalog(home=meiva_home()),
             clock_factory=Clock.from_settings,

@@ -33,7 +33,6 @@ def test_tier_for_applies_priority_rules_and_unknown_fallback() -> None:
     assert tier_for("spawn", "audit", "info") == "business"
     assert tier_for("spawn", "audit", "warning") == "anomaly"
     assert tier_for("status_change", "audit", "info") == "business"
-    assert tier_for("status_change", "telemetry", "info") == "noise"
     assert tier_for("node_exit", "telemetry", "info") == "noise"
     assert tier_for("llm_usage", "telemetry", "info") == "observation"
     assert tier_for("otlp_backend_disabled", "telemetry", "info") == "anomaly"
@@ -50,12 +49,6 @@ def test_retired_silent_idle_rows_use_historical_event_tiers() -> None:
 def test_tier_for_fails_fast_when_a_registered_event_lacks_a_tier() -> None:
     with pytest.raises(KeyError):
         tier_for("llm_usage", "telemetry", "info", tiers={})
-
-
-def test_dual_category_status_change() -> None:
-    spec = EVENTS["status_change"]
-    assert spec.category == "telemetry"
-    assert "audit" in spec.extra_categories
 
 
 def test_root_restart_payloads_name_the_evidence() -> None:
@@ -196,10 +189,7 @@ def test_computer_session_events_registered_as_audit() -> None:
 
 
 def test_recovery_breaker_alert_events_are_routed_to_loki() -> None:
-    events = (
-        "recovery_breaker_halt",
-        "recovery_breaker_active",
-    )
+    events = ("recovery_breaker_active",)
     for name in events:
         spec = EVENTS[name]
         assert spec.category == "telemetry"

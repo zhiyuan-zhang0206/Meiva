@@ -69,6 +69,6 @@ never enabled: the archive cleanup dropped the table whole (task
 
 ## Key Dependencies
 
-- [Database Layer](../../../agent/db/docs/db.md) — Postgres connection pool (the `events` archive is dropped)
+- [Database Layer](../../db/docs/db.md) — Postgres connection pool (the `events` archive is dropped)
 - [Metrics](../../telemetry/metrics/docs/metrics.md) — computes system-level metrics on top of the event stream
 - `base/telemetry/emitter.py` — the unified emitter (queue + drain + batch writer)

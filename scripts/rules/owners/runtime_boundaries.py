@@ -25,14 +25,6 @@ _RECORD_LOCATION = frozenset({"record_location", "session_file", "unreadable_fil
 _PROJECTION_EVENTS = frozenset({"InboundCommitted"})
 
 
-_NATIVE_SETTLEMENT = "agent/db/native_settlement.py"
-_NATIVE_SETTLEMENT_CALLERS = {
-    "agent/db/__init__.py": ("NATIVE_CLAIM_LEASE",),
-    "agent/startup/__init__.py": ("recover_native_attempts",),
-    "agent/runtime/native/seal.py": ("apply_checkpoint_seal",),
-}
-
-
 def _claim_projection(fact: Fact) -> bool:
     if fact.dst == _SINK:
         return fact.src != _EXTERNAL + "session.py" or fact.names != ("ReadTimelineSink",)
@@ -78,12 +70,10 @@ def _direct_usage(fact: Fact) -> bool:
 
 
 def _execution_boundary(fact: Fact) -> str | None:
-    if fact.dst == _NATIVE_SETTLEMENT and _NATIVE_SETTLEMENT_CALLERS.get(fact.src) != fact.names:
-        return "use the Native reservation, recovery or saver entry at its owning boundary"
     if fact.src.startswith("agent/graph/") and fact.dst.startswith(_EXTERNAL):
         return "keep the native graph independent of external harness execution"
     if fact.src.startswith(_EXTERNAL_EXECUTION) and (
-        fact.dst.startswith(("agent/graph/", "agent/startup/", "agent/runtime/native/"))
+        fact.dst.startswith(("agent/graph/", "agent/runtime/native/"))
         or fact.dst in {"agent/state.py", "agent/checkpoint.py"}
     ):
         return (

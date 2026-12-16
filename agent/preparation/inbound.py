@@ -2,11 +2,10 @@ from pathlib import Path
 
 from langchain_core.messages import BaseMessage
 
-from agent.db import ClaimedInbound
 from agent.messages import NoteTag, system_note_message
 from base.agents.context import MeivaContext
 from base.agents.messages.envelope import sender_class
-from base.agents.messages.inbound import InboundKind
+from base.agents.messages.inbound import ClaimedInbound, InboundKind
 
 from .chat_inbound import build_chat_inbound
 

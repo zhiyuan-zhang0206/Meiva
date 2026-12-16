@@ -29,7 +29,6 @@ Together with SDK wraps (a plugin's declared `SdkWrap`, applied by `meiva/sdk_su
 - `agent/graph/hooks/framework.py:hooks_at()` — Composes plugin and framework hooks for graph build, with repair before plugins at `before_turn`
 - `agent/hooks/_registry.py:make_hook_runner()` — The hook loop; `agent/graph/hooks/node.py:hook_node()` wraps it at graph build time
 - `agent/hooks/__init__.py` — Public API re-exports (`Hook`, `HookName`, `make_hook_runner`)
-- `agent/hooks/understanding_chunks.py` — when understanding chunks are enqueued, after an llm turn and at compaction: [Understanding Chunk Producers](understanding-chunks.md)
 - `agent/hooks/history_dump.py:dump_history()` — the pre-compact JSONL dump of the conversation: [History Dump](history-dump.md)
 
 ## Notes

@@ -2,8 +2,8 @@
 
 `InboundKind` is the piece of the inbound queue that layers below the kernel
 reach for: the timeline renderer matches on it and the claim node dispatches
-on it. The transactional claim / reconcile / status-transition SQL stays in
-`agent/db/__init__.py` (kernel-only, async).
+on it. The Native host claims rows from the agent's own SQLite store and hands them over as
+`ClaimedInbound`.
 
 Wake is Redis pub/sub: `insert_inbound_message` (`base/agents/inbox/insert.py`) and the
 transactionally keyed chat path (`base/agents/inbox/chat_delivery.py`) publish to
@@ -160,7 +160,7 @@ def business_inbound_payload(
 
 
 # meiva:note
-# One inbound row returned by `claim_inbound_batch`.
+# One inbound row handed to the claim node; the Native inbox reads it from the agent's SQLite store.
 #
 # `source` is the message channel ('system' / 'user' / 'agent:N' / 'watcher:N' / 'schedule:N' etc.); the
 # claim node uses it via `base/agents/messages/envelope.py:wrap_inbound` to add an envelope

@@ -303,7 +303,7 @@ cluster; that has to come from outside Meiva today. Full policy and reporting:
 | Frontend | Next.js 16 + React 19 + Tailwind 4 + shadcn/ui |
 
 [Frontend stack →](../ui/web/docs/web.md)
-[Connection budget →](../agent/db/docs/db.md)
+[Connection budget →](../base/db/docs/db.md)
 [Model registry →](../base/lm/registry.py)
 
 ### Observability (OTel + LGTM)

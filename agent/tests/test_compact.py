@@ -1,8 +1,9 @@
+from collections import deque
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
-import psycopg
 import pytest
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import (
@@ -15,7 +16,6 @@ from langchain_core.messages.modifier import RemoveMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.runtime import Runtime
-from psycopg_pool import AsyncConnectionPool
 
 from agent.graph.hooks.compact import (
     COMPACT_MAX_ATTEMPTS,
@@ -23,15 +23,16 @@ from agent.graph.hooks.compact import (
     auto_compact_for_llm,
     compose_summary_message,
 )
+from agent.graph.interrupt.tests.native_owner import as_native_owner
 from agent.hooks import Hook
 from agent.state import AgentState, CompactState, ContextReset
 from agent.tests.scripted_model import ScriptedChatModel
-from base.agents.context import MeivaContext
+from base.agents.context import AgentIdentity, MeivaContext
+from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.events.live.publisher import AgentEventPublisher
@@ -119,11 +120,9 @@ def runtime_with_llm(
     ctx = MeivaContext(
         meiva_home=resolve_meiva_home(),
         user_home=Path.home(),
-        ops_pool=None,
         llm=llm,
         event_publisher=event_publisher if event_publisher is not None else MagicMock(),
         agent=slices,
-        db=Database.from_settings(gate=database_gate),
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),
         clock_factory=Clock.from_settings,
@@ -467,41 +466,48 @@ COMPACT_SECTIONS = (
 )
 
 
-def insert_compact_summary(db: psycopg.Connection, tid: int, content: str) -> None:
-    with db.cursor() as cur:
-        cur.execute(
-            "INSERT INTO inbound_messages (agent_id, content, kind) "
-            "VALUES (%s, %s, 'compact_summary')",
-            (tid, content),
-        )
-    db.commit()
+def compact_summary_row(tid: int, content: str, row_id: int = 1) -> ClaimedInbound:
+    return ClaimedInbound(
+        id=row_id, agent_id=tid, content=content, kind="compact_summary", source="system"
+    )
+
+
+# meiva:note
+# A hosted owner's runtime whose inbox hands over `batch` on the first claim and is empty after.
+def owning_inbox(ctx: MeivaContext, batch: list[ClaimedInbound]) -> Runtime[MeivaContext]:
+    pending = deque([batch])
+
+    async def claim() -> list[ClaimedInbound]:
+        return pending.popleft() if pending else []
+
+    ctx = replace(
+        ctx, identity=ctx.identity or AgentIdentity(agent_id=batch[0].agent_id, owns_loop=True)
+    )
+    owner = as_native_owner(ctx, resolve_meiva_home())
+    return Runtime(context=replace(owner, claim_native_inbox=claim))
 
 
 def make_runtime(
-    ops_pool: AsyncConnectionPool | None = None,
+    inbox: list[ClaimedInbound] | None = None,
     llm: BaseChatModel | None = None,
     *,
     timestamps_enabled: bool | None = None,
     database_gate: ProcessDbGate,
 ) -> Runtime[MeivaContext]:
-    if ops_pool is None:
-        ops_pool = AsyncMock()
     if llm is None:
         llm = AsyncMock()
     ctx = MeivaContext(
         meiva_home=resolve_meiva_home(),
         user_home=Path.home(),
-        ops_pool=ops_pool,
         llm=llm,
         event_publisher=MagicMock(),
         agent=pinned_slices(timestamps_enabled=timestamps_enabled),
-        db=Database.from_settings(gate=database_gate),
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),
         clock_factory=Clock.from_settings,
     )
-    from langgraph.runtime import Runtime
-
+    if inbox:
+        return owning_inbox(ctx, inbox)
     return Runtime(context=ctx)
 
 

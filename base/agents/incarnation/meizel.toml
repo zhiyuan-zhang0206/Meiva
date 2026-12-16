@@ -1,10 +1,9 @@
-exports = ["host_sdk.py", "identity.py", "lifecycle_commands.py", "lifecycle_signals.py", "prior_messages.py", "restart_transition.py", "tests", "visibility.py", "workspace_generation.py", "write_lease.py"]
+exports = ["host_sdk.py", "identity.py", "lifecycle_commands.py", "lifecycle_signals.py", "prior_messages.py", "tests", "visibility.py", "workspace_generation.py", "write_lease.py"]
 
 [uses]
-"tests" = ["identity.py", "prior_messages.py", "restart_transition.py"]
+"tests" = ["identity.py", "prior_messages.py"]
 
 [purity]
 "lifecycle_signals.py" = "strict"
 "__init__.py" = "strict"
-"restart_transition.py" = "strict"
 "identity.py" = "strict"

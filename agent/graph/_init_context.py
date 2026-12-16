@@ -32,11 +32,7 @@ async def _open_questions_note(
         return []
     text = reinjection_text(
         await read_agent_open_questions(ctx, agent_id),
-        source=(
-            "read from your owner state, not from your summary"
-            if ctx.native_owner_prompt is not None
-            else "read from the database, not from your summary"
-        ),
+        source="read from your owner state, not from your summary",
     )
     if not text:
         return []

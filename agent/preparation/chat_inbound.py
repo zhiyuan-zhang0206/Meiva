@@ -17,14 +17,13 @@ from typing import TypeGuard
 
 from langchain_core.messages import HumanMessage
 
-from agent.db import ClaimedInbound
 from agent.messages import InboundTimes, inbound_message
 from base.agents.messages.envelope import inbound_head, inbound_tail
 from base.agents.messages.image_dimensions import (
     image_dimensions_from_bytes,
     image_dimensions_from_data_uri,
 )
-from base.agents.messages.inbound import payload_browser_send_id
+from base.agents.messages.inbound import ClaimedInbound, payload_browser_send_id
 from base.agents.messages.inbound_images import (
     image_mime_for,
     inbound_upload_files,

@@ -26,15 +26,10 @@ unwound, which exception is raised, the primary failure kept with the watcher er
 and a grouped cause). `_watch.py` runs the poll loop (`watch_for_interrupt`), owns the task
 (`_OwnedWatch`) and composes them in `subscribe_interrupt`, the only entry that starts a watcher.
 
-The package's tests drive the poll loop and the ownership rules against the throwaway Postgres
-and a real `HostedServiceResources`: a pool whose single connection the test holds parks the
-poll while `stop` is set, and a pool that was never opened fails the poll in flight. The faults
-a real pool cannot produce, because psycopg unwinds a cancelled acquire or query at once (a
-watcher that raises while unwinding, stays wedged past the bound or swallows the cancel), come
-from `agent/graph/interrupt/tests/parked_pool.py`, a stand-in for the one pool member the
-watcher calls (`connection()`): its acquisition parks until cancelled and then does what its
-constructor said. It is not a subclass of the psycopg pool and carries no switch. The fault
-enters where the watcher meets its resource, never as a coroutine handed to the owner. The
-verdicts are asserted directly. The stand-in is a stopgap for a narrow `InterruptPool`
-protocol that `base/` is to host with its own fake; until then `subscribe_interrupt` keeps the
-concrete pool type and the stand-in is presented as one through `as_pool`.
+The package's tests drive the poll loop and the ownership rules against stand-ins for the host's
+durable stop authority, the one thing the watcher polls (`agent/graph/interrupt/tests/native_stops.py`).
+`ScriptedStops` hands over the stops a test queues, the way the host's `poll_stop` returns a claimed
+stop request for the admitted turn. `ParkedStops` parks the poll until the watcher is cancelled and
+then does what its constructor said, so the faults an exit has to survive (a watcher that raises
+while unwinding, stays wedged past the bound or swallows the cancel) enter where the watcher meets
+its resource, never as a coroutine handed to the owner. The verdicts are asserted directly.

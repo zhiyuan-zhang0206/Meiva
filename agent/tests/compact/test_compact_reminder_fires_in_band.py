@@ -1,16 +1,12 @@
 from __future__ import annotations
 
 import os
-from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock
 
-import psycopg
 import pytest
 from langchain_core.messages import AnyMessage, HumanMessage, SystemMessage
-from langgraph.runtime import Runtime
-from psycopg_pool import AsyncConnectionPool
 
 from agent.graph.claim.node import BEFORE_TURN, END, claim_node
 from agent.graph.hooks.compact import (
@@ -25,12 +21,13 @@ from agent.tests.test_compact import (
     COMPACT_SECTIONS,
     LONG_SUMMARY,
     compact_slices,
+    compact_summary_row,
     compact_tail,
     fake_config,
-    insert_compact_summary,
     make_config,
     make_fake_llm,
     make_runtime,
+    owning_inbox,
     reminder_state,
     runtime_with_llm,
 )
@@ -38,25 +35,21 @@ from agent.tests.test_compact import meiva_compact_loaded as meiva_compact_loade
 from base.agents.context import MeivaContext
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.tests.langgraph_views import command_update
-from base.agents.tests.units import spawn_agent
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
-from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
-from base.config.service_read import ConfigAuthority
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.events.live.tests.live_capture import LiveEvents
 from base.host.boundary.json_values import is_object_list
-from base.lm.catalog import ModelCatalog
 from base.log.tests.log_records import LogRecords
 from base.packages.plugin_providers import build_model_catalog
 from base.packages.plugins.extensions import EMPTY
 from base.paths import meiva_home, resolve_meiva_home
 
 ENVIRON = dict(os.environ)
+_TID = 7
 
 _PICKED_UP_AT = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -247,22 +240,11 @@ async def test_compact_contract_reaches_request_without_resident_self(
 
 
 async def test_compact_summary_preserves_agent_continuity(
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
     database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
 ):
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    insert_compact_summary(db_conn, tid, "summary after compact")
+    tid = _TID
+    summary = [compact_summary_row(tid, "summary after compact")]
 
     sys_msg = SystemMessage(content="<test sys prompt>")
     initial_msgs: list[AnyMessage] = [
@@ -272,7 +254,7 @@ async def test_compact_summary_preserves_agent_continuity(
     state = AgentState(messages=initial_msgs)
 
     cmd = await claim_node(
-        state, make_runtime(aops_pool, database_gate=database_gate), make_config(tid)
+        state, make_runtime(summary, database_gate=database_gate), make_config(tid)
     )
     assert cmd.goto == "init_context"
     update = command_update(cmd)
@@ -285,21 +267,10 @@ async def test_compact_summary_preserves_agent_continuity(
 
 
 async def test_compact_summary_replaces_whole_history_no_tail(
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
     database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
 ):
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
+    tid = _TID
     sys_msg = SystemMessage(content="<test sys prompt>")
     initial_msgs: list[AnyMessage] = [
         sys_msg,
@@ -307,10 +278,10 @@ async def test_compact_summary_replaces_whole_history_no_tail(
     ]
     state = AgentState(messages=initial_msgs)
 
-    insert_compact_summary(db_conn, tid, "the whole memory")
+    summary = [compact_summary_row(tid, "the whole memory")]
     cmd = await claim_node(
         state,
-        make_runtime(aops_pool, database_gate=database_gate, timestamps_enabled=False),
+        make_runtime(summary, database_gate=database_gate, timestamps_enabled=False),
         make_config(tid),
     )
 
@@ -324,24 +295,13 @@ async def test_compact_summary_replaces_whole_history_no_tail(
 @pytest.mark.parametrize("reminded", [False, True])
 async def test_compact_summary_emits_compact_done(
     reminded: bool,
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     loguru_records: LogRecords,
     live_events: LiveEvents,
     *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
     database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
 ):
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    insert_compact_summary(db_conn, tid, "summary after compact")
+    tid = _TID
+    summary = [compact_summary_row(tid, "summary after compact")]
     state = AgentState(
         messages=[
             SystemMessage(content="<sys>"),
@@ -352,16 +312,14 @@ async def test_compact_summary_emits_compact_done(
     ctx = MeivaContext(
         meiva_home=resolve_meiva_home(),
         user_home=Path.home(),
-        ops_pool=aops_pool,
         llm=AsyncMock(),
         event_publisher=live_events.publisher,
         agent=fixture_slices(default_reader=defaults()),
-        db=Database.from_settings(gate=database_gate),
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),
         clock_factory=Clock.from_settings,
     )
-    runtime = Runtime(context=ctx)
+    runtime = owning_inbox(ctx, summary)
 
     await claim_node(state, runtime, make_config(tid))
 
@@ -384,24 +342,13 @@ async def test_compact_summary_emits_compact_done(
 
 
 async def test_consecutive_compacts_both_processed(
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
     database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
 ):
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
+    tid = _TID
     sys_msg = SystemMessage(content="<test sys prompt>")
 
-    insert_compact_summary(db_conn, tid, "first compact summary")
+    summary = [compact_summary_row(tid, "first compact summary")]
     initial_msgs: list[AnyMessage] = [
         sys_msg,
         *(HumanMessage(content=f"gen1-msg-{i}") for i in range(8)),
@@ -410,7 +357,7 @@ async def test_consecutive_compacts_both_processed(
 
     cmd1 = await claim_node(
         state,
-        make_runtime(aops_pool, database_gate=database_gate, timestamps_enabled=False),
+        make_runtime(summary, database_gate=database_gate, timestamps_enabled=False),
         make_config(tid),
     )
     tail1 = compact_tail(cmd1.update)
@@ -419,10 +366,10 @@ async def test_consecutive_compacts_both_processed(
     )
 
     compacted_state = AgentState(messages=[sys_msg, HumanMessage(content="first compact summary")])
-    insert_compact_summary(db_conn, tid, "second compact summary")
+    summary = [compact_summary_row(tid, "second compact summary")]
     cmd2 = await claim_node(
         compacted_state,
-        make_runtime(aops_pool, database_gate=database_gate, timestamps_enabled=False),
+        make_runtime(summary, database_gate=database_gate, timestamps_enabled=False),
         make_config(tid),
     )
     tail2 = compact_tail(cmd2.update)
@@ -436,28 +383,17 @@ async def test_consecutive_compacts_both_processed(
 
 
 async def test_compact_with_empty_state_injects_system_message_and_summary(
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
     database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
 ):
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
-    insert_compact_summary(db_conn, tid, "compact before any chat")
+    tid = _TID
+    summary = [compact_summary_row(tid, "compact before any chat")]
 
     state = AgentState()
 
     cmd = await claim_node(
         state,
-        make_runtime(aops_pool, database_gate=database_gate, timestamps_enabled=False),
+        make_runtime(summary, database_gate=database_gate, timestamps_enabled=False),
         make_config(tid),
     )
 
@@ -469,21 +405,10 @@ async def test_compact_with_empty_state_injects_system_message_and_summary(
 
 
 async def test_compact_with_super_long_summary_in_claim(
-    redis_url: str,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
     *,
-    model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
     database_gate: ProcessDbGate,
-    machine_identity: MachineIdentityReader,
 ):
-    tid = spawn_agent(
-        catalog=model_catalog,
-        authority=config_authority,
-        database_gate=database_gate,
-        machine=machine_identity,
-    )
+    tid = _TID
     long_summary = "LONG_" * 10_000
 
     sys_msg = SystemMessage(content="<test sys prompt>")
@@ -493,10 +418,10 @@ async def test_compact_with_super_long_summary_in_claim(
     ]
     state = AgentState(messages=initial_msgs)
 
-    insert_compact_summary(db_conn, tid, long_summary)
+    summary = [compact_summary_row(tid, long_summary)]
     cmd = await claim_node(
         state,
-        make_runtime(aops_pool, database_gate=database_gate, timestamps_enabled=False),
+        make_runtime(summary, database_gate=database_gate, timestamps_enabled=False),
         make_config(tid),
     )
 
@@ -506,80 +431,3 @@ async def test_compact_with_super_long_summary_in_claim(
         compose_summary_message(long_summary, inputs=TimestampPolicy.off())
     )
     assert long_summary in tail[0].content
-
-
-async def test_compact_in_same_batch_as_restart(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database_gate: ProcessDbGate,
-):
-    from agent.ownership.hosted import apply_hosted_lifecycle
-    from agent.tests.claim.test_inbound_ownership import admit_owner, agent_row
-
-    tid = agent_row(db_conn)
-    old = await admit_owner(aops_pool, tid, database_gate=database_gate)
-
-    summary_text = "summary pre-restart"
-    insert_compact_summary(db_conn, tid, summary_text)
-    with db_conn.cursor() as cur:
-        cur.execute(
-            "INSERT INTO inbound_messages (agent_id, content, kind) VALUES (%s, '', 'restart')",
-            (tid,),
-        )
-    db_conn.commit()
-
-    sys_msg = SystemMessage(content="<test sys prompt>")
-    initial_msgs: list[AnyMessage] = [
-        sys_msg,
-        *(HumanMessage(content=f"h-{i}") for i in range(8)),
-    ]
-    state = AgentState(messages=initial_msgs)
-    cmd = await claim_node(
-        state,
-        Runtime(
-            context=replace(
-                make_runtime(
-                    aops_pool, database_gate=database_gate, timestamps_enabled=False
-                ).context,
-                original_incarnation=old,
-                hosted_resources=None,
-            )
-        ),
-        make_config(tid),
-    )
-    await apply_hosted_lifecycle(aops_pool, old, resume_turn=False)
-
-    assert cmd.goto == END
-    update = command_update(cmd)
-    assert "context_reset" not in update
-    assert state.messages == initial_msgs
-    rows: list[tuple[object, ...]] = db_conn.execute(
-        "SELECT id,kind,status FROM inbound_messages WHERE agent_id=%s ORDER BY id",
-        (tid,),
-    ).fetchall()
-    assert [row[1:] for row in rows] == [("compact_summary", "pending"), ("restart", "done")]
-    summary_id, restart_id = rows[0][0], rows[1][0]
-    successor = await admit_owner(aops_pool, tid, database_gate=database_gate)
-    assert successor.generation != old.generation
-    assert db_conn.execute(
-        "SELECT status FROM inbound_messages WHERE id=%s", (restart_id,)
-    ).fetchone() == ("done",)
-    resumed = await claim_node(
-        state,
-        Runtime(
-            context=replace(
-                make_runtime(
-                    aops_pool, database_gate=database_gate, timestamps_enabled=False
-                ).context,
-                original_incarnation=successor,
-                hosted_resources=None,
-            )
-        ),
-        make_config(tid),
-    )
-    tail = compact_tail(resumed.update)
-    assert tail[0].content == compose_summary_message(summary_text, inputs=TimestampPolicy.off())
-    assert resumed.goto == "init_context"
-    assert db_conn.execute(
-        "SELECT status FROM inbound_messages WHERE id=%s", (summary_id,)
-    ).fetchone() == ("done",)

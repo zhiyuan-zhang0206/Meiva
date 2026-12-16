@@ -42,6 +42,4 @@ fresh-input invocation. A later generation never reconstructs an interrupted tur
 
 ## Related contracts
 
-- [Agent Startup](../startup/docs/startup.md)
-- [Agent Runtime Ownership](../ownership/README.md)
 - [Agent Lifecycle](lifecycle.md)

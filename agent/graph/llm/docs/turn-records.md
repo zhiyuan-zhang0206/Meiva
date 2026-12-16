@@ -56,18 +56,8 @@ Cancelled stays with the node. Only a success whose command carries `messages`
 closes the heartbeat circuit breaker — the cancel-shaped return never does (no
 stream completed; the partial generation was discarded).
 
-Every completed turn persists through `persist_last_active` (`agent/runtime/turn_stamp.py`) — the native `llm`
-node and the external-harness `run_external_turn` runtime both call it, so a harness
-agent's `get_last_message` answers with its reply instead of `None` (#5511):
-`last_active_at`
-always advances (the heartbeat daemon's idle clock — the ops lifecycle
-deliberately never writes it), `last_turn_fatal_at` clears the corpse marker,
-`permanent_reject_streak` and its reason reset (the recovery breaker's only
-reset), and `last_message_text` is stored only when the turn produced text
-(survives compaction; `get_last_message` reads it back). The completion stamp and retryable recovery reset share a guarded write.
-The complete database request includes the owner lock and commit. If the
-owner or route is busy, the same request waits and applies the state update
-once PostgreSQL acquires the lock.
+Every completed turn marks the agent's activity on the host's turn-progress clock
+(`ctx.turn_progress`), which the host's stall guard, dispatcher and heartbeat read.
 
 Post-stream finalization (`_finalize_turn_observability`) stamps
 `meiva_created_at` and str-keyed per-block timing (`meiva_reasoning_ms_by_block` /
