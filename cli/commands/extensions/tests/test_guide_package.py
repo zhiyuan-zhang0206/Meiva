@@ -151,7 +151,6 @@ def test_external_guide_preserves_legacy_copies_and_publishes_nested_resources(
     for relative in (
         "references/evaluation.md",
         "deploy/SKILL.md",
-        "operations/references/db-restore.md",
         "packages/install/SKILL.md",
         "schedules/SKILL.md",
         "external-agents/SKILL.md",

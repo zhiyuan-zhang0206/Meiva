@@ -148,6 +148,25 @@ to reproduce or challenge the conclusion. No particular dashboard, registry,
 runner, or trace format is required. Discussion, evaluation, and a favorable
 result do not themselves authorize implementation, publication, or deployment.
 
+## Review After Verification Passes
+
+Verify close to the real goal: prefer the real, working end-to-end outcome over
+narrow proxies such as synthetic stand-ins, isolated fragments, or surface
+appearance.
+
+Checks are proxies for a broader goal such as simplicity, conceptual clarity,
+continuity, and pace. Once they pass, step back with an independent perspective
+and Review the result against three questions:
+
+- **Vocabulary and concept clarity.** Did the work introduce new terms or
+  parallel concepts where existing ones already fit?
+- **Structural complexity.** Did the overall structure (components, moving parts,
+  special cases, transitional layers) grow more complex than the goal needs?
+- **Proxy drift.** Which constraints, workarounds, or extras exist only to
+  satisfy a narrow check or a stale rule rather than the real goal?
+
+Fix what Review finds, then re-verify the affected behavior.
+
 ## Domain Methods and Sources
 
 Load only what the evaluation needs:

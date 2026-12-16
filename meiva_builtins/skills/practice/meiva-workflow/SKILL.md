@@ -31,6 +31,14 @@ interview. Respect the user's explicit choices and existing authorization.
 | Collaboration | Work alone, reuse or spawn a few peers, Dynamic Workflow | Does delegation or a reusable script improve this task? |
 | Evaluation | Direct checks, trace review, controlled comparisons, calibrated judges, independent review | What observation would change our belief or decision, and how trustworthy is it? |
 
+The loop in outline is Plan -> Execute <-> Verify -> Review: [Plan](plan/SKILL.md)
+fixes language, boundaries, and dependencies before substantial work;
+execution and verification alternate; once checks pass, Review (see
+[Evaluate](evaluate/SKILL.md)) asks whether the result serves the real goal.
+Every stage scales down to nothing for small work. When the user has already
+given concrete instructions, scope, or authorization, execute directly instead
+of running a goal-definition or stop-and-ask ceremony first.
+
 Choose each dimension independently. Goal definition does not enable goal mode;
 goal mode does not require an Align session or a dynamic workflow. A dynamic
 workflow is executable orchestration code, not merely several delegated tasks.

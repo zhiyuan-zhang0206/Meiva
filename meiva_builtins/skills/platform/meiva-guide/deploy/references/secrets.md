@@ -14,50 +14,16 @@ agent reaches for it.
 | `JINA_API_KEY` | `meiva.web.fetch` (higher rate limit) | optional — empty = anonymous tier |
 | `MEIVA_TRACE_ENABLED` | record OTel spans and send them to the local collector sidecar | optional — on by default (network-free) |
 
-### `MEIVA_CLUSTER_SECRET` — the cluster control credential
+### Host credentials
 
-One URL-safe token per cluster, minted at install and never rotated by a
-re-install. It is the gateway's human bearer (API, one-time login tickets) and stays on
-the gateway: services, agents and remote units present their write
-generation's machine API token instead (`MEIVA_API_TOKEN`), which the gateway
-admits for the active generation only, and a runner's `/ops` accepts only its
-generation's tokens. It does not authenticate Postgres, PgBouncer, or Redis:
-the internal data plane always authenticates with its own credentials,
-whatever the bearer, nor the logical backups: their passphrase is minted and
-pinned at birth (`$MEIVA_HOME/backups/logical-backup.passphrase`, keep it with the
-backup keys). The config API refuses to write it. The telemetry token is an
-independent random value, not derived from the secret, and the web login password is separate.
-
-Postgres application logins are write generations recorded in the gateway's
-private `$MEIVA_HOME/db-authority/`: one gateway and one runner login inheriting
-the `NOLOGIN` groups `meiva_gateway` / `meiva_runner`. The schema owner is `NOLOGIN`
-and the gateway `.env` holds only the credential-free endpoint. A remote runner
-receives the runner login, its API token and the (independent, randomly minted)
-telemetry token only in a sealed capability bundle the gateway operator issued for that
-unit through the legacy cluster lifecycle CLI (the login and token are shared by every
-runner unit of the generation), installed into its private `$MEIVA_HOME/db-authority/`;
-bootstrap never serves a database login or the human secret. Runner Redis has the independent `MEIVA_REDIS_PASSWORD`, embedded
-only in the bootstrap URL; Redis `default`/`requirepass` uses
-`MEIVA_REDIS_ADMIN_PASSWORD`, file-only on the gateway. A remote-managed plane
-keeps its provider URLs and `MEIVA_RUNNER_DB_PASSWORD` for its gateway-local
-agents; it has no write generation to issue to remote runners.
-
-Every gateway home got a control-plane secret when the legacy cluster lifecycle
-CLI initialized it, and the gateway refused to start without one. A home serving
-the gateway had its secret minted automatically and kept it on the gateway; a
-runner-only home held no bearer and received a capability bundle instead (a runner
-home recording `MEIVA_CLUSTER_SECRET` was refused). That CLI was retired, and with it
-home initialization, start, capability-bundle issue and install, and setting the web
-UI login password from the command line. The agent-host deployer
-(`python -m scripts.host_ops.host_deploy`) neither mints nor rotates these
-credentials.
+Hosts authenticate each other with Ed25519 signed requests (peer RPC and signed peer
+deploy) and bearer tokens; the host's private `node-gateway.token` file is the operator
+token for local `/api/*` access. Keep these files private to the host home, never in shell
+history, command arguments, or logs. The agent-host deployer
+(`python -m scripts.host_ops.host_deploy`) neither mints nor rotates credentials.
 
 Do not copy a new environment template over a generated `.env`. Credential
 rotation is a separate authorized operation.
-
-Runner bootstrap serves the Redis runtime credential and no database login or
-human secret; the gateway's database authority store, human bearer and
-Redis-admin credential remain private to it.
 
 ### Manual `.env` copies
 
