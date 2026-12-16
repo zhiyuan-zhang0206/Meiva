@@ -15,18 +15,14 @@ from meiva.shell.session_env import SessionHost
 
 
 # meiva:note
-# Create (touch) and return the log file for one background run, pruning the directory's oldest logs beyond the ring size. Touching the file up front makes the path immediately readable, so progress can be tailed mid-run. `live` is the ids of the agent's live sessions, whose logs survive the ring cap. Logs with an undelivered completion intent also survive until acceptance, so recovery can attach the original output tail.
+# Create (touch) and return the log file for one background run, pruning the directory's oldest logs beyond the ring size. Touching the file up front makes the path immediately readable, so progress can be tailed mid-run. `live` is the ids of the agent's live sessions, whose logs survive the ring cap.
 def allocate_output_path(
     session_id: int, name: str, *, log_dir: Path, live: Collection[int]
 ) -> Path:
     log_dir.mkdir(parents=True, exist_ok=True)
     path = log_ring.log_path(log_dir, session_id, name)
     path.touch()
-    logs = [
-        log_ring.LogFile(log.name, log.stat().st_mtime)
-        for log in log_dir.glob("*.log")
-        if not log.with_suffix(".undelivered").exists()
-    ]
+    logs = [log_ring.LogFile(log.name, log.stat().st_mtime) for log in log_dir.glob("*.log")]
     for victim in log_ring.evictions(logs, live):
         old = log_dir / victim
         old.unlink(missing_ok=True)
@@ -41,7 +37,7 @@ def write_launch_file(line: str, path: Path) -> str:
     return background_plan.source_command(path)
 
 
-def _host_background_line(
+def host_background_line(
     cmd: str,
     *,
     output_path: Path,
@@ -136,7 +132,7 @@ def start_host(
         )
         _ensure_pty_started(backend, allocated.pty_name, cwd, env)
         pty_started = True
-        line = _host_background_line(
+        line = host_background_line(
             cmd,
             output_path=output_path,
             python_executable=python_executable,
