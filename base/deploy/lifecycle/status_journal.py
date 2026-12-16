@@ -345,7 +345,6 @@ def read(home: Path) -> LifecycleOp | None:
 # underway once that operation's budget is over, even when its pid has been reused: an operation
 # that recorded no deadline or boot identity is never underway. A reboot resets the monotonic
 # clock and can reuse the writer pid, so a previous boot's deadline cannot suppress alerts.
-# meiva:link services/agent_runner/agent_host/lifecycle/docs/graceful-exit.md
 def operator_stop_in_progress(home: Path, *, now: float) -> bool:
     op = read(home)
     return (

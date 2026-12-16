@@ -28,7 +28,6 @@ probe rounds no longer changes its memory-search target or provider.
 | Service (suffix)         | Runs                                     | Healthcheck |
 |--------------------------|------------------------------------------|-------------|
 | `gate` (gateway only) | `.venv/bin/python -m services.entrypoints.gate.daemon` (root-owned public HTTP entry on `:3000`: auth-gates and proxies the Next.js `frontend`, and renders the login and Service unavailable pages) | `services.supervision.healthchecks.gate` (`GET /__meiva/healthz` identity-verified) |
-| `agent-host` (agent-runner only) | `.venv/bin/python -m services.agent_runner.agent_host.daemon`: one host schedules local turns with bounded concurrency, shared workload/control pools and per-agent context. Idle has no task. `/stats` reports active turns and cache use. Normal update drains claim, checkpoint, continuation and execution resources before stopping this service. Uncancellable tasks are reported; killing the whole host interrupts every active turn on that runner. | roster identity probe (`/healthz` :8114) |
 | `exec-host` (agent-runner only) | `.venv/bin/python -m services.agent_runner.exec_host.daemon` (spawns and supervises disposable `agent.execution.child` process groups over `$MEIVA_HOME/run/exec-host.sock` and runs the host memory-pressure guard) | roster identity probe (Unix-socket `ping` probe) |
 | `memory-indexer` (**declared by the `meiva_memory` plugin**, not core — see `meiva_builtins/plugins/meiva_memory/services.py`, which re-exports the declaration in `service_declaration/declaration.py`) | `.venv/bin/python -m services.derived.memory_indexer.daemon` (watchdog fs watch the gateway Vault notes subtree (`~/.meiva/gateway/vault/memory/` on combined units) + Gemini Embedding 2 → the selected memory search backend) | roster identity probe (`/healthz` :8105) |
 | `memory-search`          | `.venv/bin/python -m services.derived.memory_search.daemon` (uvicorn on 127.0.0.1:19531 serving the exact-search store — in-memory matrix + npz persistence; the gateway and the indexer call it over HTTP when `MEIVA_MEMORY_SEARCH_BACKEND=numpy`) | `services.supervision.healthchecks.memory_search` (real POST /search probe :19531) |
@@ -49,7 +48,6 @@ do not determine the deadline. A `finally` marker proves SIGTERM reached the
 daemon and cleanup began, independently of zombie-reaping timing. The forced
 verdict is tested separately with a real deaf child and native backend.
 
-`agent-host` explicitly selects the `agent` configuration profile; an explicit
-profile takes precedence over `no_profile_marker`.
+An explicit configuration profile takes precedence over `no_profile_marker`.
 Roster probe tests check declared identity arguments with injected probes;
 they do not establish live service reachability.

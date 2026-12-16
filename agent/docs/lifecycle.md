@@ -19,4 +19,3 @@ events remain visible in the transcript.
 
 - [Hosted Runtime Admission](../startup/docs/admission.md) covers ownership fencing.
 - [Agent Sessions](sessions.md) covers persistent shell resources.
-- [Agent-host graceful exit](../../services/agent_runner/agent_host/lifecycle/docs/graceful-exit.md) covers cluster stop and restart.

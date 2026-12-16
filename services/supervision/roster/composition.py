@@ -17,14 +17,12 @@ from base.config import get_field
 from base.daemon.endpoints import ServiceEndpoints
 from base.daemon.health import DaemonProbe
 from base.host.boundary.untyped import object_of
-from base.native_process.stop_timing import HOST_STOP_CEILING_S
 from base.paths import otel_collector_active_config, otel_collector_binary, run_dir
 from services.supervision.roster import plugin_services
 from services.supervision.roster.embeddinggemma_settings import embeddinggemma_settings
 from services.supervision.roster.embeddinggemma_unit import embeddinggemma_service
 from services.supervision.roster.field_values import optional_text, text, texts, whole
 from services.supervision.roster.gate_plan import GateSettings
-from services.supervision.roster.healthz import healthz_daemon
 from services.supervision.roster.listeners import collector_binds
 from services.supervision.roster.service_spec import AGENT_RUNNER, BOTH, GATEWAY, ServiceSpec
 
@@ -183,20 +181,6 @@ def build_services(
     )
 
     agent_runner_services = (
-        healthz_daemon(
-            "agent-host",
-            home=home,
-            endpoints=endpoints,
-            module="services.agent_runner.agent_host.daemon",
-            capabilities=AGENT_RUNNER,
-            # meiva:note
-            # The agent host runs the kernel in-process. A runner profile removes the
-            # agent settings it needs, so this unit requires an explicit agent profile.
-            profile="agent",
-            requires_db=False,
-            stop_ceiling_s=HOST_STOP_CEILING_S,
-            term_leader_only=True,
-        ),
         # meiva:note
         # The capability/config gate decides whether this host can run headed Chrome.
         # Readiness still needs the browser domain to prove profile and listener identity;

@@ -1,3 +1,0 @@
-[uses]
-"test_host_local_boot.py" = ["host_local_boot_probe.py", "host_local_child.py"]
-"test_native_lazy_boot.py" = ["native_lazy_probe.py"]
