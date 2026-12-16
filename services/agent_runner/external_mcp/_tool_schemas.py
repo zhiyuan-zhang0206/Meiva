@@ -59,7 +59,22 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
             "properties": {
                 "client_name": {"type": "string"},
                 "label": {"type": "string", "minLength": 1},
-                "harness": {"type": "string"},
+                "harness": {
+                    "type": "string",
+                    "enum": [
+                        "antigravity",
+                        "chatgpt",
+                        "claude_code",
+                        "claude_duet",
+                        "codex",
+                        "external_mcp",
+                    ],
+                    "default": "external_mcp",
+                    "description": (
+                        "External client harness identifier (e.g. antigravity, claude_code, "
+                        "claude_duet, codex, chatgpt, or external_mcp)."
+                    ),
+                },
             },
             "required": ["client_name", "label"],
         },
@@ -205,7 +220,13 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
                 "query": {"type": "string", "maxLength": 200},
                 "kind": {"type": "string", "enum": ["cluster", "external"]},
                 "host": {"type": "string"},
-                "harness": {"type": "string"},
+                "harness": {
+                    "type": "string",
+                    "description": (
+                        "Filter by harness (e.g. meiva, antigravity, claude_code, "
+                        "claude_duet, codex, chatgpt, external_mcp)."
+                    ),
+                },
                 "status": {"type": "string"},
                 "before_alias": {"type": "integer", "minimum": 1},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 100},

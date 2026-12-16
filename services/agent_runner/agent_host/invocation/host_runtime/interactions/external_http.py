@@ -32,6 +32,7 @@ from ..host_db import (
     ExternalAgentStore,
     ExternalInboxItem,
     ExternalReplyItem,
+    ExternalScheduleStore,
     ExternalWorkStepItem,
     WorkStepInput,
 )
@@ -141,11 +142,16 @@ class ExternalWatch:
 def external_roster_rows(
     store: ExternalAgentStore, conn: Connection, *, live: bool
 ) -> list[dict[str, object]]:
+    schedules_by_agent: dict[str, list[dict[str, object]]] = {}
+    for sched in ExternalScheduleStore().list_schedules(conn):
+        if sched.enabled and sched.status != "cancelled":
+            schedules_by_agent.setdefault(sched.target_agent_uuid, []).append(sched.to_live_wire())
     rows: list[dict[str, object]] = []
     for ext in store.list_agents(conn):
         trimmed_label = ext.label.strip()[:256]
         status = ext.status if ext.status in {"online", "running", "idling"} else "online"
         chat_view = store.read_chat_view(conn, ext.uuid)
+        ext_schedules = schedules_by_agent.get(ext.uuid, [])
         rows.append(
             {
                 "agent": ext.uuid,
@@ -159,9 +165,12 @@ def external_roster_rows(
                 "last_seen_at": ext.last_seen_at,
                 "chat_view": chat_view.model_dump(mode="json"),
                 "label": trimmed_label if trimmed_label else None,
+                "active_schedules": ext_schedules,
+                "active_schedules_count": len(ext_schedules),
                 "capabilities": {
                     "submit": True,
                     "stop": False,
+                    "answer_questions": True,
                     "set_chat_visibility": True,
                     "advance_chat_seen": True,
                     "mark_chat_unread": True,
@@ -332,6 +341,8 @@ def _build_reply_timeline_entry(
     record: ExternalReplyItem,
     seq_id: int,
     attached: Sequence[ExternalWorkStepItem],
+    *,
+    publication_id: int | None,
 ) -> dict[str, object]:
     reply_entry: dict[str, object] = {
         "inbox_id": seq_id,
@@ -340,12 +351,12 @@ def _build_reply_timeline_entry(
         "status": "completed",
         "input": "",
         "input_source": "other",
-        "reply": record.content,
+        "reply": record.content if publication_id is not None else None,
         "reply_created_at": record.created_at,
-        "publication_id_decimal": str(record.id),
+        "publication_id_decimal": None if publication_id is None else str(publication_id),
         "entry_kind": "display_to_user",
         "display_id": record.id,
-        "suggestions": list(record.suggestions),
+        "suggestions": list(record.suggestions) if publication_id is not None else [],
     }
     if attached:
         reply_entry.update(_work_span_fields(attached, active=False))
@@ -397,7 +408,9 @@ def external_timeline_entries(
     )
     inbox_items = [ExternalInboxItem.from_row(raw) for raw in inbox_rows]
     reply_items = [ExternalReplyItem.from_row(raw) for raw in reply_rows]
-    work_rows = ExternalAgentStore().list_work_steps(conn, agent_uuid)
+    store = ExternalAgentStore()
+    pub_ids = store.visible_publication_ids(conn, agent_uuid)
+    work_rows = store.list_work_steps(conn, agent_uuid)
     steps_by_inbox, steps_by_reply, unlinked_turns = _group_work_steps_for_timeline(
         work_rows, inbox_items, reply_items
     )
@@ -424,7 +437,12 @@ def external_timeline_entries(
             )
         elif isinstance(record, ExternalReplyItem):
             entries.append(
-                _build_reply_timeline_entry(record, seq_id, steps_by_reply.get(record.id, []))
+                _build_reply_timeline_entry(
+                    record,
+                    seq_id,
+                    steps_by_reply.get(record.id, []),
+                    publication_id=pub_ids.get(record.id),
+                )
             )
         else:
             entries.append(_build_unlinked_timeline_entry(record, seq_id))

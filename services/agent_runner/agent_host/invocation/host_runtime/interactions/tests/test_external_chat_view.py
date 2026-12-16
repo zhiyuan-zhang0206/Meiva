@@ -15,6 +15,7 @@ from base.agents.inbox.host_write import OperationKeyConflictError
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
     ExternalAgentRecord,
     ExternalAgentStore,
+    ExternalScheduleStore,
     ensure_host_db,
     host_db_connection,
 )
@@ -147,3 +148,138 @@ async def test_external_http_chat_view_actions_and_conflicts(tmp_path: Path) -> 
 
     legacy = await handle_external_http_action(bridge, "displays_read", ext_uuid, b"{}")
     assert legacy is not None and legacy[0] == 404
+
+
+async def test_external_timeline_hides_non_user_displays_and_clears_unread(
+    tmp_path: Path,
+) -> None:
+    db_path = ensure_host_db(tmp_path / "state")
+    bridge = _StubBridge(db_path)
+    ext_uuid = UUID("0190a000-0000-7000-8000-000000009098")
+    with host_db_connection(db_path) as conn:
+        _ = bridge.store.claim_identity(
+            conn,
+            client_name="agy-98",
+            label="Antigravity 98",
+            harness="antigravity",
+            connected_host="mini",
+            now="2026-12-16T10:00:00Z",
+            allocate_uuid=lambda: str(ext_uuid),
+        )
+        _ = bridge.store.display_to_user(
+            conn,
+            agent_uuid=str(ext_uuid),
+            content="Visible answer",
+            reply_key="r-vis",
+            now="2026-12-16T10:01:00Z",
+        )
+        _ = bridge.store.display_to_user(
+            conn,
+            agent_uuid=str(ext_uuid),
+            content="MEIVA_HIDE_FROM_USER\nInternal note",
+            reply_key="r-hide",
+            now="2026-12-16T10:02:00Z",
+        )
+        _ = bridge.store.display_to_user(
+            conn,
+            agent_uuid=str(ext_uuid),
+            content=None,
+            reply_key="r-none",
+            now="2026-12-16T10:03:00Z",
+        )
+        entries, _ = external_timeline_entries(conn, str(ext_uuid))
+        assert [e["publication_id_decimal"] for e in entries] == ["1", None, None]
+        assert [e["reply"] for e in entries] == ["Visible answer", None, None]
+        conn.commit()
+
+    async def fallback(_body: bytes) -> JSONAnswer:
+        raise AssertionError("fallback should not be called")
+
+    handler = wrap_scoped_handler(bridge, fallback, _passthrough_errors)
+    body = json.dumps(
+        {
+            "action": "advance_chat_seen",
+            "agent": str(ext_uuid),
+            "generation": 0,
+            "values": {
+                "agent": str(ext_uuid),
+                "command": {
+                    "action": "advance_chat_seen",
+                    "operation_key": "op-seen-vis",
+                    "up_to_id": "1",
+                },
+            },
+        }
+    ).encode()
+    status, raw, _ = await handler(body)
+    assert status == 200
+    assert _OBJ.validate_json(raw)["chat_view"] == {
+        "hidden": False,
+        "unread": False,
+        "seen_id": "1",
+        "manual_unread_revision": None,
+    }
+
+
+def test_external_roster_projects_answer_questions_and_active_schedules(tmp_path: Path) -> None:
+    db_path = ensure_host_db(tmp_path / "state")
+    bridge = _StubBridge(db_path)
+    ext_uuid = UUID("0190a000-0000-7000-8000-000000009099")
+    sched_store = ExternalScheduleStore()
+    now_dt = datetime(2026, 12, 16, 10, 0, tzinfo=UTC)
+    with host_db_connection(db_path) as conn:
+        _ = bridge.store.claim_identity(
+            conn,
+            client_name="agy-99",
+            label="Antigravity 99",
+            harness="antigravity",
+            connected_host="mini",
+            now="2026-12-16T10:00:00Z",
+            allocate_uuid=lambda: str(ext_uuid),
+        )
+        active_sched = sched_store.create_schedule(
+            conn,
+            name="nightly-check",
+            description=None,
+            trigger_kind="every",
+            target_agent_uuid=str(ext_uuid),
+            target_alias=1,
+            creator_agent_uuid=str(ext_uuid),
+            creator_alias=1,
+            message="Run check",
+            interval_seconds=3600,
+            timezone="UTC",
+            machine="mini",
+            now=now_dt,
+        )
+        cancelled = sched_store.create_schedule(
+            conn,
+            name="old-check",
+            description=None,
+            trigger_kind="every",
+            target_agent_uuid=str(ext_uuid),
+            target_alias=1,
+            creator_agent_uuid=str(ext_uuid),
+            creator_alias=1,
+            message="Old",
+            interval_seconds=3600,
+            timezone="UTC",
+            machine="mini",
+            now=now_dt,
+        )
+        _ = sched_store.manage_schedule(conn, cancelled.id, "cancel", now=now_dt)
+        conn.commit()
+
+    roster = bridge.list_node_roster(live=True)
+    assert len(roster) == 1
+    row = roster[0]
+    assert row["harness"] == "antigravity"
+    assert _OBJ.validate_python(row["capabilities"])["answer_questions"] is True
+    assert row["active_schedules_count"] == 1
+    schedules = TypeAdapter(list[dict[str, JsonValue]]).validate_python(row["active_schedules"])
+    assert len(schedules) == 1
+    assert schedules[0]["source"] == "platform"
+    assert schedules[0]["id"] == active_sched.id
+    assert schedules[0]["external_id"] is None
+    assert schedules[0]["name"] == "nightly-check"
+    assert schedules[0]["trigger_kind"] == "every"

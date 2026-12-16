@@ -14,6 +14,7 @@ from base.api_contracts.live_chat import (
     MarkChatUnread,
     SetChatVisibility,
 )
+from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.host_runtime.host_db.external_agents import (
     ExternalAgentStore,
 )
@@ -206,3 +207,193 @@ def test_display_to_user_chat_view_and_peer_sync(tmp_path: Path) -> None:
             observed_at="2026-12-15T12:06:00Z",
         )
         _assert_synced_displays(conn_b, store, agent_uuid, str(second.id))
+
+
+def test_hidden_displays_after_visible_do_not_cause_stuck_unread(tmp_path: Path) -> None:
+    db_path = ensure_host_db(tmp_path / "mini" / "state")
+    store = ExternalAgentStore()
+    agent_uuid = str(UUID("0190a000-0000-7000-8000-000000009022"))
+
+    with host_db_connection(db_path) as conn:
+        first = store.display_to_user(
+            conn,
+            agent_uuid=agent_uuid,
+            content="Visible update 1",
+            reply_key="vis-1",
+            now="2026-12-16T10:00:00Z",
+        )
+        _ = store.display_to_user(
+            conn,
+            agent_uuid=agent_uuid,
+            content=None,
+            reply_key="empty-1",
+            now="2026-12-16T10:01:00Z",
+        )
+        _ = store.display_to_user(
+            conn,
+            agent_uuid=agent_uuid,
+            content="MEIVA_HIDE_FROM_USER\nInternal heartbeat",
+            reply_key="hide-1",
+            now="2026-12-16T10:02:00Z",
+        )
+        assert store.visible_publication_ids(conn, agent_uuid) == {first.id: 1}
+        assert store.read_chat_view(conn, agent_uuid).unread is True
+
+        seen = store.write_chat_view(
+            conn,
+            agent_uuid,
+            AdvanceChatSeen(action="advance_chat_seen", operation_key="seen-vis-1", up_to_id="1"),
+            now="2026-12-16T10:03:00Z",
+        )
+        assert seen == ChatViewState(
+            hidden=False, unread=False, seen_id="1", manual_unread_revision=None
+        )
+
+        second = store.display_to_user(
+            conn,
+            agent_uuid=agent_uuid,
+            content="MEIVA_DISPLAY_TO_USER\nVisible update 2",
+            reply_key="vis-2",
+            now="2026-12-16T10:04:00Z",
+        )
+        assert store.visible_publication_ids(conn, agent_uuid) == {first.id: 1, second.id: 2}
+        assert store.read_chat_view(conn, agent_uuid).unread is True
+        seen2 = store.write_chat_view(
+            conn,
+            agent_uuid,
+            AdvanceChatSeen(action="advance_chat_seen", operation_key="seen-vis-2", up_to_id="2"),
+            now="2026-12-16T10:05:00Z",
+        )
+        assert seen2.unread is False
+        assert seen2.seen_id == "2"
+
+
+def test_cross_host_synced_displays_with_divergent_autoincrement_ids_clear_unread(
+    tmp_path: Path,
+) -> None:
+    db_a = ensure_host_db(tmp_path / "air" / "state")
+    db_b = ensure_host_db(tmp_path / "mini" / "state")
+    store = ExternalAgentStore()
+    other_uuid = str(UUID("0190a000-0000-7000-8000-000000009001"))
+    agent_17 = str(UUID("0190a000-0000-7000-8000-000000009017"))
+
+    # Pre-populate Host B with replies from another external agent so AUTOINCREMENT diverges.
+    with host_db_connection(db_b) as conn_b:
+        for idx in range(5):
+            _ = store.display_to_user(
+                conn_b,
+                agent_uuid=other_uuid,
+                content=f"Other reply {idx}",
+                reply_key=f"other-{idx}",
+                now=f"2026-12-16T09:0{idx}:00Z",
+            )
+        conn_b.commit()
+
+    # an agent posts on Host A (connected_host) and user reads it there.
+    with host_db_connection(db_a) as conn_a:
+        rep_a = store.display_to_user(
+            conn_a,
+            agent_uuid=agent_17,
+            content="Hello from #17",
+            reply_key="a17-r1",
+            now="2026-12-16T10:00:00Z",
+        )
+        assert rep_a.id == 1
+        assert store.visible_publication_ids(conn_a, agent_17) == {1: 1}
+        seen_a = store.write_chat_view(
+            conn_a,
+            agent_17,
+            AdvanceChatSeen(action="advance_chat_seen", operation_key="a17-seen-1", up_to_id="1"),
+            now="2026-12-16T10:01:00Z",
+        )
+        assert seen_a.unread is False
+        events_a, latest_a = read_outbox_since(conn_a, since_seq=0)
+        conn_a.commit()
+
+    # Sync Host A -> Host B: local SQLite id on Host B is 6, but publication_id is still 1.
+    with host_db_connection(db_b) as conn_b:
+        _ = apply_peer_sync_batch(
+            conn_b,
+            peer_host="air",
+            events=events_a,
+            latest_seq=latest_a,
+            observed_at="2026-12-16T10:01:30Z",
+        )
+        synced = store.list_displays(conn_b, agent_17)
+        assert len(synced) == 1
+        assert synced[0].id == 6
+        assert store.visible_publication_ids(conn_b, agent_17) == {6: 1}
+        assert store.read_chat_view(conn_b, agent_17) == ChatViewState(
+            hidden=False, unread=False, seen_id="1", manual_unread_revision=None
+        )
+
+        # Simulate legacy pre-fix raw AUTOINCREMENT seen_id=50, then verify next visible reply clamps it.
+        _ = conn_b.execute(
+            "UPDATE external_chat_view SET seen_id = 50 WHERE agent_uuid = ?",
+            (agent_17,),
+        )
+        _ = store.display_to_user(
+            conn_b,
+            agent_uuid=agent_17,
+            content="Follow-up from #17",
+            reply_key="a17-r2",
+            now="2026-12-16T10:02:00Z",
+        )
+        after_legacy = store.read_chat_view(conn_b, agent_17)
+        assert after_legacy.unread is True
+        assert after_legacy.seen_id == "1"
+        cleared = store.write_chat_view(
+            conn_b,
+            agent_17,
+            AdvanceChatSeen(action="advance_chat_seen", operation_key="a17-seen-2", up_to_id="2"),
+            now="2026-12-16T10:03:00Z",
+        )
+        assert cleared.unread is False
+        assert cleared.seen_id == "2"
+
+
+def test_pre_upgrade_legacy_seen_id_above_latest_is_clamped_on_read_and_advance(
+    tmp_path: Path,
+) -> None:
+    db_path = ensure_host_db(tmp_path / "mini" / "state")
+    store = ExternalAgentStore()
+    agent_uuid = str(UUID("0190a000-0000-7000-8000-000000009048"))
+
+    with host_db_connection(db_path) as conn:
+        for idx in range(1, 3):
+            _ = store.display_to_user(
+                conn,
+                agent_uuid=agent_uuid,
+                content=f"Reply {idx}",
+                reply_key=f"pre-r{idx}",
+                now=f"2026-12-16T11:0{idx}:00Z",
+            )
+        _ = conn.execute(
+            """
+            INSERT INTO external_chat_view (
+                agent_uuid, hidden, seen_id, manual_unread_revision, next_revision, updated_at
+            ) VALUES (?, 0, 48, NULL, 1, '2026-12-16T11:05:00Z')
+            """,
+            (agent_uuid,),
+        )
+        # Before any new display is inserted, read clamps effective_seen to latest_reply (2).
+        assert store.read_chat_view(conn, agent_uuid) == ChatViewState(
+            hidden=False, unread=False, seen_id="2", manual_unread_revision=None
+        )
+        # AdvanceChatSeen also clamps the stored legacy seen_id from 48 down to pos (2).
+        advanced = store.write_chat_view(
+            conn,
+            agent_uuid,
+            AdvanceChatSeen(action="advance_chat_seen", operation_key="clamp-adv", up_to_id="2"),
+            now="2026-12-16T11:06:00Z",
+        )
+        assert advanced == ChatViewState(
+            hidden=False, unread=False, seen_id="2", manual_unread_revision=None
+        )
+        stored_row = object_of(
+            conn.execute(
+                "SELECT seen_id FROM external_chat_view WHERE agent_uuid = ?",
+                (agent_uuid,),
+            ).fetchone
+        )
+        assert stored_row == (2,)

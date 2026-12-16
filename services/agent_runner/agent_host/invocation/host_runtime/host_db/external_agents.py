@@ -529,6 +529,25 @@ class ExternalAgentStore:
     ) -> ChatViewState:
         return external_displays.write_external_chat_view(conn, agent_uuid, command, now=now)
 
+    def visible_publication_ids(self, conn: sqlite3.Connection, agent_uuid: str) -> dict[int, int]:
+        return external_displays.visible_publication_ids(conn, agent_uuid)
+
+    def update_status(
+        self, conn: sqlite3.Connection, agent_uuid: str, *, status: str, now: str
+    ) -> ExternalAgentRecord | None:
+        if status not in {"online", "running", "idling"}:
+            raise ValueError(f"Invalid external agent status: {status!r}")
+        if self.get_by_uuid(conn, agent_uuid) is None:
+            return None
+        _ = conn.execute(
+            "UPDATE external_agents SET status = ?, last_seen_at = ? WHERE uuid = ?",
+            (status, now, agent_uuid),
+        )
+        updated = self.get_by_uuid(conn, agent_uuid)
+        if updated is not None:
+            self._emit_agent_outbox(conn, updated, now=now)
+        return updated
+
     def read_latest_reply(
         self, conn: sqlite3.Connection, agent_uuid: str
     ) -> ExternalReplyItem | None:

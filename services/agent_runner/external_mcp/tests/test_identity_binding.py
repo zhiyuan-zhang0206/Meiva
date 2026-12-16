@@ -102,3 +102,70 @@ async def test_oauth_principal_persists_across_mcp_sessions_unit() -> None:
         rebound = await call_tool(client, 11, "set_label", {"label": "Duet Reconnected"}, oauth_s2)
         assert rebound["isError"] is False
         assert OBJ.validate_python(rebound["structuredContent"])["agent_uuid"] == claimed_uuid
+
+
+async def test_antigravity_and_chatgpt_harness_validation_and_sse_caller_binding_unit() -> None:
+    app, _now, _backend = make_unit_app()
+    hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
+    async with httpx.AsyncClient(
+        base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
+    ) as client:
+        s1 = await init_session(client, hdrs)
+        agy = await call_tool(
+            client,
+            20,
+            "claim_identity",
+            {"client_name": "agy-worker", "label": "AGY Worker", "harness": "antigravity"},
+            s1,
+        )
+        assert agy["isError"] is False
+        agy_uuid = str(OBJ.validate_python(agy["structuredContent"])["uuid"])
+        assert OBJ.validate_python(agy["structuredContent"])["harness"] == "antigravity"
+
+        s2 = await init_session(client, hdrs)
+        gpt = await call_tool(
+            client,
+            21,
+            "claim_identity",
+            {"client_name": "gpt-worker", "label": "GPT Worker", "harness": "chatgpt"},
+            s2,
+        )
+        assert gpt["isError"] is False
+        gpt_uuid = str(OBJ.validate_python(gpt["structuredContent"])["uuid"])
+        assert OBJ.validate_python(gpt["structuredContent"])["harness"] == "chatgpt"
+
+        bad = await call_tool(
+            client,
+            22,
+            "claim_identity",
+            {"client_name": "bad-worker", "label": "Bad", "harness": "unknown_client"},
+            s2,
+        )
+        assert bad["isError"] is True
+        assert "Unsupported external harness" in str(bad["content"])
+
+        # Bound session s1 (agy_uuid) cannot subscribe to SSE stream for gpt_uuid.
+        denied_sse = await client.get(f"/mcp?agent_uuid={gpt_uuid}&once=1", headers=s1)
+        assert denied_sse.status_code == 403
+        allowed_sse = await client.get(f"/mcp?agent_uuid={agy_uuid}&once=1", headers=s1)
+        assert allowed_sse.status_code == 200
+
+        # Arbitrary non-inbox event subscriptions are rejected.
+        bad_sub = await client.post(
+            "/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": 23,
+                "method": "events/subscribe",
+                "params": {
+                    "name": "agent.status_changed",
+                    "delivery": {
+                        "mode": "webhook",
+                        "url": "https://chatgpt.com/hook",
+                        "secret": "whsec_" + ("A" * 44),
+                    },
+                },
+            },
+            headers=s1,
+        )
+        assert "error" in bad_sub.json()

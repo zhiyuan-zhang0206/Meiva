@@ -260,3 +260,26 @@ def list_work_steps(
             ).fetchall()
         )
     return [ExternalWorkStepItem.from_row(row) for row in rows]
+
+
+def next_status_for_work_steps(current_status: str, steps: Sequence[WorkStepInput]) -> str | None:
+    if any(step.activity_pending is True for step in steps):
+        return None if current_status == "running" else "running"
+    if current_status == "running" and all(
+        step.activity_pending is False or step.ended_at is not None for step in steps
+    ):
+        return "online"
+    return None
+
+
+def resolve_work_step_turn_key(
+    turn_key: str | None, inbox_id: int | None, display_id: int | None
+) -> str:
+    resolved = (turn_key or "").strip() or (
+        f"inbox:{inbox_id}"
+        if inbox_id is not None
+        else (f"display:{display_id}" if display_id is not None else "")
+    )
+    if not resolved:
+        raise ValueError("report_work_steps requires turn_key, inbox_id, or display_id")
+    return resolved

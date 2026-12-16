@@ -38,6 +38,7 @@ from ..host_db import (
     ensure_host_db,
     host_db_connection,
 )
+from ..host_db.external_work_steps import next_status_for_work_steps, resolve_work_step_turn_key
 from ..peer.agent_calls import AgentPeerCalls
 from ..peer.host_status import HostStatusPeer
 from .external_host_state import (
@@ -70,7 +71,7 @@ from .external_mcp_ops import (
 from .external_mcp_ops import (
     memory_search as ops_memory_search,
 )
-from .external_oauth import HostOAuthMixin
+from .external_oauth import HostOAuthMixin, assert_oauth_principal_claim
 
 
 def _spawn_op_key(allocate_uuid: Callable[[], UUID], prefix: str) -> str:
@@ -290,6 +291,9 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
         def run() -> ExternalAgentRecord:
             now = self.now_iso()
             with self.open_db() as conn:
+                assert_oauth_principal_claim(
+                    self.store, conn, principal=principal, client_name=client_name
+                )
                 rec = self.store.claim_identity(
                     conn,
                     client_name=client_name,
@@ -375,6 +379,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
             reply_key = operation_key or _spawn_op_key(self.allocate_uuid, "ext-display")
             with self.open_db() as conn:
                 ext = self._get_ext(conn, agent_uuid)
+                now_iso = self.now_iso()
                 reply = self.store.display_to_user(
                     conn,
                     agent_uuid=ext.uuid,
@@ -382,8 +387,10 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
                     suggestions=tuple(suggestions or ()),
                     inbox_id=inbox_id,
                     reply_key=reply_key,
-                    now=self.now_iso(),
+                    now=now_iso,
                 )
+                if ext.status == "running":
+                    _ = self.store.update_status(conn, ext.uuid, status="online", now=now_iso)
             return {
                 "id": reply.id,
                 "display_id": reply.id,
@@ -489,16 +496,11 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
         inbox_id: int | None = None,
         display_id: int | None = None,
     ) -> dict[str, object]:
-        resolved_turn_key = (turn_key or "").strip() or (
-            f"inbox:{inbox_id}"
-            if inbox_id is not None
-            else (f"display:{display_id}" if display_id is not None else "")
-        )
-        if not resolved_turn_key:
-            raise ValueError("report_work_steps requires turn_key, inbox_id, or display_id")
+        resolved_turn_key = resolve_work_step_turn_key(turn_key, inbox_id, display_id)
         parsed_steps = parse_work_step_inputs(steps)
 
         def run() -> tuple[ExternalAgentRecord, int]:
+            now_iso = self.now_iso()
             with self.open_db() as conn:
                 ext = self._get_ext(conn, agent_uuid)
                 stored = self.store.upsert_work_steps(
@@ -508,8 +510,10 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
                     steps=parsed_steps,
                     inbox_id=inbox_id,
                     display_id=display_id,
-                    now=self.now_iso(),
+                    now=now_iso,
                 )
+                if (nxt := next_status_for_work_steps(ext.status, parsed_steps)) is not None:
+                    _ = self.store.update_status(conn, ext.uuid, status=nxt, now=now_iso)
             return ext, len(stored)
 
         ext, upserted = await asyncio.to_thread(run)
@@ -754,9 +758,7 @@ def build_external_mcp_router(
 ) -> tuple[HostExternalMcpBridge, APIRouter]:
     host_db_path = ensure_host_db(state_dir, darwin=darwin, applied_at=format_utc(clock()))
     hub = EventHub(
-        clock=clock,
-        allow_fake_ip_webhooks=allow_fake_ip_webhooks,
-        mint_secret=mint_secret,
+        clock=clock, allow_fake_ip_webhooks=allow_fake_ip_webhooks, mint_secret=mint_secret
     )
     bridge = HostExternalMcpBridge(
         host_db_path=host_db_path,
@@ -782,19 +784,13 @@ def build_external_mcp_router(
         memory_search_uri=memory_search_uri,
         external_watch=ExternalWatch(mint_secret()),
     )
-    auth = McpAuthService(
-        AuthConfig(
-            gateway_token_digest=gateway_token_digest,
-            clock=clock,
-            mint_secret=mint_secret,
-            issuer_url=issuer_url,
-        ),
-        bridge,
+    cfg = AuthConfig(
+        gateway_token_digest=gateway_token_digest,
+        clock=clock,
+        mint_secret=mint_secret,
+        issuer_url=issuer_url,
     )
+    auth = McpAuthService(cfg, bridge)
     hub.on_gone = bridge.delete_subscription
-    mcp_service = McpService(
-        bridge,
-        hub=hub,
-        allow_fake_ip_webhooks=allow_fake_ip_webhooks,
-    )
+    mcp_service = McpService(bridge, hub=hub, allow_fake_ip_webhooks=allow_fake_ip_webhooks)
     return bridge, create_external_mcp_router(auth, mcp_service, hub)

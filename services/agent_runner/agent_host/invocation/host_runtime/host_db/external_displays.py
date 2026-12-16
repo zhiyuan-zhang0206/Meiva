@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import TypeGuard
 
 from base.agents.inbox.host_write import OperationKey, OperationKeyConflictError
+from base.agents.messages.reply_intent import parse_reply_visibility
 from base.api_contracts.live_chat import (
     AdvanceChatSeen,
     ChatViewState,
@@ -108,6 +109,7 @@ def display_to_user(
     if existing_raw is not None:
         return ExternalReplyItem.from_row(existing_raw)
     suggestions_json = json.dumps(validated.suggestions, separators=(",", ":"))
+    prev_visible_count = _latest_publication_id(conn, agent_uuid)
     cursor = conn.execute(
         """
         INSERT INTO external_agent_replies (
@@ -116,6 +118,8 @@ def display_to_user(
         """,
         (agent_uuid, inbox_id, stored_content, reply_key, now, suggestions_json),
     )
+    if is_visible_display(stored_content):
+        _clamp_legacy_seen_id(conn, agent_uuid, max_prev_seen=prev_visible_count, now=now)
     _ = append_sync_event(
         conn,
         kind="external_reply",
@@ -162,20 +166,55 @@ def list_displays(
     return [ExternalReplyItem.from_row(row) for row in rows]
 
 
-def _latest_reply_id(conn: sqlite3.Connection, agent_uuid: str) -> int:
-    raw = object_of(
+def is_visible_display(content: str) -> bool:
+    if not content.strip():
+        return False
+    parsed = parse_reply_visibility(content)
+    if parsed is not None:
+        return parsed[1]
+    return True
+
+
+def visible_publication_ids(conn: sqlite3.Connection, agent_uuid: str) -> dict[int, int]:
+    rows = object_sequence(
         conn.execute(
-            "SELECT COALESCE(MAX(id), 0) FROM external_agent_replies WHERE agent_uuid = ?",
+            """
+            SELECT id, content
+            FROM external_agent_replies
+            WHERE agent_uuid = ?
+            ORDER BY created_at ASC, reply_key ASC
+            """,
             (agent_uuid,),
-        ).fetchone
+        ).fetchall()
     )
-    match raw:
-        case (int() as latest,) if not isinstance(latest, bool):
-            return latest
-        case None:
-            return 0
-        case _:
-            raise TypeError("expected integer MAX(id) result")
+    pub_ids: dict[int, int] = {}
+    seq = 0
+    for raw in rows:
+        if not _is_row_tuple(raw) or len(raw) != 2:
+            raise TypeError("expected external_agent_replies id/content tuple")
+        row_id = _require_int(raw[0])
+        content = _require_str(raw[1])
+        if is_visible_display(content):
+            seq += 1
+            pub_ids[row_id] = seq
+    return pub_ids
+
+
+def _latest_publication_id(conn: sqlite3.Connection, agent_uuid: str) -> int:
+    return len(visible_publication_ids(conn, agent_uuid))
+
+
+def _clamp_legacy_seen_id(
+    conn: sqlite3.Connection, agent_uuid: str, *, max_prev_seen: int, now: str
+) -> None:
+    _ = conn.execute(
+        """
+        UPDATE external_chat_view
+        SET seen_id = ?, updated_at = ?
+        WHERE agent_uuid = ? AND seen_id > ?
+        """,
+        (max_prev_seen, now, agent_uuid, max_prev_seen),
+    )
 
 
 def _read_chat_view_row(
@@ -205,11 +244,12 @@ def _read_chat_view_row(
 
 def read_external_chat_view(conn: sqlite3.Connection, agent_uuid: str) -> ChatViewState:
     hidden, seen_id, manual_rev, _ = _read_chat_view_row(conn, agent_uuid)
-    latest_reply = _latest_reply_id(conn, agent_uuid)
+    latest_reply = _latest_publication_id(conn, agent_uuid)
+    effective_seen = min(seen_id, latest_reply)
     return ChatViewState(
         hidden=bool(hidden),
-        unread=manual_rev is not None or latest_reply > seen_id,
-        seen_id=str(seen_id),
+        unread=manual_rev is not None or latest_reply > effective_seen,
+        seen_id=str(effective_seen),
         manual_unread_revision=None if manual_rev is None else str(manual_rev),
     )
 
@@ -232,7 +272,7 @@ def _mutate_external_chat_view(
             )
         case AdvanceChatSeen(up_to_id=position):
             pos = int(position)
-            latest_reply = _latest_reply_id(conn, agent_uuid)
+            latest_reply = _latest_publication_id(conn, agent_uuid)
             if not 0 < pos <= latest_reply:
                 raise ValueError("seen position must be within the agent's newest delivery")
             _ = conn.execute(
@@ -241,10 +281,13 @@ def _mutate_external_chat_view(
                     agent_uuid, hidden, seen_id, manual_unread_revision, next_revision, updated_at
                 ) VALUES (?, 0, ?, NULL, 1, ?)
                 ON CONFLICT(agent_uuid) DO UPDATE SET
-                    seen_id = MAX(external_chat_view.seen_id, excluded.seen_id),
+                    seen_id = CASE
+                        WHEN external_chat_view.seen_id > ? THEN excluded.seen_id
+                        ELSE MAX(external_chat_view.seen_id, excluded.seen_id)
+                    END,
                     updated_at = excluded.updated_at
                 """,
-                (agent_uuid, pos, now),
+                (agent_uuid, pos, now, latest_reply),
             )
         case MarkChatUnread():
             _ = conn.execute(
