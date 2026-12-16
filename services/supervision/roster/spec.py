@@ -22,8 +22,7 @@
 # gate app-port source. Nothing reaches up into cli/gateway, so start, root
 # monitoring, and ``meiva status`` share one roster.
 #
-# Native Postgres, Redis, and PgBouncer have separate data-plane custody so they
-# can remain available during an application-root transition. The macOS helper
+# The macOS helper
 # is root's platform parent, not an application service. Read-only extra checks
 # live in the root diagnostic roster; they never acquire service ownership.
 # The definitions live in ``services.supervision.roster.service_spec``,
@@ -37,7 +36,6 @@ from pathlib import Path
 from typing import assert_never
 
 from base.cluster.machine import MachineIdentityReader, MachineRoles
-from base.host.net.url_secret import names_foreign_host
 from base.host.remote_hosts import has_remote_hosts
 from base.host.system.hostport import Host
 from base.host.system.probes import (
@@ -91,9 +89,7 @@ def _gate_fact(
             )
         case "computer-mcp":
             helper_enabled = settings.permissions_helper_enabled
-            has_remote = has_remote_hosts(home=home) or names_foreign_host(
-                settings.db_url, settings.redis_url
-            )
+            has_remote = has_remote_hosts(home=home)
             return ComputerFact(
                 helper_enabled=helper_enabled,
                 incapability=(

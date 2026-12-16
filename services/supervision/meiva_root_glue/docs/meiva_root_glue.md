@@ -79,8 +79,6 @@ which ends the agent-host and its external-harness children together (the 2026-1
 16:01 `basedpyright` incident); `continue` leaves the kill to the one process. The
 rewrite is code in the root process: a change to it reaches a running root only through
 a stop and start of root, and applies to the next launch of each capped unit.
-Postgres, Redis, and PgBouncer have separate native data-plane custody so they can
-remain available during application maintenance.
 
 Durable update completion belongs to the external transition executor,
 outside the subtree it stops. Root diagnostics does not invoke the pin, schema,

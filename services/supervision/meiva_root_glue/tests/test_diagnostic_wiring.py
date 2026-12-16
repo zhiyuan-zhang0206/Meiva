@@ -41,16 +41,13 @@ def test_every_diagnostic_the_roster_builds_has_all_its_required_arguments_bound
     machine_identity.set(role="gateway")
     checks = checks_for(
         {"browser", "loki"},
-        machine=machine_identity,
         macos=True,
         clock=system_clock(),
-        config=probe_config(pgbouncer_enabled=True),
+        config=probe_config(),
     )
     assert {check.name for check in checks} == {
         "venv",
         "permissions-helper",
-        "redis-acl",
-        "pgbouncer",
         "browser-reach",
         "lgtm-write-path",
     }
@@ -64,9 +61,6 @@ def test_the_root_reads_each_diagnostic_setting_by_its_registered_name(tmp_path:
     assert config.helper_socket == permissions_helper_socket(
         tmp_path, settings.services.permissions_helper_port
     )
-    assert config.redis_url == str(get_field("redis_url"))
-    assert config.db_url == str(get_field("db_url"))
-    assert config.pgbouncer_enabled is bool(get_field("pgbouncer_enabled"))
     assert config.gateway_health_url == str(get_field("gateway_health_url"))
     assert config.browser_cdp_port == int(str(get_field("browser_cdp_port")))
     assert config.browser_profile == profile_dir(tmp_path)
@@ -79,13 +73,9 @@ def test_the_root_reads_each_diagnostic_setting_by_its_registered_name(tmp_path:
 
 def test_the_probe_configuration_keeps_credentials_out_of_its_repr() -> None:
     config = probe_config(
-        redis_url="redis://runtime:redis-secret@localhost:6380",
-        db_url="postgresql://meiva:db-secret@localhost/meiva_main",
         environment={"MEIVA_TOKEN": "env-secret"},
     )
     shown = repr(config)
-    assert "redis-secret" not in shown
-    assert "db-secret" not in shown
     assert "env-secret" not in shown
 
 
@@ -120,7 +110,6 @@ def test_the_helper_diagnostic_dials_the_configured_socket_and_watches_the_wired
                 for check in checks_for(
                     set(),
                     root=OwnedProcess.capture(psutil.Process(sleeper.pid)),
-                    machine=machine_identity,
                     macos=True,
                     clock=system_clock(),
                     config=probe_config(helper_socket=sock_path),
@@ -164,7 +153,6 @@ def test_the_helper_diagnostic_reads_the_launchd_job_of_the_wired_account_and_ho
             set(),
             launchd=facts,
             run=runner_from(launchctl),
-            machine=machine_identity,
             macos=True,
             clock=system_clock(),
             config=probe_config(home=tmp_path, helper_socket=tmp_path / "nobody-listens.sock"),
