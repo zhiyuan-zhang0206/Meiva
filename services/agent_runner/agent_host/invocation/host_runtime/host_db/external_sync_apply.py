@@ -21,6 +21,7 @@ class AppliedExternalInbox:
     content: str
     operation_key: str
     created_at: str
+    quote_json: str | None = None
 
 
 def _req_str(mapping: Mapping[str, object], key: str) -> str:
@@ -141,6 +142,7 @@ def _apply_external_inbox(
     operation_key = _req_str(payload, "operation_key")
     created_at = _opt_str(payload, "created_at") or updated_at
     acked_at = _opt_str(payload, "acked_at")
+    quote_json = _opt_str(payload, "quote_json")
     existing = object_of(
         conn.execute(
             "SELECT id FROM external_agent_inbox WHERE agent_uuid = ? AND operation_key = ?",
@@ -150,12 +152,23 @@ def _apply_external_inbox(
     cursor = conn.execute(
         """
         INSERT INTO external_agent_inbox (
-            agent_uuid, from_principal, from_alias, content, operation_key, created_at, acked_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            agent_uuid, from_principal, from_alias, content, operation_key, created_at, acked_at,
+            quote_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(agent_uuid, operation_key) DO UPDATE SET
-            acked_at = COALESCE(excluded.acked_at, external_agent_inbox.acked_at)
+            acked_at = COALESCE(excluded.acked_at, external_agent_inbox.acked_at),
+            quote_json = COALESCE(external_agent_inbox.quote_json, excluded.quote_json)
         """,
-        (agent_uuid, from_principal, from_alias, content, operation_key, created_at, acked_at),
+        (
+            agent_uuid,
+            from_principal,
+            from_alias,
+            content,
+            operation_key,
+            created_at,
+            acked_at,
+            quote_json,
+        ),
     )
     if existing is not None or acked_at is not None:
         return None
@@ -178,6 +191,7 @@ def _apply_external_inbox(
         content=content,
         operation_key=operation_key,
         created_at=created_at,
+        quote_json=quote_json,
     )
 
 

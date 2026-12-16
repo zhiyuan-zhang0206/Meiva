@@ -6,7 +6,7 @@ from typing import Final, TypeGuard
 from base.db.sqlite.agent_migration import migrate_host_db_legacy_owner_schema
 from base.host.boundary.untyped import object_sequence
 
-HOST_SCHEMA_VERSION: Final[int] = 11
+HOST_SCHEMA_VERSION: Final[int] = 12
 
 _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
     """
@@ -247,6 +247,7 @@ _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
         operation_key TEXT NOT NULL,
         created_at TEXT NOT NULL,
         acked_at TEXT,
+        quote_json TEXT,
         UNIQUE(agent_uuid, operation_key)
     ) STRICT
     """,
@@ -506,6 +507,9 @@ def ensure_host_schema(
         _migrate_external_agents_v5_to_v6(conn)
     _migrate_external_schedules_v7_to_v8(conn)
     _ = migrate_host_db_legacy_owner_schema(conn)
+    inbox_cols = _table_columns(conn, "external_agent_inbox")
+    if "quote_json" not in inbox_cols:
+        _ = conn.execute("ALTER TABLE external_agent_inbox ADD COLUMN quote_json TEXT")
     reply_cols = _table_columns(conn, "external_agent_replies")
     if "suggestions_json" not in reply_cols:
         _ = conn.execute(

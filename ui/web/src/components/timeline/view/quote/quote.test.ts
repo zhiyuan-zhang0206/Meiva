@@ -222,3 +222,88 @@ describe("quoteAnchorRect and bottom-right popover positioning", () => {
     expect(popover.style.top).toBe(`${400 - QUOTE_POPOVER_ESTIMATED_HEIGHT - 6}px`);
   });
 });
+
+describe("live conversation UUID quotes", () => {
+  const agentUuid = "0190a000-0000-7000-8000-000000000001";
+
+  it("quotes public work replies, settled work items, inter-agent inputs, and imported history items", () => {
+    const cases: readonly { item: BackendTimelineItem; role: "user" | "assistant" }[] = [
+      {
+        item: {
+          ...item,
+          item_id: `host-live:${agentUuid}:0:5:work:pub-1`,
+          kind: "agent_chat",
+          user_facing: true,
+          runtimeQuoteEligible: true,
+        },
+        role: "assistant",
+      },
+      {
+        item: {
+          ...item,
+          item_id: `host-live:${agentUuid}:0:5:work:tool-1`,
+          kind: "agent_code",
+          runtimeQuoteEligible: true,
+        },
+        role: "assistant",
+      },
+      {
+        item: {
+          ...item,
+          item_id: `host-live:${agentUuid}:0:5:work:out-1`,
+          kind: "code_output",
+          runtimeQuoteEligible: true,
+        },
+        role: "assistant",
+      },
+      {
+        item: {
+          ...item,
+          item_id: `host-live:${agentUuid}:0:5:work:reason-1`,
+          kind: "agent_reasoning",
+          runtimeQuoteEligible: true,
+        },
+        role: "assistant",
+      },
+      {
+        item: {
+          ...item,
+          item_id: `host-live:${agentUuid}:0:6:0`,
+          kind: "inbound_chat",
+          source: "agent:405",
+          runtimeQuoteEligible: true,
+        },
+        role: "user",
+      },
+      {
+        item: {
+          ...item,
+          item_id: "4.0",
+          kind: "agent_chat",
+          runtimeQuoteEligible: undefined,
+        },
+        role: "assistant",
+      },
+    ];
+    for (const { item: candidate, role } of cases) {
+      const root = document.createElement("div");
+      root.innerHTML = `<div class="timeline-item" data-item-id="${candidate.item_id}"><div data-quote-body>hello exact selection</div></div>`;
+      const text = root.querySelector("[data-quote-body]")!.firstChild!;
+      const range = document.createRange();
+      range.setStart(text, 6);
+      range.setEnd(text, 11);
+      expect(quoteFromRange(range, root, [candidate], agentUuid)).toMatchObject({
+        source_agent_id: agentUuid,
+        source_item_id: candidate.item_id,
+        source_role: role,
+        text: "exact",
+      });
+    }
+  });
+
+  it("rejects unavailable markers and partial drafts in live conversations", () => {
+    const { root, range } = fixture();
+    expect(quoteFromRange(range, root, [{ ...item, kind: "system_marker", runtimeQuoteEligible: false }], agentUuid)).toBeNull();
+    expect(quoteFromRange(range, root, [{ ...item, partial: true, runtimeQuoteEligible: false }], agentUuid)).toBeNull();
+  });
+});

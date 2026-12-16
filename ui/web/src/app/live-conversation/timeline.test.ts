@@ -52,12 +52,13 @@ it("joins the terminal block before live turns, preserving one stable item per m
     .toEqual(currentTimelineItems([{ ...latest }, { ...terminal }], turns, "Unavailable", agent).map(({ item_id }) => item_id));
 });
 
-it("does not offer a quote from an unpublished reply or non-operator input", () => {
+it("allows quoting committed non-operator inputs while keeping unavailable reply markers non-quotable", () => {
   const items = currentTimelineItems(undefined, [{ ...fresh, input_source: "other", reply: null, reply_unavailable: true }], "Unavailable", agent);
-  expect(items.every(({ runtimeQuoteEligible }) => runtimeQuoteEligible === false)).toBe(true);
+  expect(items[0]).toMatchObject({ kind: "inbound_chat", runtimeQuoteEligible: true });
+  expect(items[1]).toMatchObject({ kind: "system_marker", runtimeQuoteEligible: false });
 });
 
-it("keeps real Host work between the prompt and reply with stable, non-quotable IDs", () => {
+it("keeps real Host work between the prompt and reply with stable IDs and quotes settled work only", () => {
   const workItems = [
     { item_id: "call", kind: "agent_code", payload: "Read" },
     { item_id: "result", kind: "code_output", payload: "Write", activity_pending: true },
@@ -69,9 +70,39 @@ it("keeps real Host work between the prompt and reply with stable, non-quotable 
   expect(running.map(({ payload }) => payload)).toEqual(["New question", "Read", "Write"]);
   expect(complete.map(({ payload }) => payload)).toEqual(["New question", "Read", "Write", "New answer"]);
   expect(complete.slice(0, 3).map(({ item_id }) => item_id)).toEqual(running.map(({ item_id }) => item_id));
-  expect(running[2]).toMatchObject({ partial: true, hostWorkTurn: { active: true } });
-  expect(complete[2]).toMatchObject({ hostWorkTurn: { active: false }, runtimeQuoteEligible: false });
+  expect(running[1]).toMatchObject({ partial: false, runtimeQuoteEligible: true });
+  expect(running[2]).toMatchObject({ partial: true, runtimeQuoteEligible: false, hostWorkTurn: { active: true } });
+  expect(complete[2]).toMatchObject({ hostWorkTurn: { active: false }, runtimeQuoteEligible: true });
   expect(complete[2]).not.toHaveProperty("reading_locator");
+});
+
+it("marks public MEIVA_DISPLAY_TO_USER work replies as quote-eligible in settled steered cohorts", () => {
+  const first: LiveTurn = {
+    ...fresh,
+    inbox_id: 10,
+    reply: null,
+    work_items: [
+      { item_id: "pub-1", kind: "agent_chat", payload: "First public reply", user_facing: true },
+      { item_id: "reason-1", kind: "agent_reasoning", payload: "Thinking step" },
+    ],
+  };
+  const second: LiveTurn = {
+    ...fresh,
+    inbox_id: 11,
+    foreground_inbox_id: 10,
+    input: "Steer follow-up",
+    reply: "Second public reply",
+    work_items: [
+      { item_id: "pub-2", kind: "agent_chat", payload: "Second public reply", user_facing: true },
+    ],
+  };
+  const items = currentTimelineItems(undefined, [first, second], "Unavailable", agent);
+  const pub1 = items.find((item) => item.payload === "First public reply");
+  const pub2 = items.find((item) => item.payload === "Second public reply");
+  const reason = items.find((item) => item.payload === "Thinking step");
+  expect(pub1).toMatchObject({ item_id: `host-live:${agent}:0:10:work:pub-1`, runtimeQuoteEligible: true, user_facing: true });
+  expect(pub2).toMatchObject({ item_id: `host-live:${agent}:0:11:work:pub-2`, runtimeQuoteEligible: true, user_facing: true });
+  expect(reason).toMatchObject({ item_id: `host-live:${agent}:0:10:work:reason-1`, runtimeQuoteEligible: true });
 });
 
 it("keeps input and publication times independent of missing messages and Host work", () => {
