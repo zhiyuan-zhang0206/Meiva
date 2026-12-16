@@ -42,5 +42,5 @@ again. Older claims with workspace-only outcomes require reconciliation.
 
 When an occurrence stalls in `execution_unknown` (for instance a pre-outcome
 startup crash or timeout), [operator_recover.py](../operator_recover.py) and
-`scripts/data_plane_ops/recover_schedule_occurrence.py` verify that the recorded
+`scripts/host_ops/recover_schedule_occurrence.py` verify that the recorded
 process group is empty before settling the occurrence and advancing the cursor.

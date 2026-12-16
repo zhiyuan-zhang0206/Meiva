@@ -18,7 +18,7 @@ from base.daemon.schedules.sqlite_store import (
     install_occurrence_schema,
 )
 from base.db.sqlite.write import write_transaction
-from scripts.data_plane_ops import recover_schedule_occurrence as cli
+from scripts.host_ops import recover_schedule_occurrence as cli
 
 _SLOT = datetime(2026, 12, 14, 17, 40, tzinfo=UTC)
 _PAYLOAD = TypeAdapter(dict[str, JsonValue])
