@@ -87,7 +87,7 @@ class LmSettings(EnvSettings):
 
     reply_suggestion_gate_model: str = Field(
         title="Reply suggestion decision model",
-        default="liquid-d1.2-ultra",
+        default="gemini-decision-2",
         alias="MEIVA_REPLY_SUGGESTION_GATE_MODEL",
         description=(
             "Decision model that judges whether a reply suggestion would help the user "

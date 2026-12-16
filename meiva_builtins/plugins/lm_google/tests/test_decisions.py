@@ -43,6 +43,7 @@ from base.packages.tests.model_catalog import inert_keys
 from meiva_builtins.plugins.lm_google.decision import (
     DECISION_PROVIDER,
     MODEL,
+    MODEL_V1,
     GeminiDecisionBinding,
 )
 from meiva_builtins.plugins.lm_google.tests.gemini_server import GeminiServer
@@ -77,11 +78,13 @@ def response() -> WireResponse:
     return {"answers": answers, "usage": usage}
 
 
-def binding(handler: Callable[[httpx.Request], httpx.Response]) -> GeminiDecisionBinding:
+def binding(
+    handler: Callable[[httpx.Request], httpx.Response], *, model: str = MODEL
+) -> GeminiDecisionBinding:
     return GeminiDecisionBinding(
         DecisionBuildContext(
-            model=MODEL,
-            spec=DECISION_PROVIDER.models[MODEL],
+            model=model,
+            spec=DECISION_PROVIDER.models[model],
             timeout=1,
             keys=ProviderKeys({"GEMINI_API_KEY": "test-key"}),
             transport=httpx.MockTransport(handler),
@@ -306,11 +309,27 @@ def test_key_is_required_before_any_call() -> None:
 
 
 def test_decision_is_registered_separately_from_chat(model_catalog: ModelCatalog) -> None:
-    assert MODEL in model_catalog.decision_models
-    assert MODEL not in model_catalog.models
-    provider = model_catalog.decision_provider_of(MODEL)
-    assert provider is not None
-    assert provider.key_env == "GEMINI_API_KEY"
+    for model_id in (MODEL, MODEL_V1):
+        assert model_id in model_catalog.decision_models
+        assert model_id not in model_catalog.models
+        provider = model_catalog.decision_provider_of(model_id)
+        assert provider is not None
+        assert provider.key_env == "GEMINI_API_KEY"
+
+
+@pytest.mark.parametrize("requested_model", [MODEL, MODEL_V1])
+async def test_binding_dispatches_requested_model_id(requested_model: str) -> None:
+    sent_models: list[object] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = object_of(json.loads, request.content)
+        assert is_object_dict(body)
+        sent_models.append(body.get("model"))
+        return httpx.Response(200, json=response())
+
+    result = await binding(handler, model=requested_model).decide("parcel", QUESTIONS)
+    assert sent_models == [requested_model]
+    assert result.input_tokens > 0
 
 
 def test_decision_model_defaults_and_explicit_pins() -> None:
@@ -318,12 +337,18 @@ def test_decision_model_defaults_and_explicit_pins() -> None:
     from base.config.domains.lm import LmSettings
     from base.config.domains.services.settings import ServiceSettings
 
-    assert AgentSettings().skill_recall_model == "liquid-d1.2-ultra"
-    assert ServiceSettings().memory_rerank_model == "liquid-d1.2-ultra"
-    assert LmSettings().reply_suggestion_gate_model == "liquid-d1.2-ultra"
+    assert AgentSettings().skill_recall_model == "gemini-decision-2"
+    assert ServiceSettings().memory_rerank_model == "gemini-decision-2"
+    assert LmSettings().reply_suggestion_gate_model == "gemini-decision-2"
     assert (
-        AgentSettings.model_validate({"MEIVA_SKILL_RECALL_MODEL": MODEL}).skill_recall_model
-        == MODEL
+        AgentSettings.model_validate({"MEIVA_SKILL_RECALL_MODEL": MODEL_V1}).skill_recall_model
+        == MODEL_V1
+    )
+    assert (
+        AgentSettings.model_validate(
+            {"MEIVA_SKILL_RECALL_MODEL": "liquid-d1.2-ultra"}
+        ).skill_recall_model
+        == "liquid-d1.2-ultra"
     )
     assert (
         AgentSettings.model_validate({"MEIVA_SKILL_RECALL_MODEL": "jev-1.13.0"}).skill_recall_model

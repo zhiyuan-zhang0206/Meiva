@@ -33,15 +33,16 @@ from base.packages.plugin_providers import build_model_catalog
 from base.packages.tests.model_catalog import inert_keys
 from base.paths import meiva_home
 
-_DEFAULT_MODEL = "liquid-d1.2-ultra"
+_DEFAULT_MODEL = "gemini-decision-2"
+_LIQUID_MODEL = "liquid-d1.2-ultra"
 _AT = datetime(2026, 11, 29, tzinfo=UTC)
 
 
-async def test_default_provider_parallel_batches_over_128_skills_and_bills_each_batch(
+async def test_liquid_provider_parallel_batches_over_128_skills_and_bills_each_batch(
     loguru_records: LogRecords,
 ) -> None:
     catalog = build_model_catalog(home=meiva_home())
-    provider = catalog.decision_provider_of(_DEFAULT_MODEL)
+    provider = catalog.decision_provider_of(_LIQUID_MODEL)
     assert provider is not None
     original_build = provider.build
     batch_sizes: list[int] = []
@@ -90,7 +91,7 @@ async def test_default_provider_parallel_batches_over_128_skills_and_bills_each_
             )
         ],
         candidates,
-        agent=fixture_slices({}, default_reader=defaults()),
+        agent=fixture_slices({"skill_recall_model": _LIQUID_MODEL}, default_reader=defaults()),
         catalog=catalog,
         keys=inert_keys(catalog),
         agent_id=600373,
@@ -103,7 +104,7 @@ async def test_default_provider_parallel_batches_over_128_skills_and_bills_each_
     assert result.identifiers == {"skill0", "skill145"}
     usage_rows = loguru_records.extras(event="llm_usage")
     assert len(usage_rows) == 2
-    assert {row["model"] for row in usage_rows} == {_DEFAULT_MODEL}
+    assert {row["model"] for row in usage_rows} == {_LIQUID_MODEL}
     in_totals = [row["in_total"] for row in usage_rows]
     assert all(isinstance(total, int) for total in in_totals)
     assert sorted(total for total in in_totals if isinstance(total, int)) == [2200, 12800]
