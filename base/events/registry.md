@@ -261,7 +261,6 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 | `understanding_call_record_failed` | the audit rows of an understanding call could not be written; the node or group is kept and only the call record is lost | anomaly | agent_id, job_id, error | — | events |
 | `understanding_rebuild_failed` | an understanding rebuild failed on its last allowed attempt and was closed as failed | anomaly | agent_id, rebuild_id, attempts, error | — | events |
 | `understanding_leaf_out_of_order` | an understanding leaf landed before an already grouped one; the agent's upper levels need a manual build | anomaly | agent_id, job_id, span_end | — | events |
-| `plugin_collector_cycle` | one interval collector finished a refresh cycle, in both outcomes — the only record that says the loop ran at all; three intervals without one is a collector that is alive but producing nothing | observation | collector, outcome, reason, cycle, schedule_id | — | events |
 | `loki_write_path_probe_failed` | Loki write-path probe failed | anomaly | consecutive_failures, reason | — | events |
 | `loki_write_path_probe_throttled` | Loki write-path probe persistently throttled | anomaly | consecutive_throttles, reason | — | events |
 | `event_log_drop` | event-pipeline row shed | anomaly | n, queue, last_dropped_at | — | events |
