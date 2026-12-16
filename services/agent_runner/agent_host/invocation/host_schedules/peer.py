@@ -21,7 +21,7 @@ from .contracts import (
 
 _PEER_REQUEST_LIMIT = 16_384
 _PEER_REPLY_LIMIT = 1 << 20
-_PEER_QUERY_TIMEOUT_S = 2.0
+PEER_QUERY_TIMEOUT_S = 5.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,7 +41,7 @@ class HostSchedulesPeer:
             return None
         payload = HostSchedulePeerRequest(action="list").model_dump_json().encode()
         try:
-            async with asyncio.timeout(_PEER_QUERY_TIMEOUT_S):
+            async with asyncio.timeout(PEER_QUERY_TIMEOUT_S):
                 raw = await self.exchange.post_peer(
                     node, HOST_SCHEDULES_PEER_PATH, payload, limit=_PEER_REPLY_LIMIT
                 )
@@ -59,7 +59,7 @@ class HostSchedulesPeer:
             return json_reply(503, {"error": f"host {node!r} is unreachable"})
         payload = request.model_dump_json().encode()
         try:
-            async with asyncio.timeout(_PEER_QUERY_TIMEOUT_S):
+            async with asyncio.timeout(PEER_QUERY_TIMEOUT_S):
                 raw = await self.exchange.post_peer(
                     node, HOST_SCHEDULES_PEER_PATH, payload, limit=_PEER_REPLY_LIMIT
                 )

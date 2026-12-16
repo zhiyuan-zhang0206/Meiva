@@ -65,11 +65,15 @@ from services.agent_runner.agent_host.invocation.host_schedules.contracts import
     HOST_SCHEDULES_START_PATH,
     HOST_SCHEDULES_STOP_PATH,
     HostScheduleEntry,
+    HostSchedulePeerRequest,
     HostSchedulesSnapshot,
     HostScheduleTarget,
     format_schedule_key,
 )
-from services.agent_runner.agent_host.invocation.host_schedules.peer import HostSchedulesPeer
+from services.agent_runner.agent_host.invocation.host_schedules.peer import (
+    PEER_QUERY_TIMEOUT_S,
+    HostSchedulesPeer,
+)
 from services.agent_runner.agent_host.invocation.host_schedules.service import HostSchedulesService
 from services.wake.schedule_manager.host_local import HostScheduleRunner
 
@@ -487,8 +491,10 @@ async def test_host_schedules_aggregates_disambiguates_routes_and_runs_now(
 
 
 async def test_host_schedules_peer_query_uses_bounded_timeout(tmp_path: Path) -> None:
+    assert PEER_QUERY_TIMEOUT_S == 5.0
+
     async def slow_handler(_request: httpx.Request) -> httpx.Response:
-        await asyncio.sleep(5.0)
+        await asyncio.sleep(10.0)
         return httpx.Response(200, stream=httpx.ByteStream(b"{}"))
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(slow_handler)) as client:
@@ -509,7 +515,7 @@ async def test_host_schedules_peer_query_uses_bounded_timeout(tmp_path: Path) ->
         status, body, _ = await mini.routes()[("POST", HOST_SCHEDULES_LIST_PATH)](b"{}")
         elapsed = time.monotonic() - start
         assert status == 200
-        assert elapsed < 3.0
+        assert elapsed < 6.5
         snap = HostSchedulesSnapshot.model_validate_json(body)
         assert snap.unavailable_nodes == ("air", "laptop-air")
         assert [(s.host, s.scope, s.id) for s in snap.schedules] == [("mini", "machine", 1)]
@@ -538,3 +544,129 @@ async def test_host_schedules_exposes_host_local_routes_only(tmp_path: Path) -> 
     assert host_resp[0] == 200
     snap = HostSchedulesSnapshot.model_validate_json(host_resp[1])
     assert [(s.host, s.scope, s.id) for s in snap.schedules] == [("mini", "machine", 1)]
+
+
+async def _list_snapshot(service: HostSchedulesService) -> HostSchedulesSnapshot:
+    status, body, _ = await service.read_list(b"{}")
+    assert status == 200
+    return HostSchedulesSnapshot.model_validate_json(body)
+
+
+async def test_host_schedules_agent_db_stamp_cache_hits_and_invalidates(tmp_path: Path) -> None:
+    root = (tmp_path / "mini").resolve()
+    writes = _make_writes(root, "mini")
+    _ = _setup_agent_db(writes, "mini", schedule_id=1)
+    agent_db = writes.node.agent_state_dir / str(AGENT) / "agent.db"
+
+    service = HostSchedulesService(
+        node="mini",
+        read_trust=writes.read_membership_snapshot,
+        clock=lambda: datetime.now(UTC),
+        writes=writes,
+        agents=lambda: (AGENT,),
+        agent_alias=lambda uid: 1 if uid == AGENT else None,
+    )
+    snap1 = await _list_snapshot(service)
+    assert len(snap1.schedules) == 1
+    assert snap1.schedules[0].enabled is True
+
+    # Unreadable agent.db keeps identical mtime/size; cache hit skips opening SQLite.
+    orig_mode = agent_db.stat().st_mode
+    agent_db.chmod(0o000)
+    try:
+        assert (await _list_snapshot(service)).schedules == snap1.schedules
+    finally:
+        agent_db.chmod(orig_mode)
+
+    # Writing to agent.db updates DB/WAL stamp and invalidates the cache immediately.
+    stop_payload = (
+        HostScheduleTarget(host="mini", scope="local_agent", id=1, scope_agent=AGENT)
+        .model_dump_json()
+        .encode()
+    )
+    s_code, _, _ = await service.routes()[("POST", HOST_SCHEDULES_STOP_PATH)](stop_payload)
+    assert s_code == 200
+    assert (await _list_snapshot(service)).schedules[0].enabled is False
+
+
+async def test_host_schedules_agent_db_cache_tracks_alias_and_evicts_removed(
+    tmp_path: Path,
+) -> None:
+    root = (tmp_path / "mini").resolve()
+    writes = _make_writes(root, "mini")
+    _ = _setup_agent_db(writes, "mini", schedule_id=1)
+    agent_db = writes.node.agent_state_dir / str(AGENT) / "agent.db"
+
+    active_agents: list[UUID] = [AGENT]
+    current_alias: list[int | None] = [1]
+    service = HostSchedulesService(
+        node="mini",
+        read_trust=writes.read_membership_snapshot,
+        clock=lambda: datetime.now(UTC),
+        writes=writes,
+        agents=lambda: tuple(active_agents),
+        agent_alias=lambda uid: current_alias[0] if uid == AGENT else None,
+    )
+    assert (await _list_snapshot(service)).schedules[0].agent_id == 1
+
+    # Alias change invalidates cached entry for that agent.
+    current_alias[0] = 42
+    assert (await _list_snapshot(service)).schedules[0].agent_id == 42
+
+    # Removing an agent evicts it from the cache (re-adding while unreadable misses SQLite).
+    active_agents.clear()
+    assert (await _list_snapshot(service)).schedules == ()
+    active_agents.append(AGENT)
+    orig_mode = agent_db.stat().st_mode
+    agent_db.chmod(0o000)
+    try:
+        assert (await _list_snapshot(service)).schedules == ()
+    finally:
+        agent_db.chmod(orig_mode)
+
+
+async def test_host_schedules_with_peer_shares_agent_db_cache(tmp_path: Path) -> None:
+    root = (tmp_path / "mini").resolve()
+    writes = _make_writes(root, "mini")
+    _ = _setup_agent_db(writes, "mini", schedule_id=1)
+    agent_db = writes.node.agent_state_dir / str(AGENT) / "agent.db"
+
+    base = HostSchedulesService(
+        node="mini",
+        read_trust=writes.read_membership_snapshot,
+        clock=lambda: datetime.now(UTC),
+        writes=writes,
+        agents=lambda: (AGENT,),
+        agent_alias=lambda uid: 1 if uid == AGENT else None,
+    )
+
+    async def noop_handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"{}")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(noop_handler)) as client:
+        exchange = AgentMessagePeerExchange(
+            client=client,
+            endpoint_for=lambda node: httpx.URL(f"http://{node}:9001"),
+            local_node="mini",
+        )
+        peered = base.with_peer(exchange, frozenset())
+        assert PEER_QUERY_TIMEOUT_S == 5.0
+
+        s1, b1, _ = await peered.read_list(b"{}")
+        assert s1 == 200
+        assert len(HostSchedulesSnapshot.model_validate_json(b1).schedules) == 1
+
+        # Remote peer handler (bound to base.execute_local_peer) reuses the shared cache
+        # without opening SQLite when agent.db is unchanged.
+        orig_mode = agent_db.stat().st_mode
+        agent_db.chmod(0o000)
+        try:
+            s2, b2, _ = await base.execute_local_peer(HostSchedulePeerRequest(action="list"))
+            assert s2 == 200
+            assert len(HostSchedulesSnapshot.model_validate_json(b2).schedules) == 1
+
+            s3, b3, _ = await peered.read_list(b"{}")
+            assert s3 == 200
+            assert len(HostSchedulesSnapshot.model_validate_json(b3).schedules) == 1
+        finally:
+            agent_db.chmod(orig_mode)

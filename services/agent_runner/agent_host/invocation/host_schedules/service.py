@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
+from threading import Lock
 from typing import Literal
 from uuid import UUID
 
@@ -67,6 +68,23 @@ from .peer import HostSchedulesPeer
 
 _log = logging.getLogger(__name__)
 
+type _AgentDbStamp = tuple[int, int, int, int]
+type _AgentCacheKey = tuple[_AgentDbStamp, int | None]
+
+
+def _agent_db_stamp(agent_state_dir: Path, agent: UUID) -> _AgentDbStamp | None:
+    db = agent_state_dir / str(agent) / "agent.db"
+    try:
+        db_stat = db.stat()
+    except OSError:
+        return None
+    try:
+        wal_stat = db.with_name("agent.db-wal").stat()
+        wal = (wal_stat.st_mtime_ns, wal_stat.st_size)
+    except OSError:
+        wal = (0, 0)
+    return (db_stat.st_mtime_ns, db_stat.st_size, wal[0], wal[1])
+
 
 @dataclass(frozen=True, slots=True)
 class _BoundScope[ScopeKey: UUID | str]:
@@ -99,6 +117,10 @@ class HostSchedulesService:
     external: ExternalScheduleBackend | None = None
     peer: HostSchedulesPeer | None = None
     spawn_task: Callable[[Coroutine[object, object, None]], object] | None = None
+    _agent_cache: dict[UUID, tuple[_AgentCacheKey, tuple[HostScheduleEntry, ...]]] = field(
+        default_factory=dict, repr=False, compare=False
+    )
+    _cache_lock: Lock = field(default_factory=Lock, repr=False, compare=False)
 
     def with_peer(
         self, exchange: AgentMessagePeerExchange | None, endpoints: frozenset[str] = frozenset()
@@ -126,6 +148,8 @@ class HostSchedulesService:
             external=self.external,
             peer=peer,
             spawn_task=self.spawn_task,
+            _agent_cache=self._agent_cache,
+            _cache_lock=self._cache_lock,
         )
 
     def routes(self) -> dict[tuple[str, str], RouteHandler]:
@@ -276,23 +300,55 @@ class HostSchedulesService:
                         paused=custody.frozen,
                     )
                 )
-        for agent_uuid in sorted(self.agents(), key=str):
-            alias = self.agent_alias(agent_uuid)
-            with (
-                suppress(NotCurrentHostError, SQLiteError, OSError),
-                self.writes.schedule_transaction(agent_uuid, write=False) as (conn, custody),
-            ):
-                out.extend(
-                    read_entries_from_conn(
-                        conn,
-                        host=self.node,
-                        scope="local_agent",
-                        scope_agent=str(agent_uuid),
-                        alias=alias,
-                        generation=custody.host_generation,
-                        paused=custody.frozen,
+        out.extend(self._read_local_agent_entries())
+        return out
+
+    def _read_local_agent_entries(self) -> list[HostScheduleEntry]:
+        active_agents = sorted(self.agents(), key=str)
+        active_set = set(active_agents)
+        state_dir = self.writes.node.agent_state_dir
+        hits: dict[UUID, tuple[HostScheduleEntry, ...]] = {}
+        misses: list[tuple[UUID, int | None, _AgentDbStamp]] = []
+        agent_meta = [
+            (agent_uuid, self.agent_alias(agent_uuid), _agent_db_stamp(state_dir, agent_uuid))
+            for agent_uuid in active_agents
+        ]
+        with self._cache_lock:
+            for stale in [uid for uid in self._agent_cache if uid not in active_set]:
+                del self._agent_cache[stale]
+            for agent_uuid, alias, stamp in agent_meta:
+                if stamp is None:
+                    _ = self._agent_cache.pop(agent_uuid, None)
+                    continue
+                cached = self._agent_cache.get(agent_uuid)
+                if cached is not None and cached[0] == (stamp, alias):
+                    hits[agent_uuid] = cached[1]
+                else:
+                    misses.append((agent_uuid, alias, stamp))
+        for agent_uuid, alias, stamp in misses:
+            try:
+                with self.writes.schedule_transaction(agent_uuid, write=False) as (conn, custody):
+                    entries = tuple(
+                        read_entries_from_conn(
+                            conn,
+                            host=self.node,
+                            scope="local_agent",
+                            scope_agent=str(agent_uuid),
+                            alias=alias,
+                            generation=custody.host_generation,
+                            paused=custody.frozen,
+                        )
                     )
-                )
+            except (NotCurrentHostError, SQLiteError, OSError):
+                continue
+            fresh_stamp = _agent_db_stamp(state_dir, agent_uuid) or stamp
+            with self._cache_lock:
+                self._agent_cache[agent_uuid] = ((fresh_stamp, alias), entries)
+            hits[agent_uuid] = entries
+        out: list[HostScheduleEntry] = []
+        for agent_uuid in active_agents:
+            if agent_uuid in hits:
+                out.extend(hits[agent_uuid])
         return out
 
     def _scope_binding(self, target: HostScheduleTarget) -> _BoundScope[str] | _BoundScope[UUID]:
