@@ -1,9 +1,8 @@
-exports = ["endpoints.py", "health.py", "health_schema.py", "http_transport.py", "loop_health.py", "round_loop.py", "schedules", "shutdown.py", "tests"]
+exports = ["endpoints.py", "health.py", "health_schema.py", "http_transport.py", "loop_health.py", "schedules", "shutdown.py", "tests"]
 
 [uses]
 "health.py" = ["health_schema.py", "http_transport.py", "loop_health.py"]
-"round_loop.py" = ["loop_health.py"]
-"tests" = ["endpoints.py", "health.py", "health_schema.py", "http_transport.py", "loop_health.py", "round_loop.py", "shutdown.py"]
+"tests" = ["endpoints.py", "health.py", "health_schema.py", "http_transport.py", "loop_health.py", "shutdown.py"]
 
 [purity]
 "__init__.py" = "strict"

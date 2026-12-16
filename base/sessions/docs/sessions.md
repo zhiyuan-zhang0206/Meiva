@@ -5,7 +5,6 @@ Its component nodes describe the current contracts and implementation.
 
 ## Documented components
 
-- [Coding Session Owner](coding-session-owner.md) — Coding Session Owner.
 - [macOS Firewall Manifest](firewall-audit.md) — macOS Firewall Manifest.
 - [Process Supervision](process-supervision.md) — Process Supervision.
 - [Session backend and process supervision](session-backend.md) — Session backend & process supervision.
