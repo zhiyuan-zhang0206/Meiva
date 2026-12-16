@@ -59,7 +59,7 @@ from meizel.api import (  # noqa: E402
 
 ROLES = roles_at(_ROOT)
 
-SCAN_DIRS = ("gateway", "ops", *select_packages(ROLES, "standalone"))
+SCAN_DIRS = ("ops", *select_packages(ROLES, "standalone"))
 
 # Sync library/method surfaces that must not appear un-awaited in an async body.
 LIBRARY_BLOCKING_NAMES = {

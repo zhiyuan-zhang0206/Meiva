@@ -18,7 +18,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
 from base.cluster.authority.peer_contract.trust import canonical_json
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.boundary.untyped import object_of
-from gateway.http.tests.node_fixture import (
+from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
     configure_node,
     get_when,
@@ -26,7 +26,7 @@ from gateway.http.tests.node_fixture import (
     serve_fixture,
     start_host,
 )
-from gateway.http.tests.node_operator_fixture import (
+from tests.integration.browser_http.node_operator_fixture import (
     configure_operator_relay,
     operator_grant,
 )

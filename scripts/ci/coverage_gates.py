@@ -43,7 +43,7 @@ from base.host.boundary.untyped import object_of  # noqa: E402
 # The 85% gate denominator — must match [tool.coverage.run].source's core
 # set and the comment in ci.yml's gate step. ops/services/meiva_builtins are
 # measured into the same data but gated by FLOORS, not by this number.
-CORE_DOMAINS = ("agent", "meiva", "cli", "gateway", "base", "ui")
+CORE_DOMAINS = ("agent", "meiva", "cli", "base", "ui")
 CORE_THRESHOLD_DEFAULT = 85.0
 
 # Per-risk-domain minimum line floors (percent). Each key is a domain

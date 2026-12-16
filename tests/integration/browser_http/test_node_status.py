@@ -13,14 +13,6 @@ from base.api_contracts.status import (
 )
 from base.cluster.authority.peer_contract.tests.signing import KEYS
 from base.host.private_storage import write_private_bytes
-from gateway.http.tests.node_fixture import (
-    GATEWAY_TOKEN,
-    configure_node,
-    get_when,
-    lease_fixture_ports,
-    serve_fixture,
-    start_host,
-)
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
     UsageHourlyInput,
     ensure_host_db,
@@ -28,6 +20,14 @@ from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
     host_db_connection,
     hour_utc_str,
     sync_local_usage_hours,
+)
+from tests.integration.browser_http.node_fixture import (
+    GATEWAY_TOKEN,
+    configure_node,
+    get_when,
+    lease_fixture_ports,
+    serve_fixture,
+    start_host,
 )
 
 _PARAMETERS: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])

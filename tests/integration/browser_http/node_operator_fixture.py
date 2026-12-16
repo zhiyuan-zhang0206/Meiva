@@ -5,7 +5,7 @@ from pydantic import JsonValue, TypeAdapter
 
 from base.cluster.authority.peer_contract.tests.signing import AGENT, CLUSTER, KEYS
 from base.cluster.authority.peer_contract.trust import canonical_json
-from gateway.http.tests.node_fixture import configure_node
+from tests.integration.browser_http.node_fixture import configure_node
 
 _VALUES: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 _ROWS: TypeAdapter[list[dict[str, JsonValue]]] = TypeAdapter(list[dict[str, JsonValue]])

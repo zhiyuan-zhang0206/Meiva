@@ -21,7 +21,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SCAN = ("base", "cli", "gateway", "agent", "services", "schedules", "db")
+SCAN = ("base", "cli", "agent", "services", "schedules", "db")
 
 # meiva:note
 # The files that may read the column, each for a reason that does not generalize; a new entry

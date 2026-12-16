@@ -13,15 +13,15 @@ from base.agents.messages.quote import HostChatQuote
 from base.agents.to_user.host_workspace import WorkspaceFileChunk
 from base.agents.to_user.models import WorkspaceDirListing, WorkspaceFileResponse
 from base.cluster.authority.peer_contract.tests.signing import AGENT, OTHER_AGENT
-from gateway.http.tests.node_fixture import (
+from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
     get_when,
     operator_key,
     serve_fixture,
     start_host,
 )
-from gateway.http.tests.node_operator_fixture import configure_operator_relay
-from gateway.http.tests.test_node_operator_relay_process import (
+from tests.integration.browser_http.node_operator_fixture import configure_operator_relay
+from tests.integration.browser_http.test_node_operator_relay_process import (
     seed_prior_chat,
 )
 

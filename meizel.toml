@@ -5,7 +5,6 @@
 "meiva_builtins" = ["agent", "meiva", "base", "services"]
 "cli" = ["agent", "meiva", "base", "ops", "services"]
 "conftest.py" = ["tests"]
-"gateway" = ["base", "cli", "services"]
 "ops" = ["base"]
 "schedules" = ["base", "meiva", "scripts"]
 "scripts" = ["agent", "meiva", "base", "cli", "services"]
@@ -27,7 +26,7 @@
 "tests" = [".agents", "agent", "meiva", "meiva_builtins", "base", "cli", "ops", "scripts", "services", "ui"]
 [roles]
 # The shipped packages: the wheel, the framework scans.
-application = ["agent", "meiva", "meiva_builtins", "base", "cli", "gateway", "ops", "services"]
+application = ["agent", "meiva", "meiva_builtins", "base", "cli", "ops", "services"]
 # Version-controlled runnable templates: Python that ships as files, not as packages.
 templates = ["schedules"]
 # Illustrative sources that are tracked but not shipped and not governed like the application.

@@ -34,7 +34,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
 from base.cluster.authority.peer_contract.trust import body_digest
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.lm.harness.session.transcript.record_file import extend_jsonl_anchor
-from gateway.http.tests.node_fixture import (
+from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
     OWNER_TOKEN,
     configure_node,
