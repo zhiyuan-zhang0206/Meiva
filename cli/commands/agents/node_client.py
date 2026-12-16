@@ -176,7 +176,7 @@ def select_agent_mode(
     node_token_file: Path | None,
     commands: set[str],
 ) -> None:
-    if raw(args, "cmd") != "agents" or raw(args, "agents_cmd") == "configure":
+    if raw(args, "cmd") != "agents" or raw(args, "agents_cmd") in {"configure", "reconcile"}:
         return
     if raw(args, "node_config") is not None or node_token_file is not None:
         if raw(args, "agents_cmd") not in commands:
@@ -308,6 +308,32 @@ class _RuntimeOptions:
     clear: bool
 
 
+def _post_host_local(
+    *,
+    command: str,
+    host_config: Path,
+    path: str,
+    payload: dict[str, object],
+) -> int:
+    try:
+        host = _HostConfig.model_validate_json(host_config.expanduser().read_bytes())
+        config = _Config(url=f"http://127.0.0.1:{host.port}", token_file=host.local_token_file)
+        with _open_client(config) as client:
+            response = client.post(path, json=payload)
+        if response.is_error:
+            error = _NODE_ERROR.validate_json(response.content).get("error")
+            print(
+                f"meiva agents {command}: Agent Host HTTP {response.status_code} ({error})",
+                file=sys.stderr,
+            )
+            return 1
+        print(response.text)
+    except (OSError, ValueError, httpx.HTTPError) as exc:
+        print(f"meiva agents {command}: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def run_runtime_command(args: argparse.Namespace) -> int:
     opts = options(args, _RuntimeOptions)
     if opts.clear and (opts.harness is not None or opts.reasoning_effort is not None):
@@ -328,26 +354,51 @@ def run_runtime_command(args: argparse.Namespace) -> int:
             "reasoning_effort": opts.reasoning_effort,
         }
     )
-    try:
-        host = _HostConfig.model_validate_json(opts.host_config.expanduser().read_bytes())
-        config = _Config(url=f"http://127.0.0.1:{host.port}", token_file=host.local_token_file)
-        agent = str(opts.agent_id) if isinstance(opts.agent_id, UUID) else opts.agent_id
-        with _open_client(config) as client:
-            response = client.post(
-                "/host-local/agents/runtime", json={"agent": agent, "override": pin}
-            )
-        if response.is_error:
-            error = _NODE_ERROR.validate_json(response.content).get("error")
-            print(
-                f"meiva agents configure: Agent Host HTTP {response.status_code} ({error})",
-                file=sys.stderr,
-            )
-            return 1
-        print(response.text)
-    except (OSError, ValueError, httpx.HTTPError) as exc:
-        print(f"meiva agents configure: {exc}", file=sys.stderr)
+    agent = str(opts.agent_id) if isinstance(opts.agent_id, UUID) else opts.agent_id
+    return _post_host_local(
+        command="configure",
+        host_config=opts.host_config,
+        path="/host-local/agents/runtime",
+        payload={"agent": agent, "override": pin},
+    )
+
+
+@dataclass(frozen=True)
+class _ReconcileOptions:
+    agent_id: int | UUID
+    host_config: Path
+    inbox_id: int
+    generation: int
+    session_id: str | None
+    provider_turn_id: str | None
+    dry_run: bool
+
+
+def run_reconcile_command(args: argparse.Namespace) -> int:
+    opts = options(args, _ReconcileOptions)
+    if opts.inbox_id < 1:
+        print("meiva agents reconcile: --inbox-id must be >= 1", file=sys.stderr)
         return 1
-    return 0
+    if opts.generation < 1:
+        print("meiva agents reconcile: --generation must be >= 1", file=sys.stderr)
+        return 1
+    agent = str(opts.agent_id) if isinstance(opts.agent_id, UUID) else opts.agent_id
+    payload: dict[str, object] = {
+        "agent": agent,
+        "inbox_id": opts.inbox_id,
+        "generation": opts.generation,
+        "dry_run": opts.dry_run,
+    }
+    if opts.session_id is not None:
+        payload["session_id"] = opts.session_id
+    if opts.provider_turn_id is not None:
+        payload["provider_turn_id"] = opts.provider_turn_id
+    return _post_host_local(
+        command="reconcile",
+        host_config=opts.host_config,
+        path="/host-local/reconcile",
+        payload=payload,
+    )
 
 
 def _load_config(path: Path) -> _Config:

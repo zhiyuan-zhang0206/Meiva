@@ -2,7 +2,8 @@ exports = ["cleanup_after.py", "computer.py", "control.py", "observe.py", "parse
 
 [uses]
 "visibility.py" = ["control.py"]
-"parsers.py" = ["visibility.py", "control.py", "node_client.py", "observe.py", "questions.py", "timeline.py"]
+"host_parsers.py" = ["node_client.py"]
+"parsers.py" = ["visibility.py", "control.py", "host_parsers.py", "node_client.py", "observe.py", "questions.py", "timeline.py"]
 "tests" = ["computer.py", "control.py", "observe.py", "parsers.py", "questions.py"]
 
 [purity]

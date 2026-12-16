@@ -48,7 +48,10 @@ from base.lm.harness.claude.transcript.window import project_record_path
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from services.agent_runner.agent_host.invocation.external.host_turn_interruption import (
     AgyTurnInterruption,
+    agy_isolation_digest,
+    dry_run_unknown_agy_turn,
     interrupt_unknown_agy_turn,
+    prepare_agy_interruption,
 )
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
@@ -640,3 +643,80 @@ def test_pre_interruption_owner_turns_migrates_and_upgrades_cleanly(tmp_path: Pa
         ]
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+
+
+@pytest.mark.parametrize("retired_on_restart", [False, True])
+async def test_interrupt_unknown_agy_turn_supports_first_turn_crash_without_previous_completed(
+    tmp_path: Path, retired_on_restart: bool
+) -> None:
+    home = tmp_path.resolve()
+    writes = _owner(home)
+    writes.append_membership(signed_membership())
+    writes.activate(AGENT, (signed_origin(),))
+    first = writes.accept(_inbound("first turn crash before completing")).receipt
+    writer = uuid5(AGENT, first.inbox_operation_id)
+
+    async def crash_first(turn: HostTurnInput) -> HostTurnResult:
+        with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+            acquire_provider_writer(conn, writer=writer, generation=0)
+        raise RuntimeError("daemon crashed before first turn completed")
+
+    turns = HostTurnExecutor(writes, crash_first, _now)
+    pending = await turns.run_next(AGENT)
+    assert pending is not None and pending.status is HostTurnStatus.RECONCILIATION_REQUIRED
+    if retired_on_restart:
+        with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+            release_provider_writer(conn, writer=writer, generation=0)
+
+    interruption, session_id = prepare_agy_interruption(
+        writes,
+        AGENT,
+        first.inbox_id,
+        generation=0,
+        operator=f"operator:{CLUSTER}",
+        decided_at=_now(),
+        session_id=None,
+    )
+    assert session_id == "unconfirmed"
+    assert interruption.writer == writer and interruption.writer_inbox_id == first.inbox_id
+
+    dry = dry_run_unknown_agy_turn(
+        writes,
+        interruption,
+        verify_isolation=lambda item: agy_isolation_digest(
+            item.agent,
+            item.generation,
+            item.writer,
+            item.writer_inbox_id,
+            item.inbox_id,
+            item.operation_id,
+        ),
+    )
+    assert dry.status is HostTurnStatus.RECONCILIATION_REQUIRED
+
+    # If a different writer still holds the lock, validation must fail even when previous is None.
+    wrong_writer = interruption.model_copy(
+        update={"writer": uuid5(AGENT, "wrong-writer"), "writer_inbox_id": first.inbox_id}
+    )
+    if not retired_on_restart:
+        with pytest.raises(ValueError, match="writer"):
+            _ = interrupt_unknown_agy_turn(
+                writes, wrong_writer, verify_isolation=lambda item: item.isolation_sha256
+            )
+
+    settled = interrupt_unknown_agy_turn(
+        writes,
+        interruption,
+        verify_isolation=lambda item: agy_isolation_digest(
+            item.agent,
+            item.generation,
+            item.writer,
+            item.writer_inbox_id,
+            item.inbox_id,
+            item.operation_id,
+        ),
+    )
+    assert settled.status is HostTurnStatus.FAILED
+    assert settled.failure_reason is HostTurnFailure.INTERRUPTED
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert not provider_writer_pending(conn)

@@ -47,8 +47,8 @@ from services.agent_runner.agent_host.invocation.host_turn import (
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostScopeCheck,
+    HostTurnRecord,
     HostTurnResult,
-    HostTurnStatus,
 )
 
 from .config import ManagedBirthFacts, NodeConfig, StrictJSON
@@ -84,7 +84,12 @@ from .interactions.prior_timeline import (
 from .interactions.questions import HostQuestions, apply_operator_questions
 from .interactions.quote_admission import valid_host_quote
 from .interactions.steps import HostSteps, apply_operator_steps
-from .interactions.timeline_turn import SenderLookup, render_timeline_entries, render_turn
+from .interactions.timeline_turn import (
+    SenderLookup,
+    reconcile_operator_turn,
+    render_timeline_entries,
+    render_turn,
+)
 from .interactions.usage_ledger import ActivityReader, dispatch_activity_query
 from .peer.chat_view import ChatViewSubmission, write_chat_view
 from .peer.live_chat import LiveChatWatch
@@ -173,6 +178,7 @@ class LocalRoutes:
     models: Mapping[UUID, LiveHostModel] = field(default_factory=dict[UUID, LiveHostModel])
     sender_lookup: SenderLookup | None = None
     prove_reconciliation: Callable[[UUID, str, str | None, str], HostTurnResult] | None = None
+    interrupt_reconciliation: Callable[..., Awaitable[tuple[HostTurnRecord, str]]] | None = None
     usage_activity: ActivityReader | None = None
     external_bridge: ExternalHttpBridge | None = None
 
@@ -211,7 +217,7 @@ class LocalRoutes:
                 self.external_bridge, operator_roster or self.empty_operator_roster
             ),
         }
-        if self.prove_reconciliation is not None:
+        if self.prove_reconciliation is not None or self.interrupt_reconciliation is not None:
             routes["POST", "/host-local/reconcile"] = _errors(self.reconcile_turn)
         if delivery is not None:
             routes["POST", "/host-local/send"] = _errors(partial(self.send, delivery=delivery))
@@ -501,49 +507,14 @@ class LocalRoutes:
     async def reconcile_turn(self, body: bytes) -> JSONAnswer:
         query = OperatorReconcileTurn.model_validate_json(body)
         agent = self.require_agent(query.agent)
-        prove = self.prove_reconciliation
-        if prove is None or self.agents[agent] not in (Harness.CODEX, Harness.CLAUDE_CODE):
-            return _json(409, {"error": "no recovery verifier for this harness"})
-        return await asyncio.to_thread(self._reconcile_turn, query, agent, prove)
-
-    def _reconcile_turn(
-        self,
-        query: OperatorReconcileTurn,
-        agent: UUID,
-        prove: Callable[[UUID, str, str | None, str], HostTurnResult],
-    ) -> JSONAnswer:
-        turn = self.turns.read(agent, query.inbox_id)
-        if turn is None:
-            raise HostTurnNotFoundError("turn has not been claimed")
-        if turn.generation != query.generation:
-            raise HostTurnGenerationMismatchError("turn placement generation has changed")
-        if turn.status is not HostTurnStatus.RECONCILIATION_REQUIRED:
-            return _json(409, {"error": "turn is not awaiting reconciliation"})
-        try:
-            result = prove(agent, query.session_id, query.provider_turn_id, turn.inbox_operation_id)
-        except (OSError, RuntimeError) as error:
-            _log.warning(
-                "Native record reconciliation could not prove the turn: %s", type(error).__name__
-            )
-            return _json(409, {"error": "provider record could not prove completion"})
-        if result.harness != self.agents[agent].value:
-            return _json(409, {"error": "provider record belongs to another harness"})
-        if not query.dry_run:
-            try:
-                turn = self.turns.reconcile(agent, query.inbox_id, proven_outcome=result)
-            except LookupError:
-                return _json(409, {"error": "turn changed during reconciliation"})
-        return _json(
-            200,
-            {
-                "inbox_id": str(turn.inbox_id),
-                "status": turn.status.value,
-                "proven_outcome": HostTurnStatus.COMPLETED.value,
-                "session_id": result.session_id,
-                "provider_turn_id": result.provider_turn_id,
-                "would_publish_reply": result.reply_ref is not None,
-                "dry_run": query.dry_run,
-            },
+        return await reconcile_operator_turn(
+            self.turns,
+            self.agents[agent],
+            agent,
+            self.local_principal.value,
+            query,
+            prove=self.prove_reconciliation,
+            interrupt=self.interrupt_reconciliation,
         )
 
     async def cancel_turn(self, body: bytes) -> JSONAnswer:

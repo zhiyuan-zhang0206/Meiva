@@ -279,3 +279,167 @@ def test_runtime_overrides_migrates_legacy_table_idempotently(tmp_path: Path) ->
     ):
         # domain-owner-ok: sqlite migration from legacy owner schema
         _ = conn.execute("SELECT 1 FROM owner_runtime_overrides")
+
+
+async def _seed_reconcile_agy_routes(
+    tmp_path: Path,
+):
+    from datetime import UTC, datetime
+    from hashlib import blake2s
+    from threading import Lock
+    from uuid import UUID, uuid5
+
+    from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
+    from base.clock.tests.fakes import system_clock
+    from base.cluster.authority.peer_contract.membership_store import MembershipLog
+    from base.cluster.authority.peer_contract.tests.signing import (
+        AGENT,
+        CLUSTER,
+        KEYS,
+        public_key,
+        signed_membership,
+        signed_origin,
+        verify_document,
+    )
+    from services.agent_runner.agent_host.invocation.external.host_agy_background import (
+        HostAgyBackground,
+    )
+    from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
+    from services.agent_runner.agent_host.invocation.host_local import (
+        HostLocalNode,
+        HostLocalWrites,
+    )
+    from services.agent_runner.agent_host.invocation.host_runtime.peer.live_chat import (
+        LiveChatWatch,
+    )
+    from services.agent_runner.agent_host.invocation.host_runtime.routes import LocalRoutes
+    from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
+    from services.agent_runner.agent_host.invocation.host_turn_types import (
+        HostTurnInput,
+        HostTurnResult,
+        HostTurnStatus,
+    )
+    from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
+
+    home = tmp_path.resolve()
+    (home / str(AGENT)).mkdir()
+    genesis = signed_membership()
+    log = MembershipLog(
+        CLUSTER, public_key(KEYS["operator"]), verify_document(genesis).revision.digest
+    )
+    wakes: list[UUID] = []
+
+    class _RecordingWake:
+        def wake(self, agent: UUID) -> None:
+            wakes.append(agent)
+
+    node = HostLocalNode(home, home / "node.db", log, "mini", False, 0, Lock())
+    writes = HostLocalWrites(node, lambda _principal, agent: agent == AGENT, _RecordingWake())
+    writes.append_membership(genesis)
+    writes.activate(AGENT, (signed_origin(),))
+
+    fixture = Path(__file__).parents[2] / "provider/tests/host_agy_cli.py"
+    executable = home / "agy"
+    _ = executable.write_text(f"#!{sys.executable}\n{fixture.read_text(encoding='utf-8')}")
+    executable.chmod(0o700)
+    (home / "multi-step").touch()
+    _ = (home / "reply-blocks.json").write_text(
+        '["MEIVA_HIDE_FROM_USER\\nprivate", "MEIVA_DISPLAY_TO_USER\\nreply 1: queued turn after crash"]'
+    )
+    config = HostHarnessConfig(
+        Harness.ANTIGRAVITY,
+        home,
+        {"HOME": str(home)},
+        executable,
+        home,
+        user_delivery_mode="prefix",
+    )
+
+    def submit(content: str) -> int:
+        key = UUID(bytes=blake2s(content.encode(), digest_size=16).digest(), version=4)
+        return writes.accept(
+            InboundRequest(
+                AGENT,
+                0,
+                OriginPrincipal("operator:fixture"),
+                OperationKey(f"node-send-v2:{key}"),
+                "chat",
+                content,
+            )
+        ).receipt.inbox_id
+
+    first, second = submit("crashed first agy turn"), submit("queued turn after crash")
+
+    def now() -> datetime:
+        return datetime(2026, 12, 13, tzinfo=UTC)
+
+    async def reserve_and_crash(turn: HostTurnInput) -> HostTurnResult:
+        HostAgyBackground(writes, now, {AGENT: home}).reserve(
+            AGENT, 0, uuid5(AGENT, turn.inbound.receipt.inbox_operation_id)
+        )
+        raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        _ = await HostTurnExecutor(writes, reserve_and_crash, now).run_next(AGENT)
+
+    adapter = HostHarnessAdapter({AGENT: config}, writes, clock=system_clock())
+    turns = HostTurnExecutor(writes, adapter.run_turn, now, adapter.read_reply)
+    recovered = turns.recover(AGENT)
+    assert recovered is not None and recovered.status is HostTurnStatus.RECONCILIATION_REQUIRED
+    assert adapter.recover_startup(AGENT) is True
+
+    routes = LocalRoutes(
+        writes,
+        turns,
+        {AGENT: Harness.ANTIGRAVITY},
+        OriginPrincipal(f"operator:{CLUSTER}"),
+        {},
+        0,
+        {},
+        {},
+        watch=LiveChatWatch([AGENT], "a" * 32),
+        interrupt_reconciliation=adapter.reconcile_agy_turn,
+    )
+    return AGENT, writes, adapter, turns, routes, wakes, first, second
+
+
+async def test_local_routes_reconcile_unsticks_antigravity_turn_and_wakes_next_turn(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    from base.agents.runtime_events.host_provider_writer import provider_writer_pending
+    from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnStatus
+
+    agent, writes, adapter, turns, routes, wakes, first, second = await _seed_reconcile_agy_routes(
+        tmp_path
+    )
+    reconcile = routes.build(None)[("POST", "/host-local/reconcile")]
+
+    dry_status, dry_raw, _ = await reconcile(
+        json.dumps(
+            {"agent": str(agent), "inbox_id": first, "generation": 0, "dry_run": True}
+        ).encode()
+    )
+    assert dry_status == 200
+    assert json.loads(dry_raw)["status"] == "reconciliation_required"
+
+    wakes.clear()
+    status, raw, _ = await reconcile(
+        json.dumps(
+            {"agent": str(agent), "inbox_id": first, "generation": 0, "dry_run": False}
+        ).encode()
+    )
+    assert status == 200
+    payload = json.loads(raw)
+    assert payload["status"] == "failed" and payload["failure_reason"] == "interrupted"
+    assert payload["dry_run"] is False and payload["session_id"] == "unconfirmed"
+    assert wakes == [agent]
+    with writes.local_turn_transaction(agent, write=False) as (conn, _):
+        assert not provider_writer_pending(conn)
+
+    admitted = await turns.run_next(agent)
+    assert admitted is not None and admitted.inbox_id == second
+    assert admitted.status is HostTurnStatus.COMPLETED
+    assert admitted.result is not None
+    assert await adapter.read_reply(agent, admitted.result) == "reply 1: queued turn after crash"
