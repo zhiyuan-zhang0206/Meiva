@@ -11,7 +11,6 @@ import pytest
 
 from base.host.boundary.options import OptionsError, options
 from cli import main as _main
-from cli.database import open_operator_database
 
 
 @dataclass(frozen=True)
@@ -35,5 +34,4 @@ def test_a_handler_the_namespace_does_not_fit_raises(argv: list[str], unit_home:
             args,
             declared=unit_home,
             producer_factory=_main.operator_producer,
-            open_database=open_operator_database,
         )

@@ -26,9 +26,7 @@ from cli.commands.extensions.external_skill_host.ledger import load_ledger, load
 from cli.commands.extensions.external_skill_host.records import CleanupItem
 from cli.commands.extensions.tests.support import killed_converge as killed
 from cli.commands.extensions.tests.support.source_bindings import PROD_ELSEWHERE
-from cli.database import OperatorDatabaseFactory
 from cli.database.runtime import UserSession
-from cli.database.tests.cli_tests import operator_database as operator_database
 from cli.database.tests.cli_tests import operator_pipeline as operator_pipeline
 from cli.database.tests.command_inputs import command_config_machine as command_config_machine
 from cli.database.tests.command_inputs import command_runtime as command_runtime
@@ -67,7 +65,6 @@ def _ctx(
     repo: Path,
     home: Path,
     *,
-    operator_database: OperatorDatabaseFactory,
     producer: Callable[[], EventPipeline],
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
 ) -> converge_host.ConvergeCtx:
@@ -80,7 +77,6 @@ def _ctx(
         meiva_home=meiva_home,
         roles=None,
         config=config,
-        database_factory=operator_database,
         producer=producer,
         machine=machine,
         helper=refuse_helper,
@@ -119,7 +115,6 @@ def _run(
     repo: Path,
     home: Path,
     *,
-    operator_database: OperatorDatabaseFactory,
     producer: Callable[[], EventPipeline],
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
     skill_names: tuple[str, ...] = (SKILL_NAME,),
@@ -128,7 +123,6 @@ def _run(
         _ctx(
             repo,
             home,
-            operator_database=operator_database,
             producer=producer,
             command_config_machine=command_config_machine,
         ),
@@ -155,7 +149,6 @@ def _temp_entries(skills_root: Path) -> list[Path]:
 def test_absent_client_homes_are_not_created(
     home: Path,
     tmp_path: Path,
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -165,7 +158,6 @@ def test_absent_client_homes_are_not_created(
     _run(
         repo,
         home,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -177,7 +169,6 @@ def test_absent_client_homes_are_not_created(
 def test_present_codex_and_claude_homes_receive_complete_managed_copy(
     home: Path,
     tmp_path: Path,
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -192,7 +183,6 @@ def test_present_codex_and_claude_homes_receive_complete_managed_copy(
     _run(
         repo,
         home,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -217,7 +207,6 @@ def test_present_codex_and_claude_homes_receive_complete_managed_copy(
 def test_second_converge_is_byte_and_timestamp_idempotent(
     home: Path,
     tmp_path: Path,
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -231,7 +220,6 @@ def test_second_converge_is_byte_and_timestamp_idempotent(
         _ctx(
             repo,
             home,
-            operator_database=operator_database,
             producer=operator_pipeline,
             command_config_machine=command_config_machine,
         ),
@@ -245,7 +233,6 @@ def test_second_converge_is_byte_and_timestamp_idempotent(
         _ctx(
             repo,
             home,
-            operator_database=operator_database,
             producer=operator_pipeline,
             command_config_machine=command_config_machine,
         ),
@@ -262,7 +249,6 @@ def test_second_converge_is_byte_and_timestamp_idempotent(
 def test_unmodified_managed_copy_updates_and_removes_only_stale_target_content(
     home: Path,
     tmp_path: Path,
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -275,7 +261,6 @@ def test_unmodified_managed_copy_updates_and_removes_only_stale_target_content(
         _ctx(
             repo,
             home,
-            operator_database=operator_database,
             producer=operator_pipeline,
             command_config_machine=command_config_machine,
         ),
@@ -292,7 +277,6 @@ def test_unmodified_managed_copy_updates_and_removes_only_stale_target_content(
         _ctx(
             repo,
             home,
-            operator_database=operator_database,
             producer=operator_pipeline,
             command_config_machine=command_config_machine,
         ),
@@ -311,7 +295,6 @@ def test_unmanaged_preexisting_target_is_preserved_and_reported(
     home: Path,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -327,7 +310,6 @@ def test_unmanaged_preexisting_target_is_preserved_and_reported(
     _run(
         repo,
         home,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -341,7 +323,6 @@ def test_user_modified_managed_copy_is_preserved_and_reported(
     home: Path,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -354,7 +335,6 @@ def test_user_modified_managed_copy_is_preserved_and_reported(
         _ctx(
             repo,
             home,
-            operator_database=operator_database,
             producer=operator_pipeline,
             command_config_machine=command_config_machine,
         ),
@@ -370,7 +350,6 @@ def test_user_modified_managed_copy_is_preserved_and_reported(
         _ctx(
             repo,
             home,
-            operator_database=operator_database,
             producer=operator_pipeline,
             command_config_machine=command_config_machine,
         ),
@@ -385,7 +364,6 @@ def test_user_modified_managed_copy_is_preserved_and_reported(
 def test_failed_update_restores_previous_copy_and_cleans_only_its_staging_dir(
     home: Path,
     tmp_path: Path,
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -399,7 +377,6 @@ def test_failed_update_restores_previous_copy_and_cleans_only_its_staging_dir(
         _ctx(
             repo,
             home,
-            operator_database=operator_database,
             producer=operator_pipeline,
             command_config_machine=command_config_machine,
         ),
@@ -429,7 +406,6 @@ def test_failed_update_restores_previous_copy_and_cleans_only_its_staging_dir(
         _ctx(
             repo,
             home,
-            operator_database=operator_database,
             producer=operator_pipeline,
             command_config_machine=command_config_machine,
         ),
@@ -444,7 +420,6 @@ def test_failed_update_restores_previous_copy_and_cleans_only_its_staging_dir(
         _ctx(
             repo,
             home,
-            operator_database=operator_database,
             producer=operator_pipeline,
             command_config_machine=command_config_machine,
         ),
@@ -472,7 +447,6 @@ def test_both_operator_skills_install_and_update_independently(
     home: Path,
     tmp_path: Path,
     client: str,
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -485,7 +459,6 @@ def test_both_operator_skills_install_and_update_independently(
     _run(
         repo,
         home,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
         skill_names=_DISTRIBUTED_SKILLS,
@@ -499,7 +472,6 @@ def test_both_operator_skills_install_and_update_independently(
     _run(
         repo,
         home,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
         skill_names=_DISTRIBUTED_SKILLS,
@@ -510,7 +482,6 @@ def test_both_operator_skills_install_and_update_independently(
     _run(
         repo,
         home,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
         skill_names=_DISTRIBUTED_SKILLS,
@@ -526,7 +497,6 @@ def test_both_operator_skills_install_and_update_independently(
 def test_operator_conflict_does_not_block_deployment_update(
     home: Path,
     tmp_path: Path,
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -538,7 +508,6 @@ def test_operator_conflict_does_not_block_deployment_update(
     _run(
         repo,
         home,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
         skill_names=_DISTRIBUTED_SKILLS,
@@ -549,7 +518,6 @@ def test_operator_conflict_does_not_block_deployment_update(
     _run(
         repo,
         home,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
         skill_names=_DISTRIBUTED_SKILLS,
@@ -566,7 +534,6 @@ def test_deployment_publication_crash_is_reported_without_changing_operator(
     home: Path,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -578,7 +545,6 @@ def test_deployment_publication_crash_is_reported_without_changing_operator(
     _run(
         repo,
         home,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -600,7 +566,6 @@ def test_deployment_publication_crash_is_reported_without_changing_operator(
     _run(
         repo,
         home,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
         skill_names=_DISTRIBUTED_SKILLS,
@@ -668,7 +633,6 @@ def test_builtin_guide_installs_with_the_core_update_channel(
 def test_client_homes_are_found_under_the_sessions_user_home(
     home: Path,
     tmp_path: Path,
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -679,7 +643,6 @@ def test_client_homes_are_found_under_the_sessions_user_home(
     ctx = _ctx(
         repo,
         home,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -712,7 +675,6 @@ def _seed_legacy_inline_retained(ledger_path: Path, count: int) -> None:
 def test_large_skill_with_twenty_retained_generations_compacts_and_batches_ledger_writes(
     home: Path,
     tmp_path: Path,
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -725,7 +687,6 @@ def test_large_skill_with_twenty_retained_generations_compacts_and_batches_ledge
     ctx = _ctx(
         repo,
         home,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )

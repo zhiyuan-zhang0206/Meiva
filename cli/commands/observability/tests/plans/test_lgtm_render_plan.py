@@ -25,7 +25,6 @@ from cli.commands.observability.plans.lgtm.urls import (
     alerts_webhook,
     datasource_urls,
     normalize_gateway_base,
-    pg_datasource,
 )
 from cli.commands.observability.url_split import split_url
 
@@ -59,7 +58,6 @@ def values(**changes: str | int) -> NativeRenderValues:
             tempo_retention_hours=168,
             loki_url="http://127.0.0.1:3100",
             prometheus_url="http://127.0.0.1:9090",
-            pg_url="127.0.0.1:5433",
             alerts_webhook_url="http://127.0.0.1:8000/api/alerts",
             alerts_webhook_token=WEBHOOK_TOKEN,
             telemetry_loki_url="http://127.0.0.1:3100",
@@ -159,39 +157,6 @@ def test_a_remote_observatory_is_reached_on_each_services_own_port() -> None:
         loki_url="http://127.0.0.1:3100",
         prometheus_url="http://127.0.0.1:9090",
     ) == ("http://10.0.0.46:3100", "http://10.0.0.46:9090")
-
-
-@pytest.mark.parametrize(
-    ("host", "port", "expected"),
-    [
-        ("127.0.0.1", "5433", "127.0.0.1:5433"),
-        ("db.test", "25432", "db.test:25432"),
-        ("::1", "20027", "[::1]:20027"),
-        ("/run/meiva-test", "20027", "127.0.0.1:20027"),
-        ("db.test", None, "db.test:5432"),
-        (None, None, "127.0.0.1:5432"),
-    ],
-)
-def test_the_pg_datasource_is_the_database_authority_in_tcp_form(
-    host: str | None, port: str | None, expected: str
-) -> None:
-    datasource = pg_datasource(host, port, remote_observatory=False)
-
-    assert datasource.host_port == expected
-    assert datasource.warning is None
-
-
-@pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "::1", "/run/meiva-pg"])
-def test_a_loopback_database_under_a_remote_observatory_warns(host: str) -> None:
-    datasource = pg_datasource(host, "5433", remote_observatory=True)
-
-    assert datasource.warning is not None
-    assert "data-plane db_url" in datasource.warning
-    assert "will dial the Grafana host's own loopback" in datasource.warning
-
-
-def test_a_remote_database_under_a_remote_observatory_does_not_warn() -> None:
-    assert pg_datasource("10.0.0.72", "5433", remote_observatory=True).warning is None
 
 
 def webhook(*, gateway_url: str, port: int, remote: bool, host: str = "10.0.0.10") -> AlertWebhook:

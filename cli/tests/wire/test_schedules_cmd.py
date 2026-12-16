@@ -6,7 +6,6 @@ from pathlib import Path
 
 import pytest
 
-from cli.database.tests.cli_tests import operator_database as operator_database
 from cli.database.tests.command_inputs import command_runtime as command_runtime
 from cli.tests.wire.public_gateway import PublicGateway
 from cli.tests.wire.public_gateway import wire as wire

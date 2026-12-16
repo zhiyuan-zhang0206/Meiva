@@ -6,7 +6,7 @@
 # from the mirror, verifies and extracts the archives, renders the tree, runs the pinned Loki
 # parser (a script the test installs, so it really runs) and writes the credentials. The plan
 # that decides which backends need an archive is tested in `plans/`; these cases prove the shell
-# executes it. The database is the throwaway Postgres the fixtures provision.
+# executes it.
 
 from __future__ import annotations
 
@@ -18,7 +18,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-from base.agents.context.clients import DatabaseFactory
 from base.clock.tests.fakes import system_clock
 from base.host.system.tests.fake_commands import DARWIN_ARM64, LINUX_X86
 from base.native_process.os_platform import Platform
@@ -48,7 +47,6 @@ from cli.commands.observability.tests.observability_inputs import (
     observability,
 )
 from cli.commands.observability.tests.scripted_http import Reply, serve
-from cli.database.tests.cli_tests import operator_database as operator_database
 from cli.database.tests.command_inputs import command_runtime as command_runtime
 
 __all__ = ["lgtm_unit"]
@@ -77,7 +75,6 @@ def ensure(
     services: frozenset[str] = ALL_BACKENDS,
     settings: LgtmSettings | None = None,
     storage_dir: Path | None = None,
-    database: DatabaseFactory,
 ) -> None:
     lgtm_native.ensure_lgtm_native(
         repo,
@@ -85,7 +82,6 @@ def ensure(
         services=services,
         settings=settings or lgtm_settings(),
         storage_dir=storage_dir or unit.native / "data",
-        database_factory=database,
         producer=unit.producer,
         machine=unit.machine,
         host=host_on(host_platform),
@@ -117,15 +113,13 @@ def assert_installed(native: Path, *, tag: str) -> None:
 
 
 def test_a_clean_station_downloads_verifies_installs_and_renders_every_backend(
-    db_url: str,
     lgtm_unit: LgtmUnit,
-    operator_database: DatabaseFactory,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     mirror = Mirror("linux-amd64")
     with serve(mirror.routes()) as served:
         repo = checkout_pinning(lgtm_unit.home / "repo", mirror.pins(served.url))
-        ensure(lgtm_unit, repo, host_platform=LINUX_X86, database=operator_database)
+        ensure(lgtm_unit, repo, host_platform=LINUX_X86)
 
     assert (lgtm_unit.native / "bin/loki").read_bytes() == mirror.loki_script()
     assert_installed(lgtm_unit.native, tag="linux_amd64")
@@ -141,21 +135,21 @@ def test_a_clean_station_downloads_verifies_installs_and_renders_every_backend(
 
 
 def test_backends_already_installed_for_this_platform_are_not_downloaded(
-    db_url: str, lgtm_unit: LgtmUnit, operator_database: DatabaseFactory
+    lgtm_unit: LgtmUnit,
 ) -> None:
     mirror = Mirror("darwin-arm64")
     install_loki_stub(lgtm_unit)
     with serve({}) as served:
         repo = checkout_pinning(lgtm_unit.home / "repo", mirror.pins(served.url))
         lgtm_unit.mark_current("darwin", "arm64", repo=repo)
-        ensure(lgtm_unit, repo, database=operator_database)
+        ensure(lgtm_unit, repo)
 
     assert served.received == []
     assert (lgtm_unit.native / "config/loki.yaml").exists()
 
 
 def test_converge_restores_missing_and_changed_grafana_release_files(
-    db_url: str, lgtm_unit: LgtmUnit, operator_database: DatabaseFactory
+    lgtm_unit: LgtmUnit,
 ) -> None:
     mirror = Mirror("darwin-arm64")
     release = lgtm_unit.native / "grafana-home"
@@ -167,7 +161,7 @@ def test_converge_restores_missing_and_changed_grafana_release_files(
         (lgtm_unit.native / "version-grafana").write_text("13.2.3\n")
         (lgtm_unit.native / "platform-grafana").write_text("darwin_arm64\n")
         for expected_downloads in (1, 2, 3):
-            ensure(lgtm_unit, repo, services=frozenset({"grafana"}), database=operator_database)
+            ensure(lgtm_unit, repo, services=frozenset({"grafana"}))
             assert len(served.received) == expected_downloads
             assert (plugin / "plugin.json").read_bytes() == b"{}"
             assert binary.read_bytes() == b"#!/bin/sh\n"
@@ -184,15 +178,13 @@ def test_converge_restores_missing_and_changed_grafana_release_files(
                 binary.chmod(0o755)
                 binary.write_bytes(b"changed")
                 binary.chmod(0o555)
-        ensure(lgtm_unit, repo, services=frozenset({"grafana"}), database=operator_database)
+        ensure(lgtm_unit, repo, services=frozenset({"grafana"}))
         assert len(served.received) == 3
 
 
 @pytest.mark.parametrize("surviving_release", ["staged", "previous", "published"])
 def test_converge_recovers_interrupted_grafana_install_before_an_unavailable_mirror(
-    db_url: str,
     lgtm_unit: LgtmUnit,
-    operator_database: DatabaseFactory,
     tmp_path: Path,
     surviving_release: str,
 ) -> None:
@@ -202,7 +194,7 @@ def test_converge_recovers_interrupted_grafana_install_before_an_unavailable_mir
     release = native / "grafana-home"
     with serve(mirror.routes("/grafana.tar.gz")) as served:
         repo = checkout_pinning(tmp_path / "online", mirror.pins(served.url))
-        ensure(lgtm_unit, repo, services=services, database=operator_database)
+        ensure(lgtm_unit, repo, services=services)
 
     staged = native / "meiva-lgtm-tree-interrupted"
     previous = native / "meiva-lgtm-previous-interrupted"
@@ -220,8 +212,8 @@ def test_converge_recovers_interrupted_grafana_install_before_an_unavailable_mir
 
     with serve({}, otherwise=Reply(status=503)) as unavailable:
         repo = checkout_pinning(tmp_path / "offline", mirror.pins(unavailable.url))
-        ensure(lgtm_unit, repo, services=services, database=operator_database)
-        ensure(lgtm_unit, repo, services=services, database=operator_database)
+        ensure(lgtm_unit, repo, services=services)
+        ensure(lgtm_unit, repo, services=services)
 
     assert not unavailable.received
     assert release.stat().st_ino == expected_inode
@@ -232,34 +224,34 @@ def test_converge_recovers_interrupted_grafana_install_before_an_unavailable_mir
 
 
 def test_only_the_backend_with_a_stale_marker_is_downloaded_again(
-    db_url: str, lgtm_unit: LgtmUnit, operator_database: DatabaseFactory
+    lgtm_unit: LgtmUnit,
 ) -> None:
     mirror = Mirror("darwin-arm64")
     with serve(mirror.routes("/loki.zip")) as served:
         repo = checkout_pinning(lgtm_unit.home / "repo", mirror.pins(served.url))
         lgtm_unit.mark_current("darwin", "arm64", repo=repo)
         (lgtm_unit.native / "version-loki").write_text("old\n", encoding="utf-8")
-        ensure(lgtm_unit, repo, database=operator_database)
+        ensure(lgtm_unit, repo)
 
     assert [request.path for request in served.received] == ["/loki.zip"]
     assert (lgtm_unit.native / "version-loki").read_text(encoding="utf-8") == "3.7.6\n"
 
 
 def test_versions_installed_for_another_platform_are_downloaded_again(
-    db_url: str, lgtm_unit: LgtmUnit, operator_database: DatabaseFactory
+    lgtm_unit: LgtmUnit,
 ) -> None:
     mirror = Mirror("linux-amd64")
     lgtm_unit.mark_current("darwin", "arm64")
     with serve(mirror.routes()) as served:
         repo = checkout_pinning(lgtm_unit.home / "repo", mirror.pins(served.url))
-        ensure(lgtm_unit, repo, host_platform=LINUX_X86, database=operator_database)
+        ensure(lgtm_unit, repo, host_platform=LINUX_X86)
 
     assert len(served.received) == 4
     assert (lgtm_unit.native / "platform-loki").read_text(encoding="utf-8") == "linux_amd64\n"
 
 
 def test_only_the_selected_backend_is_downloaded_and_its_siblings_are_left_alone(
-    db_url: str, lgtm_unit: LgtmUnit, operator_database: DatabaseFactory
+    lgtm_unit: LgtmUnit,
 ) -> None:
     mirror = Mirror("darwin-arm64")
     with serve(mirror.routes("/prometheus.tar.gz")) as served:
@@ -269,7 +261,6 @@ def test_only_the_selected_backend_is_downloaded_and_its_siblings_are_left_alone
             repo,
             services=frozenset({"prometheus"}),
             settings=lgtm_settings(credentials=GrafanaCredentials("never-rendered")),
-            database=operator_database,
         )
 
     assert [request.path for request in served.received] == ["/prometheus.tar.gz"]
@@ -279,31 +270,30 @@ def test_only_the_selected_backend_is_downloaded_and_its_siblings_are_left_alone
 
 
 def test_a_selection_naming_no_backend_or_a_foreign_service_is_refused(
-    lgtm_unit: LgtmUnit, operator_database: DatabaseFactory
+    lgtm_unit: LgtmUnit,
 ) -> None:
     for services in (frozenset[str](), frozenset({"unmanaged"})):
         with pytest.raises(ValueError, match="selected backend names"):
-            ensure(lgtm_unit, REPO_ROOT, services=services, database=operator_database)
+            ensure(lgtm_unit, REPO_ROOT, services=services)
 
     assert not lgtm_unit.home.exists()
 
 
 def test_a_platform_without_pinned_binaries_is_refused_before_anything_is_written(
-    lgtm_unit: LgtmUnit, operator_database: DatabaseFactory
+    lgtm_unit: LgtmUnit,
 ) -> None:
     with pytest.raises(RuntimeError, match="no pinned binaries for this platform"):
         ensure(
             lgtm_unit,
             REPO_ROOT,
             host_platform=Platform("linux", "aarch64", "/usr/bin/python3"),
-            database=operator_database,
         )
 
     assert not lgtm_unit.home.exists()
 
 
 def test_a_grafana_password_is_written_owner_only_with_grafana(
-    db_url: str, lgtm_unit: LgtmUnit, operator_database: DatabaseFactory
+    lgtm_unit: LgtmUnit,
 ) -> None:
     lgtm_unit.mark_current("darwin", "arm64")
     install_loki_stub(lgtm_unit)
@@ -312,7 +302,6 @@ def test_a_grafana_password_is_written_owner_only_with_grafana(
         lgtm_unit,
         REPO_ROOT,
         settings=lgtm_settings(credentials=GrafanaCredentials("fake-key-for-test")),
-        database=operator_database,
     )
 
     credential = lgtm_unit.native / "grafana/admin_password"
@@ -321,26 +310,24 @@ def test_a_grafana_password_is_written_owner_only_with_grafana(
 
 
 def test_a_loki_config_the_pinned_parser_rejects_blocks_preparation(
-    db_url: str, lgtm_unit: LgtmUnit, operator_database: DatabaseFactory
+    lgtm_unit: LgtmUnit,
 ) -> None:
     lgtm_unit.mark_current("darwin", "arm64")
     install_loki_stub(lgtm_unit, exit_code=1)
 
     with pytest.raises(RuntimeError, match="Loki config verification failed: unknown config field"):
-        ensure(lgtm_unit, REPO_ROOT, database=operator_database)
+        ensure(lgtm_unit, REPO_ROOT)
 
 
 def test_the_configured_storage_volume_holds_the_observation_data_and_the_home_none(
-    db_url: str,
     lgtm_unit: LgtmUnit,
-    operator_database: DatabaseFactory,
     tmp_path: Path,
 ) -> None:
     lgtm_unit.mark_current("darwin", "arm64")
     install_loki_stub(lgtm_unit)
     storage = tmp_path / "obs-data"
 
-    ensure(lgtm_unit, REPO_ROOT, storage_dir=storage, database=operator_database)
+    ensure(lgtm_unit, REPO_ROOT, storage_dir=storage)
 
     assert (storage / "loki").is_dir()
     assert (storage / "prom").is_dir()
@@ -657,12 +644,12 @@ def test_another_users_home_in_the_storage_root_is_refused(tmp_path: Path) -> No
 
 
 def test_converge_removes_retired_generated_bot_credentials(
-    db_url: str, lgtm_unit: LgtmUnit, operator_database: DatabaseFactory
+    lgtm_unit: LgtmUnit,
 ) -> None:
     lgtm_unit.mark_current("darwin", "arm64")
     install_loki_stub(lgtm_unit)
     retired = lgtm_unit.native / "grafana/telegram.env"
     retired.parent.mkdir(parents=True, exist_ok=True)
     retired.write_text("retired-test-value\n")
-    ensure(lgtm_unit, REPO_ROOT, database=operator_database)
+    ensure(lgtm_unit, REPO_ROOT)
     assert not retired.exists()

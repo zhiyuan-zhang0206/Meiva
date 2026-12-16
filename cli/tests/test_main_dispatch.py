@@ -30,7 +30,7 @@ from cli.commands.agents import parsers as _agents
 from cli.commands.extensions.parsers import mcp as _mcp
 from cli.commands.extensions.parsers import plugins as _plugins
 from cli.commands.observability.tests.gateway_server import Reply, serving
-from cli.database import OperatorEventPipeline, open_operator_database
+from cli.database import OperatorEventPipeline
 from cli.database.runtime import CommandRuntime
 from cli.database.tests.command_inputs import command_runtime as command_runtime
 from cli.parsers import build_parser
@@ -175,7 +175,6 @@ def test_dispatch_invokes_per_subcommand_handler(
             otlp_endpoint=command.otlp_endpoint,
             rng=command.rng,
         ),
-        open_database=open_operator_database,
     )
     assert rc == 42
     assert captured["args"] is args
@@ -369,7 +368,6 @@ def test_the_entry_resolves_a_symlinked_home_once_for_the_runtime_and_the_produc
             args,
             declared=declared,
             producer_factory=_main.operator_producer,
-            open_database=open_operator_database,
         )
         == 0
     )
@@ -399,7 +397,6 @@ def test_settings_load_failure_prints_env_template(
         args,
         declared=tmp_path,
         producer_factory=_main.operator_producer,
-        open_database=open_operator_database,
     )
     captured = capsys.readouterr()
     assert rc == 1
@@ -469,9 +466,9 @@ def test_command_import_boundary_is_settings_free(entry: str, tmp_path: Path) ->
     assert result.returncode == 0, result.stderr
 
 
-def test_help_keeps_service_database_admission_unchanged(
+def test_help_exits_without_loading_the_configuration_chain(
     tmp_path: Path,
 ) -> None:
-    """Help preserves the service database gate and the operator handle's admission."""
+    """Help exits before the configuration chain is imported."""
     result = _run_isolated_program("help_admission", tmp_path)
     assert result.returncode == 0, result.stderr

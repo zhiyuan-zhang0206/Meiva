@@ -13,7 +13,6 @@ from cli.commands.management import schedule_verify_checks
 from cli.commands.management import schedules_verify as _verify
 from cli.commands.management.schedules_verify import CheckFile
 from cli.commands.management.sweep_outcome import StoredSchedule
-from cli.database.tests.cli_tests import operator_database as operator_database
 from cli.database.tests.cli_tests import operator_pipeline as operator_pipeline
 from cli.database.tests.command_inputs import command_runtime as command_runtime
 

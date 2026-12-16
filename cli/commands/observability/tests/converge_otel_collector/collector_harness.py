@@ -17,7 +17,6 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from http.client import HTTPResponse
 from pathlib import Path
-from typing import NoReturn
 
 import pytest
 import yaml
@@ -53,7 +52,6 @@ __all__ = [
     "collector_unit",
     "config_of",
     "mapping_at",
-    "never_dialed",
     "sequence_at",
     "value_at",
 ]
@@ -124,12 +122,6 @@ def sequence_at(value: object, *path: str | int) -> list[object]:
     found = value_at(value, *path)
     assert is_object_list(found), f"no sequence at {path!r}"
     return found
-
-
-# meiva:note
-# A database factory for a render that must not consult the database.
-def never_dialed() -> NoReturn:
-    raise AssertionError("this render must not open the database")
 
 
 def never_produced() -> EventPipeline:
@@ -253,7 +245,6 @@ class CollectorUnit:
             roles=roles,
             config=self.runtime.config,
             machine=self.machine,
-            database_factory=never_dialed,
             producer=never_produced,
             helper=self.runtime.helper,
             host=self.runtime.host,

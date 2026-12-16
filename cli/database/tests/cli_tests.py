@@ -15,32 +15,13 @@ from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import as_machine as as_machine
 from base.paths import meiva_home
 from base.sessions.pty.tests.pty_reaper import pty_reaper as pty_reaper
-from cli.database import (
-    OperatorDatabaseFactory,
-    OperatorEventPipeline,
-    open_operator_database,
-    operator_database_factory,
-    operator_event_pipeline,
-)
+from cli.database import OperatorEventPipeline, operator_event_pipeline
 from cli.database.runtime import CommandRuntime
 from cli.database.tests.command_inputs import command_runtime as command_runtime
 
 
 @pytest.fixture
-def operator_database(command_runtime: CommandRuntime) -> OperatorDatabaseFactory:
-    """Borrow one real operator factory for this case's explicit CLI inputs."""
-    return operator_database_factory(
-        local_host=command_runtime.machine.host,
-        home=command_runtime.home,
-        open_database=open_operator_database,
-    )
-
-
-@pytest.fixture
-def operator_pipeline(
-    operator_database: OperatorDatabaseFactory,
-    command_runtime: CommandRuntime,
-) -> Generator[OperatorEventPipeline]:
+def operator_pipeline(command_runtime: CommandRuntime) -> Generator[OperatorEventPipeline]:
     """Borrow one lazy writer for the same command's work and reporter inputs."""
     producer = operator_event_pipeline(
         machine=command_runtime.machine,

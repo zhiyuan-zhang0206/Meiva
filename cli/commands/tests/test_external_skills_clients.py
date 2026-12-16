@@ -5,7 +5,6 @@ import os
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -15,7 +14,6 @@ from base.host.system.tests.fake_commands import fake_host
 from base.telemetry import EventPipeline
 from cli.commands.converge.tests.external_skills import skill_ctx
 from cli.commands.extensions import external_skills as bridge
-from cli.database.tests.cli_tests import operator_database as operator_database
 from cli.database.tests.cli_tests import operator_pipeline as operator_pipeline
 from cli.database.tests.command_inputs import command_config_machine as command_config_machine
 from cli.database.tests.command_inputs import command_runtime as command_runtime
@@ -57,14 +55,12 @@ def _ctx(
     repo: Path,
     tmp_path: Path,
     *,
-    operator_database: Callable[[], Any],
     producer: Callable[[], EventPipeline],
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
 ):
     return skill_ctx(
         repo,
         tmp_path,
-        operator_database=operator_database,
         producer=producer,
         command_config_machine=command_config_machine,
     )
@@ -75,7 +71,6 @@ def _run(
     home: Path,
     tmp_path: Path,
     *,
-    operator_database: Callable[[], Any],
     producer: Callable[[], EventPipeline],
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
 ) -> None:
@@ -83,7 +78,6 @@ def _run(
         _ctx(
             repo,
             tmp_path,
-            operator_database=operator_database,
             producer=producer,
             command_config_machine=command_config_machine,
         ),
@@ -106,7 +100,6 @@ def _snapshot(root: Path) -> dict[str, tuple[str, bytes]]:
 
 def test_every_present_client_receives_both_skills(
     tmp_path: Path,
-    operator_database: Callable[[], Any],
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -121,7 +114,6 @@ def test_every_present_client_receives_both_skills(
         repo,
         home,
         tmp_path,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -145,7 +137,6 @@ def test_every_present_client_receives_both_skills(
 
 def test_absent_homes_and_absent_programs_leave_no_directory(
     tmp_path: Path,
-    operator_database: Callable[[], Any],
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -157,7 +148,6 @@ def test_absent_homes_and_absent_programs_leave_no_directory(
         repo,
         home,
         tmp_path,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -168,7 +158,6 @@ def test_absent_homes_and_absent_programs_leave_no_directory(
 
 def test_installed_program_without_home_publishes_and_creates_only_that_home(
     tmp_path: Path,
-    operator_database: Callable[[], Any],
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -178,7 +167,6 @@ def test_installed_program_without_home_publishes_and_creates_only_that_home(
     context = _ctx(
         repo,
         tmp_path,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -196,7 +184,6 @@ def test_installed_program_without_home_publishes_and_creates_only_that_home(
 
 def test_program_only_presence_creates_a_nested_home_with_its_parents(
     tmp_path: Path,
-    operator_database: Callable[[], Any],
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -206,7 +193,6 @@ def test_program_only_presence_creates_a_nested_home_with_its_parents(
     context = _ctx(
         repo,
         tmp_path,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -225,7 +211,6 @@ def test_program_only_presence_creates_a_nested_home_with_its_parents(
 # account writes no ledger and publishes no skill (it warns and returns instead).
 def test_a_ledger_root_belongs_to_the_converge_that_makes_it(
     tmp_path: Path,
-    operator_database: Callable[[], Any],
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -236,7 +221,6 @@ def test_a_ledger_root_belongs_to_the_converge_that_makes_it(
     context = _ctx(
         repo,
         tmp_path,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -250,7 +234,6 @@ def test_a_ledger_root_belongs_to_the_converge_that_makes_it(
 
 def test_second_converge_is_byte_and_timestamp_idempotent_for_new_clients(
     tmp_path: Path,
-    operator_database: Callable[[], Any],
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -262,7 +245,6 @@ def test_second_converge_is_byte_and_timestamp_idempotent_for_new_clients(
     context = _ctx(
         repo,
         tmp_path,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -293,7 +275,6 @@ def test_second_converge_is_byte_and_timestamp_idempotent_for_new_clients(
 def test_unmanaged_target_in_one_client_is_preserved_and_its_other_skill_still_publishes(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
-    operator_database: Callable[[], Any],
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -310,7 +291,6 @@ def test_unmanaged_target_in_one_client_is_preserved_and_its_other_skill_still_p
         repo,
         home,
         tmp_path,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -328,7 +308,6 @@ def test_unmanaged_target_in_one_client_is_preserved_and_its_other_skill_still_p
 
 def test_generation_shaped_residue_in_a_new_client_is_never_adopted(
     tmp_path: Path,
-    operator_database: Callable[[], Any],
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -343,7 +322,6 @@ def test_generation_shaped_residue_in_a_new_client_is_never_adopted(
         repo,
         home,
         tmp_path,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )

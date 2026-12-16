@@ -3,9 +3,8 @@
 #
 # Two-state on MEIVA_OBSERVABILITY_URL: empty keeps every consumer on its loopback endpoint,
 # non-empty points the Loki and Prometheus datasources and the alert webhook at the remote
-# observatory station. The PG datasource never follows the observatory: it is the cluster's own
-# database and stays on the data plane. The shell in `lgtm_native.py` reads the settings, the
-# database and the machine; these functions only write the URLs and say what to warn about.
+# observatory station. The shell in `lgtm_native.py` reads the settings and the machine; these
+# functions only write the URLs and say what to warn about.
 
 from __future__ import annotations
 
@@ -16,14 +15,10 @@ from cli.commands.observability.plans.url_parts import UrlParts
 
 __all__ = [
     "AlertWebhook",
-    "PgDatasource",
     "alerts_webhook",
     "datasource_urls",
     "normalize_gateway_base",
-    "pg_datasource",
 ]
-
-_LOCAL_PG_HOSTS = ("127.0.0.1", "localhost", "::1")
 
 
 # meiva:note
@@ -35,36 +30,6 @@ def datasource_urls(
     if observatory_base:
         return f"{observatory_base}:3100", f"{observatory_base}:9090"
     return loki_url.rstrip("/"), prometheus_url.rstrip("/")
-
-
-# meiva:note
-# The PG datasource authority and the warning to print, if any.
-@dataclass(frozen=True)
-class PgDatasource:
-    host_port: str
-    warning: str | None
-
-
-# meiva:note
-# The cluster's own Postgres `host:port` for the Grafana SQL datasource.
-#
-# `host` and `port` are what libpq parsing of the direct database URL gave (None when absent).
-# A Unix socket directory has no TCP form, so Grafana uses the local TCP listener. A database URL
-# that still names loopback under a remote observatory renders a loopback datasource, which is
-# only correct when Grafana runs on the Postgres host itself, so it warns.
-def pg_datasource(host: str | None, port: str | None, *, remote_observatory: bool) -> PgDatasource:
-    resolved_host = host or "127.0.0.1"
-    if resolved_host.startswith("/"):
-        resolved_host = "127.0.0.1"
-    warning = None
-    if remote_observatory and resolved_host in _LOCAL_PG_HOSTS:
-        warning = (
-            "lgtm native: MEIVA_OBSERVABILITY_URL is set but the data-plane db_url "
-            f"still names {resolved_host} — the rendered PG datasource will dial the "
-            "Grafana host's own loopback; point db_url at the cluster's "
-            "data-plane host for a remote observatory."
-        )
-    return PgDatasource(host_port(resolved_host, port or "5432"), warning)
 
 
 # meiva:note

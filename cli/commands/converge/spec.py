@@ -12,7 +12,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from base.agents.context.clients import DatabaseFactory
 from base.clock import Clock, Timers
 from base.cluster.machine import MachineIdentityReader, MachineRole, MachineRoles
 from base.config import ConfigBoot
@@ -39,7 +38,6 @@ class ConvergeCtx:
     roles: MachineRoles | None  # None = unit not configured yet (fresh install)
     config: ConfigBoot
     machine: MachineIdentityReader
-    database_factory: DatabaseFactory
     producer: Callable[[], EventPipeline]
     # The permissions-helper factory, or None on a platform that has no helper (Linux). None
     # never means "skip the helper": a platform that has one always carries it, and a step that

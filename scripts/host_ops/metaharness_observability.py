@@ -385,7 +385,6 @@ def render_lgtm_configs(spec: RenderSpec, *, dry_run: bool = False) -> RenderedL
         tempo_retention_hours=168,
         loki_url=f"http://{dial_host}:{spec.loki_port}",
         prometheus_url=f"http://{dial_host}:{spec.prometheus_port}",
-        pg_url="",
         alerts_webhook_url="",
         alerts_webhook_token="",
         telemetry_loki_url=f"http://{dial_host}:{spec.loki_port}",

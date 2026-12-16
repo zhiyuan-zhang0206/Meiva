@@ -22,7 +22,6 @@ from typing import TypeGuard, assert_never
 import yaml
 from dotenv import dotenv_values
 
-from base.agents.context.clients import DatabaseFactory
 from base.cluster.machine import MachineIdentityReader
 from base.host.boundary.process import stderr_text
 from base.host.boundary.untyped import object_of
@@ -104,7 +103,6 @@ from cli.commands.observability.plans.lgtm.urls import (
     alerts_webhook,
     datasource_urls,
     normalize_gateway_base,
-    pg_datasource,
 )
 from cli.commands.observability.url_split import split_url
 
@@ -427,14 +425,11 @@ def _render_warnings(settings: LgtmSettings, *, render_tempo: bool) -> tuple[str
 
 
 # meiva:note
-# The datasource and webhook URLs Grafana's provisioning reads, resolved from the settings, the
-# machine and the cluster's direct database URL; the stderr notices they raise are printed here.
-#
-# libpq's parser is imported where it is used: the converge step table imports this module on
-# every CLI start, and only a station render needs it.
+# The datasource and webhook URLs Grafana's provisioning reads, resolved from the settings and the
+# machine; the stderr notice the webhook raises is printed here.
 def _grafana_endpoints(
-    settings: LgtmSettings, *, direct_db_url: str, machine: MachineIdentityReader
-) -> tuple[str, str, str, str]:
+    settings: LgtmSettings, *, machine: MachineIdentityReader
+) -> tuple[str, str, str]:
     obs = settings.observability
     base = validated_observability_base(obs.observability_url)
     loki_url, prometheus_url = datasource_urls(
@@ -442,20 +437,10 @@ def _grafana_endpoints(
         loki_url=obs.telemetry_loki_url,
         prometheus_url=obs.telemetry_prometheus_url,
     )
-    from psycopg.conninfo import conninfo_to_dict
-
-    connection = conninfo_to_dict(direct_db_url)
-    pg = pg_datasource(
-        str(connection["host"]) if connection.get("host") else None,
-        str(connection["port"]) if connection.get("port") else None,
-        remote_observatory=bool(base),
-    )
-    if pg.warning is not None:
-        print(pg.warning, file=sys.stderr)
     webhook = _grafana_webhook(settings, machine)
     if webhook.notice is not None:
         print(webhook.notice, file=sys.stderr)
-    return loki_url, prometheus_url, pg.host_port, webhook.url
+    return loki_url, prometheus_url, webhook.url
 
 
 def _grafana_webhook(settings: LgtmSettings, machine: MachineIdentityReader) -> AlertWebhook:
@@ -482,9 +467,7 @@ def _station_alert_contact(
 # meiva:note
 # Render the native templates from this checkout and the settings into `native_dir`.
 #
-# `direct_db_url` is the cluster's own Postgres URL (the Grafana SQL datasource derives its
-# `host:port` from it, never its credentials) and `dashboard` the outcome of the `meiva-ops`
-# render; both are effects the caller already performed. Grafana provisioning is converge-rendered
+# `dashboard` is the outcome of the `meiva-ops` render, an effect the caller already performed. Grafana provisioning is converge-rendered
 # (`datasources.yml` and `contact.yml` carry settings-baked URLs); Grafana reads the rendered tree,
 # never the source checkout. The Loki config is checked against the deploy invariants before any
 # file is written.
@@ -495,7 +478,6 @@ def render_configs(
     *,
     settings: LgtmSettings,
     storage_dir: Path,
-    direct_db_url: str,
     dashboard: DashboardOutcome,
     producer: Callable[[], EventPipeline],
     machine: MachineIdentityReader,
@@ -524,9 +506,7 @@ def render_configs(
             "MEIVA_LGTM_GRAFANA_PORT": str(obs.lgtm_grafana_port),
         },
     )
-    loki_url, prometheus_url, pg_url, webhook_url = _grafana_endpoints(
-        settings, direct_db_url=direct_db_url, machine=machine
-    )
+    loki_url, prometheus_url, webhook_url = _grafana_endpoints(settings, machine=machine)
     tempo = (
         TempoListeners.from_urls(
             query_url=tempo_query_url,
@@ -548,7 +528,6 @@ def render_configs(
         tempo_retention_hours=obs.lgtm_tempo_retention_hours,
         loki_url=loki_url,
         prometheus_url=prometheus_url,
-        pg_url=pg_url,
         alerts_webhook_url=webhook_url,
         alerts_webhook_token=settings.credentials.webhook_token,
         telemetry_loki_url=obs.telemetry_loki_url,
@@ -679,8 +658,8 @@ def _ensure_assets(
 # Prepare the selected pinned binaries and config; lifecycle belongs to meiva-root.
 #
 # `storage_dir` is the retained observation data volume, resolved by the composition root from
-# `MEIVA_LGTM_STORAGE_DIR`. The cluster's database URL and the dashboard render are read here
-# once and handed to the renderer as values.
+# `MEIVA_LGTM_STORAGE_DIR`. The dashboard render is run here once and handed to the renderer
+# as a value.
 def ensure_lgtm_native(
     repo: Path,
     meiva_home: Path,
@@ -688,7 +667,6 @@ def ensure_lgtm_native(
     services: frozenset[str],
     settings: LgtmSettings,
     storage_dir: Path,
-    database_factory: DatabaseFactory,
     producer: Callable[[], EventPipeline],
     machine: MachineIdentityReader,
     host: Host,
@@ -715,7 +693,6 @@ def ensure_lgtm_native(
             meiva_home,
             settings=settings,
             storage_dir=storage_dir,
-            direct_db_url=database_factory().direct_resolution().url,
             dashboard=render_dashboard(scratch=scratch),
             producer=producer,
             machine=machine,
@@ -779,7 +756,6 @@ def ensure_lgtm_native_step(ctx: ConvergeCtx) -> None:
         services=selected,
         settings=settings,
         storage_dir=storage_dir,
-        database_factory=ctx.database_factory,
         producer=ctx.producer,
         machine=ctx.machine,
         host=ctx.host,

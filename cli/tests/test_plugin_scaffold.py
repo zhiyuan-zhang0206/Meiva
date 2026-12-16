@@ -14,7 +14,6 @@ from base.paths.tests.homes import point_home
 from cli.commands.extensions import memory
 from cli.commands.extensions.memory import run_plugin_scaffolds, scaffold_facts
 from cli.database.runtime import CommandRuntime
-from cli.database.tests.cli_tests import operator_database as operator_database
 from cli.database.tests.cli_tests import operator_pipeline as operator_pipeline
 from cli.database.tests.command_inputs import command_runtime as command_runtime
 

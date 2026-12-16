@@ -33,9 +33,7 @@ from cli.commands.extensions.external_skill_host.records import (
     Transaction,
 )
 from cli.commands.extensions.tests.support import killed_converge as killed
-from cli.database import OperatorDatabaseFactory
 from cli.database.runtime import UserSession
-from cli.database.tests.cli_tests import operator_database as operator_database
 from cli.database.tests.cli_tests import operator_pipeline as operator_pipeline
 from cli.database.tests.command_inputs import command_config_machine as command_config_machine
 from cli.database.tests.command_inputs import command_runtime as command_runtime
@@ -51,7 +49,6 @@ def _converge(ctx: ConvergeCtx, *, host_home: Path | None = None) -> None:
 def _world(
     tmp_path: Path,
     *,
-    operator_database: OperatorDatabaseFactory,
     producer: Callable[[], EventPipeline],
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
 ) -> tuple[Path, Path, ConvergeCtx]:
@@ -74,7 +71,6 @@ def _world(
             meiva_home=meiva_home,
             roles=None,
             config=config,
-            database_factory=operator_database,
             producer=producer,
             machine=machine,
             helper=refuse_helper,
@@ -148,14 +144,12 @@ def _site(context: ConvergeCtx, client: Path, source: Path) -> killed.Site:
 def test_interrupted_stage_publication_is_reported_and_never_resumed(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
 ) -> None:
     source, client, context = _world(
         tmp_path,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -190,14 +184,12 @@ def test_interrupted_stage_publication_is_reported_and_never_resumed(
 def test_interrupted_target_claim_is_reported_and_leaves_a_late_target_alone(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
 ) -> None:
     source, client, context = _world(
         tmp_path,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -257,14 +249,12 @@ def _v2_live_with_garbage_queued(
 # touched, and once the tampering is undone the next converge finishes the cleanup.
 def test_cleanup_root_claim_restores_tree_modified_before_private_isolation(
     tmp_path: Path,
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
 ) -> None:
     source, client, context = _world(
         tmp_path,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -302,14 +292,12 @@ def test_cleanup_root_claim_restores_tree_modified_before_private_isolation(
 # settles the claim from what is on disk and finishes the cleanup.
 def test_restart_reconciles_cleanup_claim_before_post_write(
     tmp_path: Path,
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
 ) -> None:
     source, client, context = _world(
         tmp_path,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -363,14 +351,12 @@ def _claim_of(item: CleanupItem, path: str) -> Claim:
 # nothing: the claim is retained as it is.
 def test_restart_does_not_adopt_ambiguous_per_file_claim(
     tmp_path: Path,
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
 ) -> None:
     source, client, context = _world(
         tmp_path,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -399,14 +385,12 @@ def test_restart_does_not_adopt_ambiguous_per_file_claim(
 # left where it was.
 def test_preexisting_per_file_quarantine_is_preserved_without_adoption(
     tmp_path: Path,
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
 ) -> None:
     source, client, context = _world(
         tmp_path,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -433,14 +417,12 @@ def test_preexisting_per_file_quarantine_is_preserved_without_adoption(
 # is read-only, so the file in it cannot be renamed; the file beside it is claimed and verified.
 def test_per_file_claim_failure_is_terminal_after_private_root_claim(
     tmp_path: Path,
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
 ) -> None:
     source, client, context = _world(
         tmp_path,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -509,14 +491,12 @@ def test_cleanup_never_unlinks_a_verified_residue_by_pathname(tmp_path: Path) ->
 # left in place, the file outside keeps its content and mode, and later converges do not revisit it.
 def test_converge_terminally_records_post_verification_replacement(
     tmp_path: Path,
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
 ) -> None:
     source, client, context = _world(
         tmp_path,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -557,7 +537,6 @@ def test_linked_external_roots_are_rejected_without_following(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     linked_component: str,
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -578,7 +557,6 @@ def test_linked_external_roots_are_rejected_without_following(
         skill_ctx(
             repo,
             tmp_path,
-            operator_database=operator_database,
             producer=operator_pipeline,
             command_config_machine=command_config_machine,
         ),
@@ -592,7 +570,6 @@ def test_linked_external_roots_are_rejected_without_following(
 def test_linked_host_home_is_rejected_without_inspection(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -608,7 +585,6 @@ def test_linked_host_home_is_rejected_without_inspection(
         skill_ctx(
             repo,
             tmp_path,
-            operator_database=operator_database,
             producer=operator_pipeline,
             command_config_machine=command_config_machine,
         ),
@@ -622,7 +598,6 @@ def test_linked_host_home_is_rejected_without_inspection(
 def test_source_tree_link_is_fatal_before_copy(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -638,7 +613,6 @@ def test_source_tree_link_is_fatal_before_copy(
             skill_ctx(
                 repo,
                 tmp_path,
-                operator_database=operator_database,
                 producer=operator_pipeline,
                 command_config_machine=command_config_machine,
             ),
@@ -650,7 +624,6 @@ def test_source_tree_link_is_fatal_before_copy(
 
 def test_source_path_component_link_is_fatal_before_copy(
     tmp_path: Path,
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -669,7 +642,6 @@ def test_source_path_component_link_is_fatal_before_copy(
             skill_ctx(
                 repo,
                 tmp_path,
-                operator_database=operator_database,
                 producer=operator_pipeline,
                 command_config_machine=command_config_machine,
             ),
@@ -684,7 +656,6 @@ def test_source_path_component_link_is_fatal_before_copy(
 # ledger directory and stays there, content intact, instead of being unlinked by pathname.
 def test_cleanup_retains_private_residue_without_path_unlink(
     tmp_path: Path,
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -695,7 +666,6 @@ def test_cleanup_retains_private_residue_without_path_unlink(
     context = skill_ctx(
         repo,
         tmp_path,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
