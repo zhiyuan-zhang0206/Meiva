@@ -32,7 +32,6 @@ _EXPECTED_SESSIONS = {
     "pty-sessions",
     "computer-mcp",
     "otel-collector",
-    "agent-host",
     "loki",
     "prometheus",
     "tempo",
@@ -94,12 +93,6 @@ def test_daemon_probe_url_follows_health_port(entry_port_roster: dict[str, objec
     indexer = entry_port_roster["memory_indexer_curl_url"]
     assert isinstance(indexer, str)
     assert "18003" in indexer
-
-
-def test_agent_host_probe_follows_health_port(entry_port_roster: dict[str, object]) -> None:
-    agent_host = entry_port_roster["agent_host_curl_url"]
-    assert isinstance(agent_host, str)
-    assert "18106" in agent_host
 
 
 def test_memory_search_tcp_port_follows_settings(entry_port_roster: dict[str, object]) -> None:

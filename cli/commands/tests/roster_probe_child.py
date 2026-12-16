@@ -18,7 +18,6 @@ def main() -> None:
     report = {
         "sessions": sorted(by_session),
         "memory_indexer_curl_url": by_session["memory-indexer"].curl_url,
-        "agent_host_curl_url": by_session["agent-host"].curl_url,
         "memory_search_tcp_port": by_session["memory-search"].tcp_port,
         "gate_curl_url": by_session["gate"].curl_url,
         "frontend_curl_url": by_session["frontend"].curl_url,
