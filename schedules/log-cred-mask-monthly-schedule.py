@@ -15,7 +15,7 @@
 # post>0 => 1, tool error => 2) and a green run stays silent. A declarative cron runs one sweep;
 # `--once` runs one sweep now and `--no-notify` silences the red path for self-tests.
 #
-# This file is the repository template; `meiva schedules provision` writes its text into the stored
+# This file is the repository template; built-in provisioning writes its text into the stored
 # row, and the runner materializes that copy into the schedule's own directory.
 # meiva:link schedules/README.md
 

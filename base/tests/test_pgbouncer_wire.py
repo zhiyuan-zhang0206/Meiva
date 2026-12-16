@@ -26,8 +26,6 @@ from base.deploy.tests.pgbouncer import (
 )
 from base.host.exit_codes import hard_exit
 from base.sessions.tests.poll_until import poll_until_async
-from cli.database import OperatorDatabaseFactory
-from tests.path_scoped.cli_tests import operator_database as operator_database
 
 pytestmark = pytest.mark.skipif(
     not pgbouncer_available(), reason="pgbouncer not installed (brew/apt install pgbouncer)"
@@ -124,27 +122,6 @@ def test_write_transaction_overrides_a_read_only_default_on_connect(
         with psycopg.connect(pg_url) as verify:
             row = verify.execute("SELECT home FROM machine_units").fetchone()
         assert row is not None and row[0] == "/h1"
-
-
-def test_schedule_provision_overrides_a_read_only_default(
-    postgres_access: None,
-    operator_database: OperatorDatabaseFactory,
-    *,
-    machine_identity: MachineIdentityReader,
-    throwaway_config: ThrowawayConfig,
-) -> None:
-    from cli.commands.management.schedules import cmd_schedules_provision
-
-    with (
-        postgres(config=throwaway_config, machine_name=machine_identity.name) as pg_url,
-        _read_only_default_pooler(pg_url) as pooled,
-    ):
-        operator_database.adopt_login(pooled)
-        assert cmd_schedules_provision(database_factory=operator_database) == 0
-
-        with psycopg.connect(pg_url) as verify:
-            row = verify.execute("SELECT count(*) FROM schedules").fetchone()
-        assert row is not None and int(row[0]) > 0
 
 
 def test_write_transaction_overrides_a_read_only_default_on_pool_borrow(

@@ -21,13 +21,11 @@ class _ObservabilityVerb:
 @dataclass(frozen=True)
 class _RenderOptions:
     force: bool
-    repo_only: bool
 
 
 def _h_observability(args: argparse.Namespace) -> int:
     from base.telemetry.lgtm_local import LgtmSettings
     from cli.commands.observability.lgtm import cmd_lgtm_status
-    from cli.database import database_factory_of
     from cli.database.runtime import delivered_config, runtime_of
 
     verb = options(args, _ObservabilityVerb).observability_cmd
@@ -39,8 +37,6 @@ def _h_observability(args: argparse.Namespace) -> int:
         return cmd_grafana_render(
             home=renderer.home,
             force=render.force,
-            repo_only=render.repo_only,
-            database_factory=database_factory_of(args),
             scratch=renderer.scratch,
         )
     runtime = runtime_of(args)
@@ -77,11 +73,5 @@ def add_observability_parser(sub: argparse._SubParsersAction[argparse.ArgumentPa
         action="store_true",
         help="write the render into this host's provisioning tree (atomic; the "
         "diff preview is the default)",
-    )
-    render_p.add_argument(
-        "--repo-only",
-        action="store_true",
-        help="skip the installed-plugin registry read — render the checkout's "
-        "plugins only (for a preview on a host without a reachable database)",
     )
     render_p.set_defaults(func=_h_observability)

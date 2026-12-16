@@ -30,7 +30,6 @@ from types import ModuleType
 
 import psycopg
 
-from base.db import Database
 from base.log import logger
 from base.packages.extensions import registry
 from base.packages.plugins import data_registry, load_report
@@ -238,16 +237,13 @@ def collect_plugin_specs(
     )
 
 
-def render_dashboard_json(
-    db: Database, *, repo_only: bool = False, scratch: ScratchSpace
-) -> tuple[str, tuple[str, ...]]:
-    """Render the complete meiva-ops dashboard JSON from the live spec suppliers.
+def render_dashboard_json(*, scratch: ScratchSpace) -> tuple[str, tuple[str, ...]]:
+    """Render the complete meiva-ops dashboard JSON from the checkout's spec suppliers.
 
     The one render path shared by the operator command (``meiva observability render``)
-    and the converge provisioning step (an earlier task S3). ``repo_only`` skips
-    the installed-plugin registry read; otherwise the enabled installed
-    plugins load from the cluster database. A plugin that fails to load is
-    skipped and reported by its supplier — never a half-written render.
+    and the converge provisioning step (an earlier task S3). The panels come from the
+    checkout's plugins; no installed-plugin registry is read. A plugin that fails to
+    load is skipped and reported by its supplier — never a half-written render.
 
     Returns:
         ``(dashboard_json, failed_plugins)`` — the deterministic serialization
@@ -257,10 +253,6 @@ def render_dashboard_json(
     from base.telemetry.metrics.grafana_dashboard import render_dashboard, render_to_json
 
     core_specs = catalog.collect_core_metrics()
-    if repo_only:
-        plugins = collect_plugin_specs(scratch=scratch)
-    else:
-        with db.connect() as conn:
-            plugins = collect_plugin_specs(conn, scratch=scratch)
+    plugins = collect_plugin_specs(scratch=scratch)
     rendered = render_to_json(render_dashboard(core_specs, plugins.specs))
     return rendered, tuple(sorted(plugins.failed))

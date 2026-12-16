@@ -1,12 +1,11 @@
 # meiva:note
-# `meiva schedules verify` as an operator runs it: the rows come from a real gateway listener (or a
-# rows file), every script is dry-imported by a real child process, and the failure signal lands in
+# `meiva schedules verify` as an operator runs it: the rows come from a real gateway listener,
+# every script is dry-imported by a real child process, and the failure signal lands in
 # a real event pipeline. The decisions -- which rows are red, the exact lines, whether a signal is
 # owed -- are `sweep_outcome`'s and `child_verdict`'s, asserted as values in their own tests.
 # meiva:link cli/docs/operator-surfaces/operator-surfaces.md
 from __future__ import annotations
 
-import json
 import sys
 import threading
 import time
@@ -30,7 +29,6 @@ from cli.commands.management.child_verdict import (
 from cli.commands.management.schedules_verify import (
     CheckFile,
     GatewayUnresolved,
-    RowsFromFile,
     RowsFromGateway,
 )
 from cli.commands.management.sweep_outcome import (
@@ -174,62 +172,6 @@ def test_a_refused_row_read_raises_the_status_error() -> None:
         pytest.raises(httpx.HTTPStatusError),
     ):
         _verify.read_schedule_rows(access_to(gateway.url))
-
-
-def test_a_rows_file_sweeps_the_dump_without_the_gateway_or_a_report(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], emitted_events: EmittedEvents
-) -> None:
-    rows = tmp_path / "rows.json"
-    rows.write_text(json.dumps([[3, "ok", "import os\n"], [4, "stale", "import zz_meiva_gone\n"]]))
-    assert _sweep(RowsFromFile(str(rows)), emitted_events.producer) == 1
-    out = capsys.readouterr().out
-    assert "checked=2 green=1 red=1 rc=1" in out
-    assert "RED id=4 name=stale missing=zz_meiva_gone" in out
-    assert list(emitted_events) == []
-
-
-def test_a_rows_file_overlays_builtin_templates_while_keeping_custom_rows_verbatim(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], emitted_events: EmittedEvents
-) -> None:
-    rows = tmp_path / "rows.json"
-    rows.write_text(
-        json.dumps(
-            [
-                [1, "self-evolution-weekly", "import zz_meiva_old_builtin_snapshot\n"],
-                [9, "custom-agent-job", "import zz_meiva_custom_missing\n"],
-            ]
-        )
-    )
-    assert _sweep(RowsFromFile(str(rows)), emitted_events.producer) == 1
-    out = capsys.readouterr().out
-    assert "checked=2 green=1 red=1 rc=1" in out
-    assert "name=self-evolution-weekly" not in out
-    assert "RED id=9 name=custom-agent-job missing=zz_meiva_custom_missing" in out
-    assert list(emitted_events) == []
-
-
-@pytest.mark.parametrize(
-    ("content", "error"),
-    [
-        ("not json", "ValidationError"),
-        (None, "FileNotFoundError"),
-        ('[[1, "x"]]', "ValidationError"),
-    ],
-)
-def test_a_rows_file_that_cannot_be_read_is_a_tool_error(
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-    emitted_events: EmittedEvents,
-    content: str | None,
-    error: str,
-) -> None:
-    rows = tmp_path / "rows.json"
-    if content is not None:
-        rows.write_text(content)
-    assert _sweep(RowsFromFile(str(rows)), emitted_events.producer) == 2
-    out = capsys.readouterr().out
-    assert "checked=0 green=0 red=0 rc=2" in out and f"TOOL-ERROR {error}" in out
-    assert list(emitted_events) == []
 
 
 def test_check_file_says_ok_red_and_a_syntax_error_in_its_own_words(

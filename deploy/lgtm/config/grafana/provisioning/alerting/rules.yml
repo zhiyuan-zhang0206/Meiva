@@ -3829,7 +3829,7 @@ groups:
             names they bind, or bind their calls against the checkout (a module move, a rename leftover
             or a signature change), or the sweep itself failed. The event's
             attributes.detail lists `id=... name=... missing=...` per script. Re-sync the built-in schedules
-            from the repo (`meiva schedules provision`) or fix the agent-written script, then re-run `meiva
+            from the repo (restart the gateway, which provisions them) or fix the agent-written script, then re-run `meiva
             schedules verify`.
         data:
           - refId: A

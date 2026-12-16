@@ -110,12 +110,6 @@ def _h_schedules_runs(args: argparse.Namespace) -> int:
     return h_schedules_runs(args)
 
 
-def _h_schedules_provision(args: argparse.Namespace) -> int:
-    from cli.commands.management.schedules import h_schedules_provision
-
-    return h_schedules_provision(args)
-
-
 def _h_schedules_verify(args: argparse.Namespace) -> int:
     from cli.commands.management.schedules_verify import h_schedules_verify
 
@@ -155,7 +149,7 @@ def add_schedules_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser
     schedules_p = sub.add_parser(
         "schedules",
         help="manage gateway-supervised schedules "
-        "(ls / get / create / update / delete / provision / verify / start / stop / restart / "
+        "(ls / get / create / update / delete / verify / start / stop / restart / "
         "enable / disable / cancel / run-now / logs / runs)",
     )
     schedules_sub = schedules_p.add_subparsers(dest="schedules_cmd", required=True)
@@ -169,16 +163,6 @@ def add_schedules_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser
     schedules_get_p.add_argument("identifier", help="schedule name or numeric id")
     schedules_get_p.set_defaults(func=_h_schedules_get)
 
-    schedules_provision_p = schedules_sub.add_parser(
-        "provision",
-        help="create the built-in schedules missing from this cluster (per "
-        "schedules/manifest.json; product enabled, operator disabled)",
-    )
-    schedules_provision_p.add_argument(
-        "--machine", default=None, help="machine assigned to newly provisioned schedules"
-    )
-    schedules_provision_p.set_defaults(func=_h_schedules_provision)
-
     schedules_verify_p = schedules_sub.add_parser(
         "verify",
         help="dry-import every in-store schedule script, read-only "
@@ -189,13 +173,6 @@ def add_schedules_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser
         default=None,
         metavar="PATH",
         help="check one script file instead of the table (falsification hook; no signal)",
-    )
-    schedules_verify_p.add_argument(
-        "--rows-file",
-        default=None,
-        metavar="PATH",
-        help="sweep a JSON dump of the table ([[id, name, script], ...]) instead of reading "
-        "them from the gateway (no gateway access, no signal)",
     )
     schedules_verify_p.add_argument(
         "--no-notify",

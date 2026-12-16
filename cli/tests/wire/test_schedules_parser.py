@@ -19,7 +19,6 @@ def test_every_schedules_verb_is_registered() -> None:
         "create",
         "update",
         "delete",
-        "provision",
         "verify",
         "start",
         "stop",

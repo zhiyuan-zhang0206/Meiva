@@ -716,7 +716,7 @@ def ensure_lgtm_native(
             settings=settings,
             storage_dir=storage_dir,
             direct_db_url=database_factory().direct_resolution().url,
-            dashboard=render_dashboard(database_factory, scratch=scratch),
+            dashboard=render_dashboard(scratch=scratch),
             producer=producer,
             machine=machine,
             render_tempo="tempo" in services,

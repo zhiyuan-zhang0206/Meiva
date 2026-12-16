@@ -1,6 +1,6 @@
 # meiva:note
-# `meiva schedules` is the thin CLI over the declarative schedule API. Provision and verify
-# remain local operations for built-in and plugin schedule provisioning.
+# `meiva schedules` is the thin CLI over the declarative schedule API; `verify` is the local
+# dry-import sweep in `schedules_verify.py`.
 
 from __future__ import annotations
 
@@ -14,11 +14,9 @@ from typing import Literal
 import httpx
 from pydantic import BaseModel, TypeAdapter
 
-from base.agents.context.clients import DatabaseFactory
 from base.cluster.machine import GatewayAccess
 from base.host.boundary.options import options
 from cli.boundary.json_body import response_object
-from cli.database import database_factory_of
 from cli.database.runtime import runtime_of
 
 _TIMEOUT_S = 15.0
@@ -429,60 +427,6 @@ def cmd_schedules_runs(access: GatewayAccess, identifier: str, limit: int) -> in
 # ── helpers ──
 
 
-def cmd_schedules_provision(
-    *,
-    database_factory: DatabaseFactory,
-    machine: str = "gateway",
-    home: Path | None = None,
-) -> int:
-    """`meiva schedules provision` — bring the built-in schedules in line with this
-    checkout's schedules/manifest.json: create the missing ones (product schedules —
-    self-evolution, memory — enabled; cluster-operator schedules, none today,
-    would be present but disabled) and resync the `script` / `command` of
-    existing ones whose DB snapshot differs from the repo template (a live session is
-    relaunched onto it by the schedule-manager; a stopped one picks it up when started).
-
-    Unlike the other `meiva schedules` verbs this writes the DB directly instead
-    of going through the gateway API: it is an initialization/restore action
-    that must also work while the gateway is down (and the schedule-manager runs
-    the same provision at every start). Idempotent — `enabled` and `description` of an
-    existing schedule are never modified, and a schedule that is not in the manifest
-    (an agent-created one) is never read."""
-    from base.clock import Clock
-    from base.daemon.schedules.builtin_schedules import provision_builtin_schedules
-    from base.daemon.schedules.plugin_schedules import reconcile_plugin_schedules
-    from base.paths import meiva_home
-
-    resolved_home = home if home is not None else meiva_home()
-    clock = Clock.from_settings()
-    with database_factory().write_transaction() as conn:
-        result = provision_builtin_schedules(
-            conn,
-            machine=machine,
-            cluster_timezone=clock.timezone,
-            now=clock.now(),
-        )
-        plugin_result = reconcile_plugin_schedules(
-            conn,
-            home=resolved_home,
-            cluster_timezone=clock.timezone,
-            now=clock.now(),
-        )
-    if result.created:
-        print(f"provisioned built-in schedules: {', '.join(result.created)}")
-    if result.resynced:
-        print(f"resynced built-in schedule scripts to this checkout: {', '.join(result.resynced)}")
-    if not result.created and not result.resynced:
-        print("(all built-in schedules already present and current)")
-    if plugin_result.created:
-        print(f"provisioned plugin schedules: {', '.join(plugin_result.created)}")
-    if plugin_result.updated:
-        print(f"resynced plugin schedules: {', '.join(plugin_result.updated)}")
-    if plugin_result.removed:
-        print(f"removed orphaned plugin schedules: {', '.join(plugin_result.removed)}")
-    return 0
-
-
 def _read_script(script: str | None, script_file: str | None) -> str | None:
     """Resolve the script body from --script / --script-file (`-` = stdin).
 
@@ -657,11 +601,6 @@ class _RunsOptions:
     limit: int
 
 
-@dataclass(frozen=True)
-class _ProvisionOptions:
-    machine: str | None
-
-
 def _access(args: argparse.Namespace) -> GatewayAccess:
     from base.cluster.machine.boot import gateway_access_from_boot
 
@@ -758,15 +697,3 @@ def h_schedules_logs(args: argparse.Namespace) -> int:
 def h_schedules_runs(args: argparse.Namespace) -> int:
     opts = options(args, _RunsOptions)
     return cmd_schedules_runs(_access(args), opts.identifier, opts.limit)
-
-
-def h_schedules_provision(args: argparse.Namespace) -> int:
-    runtime = runtime_of(args)
-    machine = options(args, _ProvisionOptions).machine
-    if machine is None:
-        machine = runtime.machine.name()
-    return cmd_schedules_provision(
-        database_factory=database_factory_of(args),
-        machine=machine or "gateway",
-        home=runtime.home,
-    )

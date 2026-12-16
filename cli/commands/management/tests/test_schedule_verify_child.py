@@ -11,7 +11,8 @@ import pytest
 from base.telemetry import EventPipeline
 from cli.commands.management import schedule_verify_checks
 from cli.commands.management import schedules_verify as _verify
-from cli.commands.management.schedules_verify import CheckFile, RowsFromFile
+from cli.commands.management.schedules_verify import CheckFile
+from cli.commands.management.sweep_outcome import StoredSchedule
 from cli.database.tests.cli_tests import operator_database as operator_database
 from cli.database.tests.cli_tests import operator_pipeline as operator_pipeline
 from cli.database.tests.command_inputs import command_runtime as command_runtime
@@ -132,29 +133,19 @@ def test_check_file_prints_the_call_signature_verdict(
     assert "CHECK-RED missing=call-signature:L17 claim_occurrence()" in capsys.readouterr().out
 
 
-def test_the_sweep_checks_agent_written_rows_like_built_in_ones(
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-    operator_pipeline: Callable[[], EventPipeline],
-) -> None:
-    rows = tmp_path / "rows.json"
-    rows.write_text(
-        json.dumps([[1, "built-in", _NEW_HIERARCHY], [9, "agent-made-poller", _OLD_HIERARCHY]])
+def test_the_sweep_checks_agent_written_rows_like_built_in_ones() -> None:
+    rows = (
+        StoredSchedule(1, "built-in", _NEW_HIERARCHY),
+        StoredSchedule(9, "agent-made-poller", _OLD_HIERARCHY),
     )
-    assert (
-        _verify.cmd_schedules_verify(
-            python=sys.executable,
-            source=RowsFromFile(str(rows)),
-            notify=False,
-            now=_NOW,
-            producer=operator_pipeline,
-            children=2,
-        )
-        == 1
+    verdicts = _verify.check_rows(
+        rows, check=lambda script: _verify.check_script(script, python=sys.executable), children=2
     )
-    out = capsys.readouterr().out
-    assert "checked=2 green=1 red=1 rc=1" in out
-    assert "RED id=9 name=agent-made-poller missing=call-signature:" in out
+    built_in_row, built_in_missing = verdicts[0]
+    assert (built_in_row.name, built_in_missing) == ("built-in", None)
+    agent_row, agent_missing = verdicts[1]
+    assert agent_row.name == "agent-made-poller"
+    assert agent_missing is not None and agent_missing.startswith("call-signature:")
 
 
 def test_every_shipped_built_in_script_binds_against_the_library() -> None:

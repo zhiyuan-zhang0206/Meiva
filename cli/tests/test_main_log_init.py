@@ -8,38 +8,29 @@ failed.
 from __future__ import annotations
 
 import argparse
-import os
-import random
 import re
 import sys
 import threading
 from pathlib import Path
-from typing import Literal
 
 import pytest
-import yaml
 
 import cli.main as _main
 from base import telemetry
-from base.clock import Clock, ClockConfig
 from base.clock.tests.fakes import system_clock
-from base.clock.tests.manual_timers import ManualTimers
 from base.cluster.dataplane.direct_url import ClusterDirectUrl
 from base.cluster.machine import MachineIdentityReader
 from base.db import Database
 from base.db.code_version_gate import ProcessDbGate
 from base.db.config import DbConfig
 from base.host.env.dotenv_boot import PLACEHOLDER_DB_URL
-from base.host.system.tests.fake_commands import DARWIN_ARM64, fake_host
-from base.paths.scratch import SYSTEM_SCRATCH
-from base.sessions.tests.refuse_helper import refuse_helper
 from base.telemetry import EventPipeline
 from cli.database import (
     OperatorEventPipeline,
     open_operator_database,
     operator_event_pipeline,
 )
-from cli.database.runtime import CommandRuntime, UserSession
+from cli.database.runtime import CommandRuntime
 from cli.database.tests.cli_tests import operator_database as operator_database
 from cli.database.tests.command_inputs import command_runtime as command_runtime
 
@@ -100,72 +91,18 @@ def test_logging_and_dispatch_borrow_the_same_producer(
     assert all(p.stopped for p in pipelines)
 
 
-def _cold_report(
-    name: Literal["schedule", "dashboard"],
-    args: argparse.Namespace,
-    path: Path,
-) -> int:
+def _cold_report(args: argparse.Namespace) -> int:
+    from cli.commands.management import schedules_verify
+
     args.database_factory.adopt_login(PLACEHOLDER_DB_URL)
-    if name == "schedule":
-        from cli.commands.management import schedules_verify
-
-        args.check_file = args.rows_file = None
-        args.no_notify = False
-        return schedules_verify.h_schedules_verify(args)
-    from cli.commands.converge.spec import ConvergeCtx
-    from cli.commands.observability import lgtm_native
-    from cli.commands.observability.plans.lgtm.install import platform_tag
-
-    repo = _REPO_ROOT
-    tag = platform_tag(DARWIN_ARM64.system, DARWIN_ARM64.machine)
-    assert tag is not None
-    native = path / "lgtm/native"
-    native.mkdir(parents=True)
-    versions = yaml.safe_load((repo / "deploy/lgtm/native/versions.yml").read_text())
-    (native / "version-prometheus").write_text(versions["prometheus"]["version"])
-    (native / "platform-prometheus").write_text(tag)
-    args.runtime.config.set_field("lgtm_storage_dir", str(path / "storage"))
-    destination = native / "config/provisioning/dashboards/meiva-ops-main.json"
-    destination.parent.mkdir(parents=True)
-    destination.write_text("previous dashboard")
-    args.runtime.machine.set(role="observability-station")
-    context = ConvergeCtx(
-        secure_rng=random.SystemRandom(),
-        repo=repo,
-        meiva_home=path,
-        roles=frozenset({"observability-station"}),
-        config=args.runtime.config,
-        machine=args.runtime.machine,
-        database_factory=args.database_factory,
-        producer=args.producer,
-        services=frozenset({"prometheus"}),
-        helper=refuse_helper,
-        host=fake_host(platform=DARWIN_ARM64, uid=os.geteuid()),
-        session=UserSession(user_home=path, login_shell="/bin/zsh", interactive=False),
-        timers=ManualTimers(),
-        clock=Clock(
-            ClockConfig("UTC", None, message_timestamp_weekday=False), timers=ManualTimers()
-        ),
-        terminal=args.runtime.terminal,
-        scratch=SYSTEM_SCRATCH,
-    )
-    lgtm_native.ensure_lgtm_native_step(context)
-    return 0
+    args.check_file = None
+    args.no_notify = False
+    return schedules_verify.h_schedules_verify(args)
 
 
-@pytest.mark.parametrize(
-    ("name", "event", "result"),
-    [
-        ("schedule", "schedule_verify_failed", 2),
-        ("dashboard", "lgtm_dashboard_render_failed", 0),
-    ],
-)
-def test_cold_reporter_delivers_through_main_owned_pipeline(
-    name: Literal["schedule", "dashboard"],
-    event: str,
-    result: int,
-    tmp_path: Path,
-) -> None:
+def test_cold_reporter_delivers_through_main_owned_pipeline(tmp_path: Path) -> None:
+    event = "schedule_verify_failed"
+    result = 2
     events: list[telemetry.Event] = []
     gates: list[ProcessDbGate] = []
     pipelines: list[telemetry.EventPipeline] = []
@@ -194,7 +131,7 @@ def test_cold_reporter_delivers_through_main_owned_pipeline(
 
     def dispatch(args: argparse.Namespace) -> int:
         args.database_factory()
-        return _cold_report(name, args, tmp_path)
+        return _cold_report(args)
 
     args = _main.parse_command_args(["pty", "status"])
     args.func = dispatch
@@ -209,12 +146,6 @@ def test_cold_reporter_delivers_through_main_owned_pipeline(
         == result
     )
     assert telemetry.process_state["pipeline"] is before_process_pipeline
-    if name == "dashboard":
-        destination = tmp_path / "lgtm/native/config/provisioning/dashboards/meiva-ops-main.json"
-        reference = (
-            _REPO_ROOT / "deploy/lgtm/config/grafana/provisioning/dashboards/meiva-ops-main.json"
-        )
-        assert destination.read_text() == reference.read_text()
     assert len(pipelines) == 1 and pipelines[0].stopped
     assert [record.event_name for record in events] == [event]
     assert gates and all(gate is gates[0] for gate in gates)
