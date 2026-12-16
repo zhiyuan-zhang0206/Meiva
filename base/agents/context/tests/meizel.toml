@@ -1,3 +1,2 @@
 [uses]
-"test_clients_database.py" = []
 "test_event_bus.py" = ["_deferred_bus_child.py"]

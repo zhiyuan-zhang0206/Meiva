@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import json
+import random
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from sqlite3 import Connection
-from typing import Annotated, NamedTuple
+from typing import Annotated, NamedTuple, cast
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.channels.binop import _get_overwrite
 from langgraph.checkpoint.base import (
     WRITES_IDX_MAP,
+    BaseCheckpointSaver,
     ChannelVersions,
     Checkpoint,
     CheckpointMetadata,
@@ -20,7 +22,6 @@ from langgraph.checkpoint.base import (
     get_serializable_checkpoint_metadata,
     writes_sort_key,
 )
-from langgraph.checkpoint.postgres.base import BasePostgresSaver
 from langgraph.checkpoint.serde.types import TASKS, _DeltaSnapshot
 from pydantic import JsonValue, TypeAdapter, ValidatorFunctionWrapHandler, WrapValidator
 
@@ -277,7 +278,78 @@ def ensure_native_checkpoint_schema(conn: Connection) -> None:
         _ = conn.execute(statement)
 
 
-class SQLiteCheckpointStore(BasePostgresSaver):
+class NativeCheckpointCodec(BaseCheckpointSaver[str]):
+    """Blob/write serde helpers shared by the native SQLite checkpoint classes."""
+
+    def _load_blobs(self, blob_values: list[tuple[bytes, bytes, bytes]]) -> dict[str, object]:
+        return {
+            k.decode(): self.serde.loads_typed((t.decode(), v))
+            for k, t, v in blob_values
+            if t.decode() != "empty"
+        }
+
+    def _dump_blobs(
+        self,
+        thread_id: str,
+        checkpoint_ns: str,
+        values: Mapping[str, object],
+        versions: ChannelVersions,
+    ) -> list[tuple[str, str, str, str, str, bytes | None]]:
+        rows: list[tuple[str, str, str, str, str, bytes | None]] = []
+        for k, ver in versions.items():
+            kind, payload = self.serde.dumps_typed(values[k]) if k in values else ("empty", None)
+            rows.append((thread_id, checkpoint_ns, k, str(ver), kind, payload))
+        return rows
+
+    def _dump_writes(
+        self,
+        thread_id: str,
+        checkpoint_ns: str,
+        checkpoint_id: str,
+        task_id: str,
+        task_path: str,
+        writes: Sequence[tuple[str, object]],
+    ) -> list[tuple[str, str, str, str, str, int, str, str, bytes]]:
+        return [
+            (
+                thread_id,
+                checkpoint_ns,
+                checkpoint_id,
+                task_id,
+                task_path,
+                WRITES_IDX_MAP.get(channel, idx),
+                channel,
+                *self.serde.dumps_typed(value),
+            )
+            for idx, (channel, value) in enumerate(writes)
+        ]
+
+    def _migrate_pending_sends(
+        self,
+        pending_sends: list[tuple[bytes, bytes]],
+        checkpoint: dict[str, object],
+        channel_values: list[tuple[bytes, bytes, bytes]],
+    ) -> None:
+        if not pending_sends:
+            return
+        enc, blob = self.serde.dumps_typed(
+            [self.serde.loads_typed((c.decode(), b)) for c, b in pending_sends],
+        )
+        channel_values.append((TASKS.encode(), enc.encode(), blob))
+        versions = cast("dict[str, str | int | float]", checkpoint["channel_versions"])
+        versions[TASKS] = max(versions.values()) if versions else self.get_next_version(None, None)
+
+    def get_next_version(self, current: str | None, channel: None) -> str:  # noqa: ARG002
+        if current is None:
+            current_v = 0
+        elif isinstance(current, int):
+            current_v = current
+        else:
+            current_v = int(current.split(".")[0])
+        return f"{current_v + 1:032}.{random.random():016}"  # noqa: S311
+
+
+class SQLiteCheckpointStore(NativeCheckpointCodec):
     def __init__(
         self,
         conn: Connection,
@@ -464,7 +536,7 @@ class SQLiteCheckpointStore(BasePostgresSaver):
                 for _, channel, tag, blob in self._writes((*key[:2], parent))
                 if channel == TASKS
             ]
-            self._migrate_pending_sends(sends, fields, channel_values)
+            self._migrate_pending_sends(sends, cast("dict[str, object]", fields), channel_values)
         checkpoint["channel_values"].update(object_mapping(self._load_blobs(channel_values)))
         pending = [
             (task_id, channel, self.serde.loads_typed((tag, blob)))

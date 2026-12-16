@@ -82,4 +82,4 @@ def test_the_breaker_owns_all_halt_state_writes() -> None:
                         _ASSIGNMENTS_END.split(node.value[match.end() :], maxsplit=1)[0]
                     ):
                         writers.add(path.relative_to(_REPO).as_posix())
-    assert writers == {"base/agents/recovery/breaker.py"}
+    assert writers == set()

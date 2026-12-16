@@ -22,7 +22,6 @@ from base.agents.runtime_events.model import (
     turn_boundary_key,
     wire_key,
 )
-from base.agents.runtime_events.pickup_order import BEFORE_PICKUP
 from base.api_contracts.runtime_event import (
     EXECUTION_FAULT_REASON,
     RuntimeBodyState,
@@ -42,6 +41,8 @@ from base.api_contracts.runtime_event import (
 from base.db.transaction import AsyncConnectionSource
 from base.deploy.schema.forward_markers import RUNTIME_PUBLICATION_REFERENCE, RUNTIME_TIMELINE_INDEX
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
+
+BEFORE_PICKUP = "timeline-before-pickup:"
 
 
 @dataclass(frozen=True)

@@ -14,7 +14,6 @@ from langgraph.checkpoint.base import (
     CheckpointTuple,
     DeltaChannelHistory,
 )
-from langgraph.checkpoint.postgres.base import BasePostgresSaver
 from langgraph.constants import START
 
 from agent.runtime.native.seal import (
@@ -24,7 +23,11 @@ from agent.runtime.native.seal import (
     native_checkpoint_needs_settlement,
     native_checkpoint_seal,
 )
-from agent.runtime.native.sqlite_checkpoint import SQLiteCheckpointStore, checkpoint_coordinates
+from agent.runtime.native.sqlite_checkpoint import (
+    NativeCheckpointCodec,
+    SQLiteCheckpointStore,
+    checkpoint_coordinates,
+)
 from base.agents.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
 from base.agents.history.checkpoint_serializer import CheckpointSerializer
 from base.agents.history.delta_read_compat import (
@@ -49,7 +52,7 @@ class SQLiteCheckpointAccess:
     original_incarnation: RuntimeIncarnation | None = None
 
 
-class SQLiteNativeSaver(BasePostgresSaver):
+class SQLiteNativeSaver(NativeCheckpointCodec):
     def __init__(
         self, access: SQLiteCheckpointAccess, *, serde: CheckpointSerializer | None = None
     ) -> None:
