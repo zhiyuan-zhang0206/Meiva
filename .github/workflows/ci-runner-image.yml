@@ -16,7 +16,6 @@ on:
     paths:
       - '.github/ci-image/**'
       - '.github/workflows/ci-runner-image.yml'
-      - '.github/actions/install-pg-redis/**'
       - '.github/actions/install-playwright-deps/**'
       - 'base/cluster/dataplane/runtime_binaries.py'
       - 'base/cluster/dataplane/artifact_fetch.py'
@@ -26,7 +25,6 @@ on:
     paths:
       - '.github/ci-image/**'
       - '.github/workflows/ci-runner-image.yml'
-      - '.github/actions/install-pg-redis/**'
       - '.github/actions/install-playwright-deps/**'
       - 'base/cluster/dataplane/runtime_binaries.py'
       - 'base/cluster/dataplane/artifact_fetch.py'

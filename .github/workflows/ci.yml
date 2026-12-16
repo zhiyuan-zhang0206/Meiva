@@ -2,7 +2,7 @@
 #
 # Pull requests run fast incremental checks:
 # - `classify` determines whether `frontend`, `backend`, `e2e`, and optional full-only
-#   backend lanes (`backend-serial`, `backend-pgvector-smoke`, `helper-signing-smoke`,
+#   backend lanes (`backend-serial`, `helper-signing-smoke`,
 #   `host-marks`) apply to the PR diff.
 # - `backend-static` runs incremental `ruff`, `clock_lattice_cli --only`, and `basedpyright`
 #   over `meizel impacted` closure (skipping native Postgres/Redis bootstrap unless
@@ -102,7 +102,6 @@ jobs:
       full_est_seconds: ${{ steps.selector.outputs.full_est_seconds }}
       reason: ${{ steps.selector.outputs.reason }}
       run_serial: ${{ steps.lanes.outputs.run_serial }}
-      run_pgvector_smoke: ${{ steps.lanes.outputs.run_pgvector_smoke }}
       run_helper_smoke: ${{ steps.lanes.outputs.run_helper_smoke }}
       run_host_marks: ${{ steps.lanes.outputs.run_host_marks }}
     steps:
@@ -251,7 +250,6 @@ jobs:
           if [ "$EVENT" != "pull_request" ]; then
             {
               echo "run_serial=true"
-              echo "run_pgvector_smoke=true"
               echo "run_helper_smoke=true"
               echo "run_host_marks=true"
             } >> "$GITHUB_OUTPUT"
@@ -260,7 +258,6 @@ jobs:
           if [ "$BACKEND" != "true" ]; then
             {
               echo "run_serial=false"
-              echo "run_pgvector_smoke=false"
               echo "run_helper_smoke=false"
               echo "run_host_marks=false"
             } >> "$GITHUB_OUTPUT"
@@ -305,17 +302,6 @@ jobs:
                   )
                   or file_mentions(changed, "flaky")
               )
-              run_pgvector_smoke = any(
-                  p.startswith((
-                      "base/cluster/dataplane/", "db/", "migrations/", ".github/ci-image/",
-                      ".github/actions/vendor-pg-runtime/",
-                  ))
-                  or p in {
-                      "scripts/ci/pgvector_runtime_smoke.py", "scripts/ci/vendor_pg_runtime.py",
-                      ".github/workflows/ci.yml",
-                  }
-                  for p in changed
-              )
               run_helper_smoke = any(
                   p.startswith(
                       (
@@ -343,13 +329,11 @@ jobs:
           except Exception as exc:
               print(f"::warning::Optional backend lane selector failed ({type(exc).__name__}); running all lanes")
               run_serial = True
-              run_pgvector_smoke = True
               run_helper_smoke = True
               run_host_marks = True
 
           lines = [
               f"run_serial={'true' if run_serial else 'false'}",
-              f"run_pgvector_smoke={'true' if run_pgvector_smoke else 'false'}",
               f"run_helper_smoke={'true' if run_helper_smoke else 'false'}",
               f"run_host_marks={'true' if run_host_marks else 'false'}",
           ]
@@ -673,9 +657,6 @@ jobs:
     timeout-minutes: 15
     needs: [classify]
     if: ${{ needs.classify.outputs.backend == 'true' }}
-    env:
-      MEIVA_DB_URL: postgresql://unused@127.0.0.1:1/unused
-      MEIVA_REDIS_URL: redis://127.0.0.1:1/0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -715,19 +696,11 @@ jobs:
           version: 0.13.1
           enable-cache: true
 
-      - name: Install Postgres 17 + Redis (server binaries on PATH)
-        if: ${{ github.event_name != 'pull_request' || env.RUN_MIGRATION_SMOKE == 'true' }}
-        uses: ./.github/actions/install-pg-redis
-
       - name: Install Python deps
         uses: ./.github/actions/uv-sync
 
       - name: Verify uv.lock is fresh
         run: uv lock --check
-
-      - name: Vendored Postgres runtime (production's server build)
-        if: ${{ github.event_name != 'pull_request' || env.RUN_MIGRATION_SMOKE == 'true' }}
-        uses: ./.github/actions/vendor-pg-runtime
 
       - name: Cache native Grafana 13.2.3
         if: ${{ github.event_name != 'pull_request' }}
@@ -804,22 +777,6 @@ jobs:
             echo "No changed Python files; skipping ruff format --check."
           fi
 
-      - name: Lint migrations
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          args=()
-          if [ "$EVENT" = "pull_request" ]; then
-            if [ -n "${STATIC_BASE_SHA:-}" ]; then
-              args=(--base "$STATIC_BASE_SHA")
-            else
-              git fetch --depth=1 origin "$BASE_SHA"
-              args=(--base "$(git rev-parse FETCH_HEAD^{commit})")
-            fi
-          fi
-          uv run python scripts/content_lint/lint_migrations.py "${args[@]}"
-
       - name: Lint clock lattice
         if: ${{ github.event_name != 'pull_request' }}
         run: uv run python -m scripts.rules.owners.clock_lattice_cli
@@ -851,15 +808,6 @@ jobs:
         # failing. The census counts those sites across the repository and fails while any is
         # unbound; a new inheriting site has to be listed with its reason in the script.
         run: uv run python scripts/audit/ensure_plugins_loaded_context_census.py
-
-      - name: Apply migrations to fresh DB + trigger smoke
-        if: ${{ github.event_name != 'pull_request' || env.RUN_MIGRATION_SMOKE == 'true' }}
-        run: |
-          if [ -n "${CI_VENDORED_RUNTIME_ROOT:-}" ] && [ -d "$CI_VENDORED_RUNTIME_ROOT" ]; then
-            mkdir -p "$HOME/.meiva"
-            ln -sfn "$CI_VENDORED_RUNTIME_ROOT" "$HOME/.meiva/runtime"
-          fi
-          uv run python scripts/ci/migration_smoke.py
 
       - name: Run pyright
         if: ${{ github.event_name != 'pull_request' }}
@@ -943,8 +891,6 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.classify.outputs.static_matrix) }}
     env:
-      MEIVA_DB_URL: postgresql://unused@127.0.0.1:1/unused
-      MEIVA_REDIS_URL: redis://127.0.0.1:1/0
       COVERAGE_FILE: coverage-data-static-${{ matrix.group }}
       STATIC_PASS: static-pass-${{ github.run_id }}-${{ needs.classify.outputs.classify_attempt }}-${{ github.run_attempt }}-${{ matrix.group }}-${{ matrix.digest || 'full' }}
     steps:
@@ -1152,9 +1098,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    env:
-      MEIVA_DB_URL: postgresql://unused@127.0.0.1:1/unused
-      MEIVA_REDIS_URL: redis://127.0.0.1:1/0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -1230,7 +1173,7 @@ jobs:
       - name: Run pre-commit structural gates (--all-files)
         if: github.event_name != 'pull_request'
         env:
-          SKIP: ruff,ruff-format,pyright,meizel-check-changed,lint-migrations,lint-clock-lattice,frontend-tsc,frontend-eslint,frontend-vitest,lint-core-content-manifests,check-git-hooks-install,types-codegen-fresh,constants-codegen-fresh,events-registry-fresh,config-lite-table-fresh,prepush-branch-checks,meizel-check-full,frontend-eslint-full,lint-prepush-branch-diff,lint-prepush-artifact-freshness,lint-tests-location-full,check-committed-merge-conflict
+          SKIP: ruff,ruff-format,pyright,meizel-check-changed,lint-clock-lattice,frontend-tsc,frontend-eslint,frontend-vitest,lint-core-content-manifests,check-git-hooks-install,types-codegen-fresh,constants-codegen-fresh,events-registry-fresh,config-lite-table-fresh,prepush-branch-checks,meizel-check-full,frontend-eslint-full,lint-prepush-branch-diff,lint-prepush-artifact-freshness,lint-tests-location-full,check-committed-merge-conflict
         run: |
           env -u VIRTUAL_ENV uv run pre-commit run --all-files
           env -u VIRTUAL_ENV uv run pre-commit run --hook-stage manual --all-files
@@ -1239,7 +1182,7 @@ jobs:
         if: github.event_name == 'pull_request'
         shell: bash
         env:
-          SKIP: ruff,ruff-format,pyright,meizel-check-changed,lint-migrations,lint-clock-lattice,frontend-tsc,frontend-eslint,frontend-vitest,lint-core-content-manifests,check-git-hooks-install,types-codegen-fresh,constants-codegen-fresh,events-registry-fresh,config-lite-table-fresh,prepush-branch-checks,meizel-check-full,frontend-eslint-full,lint-prepush-branch-diff,lint-prepush-artifact-freshness,lint-tests-location-full,check-committed-merge-conflict
+          SKIP: ruff,ruff-format,pyright,meizel-check-changed,lint-clock-lattice,frontend-tsc,frontend-eslint,frontend-vitest,lint-core-content-manifests,check-git-hooks-install,types-codegen-fresh,constants-codegen-fresh,events-registry-fresh,config-lite-table-fresh,prepush-branch-checks,meizel-check-full,frontend-eslint-full,lint-prepush-branch-diff,lint-prepush-artifact-freshness,lint-tests-location-full,check-committed-merge-conflict
         run: |
           path_file="$(mktemp)"
           trap 'rm -f "$path_file"' EXIT
@@ -1444,8 +1387,6 @@ jobs:
       matrix:
         group: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
-      MEIVA_DB_URL: postgresql://unused@127.0.0.1:1/unused
-      MEIVA_REDIS_URL: redis://127.0.0.1:1/0
       COVERAGE_FILE: coverage-data-${{ matrix.group }}
     steps:
       # A gate, not a note: a container whose PID 1 is not an init reparents orphans onto a
@@ -1645,9 +1586,6 @@ jobs:
       fail-fast: false
       matrix:
         group: ${{ fromJSON(needs.classify.outputs.groups || '[1]') }}
-    env:
-      MEIVA_DB_URL: postgresql://unused@127.0.0.1:1/unused
-      MEIVA_REDIS_URL: redis://127.0.0.1:1/0
     steps:
       # A gate, not a note: a container whose PID 1 is not an init reparents orphans onto a
       # process that never waits, and 30 process/data-plane tests then fail as psutil timeouts.
@@ -1790,8 +1728,6 @@ jobs:
     needs: [classify]
     if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.classify.outputs.backend == 'true' && needs.classify.outputs.run_serial == 'true' }}
     env:
-      MEIVA_DB_URL: postgresql://unused@127.0.0.1:1/unused
-      MEIVA_REDIS_URL: redis://127.0.0.1:1/0
       COVERAGE_FILE: coverage-data-serial
     steps:
       # A gate, not a note: a container whose PID 1 is not an init reparents orphans onto a
@@ -1903,43 +1839,6 @@ jobs:
           if-no-files-found: ignore
           path: tmp/pg-fixture-logs/
 
-  backend-pgvector-smoke:
-    name: backend vendored pgvector smoke (Linux)
-    runs-on: ubuntu-24.04
-    container:
-      image: &pgvector-smoke-image ghcr.io/zhiyuan-zhang0206/meiva-ci-runner@sha256:a17652b71203a57be18bd343938fc20d8227ccb40010aba8067a08b0e74b3029
-      options: --init --shm-size=2g
-    defaults:
-      run:
-        shell: bash
-    timeout-minutes: 15
-    needs: [classify]
-    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.classify.outputs.backend == 'true' && needs.classify.outputs.run_pgvector_smoke == 'true' }}
-    env:
-      MEIVA_DB_URL: postgresql://unused@127.0.0.1:1/unused
-      MEIVA_REDIS_URL: redis://127.0.0.1:1/0
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Cache uv wheels
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/uv
-          key: uv-container-${{ runner.os }}-${{ hashFiles('uv.lock') }}
-          restore-keys: |
-            uv-container-${{ runner.os }}-
-
-      - name: Install Python deps
-        uses: ./.github/actions/uv-sync
-
-      - name: Restore or vendor pinned Postgres and pgvector
-        uses: ./.github/actions/vendor-pg-runtime
-        with:
-          runner-image: *pgvector-smoke-image
-
-      - name: Vendored PG + injected pgvector smoke (CREATE EXTENSION + query)
-        run: MEIVA_HOME="$(dirname "$CI_VENDORED_RUNTIME_ROOT")" uv run python scripts/ci/pgvector_runtime_smoke.py
-
   helper-signing-smoke:
     name: permissions helper signing smoke (macOS)
     runs-on: macos-15
@@ -2030,7 +1929,7 @@ jobs:
     name: backend (pytest + pyright)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    needs: [classify, backend-static, backend-static-tests, backend-structure, backend-shard, backend-selected, backend-serial, backend-pgvector-smoke, helper-signing-smoke, host-marks]
+    needs: [classify, backend-static, backend-static-tests, backend-structure, backend-shard, backend-selected, backend-serial, helper-signing-smoke, host-marks]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     env:
       COVERAGE_DATA_GROUPS: "1 2 3 4 5 6 7 8 serial static-1 static-2 static-3 static-4 static-5 static-6 static-7 static-8"
@@ -2085,7 +1984,6 @@ jobs:
           check backend-static "${{ needs.backend-static.result }}"
           check backend-static-tests "${{ needs.backend-static-tests.result }}"
           check_lane backend-serial "${{ needs.backend-serial.result }}" "${{ needs.classify.outputs.run_serial }}"
-          check_lane backend-pgvector-smoke "${{ needs.backend-pgvector-smoke.result }}" "${{ needs.classify.outputs.run_pgvector_smoke }}"
           check_lane helper-signing-smoke "${{ needs.helper-signing-smoke.result }}" "${{ needs.classify.outputs.run_helper_smoke }}"
           check_lane host-marks "${{ needs.host-marks.result }}" "${{ needs.classify.outputs.run_host_marks }}"
           if [ "$TEST_SELECTION_MODE" = "enforce" ] && [ "$DECISION" = "SELECTED" ]; then
@@ -2097,7 +1995,7 @@ jobs:
             check backend-shard "${{ needs.backend-shard.result }}"
           fi
           if [ "$ok" = "false" ]; then
-            echo "a backend job did not succeed: static=${{ needs.backend-static.result }} static-tests=${{ needs.backend-static-tests.result }} structure=${{ needs.backend-structure.result }} shards=${{ needs.backend-shard.result }} selected=${{ needs.backend-selected.result }} serial=${{ needs.backend-serial.result }} pgvector-smoke=${{ needs.backend-pgvector-smoke.result }} helper-signing-smoke=${{ needs.helper-signing-smoke.result }} host-marks=${{ needs.host-marks.result }} mode=$TEST_SELECTION_MODE decision=$DECISION"
+            echo "a backend job did not succeed: static=${{ needs.backend-static.result }} static-tests=${{ needs.backend-static-tests.result }} structure=${{ needs.backend-structure.result }} shards=${{ needs.backend-shard.result }} selected=${{ needs.backend-selected.result }} serial=${{ needs.backend-serial.result }} helper-signing-smoke=${{ needs.helper-signing-smoke.result }} host-marks=${{ needs.host-marks.result }} mode=$TEST_SELECTION_MODE decision=$DECISION"
             exit 1
           fi
           echo "backend jobs verified (mode=$TEST_SELECTION_MODE decision=$DECISION)"
