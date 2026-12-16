@@ -10,12 +10,12 @@ check it in, and the two cases where a machine looks signed out and is not.
 
 `GET /api/cluster/machines/<name>/harnesses` answers with one row per harness: a
 `status` (`available` / `unavailable` / `unknown`), a readable `reason`, the
-resolved `binary`, `on_path`, and the live `models` probed from
-that CLI. The picker keeps only `launchable` — a launcher for that harness exists
-in this build **and** the machine reports `available` with at least one probed
-model (the built-in `meiva` runtime needs neither) — and prints the same word for
-everything else. The row stays on the wire so this page, and you, can tell the
-three apart.
+resolved `binary`, `on_path`, the live `models` probed from that CLI, and
+`default_model`. The picker keeps only `launchable` — a launcher for that harness
+exists in this build **and** the machine reports `available` with at least one
+probed model (the built-in `meiva` runtime needs neither) — and prints the same
+word for everything else. The row stays on the wire so this page, and you, can
+tell the three apart.
 
 | `status` | what it proves | what it does not |
 |---|---|---|
@@ -35,13 +35,21 @@ meiva harness status
 That call describes **the machine you are running on**. A spawn on another
 machine reads that machine's row; the cross-machine view is `doctor`, in step 4.
 
-Both readings can lag reality, differently. The picker's row is the answer for
-that machine kept for 30 seconds — an install or a sign-in does not change faster
-than that, and the form reopens often — while `meiva harness status` asks again
-on every call, running the harness CLIs, so a call takes a few seconds when `agy`
-is among the rows (its catalogue fetch dominates; measured 4.5 s for all three).
-So a machine someone just fixed can still show `unavailable` in the picker for
-that half-minute. Run the command on the target host for a fresh reading.
+The two readings age differently. The picker's row is the last explicit check
+for that machine, a snapshot the gateway keeps for its process lifetime: opening
+the form or loading the page never probes. An unchecked machine (for example
+after a gateway restart) returns an empty list, and unchecked never means not
+installed. The **Refresh** button above Spawn calls
+`POST /api/cluster/machines/<name>/harnesses/refresh` for every ready machine,
+which runs the probe on that machine's runner and replaces the snapshot; an
+external-harness spawn or restart against a machine with no snapshot probes it
+once too. A failed refresh keeps the previous snapshot and reports the failure.
+So a machine someone just fixed keeps showing `unavailable` in the picker until
+someone presses Refresh.
+
+`meiva harness status` asks again on every call, running the harness CLIs, so a
+call takes a few seconds when `agy` is among the rows (its catalogue fetch
+dominates). Run it on the target host for a fresh reading.
 
 ## The check, in the order the probe runs it
 
@@ -73,9 +81,16 @@ handed, under a bounded timeout:
 
 | Harness | Command | Bound |
 |---|---|---|
-| `claude_code` | `claude auth status --json` | 8 s |
-| `codex` | `codex login status` | 8 s |
-| `antigravity` | `agy models` — fetches the model catalogue | 12 s |
+| `claude_code` | `claude auth status --json` | 8 s, tried once |
+| `codex` | `codex login status` | 8 s, tried once |
+| `antigravity` | `agy models` — fetches the model catalogue | 18 s, then one retry of 8 s |
+
+Once the sign-in is established, the probe reads each CLI's live model and
+effort catalogue (`agy` reuses its `models` output; `codex` asks its app-server,
+10 s with one 10 s retry). A catalogue that cannot be read or comes back empty
+turns the row `unknown`, with the catalogue failure added to `reason`. The single
+retry exists because a network dial occasionally drops; a second attempt on a
+fresh connection almost always lands.
 
 Ask the same question yourself:
 
@@ -103,6 +118,17 @@ probe unproven, and it falls back to the stored credential.
 
 An account name is not evidence: `~/.claude.json` keeps `oauthAccount` after the
 login behind it died, so a run that carries only that record reads `unknown`.
+Claude Code's `loggedIn: true` is local too: the CLI reports it for any stored
+login, including one whose `loginExpiresAt` has passed. That field is the hard
+end of an interactive `claude auth login`, which no refresh moves, so a past
+`loginExpiresAt` reads as signed out. The store has to belong to the CLI: the
+Antigravity IDE writes `~/.gemini/jetski-standalone-oauth-token`, which `agy`
+never reads, so only the CLI's own file counts.
+
+When the cluster pins a `CLAUDE_CODE_OAUTH_TOKEN` subscription token (from
+`claude setup-token`), Claude Code launches, its probe, and its credential checks
+use it, so no machine depends on its own interactive login. Codex and `agy`
+sessions never see that token.
 Neither store read starts a session or spends quota, so a row is cheap — and
 that is also its limit: it does not prove the login works today.
 
@@ -166,7 +192,10 @@ not settle the question.
 ## Where the pieces live
 
 - the probe, the harness rules and the three states:
-  `base/agents/birth/harness.py`
+  `base/agents/birth/harness.py`, with the CLI login commands and bounds in
+  `base/agents/birth/harness_cli_login.py` and `base/agents/birth/harness_model_probe.py`
+- the snapshot, the Refresh route and `launchable`:
+  `base/agents/docs/harness/availability.md`
 - the install directories and the PATH a session gets:
   `base/host/env/harness_binaries.py`
 - why the picker shows one word:
