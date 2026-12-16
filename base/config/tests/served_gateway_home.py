@@ -20,8 +20,5 @@ def served_gateway_home(
     Return the generation's secret record as before.
     """
     home = config_authority.env_path.parent
-    config_authority.env_path.write_text(
-        f"MEIVA_DB_URL={config_authority.service_field_value('db_url')}\n"
-        f"MEIVA_REDIS_URL={config_authority.service_field_value('redis_url')}\n"
-    )
+    config_authority.env_path.write_text("")
     return seed_write_generation(home)

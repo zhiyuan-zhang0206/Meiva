@@ -16,11 +16,7 @@ from base.host.env.agent_slices import AgentSlices, ModelOverrides
 # value reaches exactly the readers the test names — and a test that requested no resource still
 # carries the unreachable sentinel.
 def data_plane_environment() -> dict[str, str]:
-    return {
-        **os.environ,
-        "MEIVA_DB_URL": str(get_field("db_url")),
-        "MEIVA_REDIS_URL": str(get_field("redis_url")),
-    }
+    return dict(os.environ)
 
 
 def snapshot_process_config() -> ConfigBoot:

@@ -23,7 +23,6 @@ from base.agents.tests.langgraph_views import command_update
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_sequence
@@ -38,7 +37,7 @@ def _write_png(path: Path) -> None:
     Image.new("RGB", (1, 1)).save(path)
 
 
-def _context(model_name: str, database_gate: ProcessDbGate) -> MeivaContext:
+def _context(model_name: str) -> MeivaContext:
     return MeivaContext(
         llm=cast("BaseChatModel", SimpleNamespace(model_name=model_name)),
         event_publisher=sink_publisher(),
@@ -56,16 +55,14 @@ def _blocks(message: HumanMessage) -> list[dict[str, object]]:
     return blocks
 
 
-def test_drain_builds_one_native_image_message(
-    tmp_path: Path, database_gate: ProcessDbGate
-) -> None:
+def test_drain_builds_one_native_image_message(tmp_path: Path) -> None:
     image = tmp_path / "render.png"
     _write_png(image)
     state = BaseAgentState(
         attach=AttachState(pending=[AttachEntry(path=str(image.resolve()), label="after fix")])
     )
 
-    drain = build_attach_drain(state, _context("glm-5.3-flash", database_gate=database_gate))
+    drain = build_attach_drain(state, _context("glm-5.3-flash"))
 
     assert drain is not None
     assert drain["attach"] == AttachState()
@@ -79,14 +76,12 @@ def test_drain_builds_one_native_image_message(
     assert blocks[2]["type"] == "image_url"
 
 
-def test_drain_keeps_text_only_models_informed(
-    tmp_path: Path, database_gate: ProcessDbGate
-) -> None:
+def test_drain_keeps_text_only_models_informed(tmp_path: Path) -> None:
     image = tmp_path / "render.png"
     _write_png(image)
     state = BaseAgentState(attach=AttachState(pending=[AttachEntry(path=str(image), label=None)]))
 
-    drain = build_attach_drain(state, _context("glm-5.3", database_gate=database_gate))
+    drain = build_attach_drain(state, _context("glm-5.3"))
 
     assert drain is not None
     message = drain["messages"][0]
@@ -96,34 +91,23 @@ def test_drain_keeps_text_only_models_informed(
     assert "your model cannot receive image" in str(blocks[1]["text"])
 
 
-def test_drain_is_noop_without_pending_attachments(database_gate: ProcessDbGate) -> None:
-    assert (
-        build_attach_drain(
-            BaseAgentState(), _context("deepseek-flash", database_gate=database_gate)
-        )
-        is None
-    )
+def test_drain_is_noop_without_pending_attachments() -> None:
+    assert build_attach_drain(BaseAgentState(), _context("deepseek-flash")) is None
 
 
 # meiva:note
 # A hosted claim whose inbox is empty: the attach drain runs before the turn-boundary wait.
-def _claiming(model_name: str, database_gate: ProcessDbGate) -> Runtime[MeivaContext]:
+def _claiming(model_name: str) -> Runtime[MeivaContext]:
     async def empty_inbox() -> list[ClaimedInbound]:
         return []
 
-    return Runtime(
-        context=replace(
-            _context(model_name, database_gate=database_gate), claim_native_inbox=empty_inbox
-        )
-    )
+    return Runtime(context=replace(_context(model_name), claim_native_inbox=empty_inbox))
 
 
 _CONFIG: RunnableConfig = {"configurable": {"thread_id": "7"}}
 
 
-async def test_claim_drains_before_turn_boundary_wait(
-    tmp_path: Path, database_gate: ProcessDbGate
-) -> None:
+async def test_claim_drains_before_turn_boundary_wait(tmp_path: Path) -> None:
     image = tmp_path / "render.png"
     _write_png(image)
     state = BaseAgentState(
@@ -131,13 +115,13 @@ async def test_claim_drains_before_turn_boundary_wait(
         attach=AttachState(pending=[AttachEntry(path=str(image), label=None)]),
     )
 
-    command = await claim_node_impl(state, _claiming("glm-5.3-flash", database_gate), _CONFIG)
+    command = await claim_node_impl(state, _claiming("glm-5.3-flash"), _CONFIG)
 
     assert command.goto == CLAIM
     assert command_update(command)["attach"] == AttachState()
 
 
-async def test_claim_does_not_drain_mid_turn(tmp_path: Path, database_gate: ProcessDbGate) -> None:
+async def test_claim_does_not_drain_mid_turn(tmp_path: Path) -> None:
     image = tmp_path / "render.png"
     _write_png(image)
     state = BaseAgentState(
@@ -145,7 +129,7 @@ async def test_claim_does_not_drain_mid_turn(tmp_path: Path, database_gate: Proc
         attach=AttachState(pending=[AttachEntry(path=str(image), label=None)]),
     )
 
-    command = await claim_node_impl(state, _claiming("glm-5.3-flash", database_gate), _CONFIG)
+    command = await claim_node_impl(state, _claiming("glm-5.3-flash"), _CONFIG)
 
     assert command.goto == "before_turn"
     assert "attach" not in command_update(command)

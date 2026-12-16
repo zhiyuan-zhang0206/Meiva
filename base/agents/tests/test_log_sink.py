@@ -144,7 +144,7 @@ def test_sink_agent_id_int_kwarg_overrides_bind(sink_logger: Logger) -> None:
     """log call passing agent_id=N overrides the bind default — used by base/api_contracts/agent_contract.py for cross-process
     lifecycle events (the caller process bind may not be the target)."""
     tid = _AGENT
-    sink_logger.info("spawned", event="agent_spawned", agent_id=tid)  # pyright: ignore[reportUnknownMemberType]
+    sink_logger.info("spawned", event="node_enter", agent_id=tid)  # pyright: ignore[reportUnknownMemberType]
     _event, agent_id, _level, _payload = _last_event()
     assert agent_id == tid
 

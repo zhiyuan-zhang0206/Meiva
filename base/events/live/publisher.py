@@ -39,32 +39,16 @@ from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from typing import Protocol
 
-import redis.asyncio as aredis
-from redis.exceptions import AuthenticationError, NoPermissionError
-from redis.exceptions import ConnectionError as RedisConnectionError
-from redis.exceptions import TimeoutError as RedisTimeoutError
-
-from base.host.boundary.json_values import is_object_list
-
 from ...log import logger
-from .redis_client import retry_auth_failures_async
-from .redis_resilience import AuthRetry
+from .bus import EventBus
 
-_TRANSPORT_ERRORS = (RedisConnectionError, RedisTimeoutError, OSError, TimeoutError)
-_PUBLISH_ERRORS = (*_TRANSPORT_ERRORS, NoPermissionError)
+_PUBLISH_ERRORS = (OSError, TimeoutError)
 
 _DEFAULT_MAXSIZE = 2048
 _DEFAULT_PUBLISH_TIMEOUT_S = 2.0
 _DEFAULT_DRAIN_TIMEOUT_S = 2.0
 _WARN_INTERVAL_S = 5.0  # rate-limit dropped-event warnings under sustained loss
 _BATCH_SIZE = 64  # events drained per pipeline round-trip (see _run)
-
-
-# meiva:note
-# What redis-py's `execute` coroutine answers, read as `object`: its stub types the replies `Any`, and a
-# parameter typed `Awaitable[object]` takes the coroutine without naming the `Any`.
-async def _awaited(pending: Awaitable[object]) -> object:
-    return await pending
 
 
 class AgentEventSink(Protocol):
@@ -84,23 +68,19 @@ class AgentEventPublisher:
 
     def __init__(
         self,
-        redis_async: aredis.Redis,
-        events_channel: str,
+        bus: EventBus,
         *,
         agent_id: int,
         maxsize: int = _DEFAULT_MAXSIZE,
         publish_timeout: float = _DEFAULT_PUBLISH_TIMEOUT_S,
         drain_timeout: float = _DEFAULT_DRAIN_TIMEOUT_S,
-        auth_retry: AuthRetry,
         live_companion: Callable[[str, Callable[[str], None]], None] | None = None,
         flush_companion: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
-        self._redis = redis_async
-        self._events_channel = events_channel
+        self._bus = bus
         self._agent_id = agent_id
         self._publish_timeout = publish_timeout
         self._drain_timeout = drain_timeout
-        self._auth_retry = auth_retry
         self._live_companion = live_companion
         self._flush_companion = flush_companion
         self._queue: asyncio.Queue[str] = asyncio.Queue(maxsize=maxsize)
@@ -193,59 +173,17 @@ class AgentEventPublisher:
                 # next batch reconnects fresh instead of riding a half-dead
                 # socket (keepalive/health-check would take up to ~30s).
                 self._note_drop("publish_error", detail=f"{type(exc).__name__}: {exc}")
-                # Already-dead sockets can fail their close; the next batch
-                # reconnects anyway. Unknown disconnect defects reach the owner.
-                if isinstance(exc, _TRANSPORT_ERRORS):
-                    with suppress(*_TRANSPORT_ERRORS):
-                        await self._redis.connection_pool.disconnect(inuse_connections=True)
             finally:
                 for _ in batch:
                     self._queue.task_done()
 
     async def _publish_batch(self, batch: list[str]) -> None:
-        """Publish a whole batch in ONE pipeline round-trip (FIFO preserved:
-        commands on a single connection execute in order).
-
-        Authentication and ACL-denial results retry the whole batch with the
-        shared bounded backoff. Every command targets this one events channel,
-        so an ACL transition rejects the complete batch before any publish can
-        land. Only typed transport or exhausted authentication/ACL failures shed
-        live events. Other command errors propagate to the invocation owner; a
-        connection-level failure or a per-attempt timeout sheds the batch as
-        before, so transport-failure behavior stays best-effort."""
-
-        async def _execute_batch() -> list[object]:
-            pipe = self._redis.pipeline(transaction=False)
-            for payload in batch:
-                # redis-py types publish()'s **kwargs as Unknown; the call itself is fully typed.
-                pipe.publish(self._events_channel, payload)  # pyright: ignore[reportUnknownMemberType]
-            executed = await _awaited(pipe.execute(raise_on_error=False))
-            if not is_object_list(executed):
-                raise TypeError("redis-py pipeline.execute did not answer a list")
-            results: list[object] = executed
-            for result in results:
-                if isinstance(result, BaseException) and not isinstance(result, _PUBLISH_ERRORS):
-                    raise result
-            auth_failure = next(
-                (
-                    result
-                    for result in results
-                    if isinstance(result, (AuthenticationError, NoPermissionError))
-                ),
-                None,
-            )
-            if auth_failure is not None:
-                raise auth_failure
-            return results
-
-        results = await retry_auth_failures_async(
-            _execute_batch,
-            attempt_timeout_s=self._publish_timeout,
-            auth_retry=self._auth_retry,
-        )
-        failed = [r for r in results if isinstance(r, _PUBLISH_ERRORS)]
-        if failed:
-            self._note_drop("publish_error", detail=f"{type(failed[0]).__name__}: {failed[0]}")
+        """Fan one batch out through the bus, FIFO; a failed publish is counted as a drop."""
+        for payload in batch:
+            if not await asyncio.wait_for(
+                self._bus.publish_best_effort(payload), timeout=self._publish_timeout
+            ):
+                self._note_drop("publish_error", detail="bus rejected the event")
 
     def _note_drop(self, kind: str, detail: str = "") -> None:
         self._dropped += 1

@@ -98,7 +98,7 @@ def agent_profile_owner_url_guard() -> None:
     from base.config import settings
 
     try:
-        _ = settings.data_plane.db_url
+        _ = settings.data_plane.events_channel
     except Exception as exc:
         print(
             type(exc).__name__,

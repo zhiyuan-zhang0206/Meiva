@@ -572,8 +572,6 @@ def test_gateway_access_from_boot_reads_the_roots_own_configuration(
 ) -> None:
     machine_config.set_field("gateway_url", "http://gw.vpn:8000")
     machine_config.set_field("cluster_secret", _SECRET)
-    machine_config.set_field("db_url", "postgresql://meiva:pw@127.0.0.1:5432/meiva")
-    machine_config.set_field("redis_url", "redis://meiva:pw@127.0.0.1:6379/0")
 
     access = gateway_access_from_boot(machine_config)
 
@@ -608,9 +606,3 @@ def test_gateway_access_from_boot_carries_the_roots_launch_environment(
     assert access.launcher_profile == "agent"
     assert access.gateway_home is True
     assert delivered not in repr(access)
-
-
-def test_a_foreign_database_host_makes_the_plane_remote(machine_config: ConfigBoot) -> None:
-    machine_config.set_field("db_url", "postgresql://meiva:pw@db.example.net:5432/meiva")
-
-    assert gateway_access_from_boot(machine_config).remote_plane is True

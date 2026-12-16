@@ -27,7 +27,5 @@ apt-get install -y --no-install-recommends \
   python3.12 python3.12-venv python3.12-dev python3-pip \
   build-essential ca-certificates cron curl gnupg locales
 
-# Shared provision pieces: pg17 + redis servers (no initdb), node 22, CLI tools.
-bash "${HERE}/database.sh"
 bash "${HERE}/node.sh"
 bash "${HERE}/install-cli-tools.sh"

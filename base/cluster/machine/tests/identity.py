@@ -5,7 +5,6 @@ from collections.abc import Callable, Generator
 from contextlib import AbstractContextManager, contextmanager
 from typing import Protocol
 
-import psycopg
 import pytest
 
 from base.cluster.machine.configured import ConfiguredMachineIdentity
@@ -48,10 +47,9 @@ def set_machine_identity(machine_identity: ConfiguredMachineIdentity) -> Machine
 
 @pytest.fixture
 def runner_unit(
-    db_conn: psycopg.Connection, machine_identity: ConfiguredMachineIdentity
+    machine_identity: ConfiguredMachineIdentity,
 ) -> ConfiguredMachineIdentity:
-    """Supply an agent-runner owner after the database fixture's per-test cleanup."""
-    _ = db_conn
+    """Supply an agent-runner owner."""
     machine_identity.set(role="agent-runner")
     return machine_identity
 

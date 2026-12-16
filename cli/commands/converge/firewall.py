@@ -73,11 +73,8 @@ def serving_binaries(roles: frozenset[str], *, home: Path, interpreter: Path) ->
     wrong-but-harmless default contributes a phantom "missing rule" instead of a
     real one.
     """
-    from base.cluster.dataplane.pg_tools import pg_tool
-
     candidates = [interpreter]
     if "gateway" in roles:
-        candidates.append(pg_tool("postgres", home=home))
         # A gateway with a cluster secret serves the collector's authenticated
         # remote OTLP receiver on MEIVA_MACHINE_HOST. Auditing it unconditionally
         # for gateway capability is harmless on a loopback-only single box (the

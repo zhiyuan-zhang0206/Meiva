@@ -106,9 +106,6 @@ jobs:
       matrix:
         point: [utc-evening, utc-after-midnight, shanghai-evening, shanghai-after-midnight, los-angeles-evening, los-angeles-after-midnight]
         group: [1, 2, 3, 4, 5, 6, 7, 8]
-    env:
-      MEIVA_DB_URL: postgresql://unused@127.0.0.1:1/unused
-      MEIVA_REDIS_URL: redis://127.0.0.1:1/0
     steps:
       # A gate, not a note: a container whose PID 1 is not an init reparents orphans onto a
       # process that never waits, and process/data-plane tests then fail as psutil timeouts.

@@ -1,2 +1,0 @@
-[uses]
-"test_pg_throwaway_sweep.py" = ["_orphan_owner_child.py"]

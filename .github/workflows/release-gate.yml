@@ -61,8 +61,6 @@ permissions:
 
 env:
   UV_FROZEN: "1"
-  MEIVA_DB_URL: postgresql://unused@127.0.0.1:1/unused
-  MEIVA_REDIS_URL: redis://127.0.0.1:1/0
 
 concurrency:
   group: ${{ github.event_name == 'push' && 'release-verify-main' || ((github.event_name == 'pull_request' || inputs.verify_only == true) && format('verify-release-{0}', github.sha) || 'release-gate') }}
@@ -254,20 +252,12 @@ jobs:
           uv lock --check
           uv run python scripts/content_lint/lint_core_content_manifests.py
 
-      - name: Run full ruff, migrations, and clock lattice checks
+      - name: Run full ruff and clock lattice checks
         if: matrix.lane == 'analysis'
         run: |
           uv run ruff check
           uv run ruff format --check
-          uv run python scripts/content_lint/lint_migrations.py
           uv run python -m scripts.rules.owners.clock_lattice_cli
-
-      - name: Apply migrations to fresh DB + trigger smoke
-        if: matrix.lane == 'analysis'
-        run: |
-          mkdir -p "$HOME/.meiva"
-          ln -sfn "$CI_VENDORED_RUNTIME_ROOT" "$HOME/.meiva/runtime"
-          uv run python scripts/ci/migration_smoke.py
 
       - name: Run full basedpyright
         if: matrix.lane == 'analysis'
@@ -283,7 +273,7 @@ jobs:
       - name: Validate code structure and locality
         if: matrix.lane == 'analysis'
         run: |
-          env -u VIRTUAL_ENV uv run pre-commit run lint-code-structure --all-files
+          env -u VIRTUAL_ENV uv run pre-commit run --hook-stage manual lint-code-structure --all-files
           env -u VIRTUAL_ENV uv run python -m meizel check
 
   backend-static:
@@ -600,45 +590,8 @@ jobs:
           name: e2e-logs-matrix-${{ matrix.group }}
           path: tmp/e2e-logs/
 
-  platform-smoke:
-    name: Platform smoke (vendored runtime)
-    needs: precheck
-    if: needs.precheck.outputs.skip_train != 'true' && needs.precheck.outputs.evidence_run == ''
-    runs-on: ubuntu-24.04
-    container:
-      image: &pgvector-smoke-image ghcr.io/zhiyuan-zhang0206/meiva-ci-runner@sha256:a17652b71203a57be18bd343938fc20d8227ccb40010aba8067a08b0e74b3029
-      options: --init --shm-size=2g
-    defaults:
-      run:
-        shell: bash
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.precheck.outputs.sha }}
-          persist-credentials: false
-
-      - name: Cache uv wheels
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/uv
-          key: uv-container-${{ runner.os }}-${{ hashFiles('uv.lock') }}
-          restore-keys: |
-            uv-container-${{ runner.os }}-
-
-      - name: Install locked Python environment
-        uses: ./.github/actions/uv-sync
-
-      - name: Restore or vendor pinned Postgres and pgvector
-        uses: ./.github/actions/vendor-pg-runtime
-        with:
-          runner-image: *pgvector-smoke-image
-
-      - name: Vendored PG + injected pgvector (CREATE EXTENSION + query)
-        run: MEIVA_HOME="$(dirname "$CI_VENDORED_RUNTIME_ROOT")" uv run python scripts/ci/pgvector_runtime_smoke.py
-
   certify:
-    needs: [precheck, static-and-structure, backend-static, frontend, backend, e2e, platform-smoke]
+    needs: [precheck, static-and-structure, backend-static, frontend, backend, e2e]
     if: >-
       !cancelled() && !failure() &&
       needs.precheck.result == 'success' &&
@@ -650,8 +603,7 @@ jobs:
          needs.backend-static.result == 'success' &&
          needs.frontend.result == 'success' &&
          needs.backend.result == 'success' &&
-         needs.e2e.result == 'success' &&
-         needs.platform-smoke.result == 'success'))
+         needs.e2e.result == 'success'))
     permissions:
       contents: write
     name: Certify and publish channel/latest

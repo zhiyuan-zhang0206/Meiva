@@ -10,8 +10,7 @@ the remaining checks still run, so a partial result keeps its evidence; the exit
 status is nonzero when any check failed. A check that cannot apply on this platform
 is listed under `not_applicable` with its reason: it neither passes nor fails.
 
-- toolchain: the installed data-plane and runtime versions, Redis on the approved
-  8.2 series, pgvector present (apt paths on Linux, the Homebrew kegs on macOS);
+- toolchain: the installed runtime versions (python, uv, node);
 - source: the checkout is at the commit the run named and has no changed file;
 - services: every service of the verification profile answers its identity probe;
 - frontend: the app port answers over HTTP;
@@ -26,7 +25,6 @@ is listed under `not_applicable` with its reason: it neither passes nor fails.
 from __future__ import annotations
 
 import json
-import re
 import subprocess
 import sys
 import time
@@ -43,7 +41,6 @@ from base.host.boundary.untyped import object_of
 
 IS_MACOS = sys.platform == "darwin"
 SERVICES = frozenset({"gateway", "frontend", "ops", "agent-host"})
-PG_BIN = Path("/usr/lib/postgresql/17/bin")
 TCC_DB = "/Library/Application Support/com.apple.TCC/TCC.db"
 HELPER_TCC_QUERY = (
     "select service, auth_value from access where client = 'com.meiva.permissions-helper'"
@@ -106,57 +103,16 @@ def _ports(home: Path) -> dict[str, int]:
     return {name: int_field(ports, name) for name in ports}
 
 
-def _toolchain_linux() -> tuple[dict[str, str], str]:
+def check_toolchain(_home: Path, _source: Path) -> Detail:
     versions = {
         "arch": _out(["uname", "-m"]),
         "python": _out([sys.executable, "--version"]),
         "uv": _out(["uv", "--version"]),
         "node": _out(["node", "--version"]),
-        "postgres": _out([str(PG_BIN / "postgres"), "--version"]),
-        "redis": _out(["redis-server", "--version"]).split(" sha=")[0],
-        "pgbouncer": _out(["pgbouncer", "--version"]).splitlines()[0],
     }
-    if not Path("/usr/share/postgresql/17/extension/vector.control").is_file():
-        raise RuntimeError("pgvector is not installed for PostgreSQL 17")
-    return versions, "installed"
-
-
-def _toolchain_macos(home: Path) -> tuple[dict[str, str], str]:
-    """The Homebrew kegs, resolved the way the start resolves them."""
-    from base.cluster.dataplane.pg_tools import pg_tool
-    from base.cluster.dataplane.pooler import pgbouncer_bin
-    from base.host.tool_pins import brew_prefix
-
-    postgres = pg_tool("postgres", home=home)
-    versions = {
-        "arch": _out(["uname", "-m"]),
-        "macos": _out(["sw_vers", "-productVersion"]),
-        "python": _out([sys.executable, "--version"]),
-        "uv": _out(["uv", "--version"]),
-        "node": _out(["node", "--version"]),
-        "postgres": _out([str(postgres), "--version"]),
-        "redis": _out([str(brew_prefix("redis@8.2") / "bin" / "redis-server"), "--version"]).split(
-            " sha="
-        )[0],
-        "pgbouncer": _out([pgbouncer_bin(), "--version"]).splitlines()[0],
-    }
-    control = (
-        Path(_out([str(pg_tool("pg_config", home=home)), "--sharedir"]))
-        / "extension"
-        / "vector.control"
-    )
-    if not control.is_file():
-        raise RuntimeError(f"pgvector is not installed for PostgreSQL 17: no {control}")
-    return versions, str(control)
-
-
-def check_toolchain(home: Path, _source: Path) -> Detail:
-    versions, pgvector = _toolchain_macos(home) if IS_MACOS else _toolchain_linux()
-    if not re.search(r"\bv=8\.2\.\d+$", versions["redis"]):
-        raise RuntimeError(f"Redis is not on the approved 8.2 series: {versions['redis']}")
-    if "(PostgreSQL) 17." not in versions["postgres"]:
-        raise RuntimeError(f"PostgreSQL is not 17: {versions['postgres']}")
-    return {"versions": versions, "pgvector": pgvector}
+    if IS_MACOS:
+        versions["macos"] = _out(["sw_vers", "-productVersion"])
+    return {"versions": versions}
 
 
 def check_source(_home: Path, source: Path) -> Detail:

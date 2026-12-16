@@ -34,7 +34,6 @@ skills-scope = "names"
 
 [sections.single-owner]
 "*" = "reasons"
-postgres-dial-owners = "names"
 sqlite-connect-owners = "names"
 usage-ledger-insert-owners = "names"
 usage-ledger-reprice-owners = "names"
@@ -277,9 +276,6 @@ pure-callees = [
     "pathlib.Path",
     "pathlib.PurePath",
     "pathlib.PurePosixPath",
-    "psycopg.sql.Identifier",
-    "psycopg.sql.Literal",
-    "psycopg.sql.SQL",
     "pydantic.ConfigDict",
     "pydantic.Field",
     "pydantic.TypeAdapter",
@@ -365,7 +361,6 @@ config-readers = [
 # constants that use it without being part of the lattice (`path::NAME`).
 [clock-lattice]
 family-modules = [
-    "base/deploy/timing.py",
     "base/deploy/progress_timeout.py",
     "base/native_process/stop_timing.py",
     "base/deploy/schedule_timing.py",
@@ -376,7 +371,6 @@ family-modules = [
 "base/agents/observation/ended_with.py::BUDGET" = "the turn-end value 'budget', not a clock: the string a turn_end record carries when a budget rail (a truncated stream or an exhausted retry budget) ended the turn"
 "base/daemon/schedules/watcher.py::AT_SESSION_TTL_GRACE_SECONDS" = "independent: the at-watcher session's post-fire reclamation window (wake delivery + exit-notice latency); the TTL reaper's poll cadence only delays the kill beyond it — no lattice neighbour and no ordering safety depends on this value"
 "base/events/contract.py::DELIVERY_STALLED_KEYS" = "SQL key set for the delivery_stalled view, not a clock"
-"base/events/live/redis_listener.py::_CONSUME_ABANDON_GRACE" = "independent: pubsub consume-abandon window, no lattice neighbour"
 "base/host/proc.py::_REAP_TIMEOUT_S" = "independent: single wait_procs bound when reaping a process tree, no lattice neighbour"
 "base/host/proc.py::_TERMINATE_GRACE_S" = "independent: TERM->KILL ladder wait in the terminate step, no lattice neighbour"
 "base/lm/registry.py::claude_thinking_budget_tokens" = "token/character budget, not a time value"
@@ -385,21 +379,11 @@ family-modules = [
 
 # single-owner (scripts.rules.owners.decisions): modules that bypass a decision's one owner, per decision.
 [single-owner]
-postgres-dial-owners = [
-    "base/db/connections.py",
-]
-
 sqlite-connect-owners = ["base/db/sqlite/write.py"]
 usage-ledger-insert-owners = ["base/db/usage_ledger.py"]
 usage-ledger-reprice-owners = []
 usage-ledger-writer-owners = ["base/lm/usage/__init__.py", "base/lm/usage/receipt.py"]
 bootstrap-mirror-owners = ["base/host/env/bootstrap.py"]
-
-[single-owner.postgres-dial]
-"base/cluster/dataplane/pg_admin.py" = "the OS-user administrator's peer-socket authority (roles, grants, schema DDL, owner sessions) behind its own postmaster custody check; the FC-10 cutover scripts dial through it, so its transport stays as rehearsed until the cutover lands"
-"base/cluster/dataplane/pg_foreground.py" = "readiness probe of the foreground throwaway postmaster base/cluster/dataplane/pg_tools.py started, under the same home-free constraint"
-"base/cluster/dataplane/pg_stall_watchdog.py" = "probes the throwaway Postgres base/cluster/dataplane/pg_tools.py started, under the same home-free constraint"
-"base/cluster/dataplane/pg_tools.py" = "provisions the throwaway Postgres it just started; run config-free by scripts/ci/migration_smoke.py"
 
 [single-owner.sqlite-connect]
 "base/lm/usage/receipt.py" = "legacy usage receipt spool owns its separate file and lock until authority storage cutover"
@@ -625,9 +609,7 @@ tree-scan-pins = [
     "scripts/ci/pull_requests/tests/test_ci_job_rerun.py",
     "tests/harness/test_ci_rerun_workflow.py",
     "scripts/ci/pull_requests/tests/test_ci_monitor.py",
-    "tests/contracts/test_db_check_enum_sync.py",
     "tests/harness/test_env_guard_canary.py",
-    "scripts/ci/tests/test_harness_imports.py",
     "tests/components/cli/test_main_dispatch_contract.py",
     "tests/components/base/test_crash_row_writers.py",
     "tests/integration/test_impersonation_audit_root_inventory.py",

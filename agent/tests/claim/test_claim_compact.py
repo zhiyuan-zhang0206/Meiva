@@ -21,7 +21,6 @@ from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.tests.langgraph_views import command_update
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
-from base.db.code_version_gate import ProcessDbGate
 from base.events.live.tests.live_capture import LiveEvents
 
 _TID = 7
@@ -31,10 +30,7 @@ def scripted_llm(summary: str = "synthetic compaction summary") -> ScriptedChatM
     return ScriptedChatModel(replies=[AIMessage(content=summary)])
 
 
-async def test_claim_compact_summary_replaces_messages_with_remove_sentinel(
-    *,
-    database_gate: ProcessDbGate,
-):
+async def test_claim_compact_summary_replaces_messages_with_remove_sentinel():
     """compact_summary inbound (written by agent meiva.compact) → claim returns
     Command containing RemoveMessage(REMOVE_ALL_MESSAGES) sentinel + summary.
     The entire history is replaced, leaving no raw tail. Does **not** call LLM."""
@@ -55,9 +51,7 @@ async def test_claim_compact_summary_replaces_messages_with_remove_sentinel(
     fake_llm = scripted_llm("LLM should not be called")
     cmd = await claim_node(
         state,
-        make_runtime(
-            inbox=rows, llm=fake_llm, database_gate=database_gate, timestamps_enabled=False
-        ),
+        make_runtime(inbox=rows, llm=fake_llm, timestamps_enabled=False),
         thread_config(
             tid,
         ),
@@ -69,10 +63,7 @@ async def test_claim_compact_summary_replaces_messages_with_remove_sentinel(
     assert tail[0].content == compose_summary_message(summary_text, inputs=TimestampPolicy.off())  # pyright: ignore[reportUnknownMemberType]
 
 
-async def test_claim_compact_summary_bumps_compact_version(
-    *,
-    database_gate: ProcessDbGate,
-):
+async def test_claim_compact_summary_bumps_compact_version():
     """Agent-authored compact (claim path) advances compact.version, matching the
     forced path's before_llm hook — this REMOVE_ALL stripped the messages just the
     same, so Layer 3 subscribers (meiva_code's context-file re-injection, the
@@ -91,7 +82,6 @@ async def test_claim_compact_summary_bumps_compact_version(
         make_runtime(
             inbox=rows,
             llm=scripted_llm("LLM should not be called"),
-            database_gate=database_gate,
         ),
         thread_config(
             tid,
@@ -101,10 +91,7 @@ async def test_claim_compact_summary_bumps_compact_version(
     assert cmd.update["compact"].version == 6  # type: ignore[index]
 
 
-async def test_claim_compact_request_calls_backend_llm(
-    *,
-    database_gate: ProcessDbGate,
-):
+async def test_claim_compact_request_calls_backend_llm():
     """compact_request inbound (user "/compact") → claim calls generate_summary,
     running backend LLM to generate a summary, then replaces messages."""
     tid = _TID
@@ -121,9 +108,7 @@ async def test_claim_compact_request_calls_backend_llm(
     fake_llm = scripted_llm("LLM-generated summary")
     cmd = await claim_node(
         state,
-        make_runtime(
-            inbox=rows, llm=fake_llm, database_gate=database_gate, timestamps_enabled=False
-        ),
+        make_runtime(inbox=rows, llm=fake_llm, timestamps_enabled=False),
         thread_config(
             tid,
         ),
@@ -137,8 +122,6 @@ async def test_claim_compact_request_calls_backend_llm(
 
 async def test_claim_compact_request_emits_live_run_pair_with_durable_anchor(
     live_events: LiveEvents,
-    *,
-    database_gate: ProcessDbGate,
 ):
     """an earlier Task: the claim-path compact run (UI Compact / auto-resurrect)
     emits compact_started before the Compaction LLM call and
@@ -160,7 +143,6 @@ async def test_claim_compact_request_emits_live_run_pair_with_durable_anchor(
             inbox=rows,
             llm=scripted_llm("LLM-generated summary"),
             event_publisher=live_events.publisher,
-            database_gate=database_gate,
         ),
         thread_config(tid),
     )
@@ -175,8 +157,6 @@ async def test_claim_compact_request_emits_live_run_pair_with_durable_anchor(
 
 async def test_claim_two_compact_requests_second_replaces_first(
     live_events: LiveEvents,
-    *,
-    database_gate: ProcessDbGate,
 ):
     """Two compact_requests claimed in one batch (double-triggered Compact):
     the later summary wins the payload slot; the earlier run's generated
@@ -202,7 +182,6 @@ async def test_claim_two_compact_requests_second_replaces_first(
             inbox=rows,
             llm=llm,
             event_publisher=live_events.publisher,
-            database_gate=database_gate,
             timestamps_enabled=False,
         ),
         thread_config(tid),
@@ -220,8 +199,6 @@ async def test_claim_two_compact_requests_second_replaces_first(
 
 async def test_claim_compact_summary_supersedes_pending_request_and_closes_it_replaced(
     live_events: LiveEvents,
-    *,
-    database_gate: ProcessDbGate,
 ):
     """A batch whose compact_request is followed by an agent compact_summary:
     the request's LLM run produced a summary, but the summary overwrites the
@@ -246,7 +223,6 @@ async def test_claim_compact_summary_supersedes_pending_request_and_closes_it_re
             inbox=rows,
             llm=llm,
             event_publisher=live_events.publisher,
-            database_gate=database_gate,
             timestamps_enabled=False,
         ),
         thread_config(tid),
@@ -265,8 +241,6 @@ async def test_claim_compact_summary_supersedes_pending_request_and_closes_it_re
 
 async def test_claim_cancel_beats_pending_compact_and_closes_it_replaced(
     live_events: LiveEvents,
-    *,
-    database_gate: ProcessDbGate,
 ):
     """cancel co-batched with an already-run compact_request: the cancel path
     drops the compact payload instead of applying it — the run's live block
@@ -288,7 +262,6 @@ async def test_claim_cancel_beats_pending_compact_and_closes_it_replaced(
             inbox=rows,
             llm=scripted_llm("never applied"),
             event_publisher=live_events.publisher,
-            database_gate=database_gate,
         ),
         thread_config(tid),
     )
@@ -302,10 +275,7 @@ async def test_claim_cancel_beats_pending_compact_and_closes_it_replaced(
     assert "context_reset" not in update
 
 
-async def test_claim_compact_request_empty_conversation_consumed_as_noop(
-    *,
-    database_gate: ProcessDbGate,
-):
+async def test_claim_compact_request_empty_conversation_consumed_as_noop():
     """compact_request on no conversation messages (only SystemMessage) is a normal user operation,
     not a fault — consumed as a no-op: does not issue LLM request, does not replace messages,
     does not raise an error (raising would crash the process after the batch is already claimed,
@@ -320,7 +290,7 @@ async def test_claim_compact_request_empty_conversation_consumed_as_noop(
     fake_llm = scripted_llm("should not be generated")
     cmd = await claim_node(
         state,
-        make_runtime(inbox=rows, llm=fake_llm, database_gate=database_gate),
+        make_runtime(inbox=rows, llm=fake_llm),
         thread_config(
             tid,
         ),
@@ -332,10 +302,7 @@ async def test_claim_compact_request_empty_conversation_consumed_as_noop(
 
 # meiva:note
 # A compact_request whose first compaction call fails with a transient provider error is retried; a later attempt's summary is applied (the auto-compact hook's retry semantics).
-async def test_claim_compact_request_retries_then_succeeds(
-    *,
-    database_gate: ProcessDbGate,
-):
+async def test_claim_compact_request_retries_then_succeeds():
     tid = _TID
     rows: list[ClaimedInbound] = []
     queue_inbound(rows, tid, "", "compact_request")
@@ -353,7 +320,7 @@ async def test_claim_compact_request_retries_then_succeeds(
 
     cmd = await claim_node(
         state,
-        make_runtime(inbox=rows, llm=llm, database_gate=database_gate, timestamps_enabled=False),
+        make_runtime(inbox=rows, llm=llm, timestamps_enabled=False),
         thread_config(
             tid,
         ),
@@ -366,10 +333,7 @@ async def test_claim_compact_request_retries_then_succeeds(
     )  # pyright: ignore[reportUnknownMemberType]
 
 
-async def test_claim_compact_summary_with_chat_in_same_batch_defers_chat(
-    *,
-    database_gate: ProcessDbGate,
-):
+async def test_claim_compact_summary_with_chat_in_same_batch_defers_chat():
     """A chat sent between the agent's meiva.self.compact and claim's wake lands in
     the same batch as the compact_summary — it must not be lost, and it must NOT
     survive the compact as a raw message. The compact wipes cleanly (tail = the
@@ -392,7 +356,7 @@ async def test_claim_compact_summary_with_chat_in_same_batch_defers_chat(
 
     cmd = await claim_node(
         state,
-        make_runtime(inbox=rows, database_gate=database_gate, timestamps_enabled=False),
+        make_runtime(inbox=rows, timestamps_enabled=False),
         thread_config(
             tid,
         ),

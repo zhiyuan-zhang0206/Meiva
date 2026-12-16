@@ -22,7 +22,6 @@ from base.agents.tests.langgraph_views import command_update, update_messages
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.host.boundary.json_values import is_object_dict
 from base.log.tests.log_records import LogRecords
@@ -78,7 +77,7 @@ def _empty_state() -> AgentState:
     return AgentState(messages=[], halted=False)
 
 
-def _empty_runtime(database_gate: ProcessDbGate) -> Runtime[MeivaContext]:
+def _empty_runtime() -> Runtime[MeivaContext]:
     """Test runtime — MeivaContext fields are all mocks, hook doesn't touch them is fine."""
     ctx = MeivaContext(
         llm=MagicMock(),
@@ -96,26 +95,24 @@ def _empty_config() -> RunnableConfig:
     return {"configurable": {"thread_id": "1"}}
 
 
-async def test_runner_pass_through_when_no_hooks(database_gate: ProcessDbGate):
+async def test_runner_pass_through_when_no_hooks():
     """No hooks — runner returns Command(update={}, goto=default_next)."""
-    cmd = await _runner()(
-        _empty_state(), _empty_runtime(database_gate=database_gate), _empty_config()
-    )
+    cmd = await _runner()(_empty_state(), _empty_runtime(), _empty_config())
     assert isinstance(cmd, Command)
     assert cmd.update == {}
     assert cmd.goto == "llm"
 
 
-async def test_runner_calls_all_hooks_in_given_order(database_gate: ProcessDbGate):
+async def test_runner_calls_all_hooks_in_given_order():
     """Multiple hooks — run in the order the runner was handed them, sequentially."""
     calls: list[str] = []
     runner = _runner(_RecordHook("a", calls), _RecordHook("b", calls))
 
-    await runner(_empty_state(), _empty_runtime(database_gate=database_gate), _empty_config())
+    await runner(_empty_state(), _empty_runtime(), _empty_config())
     assert calls == ["a", "b"]
 
 
-async def test_runner_same_key_co_write_raises(database_gate: ProcessDbGate):
+async def test_runner_same_key_co_write_raises():
     """Two hooks write same key in one pass — fail-loud RuntimeError, naming both hooks (each `Hook.name`, default class name) + conflict key. Old last-wins silent merge would let one hook's `messages` silently overwrite another's (compaction full replace swallowing sibling's note is concrete scenario), so changed to raise; hooks sharing a node must sequence themselves (sibling defers when the other wants to write)."""
 
     class _HookFirst(Hook):
@@ -132,70 +129,70 @@ async def test_runner_same_key_co_write_raises(database_gate: ProcessDbGate):
 
     with pytest.raises(RuntimeError, match=r"both wrote key 'halted'") as exc:
         await _runner(_HookFirst(), _HookSecond())(
-            _empty_state(), _empty_runtime(database_gate=database_gate), _empty_config()
+            _empty_state(), _empty_runtime(), _empty_config()
         )
     # Error must name both hooks (class names) to facilitate locating coordination bug
     assert "_HookFirst" in str(exc.value)
     assert "_HookSecond" in str(exc.value)
 
 
-async def test_runner_reducer_key_co_write_allowed(database_gate: ProcessDbGate):
+async def test_runner_reducer_key_co_write_allowed():
     """Two hooks write same key with reducer (like messages) in one pass — allowed to merge, no raise. add_messages reducer ensures both hooks' messages are appended."""
     runner = _runner(
         _ReturnHook({"messages": [HumanMessage(content="from hook a")]}),
         _ReturnHook({"messages": [HumanMessage(content="from hook b")]}),
     )
 
-    cmd = await runner(_empty_state(), _empty_runtime(database_gate=database_gate), _empty_config())
+    cmd = await runner(_empty_state(), _empty_runtime(), _empty_config())
     # Both messages should be in the update (reducer merged them)
     msgs = update_messages(command_update(cmd))
     assert [m.content for m in msgs] == ["from hook a", "from hook b"]
 
 
-async def test_runner_no_reducer_key_co_write_still_raises(database_gate: ProcessDbGate):
+async def test_runner_no_reducer_key_co_write_still_raises():
     """Key without reducer (like halted) still raises when both hooks write simultaneously — silent clobber protection unchanged."""
     runner = _runner(_ReturnHook({"halted": True}), _ReturnHook({"halted": False}))
 
     with pytest.raises(RuntimeError, match=r"both wrote key 'halted'"):
-        await runner(_empty_state(), _empty_runtime(database_gate=database_gate), _empty_config())
+        await runner(_empty_state(), _empty_runtime(), _empty_config())
 
 
-async def test_runner_co_write_unknown_key_raises(database_gate: ProcessDbGate):
+async def test_runner_co_write_unknown_key_raises():
     """Key not in state schema (like typo) even if appears in both hooks simultaneously will raise — unknown key has no reducer, co-write is a bug."""
     runner = _runner(_ReturnHook({"typo_field": 1}), _ReturnHook({"typo_field": 2}))
 
     with pytest.raises(RuntimeError, match=r"both wrote key 'typo_field'"):
-        await runner(_empty_state(), _empty_runtime(database_gate=database_gate), _empty_config())
+        await runner(_empty_state(), _empty_runtime(), _empty_config())
 
 
-async def test_runner_disjoint_keys_merge(database_gate: ProcessDbGate):
+async def test_runner_disjoint_keys_merge():
     """Two hooks write disjoint keys — normally merge into one update, no raise."""
     runner = _runner(_ReturnHook({"halted": True}), _ReturnHook({"goto": "exec"}))
 
-    cmd = await runner(_empty_state(), _empty_runtime(database_gate=database_gate), _empty_config())
+    cmd = await runner(_empty_state(), _empty_runtime(), _empty_config())
     assert cmd.goto == "exec"
     assert cmd.update == {"halted": True}
 
 
-async def test_runner_skips_none_returns(database_gate: ProcessDbGate):
+async def test_runner_skips_none_returns():
     """observation hook returns None — runner skips, not merged into update."""
     runner = _runner(_ReturnHook(None), _ReturnHook({"halted": True}))
 
-    cmd = await runner(_empty_state(), _empty_runtime(database_gate=database_gate), _empty_config())
+    cmd = await runner(_empty_state(), _empty_runtime(), _empty_config())
     assert cmd.update == {"halted": True}
 
 
-async def test_hook_can_override_goto(database_gate: ProcessDbGate):
+async def test_hook_can_override_goto():
     """hook update sets 'goto' → runner uses it instead of default_next.
     'goto' does not enter update fields (popped), used only for routing."""
     runner = _runner(_ReturnHook({"goto": "claim", "halted": True}))
 
-    cmd = await runner(_empty_state(), _empty_runtime(database_gate=database_gate), _empty_config())
+    cmd = await runner(_empty_state(), _empty_runtime(), _empty_config())
     assert cmd.goto == "claim"
     assert cmd.update == {"halted": True}  # goto was popped, only halted remains
 
 
-async def test_runner_propagates_hook_exceptions(database_gate: ProcessDbGate):
+async def test_runner_propagates_hook_exceptions():
     """fail-fast — hook raises error lets graph explode, no catch."""
 
     class _BoomHook(Hook):
@@ -206,7 +203,7 @@ async def test_runner_propagates_hook_exceptions(database_gate: ProcessDbGate):
 
     runner = _runner(_BoomHook())
     with pytest.raises(RuntimeError, match="plugin bug"):
-        await runner(_empty_state(), _empty_runtime(database_gate=database_gate), _empty_config())
+        await runner(_empty_state(), _empty_runtime(), _empty_config())
 
 
 def test_registry_routes_each_hook_to_its_declared_point():
@@ -217,7 +214,7 @@ def test_registry_routes_each_hook_to_its_declared_point():
     assert list(registry.hooks("before_turn")) == [("demo", h1), ("demo", h2)]
 
 
-async def test_runner_is_a_function_of_the_hooks_it_was_built_with(database_gate: ProcessDbGate):
+async def test_runner_is_a_function_of_the_hooks_it_was_built_with():
     """The hook list is read once, at build: changing the source list afterwards does not change
     what the already-built runner runs. The registry is a value, not a live global."""
     calls: list[str] = []
@@ -225,11 +222,11 @@ async def test_runner_is_a_function_of_the_hooks_it_was_built_with(database_gate
     runner = make_hook_runner("before_turn", "llm", source)
 
     source.append((None, _RecordHook("late", calls)))
-    await runner(_empty_state(), _empty_runtime(database_gate=database_gate), _empty_config())
+    await runner(_empty_state(), _empty_runtime(), _empty_config())
     assert calls == ["built"]
 
 
-async def test_hook_can_read_agent_id_from_config(database_gate: ProcessDbGate):
+async def test_hook_can_read_agent_id_from_config():
     """hook reads agent_id via config — verifies LangGraph automatically passes config into hook."""
     from base.agents.context import agent_id_from_config
 
@@ -245,7 +242,7 @@ async def test_hook_can_read_agent_id_from_config(database_gate: ProcessDbGate):
     runner = _runner(_CaptureTid())
     await runner(
         _empty_state(),
-        _empty_runtime(database_gate=database_gate),
+        _empty_runtime(),
         {"configurable": {"thread_id": "42"}},
     )
     assert seen == [42]
@@ -266,23 +263,19 @@ def _activations(loguru_records: LogRecords) -> list[tuple[str, str, str, str]]:
     ]
 
 
-async def test_plugin_hook_state_update_records_activation(
-    loguru_records: LogRecords, database_gate: ProcessDbGate
-):
+async def test_plugin_hook_state_update_records_activation(loguru_records: LogRecords):
     """A plugin hook that returned a state update acted on the turn — the record
     names the keys it wrote, which is also how the `state` surface is covered
     (plugin state writes travel through hook returns)."""
     await _runner(_ReturnHook({"halted": True}), plugin="myplugin")(
-        _empty_state(), _empty_runtime(database_gate=database_gate), _empty_config()
+        _empty_state(), _empty_runtime(), _empty_config()
     )
     assert _activations(loguru_records) == [
         ("myplugin", "hooks", "before_turn", "_ReturnHook wrote halted")
     ]
 
 
-async def test_each_hook_is_attributed_to_the_plugin_it_was_paired_with(
-    loguru_records: LogRecords, database_gate: ProcessDbGate
-):
+async def test_each_hook_is_attributed_to_the_plugin_it_was_paired_with(loguru_records: LogRecords):
     """The plugin name rides the `(plugin, hook)` pair, so two plugins' hooks at one edge are
     attributed separately, and a framework hook (None) between them records nothing."""
     runner = make_hook_runner(
@@ -295,37 +288,29 @@ async def test_each_hook_is_attributed_to_the_plugin_it_was_paired_with(
         ],
     )
 
-    await runner(_empty_state(), _empty_runtime(database_gate=database_gate), _empty_config())
+    await runner(_empty_state(), _empty_runtime(), _empty_config())
     assert [(plugin, detail) for plugin, _, _, detail in _activations(loguru_records)] == [
         ("alpha", "_ReturnHook wrote goto"),
         ("beta", "_ReturnHook wrote messages"),
     ]
 
 
-async def test_plugin_hook_returning_none_records_nothing(
-    loguru_records: LogRecords, database_gate: ProcessDbGate
-):
+async def test_plugin_hook_returning_none_records_nothing(loguru_records: LogRecords):
     """Pure observation stays free — a None return is not an activation."""
     await _runner(_ReturnHook(None), plugin="myplugin")(
-        _empty_state(), _empty_runtime(database_gate=database_gate), _empty_config()
+        _empty_state(), _empty_runtime(), _empty_config()
     )
     assert _activations(loguru_records) == []
 
 
-async def test_framework_hook_records_nothing(
-    loguru_records: LogRecords, database_gate: ProcessDbGate
-):
+async def test_framework_hook_records_nothing(loguru_records: LogRecords):
     """Framework hooks carry no plugin name, so they are absent from the attribution
     ledger and from activation telemetry alike."""
-    await _runner(_ReturnHook({"halted": True}))(
-        _empty_state(), _empty_runtime(database_gate=database_gate), _empty_config()
-    )
+    await _runner(_ReturnHook({"halted": True}))(_empty_state(), _empty_runtime(), _empty_config())
     assert _activations(loguru_records) == []
 
 
-async def test_activation_key_matches_the_ledger_entry(
-    loguru_records: LogRecords, database_gate: ProcessDbGate
-):
+async def test_activation_key_matches_the_ledger_entry(loguru_records: LogRecords):
     """The whole point of reusing `(plugin, surface, identifier)`: an activation
     joins onto the `Contribution` the same declaration yields, with no second
     identifier space to keep in sync."""
@@ -334,19 +319,17 @@ async def test_activation_key_matches_the_ledger_entry(
     ledger = registry.records("myplugin")
 
     runner = make_hook_runner("before_turn", "llm", list(registry.hooks("before_turn")))
-    await runner(_empty_state(), _empty_runtime(database_gate=database_gate), _empty_config())
+    await runner(_empty_state(), _empty_runtime(), _empty_config())
     assert [(c.plugin, c.surface, c.identifier) for c in ledger] == [
         (plugin, surface, identifier)
         for plugin, surface, identifier, _ in _activations(loguru_records)
     ]
 
 
-async def test_runner_emits_one_hook_timing_event_per_pass(
-    loguru_records: LogRecords, database_gate: ProcessDbGate
-):
+async def test_runner_emits_one_hook_timing_event_per_pass(loguru_records: LogRecords):
     runner = _runner(_RecordHook("a", []), _ReturnHook({"halted": True}))
 
-    await runner(_empty_state(), _empty_runtime(database_gate=database_gate), _empty_config())
+    await runner(_empty_state(), _empty_runtime(), _empty_config())
 
     timing = loguru_records.extras(event="hook_timing")
     assert len(timing) == 1
@@ -358,11 +341,9 @@ async def test_runner_emits_one_hook_timing_event_per_pass(
     assert all(isinstance(ms, float) and ms >= 0 for ms in hook_ms.values())
 
 
-async def test_runner_skips_hook_timing_on_empty_pass(
-    loguru_records: LogRecords, database_gate: ProcessDbGate
-):
+async def test_runner_skips_hook_timing_on_empty_pass(loguru_records: LogRecords):
     """No hooks → no `hook_timing` event (an empty pass has nothing
     to attribute; the event would be pure noise)."""
-    await _runner()(_empty_state(), _empty_runtime(database_gate=database_gate), _empty_config())
+    await _runner()(_empty_state(), _empty_runtime(), _empty_config())
 
     assert loguru_records.extras(event="hook_timing") == []

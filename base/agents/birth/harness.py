@@ -5,9 +5,7 @@ from collections.abc import Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import NamedTuple
-
-import psycopg
+from typing import NamedTuple, Protocol
 
 from base.agents.birth.harness_cli_login import (
     HARNESS_BINARIES,
@@ -110,6 +108,12 @@ def _refuse_unforkable_source(
         )
 
 
+class _BirthCursor(Protocol):
+    def execute(self, query: str, params: tuple[object, ...], /) -> object: ...
+
+    def fetchone(self) -> tuple[object, ...] | None: ...
+
+
 # meiva:note
 # A fork keeps its source's harness. A native meiva fork copies the checkpointed
 # conversation; a Claude Code or Codex fork clones the CLI session on the machine
@@ -120,7 +124,7 @@ def _refuse_unforkable_source(
 # prechecks) so any caller that skipped client-side validation still fails fast.
 # meiva:link base/agents/docs/harness/harness.md
 def resolve_birth_harness(
-    cur: psycopg.Cursor[tuple[object, ...]],
+    cur: _BirthCursor,
     requested: str | Harness | None,
     fork_from: int | None,
     *,

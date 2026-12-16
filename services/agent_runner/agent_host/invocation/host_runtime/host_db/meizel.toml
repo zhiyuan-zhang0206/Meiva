@@ -33,4 +33,4 @@ exports = [
 "sync_client.py" = ["migrate.py", "outbox.py", "summaries.py", "sync_route.py"]
 "sync_route.py" = ["migrate.py", "outbox.py"]
 "usage_balances.py" = ["outbox.py"]
-"tests" = ["attention.py", "external_agents.py", "external_runtime_state.py", "external_schedules.py", "external_steps.py", "external_work_steps.py", "migrate.py", "outbox.py", "schema.py", "summaries.py", "sync_client.py", "sync_route.py", "usage_balances.py"]
+"tests" = ["attention.py", "external_agents.py", "external_runtime_state.py", "external_schedules.py", "external_work_steps.py", "migrate.py", "outbox.py", "schema.py", "summaries.py", "sync_client.py", "sync_route.py", "usage_balances.py"]

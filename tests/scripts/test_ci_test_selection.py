@@ -56,14 +56,12 @@ def _backend_verdict(
     decision: str = "FULL",
     selector: str = "success",
     run_serial: str = "true",
-    run_pgvector_smoke: str = "true",
     run_helper_smoke: str = "true",
     run_host_marks: str = "true",
 ) -> subprocess.CompletedProcess[str]:
     script = script.replace("${{ needs.classify.outputs.backend }}", backend)
     script = script.replace("${{ needs.classify.outputs.selector }}", selector)
     script = script.replace("${{ needs.classify.outputs.run_serial }}", run_serial)
-    script = script.replace("${{ needs.classify.outputs.run_pgvector_smoke }}", run_pgvector_smoke)
     script = script.replace("${{ needs.classify.outputs.run_helper_smoke }}", run_helper_smoke)
     script = script.replace("${{ needs.classify.outputs.run_host_marks }}", run_host_marks)
     for job, result in results.items():
@@ -113,7 +111,6 @@ def _assert_pr_verdicts(script: str, results: dict[str, str]) -> None:
         "backend-structure",
         "backend-shard",
         "backend-serial",
-        "backend-pgvector-smoke",
         "helper-signing-smoke",
         "host-marks",
     )
@@ -147,14 +144,11 @@ def _assert_pr_verdicts(script: str, results: dict[str, str]) -> None:
 def _assert_optional_skips(script: str, results: dict[str, str]) -> None:
     optional_jobs = (
         "backend-serial",
-        "backend-pgvector-smoke",
         "helper-signing-smoke",
         "host-marks",
     )
     optional_skipped = results | dict.fromkeys(("backend-shard", *optional_jobs), "skipped")
-    lanes_off = dict.fromkeys(
-        ("run_serial", "run_pgvector_smoke", "run_helper_smoke", "run_host_marks"), "false"
-    )
+    lanes_off = dict.fromkeys(("run_serial", "run_helper_smoke", "run_host_marks"), "false")
     actual = _backend_verdict(
         script, "true", optional_skipped, mode="enforce", decision="SELECTED", **lanes_off
     )
@@ -477,7 +471,6 @@ def test_aggregator_requires_whichever_pytest_path_ran() -> None:
         "backend-shard",
         "backend-selected",
         "backend-serial",
-        "backend-pgvector-smoke",
         "helper-signing-smoke",
         "host-marks",
     ]
@@ -543,9 +536,7 @@ def test_static_contracts_job_has_no_native_toolchain() -> None:
 def test_native_validation_remains_in_its_own_job() -> None:
     native_steps = {step.get("name") for step in _workflow_jobs()["backend-static"]["steps"]}
     assert {
-        "Install Postgres 17 + Redis (server binaries on PATH)",
         "Validate native Grafana alert provisioning and Trace navigation (no Docker)",
-        "Apply migrations to fresh DB + trigger smoke",
         "Run pyright",
         "Run ruff check",
     } <= native_steps
@@ -682,7 +673,6 @@ def test_heavy_linux_jobs_run_in_digest_pinned_ghcr_runner_container() -> None:
         "backend-shard",
         "backend-selected",
         "backend-serial",
-        "backend-pgvector-smoke",
         "e2e",
     )
     for job_name in heavy_jobs:
@@ -696,7 +686,7 @@ def test_heavy_linux_jobs_run_in_digest_pinned_ghcr_runner_container() -> None:
         uses_vendored_cache = any(
             step.get("uses") == "./.github/actions/vendor-pg-runtime" for step in job["steps"]
         )
-        assert uses_vendored_cache == (job_name == "backend-pgvector-smoke"), job_name
+        assert not uses_vendored_cache, job_name
         for step in job["steps"]:
             uses = str(step.get("uses", ""))
             assert "./.github/actions/install-pg-redis" not in uses

@@ -68,14 +68,6 @@ def _commit_baseline(repo: pathlib.Path, message: str) -> None:
     _git(repo, "commit", "--quiet", "--allow-empty", "-m", message)
 
 
-def test_a_new_dial_in_a_governed_module_fails_directly(
-    _repo: pathlib.Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    _write(_repo, "ops/db.py", "import psycopg\ndef dial():\n    psycopg.connect('dsn')\n")
-    assert lcs.main([], repo_root=_repo, baseline_base="HEAD", parse_ast=ast.parse) == 1
-    assert "ops/db.py:3: bypasses the single owner of `postgres-dial`" in capsys.readouterr().out
-
-
 def test_a_docs_twin_does_not_change_a_clean_module_owner(
     _repo: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -97,36 +89,10 @@ def test_current_retired_fields_cannot_permit_sites(
     assert f"unknown section '{kind}'" in capsys.readouterr().err
 
 
-def test_renaming_an_owner_bypass_still_fails_directly(
-    _repo: pathlib.Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    dial = "import psycopg\ndef dial():\n    psycopg.connect('dsn')\n"
-    _write(_repo, "ops/importer.py", dial)
-    _commit_baseline(_repo, "No locality allowance")
-    _git(_repo, "add", "-A")
-    _git(_repo, "commit", "--quiet", "-m", "Original bypass")
-    _git(_repo, "mv", "ops/importer.py", "ops/importer_moved.py")
-    assert lcs.main([], repo_root=_repo, baseline_base="HEAD", parse_ast=ast.parse) == 1
-    output = capsys.readouterr().out
-    assert "ops/importer_moved.py:3: bypasses the single owner of `postgres-dial`" in output
-    assert "migrate the baseline" not in output
-
-
 # meiva:note
 # A bypass line names the site, the decision and the repair (asserted above); the reason it is
 # printed with, what the site now owns and the rule's document make the failure a handover rather
 # than a label. Asserted on fragments, so the wording stays free to change.
-def test_a_bypass_line_carries_the_reason_and_the_rule_document(
-    _repo: pathlib.Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    _write(_repo, "ops/db.py", "import psycopg\ndef dial():\n    psycopg.connect('dsn')\n")
-
-    assert lcs.main([], repo_root=_repo, baseline_base="HEAD", parse_ast=ast.parse) == 1
-    out = capsys.readouterr().out
-
-    assert "second transport posture" in out
-    assert "whoever dials here now owns that posture" in out
-    assert "docs/conventions/python-conventions.md" in out
 
 
 # meiva:note

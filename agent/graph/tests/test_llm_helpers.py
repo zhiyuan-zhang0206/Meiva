@@ -8,7 +8,6 @@ Stop-reason and thinking-block validation cover the remaining mutation gaps.
 
 from __future__ import annotations
 
-import asyncio
 import random
 from collections.abc import Mapping, Sequence
 
@@ -23,7 +22,6 @@ from langgraph.runtime import ExecutionInfo, Runtime
 from langgraph.types import Command
 
 from agent.graph import llm_node
-from agent.graph.interrupt.tests.native_stops import ScriptedStops
 from agent.graph.llm.tests.llm_support import ScriptedModel, sink_publisher
 from agent.graph.tests.node_output import messages_of, typed_events
 from agent.preparation.prompt.system_prompt import capture_meiva_overview, get_meiva_overview
@@ -33,7 +31,6 @@ from base.agents.tests.langgraph_views import command_update
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults
-from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.events.live.projection import Cancelled, Event
 from base.events.live.publisher import AgentEventPublisher
@@ -174,7 +171,6 @@ def make_runtime(
     llm: BaseChatModel | None = None,
     event_publisher: AgentEventPublisher | None = None,
     execution_info: ExecutionInfo | None = None,
-    database_gate: ProcessDbGate,
     pins: Mapping[str, object] | None = None,
 ) -> Runtime[MeivaContext]:
     if llm is None:
@@ -200,76 +196,9 @@ def _has_cancelled_event(events: Sequence[Event], agent_id: int) -> bool:
     return any(isinstance(e, Cancelled) and e.agent_id == agent_id for e in events)
 
 
-async def test_cancel_branch_publishes_cancelled_and_returns_halted(
-    redis_url: str,
-    hosted_resources: HostedTurnResources,
-    live_events: LiveEvents,
-    database_gate: ProcessDbGate,
-) -> None:
-    """cancel_event arrives in done set first → llm_node must enter the cancel branch:
-    (a) publish a Cancelled event to settings.data_plane.events_channel
-    (b) goto=after_exec + halted=True
-    (c) the cancel path does **not** call handler.finish() (no LLMDone/TokenUsage publish)
-
-    Locks mutmut_44 `if cancel_task in done:` inversion: after inversion, cancel_task is in
-    done but condition is False, falling into stream-normal branch, running stream_task.result()
-    triggers CancelledError and raises out the whole node, resulting in no Cancelled event and
-    no halted Command — this test verifies both the Cancelled event and the Command shape.
-    """
-
-    fake_llm = ScriptedModel(
-        scripts=[
-            [
-                AIMessageChunk(content="partial"),
-                "hang",
-            ]
-        ]
-    )
-    agent_id = 1
-    stops = ScriptedStops(agent_id)
-    state = AgentState(messages=[HumanMessage(content="hi")], halted=False)
-
-    async def _trigger():
-        await asyncio.sleep(0.1)
-        stops.queue("interrupt")
-
-    trigger = asyncio.create_task(_trigger())
-    result = await llm_node(
-        state,
-        make_runtime(
-            resources=stops.bind(hosted_resources),
-            llm=fake_llm,
-            event_publisher=live_events.publisher,
-            database_gate=database_gate,
-        ),
-        _config(agent_id),
-        rng=_rng(),
-    )
-    await trigger
-    events = await typed_events(live_events)
-
-    # (a) Cancelled event emitted (cancel branch-exclusive side effect)
-    assert _has_cancelled_event(events, agent_id), (
-        "cancel branch did not emit Cancelled event —— `cancel_task in done` branch not taken"
-    )
-    # (b) Command shape: goto=after_exec + halted=True
-    assert isinstance(result, Command)
-    assert result.goto == "claim"
-    assert command_update(result)["halted"] is True
-    # (c) cancel path does not call handler.finish() —— no llm_done / token_usage emit
-    roles = [e.role for e in events]
-    assert "llm_done" not in roles, (
-        "cancel branch must not emit LLMDone (handler.finish() must not be called)"
-    )
-    assert "token_usage" not in roles, (
-        "cancel branch must not emit TokenUsage (took normal-completion path)"
-    )
-
-
 async def test_stream_normal_completion_no_cancelled_event(
     hosted_resources: HostedTurnResources,
     live_events: LiveEvents,
-    database_gate: ProcessDbGate,
 ) -> None:
     """stream completes first (cancel_event never set) → takes stream-normal branch:
     (a) **does not** publish Cancelled event
@@ -302,7 +231,6 @@ async def test_stream_normal_completion_no_cancelled_event(
             resources=hosted_resources,
             llm=fake_llm,
             event_publisher=live_events.publisher,
-            database_gate=database_gate,
         ),
         CONFIG,
         rng=_rng(),
@@ -326,7 +254,7 @@ async def test_stream_normal_completion_no_cancelled_event(
 # meiva:note
 # A completed response without text or tools ends normally, retaining usage. LangGraph exposes Command.update dynamically, so these assertions validate the stored message at runtime.
 async def test_reasoning_tokens_without_action_end_the_turn(
-    hosted_resources: HostedTurnResources, database_gate: ProcessDbGate
+    hosted_resources: HostedTurnResources,
 ) -> None:
     fake_llm = ScriptedModel(
         scripts=[
@@ -347,7 +275,6 @@ async def test_reasoning_tokens_without_action_end_the_turn(
             resources=hosted_resources,
             llm=fake_llm,
             event_publisher=sink_publisher(),
-            database_gate=database_gate,
         ),
         CONFIG,
         rng=_rng(),
@@ -366,7 +293,6 @@ async def test_reasoning_tokens_without_action_end_the_turn(
 async def test_empty_completed_response_ends_normally(
     hosted_resources: HostedTurnResources,
     loguru_records: LogRecords,
-    database_gate: ProcessDbGate,
 ) -> None:
     fake_llm = ScriptedModel(
         scripts=[
@@ -387,7 +313,6 @@ async def test_empty_completed_response_ends_normally(
             resources=hosted_resources,
             llm=fake_llm,
             event_publisher=sink_publisher(),
-            database_gate=database_gate,
         ),
         CONFIG,
         rng=_rng(),
@@ -444,59 +369,10 @@ def test_text_display_uses_dot_text_for_list_content() -> None:
     assert not msg.text.startswith("[")  # not str(list)
 
 
-async def test_cancel_event_set_before_first_chunk_returns_halted_no_publish_done(
-    redis_url: str,
-    hosted_resources: HostedTurnResources,
-    live_events: LiveEvents,
-    database_gate: ProcessDbGate,
-) -> None:
-    """cancel_event set immediately (before first chunk) → cancel branch: the entire
-    generation is discarded, Command(halted=True, goto=after_exec) does not commit any
-    message, and handler.finish() is not called (no LLMDone)."""
-
-    fake_llm = ScriptedModel(
-        scripts=[
-            [
-                "hang",
-            ]
-        ]
-    )
-    agent_id = 1
-    stops = ScriptedStops(agent_id)
-    state = AgentState(messages=[HumanMessage(content="hi")], halted=False)
-
-    # meiva:note
-    # Queued before the node starts, so the stream never yields a first chunk.
-    stops.queue("interrupt")
-
-    result = await llm_node(
-        state,
-        make_runtime(
-            resources=stops.bind(hosted_resources),
-            llm=fake_llm,
-            event_publisher=live_events.publisher,
-            database_gate=database_gate,
-        ),
-        _config(agent_id),
-        rng=_rng(),
-    )
-    events = await typed_events(live_events)
-
-    assert isinstance(result, Command)
-    assert result.goto == "claim"
-    assert command_update(result)["halted"] is True
-    # clean discard: no message committed
-    assert command_update(result).get("messages", []) == []
-    # Cancelled event emitted
-    assert _has_cancelled_event(events, agent_id)
-    # handler.finish() not called → no LLMDone
-    assert "llm_done" not in [e.role for e in events]
-
-
 # meiva:note
 # Thinking blocks remain in the final message on quiet completion. LangGraph exposes Command.update dynamically, so these assertions validate the stored message at runtime.
 async def test_thinking_blocks_without_action_end_the_turn(
-    hosted_resources: HostedTurnResources, database_gate: ProcessDbGate
+    hosted_resources: HostedTurnResources,
 ) -> None:
     fake_llm = ScriptedModel(
         scripts=[
@@ -519,7 +395,6 @@ async def test_thinking_blocks_without_action_end_the_turn(
             resources=hosted_resources,
             llm=fake_llm,
             event_publisher=sink_publisher(),
-            database_gate=database_gate,
         ),
         CONFIG,
         rng=_rng(),
@@ -536,7 +411,7 @@ async def test_thinking_blocks_without_action_end_the_turn(
 # meiva:note
 # DeepSeek reasoning metadata is retained without another model call. LangGraph exposes Command.update dynamically, so these assertions validate the stored message at runtime.
 async def test_deepseek_reasoning_content_without_action_ends_the_turn(
-    hosted_resources: HostedTurnResources, database_gate: ProcessDbGate
+    hosted_resources: HostedTurnResources,
 ) -> None:
     fake_llm = ScriptedModel(
         scripts=[
@@ -560,7 +435,6 @@ async def test_deepseek_reasoning_content_without_action_ends_the_turn(
             resources=hosted_resources,
             llm=fake_llm,
             event_publisher=sink_publisher(),
-            database_gate=database_gate,
         ),
         CONFIG,
         rng=_rng(),
@@ -594,7 +468,6 @@ class FakeProviderStatusError(openai.APIStatusError):
 async def test_llm_node_permanent_provider_error_fails_fast_with_structured_fields(
     hosted_resources: HostedTurnResources,
     loguru_records: LogRecords,
-    database_gate: ProcessDbGate,
 ) -> None:
     """A PERMANENT provider error (HTTP 400 — bad request / context length /
     schema) raised mid-stream becomes a FatalProviderError carrying the
@@ -614,7 +487,6 @@ async def test_llm_node_permanent_provider_error_fails_fast_with_structured_fiel
                 resources=hosted_resources,
                 llm=fake_llm,
                 event_publisher=sink_publisher(),
-                database_gate=database_gate,
             ),
             CONFIG,
             rng=_rng(),

@@ -7,8 +7,8 @@ exports = ["window.py", "file.py", "input_store.py", "snapshot.py"]
 "snapshot.py" = ["input_store.py"]
 "text.py" = []
 "input_store.py" = ["text.py"]
-"window.py" = ["input_store.py", "parse.py", "text.py"]
-"tests" = ["file.py", "input_store.py", "parse.py", "text.py", "window.py"]
+"window.py" = ["parse.py"]
+"tests" = ["file.py", "input_store.py", "text.py", "window.py"]
 
 [purity]
 "." = "strict"

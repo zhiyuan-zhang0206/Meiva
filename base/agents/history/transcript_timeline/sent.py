@@ -1,19 +1,16 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from sqlite3 import Connection as SQLiteConnection
 
-from psycopg import AsyncConnection, Connection, sql
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.messages.harness_input_key import (
     EXTERNAL_ACCEPTED_INPUTS,
-    HANDBACK_COUNT_FIELD,
-    HANDED_KEYS_FIELD,
     INPUT_KEY_FIELD,
     external_input_is_confirmed,
     handed_input_keys,
@@ -30,7 +27,6 @@ from base.agents.messages.inbound_images import (
 )
 from base.agents.messages.kwargs import NoteTag
 from base.agents.messages.quote import payload_quote
-from base.db.rows import aquery_all
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.lm.harness.session.transcript.entries import InputRow
@@ -67,13 +63,6 @@ _HIDDEN_NOTES = frozenset(
     }
 )
 _BATCH_ID_LENGTH = 32
-_MATCH_PAYLOAD_FIELDS = (
-    INPUT_KEY_FIELD,
-    HANDBACK_COUNT_FIELD,
-    HANDED_KEYS_FIELD,
-    EXTERNAL_ACCEPTED_INPUTS,
-    EXTERNAL_ATTEMPT_EPOCH,
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,25 +144,6 @@ class Found:
     scanned: int
 
 
-def load_sent_rows(
-    conn: Connection,
-    agent_id: int,
-    *,
-    until: datetime,
-    wanted: Mapping[str, InputRow],
-    wire_id: Callable[[str], str],
-    scope: RecordInputScope | None = None,
-) -> Found:
-    return load_sent_rows_with(
-        agent_id,
-        until=until,
-        wanted=wanted,
-        wire_id=wire_id,
-        scope=scope,
-        fetch=lambda time, skip: _batch(conn, agent_id, time, skip),
-    )
-
-
 def load_sent_rows_with(
     agent_id: int,
     *,
@@ -209,120 +179,6 @@ def load_sent_rows_with(
         mine, key=lambda row: (row.created_at or datetime.min.replace(tzinfo=UTC), row.id)
     )
     return Found(ordered, scanned)
-
-
-async def load_sealed_sent_rows(
-    conn: AsyncConnection,
-    agent_id: int,
-    *,
-    wanted: Mapping[str, InputRow],
-    wire_id: Callable[[str], str],
-    scope: RecordInputScope | None = None,
-    snapshot: SealedSentSnapshot | None = None,
-) -> Found:
-    if not wanted:
-        return Found([], 0)
-    until = max(row.stamp for row in wanted.values()) + CLAIM_SLACK
-    if snapshot is not None:
-        return await _sample_sealed_sent_rows(
-            conn, agent_id, until, wanted=wanted, wire_id=wire_id, scope=scope, snapshot=snapshot
-        )
-    rows = await aquery_all(
-        conn,
-        SentRow,
-        """
-        SELECT id, agent_id, kind, source, content, payload, created_at, claimed_at
-        """
-        + _SEALED_INBOX_RANGE,
-        _sealed_inbox_args(agent_id, until),
-    )
-    return Found(list(reversed(_matched_rows(rows, wanted, wire_id, scope))), len(rows))
-
-
-async def _sample_sealed_sent_rows(
-    conn: AsyncConnection,
-    agent_id: int,
-    until: datetime,
-    *,
-    wanted: Mapping[str, InputRow],
-    wire_id: Callable[[str], str],
-    scope: RecordInputScope | None,
-    snapshot: SealedSentSnapshot,
-) -> Found:
-    candidates = await aquery_all(
-        conn,
-        _SentKeyRow,
-        sql.SQL("""
-        SELECT id, xmin::text AS row_version,
-               (SELECT jsonb_object_agg(k, m.payload->k) FROM unnest(%s::text[]) AS fields(k)
-                WHERE m.payload ? k) AS payload
-        """)
-        + sql.SQL(_SEALED_INBOX_RANGE),
-        (list(_MATCH_PAYLOAD_FIELDS), *_sealed_inbox_args(agent_id, until)),
-    )
-    snapshot.add(agent_id, until, candidates)
-    ids = [
-        row.id
-        for row in candidates
-        if any(wire_id(key) in wanted for key in _input_keys(row, scope))
-    ]
-    if not ids:
-        return Found([], len(candidates))
-    bodies = await aquery_all(
-        conn,
-        SentRow,
-        """
-        SELECT id, agent_id, kind, source, content, payload, created_at, claimed_at
-        FROM inbound_messages WHERE agent_id=%s AND id=ANY(%s) ORDER BY created_at,id
-        """,
-        (agent_id, ids),
-    )
-    return Found(bodies, len(candidates))
-
-
-_SEALED_INBOX_RANGE = """
-    FROM inbound_messages m
-    WHERE agent_id=%s AND created_at <= %s AND kind=ANY(%s) AND claimed_at IS NOT NULL
-    ORDER BY created_at DESC, id DESC LIMIT %s
-"""
-
-
-def _sealed_inbox_args(agent_id: int, until: datetime) -> tuple[int, datetime, list[str], int]:
-    return agent_id, until, list(DELIVERABLE_KINDS), MAX_ROWS
-
-
-class SealedSentSnapshot:
-    def __init__(self) -> None:
-        self._reads: list[tuple[int, datetime, list[tuple[int, str]]]] = []
-
-    def add(self, agent_id: int, until: datetime, rows: Sequence[_SentKeyRow]) -> None:
-        self._reads.append((agent_id, until, [(row.id, row.row_version) for row in rows]))
-
-    async def still_current(self, conn: AsyncConnection) -> bool:
-        for agent_id, until, versions in self._reads:
-            cursor = await conn.execute(
-                "SELECT id, xmin::text " + _SEALED_INBOX_RANGE,
-                _sealed_inbox_args(agent_id, until),
-            )
-            if await cursor.fetchall() != versions:
-                return False
-        return True
-
-
-def quoted_inbound_matches(
-    conn: Connection,
-    agent_id: int,
-    inbound_id: int,
-    *,
-    wanted: frozenset[str],
-    wire_id: Callable[[str], str],
-) -> bool:
-    row = conn.execute(
-        "SELECT id, agent_id, kind, source, content, payload, created_at FROM inbound_messages "
-        "WHERE agent_id=%s AND id=%s AND kind=%s AND claimed_at IS NOT NULL",
-        (agent_id, inbound_id, InboundKind.CHAT.value),
-    ).fetchone()
-    return row is not None and any(wire_id(key) in wanted for key in _row(row).input_keys)
 
 
 def _matched_rows(
@@ -364,26 +220,6 @@ def _forget_beyond_reach(pending: dict[str, InputRow], found: Sequence[SentRow])
     for key, held in list(pending.items()):
         if held.stamp < oldest - CLAIM_EARLY:
             del pending[key]
-
-
-def _batch(
-    conn: Connection, agent_id: int, until: datetime, skip: int
-) -> list[tuple[SentRow, datetime | None]]:
-    cursor = conn.execute(
-        "SELECT id, agent_id, kind, source, content, payload, created_at, claimed_at FROM inbound_messages "
-        "WHERE agent_id=%s AND created_at <= %s AND kind = ANY(%s) AND claimed_at IS NOT NULL "
-        "ORDER BY created_at DESC, id DESC LIMIT %s OFFSET %s",
-        (agent_id, until, list(DELIVERABLE_KINDS), BATCH_ROWS, skip),
-    )
-    return [
-        (
-            replace(
-                _row(values[:7]), claimed_at=values[7] if isinstance(values[7], datetime) else None
-            ),
-            values[7] if isinstance(values[7], datetime) else None,
-        )
-        for values in cursor.fetchall()
-    ]
 
 
 def _row(values: tuple[object, ...]) -> SentRow:

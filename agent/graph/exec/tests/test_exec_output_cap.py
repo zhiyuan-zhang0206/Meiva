@@ -26,7 +26,6 @@ from agent.graph.exec._result import StreamCap
 from agent.graph.exec._stream import StreamingTextIO
 from agent.graph.exec.output import OutputLimits, wrap_code_output
 from agent.graph.exec.tests.process_inputs import real_parent
-from base.db import Database
 from base.log.tests.log_records import LogRecords
 from meiva.tests.fixtures.pin_agent import exec_context
 
@@ -254,9 +253,7 @@ def test_instrumentation_logs_the_true_length_not_the_capped_one(
 # ---------------------------------------------------------------------------
 
 
-async def test_runaway_print_loop_is_truncated_and_the_run_completes(
-    tmp_path: Path, database: Database
-) -> None:
+async def test_runaway_print_loop_is_truncated_and_the_run_completes(tmp_path: Path) -> None:
     """The whole point of truncate-over-kill: a runaway loop comes back as a
     normal `ExecDone` with bounded output and an explicit marker, so the model
     stays in the loop and can self-correct. The exec result taxonomy is

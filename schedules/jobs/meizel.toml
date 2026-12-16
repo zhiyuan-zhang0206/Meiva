@@ -1,7 +1,6 @@
 exports = ["adversarial_batch.py", "adversarial_scenario.py", "adversarial_workers.py", "agent_directory.py", "c9_report.py", "debt_sweep.py", "entry.py", "memory_maintenance.py", "model_tracker.py", "telemetry_event.py", "watch", "harness", "attention"]
 
 [uses]
-"watch" = ["entry.py", "telemetry_event.py"]
 "attention" = ["entry.py"]
 "harness" = ["entry.py", "telemetry_event.py"]
 "adversarial_batch.py" = ["adversarial_scenario.py", "adversarial_workers.py", "agent_directory.py"]

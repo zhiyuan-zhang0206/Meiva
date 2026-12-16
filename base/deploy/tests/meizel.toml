@@ -1,10 +1,4 @@
-exports = ["containers.py", "db_authority_tests.py", "pgbouncer.py"]
+exports = []
 
 [uses]
-"authority" = ["db_authority_tests.py"]
-"pgbouncer.py" = ["containers.py"]
-"test_forward_migrations.py" = ["containers.py", "pgbouncer.py"]
-"test_work_transaction_pgbouncer.py" = ["containers.py", "pgbouncer.py"]
-
-[debt.restricted-python]
-"test_timing_topology.py#dynamic attribute name" = { count = 1, owner = "#6082", until = "waits for each test to name the attributes it checks: the sites walk a parametrised or fixed list of names the test holds, or the surface under test" }
+"authority" = []

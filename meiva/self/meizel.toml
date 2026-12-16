@@ -1,7 +1,7 @@
-exports = ["harness", "lifecycle_plans.py", "plans.py"]
+exports = ["harness", "lifecycle_plans.py"]
 
 [uses]
-"__init__.py" = ["harness", "lifecycle_plans.py", "plans.py"]
+"__init__.py" = ["harness", "lifecycle_plans.py"]
 "harness" = []
 
 [dynamic-attrs]
@@ -10,4 +10,3 @@ exports = ["harness", "lifecycle_plans.py", "plans.py"]
 [purity]
 "__init__.py" = { mode = "off", why = "the meiva.self facade: attach and compact read the bound context and the database row, run the SQL plans.py returns in a transaction, and emit the audit and telemetry events; the harness rules and compaction text are decided by the pure lifecycle_plans.py and the statements by plans.py" }
 "lifecycle_plans.py" = "strict"
-"plans.py" = "strict"

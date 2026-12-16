@@ -117,38 +117,6 @@ def test_valid_file_values_do_not_read_later_ambient_values(tmp_path: Path) -> N
     assert authority.current_field_values()["ops_concurrency"] == 4
 
 
-def test_agent_owner_file_uses_explicit_runner_projection(tmp_path: Path) -> None:
-    home = tmp_path / ".meiva"
-    home.mkdir()
-    path = home / ".env"
-    complete = _complete(db_user="meiva_g0_runner")
-    complete.data_plane.cluster_secret = secrets.token_urlsafe(16)
-    runtime = complete.model_copy(update={"profile": "agent"})
-    authority = ConfigAuthority(runtime=runtime, all_domains=complete, env_path=path)
-    path.write_text("MEIVA_DB_URL=postgresql://meiva@127.0.0.1:5433/meiva\n")
-
-    assert authority.current_field_values()["db_url"] == runtime.data_plane.db_url
-    path.write_text("MEIVA_DB_URL=postgresql://[::1\n")
-    with pytest.raises(ValidationError):
-        authority.current_field_values()
-
-
-def test_agent_projection_does_not_hide_another_invalid_field(tmp_path: Path) -> None:
-    home = tmp_path / ".meiva"
-    home.mkdir()
-    path = home / ".env"
-    complete = _complete(db_user="meiva_g0_runner")
-    complete.data_plane.cluster_secret = secrets.token_urlsafe(16)
-    runtime = complete.model_copy(update={"profile": "agent"})
-    authority = ConfigAuthority(runtime=runtime, all_domains=complete, env_path=path)
-    path.write_text(
-        "MEIVA_DB_URL=postgresql://meiva@127.0.0.1:5433/meiva\nMEIVA_DB_POOL_MAX_SIZE=banana\n"
-    )
-
-    with pytest.raises(ValidationError):
-        authority.current_field_values()
-
-
 def test_bootstrap_distributes_declared_keys_and_credential_free_endpoint(tmp_path: Path) -> None:
     path = tmp_path / ".env"
     password = secrets.token_urlsafe(16)
@@ -165,7 +133,6 @@ def test_bootstrap_distributes_declared_keys_and_credential_free_endpoint(tmp_pa
     )
     assert packet["DECLARED_API_KEY"] == "provider-secret"
     assert "UNDECLARED_API_KEY" not in packet
-    assert packet["MEIVA_DB_URL"] == "postgresql://meiva@10.0.0.3:5433/meiva"
     assert packet["MEIVA_GATEWAY_OTLP_ENDPOINT"] == "http://10.0.0.3:4381"
     assert password not in "".join(packet.values())
 

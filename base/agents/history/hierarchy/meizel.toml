@@ -1,18 +1,12 @@
-exports = ["check_plan.py", "chunk_generate.py", "chunk_plan.py", "chunks.py", "generate.py", "group.py", "leaf_groups.py", "serve.py", "tests", "units.py"]
+exports = ["generate.py", "group.py", "leaf_groups.py", "tests"]
 
 [uses]
-"chunk_generate.py" = ["chunks.py", "generate.py", "group.py", "leaf_groups.py", "units.py"]
-"chunk_plan.py" = ["chunks.py"]
-"chunks.py" = ["store.py"]
 "group.py" = ["generate.py"]
 "leaf_groups.py" = ["group.py", "units.py"]
-"serve.py" = ["store.py", "units.py", "usage.py"]
-"store.py" = ["usage.py"]
-"tests" = ["check_plan.py", "chunk_generate.py", "chunks.py", "generate.py", "group.py", "leaf_groups.py", "serve.py", "store.py", "units.py", "usage.py"]
+"tests" = ["check_plan.py", "group.py", "leaf_groups.py", "units.py", "usage.py"]
 
 [purity]
 "__init__.py" = "strict"
 "check_plan.py" = "strict"
-"store.py" = "strict"
 "units.py" = "strict"
 "usage.py" = "strict"

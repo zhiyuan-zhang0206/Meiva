@@ -42,7 +42,7 @@ def test_release_gate_supports_scheduled_train_and_manual_dispatch() -> None:
     assert "pull-requests" not in workflow["permissions"]
 
 
-_CHECKS = ("static-and-structure", "backend-static", "frontend", "backend", "e2e", "platform-smoke")
+_CHECKS = ("static-and-structure", "backend-static", "frontend", "backend", "e2e")
 
 
 def test_preflight_checks_its_dispatch_commit_and_cannot_publish() -> None:

@@ -15,9 +15,6 @@ from base.telemetry.machine.aliases import EVIDENCE
 from base.telemetry.machine.identity import machine_aliases
 
 _MACHINE = Path(__file__).resolve().parents[1]
-_MIGRATION = (
-    _MACHINE.parents[2] / "migrations/2026/11/04/18/20261104T181300_audit-machine-canonical.sql"
-)
 
 
 def test_every_recorded_hostname_maps_to_its_measured_machine() -> None:
@@ -51,9 +48,3 @@ def test_every_mapping_carries_its_evidence() -> None:
         assert entry["source"], hostname
         assert entry["caller_user"], hostname
         assert entry["verified_at"], hostname
-
-
-def test_the_view_maps_exactly_the_rows_the_data_file_maps() -> None:
-    sql = _MIGRATION.read_text(encoding="utf-8").lower()
-    for fqdn, alias in machine_aliases().items():
-        assert f"when '{fqdn.lower()}' then '{alias.lower()}'" in sql, fqdn

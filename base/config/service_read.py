@@ -16,7 +16,6 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol, overload
-from urllib.parse import urlsplit
 
 from dotenv import dotenv_values
 from pydantic import SecretStr
@@ -28,17 +27,15 @@ from base.config.config_registry import (
     fields,
     schema_extra,
 )
-from base.host.boundary.fields import str_field
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.env.config_lite_table import FIELD_DOMAINS
-from base.host.net.url_secret import credential_free, url_with_host
+from base.host.net.url_secret import url_with_host
 
 __all__ = [
     "ConfigAuthority",
     "bootstrap_config_values",
     "current_field_values",
-    "served_db_endpoint",
 ]
 
 
@@ -250,36 +247,9 @@ class ConfigAuthority:
                 name: self.service_field_value(name) for name in model.model_fields
             }
             payload.update(file_values)
-            if domain == "data_plane":
-                self._project_runner_db_url(payload)
             decoded = model.model_validate(payload)
             out.update({name: object_of(getattr, decoded, name) for name in file_values})
         return out
-
-    def _project_runner_db_url(self, payload: dict[str, object]) -> None:
-        """Choose the delivered runner login before validating the owner file.
-
-        A local owner URL at the default home is an endpoint for launchers,
-        not the agent's login. Only that existing guarded topology uses the
-        runtime projection. Malformed URLs continue into normal validation;
-        invalid fields never recover from a validation failure.
-        """
-        from base.config.domains.storage.data_plane import project_service_db_url
-
-        raw = str_field(payload, "db_url")
-        projected = project_service_db_url(
-            raw,
-            self.service_field_value("db_url"),
-            profile=self.runtime.profile,
-            home=self.env_path.parent,
-            cluster_secret=str_field(payload, "cluster_secret"),
-            machine_host=self.service_field_value("machine_host"),
-        )
-        payload["db_url"] = projected
-        if projected != raw:
-            from base.log import logger
-
-            logger.debug("current_field_values: serving the delivered runner MEIVA_DB_URL")
 
     def bootstrap_config_values(
         self, *, provider_key_envs: Iterable[str], plugin_cluster_config: str
@@ -313,25 +283,12 @@ class ConfigAuthority:
             if isinstance(value, SecretStr):
                 value = value.get_secret_value()
             out[alias] = env_value_text(value)
-        _serve_reachable_data_plane_hosts(out, self._reachable_host())
-        out["MEIVA_DB_URL"] = self.served_db_endpoint(aliases)
         out["MEIVA_GATEWAY_OTLP_ENDPOINT"] = self._gateway_otlp_projection(aliases)
         for key_env in provider_key_envs:
             if key_env in aliases and key_env not in out:
                 out[key_env] = aliases[key_env]
         out[PLUGIN_CLUSTER_CONFIG_ENV] = plugin_cluster_config
         return out
-
-    def served_db_endpoint(self, aliases: dict[str, str] | None = None) -> str:
-        """Read this gateway's required fresh endpoint and strip its password."""
-        if aliases is None:
-            aliases = self.read_env_aliases()
-        db_url = aliases.get("MEIVA_DB_URL")
-        if not db_url:
-            raise ValueError("MEIVA_DB_URL is missing from the gateway config snapshot")
-        served = {"MEIVA_DB_URL": credential_free(db_url)}
-        _serve_reachable_data_plane_hosts(served, self._reachable_host())
-        return served["MEIVA_DB_URL"]
 
     def _reachable_host(self) -> str:
         return self.service_field_value("machine_host").strip() or "localhost"
@@ -363,21 +320,6 @@ def _dump_domain(domain_model: object, domain: str, mode: str) -> dict[str, obje
     return dumped
 
 
-def _serve_reachable_data_plane_hosts(out: dict[str, str], reachable: str) -> None:
-    """Rewrite served loopback endpoints to the root's reachable address."""
-    from base.host.net.predicates import is_loopback_host
-
-    if is_loopback_host(reachable):
-        return
-    for alias in ("MEIVA_DB_URL", "MEIVA_REDIS_URL"):
-        value = out.get(alias)
-        if not value:
-            continue
-        host = urlsplit(value).hostname or ""
-        if host and is_loopback_host(host):
-            out[alias] = url_with_host(value, reachable)
-
-
 def current_field_values(authority: ConfigAuthority) -> dict[str, object]:
     """Read fresh values through the caller's explicit authority."""
     return authority.current_field_values()
@@ -390,8 +332,3 @@ def bootstrap_config_values(
     return authority.bootstrap_config_values(
         provider_key_envs=provider_key_envs, plugin_cluster_config=plugin_cluster_config
     )
-
-
-def served_db_endpoint(authority: ConfigAuthority, aliases: dict[str, str] | None = None) -> str:
-    """Read the caller's credential-free gateway endpoint."""
-    return authority.served_db_endpoint(aliases)

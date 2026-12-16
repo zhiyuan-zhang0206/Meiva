@@ -43,7 +43,6 @@ from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.host.boundary.json_values import is_object_list
 from base.packages.plugin_providers import build_model_catalog
@@ -93,7 +92,7 @@ def _fake_llm_seq(*summaries: str) -> ScriptedChatModel:
     return ScriptedChatModel(replies=[AIMessage(content=text) for text in summaries])
 
 
-def _runtime_with_llm(llm: BaseChatModel, database_gate: ProcessDbGate) -> Runtime[MeivaContext]:
+def _runtime_with_llm(llm: BaseChatModel) -> Runtime[MeivaContext]:
     # These unit tests have no DB and no inbox: the container-mode context.
     ctx = MeivaContext(
         meiva_home=resolve_meiva_home(),
@@ -259,9 +258,7 @@ _COMPACT_SECTIONS = (
 # --- helpers (reusing pattern from test_claim.py) ---
 
 
-async def test_auto_compact_summary_message_carries_msg_type(
-    monkeypatch: pytest.MonkeyPatch, database_gate: ProcessDbGate
-):
+async def test_auto_compact_summary_message_carries_msg_type(monkeypatch: pytest.MonkeyPatch):
     """The auto-compact summary message must carry the same
     meiva_msg_type stamp the claim-node (force) compact path writes. Without it
     the timeline read side classifies the HumanMessage as a catch-all
@@ -270,9 +267,7 @@ async def test_auto_compact_summary_message_carries_msg_type(
     state = _over_threshold_state()
 
     fake_llm = _fake_llm(_LONG_SUMMARY)
-    result = await auto_compact_for_llm(
-        state, _runtime_with_llm(fake_llm, database_gate=database_gate), _fake_config()
-    )
+    result = await auto_compact_for_llm(state, _runtime_with_llm(fake_llm), _fake_config())
     assert result is not None
 
     reset = result["context_reset"]

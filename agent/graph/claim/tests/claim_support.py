@@ -25,7 +25,6 @@ from base.agents.messages.inbound import ClaimedInbound
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.events.live.publisher import AgentEventPublisher
 from base.host.boundary.fields import str_field
@@ -130,7 +129,6 @@ def make_runtime(
     agent_id: int | None = None,
     timestamps_enabled: bool | None = None,
     inbox: list[ClaimedInbound] | None = None,
-    database_gate: ProcessDbGate,
 ) -> Runtime[MeivaContext]:
     retained = meiva.context
     if agent_id is None and inbox:
@@ -166,10 +164,8 @@ def make_runtime(
 # meiva:note
 # The Native inbox as a script: each claim takes the next batch, and an exhausted script is an empty
 # inbox, which is what a consumed row looks like to the next claim.
-def scripted_inbox(
-    *batches: list[ClaimedInbound], agent_id: int, database_gate: ProcessDbGate
-) -> Runtime[MeivaContext]:
-    return _owning(make_runtime(agent_id=agent_id, database_gate=database_gate).context, batches)
+def scripted_inbox(*batches: list[ClaimedInbound], agent_id: int) -> Runtime[MeivaContext]:
+    return _owning(make_runtime(agent_id=agent_id).context, batches)
 
 
 # meiva:note

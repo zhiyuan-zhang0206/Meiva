@@ -362,10 +362,4 @@ EVENTS: dict[str, EventSpec] = {
         tier="anomaly",
         site="cli/commands/probe.py:report_non_critical_unready_services telemetry.emit",
     ),
-    "throwaway_pg_reap": telemetry_event(
-        "throwaway_pg_reap",
-        "pg_ctl stop failed for an orphaned throwaway Postgres whose data directory is deleted "
-        "next; a surviving postmaster would keep writing into the removed directory",
-        tier="anomaly",
-    ),
 }

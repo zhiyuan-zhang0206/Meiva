@@ -3,16 +3,11 @@
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 import pytest
 
 from base import config
-from base.config.domains.storage.data_plane import self_machine_host
 from base.config.service_read import ConfigAuthority
-from base.host.env.dotenv_file import upsert_env
-from base.host.net.predicates import is_loopback_host
-from base.host.net.url_secret import url_with_host
 from base.packages.plugin_providers import build_model_catalog
 from base.packages.plugins.config_registration import plugin_bootstrap_config
 from base.paths import meiva_home
@@ -32,7 +27,7 @@ def serve_generation(seed_write_generation: Callable[[Path], Any]) -> Callable[[
     """Make `home` a local gateway home keeping an active generation (never served)."""
 
     def serve(home: Path) -> None:
-        upsert_env(home / ".env", {"MEIVA_DB_URL": str(config.settings.data_plane.db_url)})
+        (home / ".env").touch()
         seed_write_generation(home)
 
     return serve
@@ -49,20 +44,6 @@ def test_bootstrap_values_use_env_aliases_and_skip_unset(
         ),
         plugin_cluster_config=plugin_bootstrap_config(home=meiva_home()),
     )
-    # DB/Redis URLs are required (always set in test env) → present, keyed by alias.
-    assert "MEIVA_DB_URL" in vals
-    assert "MEIVA_REDIS_URL" in vals
-    # The served DB URL is the credential-free endpoint; only the host may be
-    # rewritten for a remote runner.
-    expected = str(config.settings.data_plane.db_url)
-    reachable = self_machine_host()
-    if not is_loopback_host(reachable):
-        expected = url_with_host(expected, reachable)
-    served, owner = urlsplit(vals["MEIVA_DB_URL"]), urlsplit(expected)
-    assert (served.username, served.password) == (owner.username, None)
-    assert served.hostname == owner.hostname
-    assert served.port == owner.port
-    assert served.path == owner.path
     # values are strings
     assert all(isinstance(v, str) for v in vals.values())
 
@@ -207,91 +188,3 @@ def test_bootstrap_serves_no_daemon_health_port(bootstrap_authority: ConfigAutho
 # loopback host would make it dial ITSELF. The gateway's own .env keeps
 # 127.0.0.1 (it dials itself over loopback), so the swap happens at serve time
 # when the gateway has a non-loopback reachable host (MEIVA_MACHINE_HOST).
-
-
-def test_bootstrap_serves_reachable_host_for_loopback_urls(
-    tmp_path: Path,
-    serve_generation: Callable[[Path], None],
-    bootstrap_authority: ConfigAuthority,
-) -> None:
-    """db/redis URLs served to a remote runner name the gateway's reachable
-    address (host swapped, identity/port/db preserved verbatim)."""
-    from urllib.parse import urlsplit
-
-    serve_generation(tmp_path)
-    runtime: Any = bootstrap_authority.runtime
-    runtime.general.machine_host = "10.0.0.3"
-
-    db = str(config.settings.data_plane.db_url)
-    redis = str(config.settings.data_plane.redis_url)
-    vals = config.bootstrap_config_values(
-        bootstrap_authority,
-        provider_key_envs=(
-            binding.key_env for binding in build_model_catalog(home=meiva_home()).bindings.values()
-        ),
-        plugin_cluster_config=plugin_bootstrap_config(home=meiva_home()),
-    )
-    served_db, served_redis = urlsplit(vals["MEIVA_DB_URL"]), urlsplit(vals["MEIVA_REDIS_URL"])
-    # host swapped to the reachable address; port + database kept verbatim
-    assert served_db.hostname == "10.0.0.3"
-    assert served_redis.hostname == "10.0.0.3"
-    assert served_db.port == urlsplit(db).port
-    assert served_db.path == urlsplit(db).path
-    assert served_redis.port == urlsplit(redis).port
-    assert served_redis.path == urlsplit(redis).path
-
-
-def test_bootstrap_keeps_loopback_when_gateway_is_single_box(
-    tmp_path: Path,
-    serve_generation: Callable[[Path], None],
-    bootstrap_authority: ConfigAuthority,
-) -> None:
-    """A gateway whose own reachable host is loopback (single box) serves the
-    URLs as-is — there is no remote runner to reach it, and swapping to
-    `localhost` would be a no-op."""
-    serve_generation(tmp_path)
-    runtime: Any = bootstrap_authority.runtime
-    runtime.general.machine_host = "localhost"
-
-    vals = config.bootstrap_config_values(
-        bootstrap_authority,
-        provider_key_envs=(
-            binding.key_env for binding in build_model_catalog(home=meiva_home()).bindings.values()
-        ),
-        plugin_cluster_config=plugin_bootstrap_config(home=meiva_home()),
-    )
-    served, owner = urlsplit(vals["MEIVA_DB_URL"]), urlsplit(config.settings.data_plane.db_url)
-    assert (served.username, served.password) == (owner.username, None)
-    assert served.hostname == owner.hostname
-    assert served.port == owner.port
-    assert served.path == owner.path
-
-
-def test_bootstrap_keeps_existing_reachable_url_host(
-    tmp_path: Path,
-    serve_generation: Callable[[Path], None],
-    bootstrap_authority: ConfigAuthority,
-) -> None:
-    """A .env URL that already names the reachable host (prod's historical
-    hand-set URLs) passes through verbatim — no rewrite of a non-loopback host."""
-    serve_generation(tmp_path)
-    runtime: Any = bootstrap_authority.runtime
-    runtime.general.machine_host = "10.0.0.3"
-    dp = runtime.data_plane
-    # parts-built, scanner-safe (same convention as cli/commands/converge/tests/test_converge.py)
-    host_url = f"postgresql://meiva_main:{'sek'}@10.0.0.2:5433/meiva_main"
-    dp.db_url = host_url
-    upsert_env(tmp_path / ".env", {"MEIVA_DB_URL": host_url})
-
-    vals = config.bootstrap_config_values(
-        bootstrap_authority,
-        provider_key_envs=(
-            binding.key_env for binding in build_model_catalog(home=meiva_home()).bindings.values()
-        ),
-        plugin_cluster_config=plugin_bootstrap_config(home=meiva_home()),
-    )
-    served, owner = urlsplit(vals["MEIVA_DB_URL"]), urlsplit(host_url)
-    assert (served.username, served.password) == ("meiva_main", None)
-    assert served.hostname == owner.hostname
-    assert served.port == owner.port
-    assert served.path == owner.path

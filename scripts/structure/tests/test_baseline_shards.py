@@ -54,7 +54,7 @@ def _git(
         # path_imports): the path half's parent directory decides.
         ("complexity", "agent/graph/x.py::f", "agent/graph"),
         ("private_imports", "agent/graph/x.py::base._priv", "agent/graph"),
-        ("owner_bypasses", "gateway/db.py::postgres-dial", "gateway"),
+        ("owner_bypasses", "gateway/db.py::sqlite-connect", "gateway"),
     ],
 )
 def test_shard_of_by_key_kind(kind: str, key: str, expected: str) -> None:
@@ -81,7 +81,7 @@ def test_split_render_merge_round_trips() -> None:
         "complexity": {"agent/graph/x.py::f": 16},
         "nesting": {},
         "private_imports": {"agent/graph/x.py::base._priv": 1},
-        "owner_bypasses": {"gateway/db.py::postgres-dial": 1},
+        "owner_bypasses": {"gateway/db.py::sqlite-connect": 1},
         "path_imports": {},
     }
 
@@ -96,7 +96,7 @@ def test_split_render_merge_round_trips() -> None:
             "complexity": {"agent/graph/x.py::f": 16},
             "private_imports": {"agent/graph/x.py::base._priv": 1},
         },
-        "gateway": {"owner_bypasses": {"gateway/db.py::postgres-dial": 1}},
+        "gateway": {"owner_bypasses": {"gateway/db.py::sqlite-connect": 1}},
     }
 
     texts = {name: baseline_shards.render(shard) for name, shard in shards.items()}

@@ -149,18 +149,6 @@ def test_process_entry_still_delivers_its_home_environment(tmp_path: Path) -> No
         owner.read_process_environment()
 
 
-def test_a_handed_environment_is_captured_instead_of_the_live_one() -> None:
-    before = dict(os.environ)
-    handed = "postgresql://handed@127.0.0.1:1/handed"
-    owner = ConfigBoot(environment={**os.environ, "MEIVA_DB_URL": handed})
-    owner.read_process_environment()
-    assert owner.process_environment()["MEIVA_DB_URL"] == handed
-    # meiva:note
-    # The field reads that capture; the data-plane domain appends the resolved `hostaddr`.
-    assert owner.view.data_plane.db_url.startswith(handed)
-    assert dict(os.environ) == before
-
-
 def test_two_real_models_keep_stable_views_overlays_and_live_readers() -> None:
     first, second = ConfigBoot(), ConfigBoot()
     first_view, second_view = first.view, second.view
@@ -207,33 +195,6 @@ def test_lite_derived_default_uses_its_owner() -> None:
     assert first.view.observability.telemetry_otlp_endpoint == "http://127.0.0.1:3101"
     assert second.view.observability.telemetry_otlp_endpoint == "http://127.0.0.1:3102"
     assert (first.is_full(), second.is_full()) == (False, False)
-
-
-def test_full_view_assignment_and_data_plane_refresh_affect_only_its_owner(
-    tmp_path: Path,
-) -> None:
-    first, second = ConfigBoot(), ConfigBoot()
-    first_view = first.view
-    first_view.lm.labeler_model = "assigned-model"
-    assert first.is_full() and not second.is_full()
-    second.ensure_eager()
-    first_general = first_view.general
-    second_data_plane = second.view.data_plane
-    old_url = second_data_plane.db_url
-    (tmp_path / ".env").write_text(
-        "MEIVA_MACHINE_SERVE_GATEWAY=true\n"
-        "MEIVA_DB_URL=postgresql://new:new@127.0.0.1:1/refreshed\n"
-        "MEIVA_REDIS_URL=redis://127.0.0.1:1/0\n",
-        encoding="utf-8",
-    )
-    first.refresh_data_plane_settings()
-    assert (
-        str(first_view.data_plane.db_url)
-        == "postgresql://new:new@127.0.0.1:1/refreshed?hostaddr=127.0.0.1"
-    )
-    assert first_view.general is first_general
-    assert second.view.data_plane is second_data_plane
-    assert second.view.data_plane.db_url == old_url
 
 
 def test_profile_rejection_remains_lazy_and_instance_local(tmp_path: Path) -> None:

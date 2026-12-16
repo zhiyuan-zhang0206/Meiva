@@ -252,17 +252,6 @@ def test_enforce_keeps_placeholder_url(tmp_path: Path) -> None:
     assert env["MEIVA_DB_URL"] == dotenv_boot.PLACEHOLDER_DB_URL
 
 
-@pytest.mark.parametrize(
-    "url", ["redis://undeclared@127.0.0.1:1/0", "redis://first-start-boot@127.0.0.1:1/0"]
-)
-def test_enforce_drops_undeclared_redis_url(tmp_path: Path, url: str) -> None:
-    # meiva:note
-    # Initialization declares real local URLs before constructing Settings.
-    env = {"MEIVA_REDIS_URL": url}
-    dotenv_boot.enforce_cluster_env_authority(env, home_without_db_url(tmp_path))
-    assert "MEIVA_REDIS_URL" not in env
-
-
 def test_enforce_keeps_placeholder_url_over_a_declaring_env_file(tmp_path: Path) -> None:
     # meiva:note
     # The placeholder outranks an `.env` that DOES declare MEIVA_DB_URL.
@@ -296,17 +285,6 @@ def test_enforce_keeps_placeholder_url_over_a_declaring_env_file(tmp_path: Path)
 
 # meiva:note
 # ── Per-process profile: gateway pop vs agent/runner survival ──
-
-
-def test_enforce_drops_a_leaked_redis_url(tmp_path: Path) -> None:
-    # meiva:note
-    # The exemption is placeholder-EXACT: a sibling unit's real MEIVA_REDIS_URL
-    # leaked in via the parent env is still dropped when this unit's .env does
-    # not declare one. Neither launcher-context key is present: the #4334 redis
-    # exemption needs an agent-launched tree, and this is a plain shell.
-    env = {"MEIVA_REDIS_URL": "redis://sibling:6379/0"}
-    dotenv_boot.enforce_cluster_env_authority(env, home_without_db_url(tmp_path))
-    assert "MEIVA_REDIS_URL" not in env
 
 
 @pytest.mark.parametrize(
@@ -477,45 +455,6 @@ def test_agent_profile_keeps_undeclared_launcher_runner_url(tmp_path: Path) -> N
     assert env["MEIVA_DB_URL"] == runner_url
     assert "MEIVA_APP_PORT" not in env
     assert "MEIVA_REDIS_ADMIN_PASSWORD" not in env
-
-
-def test_agent_profile_drops_undeclared_owner_url(tmp_path: Path) -> None:
-    # meiva:note
-    # The keep is runner-shaped: an inherited OWNER url on an undeclared unit
-    # is still dropped in an agent profile (sibling-leak protection unchanged).
-    env = {
-        "MEIVA_PROCESS_PROFILE": "agent",
-        "MEIVA_DB_URL": "postgresql://meiva_main:owner-password@127.0.0.1:5433/meiva",
-    }
-
-    dotenv_boot.enforce_cluster_env_authority(env, home_without_db_url(tmp_path))
-
-    assert "MEIVA_DB_URL" not in env
-
-
-def test_plain_process_drops_undeclared_runner_url(tmp_path: Path) -> None:
-    # meiva:note
-    # The keep is agent-profile-only: without a launcher context (live or
-    # recorded) an inherited runner url is dropped like any other undeclared
-    # cluster value.
-    env = {"MEIVA_DB_URL": "postgresql://meiva_runner:runner-password@127.0.0.1:5433/meiva"}
-
-    dotenv_boot.enforce_cluster_env_authority(env, home_without_db_url(tmp_path))
-
-    assert "MEIVA_DB_URL" not in env
-
-
-def test_agent_profile_drops_malformed_undeclared_db_url(tmp_path: Path) -> None:
-    # meiva:note
-    # Review nit: a malformed inherited MEIVA_DB_URL — `urlsplit` itself
-    # rejects it (invalid IPv6) — is not a projection; the drop loop absorbs it
-    # like any other unrecognized value. Before the hardening it raised out of
-    # `load_meiva_env` (`ValueError: Invalid IPv6 URL`; e2e repro on the PR).
-    env = {"MEIVA_PROCESS_PROFILE": "agent", "MEIVA_DB_URL": "postgresql://[::1"}
-
-    dotenv_boot.enforce_cluster_env_authority(env, home_without_db_url(tmp_path))
-
-    assert "MEIVA_DB_URL" not in env
 
 
 # meiva:note

@@ -240,8 +240,6 @@ async def serve_fixture(
         "HOME": str(home),
         "PATH": os.defpath,
         "MEIVA_HOME": str(home),
-        "MEIVA_DB_URL": "postgresql://unused@127.0.0.1:1/unused",
-        "MEIVA_REDIS_URL": "redis://127.0.0.1:1/0",
         "MEIVA_GATEWAY_URL": "http://127.0.0.1:1",
     }
     log_path = home / log_name

@@ -1,14 +1,7 @@
-exports = ["groups.py", "monitor.py", "peer_contract", "roles.py", "tests"]
-
+exports = [ "peer_contract", "tests"]
 
 [uses]
-"__init__.py" = ["groups.py", "invariant.py", "monitor.py", "roles.py"]
-"catalog.py" = ["checks.py"]
-"groups.py" = ["catalog.py", "checks.py"]
-"invariant.py" = ["catalog.py", "checks.py", "groups.py", "monitor.py", "roles.py"]
-"monitor.py" = ["catalog.py", "checks.py"]
-"roles.py" = ["catalog.py", "checks.py"]
-"tests" = ["__init__.py"]
+"__init__.py" = []
 
 [purity]
 "checks.py" = "strict"

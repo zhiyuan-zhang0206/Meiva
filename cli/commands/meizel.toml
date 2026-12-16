@@ -1,13 +1,12 @@
-exports = ["agents", "converge", "duration.py", "extensions", "harness.py", "jobs", "management", "observability", "permissions.py", "probe.py", "tests"]
+exports = ["agents", "converge", "extensions", "harness.py", "jobs", "management", "observability", "permissions.py", "probe.py", "tests"]
 
 [uses]
 "probe.py" = ["probe_report.py"]
-"agents" = ["observability"]
 "jobs" = []
 "management" = ["agents"]
 "extensions" = ["converge", "duration.py"]
 "observability" = ["converge"]
-"tests" = ["converge", "extensions", "observability", "permissions.py", "probe.py", "probe_report.py"]
+"tests" = ["converge", "extensions", "permissions.py", "probe.py", "probe_report.py"]
 
 [external]
 "harness.py" = "runs the Python file or stdin the operator names, inside a harness attachment: the operator-authored program is run content, not a dependency of this repository"

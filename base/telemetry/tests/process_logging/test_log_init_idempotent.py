@@ -216,39 +216,3 @@ def test_add_file_sink_tightens_permissions(tmp_path: Path) -> None:
 # sink's output. `base.log.sinks.add_sink` is the seam every sink goes
 # through, and it forces `diagnose=False`; `scripts/lint/diagnostics/logger_add_diagnose.py`
 # keeps every other `logger.add(...)` call honest.
-
-
-def test_a_password_bearing_dsn_failure_via_logger_exception_never_leaks(
-    postgres_access: None,
-) -> None:
-    """The second leak path the an earlier PR review confirmed independently of
-    `RoleSecret`: `psycopg.connect(dsn)` against a password-bearing DSN, on
-    connect failure, logged via `logger.exception(...)`. `connect()` itself
-    is a real function in a real file, so diagnose's `linecache`-based
-    per-frame annotation applies to it directly, no subprocess needed —
-    this test's own line (`psycopg.connect(dsn, ...)`) is also a real
-    source line referencing `dsn`, which is exactly the shape that would
-    leak if this sink's `diagnose` were not forced off."""
-    import psycopg
-
-    captured: list[str] = []
-
-    def _capture(message: object) -> None:
-        captured.append(str(message))
-
-    sink_id = slog.add_sink(_capture, level="DEBUG")
-    sentinel = "SENTINEL-DSN-PASSWORD-9876543210"
-    dsn = f"postgresql://u:{sentinel}@127.0.0.1:1/x"
-    try:
-        try:
-            psycopg.connect(dsn, connect_timeout=2)
-        except Exception:
-            slog.logger.exception("db connect failed")
-        else:
-            pytest.fail("connect to an unassigned port must fail")
-    finally:
-        slog.logger.remove(sink_id)
-
-    blob = "\n".join(captured)
-    assert "db connect failed" in blob
-    assert sentinel not in blob

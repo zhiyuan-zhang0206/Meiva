@@ -14,7 +14,6 @@ from agent.graph.llm.tests.llm_support import (
 )
 from agent.state import AgentState
 from base.agents.tests.langgraph_views import command_update
-from base.db.code_version_gate import ProcessDbGate
 from base.lm.catalog import ModelCatalog
 from base.log.tests.log_records import LogRecords
 
@@ -56,7 +55,6 @@ from base.log.tests.log_records import LogRecords
 async def test_completion_after_tool_result_ends_without_forced_output(
     reply: AIMessageChunk,
     model_catalog: ModelCatalog,
-    database_gate: ProcessDbGate,
     loguru_records: LogRecords,
 ) -> None:
     model = ScriptedModel(scripts=[[reply], [end_turn_chunk("must not be requested")]])
@@ -73,7 +71,7 @@ async def test_completion_after_tool_result_ends_without_forced_output(
     )
     result = await llm_node(
         state,
-        llm_runtime(model, model_catalog=model_catalog, database_gate=database_gate),
+        llm_runtime(model, model_catalog=model_catalog),
         {"configurable": {"thread_id": "1"}},
         rng=random.Random(0),  # noqa: S311
     )

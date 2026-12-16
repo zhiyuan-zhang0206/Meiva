@@ -23,4 +23,4 @@ async def publish_label_updated(bus: EventBus, agent_id: int, label: str | None)
     label="" takes this branch).
     """
     ev = LabelUpdated(agent_id=agent_id, label=label)
-    await bus.publish_best_effort(ev.model_dump_json(), context="label_updated")
+    await bus.publish_best_effort(ev.model_dump_json())

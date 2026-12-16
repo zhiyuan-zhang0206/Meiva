@@ -4,8 +4,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator, AsyncIterator, Mapping, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Mapping, Sequence
 from typing import Literal
 from unittest.mock import MagicMock
 
@@ -17,7 +16,6 @@ from langchain_core.tools import BaseTool
 from langgraph.runtime import Runtime
 from langgraph.types import Command
 from pydantic import Field, SkipValidation, TypeAdapter
-from redis.asyncio.client import PubSub
 
 from agent.graph._callbacks import RedisStreamHandler
 from agent.graph.llm.goto import LlmGoto
@@ -27,10 +25,8 @@ from base.agents.tests.langgraph_views import command_update
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.events.live.publisher import AgentEventPublisher
-from base.events.tests.async_pubsub_view import async_messages
 from base.host.boundary.json_values import is_object_list
 from base.lm.catalog import ModelCatalog
 
@@ -149,7 +145,6 @@ def llm_runtime(
     llm: BaseChatModel,
     *,
     model_catalog: ModelCatalog,
-    database_gate: ProcessDbGate,
     pins: Mapping[str, object] | None = None,
     event_publisher: AgentEventPublisher | None = None,
 ) -> Runtime[MeivaContext]:
@@ -164,33 +159,3 @@ def llm_runtime(
             rng=seeded_rng(),
         )
     )
-
-
-# meiva:note
-# The payloads a real publisher puts on the events channel of the throwaway Redis, read after the publisher has drained.
-@asynccontextmanager
-async def published_payloads(
-    event_bus: EventBus,
-) -> AsyncGenerator[tuple[AgentEventPublisher, list[str]]]:
-    payloads: list[str] = []
-    publisher = AgentEventPublisher(
-        event_bus.async_redis(), event_bus.channel, agent_id=1, auth_retry=event_bus.auth_retry
-    )
-    async with (
-        event_bus.open_async_redis() as client,
-        PubSub(client.connection_pool) as subscription,
-    ):
-        await subscription.subscribe(event_bus.channel)
-        await subscription.get_message(timeout=5)
-        async with asyncio.TaskGroup() as workers:
-            await publisher.start(workers)
-            yield publisher, payloads
-            await publisher.aclose()
-        while (
-            message := await async_messages(subscription).get_message(
-                ignore_subscribe_messages=True, timeout=0.5
-            )
-        ) is not None:
-            data = message["data"]
-            if isinstance(data, str):
-                payloads.append(data)

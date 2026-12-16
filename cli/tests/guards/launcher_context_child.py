@@ -10,8 +10,6 @@ from cli.main import normalize_process_profile
 
 
 def main() -> None:
-    db_url = os.environ["MEIVA_DB_URL"]
-    redis_url = os.environ["MEIVA_REDIS_URL"]
     normalize_process_profile()
     profile = os.environ.get("MEIVA_PROCESS_PROFILE")
     recorded = os.environ.get(dotenv_boot.LAUNCHER_PROFILE_ENV_KEY)
@@ -31,10 +29,6 @@ def main() -> None:
     print(
         json.dumps(
             {
-                "db_present": "MEIVA_DB_URL" in os.environ,
-                "db_kept": os.environ.get("MEIVA_DB_URL") == db_url,
-                "redis_present": "MEIVA_REDIS_URL" in os.environ,
-                "redis_kept": os.environ.get("MEIVA_REDIS_URL") == redis_url,
                 "app_port_present": "MEIVA_APP_PORT" in os.environ,
             }
         )

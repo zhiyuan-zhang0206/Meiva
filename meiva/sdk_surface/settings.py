@@ -14,7 +14,6 @@ from typing import Protocol
 
 from pydantic import BaseModel
 
-from base.agents.context.clients import DatabaseHandle
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.clock import Clock
 from base.config import settings
@@ -111,13 +110,6 @@ def __getattr__(name: str) -> str:
 # agent's; a process attached to an agent's native state reads that agent's pins. Nothing is cached: each call builds from the
 # settings as they are now. All import lazily — `import meiva` must not pull the psycopg / redis /
 # live-events stacks into every exec child.
-
-
-def database() -> DatabaseHandle:
-    """A fresh handle from the database factory a root handed this SDK context's clients; a
-    context whose clients carry none raises."""
-
-    return process_context.current_context().clients.database()
 
 
 class _PluginConfigReader(Protocol):

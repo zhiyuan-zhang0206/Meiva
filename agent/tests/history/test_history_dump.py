@@ -56,7 +56,6 @@ from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config.domains.agent.settings import AgentCompactionSettings
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
@@ -184,7 +183,6 @@ _LONG_SUMMARY = "## Requests\nfollow the template. " * 60
 
 def _runtime_with_llm(
     llm: BaseChatModel,
-    database_gate: ProcessDbGate,
     *,
     home: Path,
     enabled: bool = True,
@@ -234,7 +232,6 @@ def _make_runtime(
     *,
     inbox: list[ClaimedInbound] | None = None,
     llm: BaseChatModel | None = None,
-    database_gate: ProcessDbGate,
     home: Path,
     enabled: bool = True,
     timestamps_enabled: bool | None = None,
@@ -399,7 +396,7 @@ def test_dump_failure_is_best_effort(tmp_path: Path):
 
 
 async def test_auto_compact_injects_dump_note_after_summary(
-    meiva_test_home: Path, agent_workspace: Path, database_gate: ProcessDbGate
+    meiva_test_home: Path, agent_workspace: Path
 ):
     """Enabled → the auto-compact hook dumps the pre-compact history and parks
     the note in the fresh-context tail AFTER the summary. The live `messages`
@@ -412,7 +409,6 @@ async def test_auto_compact_injects_dump_note_after_summary(
         state,
         _runtime_with_llm(
             _fake_llm(_LONG_SUMMARY),
-            database_gate=database_gate,
             home=meiva_test_home,
             timestamps_enabled=False,
         ),
@@ -433,9 +429,7 @@ async def test_auto_compact_injects_dump_note_after_summary(
     assert dump_path.exists()
 
 
-async def test_auto_compact_no_note_when_disabled(
-    meiva_test_home: Path, agent_workspace: Path, database_gate: ProcessDbGate
-):
+async def test_auto_compact_no_note_when_disabled(meiva_test_home: Path, agent_workspace: Path):
     """Config off → the auto-compact transition is exactly the old shape:
     tail = the summary alone, no note (and no dump file)."""
     state = _over_threshold_state()
@@ -444,7 +438,6 @@ async def test_auto_compact_no_note_when_disabled(
         state,
         _runtime_with_llm(
             _fake_llm(_LONG_SUMMARY),
-            database_gate=database_gate,
             home=meiva_test_home,
             enabled=False,
             timestamps_enabled=False,
@@ -461,9 +454,7 @@ async def test_auto_compact_no_note_when_disabled(
 
 # meiva:note
 # A dump failure degrades to today's behavior: compaction still applies, no note is injected. The fault is real: the dump directory's place is taken by a file.
-async def test_auto_compact_proceeds_when_dump_fails(
-    meiva_test_home: Path, agent_workspace: Path, database_gate: ProcessDbGate
-):
+async def test_auto_compact_proceeds_when_dump_fails(meiva_test_home: Path, agent_workspace: Path):
     agent_workspace.mkdir(parents=True, exist_ok=True)
     (agent_workspace / "message-history").write_text("a file, not a directory")
     state = _over_threshold_state()
@@ -472,7 +463,6 @@ async def test_auto_compact_proceeds_when_dump_fails(
         state,
         _runtime_with_llm(
             _fake_llm(_LONG_SUMMARY),
-            database_gate=database_gate,
             home=meiva_test_home,
             timestamps_enabled=False,
         ),
@@ -490,8 +480,6 @@ async def test_auto_compact_proceeds_when_dump_fails(
 
 async def test_claim_compact_summary_parks_dump_note_after_summary(
     meiva_test_home: Path,
-    *,
-    database_gate: ProcessDbGate,
 ):
     """Enabled → the claim-node compact path (agent-written summary) dumps the
     pre-compact state.messages and parks the note after the summary in the
@@ -514,7 +502,6 @@ async def test_claim_compact_summary_parks_dump_note_after_summary(
             home=meiva_test_home,
             inbox=summary,
             llm=_fake_llm("LLM should not be called"),
-            database_gate=database_gate,
             timestamps_enabled=False,
         ),
         _config(tid),
@@ -537,8 +524,6 @@ async def test_claim_compact_summary_parks_dump_note_after_summary(
 
 async def test_claim_compact_summary_no_note_when_disabled(
     meiva_test_home: Path,
-    *,
-    database_gate: ProcessDbGate,
 ):
     """Config off → claim-path compact tail is exactly today's (summary only)."""
     tid = 7
@@ -554,7 +539,6 @@ async def test_claim_compact_summary_no_note_when_disabled(
             home=meiva_test_home,
             inbox=summary,
             llm=_fake_llm("LLM should not be called"),
-            database_gate=database_gate,
             enabled=False,
             timestamps_enabled=False,
         ),

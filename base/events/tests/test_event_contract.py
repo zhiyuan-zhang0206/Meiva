@@ -140,7 +140,6 @@ _DECLARED_PAYLOAD_KEYS = {
     ),
     "sse_drop": ("kind", "n"),
     "spawn": ("machine", "fork_from", "fork_checkpoint"),
-    "agent_spawned": ("spawner", "forked_from"),
     "sdk_call": ("fn", "duration", "sample_rate", "detail"),
     "node_exit": ("count", "nodes"),
     "heartbeat_paused": ("duration_s",),

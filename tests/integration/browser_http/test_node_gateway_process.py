@@ -397,8 +397,6 @@ async def _operator_cli(home: Path, *args: str) -> tuple[int, str, str]:
             "PYTHONPATH": os.environ.get("PYTHONPATH", ""),
             "MEIVA_HOME": str(home / "absent-legacy-home"),
             "MEIVA_GATEWAY_URL": "http://127.0.0.1:1",
-            "MEIVA_DB_URL": "postgresql://unused@127.0.0.1:1/unused",
-            "MEIVA_REDIS_URL": "redis://127.0.0.1:1/0",
         },
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,

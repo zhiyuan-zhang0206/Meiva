@@ -1,13 +1,11 @@
-exports = ["announce.py", "bus.py", "coalescer.py", "projection.py", "publisher.py", "redis_client.py", "redis_listener.py", "redis_resilience.py", "tests"]
+exports = ["announce.py", "bus.py", "coalescer.py", "projection.py", "publisher.py", "tests"]
 
 [uses]
 "announce.py" = ["bus.py", "projection.py"]
-"bus.py" = ["redis_client.py", "redis_resilience.py"]
+"bus.py" = []
 "coalescer.py" = ["projection.py"]
-"publisher.py" = ["redis_client.py", "redis_resilience.py"]
-"redis_client.py" = ["redis_resilience.py"]
-"redis_listener.py" = ["redis_client.py", "redis_resilience.py"]
-"tests" = ["bus.py", "coalescer.py", "projection.py", "publisher.py", "redis_client.py", "redis_listener.py", "redis_resilience.py"]
+"publisher.py" = ["bus.py"]
+"tests" = ["bus.py", "coalescer.py", "projection.py", "publisher.py"]
 
 [purity]
 "__init__.py" = "strict"
@@ -17,9 +15,7 @@ exports = ["announce.py", "bus.py", "coalescer.py", "projection.py", "publisher.
 "__init__.py" = ["bus"]
 "bus.py" = ["bus"]
 
-[debt.ambient-read]
 # Kept, not repaid (2026-11-01): `EventBus.from_settings` is the convenience constructor for this
 # process's bus. Delivery Watchdog and Heartbeat use it along with tests and fixtures. The entry
 # goes to zero only when `from_settings` itself is deleted, and then all 186 sites move in that one
 # change.
-"bus.py#settings base.config.settings" = { count = 1, owner = "#5816", until = "waits for someone to touch EventBus's construction surface: three daemon roots already hold a ConfigBoot, but EventBus.from_settings is imported by about ninety test files, so the required-value form costs a suite-wide edit for one read (P3 since 2026-11-02)" }

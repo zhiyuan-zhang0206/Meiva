@@ -1,5 +1,4 @@
 purity = "strict"
-exports = ["transfer.py"]
 
 [uses]
 "__init__.py" = ["content.py", "harness_timeline.py", "messages.py", "op_envelope.py", "transfer.py"]

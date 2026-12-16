@@ -78,7 +78,6 @@ _UNDERSTOOD_NOTHING = {"run_path", "spec_from_file_location", "exec", "eval", "l
 # generated program given on the command line, never a repository test file. Any other site fails
 # closed, and `test_the_real_e2e_walk_understands_every_import` keeps this list honest.
 _KNOWN_DYNAMIC: dict[str, frozenset[str]] = {
-    "tests/e2e/process_support.py": frozenset({"run_module"}),  # the served daemon module
     "tests/e2e/fakes/child_budget_writer.py": frozenset({"exec"}),  # the generated scenario program
 }
 

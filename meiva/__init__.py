@@ -28,7 +28,6 @@ if "_LOADED_IMAGE" not in globals():
 # meiva.sdk_surface.settings as a lazy __getattr__ entry that reads the current settings on each
 # access. This module's own __getattr__ (defined below) forwards `meiva.GATEWAY_URL` to _settings.
 from base.agents.context import MeivaContext
-from base.agents.context.clients import LazyConnection as _LazyConnection
 from base.cluster.machine import MachineIdentityReader as _MachineIdentityReader
 from base.config import ConfigBoot
 from base.host.boundary.untyped import object_mapping, object_of
@@ -126,14 +125,6 @@ class _SdkModule(_ModuleType):
     @context.deleter
     def context(self) -> None:
         process_context.unbind_context()
-
-    @property
-    def DB(self) -> _LazyConnection:  # noqa: N802 — the SDK's name for the SQL connection
-        return self.context.sql
-
-    @property
-    def REDIS(self) -> _LazyConnection:  # noqa: N802 — the SDK's name for the Redis client
-        return self.context.redis
 
     def __dir__(self) -> list[str]:
         return sorted({*super().__dir__(), "state", "state_update"})
@@ -238,10 +229,6 @@ def __getattr__(name: str) -> Any:
 
         ensure_identity()
         raise process_context.outside_process("context")
-    if name == "DB":
-        return _bound_context().sql
-    if name == "REDIS":
-        return _bound_context().redis
     if name in _SDK_SETTING_FORWARDS:
         from .sdk_surface import settings as _settings
 

@@ -192,7 +192,6 @@ _IDENTITY_FIELDS = frozenset(
         "machine_description",
         "gateway_url",
         "memory_remote",
-        "redis_bin_dir",
     }
 )
 # The derive_env() surface (base/cluster/derive.py): the cluster-isolation
@@ -210,9 +209,6 @@ _DERIVED_FIELDS = frozenset(
         "memory_search_uri",
         "browser_cdp_port",
         "permissions_helper_port",
-        "db_url",
-        "redis_url",
-        "redis_admin_password",
         "events_channel",
     }
 )
@@ -273,11 +269,9 @@ def derived_env_keys() -> frozenset[str]:
     from the inherited environment so the cluster's own $MEIVA_HOME/.env is
     authoritative; otherwise the parent process (which imported base.config
     and thereby loaded its own prod .env into os.environ) would leak prod
-    MEIVA_DB_URL / MEIVA_REDIS_URL into the child."""
-    return (
-        frozenset(FIELD_ALIASES[n] for n in _DERIVED_FIELDS)
-        | frozenset(health_port_env_aliases().values())
-        | {REDIS_PASSWORD_ENV}
+    values into the child."""
+    return frozenset(FIELD_ALIASES[n] for n in _DERIVED_FIELDS) | frozenset(
+        health_port_env_aliases().values()
     )
 
 

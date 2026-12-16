@@ -77,7 +77,6 @@ from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_mapping
@@ -301,9 +300,7 @@ def test_plugin_state_still_allows_messages():
     assert object_mapping(state_cls.__dict__)["__plugin_base_declared__"] == {"messages"}
 
 
-async def test_exec_node_merges_plugin_messages_with_framework_toolmessage(
-    database_gate: ProcessDbGate,
-):
+async def test_exec_node_merges_plugin_messages_with_framework_toolmessage():
     """A plugin that declared `messages` and wrote it this turn must not lose
     the exec ToolMessage: merge_exec_notes combines both deltas into the
     Command — the exec result FIRST, plugin notes after (Anthropic-compat
@@ -329,7 +326,7 @@ async def test_exec_node_merges_plugin_messages_with_framework_toolmessage(
     state = state_cls.model_validate(
         {"messages": [ai_message_with_code(code)], "halted": False, "delta_test__sentinel": True}
     )
-    runtime, config = make_runtime_and_config(AsyncMock(), database_gate=database_gate)
+    runtime, config = make_runtime_and_config(AsyncMock())
 
     cmd = await exec_node_impl(
         state, runtime, config, process=SubprocessExecProcess(live_parent_facts(), rng=_rng())
@@ -488,7 +485,6 @@ def make_runtime_and_config(
     redis_client: AsyncMock,
     pins: Mapping[str, object] | None = None,
     *,
-    database_gate: ProcessDbGate,
     agent_id: int = 42,
     hosted_resources: HostedTurnResources | None = None,
 ) -> tuple[Runtime[MeivaContext], RunnableConfig]:
@@ -524,7 +520,7 @@ def ai_message_with_code(code: str) -> AIMessage:
     )
 
 
-async def test_exec_node_merges_plugin_state_update_into_command(database_gate: ProcessDbGate):
+async def test_exec_node_merges_plugin_state_update_into_command():
     """user code writes meiva.state_update[key]=value → Command(update) contains key:value."""
 
     class _StateWithPlugin(BaseAgentState):
@@ -535,7 +531,7 @@ async def test_exec_node_merges_plugin_state_update_into_command(database_gate: 
         halted=False,
         plugin__counter=0,
     )
-    runtime, config = make_runtime_and_config(AsyncMock(), database_gate=database_gate)
+    runtime, config = make_runtime_and_config(AsyncMock())
 
     cmd = await exec_node_impl(
         cast(BaseAgentState, state),
@@ -550,7 +546,7 @@ async def test_exec_node_merges_plugin_state_update_into_command(database_gate: 
     assert "halted" in update
 
 
-async def test_exec_node_commits_the_skill_reads_the_sdk_writes(database_gate: ProcessDbGate):
+async def test_exec_node_commits_the_skill_reads_the_sdk_writes():
     """`skill_reads` is a core channel the SDK itself writes (the skills module notes each body it
     hands over): no plugin declares it and it still passes the key guard into Command(update)."""
     state = BaseAgentState(
@@ -559,7 +555,7 @@ async def test_exec_node_commits_the_skill_reads_the_sdk_writes(database_gate: P
         ],
         halted=False,
     )
-    runtime, config = make_runtime_and_config(AsyncMock(), database_gate=database_gate)
+    runtime, config = make_runtime_and_config(AsyncMock())
 
     cmd = await exec_node_impl(
         state, runtime, config, process=SubprocessExecProcess(live_parent_facts(), rng=_rng())
@@ -568,11 +564,11 @@ async def test_exec_node_commits_the_skill_reads_the_sdk_writes(database_gate: P
     assert command_update(cmd)["skill_reads"] == ["alpha"]
 
 
-async def test_exec_node_never_binds_the_slot_in_the_parent(database_gate: ProcessDbGate):
+async def test_exec_node_never_binds_the_slot_in_the_parent():
     """The exec runs in a child process: the parent (host) process never has a bound slot,
     and reading `meiva.state` there raises rather than returning None."""
     state = BaseAgentState(messages=[ai_message_with_code("pass")], halted=False)
-    runtime, config = make_runtime_and_config(AsyncMock(), database_gate=database_gate)
+    runtime, config = make_runtime_and_config(AsyncMock())
 
     await exec_node_impl(
         state, runtime, config, process=SubprocessExecProcess(live_parent_facts(), rng=_rng())
@@ -580,14 +576,14 @@ async def test_exec_node_never_binds_the_slot_in_the_parent(database_gate: Proce
     assert not process_context.in_exec_turn()
 
 
-async def test_exec_node_leaves_parent_unbound_even_on_crash(database_gate: ProcessDbGate):
+async def test_exec_node_leaves_parent_unbound_even_on_crash():
     """user code raises exception → exec_node takes the _ExecCrashed path, not raising —
     the parent still holds no slot."""
     state = BaseAgentState(
         messages=[ai_message_with_code("raise RuntimeError('boom')")],
         halted=False,
     )
-    runtime, config = make_runtime_and_config(AsyncMock(), database_gate=database_gate)
+    runtime, config = make_runtime_and_config(AsyncMock())
 
     cmd = await exec_node_impl(
         state, runtime, config, process=SubprocessExecProcess(live_parent_facts(), rng=_rng())
@@ -596,7 +592,7 @@ async def test_exec_node_leaves_parent_unbound_even_on_crash(database_gate: Proc
     assert not process_context.in_exec_turn()
 
 
-async def test_plugin_cannot_overwrite_base_field_via_meiva_state(database_gate: ProcessDbGate):
+async def test_plugin_cannot_overwrite_base_field_via_meiva_state():
     """plugin changing meiva.state.halted = True only affects the deepcopy copy — the real
     LangGraph state is unchanged, Command.update.halted is calculated by the framework
     (this _ExecDone case). The focus is not "halted is specially protected" but
@@ -618,7 +614,7 @@ async def test_plugin_cannot_overwrite_base_field_via_meiva_state(database_gate:
         halted=False,
         plugin__sentinel=False,
     )
-    runtime, config = make_runtime_and_config(AsyncMock(), database_gate=database_gate)
+    runtime, config = make_runtime_and_config(AsyncMock())
 
     cmd = await exec_node_impl(
         cast(BaseAgentState, state),
@@ -644,9 +640,7 @@ async def test_plugin_cannot_overwrite_base_field_via_meiva_state(database_gate:
 # base field, including the nested compact / memory sub-states. A plugin writing any of these
 # via state_update without declaring it raises.
 @pytest.mark.parametrize("base_field", ["messages", "halted", "compact", "memory"])
-async def test_state_update_base_field_key_raises(
-    base_field: str, database_gate: ProcessDbGate
-) -> None:
+async def test_state_update_base_field_key_raises(base_field: str) -> None:
     """plugin missing prefix typo writes base field name into state_update → ValueError
     immediately blows up. Without this check, Python dict literal **spread would overwrite,
     plugin silently clobbers framework's base channel (messages / halted / compact / memory)
@@ -656,7 +650,7 @@ async def test_state_update_base_field_key_raises(
         messages=[ai_message_with_code(f"import meiva\nmeiva.state_update[{base_field!r}] = 'X'")],
         halted=False,
     )
-    runtime, config = make_runtime_and_config(AsyncMock(), database_gate=database_gate)
+    runtime, config = make_runtime_and_config(AsyncMock())
 
     with pytest.raises(ValueError, match=f"base field.*{base_field}"):
         await exec_node_impl(
@@ -664,7 +658,7 @@ async def test_state_update_base_field_key_raises(
         )
 
 
-async def test_state_update_unknown_key_raises(database_gate: ProcessDbGate):
+async def test_state_update_unknown_key_raises():
     """plugin writes unregistered key → ValueError listing known plugin fields, not
     entering Command(update=...) letting LangGraph silently drop."""
 
@@ -676,7 +670,7 @@ async def test_state_update_unknown_key_raises(database_gate: ProcessDbGate):
         halted=False,
         plugin__known=0,
     )
-    runtime, config = make_runtime_and_config(AsyncMock(), database_gate=database_gate)
+    runtime, config = make_runtime_and_config(AsyncMock())
 
     with pytest.raises(ValueError, match=r"unregistered key.*plugin__typo"):
         await exec_node_impl(
@@ -687,7 +681,7 @@ async def test_state_update_unknown_key_raises(database_gate: ProcessDbGate):
         )
 
 
-async def test_state_update_multiple_plugins_no_conflict(database_gate: ProcessDbGate):
+async def test_state_update_multiple_plugins_no_conflict():
     """Two plugins writing different prefixed keys, both enter Command.update — no mutual overwrite."""
 
     class _State(BaseAgentState):
@@ -696,7 +690,7 @@ async def test_state_update_multiple_plugins_no_conflict(database_gate: ProcessD
 
     code = "import meiva\nmeiva.state_update['plugin_a__x'] = 10\nmeiva.state_update['plugin_b__y'] = 'hello'\n"
     state = _State(messages=[ai_message_with_code(code)], halted=False)
-    runtime, config = make_runtime_and_config(AsyncMock(), database_gate=database_gate)
+    runtime, config = make_runtime_and_config(AsyncMock())
 
     cmd = await exec_node_impl(
         cast(BaseAgentState, state),
@@ -710,7 +704,7 @@ async def test_state_update_multiple_plugins_no_conflict(database_gate: ProcessD
     assert update.get("plugin_b__y") == "hello"
 
 
-async def test_state_update_non_dict_raises_type_error(database_gate: ProcessDbGate):
+async def test_state_update_non_dict_raises_type_error():
     """plugin inside the exec child sets meiva.state_update to None / list /
     str → TypeError, not silent (`or {}` fallback against AGENTS.md fail-fast)."""
 
@@ -718,7 +712,7 @@ async def test_state_update_non_dict_raises_type_error(database_gate: ProcessDbG
         messages=[ai_message_with_code("import meiva\nmeiva.state_update = None")],
         halted=False,
     )
-    runtime, config = make_runtime_and_config(AsyncMock(), database_gate=database_gate)
+    runtime, config = make_runtime_and_config(AsyncMock())
 
     with pytest.raises(TypeError, match=r"plugin tampered with meiva.state_update"):
         await exec_node_impl(

@@ -111,21 +111,21 @@ from base.agents.context.clients import ClientSet
 from pathlib import Path
 
 class Conn:
-    closed = False
-    broken = False
     def close(self):
         Path({str(marker)!r}).write_text("closed")
 
-ClientSet._connect_sql = lambda self: Conn()
-print("before:", repr(meiva.context.sql))
-meiva.DB.closed
-print("after:", meiva.DB.__class__.__name__)
+ClientSet._build_gateway = lambda self: Conn()
+clients = meiva.context.clients
+print("before:", clients._gateway is None)
+clients.gateway
+print("after:", clients._gateway.__class__.__name__)
 print("marker before exit:", Path({str(marker)!r}).exists())
 """
     proc, _request, result = spawn_real_child(tmp_path, code)
 
     assert proc.returncode == 0, proc.stderr
     assert read_result(result).kind == "done"
-    assert "before: <lazy sql (not connected)>" in proc.stdout
+    assert "before: True" in proc.stdout
+    assert "after: Conn" in proc.stdout
     assert "marker before exit: False" in proc.stdout
     assert marker.read_text() == "closed"

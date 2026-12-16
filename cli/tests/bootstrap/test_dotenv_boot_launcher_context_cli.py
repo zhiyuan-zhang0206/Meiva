@@ -13,27 +13,23 @@ from base.host.proc import run_bounded
 
 
 @pytest.mark.parametrize(
-    ("live", "recorded", "expected_record", "keep", "refused"),
+    ("live", "recorded", "expected_record"),
     [
-        pytest.param("agent", None, "agent", True, False, id="live-agent"),
-        pytest.param(None, "agent", "agent", True, False, id="recorded-agent"),
-        pytest.param("agent", "gateway", "agent", True, False, id="live-overwrites-record"),
-        pytest.param("gateway", None, "gateway", False, False, id="gateway"),
-        pytest.param("runner", None, "runner", False, False, id="runner"),
-        pytest.param(None, None, None, False, False, id="no-launcher"),
-        pytest.param("", "agent", "agent", True, False, id="empty-live-keeps-record"),
-        pytest.param(None, "", "", False, False, id="empty-record"),
-        pytest.param("agnet", None, "agnet", False, True, id="unknown-live"),
-        pytest.param(None, "Runner", "Runner", False, True, id="unknown-record"),
+        pytest.param("agent", None, "agent", id="live-agent"),
+        pytest.param(None, "agent", "agent", id="recorded-agent"),
+        pytest.param("agent", "gateway", "agent", id="live-overwrites-record"),
+        pytest.param("gateway", None, "gateway", id="gateway"),
+        pytest.param("runner", None, "runner", id="runner"),
+        pytest.param(None, None, None, id="no-launcher"),
+        pytest.param("", "agent", "agent", id="empty-live-keeps-record"),
+        pytest.param(None, "", "", id="empty-record"),
     ],
 )
-def test_cli_entry_records_launcher_profile_and_keeps_undeclared_projections(
+def test_cli_entry_records_launcher_profile_through_the_authority_pass(
     tmp_path: Path,
     live: str | None,
     recorded: str | None,
     expected_record: str | None,
-    keep: bool,
-    refused: bool,
 ) -> None:
     user_home = tmp_path / "user"
     user_home.mkdir()
@@ -51,8 +47,6 @@ def test_cli_entry_records_launcher_profile_and_keeps_undeclared_projections(
         "MEIVA_HOME": str(home),
         "MEIVA_CONFIG_FETCH": "skip",
         "PATH": "/usr/bin:/bin",
-        "MEIVA_DB_URL": "postgresql://meiva_runner:synthetic-runner@db.invalid:5433/meiva",
-        "MEIVA_REDIS_URL": "redis://meiva:synthetic-runtime@redis.invalid:6380/0",
         "MEIVA_APP_PORT": "3001",
     }
     if live is not None:
@@ -79,17 +73,6 @@ def test_cli_entry_records_launcher_profile_and_keeps_undeclared_projections(
         "nested_profile": None,
         "nested_recorded": expected_record,
     }
-    if refused:
-        assert child.returncode != 0
-        assert "not a known process profile" in child.stderr
-        assert len(lines) == 1, "an unknown profile must not complete the authority pass"
-    else:
-        assert child.returncode == 0, child.stderr
-        assert len(lines) == 2
-        assert json.loads(lines[1]) == {
-            "db_present": keep,
-            "db_kept": keep,
-            "redis_present": keep,
-            "redis_kept": keep,
-            "app_port_present": False,
-        }
+    assert child.returncode == 0, child.stderr
+    assert len(lines) == 2
+    assert json.loads(lines[1]) == {"app_port_present": False}

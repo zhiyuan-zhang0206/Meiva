@@ -21,5 +21,3 @@ exports = ["collector_listeners.py", "event_resource_exporter.py", "http_logs", 
 "trace_config.py" = "strict"
 "trace_readiness.py" = "strict"
 "trace_strip.py" = "strict"
-
-[debt.ambient-read]

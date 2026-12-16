@@ -22,7 +22,6 @@ from agent.tests.test_state_slot import (
     reset_state_slot as reset_state_slot,
 )
 from base.agents.tests.langgraph_views import command_update, update_messages
-from base.db.code_version_gate import ProcessDbGate
 from base.host.boundary.json_values import is_object_dict
 from meiva.sdk_surface import process_context
 
@@ -33,7 +32,7 @@ def _rng() -> random.Random:
     return random.Random(0)  # noqa: S311
 
 
-async def test_exec_node_preserves_state_update_on_lifecycle(*, database_gate: ProcessDbGate):
+async def test_exec_node_preserves_state_update_on_lifecycle():
     """Merge plugin state updates staged before an exec signals a restart."""
 
     class _State(BaseAgentState):
@@ -46,7 +45,7 @@ async def test_exec_node_preserves_state_update_on_lifecycle(*, database_gate: P
         "raise AgentRestart\n"
     )
     state = _State(messages=[ai_message_with_code(code)], halted=False)
-    runtime, config = make_runtime_and_config(AsyncMock(), database_gate=database_gate)
+    runtime, config = make_runtime_and_config(AsyncMock())
 
     cmd = await exec_node_impl(
         cast(BaseAgentState, state),
@@ -61,7 +60,7 @@ async def test_exec_node_preserves_state_update_on_lifecycle(*, database_gate: P
     assert not process_context.in_exec_turn()
 
 
-async def test_exec_node_keeps_plugin_notes_after_toolmessage(*, database_gate: ProcessDbGate):
+async def test_exec_node_keeps_plugin_notes_after_toolmessage():
     state_cls = messages_plugin_state_cls()
 
     code = (
@@ -70,7 +69,7 @@ async def test_exec_node_keeps_plugin_notes_after_toolmessage(*, database_gate: 
         "meiva.state_update['messages'] = [HumanMessage(content='project note', id='p1')]\n"
     )
     state = state_cls(messages=[ai_message_with_code(code)], halted=False)
-    runtime, config = make_runtime_and_config(AsyncMock(), database_gate=database_gate)
+    runtime, config = make_runtime_and_config(AsyncMock())
 
     cmd = await exec_node_impl(
         state, runtime, config, process=SubprocessExecProcess(live_parent_facts(), rng=_rng())
@@ -85,9 +84,7 @@ async def test_exec_node_keeps_plugin_notes_after_toolmessage(*, database_gate: 
     assert msgs[1].content == "project note"
 
 
-async def test_exec_node_checkpoints_child_attachment(
-    tmp_path: Path, *, database_gate: ProcessDbGate
-):
+async def test_exec_node_checkpoints_child_attachment(tmp_path: Path):
     """A normal child registration drains into a media message in the exec update.
 
     The attach message lands right after the exec
@@ -105,9 +102,7 @@ async def test_exec_node_checkpoints_child_attachment(
     image.write_bytes(b"png")
     code = f"import meiva\nmeiva.self.attach({str(image)!r}, label='render result')"
     state = BaseAgentState(messages=[ai_message_with_code(code)], halted=False)
-    runtime, config = make_runtime_and_config(
-        AsyncMock(), {"llm_model": "claude-sonnet-5"}, database_gate=database_gate
-    )
+    runtime, config = make_runtime_and_config(AsyncMock(), {"llm_model": "claude-sonnet-5"})
 
     cmd = await exec_node_impl(
         state, runtime, config, process=SubprocessExecProcess(live_parent_facts(), rng=_rng())
@@ -137,9 +132,7 @@ async def test_exec_node_checkpoints_child_attachment(
 # The compact path (SystemHalt) writes nothing back — claim REMOVE_ALLs
 #     the whole history — so plugin notes must not
 #     leak into the update.
-async def test_exec_node_compact_path_drops_notes_and_findings(
-    tmp_path: Path, *, database_gate: ProcessDbGate
-):
+async def test_exec_node_compact_path_drops_notes_and_findings(tmp_path: Path):
 
     state_cls = messages_plugin_state_cls()
     # The real exec child rejects attach for a text-only model
@@ -161,9 +154,7 @@ async def test_exec_node_compact_path_drops_notes_and_findings(
         halted=False,
         attach=AttachState(pending=[AttachEntry(path="/previous.png", label=None)]),
     )
-    runtime, config = make_runtime_and_config(
-        AsyncMock(), {"llm_model": "claude-sonnet-5"}, database_gate=database_gate
-    )
+    runtime, config = make_runtime_and_config(AsyncMock(), {"llm_model": "claude-sonnet-5"})
 
     cmd = await exec_node_impl(
         state, runtime, config, process=SubprocessExecProcess(live_parent_facts(), rng=_rng())

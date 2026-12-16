@@ -157,7 +157,6 @@ def test_one_bad_skill_aborts_a_whole_collection_before_the_first_copy(
 
 
 def test_accept_risk_installs_and_records_what_it_waived(
-    db_url: str,
     unit_home: Path,
     tmp_path: Path,
     *,
@@ -188,7 +187,6 @@ def test_accept_risk_installs_and_records_what_it_waived(
 
 
 def test_a_clean_third_party_install_records_no_accepted_findings(
-    db_url: str,
     unit_home: Path,
     tmp_path: Path,
     *,
@@ -266,7 +264,6 @@ def test_register_and_enable_fold_the_typed_name_onto_the_real_directory(
 # `meiva skill scan` exit code is what a caller gates on: 2 for critical, 0 for
 #     notices only.
 def test_scan_reports_an_installed_package_and_exits_on_criticals(
-    db_url: str,
     unit_home: Path,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
@@ -297,7 +294,6 @@ def test_scan_reports_an_installed_package_and_exits_on_criticals(
 
 
 def test_scan_surfaces_previously_accepted_findings(
-    db_url: str,
     unit_home: Path,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],

@@ -19,7 +19,6 @@ from __future__ import annotations
 from collections.abc import Iterator
 from pathlib import Path
 
-import psycopg
 import pytest
 from loguru import logger
 
@@ -65,22 +64,6 @@ def test_exception_local_variable_is_not_rendered_into_the_sink(_file_sink: Path
         logger.exception("failure in _raise_with_secret_on_the_frame")
     content = _file_sink.read_text(encoding="utf-8")
     assert "boom" in content, "sanity check: the log line must actually have been written"
-    assert _SENTINEL not in content
-
-
-def test_psycopg_connect_dsn_password_is_not_rendered_into_the_sink(
-    _file_sink: Path, postgres_access: None
-) -> None:
-    """A DSN's password lives as a local in psycopg's connect frames when the
-    connection attempt fails — the concrete leak the independent review found."""
-    dsn = f"postgresql://u:{_SENTINEL}@127.0.0.1:1/x"
-    try:
-        psycopg.connect(dsn, connect_timeout=2)
-    except psycopg.OperationalError:
-        logger.exception("failed to connect")
-    else:
-        pytest.fail("connect to 127.0.0.1:1 unexpectedly succeeded")
-    content = _file_sink.read_text(encoding="utf-8")
     assert _SENTINEL not in content
 
 

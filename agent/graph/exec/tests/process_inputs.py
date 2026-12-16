@@ -15,7 +15,6 @@ from base.agents.sdk.operation_ids import ExecutionIdentity
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db.code_version_gate import ProcessDbGate
 from base.deploy.release import editable_install
 from base.events.live.bus import EventBus
 from base.events.live.publisher import AgentEventPublisher
@@ -122,7 +121,6 @@ def real_parent(
 # stop authority to `hosted_resources` and queues the stop.
 def exec_runtime(
     *,
-    database_gate: ProcessDbGate,
     hosted_resources: HostedTurnResources | None = None,
     event_publisher: AgentEventPublisher | None = None,
     agent: AgentSlices | None = None,

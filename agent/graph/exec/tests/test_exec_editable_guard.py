@@ -9,7 +9,6 @@ from agent.graph.exec._guard import inspection_refusal, violation_refusal
 from agent.graph.exec._result import ExecChildError, ExecDone
 from agent.graph.exec._subprocess import run_in_subprocess
 from agent.graph.exec.tests.process_inputs import real_parent
-from base.db.code_version_gate import ProcessDbGate
 from base.deploy.release import editable_install
 from meiva.tests.fixtures.pin_agent import exec_context
 
@@ -44,9 +43,7 @@ def test_an_inspection_failure_tells_the_agent_not_to_retry() -> None:
     assert "do not retry" in refusal.output.lower()
 
 
-async def test_a_system_interpreter_has_no_checkout_to_guard(
-    tmp_path: Path, database_gate: ProcessDbGate
-) -> None:
+async def test_a_system_interpreter_has_no_checkout_to_guard(tmp_path: Path) -> None:
     result, _payload = await run_in_subprocess(
         "print('healthy child')",
         exec_context(_AGENT_ID),
@@ -64,7 +61,7 @@ async def test_a_system_interpreter_has_no_checkout_to_guard(
 
 
 async def test_a_real_poisoned_checkout_refuses_the_run_without_repairing_files(
-    tmp_path: Path, database_gate: ProcessDbGate
+    tmp_path: Path,
 ) -> None:
     source = tmp_path / "source"
     packages = source / ".venv" / "lib" / "python3.12" / "site-packages"

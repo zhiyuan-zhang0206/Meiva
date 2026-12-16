@@ -152,14 +152,13 @@ def test_a_launched_context_carries_the_homes_and_the_generator_its_sampling_own
             process_context.bind_context(previous)
 
 
-def test_a_borrowed_boot_takes_the_machine_and_database_of_the_bound_context(
+def test_a_borrowed_boot_takes_the_machine_of_the_bound_context(
     machine_identity: MachineIdentityReader,
 ) -> None:
     bound = MeivaContext(machine=machine_identity, clients=ClientSet())
     borrowed = boot_external.borrow_external_process(bound)
     assert isinstance(borrowed, boot_external.BorrowedBoot)
     assert borrowed.machine is machine_identity
-    assert borrowed.database == bound.clients.database
 
 
 def test_an_attachment_is_dated_by_the_clock_of_what_it_boots_from(

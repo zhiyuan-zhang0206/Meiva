@@ -115,8 +115,6 @@ jobs:
       matrix:
         group: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
-      MEIVA_DB_URL: postgresql://unused@127.0.0.1:1/unused
-      MEIVA_REDIS_URL: redis://127.0.0.1:1/0
       SEED: ${{ needs.plan.outputs.seed }}
     steps:
       # A gate, not a note: a container whose PID 1 is not an init reparents orphans onto a
@@ -223,8 +221,6 @@ jobs:
       matrix:
         group: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
-      MEIVA_DB_URL: postgresql://unused@127.0.0.1:1/unused
-      MEIVA_REDIS_URL: redis://127.0.0.1:1/0
       SEED: ${{ needs.plan.outputs.seed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

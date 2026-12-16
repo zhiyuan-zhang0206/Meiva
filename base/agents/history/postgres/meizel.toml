@@ -1,1 +1,0 @@
-exports = ["checkpoint_copy.py", "checkpoint_postgres_walks.py"]

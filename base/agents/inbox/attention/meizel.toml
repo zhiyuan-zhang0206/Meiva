@@ -3,7 +3,7 @@ exports = ["host_store.py", "model.py", "tests", "texts.py"]
 [uses]
 "texts.py" = ["model.py"]
 "host_store.py" = ["model.py"]
-"tests" = ["host_store.py", "model.py", "texts.py"]
+"tests" = ["model.py", "texts.py"]
 
 [purity]
 "__init__.py" = "strict"

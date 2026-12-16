@@ -13,23 +13,15 @@ import sys
 mode = sys.argv[1]
 if mode == "import":
     import base.config  # noqa: F401  # pyright: ignore[reportUnusedImport]
-elif mode == "data_plane_urls":
+elif mode == "events_channel":
     import base.config as c
 
-    sys.stdout.write(f"{c.settings.data_plane.db_url}\n{c.settings.data_plane.redis_url}\n")
-elif mode == "db_url":
-    import base.config as c
-
-    sys.stdout.write(f"{c.settings.data_plane.db_url}\n")
-elif mode == "db_url_events_channel":
-    import base.config as c
-
-    sys.stdout.write(f"{c.settings.data_plane.db_url}\n{c.settings.data_plane.events_channel}\n")
+    sys.stdout.write(f"{c.settings.data_plane.events_channel}\n")
 elif mode == "respawn":
     import base.config as c
 
     sys.stdout.write(
-        f"{c.settings.data_plane.db_url}\n"
+        f"{c.settings.data_plane.events_channel}\n"
         f"{os.environ['DEEPSEEK_API_KEY']}\n"
         f"{os.environ['MEIVA_HOME']}\n"
     )

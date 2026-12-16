@@ -1,53 +1,31 @@
 # meiva:note
-# `EventBus`: the injected handle to the cluster Redis and its live-events channel.
+# `EventBus`: the in-process live-events channel handle.
 #
-# Components take an `EventBus` (or a client it opened), never the Redis URL or the channel name:
-# the URL carries the login. A composition root builds the handle once
-# (`EventBus.from_settings(rng=..., timers=...)`, with the process's random generator for the retry
-# jitter and the process timers the ACL-transition retry measures its window on) and passes it down. The module-level `get_async_redis()` / `sync_redis()` /
-# `publish_best_effort*` in `base.events.live.redis_client` remain as the process default that
-# reads the live settings at each call, a shim that the `ambient-bus` rule
-# (scripts.rules.state.ambient_state) bans package by package.
-#
-# The transport decisions (resilience kwargs, auth-retry, the best-effort publish discipline) stay
-# in `redis_client`; this class only binds one `EventBusConfig` to them.
+# Components take an `EventBus`, never a transport detail. The browser streams events straight
+# from the host runtime, so the bus is a small in-memory pub/sub: each subscriber owns an
+# `asyncio.Queue[str]` that `publish_best_effort*` fills without ever blocking the publisher.
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import json
 import random
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from collections.abc import Generator, Mapping
+from dataclasses import dataclass
 
 from base.clock import Timers
-from base.config import ConfigBoot, settings
-from base.events.live.redis_client import (
-    AuthRetryAsyncRedis,
-    AuthRetrySyncRedis,
-    open_async_redis,
-    open_sync_redis,
-    publish_sync_via,
-    publish_via,
-)
-from base.events.live.redis_resilience import (
-    DEFAULT_AUTH_RETRY_POLICY,
-    AuthRetry,
-    AuthRetryPolicy,
-)
+from base.config import ConfigBoot
 
 
 @dataclass(frozen=True)
 class EventBusConfig:
-    """What the live-events transport reads to decide where to dial and what to publish on."""
+    """What the live-events bus reads: the channel name and the per-publish time budget."""
 
-    # The cluster Redis access URL; carries the login.
-    redis_url: str = field(repr=False)
     # The one channel every live lifecycle / UI event is published on.
-    events_channel: str
-    # How long one best-effort publish attempt may take before it is abandoned: a latency
-    # optimization must not wait on a half-open connection.
+    events_channel: str = "meiva:events"
+    # How long one best-effort publish attempt may take before it is abandoned.
     publish_attempt_timeout_s: float = 2.0
-    auth_retry_policy: AuthRetryPolicy = DEFAULT_AUTH_RETRY_POLICY
 
     def __post_init__(self) -> None:
         if self.publish_attempt_timeout_s <= 0:
@@ -57,118 +35,66 @@ class EventBusConfig:
 
 
 def event_bus_config_from_settings() -> EventBusConfig:
-    """Build the slice from the live settings (read at each call, like `db_config_from_settings`)."""
-    return EventBusConfig(
-        redis_url=settings.data_plane.redis_url,
-        events_channel=settings.data_plane.events_channel,
-    )
+    return EventBusConfig()
 
 
 def event_bus_config_from_config(boot: ConfigBoot) -> EventBusConfig:
-    return EventBusConfig(
-        redis_url=boot.view.data_plane.redis_url,
-        events_channel=boot.view.data_plane.events_channel,
-    )
+    del boot
+    return EventBusConfig()
 
 
 class EventBus:
-    """One cluster Redis and its events channel, dialed with one `EventBusConfig`."""
+    """In-memory fan-out of serialized live events to the current subscribers."""
 
-    # meiva:note
-    # The two client openers are constructor dependencies so a test hands in the client it
-    # needs instead of rewriting this class or the module-level opener. Their defaults are the
-    # module-level openers of `redis_client`, so a composition root that passes neither dials
-    # exactly what it dialed before.
     def __init__(
         self,
-        config: EventBusConfig,
+        config: EventBusConfig | None = None,
         *,
-        rng: random.Random,
-        timers: Timers,
-        open_async_redis: Callable[..., AuthRetryAsyncRedis] = open_async_redis,
-        open_sync_redis: Callable[..., AuthRetrySyncRedis] = open_sync_redis,
+        rng: random.Random | None = None,
+        timers: Timers | None = None,
     ) -> None:
-        self._config = config
-        self._timers = timers
-        self._open_async_redis = open_async_redis
-        self._open_sync_redis = open_sync_redis
-        self._auth_retry = AuthRetry(config.auth_retry_policy, rng=rng, timers=timers)
-        self._warn_last: dict[tuple[str, str], float] = {}
-        self._clients: dict[asyncio.AbstractEventLoop, AuthRetryAsyncRedis] = {}
+        del rng, timers
+        self._config = config or EventBusConfig()
+        self._subscribers: set[asyncio.Queue[str]] = set()
 
-    # meiva:note
-    # The composition-root constructor: the config as the live settings hold it now. `rng` is the
-    # process root's one random generator; the bus draws its auth-retry jitter from it, and `timers`
-    # is the process clock the retry window is measured on.
     @classmethod
-    def from_settings(cls, *, rng: random.Random, timers: Timers) -> EventBus:
+    def from_settings(
+        cls, *, rng: random.Random | None = None, timers: Timers | None = None
+    ) -> EventBus:
         return cls(event_bus_config_from_settings(), rng=rng, timers=timers)
-
-    # meiva:note
-    # The ACL-transition retry every client and publish of this bus runs.
-    @property
-    def auth_retry(self) -> AuthRetry:
-        return self._auth_retry
 
     @property
     def channel(self) -> str:
         """The channel live lifecycle and UI events are published on."""
         return self._config.events_channel
 
-    def open_async_redis(self, *, decode_responses: bool = True) -> AuthRetryAsyncRedis:
-        """A new async client for a caller-owned connection lifecycle (pub/sub subscribers)."""
-        return self._open_async_redis(
-            self._config.redis_url,
-            decode_responses=decode_responses,
-            auth_retry=self._auth_retry,
-        )
+    @contextlib.contextmanager
+    def subscribe(self) -> Generator[asyncio.Queue[str]]:
+        """Receive every event published while the context is open."""
+        queue: asyncio.Queue[str] = asyncio.Queue()
+        self._subscribers.add(queue)
+        try:
+            yield queue
+        finally:
+            self._subscribers.discard(queue)
 
-    def async_redis(self) -> AuthRetryAsyncRedis:
-        """The shared async client of the running event loop; callers must not close it."""
-        loop = asyncio.get_running_loop()
-        client = self._clients.get(loop)
-        if client is None:
-            client = self.open_async_redis()
-            self._clients[loop] = client
-        return client
-
-    def sync_redis(self, *, decode_responses: bool = False) -> AuthRetrySyncRedis:
-        """A new synchronous client; the caller owns it and closes it."""
-        return self._open_sync_redis(
-            self._config.redis_url,
-            decode_responses=decode_responses,
-            auth_retry=self._auth_retry,
-        )
+    def _fan_out(self, payload: Mapping[str, object] | str) -> bool:
+        text = payload if isinstance(payload, str) else json.dumps(payload)
+        for queue in tuple(self._subscribers):
+            queue.put_nowait(text)
+        return True
 
     async def publish_best_effort(
-        self, payload: str, *, channel: str | None = None, context: str = ""
-    ) -> int | None:
-        """Publish `payload` on the shared async client (the events channel unless `channel`
-        names another). Known Redis/network failures return None; unknown errors propagate."""
-        return await publish_via(
-            self.async_redis,
-            self.channel if channel is None else channel,
-            payload,
-            warn_last=self._warn_last,
-            attempt_timeout_s=self._config.publish_attempt_timeout_s,
-            context=context,
-            auth_retry=self._auth_retry,
-        )
+        self, payload: Mapping[str, object] | str, *, kind: str = "event"
+    ) -> bool:
+        del kind
+        return self._fan_out(payload)
 
     def publish_best_effort_sync(
-        self,
-        payload: str,
-        *,
-        channel: str | None = None,
-        decode_responses: bool = True,
-        context: str = "",
-    ) -> int | None:
-        """Sync counterpart: recover known Redis/network errors, propagate unknown ones."""
-        return publish_sync_via(
-            lambda: self.sync_redis(decode_responses=decode_responses),
-            self.channel if channel is None else channel,
-            payload,
-            warn_last=self._warn_last,
-            context=context,
-            auth_retry=self._auth_retry,
-        )
+        self, payload: Mapping[str, object] | str, *, kind: str = "event"
+    ) -> bool:
+        del kind
+        return self._fan_out(payload)
+
+    async def aclose(self) -> None:
+        """Nothing to release; kept so owners can close every handle uniformly."""

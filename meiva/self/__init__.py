@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import LiteralString, NamedTuple, NoReturn, Protocol
+from typing import NamedTuple, NoReturn
 from uuid import UUID
 
 from base.agents.incarnation.lifecycle_signals import SystemHalt
@@ -11,7 +11,7 @@ from meiva.sdk_surface.pure.render.hidden import (
     HARNESS_HIDDEN_SELF_MEMBERS as HARNESS_HIDDEN_SELF_MEMBERS,
 )
 from meiva.sdk_surface.validation import coerce_str
-from meiva.self import lifecycle_plans, plans
+from meiva.self import lifecycle_plans
 
 HARNESS_SELF_MEMBERS: tuple[str, ...] = (
     "AGENT_ID",
@@ -85,18 +85,11 @@ def __getattr__(name: str) -> object:
     raise AttributeError(f"module 'meiva.self' has no attribute {name!r}")
 
 
-class _Cursor(Protocol):
-    def execute(self, query: LiteralString, params: tuple[object, ...] = ..., /) -> object: ...
-
-    def fetchone(self) -> tuple[object, ...] | None: ...
-
-
 # meiva:note
 # Refuse `action` when the harness this process runs under is not the native one, judged on the
-# bound context, then on an attached capture's registration and, once `cur` is given, on the
-# harness stored for the agent. The decision is `lifecycle_plans`; this reads the three places.
-def _assert_native_self_action(action: str, cur: _Cursor | None = None) -> None:
-    from meiva.sdk_surface import agent_identity, sdk_disable
+# bound context, then on an attached capture's registration. The decision is `lifecycle_plans`.
+def _assert_native_self_action(action: str) -> None:
+    from meiva.sdk_surface import sdk_disable
 
     ctx = process_context.ambient_context()
     if ctx is None:
@@ -112,11 +105,6 @@ def _assert_native_self_action(action: str, cur: _Cursor | None = None) -> None:
             ),
         ),
     )
-    if refused is None and cur is not None:
-        agent_id = agent_identity.agent_id()
-        if agent_id is not None:
-            cur.execute("SELECT harness FROM agents_meta WHERE id = %s", (agent_id,))
-            refused = lifecycle_plans.stored_harness_refusal(action, cur.fetchone())
     if refused is not None:
         raise RuntimeError(refused)
 
@@ -161,11 +149,6 @@ def set_label(text: str) -> None:
     gateway_client.patch_label(agent_identity.require_agent_id(), text or "", source="self")
 
 
-def _run(cur: _Cursor, statements: tuple[plans.SqlStatement, ...]) -> None:
-    for statement in statements:
-        cur.execute(statement.sql, statement.params)
-
-
 def compact(summary: str) -> NoReturn:
     """Replace the messages in your current context with `summary` and end execution.
     The summary becomes your working record of the earlier conversation. If an
@@ -185,23 +168,15 @@ def compact(summary: str) -> NoReturn:
     _assert_native_self_action("compact")
     agent_identity.assert_self_action("compact")
     from base.telemetry import emit_prepared
-    from base.telemetry.audit_events import prepare_event_log, record_audit
+    from base.telemetry.audit_events import prepare_event_log
 
     notice = lifecycle_plans.compact_notice(summary)
-    # The inbound and its audit fact commit together.
     ctx = process_context.current_context()
-    db = ctx.sql
-    with db.transaction(), db.cursor() as cur:
-        _assert_native_self_action("compact", cur)
-        _run(cur, (plans.compact_statement(agent_identity.require_agent_id(), summary),))
-        compact_event = record_audit(
-            cur.connection,
-            prepare_event_log(
-                event_type="compact",
-                agent_id=agent_identity.agent_id(),
-                source="self",
-                payload=dict(notice.audit_payload),
-            ),
-        )
+    compact_event = prepare_event_log(
+        event_type="compact",
+        agent_id=agent_identity.agent_id(),
+        source="self",
+        payload=dict(notice.audit_payload),
+    )
     emit_prepared(compact_event, producer=ctx.clients.event_producer())
     raise SystemHalt

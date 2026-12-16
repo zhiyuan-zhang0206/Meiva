@@ -16,11 +16,6 @@ UV_ASSET_SHA256: dict[str, str] = {
     "x86_64-unknown-linux-gnu": "eadd9d27c134ab5ac1ffd4473b97a741407f3ea238288f03121fc4deddf90220",
 }
 
-# meiva:link base/host/docs/tool-pins.md
-PGBOUNCER_APT_VERSION = "1.26.0-1.pgdg24.04+1"
-
-REDIS_APT_VERSION = "6:8.2.*"
-
 
 def brew_prefix(formula: str = "") -> Path:
     cmd = ["brew", "--prefix", *([formula] if formula else [])]

@@ -20,8 +20,7 @@ def main(home: Path) -> None:
         first.config.prepare()
     except ValueError as exc:
         message = str(exc)
-        assert "required config missing for this local-source unit" in message
-        assert "MEIVA_DB_URL" in message and "MEIVA_REDIS_URL" in message
+        assert "MEIVA_TIMEZONE" in message and "not a valid IANA timezone" in message
     else:
         raise AssertionError("the child's incomplete configuration was unexpectedly usable")
 

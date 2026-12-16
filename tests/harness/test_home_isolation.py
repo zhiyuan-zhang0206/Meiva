@@ -39,16 +39,14 @@ def test_cluster_secret_is_the_test_secret_not_the_real_one() -> None:
     assert os.environ["MEIVA_CLUSTER_SECRET"] == "test-cluster-secret"  # noqa: S105 — the fixture value
 
 
-def test_data_plane_and_gateway_urls_are_not_the_real_ones() -> None:
-    """db/redis/gateway URLs are the suite's own, not whatever this box is enrolled with.
+def test_gateway_url_is_not_the_real_one() -> None:
+    """the gateway URL is the suite's own, not whatever this box is enrolled with.
 
     All three are `derived_env_keys()`. The gateway URL is the one that reaches off
     the box, so it is asserted against the reserved-by-RFC-2606 `.invalid` host
     the suite pins rather than merely "not the real value".
     """
     assert os.environ["MEIVA_GATEWAY_URL"] == "http://test-gateway.invalid:8000"
-    for key in ("MEIVA_DB_URL", "MEIVA_REDIS_URL"):
-        assert "127.0.0.1" in os.environ[key] or "localhost" in os.environ[key]
 
 
 # meiva:note

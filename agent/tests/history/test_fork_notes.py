@@ -12,7 +12,6 @@ from agent.state import AgentState
 from base.agents.messages.inbound import ClaimedInbound
 from base.cluster.machine.tests.identity import MachineIdentitySetter
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
-from base.db.code_version_gate import ProcessDbGate
 from base.packages.extensions import install_registry
 from base.packages.extensions.install_registry import InstalledPackage
 from base.paths import meiva_home, skills_dir
@@ -29,10 +28,7 @@ def skills_unit(unit_home: Path, set_machine_identity: MachineIdentitySetter) ->
 
 
 @pytest.mark.usefixtures("skills_unit")
-async def test_fork_tail_grafts_delta_skills_from_inbound_payload(
-    *,
-    database_gate: ProcessDbGate,
-) -> None:
+async def test_fork_tail_grafts_delta_skills_from_inbound_payload() -> None:
     """Scenario 2b: a skill the fork's config added (source never had it) rides
     the fork inbound payload and lands as a full-body note at the TAIL — after
     the fork marker and the on_fork notes, never inside the cached prefix."""
@@ -61,7 +57,7 @@ async def test_fork_tail_grafts_delta_skills_from_inbound_payload(
 
     cmd = await claim_node(
         AgentState(messages=[SystemMessage(content="sys"), HumanMessage(content="inherited tail")]),
-        make_runtime(inbox=rows, database_gate=database_gate),
+        make_runtime(inbox=rows),
         thread_config(tid),
     )
     from agent.messages.guard import guarded_add_messages
@@ -88,10 +84,7 @@ async def test_fork_tail_grafts_delta_skills_from_inbound_payload(
     assert [m.content for m in first_two] == ["sys", "inherited tail"]  # pyright: ignore[reportUnknownMemberType]
 
 
-async def test_fork_without_payload_grafts_nothing(
-    *,
-    database_gate: ProcessDbGate,
-) -> None:
+async def test_fork_without_payload_grafts_nothing() -> None:
     """Legacy fork rows (payload NULL) keep the pre-ruling behavior: no delta
     note."""
     tid = _TID
@@ -99,7 +92,7 @@ async def test_fork_without_payload_grafts_nothing(
     queue_inbound(rows, tid, "", "fork", source="agent:7")
     cmd = await claim_node(
         AgentState(messages=[SystemMessage(content="sys")]),
-        make_runtime(inbox=rows, database_gate=database_gate),
+        make_runtime(inbox=rows),
         thread_config(tid),
     )
     msgs = cast(list[BaseMessage], (cmd.update or {})["messages"])

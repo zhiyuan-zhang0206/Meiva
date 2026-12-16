@@ -1,4 +1,4 @@
-exports = ["birth_config.py", "harness_models.py", "model_id.py", "model_overrides.py", "overlay_columns.py"]
+exports = ["birth_config.py", "harness_models.py", "model_id.py", "overlay_columns.py"]
 
 [uses]
 "harness_models.py" = ["model_id.py"]
