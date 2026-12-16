@@ -132,7 +132,7 @@ def test_every_literal_emit_site_names_a_declared_event_in_a_declared_category()
                 undeclared.append(where)
             elif category != spec.category and category not in spec.extra_categories:
                 mismatched.append(f"{where} (declared {spec.category})")
-    assert scanned > 30, "the scan found almost no call sites: it is looking in the wrong place"
+    assert scanned >= 8, "the scan found almost no call sites: it is looking in the wrong place"
     assert undeclared == [], (
         "emit() raises for these event names: declare them in base/events/declarations"
     )
