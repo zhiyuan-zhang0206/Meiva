@@ -1,7 +1,0 @@
-[uses]
-"child_emit_bound.py" = ["card_memory.py"]
-"child_emit_unbound.py" = ["card_memory.py"]
-"test_declarative_cycle.py" = ["card_memory.py"]
-"test_runner.py" = ["card_memory.py"]
-"test_runner_rate_limit.py" = ["card_memory.py"]
-"test_schedule_entry.py" = ["card_memory.py", "child_emit_bound.py", "child_emit_unbound.py"]

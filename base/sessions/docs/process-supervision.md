@@ -12,8 +12,6 @@ schedulers own health/watchdog probes, boot autostart, and daily
 rotate-then-retain log maintenance through `base/os_*.py`. Launch shape, the
 kill contract and the SIGTERM unwind:
 [session backend](session-backend.md).
-External coding tools add
-[canonical generation ownership](coding-session-owner.md).
 
 `posixproc.process_group_has_live_members(pgid)` exposes the session supervisor's
 momentary numeric-group liveness observation. Zombie-only groups have no live
