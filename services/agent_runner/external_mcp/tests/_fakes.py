@@ -383,6 +383,23 @@ class MemoryBackend:
             "display_id": display_id,
         }
 
+    async def report_runtime_state(
+        self,
+        agent_uuid: str,
+        *,
+        status: str | None = None,
+        subagents: Sequence[Mapping[str, object]] | None = None,
+    ) -> dict[str, object]:
+        rec = self._require_agent(agent_uuid)
+        sub_list = [dict(s) for s in subagents] if subagents is not None else []
+        return {
+            "agent_alias": rec["alias"],
+            "agent_uuid": agent_uuid,
+            "status": status or "online",
+            "subagents_count": len(sub_list),
+            "last_seen_at": self.hub.clock().astimezone(UTC).isoformat().replace("+00:00", "Z"),
+        }
+
     async def list_agents(
         self,
         *,

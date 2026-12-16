@@ -16,14 +16,21 @@ const AGENT_ID = "0190a000-0000-7000-8000-000000000001" as const;
 
 function makeAgent(
   chatView: NonNullable<LiveChatAgent["chat_view"]>,
-  capabilities: { readonly workspaceFiles?: true; readonly activity?: true } = {},
+  capabilities: {
+    readonly workspaceFiles?: true;
+    readonly activity?: true;
+    readonly kind?: LiveChatAgent["kind"];
+    readonly status?: LiveChatAgent["status"];
+  } = {},
 ): LiveChatAgent {
   return {
     agent: AGENT_ID,
     alias: "42",
     node: "mini",
     generation: 0,
-    harness: "claude_code",
+    harness: capabilities.kind === "external" ? "antigravity" : "claude_code",
+    ...(capabilities.kind !== undefined ? { kind: capabilities.kind } : {}),
+    ...(capabilities.status !== undefined ? { status: capabilities.status } : {}),
     capabilities: {
       submit: true,
       stop: false,
@@ -57,7 +64,12 @@ interface ViewCall {
 
 function setupLiveHarness(
   initialView: NonNullable<LiveChatAgent["chat_view"]>,
-  capabilities: { readonly workspaceFiles?: true; readonly activity?: true } = {},
+  capabilities: {
+    readonly workspaceFiles?: true;
+    readonly activity?: true;
+    readonly kind?: LiveChatAgent["kind"];
+    readonly status?: LiveChatAgent["status"];
+  } = {},
 ) {
   let serverAgents: LiveChatAgent[] = [makeAgent(initialView, capabilities)];
   const rosterQueue: Deferred<LiveChatAgent[]>[] = [];
@@ -99,6 +111,7 @@ function setupLiveHarness(
       <div>
         <div
           data-testid="agent-view"
+          data-status={row?.status ?? ""}
           data-unread={String(row?.chat_view?.unread ?? "")}
           data-hidden={String(row?.chat_view?.hidden ?? "")}
           data-seen-id={row?.chat_view?.seen_id ?? ""}
@@ -422,4 +435,31 @@ it("keeps continuation available and omits readDocument/readActivity unless capa
   await waitFor(() => expect(screen.getByTestId("has-continuation").textContent).toBe("true"));
   expect(screen.getByTestId("can-read-document").textContent).toBe("true");
   expect(screen.getByTestId("can-read-activity").textContent).toBe("true");
+});
+
+it("preserves external agent running status even when continuation hasActiveWork is false", async () => {
+  useStore.getState().setActiveId(AGENT_ID);
+  const initial = { hidden: false, unread: false, seen_id: "11", manual_unread_revision: null };
+  const extHarness = setupLiveHarness(initial, { kind: "external", status: "running" });
+  const extView = renderWithProviders(
+    <LiveChat client={extHarness.client} getJournal={() => null}>
+      <extHarness.Surface />
+    </LiveChat>,
+    { wallNow: Date.now },
+  );
+
+  await waitFor(() => expect(screen.getByTestId("has-continuation").textContent).toBe("true"));
+  expect(screen.getByTestId("agent-view").getAttribute("data-status")).toBe("running");
+  extView.unmount();
+
+  const clusterHarness = setupLiveHarness(initial, { kind: "cluster", status: "running" });
+  renderWithProviders(
+    <LiveChat client={clusterHarness.client} getJournal={() => null}>
+      <clusterHarness.Surface />
+    </LiveChat>,
+    { wallNow: Date.now },
+  );
+
+  await waitFor(() => expect(screen.getByTestId("has-continuation").textContent).toBe("true"));
+  expect(screen.getByTestId("agent-view").getAttribute("data-status")).toBe("idling");
 });

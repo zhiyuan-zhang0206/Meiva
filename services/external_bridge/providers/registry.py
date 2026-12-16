@@ -29,11 +29,15 @@ class ProviderBuildOptions:
     http_client: httpx.AsyncClient | None = None
     timeout_s: float = 5.0
     home_dir: Path | None = None
+    app_data_dir: Path | None = None
 
 
 def build_provider_adapter(options: ProviderBuildOptions) -> AttachedRuntimeAdapter:
     name = options.provider.strip().lower()
     if name == "antigravity":
+        app_data_dir = options.app_data_dir
+        if app_data_dir is None and options.home_dir is not None:
+            app_data_dir = options.home_dir / ".gemini" / "antigravity"
         port = HttpAgyConversationPort.from_endpoint(
             ls_address=options.ls_address,
             csrf_token=options.csrf_token,
@@ -41,6 +45,7 @@ def build_provider_adapter(options: ProviderBuildOptions) -> AttachedRuntimeAdap
             http_client=options.http_client,
             timeout_s=options.timeout_s,
             home_dir=options.home_dir,
+            app_data_dir=app_data_dir,
         )
         return AntigravityRuntimeAdapter(port=port, make_uuid=options.make_uuid)
     if name in PLANNED_PROVIDERS:

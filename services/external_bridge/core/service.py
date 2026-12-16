@@ -5,7 +5,7 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
@@ -19,6 +19,10 @@ from .mcp_client import McpRpcError, McpStreamableClient
 from .projector import ProjectionResult, TranscriptProjector, read_eof_cursor
 
 _log = logging.getLogger(__name__)
+
+
+type _SubagentKey = tuple[str, str, str | None, str | None, str | None, int]
+type _RuntimeKey = tuple[str, tuple[_SubagentKey, ...]]
 
 
 def _as_int(value: object) -> int | None:
@@ -83,6 +87,7 @@ class ExternalBridgeService:
     _pending_prompts: dict[int, str] = field(default_factory=dict[int, str], init=False)
     _wake_signal: asyncio.Event = field(default_factory=asyncio.Event, init=False)
     _projector: TranscriptProjector | None = field(default=None, init=False)
+    _last_runtime_key: _RuntimeKey | None = field(default=None, init=False)
 
     def _get_projector(self) -> TranscriptProjector:
         if self._projector is None:
@@ -297,6 +302,54 @@ class ExternalBridgeService:
             )
         return step_count, len(result.replies)
 
+    async def sync_runtime_state(self, *, force_resync: bool = False) -> bool:
+        if self._state.agent_alias is None:
+            raise RuntimeError(
+                "ExternalBridgeService.bootstrap() must run before syncing runtime state"
+            )
+        state = await self.adapter.get_state(self.config.session_id)
+        if state.run_state != "RUN_STATE_RUNNING" and self._get_projector().has_open_calls():
+            now_iso = self.clock().astimezone(UTC).isoformat().replace("+00:00", "Z")
+            for batch in self._get_projector().settle_open_calls(ended_at=now_iso):
+                _ = await self.mcp.report_work_steps(
+                    [step.to_wire() for step in batch.steps],
+                    turn_key=batch.turn_key,
+                    inbox_id=batch.inbox_id,
+                )
+        runtime_status = "running" if state.run_state == "RUN_STATE_RUNNING" else "online"
+        subagent_wires: list[dict[str, object]] = []
+        subagent_keys: list[_SubagentKey] = []
+        for sub in state.subagents:
+            wire: dict[str, object] = {
+                "external_id": sub.external_id,
+                "status": sub.status,
+            }
+            if sub.label is not None:
+                wire["label"] = sub.label
+            if sub.started_at is not None:
+                wire["started_at"] = sub.started_at
+            if sub.last_active_at is not None:
+                wire["last_active_at"] = sub.last_active_at
+            if sub.active_workers_count > 0:
+                wire["active_workers_count"] = sub.active_workers_count
+            subagent_wires.append(wire)
+            subagent_keys.append(
+                (
+                    sub.external_id,
+                    sub.status,
+                    sub.label,
+                    sub.started_at,
+                    sub.last_active_at,
+                    sub.active_workers_count,
+                )
+            )
+        runtime_key: _RuntimeKey = (runtime_status, tuple(sorted(subagent_keys)))
+        if not force_resync and runtime_key == self._last_runtime_key:
+            return False
+        _ = await self.mcp.report_runtime_state(status=runtime_status, subagents=subagent_wires)
+        self._last_runtime_key = runtime_key
+        return True
+
     async def _handle_sse_event(self, event_id: int | None, payload: Mapping[str, object]) -> None:
         if event_id is not None and event_id > self._state.last_sse_event_id:
             self._state = replace(self._state, last_sse_event_id=event_id)
@@ -364,10 +417,16 @@ class ExternalBridgeService:
 
     async def _projection_loop(self, stop_event: asyncio.Event) -> None:
         while not stop_event.is_set():
+            step_count = 0
+            reply_count = 0
             try:
-                _ = await self.project_once()
+                step_count, reply_count = await self.project_once()
             except (httpx.HTTPError, McpRpcError, OSError) as exc:
                 _log.warning("Transcript projection step failed: %s", exc)
+            try:
+                _ = await self.sync_runtime_state(force_resync=(step_count > 0 or reply_count > 0))
+            except (httpx.HTTPError, McpRpcError, OSError, RuntimeError) as exc:
+                _log.warning("Runtime state sync failed: %s", exc)
             self._wake_signal.clear()
             with suppress(TimeoutError):
                 async with asyncio.timeout(self.config.poll_interval_s):
@@ -377,7 +436,8 @@ class ExternalBridgeService:
         stopper = stop_event or asyncio.Event()
         _ = await self.bootstrap()
         _ = await self.drain_inbox_once()
-        _ = await self.project_once()
+        step_count, reply_count = await self.project_once()
+        _ = await self.sync_runtime_state(force_resync=(step_count > 0 or reply_count > 0))
         try:
             async with asyncio.TaskGroup() as group:
                 wake_task = group.create_task(self._wake_loop(stopper))

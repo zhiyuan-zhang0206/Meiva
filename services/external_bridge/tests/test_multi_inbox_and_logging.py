@@ -54,6 +54,9 @@ class _FakeMcpBackend:
     inbox_items: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
     acked_ids: list[int] = field(default_factory=list[int])
     reported_batches: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
+    reported_runtime_states: list[dict[str, object]] = field(
+        default_factory=list[dict[str, object]]
+    )
     displayed_replies: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
 
     def _tool_result(self, tool: str, args: dict[str, object]) -> dict[str, object]:
@@ -71,6 +74,9 @@ class _FakeMcpBackend:
             return {"acked": len(self.acked_ids)}
         if tool == "report_work_steps":
             self.reported_batches.append(args)
+            return {"ok": True}
+        if tool == "report_runtime_state":
+            self.reported_runtime_states.append(args)
             return {"ok": True}
         if tool == "display_to_user":
             self.displayed_replies.append(args)

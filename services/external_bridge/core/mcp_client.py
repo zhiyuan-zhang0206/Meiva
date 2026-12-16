@@ -264,6 +264,19 @@ class McpStreamableClient:
             args["display_id"] = display_id
         return await self.call_tool("report_work_steps", args)
 
+    async def report_runtime_state(
+        self,
+        *,
+        status: str | None = None,
+        subagents: Sequence[Mapping[str, object]] | None = None,
+    ) -> dict[str, object]:
+        args: dict[str, object] = {}
+        if status is not None:
+            args["status"] = status
+        if subagents is not None:
+            args["subagents"] = [dict(s) for s in subagents]
+        return await self.call_tool("report_runtime_state", args)
+
     async def iter_sse_events(
         self,
         agent_uuid: str,

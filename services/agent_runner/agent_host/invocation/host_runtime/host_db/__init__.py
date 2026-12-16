@@ -20,6 +20,13 @@ from .external_agents import (
     bind_principal_identity,
     get_principal_identity,
 )
+from .external_runtime_state import (
+    HostRuntimeStateMixin,
+    active_running_inbox_id,
+    build_external_roster_rows,
+    project_external_subagents,
+    update_external_runtime_state,
+)
 from .external_schedules import ExternalScheduleRecord, ExternalScheduleStore
 from .migrate import ensure_host_db, host_db_connection
 from .outbox import (
@@ -94,6 +101,7 @@ __all__ = [
     "ExternalSubscription",
     "ExternalWorkStepItem",
     "HostAttentionService",
+    "HostRuntimeStateMixin",
     "HostSyncClient",
     "OAuthClientRecord",
     "OutboxEvent",
@@ -105,9 +113,11 @@ __all__ = [
     "TurnActivityHourlyInput",
     "UsageHourlyInput",
     "WorkStepInput",
+    "active_running_inbox_id",
     "append_sync_event",
     "apply_peer_sync_batch",
     "bind_principal_identity",
+    "build_external_roster_rows",
     "compact_outbox",
     "ensure_external_agent_outbox_seeded",
     "ensure_host_db",
@@ -119,6 +129,7 @@ __all__ = [
     "hour_utc_str",
     "mark_peer_unreachable",
     "parse_utc_iso",
+    "project_external_subagents",
     "read_all_peer_cursors",
     "read_attention_focus_events",
     "read_attention_quiet_hours",
@@ -135,6 +146,7 @@ __all__ = [
     "summarize_host_attention",
     "sync_local_agent_summaries",
     "sync_local_usage_hours",
+    "update_external_runtime_state",
     "upsert_local_agent_summary",
     "upsert_local_turn_activity_hour",
     "upsert_subscription_balance",

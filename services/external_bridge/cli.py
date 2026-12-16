@@ -265,6 +265,7 @@ async def _run_service_async(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> 
                 environ=ctx.environ,
                 http_client=http_client,
                 home_dir=ctx.home_dir,
+                app_data_dir=ctx.home_dir / ".gemini" / "antigravity",
             )
         )
         client_name = _resolve_client_name(args)

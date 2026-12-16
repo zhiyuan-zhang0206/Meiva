@@ -439,6 +439,36 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
         },
     },
     {
+        "name": "report_runtime_state",
+        "description": (
+            "Report the calling external agent's current live runtime status ('online', 'running', "
+            "or 'idling') and active harness-internal subagents to Meiva."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "status": {"type": "string", "enum": ["online", "running", "idling"]},
+                "subagents": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "external_id": {"type": "string", "minLength": 1, "maxLength": 128},
+                            "label": {"type": "string", "maxLength": 256},
+                            "status": {"type": "string", "enum": ["running", "idling"]},
+                            "started_at": {"type": "string"},
+                            "last_active_at": {"type": "string"},
+                            "active_workers_count": {"type": "integer", "minimum": 0},
+                        },
+                        "required": ["external_id", "status"],
+                        "additionalProperties": False,
+                    },
+                },
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "set_steps",
         "description": (
             "Replace (or clear with []) the calling external agent's pinned user-facing progress "
