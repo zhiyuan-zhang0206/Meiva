@@ -23,8 +23,8 @@ def _add_host_config_arg(parser: argparse.ArgumentParser) -> None:
         "--host-config",
         dest="host_config",
         type=Path,
-        default=Path("~/.meiva-node/node.json"),
-        help="local Agent Host node.json used to find its loopback port and credential",
+        default=Path("~/.meiva/host/host.json"),
+        help="local Agent Host host.json (or legacy node.json), for its loopback port and credential",
     )
 
 

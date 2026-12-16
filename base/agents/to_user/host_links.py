@@ -30,6 +30,7 @@ _CREDENTIAL_NAMES = frozenset(
         "agent.db",
         "owner.json",
         "node.json",
+        "host.json",
         "node-key",
         "node-key.hex",
         "node-token",

@@ -38,7 +38,10 @@ def _home_machine_name(home: Path) -> str:
             if name:
                 return name
     try:
-        raw = object_of(json.loads, (home / "node.json").read_text(encoding="utf-8"))
+        config = home / "host.json"
+        if not config.is_file():
+            config = home / "node.json"
+        raw = object_of(json.loads, config.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return ""
     if is_object_dict(raw):
