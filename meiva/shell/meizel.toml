@@ -1,15 +1,12 @@
-exports = ["background.py", "completion_recovery.py", "session_env.py", "sessions.py", "tests"]
+exports = ["background.py", "session_env.py", "sessions.py", "tests"]
 
 [uses]
-"background_plan.py" = ["completion_plan.py"]
-"completion_recovery.py" = ["completion_plan.py"]
 "__init__.py" = ["background.py", "background_plan.py", "log_ring.py", "session_plan.py", "sessions.py"]
 "background.py" = ["background_plan.py", "log_ring.py", "session_env.py", "session_plan.py"]
 "sessions.py" = ["session_env.py", "session_plan.py"]
-"tests" = ["completion_plan.py", "completion_recovery.py", "background.py", "background_plan.py", "log_ring.py", "session_env.py", "session_plan.py", "sessions.py"]
+"tests" = ["background.py", "background_plan.py", "log_ring.py", "session_env.py", "session_plan.py", "sessions.py"]
 
 [purity]
-"completion_plan.py" = "strict"
 "background_plan.py" = "strict"
 "log_ring.py" = "strict"
 "session_env.py" = "strict"
@@ -18,4 +15,3 @@ exports = ["background.py", "completion_recovery.py", "session_env.py", "session
 [roots]
 "sessions.py" = { kinds = ["pid"], why = "session_host pins the current interpreter for SDK commands launched in a managed shell" }
 "__init__.py" = { kinds = ["home"], why = "run() reads Path.home() as the documented pre-bootstrap cwd fallback when no agent identity is bound" }
-
