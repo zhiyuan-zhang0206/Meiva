@@ -5,16 +5,13 @@ exports = ["__init__.py", "adopt.py", "cli.py", "contracts.py", "fleet.py", "lau
 "__main__.py" = ["cli.py"]
 "adopt.py" = ["contracts.py", "fs_ops.py", "plist.py", "web_deploy.py"]
 "cli.py" = ["adopt.py", "contracts.py", "fleet.py", "fs_ops.py", "node_deploy.py", "web_deploy.py"]
-"fleet.py" = ["contracts.py", "launchd.py"]
-"fs_ops.py" = ["contracts.py"]
-"launchd.py" = ["contracts.py"]
-"node_deploy.py" = ["contracts.py", "fs_ops.py", "launchd.py", "plist.py"]
-"plist.py" = ["contracts.py"]
-"web_deploy.py" = ["contracts.py", "fs_ops.py", "launchd.py", "plist.py"]
+"fleet.py" = ["fleet_config.py", "fleet_ssh.py"]
+"fleet_ssh.py" = ["fleet_config.py"]
 
 [roots]
 "__main__.py" = { kinds = ["argv"], why = "the `__main__` guard reads argv[1:] once and hands it to main" }
-"cli.py" = { kinds = ["clock", "home", "pid"], why = "unified host deploy CLI reads UTC time for adoption/release stamps, resolves default user home, and reads effective UID for launchctl gui/<uid>" }
+"cli.py" = { kinds = ["clock", "home", "pid", "random"], why = "unified host deploy CLI reads UTC time for adoption/release stamps, resolves default user home, reads effective UID for launchctl gui/<uid>, and mints nonces for peer deploy" }
+"fleet.py" = { kinds = ["clock", "random"], why = "fleet deployer defaults UTC clock/monotonic timers and nonce generator when called standalone without cli.py" }
 "node_entry.py" = { kinds = ["argv", "environ", "home"], why = "launchd host entrypoint parses its CLI arguments, resolves current release symlinks inside the host home, sets child PYTHONPATH, and execs the host_runtime module cleanly" }
 "web_entry.py" = { kinds = ["argv", "environ", "home"], why = "launchd web entrypoint parses its CLI arguments, resolves web/current symlink inside the host home, sets production Next.js env, and execs node cleanly" }
 "node_deploy.py" = { kinds = ["argv", "clock", "environ", "home", "pid"], why = "host self-deploy and rollback CLI parses subcommands, reads UTC timestamps for release IDs and timeouts, resolves default home paths, and runs detached activation/launchctl commands" }

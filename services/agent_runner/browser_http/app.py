@@ -393,6 +393,7 @@ def create_browser_app(
     session_db_path: Path | None = None,
     lifespan: Callable[[FastAPI], AbstractAsyncContextManager[None]] | None = None,
     extra_routers: tuple[APIRouter, ...] = (),
+    commit_sha: str | None = None,
 ) -> FastAPI:
     sessions = NodeSessions(
         gateway_token_digest,
@@ -445,7 +446,9 @@ def create_browser_app(
         )
 
     @app.get("/healthz")
-    async def healthz() -> dict[str, bool]:
+    async def healthz() -> dict[str, object]:
+        if commit_sha is not None:
+            return {"ok": True, "sha": commit_sha}
         return {"ok": True}
 
     app.add_exception_handler(RequestValidationError, _invalid_request)

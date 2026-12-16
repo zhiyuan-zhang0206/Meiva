@@ -4,6 +4,7 @@ from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext, suppress
 from dataclasses import dataclass, replace
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from sqlite3 import Connection
 from typing import Literal, Protocol
@@ -555,3 +556,17 @@ def send_machine_schedule(
             "machine schedule receipt remains unknown"
         ) from None
     return True
+
+
+def machine_schedule_sender(
+    config: NodeConfig,
+    peer: PeerWorker | None,
+    loop: asyncio.AbstractEventLoop,
+    *,
+    timeout_s: float = 5.0,
+) -> Callable[[OccurrenceKey, UUID, str, int, str], bool] | None:
+    machine = None if peer is None else peer.machine
+    require_machine_routes(config, machine)
+    if peer is None or machine is None:
+        return None
+    return partial(send_machine_schedule, machine, peer.exchange, loop, timeout_s=timeout_s)

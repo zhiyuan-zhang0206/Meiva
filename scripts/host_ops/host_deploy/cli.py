@@ -3,7 +3,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import secrets
 import sys
+import time
 from collections.abc import Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -11,7 +13,7 @@ from pathlib import Path
 
 from .adopt import AdoptionSpec, apply_adoption
 from .contracts import DeployResult, HostLayout, PruneResult
-from .fleet import default_runner, deploy_fleet, load_fleet_config
+from .fleet import TransportMode, default_runner, deploy_fleet, load_fleet_config
 from .fs_ops import read_symlink_target
 from .node_deploy import build_default_deployer
 from .web_deploy import build_default_web_deployer
@@ -200,6 +202,18 @@ def _register_fleet_command(
     scope = fleet.add_mutually_exclusive_group()
     _ = scope.add_argument("--backend-only", action="store_true", default=False)
     _ = scope.add_argument("--web-only", action="store_true", default=False)
+    _ = fleet.add_argument(
+        "--transport",
+        choices=("peer", "ssh", "auto"),
+        default="auto",
+        help="Rollout transport: peer (:18282), ssh fallback, or auto.",
+    )
+    _ = fleet.add_argument(
+        "--controller-home",
+        type=Path,
+        default=None,
+        help="Controller host home providing node.json/node-key.hex/deploy-artifacts for peer deploy.",
+    )
     _ = fleet.add_argument("--dry-run", action="store_true", default=False)
 
 
@@ -248,6 +262,8 @@ class _CliArgs(argparse.Namespace):
     targets: str | None
     backend_only: bool
     web_only: bool
+    transport: TransportMode
+    controller_home: Path | None
     dry_run: bool
 
 
@@ -387,7 +403,7 @@ def _parse_targets_arg(raw: str | None) -> tuple[str, ...] | None:
     return tuple(parts)
 
 
-def _run_fleet_command(args: _CliArgs) -> int:
+def _run_fleet_command(args: _CliArgs, *, owner_uid: int) -> int:
     if args.config is None:
         raise ValueError("--config is required")
     cfg = load_fleet_config(args.config)
@@ -399,8 +415,14 @@ def _run_fleet_command(args: _CliArgs) -> int:
         backend=not args.web_only,
         web=not args.backend_only,
         dry_run=args.dry_run,
+        transport=args.transport,
+        controller_home=args.controller_home,
+        owner_uid=owner_uid,
         runner=default_runner,
         clock=lambda: datetime.now(UTC),
+        monotonic=time.monotonic,
+        sleep=time.sleep,
+        mint_nonce=lambda: secrets.token_hex(16),
     )
     _ = sys.stdout.write(json.dumps(asdict(result), indent=2) + "\n")
     return 0 if result.ok else 1
@@ -425,7 +447,7 @@ def main(argv: Sequence[str]) -> int:
     if args.command == "status":
         return _run_status_command(args.home)
     if args.command == "fleet":
-        return _run_fleet_command(args)
+        return _run_fleet_command(args, owner_uid=os.geteuid())
     if args.command == "host":
         return _run_host_command(args, user_home)
     if args.command == "web":
