@@ -1,4 +1,4 @@
-# meiva:link services/agent_runner/agent_host/lifecycle/docs/owner-local.md
+# meiva:link services/agent_runner/agent_host/lifecycle/docs/host-local.md
 
 import argparse
 import asyncio
@@ -747,7 +747,7 @@ class _Arguments(argparse.Namespace):
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Configure a fresh owner-local Agent while the node is stopped."
+        description="Configure a fresh host-local Agent while the node is stopped."
     )
     _ = parser.add_argument("--home", type=Path, required=True)
     _ = parser.add_argument("--config", type=Path, required=True)

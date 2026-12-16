@@ -402,6 +402,9 @@ jobs:
       - name: Scan for tailnet IP literals (CIDR range notation exempt)
         run: python3 scripts/content_lint/lint_no_tailnet.py
 
+      - name: Scan for MetaHarness domain owner identifiers
+        run: python3 scripts/content_lint/lint_no_domain_owner.py
+
       - name: Scan the root supervisor for permission-domain symbols
         run: python3 scripts/lint/meiva_root_scope.py
 

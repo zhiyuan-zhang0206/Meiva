@@ -349,6 +349,7 @@ def ensure_agent_db_migrated(database: Path, *, darwin: bool, timeout_s: float) 
 
 
 def migrate_schedule_generation_columns(conn: Connection) -> bool:
+    # domain-owner-ok: sqlite migration from legacy owner schema
     """Idempotently rename ``owner_generation`` columns on schedule tables to ``host_generation``."""
     tables, _, _ = _read_schema_objects(conn)
     return _rename_columns(conn, tables, _SCHEDULE_GENERATION_COLUMN_RENAMES)

@@ -225,6 +225,7 @@ def test_host_snapshot_rejects_legacy_owner_home_flag(tmp_path: Path) -> None:
             "meiva_builtins.plugins.meiva_usage.host_snapshot",
             "--host-home",
             str(home),
+            # domain-owner-ok: verifies removed --owner-home CLI flag is rejected
             "--owner-home",
             str(home),
             "--node",
@@ -244,4 +245,5 @@ def test_host_snapshot_rejects_legacy_owner_home_flag(tmp_path: Path) -> None:
         check=False,
     )
     assert result.returncode == 2
+    # domain-owner-ok: verifies removed --owner-home CLI flag is rejected
     assert "unrecognized arguments: --owner-home" in result.stderr.decode()

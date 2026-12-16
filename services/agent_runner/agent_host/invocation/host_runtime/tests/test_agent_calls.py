@@ -504,7 +504,7 @@ async def test_cross_machine_operator_relay_rolls_up_remote_hidden_worker(
         assert (await parent_row()).get("active_workers_count", 0) == 0
 
 
-async def test_owner_sdk_enforces_local_and_target_permits_and_unknown_machine(
+async def test_host_sdk_enforces_local_and_target_permits_and_unknown_machine(
     tmp_path: Path,
 ) -> None:
     async with _two_node_cluster(tmp_path) as (mini, air), AsyncExitStack() as stack:

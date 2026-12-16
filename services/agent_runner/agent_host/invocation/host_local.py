@@ -502,12 +502,12 @@ class HostLocalWrites:
         )
 
     def _custody(self, state: AuthorityState) -> CustodyGate:
-        is_owner = state.placement.host_node == self.node.local_node and state.status in {
+        is_host = state.placement.host_node == self.node.local_node and state.status in {
             AuthorityStatus.ACTIVE,
             AuthorityStatus.FROZEN,
         }
         return CustodyGate(
-            is_owner, state.status is AuthorityStatus.FROZEN, max(0, state.placement.generation)
+            is_host, state.status is AuthorityStatus.FROZEN, max(0, state.placement.generation)
         )
 
     def _require_local_head(self, state: AuthorityState) -> None:

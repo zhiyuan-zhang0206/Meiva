@@ -116,7 +116,7 @@ def test_only_a_verified_placement_fact_raises_the_generation() -> None:
         _ = writer.accept(_request(key="op-2", generation=2))
 
 
-def test_replay_survives_an_owner_generation_bump() -> None:
+def test_replay_survives_a_host_generation_bump() -> None:
     writer = _writer(generation=0)
     first = writer.accept(_request(generation=0))
     writer.generation = 1

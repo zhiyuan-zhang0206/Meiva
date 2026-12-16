@@ -37,6 +37,7 @@ class _LegacyOwner(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     alias: Annotated[int, Field(gt=0)]
+    # domain-owner-ok: frozen legacy cutover placement plan JSON schema
     owner_node: str
 
 
@@ -124,6 +125,7 @@ def prepare_origins(
     plan = _ReviewedPlacementPlan.model_validate(decode_json_object(content))
     if (plan.source_sha256, plan.cluster_id) != (cut.sha256, cluster_id):
         raise CutError("placement plan belongs to a different source cut or target cluster")
+    # domain-owner-ok: frozen legacy cutover placement plan JSON schema
     owners = {owner.alias: owner.owner_node for owner in plan.owners}
     agents = {
         row.agent_id: identity_for_row(cut, row).agent_uuid

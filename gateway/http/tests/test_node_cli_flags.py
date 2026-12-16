@@ -30,6 +30,7 @@ def test_node_gateway_cli_accepts_host_flags(tmp_path: Path) -> None:
     assert args.token_file == gateway_tok
     assert args.host_token_file == host_tok
 
+    # domain-owner-ok: verifies removed legacy --owner-* CLI flags are rejected
     for legacy_flag in ("--owner-url", "--owner-token-file"):
         with pytest.raises(SystemExit):
             _ = parser.parse_args(

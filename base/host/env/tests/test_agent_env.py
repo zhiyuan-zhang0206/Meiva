@@ -37,12 +37,14 @@ def test_a_temp_key_holding_nothing_names_no_directory() -> None:
 def test_host_sdk_socket_reads_only_host_env() -> None:
     assert host_sdk_socket_from({}) is None
     assert host_sdk_socket_from({HOST_SDK_SOCKET_ENV: ""}) is None
+    # domain-owner-ok: verifies removed MEIVA_OWNER_SDK_SOCKET env var is ignored
     assert host_sdk_socket_from({"MEIVA_OWNER_SDK_SOCKET": "/var/run/old.sock"}) is None
     assert host_sdk_socket_from({HOST_SDK_SOCKET_ENV: "/var/run/new.sock"}) == "/var/run/new.sock"
     assert host_schedule_sdk_socket_from({}) is None
     assert host_schedule_sdk_socket_from({HOST_SCHEDULE_SDK_SOCKET_ENV: ""}) == ""
     assert (
         host_schedule_sdk_socket_from(
+            # domain-owner-ok: verifies removed MEIVA_OWNER_SCHEDULE_SDK_SOCKET env var is ignored
             {"MEIVA_OWNER_SCHEDULE_SDK_SOCKET": "/var/run/old-sched.sock"}
         )
         is None

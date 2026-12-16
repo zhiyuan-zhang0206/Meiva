@@ -663,7 +663,7 @@ class ConfigBoot:
         if host_sdk_socket_from(target_env) and not (
             target_env.get("MEIVA_HOME") or target_env.get(MEIVA_PROCESS_PROFILE_ENV)
         ):
-            # meiva:link services/agent_runner/agent_host/lifecycle/docs/owner-local.md
+            # meiva:link services/agent_runner/agent_host/lifecycle/docs/host-local.md
             return
         if target_env.get("MEIVA_HARNESS_HANDLE"):
             for key in [k for k, v in target_env.items() if k.startswith("MEIVA_") and v == ""]:

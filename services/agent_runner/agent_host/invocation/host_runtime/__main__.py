@@ -319,7 +319,7 @@ def main() -> None:
                     projection if managed else _runner_provider_environment(config, os.environ)
                 ),
             )
-        # meiva:link services/agent_runner/agent_host/lifecycle/docs/owner-local.md
+        # meiva:link services/agent_runner/agent_host/lifecycle/docs/host-local.md
         os.environ.clear()
         os.environ.update(schedule_environment)
         process = HostProcess(

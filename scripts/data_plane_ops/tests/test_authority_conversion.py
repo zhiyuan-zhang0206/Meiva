@@ -644,6 +644,7 @@ def _placement_fixture(
         "genesis_digest": initial.digest,
         "membership_version": trust.revision.version,
         "membership_digest": trust.revision.digest,
+        # domain-owner-ok: frozen legacy cutover placement plan JSON schema test
         "owners": [{"alias": 9 if fault == "alias" else 1, "owner_node": "mini"}],
     }
     raw = json.dumps(keys).encode()
@@ -738,6 +739,7 @@ def test_seen_conflict_rolls_back_the_signed_origin(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     ("key", "duplicate_value", "valid_value"),
+    # domain-owner-ok: frozen legacy cutover placement plan JSON schema test
     [("membership_version", 1, 2), ("owner_node", "air", "mini")],
 )
 def test_origin_plan_rejects_matching_hash_with_duplicate_key(

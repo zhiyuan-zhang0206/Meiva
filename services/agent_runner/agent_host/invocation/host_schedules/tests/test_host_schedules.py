@@ -236,7 +236,7 @@ def _seed_sqlite_schedule(
     name: str,
     script: str,
     machine: str,
-    owner_agent_id: int | None,
+    host_agent_id: int | None,
     generation: int,
 ) -> str:
     install_occurrence_schema(conn)
@@ -264,12 +264,12 @@ def _seed_sqlite_schedule(
         last_error=None,
         created_at=_NOW - timedelta(hours=1),
         updated_at=_NOW,
-        created_by_agent_id=1 if owner_agent_id is not None else None,
+        created_by_agent_id=1 if host_agent_id is not None else None,
         next_launch_at=next_launch,
     )
     import_host_schedule(conn, definition)
     seed_host_schedule_reads(
-        conn, machine=machine, host_agent_id=owner_agent_id, generation=generation, rows=(seed,)
+        conn, machine=machine, host_agent_id=host_agent_id, generation=generation, rows=(seed,)
     )
     return definition.approval_digest
 
@@ -288,7 +288,7 @@ def _setup_agent_db(writes: HostLocalWrites, node: str, *, schedule_id: int) -> 
             name=f"{node}-agent-job",
             script=f"print('{node}-agent-ran-ok')",
             machine=node,
-            owner_agent_id=1,
+            host_agent_id=1,
             generation=custody.host_generation,
         )
 
@@ -305,7 +305,7 @@ def _setup_machine_db(root: Path, *, schedule_id: int, node: str) -> tuple[_Loca
             name=f"{node}-machine-job",
             script=f"print('{node}-machine-ran-ok')",
             machine=node,
-            owner_agent_id=None,
+            host_agent_id=None,
             generation=custody.host_generation,
         )
     return port, digest
@@ -530,6 +530,7 @@ async def test_host_schedules_exposes_host_local_routes_only(tmp_path: Path) -> 
     ):
         assert host_path.startswith("/host-local/")
         assert ("POST", host_path) in routes
+        # domain-owner-ok: verifies removed legacy /owner-local/ route prefix is rejected
         legacy_path = host_path.replace("/host-local/", "/owner-local/", 1)
         assert ("POST", legacy_path) not in routes
 

@@ -569,7 +569,7 @@ class HostTurnExecutor:
         if result is None or result.reply_ref is None:
             return None
         if self.resolve_reply is None:
-            raise LookupError("owner-local reply resolver is unavailable")
+            raise LookupError("host-local reply resolver is unavailable")
         return await self.resolve_reply(agent, result)
 
     def _claim_next(self, agent: UUID) -> tuple[HostTurnRecord, HostTurnInput] | None:
@@ -733,17 +733,17 @@ def require_running_claim(conn: Connection, request: HostTurnInput) -> HostTurnR
 
 
 def _allow_interruption(conn: Connection) -> bool:
-    _ = conn.execute("SAVEPOINT owner_turn_interruption")
+    _ = conn.execute("SAVEPOINT host_turn_interruption")
     try:
         upgrade_turn_schema_for_interruption(conn)
     except (SQLiteError, ValueError):
-        _ = conn.execute("ROLLBACK TO owner_turn_interruption")
+        _ = conn.execute("ROLLBACK TO host_turn_interruption")
         logger.opt(exception=True).warning(
-            "Could not upgrade the owner turn journal for interruption"
+            "Could not upgrade the host turn journal for interruption"
         )
         return False
     finally:
-        _ = conn.execute("RELEASE owner_turn_interruption")
+        _ = conn.execute("RELEASE host_turn_interruption")
     return True
 
 

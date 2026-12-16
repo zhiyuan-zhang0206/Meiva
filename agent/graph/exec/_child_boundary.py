@@ -62,8 +62,8 @@ def plan_child_launch(
         config_overlay_json=json.dumps(config_overlay, sort_keys=True) if config_overlay else None,
         birth_config_json=json.dumps(birth_config, sort_keys=True) if birth_config else None,
     )
-    if parent.owner_sdk is not None:
-        env[HOST_SDK_SOCKET_ENV] = str(parent.owner_sdk.socket)
+    if parent.host_sdk is not None:
+        env[HOST_SDK_SOCKET_ENV] = str(parent.host_sdk.socket)
     else:
         _ = env.pop(HOST_SDK_SOCKET_ENV, None)
     argv = (parent.executable, "-I", "-B", "-X", "utf8", "-m", "agent.execution.child")
