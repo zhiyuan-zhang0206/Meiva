@@ -32,6 +32,18 @@ def _stat_inode(path: Path) -> int | None:
         return None
 
 
+# meiva:note
+# A state saved before the cursor recorded its transcript path can still tell a replaced
+# transcript by its inode: the same configured path now names a different file.
+def _legacy_inode_changed(state: BridgeState, current_inode: int | None) -> bool:
+    return (
+        state.transcript_path is None
+        and state.transcript_inode is not None
+        and current_inode is not None
+        and current_inode != state.transcript_inode
+    )
+
+
 def _format_wake_prompt(item: Mapping[str, object]) -> str:
     content = str(item.get("content") or "")
     principal = str(item.get("from_principal") or "user")
@@ -113,12 +125,7 @@ class ExternalBridgeService:
         path_changed = (
             state.transcript_path is not None and state.transcript_path != configured_path
         )
-        legacy_inode_changed = (
-            state.transcript_path is None
-            and state.transcript_inode is not None
-            and current_inode is not None
-            and current_inode != state.transcript_inode
-        )
+        legacy_inode_changed = _legacy_inode_changed(state, current_inode)
         fresh_cursor = state.transcript_inode is None and state.transcript_offset == 0
         if self.config.start_from_end and (fresh_cursor or path_changed or legacy_inode_changed):
             self._projector = None

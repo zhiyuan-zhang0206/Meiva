@@ -54,13 +54,11 @@ from base.native_process.turn_identity import (
 from base.packages.composer_commands import CommandCatalog
 from base.packages.plugins.config_view import resolve_agent_plugin_pins
 from base.packages.plugins.extensions import EMPTY, ExtensionRegistry
-from base.paths import harness_registrations_dir, harness_sessions_dir, workspace_path
+from base.paths import harness_registrations_dir, harness_sessions_dir
 from ops.rpc_schemas import ReleaseAgentRequest, ReleaseAgentResponse
 from services.agent_runner.agent_host.dispatcher import TurnScheduler
 from services.agent_runner.agent_host.lifecycle.context_driver import drive_context
-from services.agent_runner.agent_host.lifecycle.personal_dream import (
-    check_and_remind_personal_dream,
-)
+from services.agent_runner.agent_host.lifecycle.post_turn_reminders import run_post_turn_reminders
 from services.agent_runner.agent_host.lifecycle.release import (
     close_resident_runtimes,
     collect_harness_background,
@@ -68,12 +66,6 @@ from services.agent_runner.agent_host.lifecycle.release import (
     retire_resident_runtime,
 )
 from services.agent_runner.agent_host.lifecycle.shutdown import close_host_resources
-from services.agent_runner.agent_host.lifecycle.workspace_hygiene import (
-    check_and_remind_workspace_hygiene,
-)
-from services.agent_runner.agent_host.lifecycle.workspace_hygiene_policy import (
-    HygieneCheckOutcome,
-)
 from services.agent_runner.agent_host.runtime import (
     AgentRuntime,
     HarnessSessions,
@@ -365,46 +357,17 @@ class AgentHost:
         return incarnation
 
     async def _run_post_turn_checks(self, agent_id: int, outcome: TurnOutcome) -> None:
-        if not outcome.completed_idle or outcome.crashed or outcome.aborted or outcome.exited:
-            return
-        ws = workspace_path(self._home, agent_id)
-        now_epoch = self._handoff_stamping.clock.now().timestamp()
-        hygiene_outcome: HygieneCheckOutcome | None = None
-        try:
-            hygiene_outcome = await check_and_remind_workspace_hygiene(
-                agent_id=agent_id,
-                workspace_root=ws,
-                policy=self._policy.workspace_hygiene,
-                now_epoch=now_epoch,
-                pool=self._pool,
-                db=self._db,
-                bus=self._bus,
-            )
-        except Exception:
-            logger.opt(exception=True).warning(
-                "workspace hygiene check failed for agent {agent_id} — ignoring",
-                event="workspace_hygiene_check_failed",
-                agent_id=agent_id,
-            )
-        if hygiene_outcome is HygieneCheckOutcome.REMINDED:
-            return
-        try:
-            await check_and_remind_personal_dream(
-                agent_id=agent_id,
-                workspace_root=ws,
-                shared_memory_path=self._home / "vault" / "memory",
-                policy=self._policy.personal_dream,
-                now_epoch=now_epoch,
-                pool=self._pool,
-                db=self._db,
-                bus=self._bus,
-            )
-        except Exception:
-            logger.opt(exception=True).warning(
-                "personal dream check failed for agent {agent_id} — ignoring",
-                event="personal_dream_check_failed",
-                agent_id=agent_id,
-            )
+        await run_post_turn_reminders(
+            agent_id,
+            outcome,
+            home=self._home,
+            hygiene=self._policy.workspace_hygiene,
+            dream=self._policy.personal_dream,
+            now_epoch=self._handoff_stamping.clock.now().timestamp(),
+            pool=self._pool,
+            db=self._db,
+            bus=self._bus,
+        )
 
     async def _runtime_for(
         self,

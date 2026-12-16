@@ -1,8 +1,9 @@
-exports = ["configuration.py", "context_driver", "diagnostics.py", "external_driver.py", "graceful_exit.py", "instance.py", "native_checkpoints.py", "personal_dream.py", "personal_dream_policy.py", "restart.py", "release.py", "shutdown.py", "stdout_log.py", "workspace_hygiene.py", "workspace_hygiene_policy.py"]
+exports = ["configuration.py", "context_driver", "diagnostics.py", "external_driver.py", "graceful_exit.py", "instance.py", "native_checkpoints.py", "personal_dream.py", "personal_dream_policy.py", "post_turn_reminders.py", "restart.py", "release.py", "shutdown.py", "stdout_log.py", "workspace_hygiene.py", "workspace_hygiene_policy.py"]
 
 [uses]
 "external_driver.py" = ["restart.py"]
 "personal_dream.py" = ["personal_dream_policy.py"]
+"post_turn_reminders.py" = ["personal_dream.py", "workspace_hygiene.py", "workspace_hygiene_policy.py"]
 "workspace_hygiene.py" = ["workspace_hygiene_policy.py"]
 
 [purity]
