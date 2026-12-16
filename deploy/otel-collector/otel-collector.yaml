@@ -20,11 +20,7 @@
 # design and have no local copy or replay path; Tempo is their only store.
 #
 # The sidecar also scrapes the traditional SRE layer (an earlier issue) into the same
-# metrics fan-out: `host_metrics` on every machine, plus `postgresql` + `redis`
-# against this cluster's OWN data plane on a gateway-capable unit (a pure
-# agent-runner dials the gateway's pg/redis remotely, so scraping from there
-# would only duplicate the gateway's series — those two receivers are omitted
-# from a runner's rendered config entirely).
+# metrics fan-out: `host_metrics` on every machine.
 receivers:
   otlp:
     # OTLP/HTTP only — every Meiva producer speaks OTLP/HTTP
@@ -153,7 +149,6 @@ $SERVICE_LOG_EXCLUDES
     poll_interval: 30s
     polls_to_archive: 50
     max_concurrent_files: 200
-$DATA_PLANE_RECEIVERS
 $CONNECTORS
 
 processors:
@@ -371,7 +366,6 @@ service:
   extensions: [file_storage/logoffsets$CLUSTER_AUTH_SERVICE_EXTENSION]
   pipelines:
 $HARNESS_OTLP_PIPELINES
-$DATA_PLANE_PIPELINES
     traces:
       receivers: [otlp$HARNESS_OTLP_FORWARD]
       processors: [memory_limiter, filter/cluster_allow, resource/meiva_machine, batch]
@@ -391,9 +385,9 @@ $DATA_PLANE_PIPELINES
       receivers: [otlp$HARNESS_OTLP_FORWARD]
       processors: [memory_limiter, filter/cluster_allow, resource/meiva_machine, transform/metric_machine, batch]
       exporters: [otlphttp/prometheus]
-    # Infra receivers also need OS detection and data-plane dimensions.
+    # Infra receivers also need OS detection.
     metrics/infra:
-      receivers: [host_metrics, prometheus/otelcol$DATA_PLANE_PIPELINE_RECEIVERS]
+      receivers: [host_metrics, prometheus/otelcol]
       processors:
         [
           memory_limiter,

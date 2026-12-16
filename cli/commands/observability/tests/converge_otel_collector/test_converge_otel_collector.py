@@ -18,17 +18,13 @@ from textwrap import indent
 import pytest
 
 from base.cluster import cluster_id
-from base.cluster.authority import MONITOR_ROLE
-from base.cluster.dataplane.pg_admin import pg_socket_path
 from base.deploy.release.collector import plan as collector_plan
 from base.host.db_authority.unit import telemetry_bearer
-from base.host.env.dotenv_boot import PLACEHOLDER_DB_URL
 from base.host.system.tests.fake_commands import fake_host
 from base.native_process.os_platform import Platform
 from base.paths import otel_collector_active_config, otel_collector_config, otel_collector_dir
 from cli.commands.observability import otel_collector as oc
 from cli.commands.observability.inputs import collector_settings_from_boot
-from cli.commands.observability.plans.collector.data_plane import PEER_PLACEHOLDER
 from cli.commands.observability.tests.converge_otel_collector.collector_harness import (
     GATEWAY,
     GATEWAY_INGRESS,
@@ -47,15 +43,10 @@ from cli.commands.observability.tests.converge_otel_collector.collector_harness 
 )
 from cli.commands.observability.tests.observability_inputs import (
     TELEMETRY_TOKEN,
-    data_plane,
     observability,
-    write_cluster_record,
 )
 from cli.database.runtime import CommandRuntime
 from cli.database.tests.command_inputs import command_runtime as command_runtime
-
-POSTGRES_PORT = 5433
-DELIVERED_LOGIN = "postgresql://meiva_g3_gateway:generation-login-password@127.0.0.1:1/meiva"
 
 
 def _tempo_endpoint(config: ConfigMapping) -> object:
@@ -78,10 +69,6 @@ def test_the_collector_settings_are_read_from_the_domains_of_one_owner(
         (
             values.observability,
             {**dict(view.observability), "harness_otlp_port": view.observability.harness_otlp_port},
-        ),
-        (
-            values.data_plane,
-            {**dict(view.data_plane), "is_remote": view.data_plane.is_remote},
         ),
     ):
         assert dataclasses.asdict(group) == {
@@ -339,7 +326,6 @@ def test_a_gateway_home_with_an_explicit_collector_endpoint_prepares_the_collect
     collector_unit: CollectorUnit, capsys: pytest.CaptureFixture[str]
 ) -> None:
     collector_unit.machine.set(role=GATEWAY)
-    collector_unit.runtime.config.set_field("db_url", PLACEHOLDER_DB_URL)
     collector_unit.runtime.config.environment = {
         "MEIVA_TELEMETRY_OTLP_ENDPOINT": "http://collector.invalid:4318"
     }
@@ -370,7 +356,6 @@ def test_the_station_gateway_home_renders_its_collector_from_the_converge_contex
 ) -> None:
     collector_unit.machine.set(role=GATEWAY)
     (collector_unit.home / "lgtm-host").write_text("", encoding="utf-8")
-    collector_unit.runtime.config.set_field("db_url", PLACEHOLDER_DB_URL)
     collector_unit.runtime.config.set_field("telemetry_tempo_endpoint", "http://10.0.0.5:14318")
     binary = collector_unit.install_pinned_binary()
 
@@ -493,80 +478,6 @@ def test_every_hop_drops_the_newest_batch_after_a_bounded_retry_and_queues_in_me
     assert sequence_at(config, "service", "pipelines", "traces", "exporters") == ["otlphttp/tempo"]
 
 
-def test_a_gateway_scrapes_its_own_data_plane_without_the_write_generations_login(
-    collector_unit: CollectorUnit,
-) -> None:
-    text = collector_unit.text(HYBRID, data_plane=data_plane(db_url=DELIVERED_LOGIN))
-    config = config_of(text)
-
-    assert "generation-login-password" not in text
-    assert "meiva_g3_gateway" not in text
-    receivers = mapping_at(config, "receivers")
-    socket_dir = pg_socket_path(collector_unit.home).as_posix()
-    assert receivers["postgresql"] == {
-        "endpoint": f"{socket_dir.lstrip('/')}:{POSTGRES_PORT}",
-        "transport": "unix",
-        "username": MONITOR_ROLE,
-        "password": PEER_PLACEHOLDER,
-        "databases": ["meiva"],
-        "collection_interval": "60s",
-        "tls": {"insecure": True},
-    }
-    assert value_at(receivers, "redis", "endpoint") == "127.0.0.1:6380"
-    assert value_at(receivers, "redis", "password") == data_plane().redis_admin_password
-    assert _infra_receivers(config) == [
-        "host_metrics",
-        "prometheus/otelcol",
-        "postgresql",
-        "redis",
-        "signal_to_metrics/pgbouncer",
-    ]
-
-
-def test_disabling_otlp_export_keeps_the_redis_receiver_but_drops_the_postgres_one(
-    collector_unit: CollectorUnit,
-) -> None:
-    config = collector_unit.render(
-        HYBRID, observability=observability(telemetry_otlp_enabled=False)
-    )
-
-    assert "postgresql" not in mapping_at(config, "receivers")
-    assert "redis" in mapping_at(config, "receivers")
-    assert _infra_receivers(config) == ["host_metrics", "prometheus/otelcol", "redis"]
-
-
-def test_a_remote_managed_plane_is_scraped_for_redis_only_and_leaks_no_provider_credential(
-    collector_unit: CollectorUnit,
-) -> None:
-    text = collector_unit.text(
-        HYBRID,
-        host="localhost",
-        data_plane=data_plane(
-            db_url="postgresql://meiva:provider-password@10.0.0.2:5433/meiva",
-            redis_url="redis://10.0.0.2:6380/0",
-            is_remote=True,
-        ),
-    )
-    config = config_of(text)
-
-    assert "provider-password" not in text
-    assert "postgresql" not in mapping_at(config, "receivers")
-    assert value_at(config, "receivers", "redis", "endpoint") == "10.0.0.2:6380"
-    assert _infra_receivers(config) == ["host_metrics", "prometheus/otelcol", "redis"]
-
-
-def test_a_gateway_without_a_registry_record_in_its_home_cannot_render_the_postgres_receiver(
-    collector_unit: CollectorUnit, tmp_path: Path
-) -> None:
-    bare = dataclasses.replace(collector_unit, home=tmp_path / ".meiva-bare")
-
-    with pytest.raises(RuntimeError, match="no registry record"):
-        _ = bare.render(HYBRID)
-
-    write_cluster_record(bare.home)
-    assert "postgresql" in mapping_at(bare.render(HYBRID), "receivers")
-
-
 @pytest.mark.parametrize(
     "roles",
     [
@@ -575,7 +486,7 @@ def test_a_gateway_without_a_registry_record_in_its_home_cannot_render_the_postg
         pytest.param(STATION, id="station"),
     ],
 )
-def test_a_unit_that_does_not_own_the_data_plane_scrapes_only_its_host(
+def test_a_collector_scrapes_only_its_host(
     collector_unit: CollectorUnit, roles: frozenset[str] | None
 ) -> None:
     config = collector_unit.render(
@@ -584,9 +495,6 @@ def test_a_unit_that_does_not_own_the_data_plane_scrapes_only_its_host(
 
     assert "postgresql" not in mapping_at(config, "receivers")
     assert "redis" not in mapping_at(config, "receivers")
-    assert "filelog/pgbouncer" not in mapping_at(config, "receivers")
-    assert "logs/pgbouncer" not in mapping_at(config, "service", "pipelines")
-    assert "signal_to_metrics/pgbouncer" not in mapping_at(config, "connectors")
     assert "host_metrics" in mapping_at(config, "receivers")
     assert _infra_receivers(config) == ["host_metrics", "prometheus/otelcol"]
 

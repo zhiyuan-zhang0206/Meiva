@@ -31,10 +31,7 @@ from base.paths import otel_collector_dir
 from base.telemetry import EventPipeline
 from cli.commands.converge.spec import ConvergeCtx
 from cli.commands.observability import otel_collector as oc
-from cli.commands.observability.plans.observability_config import (
-    DataPlaneInputs,
-    ObservabilityConfig,
-)
+from cli.commands.observability.plans.observability_config import ObservabilityConfig
 from cli.commands.observability.tests import observability_inputs
 from cli.commands.observability.tests.observability_inputs import REPO_ROOT, TELEMETRY_TOKEN
 from cli.database.runtime import CommandRuntime, UserSession
@@ -163,7 +160,6 @@ class CollectorUnit:
         *,
         host: str = "10.0.0.10",
         observability: ObservabilityConfig | None = None,
-        data_plane: DataPlaneInputs | None = None,
     ) -> str:
         self.machine.set(host=host)
         rendered = oc.generate_config(
@@ -172,7 +168,6 @@ class CollectorUnit:
             roles,
             settings=observability_inputs.collector_settings(
                 observability=observability or observability_inputs.observability(),
-                data_plane=data_plane or observability_inputs.data_plane(),
             ),
             machine=self.machine,
         )
@@ -187,11 +182,8 @@ class CollectorUnit:
         *,
         host: str = "10.0.0.10",
         observability: ObservabilityConfig | None = None,
-        data_plane: DataPlaneInputs | None = None,
     ) -> ConfigMapping:
-        return config_of(
-            self.text(roles, host=host, observability=observability, data_plane=data_plane)
-        )
+        return config_of(self.text(roles, host=host, observability=observability))
 
     # meiva:note
     # Run one install pass over this home. The unit's opener fetches a missing binary: tests that
@@ -204,7 +196,6 @@ class CollectorUnit:
         platform_label: str = "Linux x86_64",
         host: str = "10.0.0.10",
         observability: ObservabilityConfig | None = None,
-        data_plane: DataPlaneInputs | None = None,
     ) -> None:
         self.machine.set(host=host)
         oc.ensure_otel_collector(
@@ -213,7 +204,6 @@ class CollectorUnit:
             roles,
             settings=observability_inputs.collector_settings(
                 observability=observability or observability_inputs.observability(),
-                data_plane=data_plane or observability_inputs.data_plane(),
             ),
             machine=self.machine,
             timers=self.runtime.timers,

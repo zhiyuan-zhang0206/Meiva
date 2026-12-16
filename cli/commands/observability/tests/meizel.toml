@@ -1,4 +1,4 @@
-exports = ["gateway_server.py", "observability_inputs.py", "postgres_receiver.py", "scripted_http.py"]
+exports = ["gateway_server.py", "observability_inputs.py", "scripted_http.py"]
 
 [uses]
 "gateway_server.py" = ["scripted_http.py"]

@@ -18,7 +18,6 @@ from cli.commands.observability.inputs import (
     observability_config_from_boot,
 )
 from cli.commands.observability.plans.observability_config import (
-    DataPlaneInputs,
     GrafanaCredentials,
 )
 from cli.commands.observability.url_split import split_url
@@ -76,15 +75,9 @@ def test_the_grafana_password_is_read_out_of_its_secret_wrapper_at_the_boundary(
 
 def test_no_secret_of_the_settings_reaches_a_repr() -> None:
     credentials = GrafanaCredentials(PASSWORD)
-    plane = DataPlaneInputs(
-        db_url=f"postgresql://{LOGIN}@127.0.0.1:5433/meiva",
-        redis_url=f"redis://{LOGIN}@127.0.0.1:6380/0",
-        redis_admin_password=REDIS_PASSWORD,
-        is_remote=False,
-    )
     url = split_url(f"redis://{LOGIN}:{REDIS_PASSWORD}@127.0.0.1:6380/0")
 
-    rendered = repr(credentials) + repr(plane) + repr(url)
+    rendered = repr(credentials) + repr(url)
 
     for secret in (PASSWORD, BOT_TOKEN, REDIS_PASSWORD, LOGIN):
         assert secret not in rendered

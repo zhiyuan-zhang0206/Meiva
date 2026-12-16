@@ -15,7 +15,6 @@ from base.deploy.release.collector import plan as collector_plan
 from cli.commands.observability.plans.lgtm.download_retry import DownloadLimits
 from cli.commands.observability.plans.observability_config import (
     AlertWebhookInputs,
-    DataPlaneInputs,
     GrafanaCredentials,
     ObservabilityConfig,
 )
@@ -46,7 +45,6 @@ class LgtmSettings:
 @dataclass(frozen=True)
 class CollectorSettings:
     observability: ObservabilityConfig
-    data_plane: DataPlaneInputs
     download: collector_plan.DownloadLimits
 
 
@@ -105,18 +103,6 @@ def _collector_download_limits(boot: ConfigBoot) -> collector_plan.DownloadLimit
 
 
 # meiva:note
-# The cluster's data-plane URLs, admin password and locality.
-def _data_plane_inputs(boot: ConfigBoot) -> DataPlaneInputs:
-    domain = boot.view.data_plane
-    return DataPlaneInputs(
-        db_url=domain.db_url,
-        redis_url=domain.redis_url,
-        redis_admin_password=domain.redis_admin_password,
-        is_remote=domain.is_remote,
-    )
-
-
-# meiva:note
 # The gateway base URL and bind port the Grafana alert webhook dials.
 def _alert_webhook_inputs(boot: ConfigBoot) -> AlertWebhookInputs:
     domain = boot.view.gateway
@@ -152,6 +138,5 @@ def lgtm_settings_from_boot(boot: ConfigBoot) -> LgtmSettings:
 def collector_settings_from_boot(boot: ConfigBoot) -> CollectorSettings:
     return CollectorSettings(
         observability=observability_config_from_boot(boot),
-        data_plane=_data_plane_inputs(boot),
         download=_collector_download_limits(boot),
     )
