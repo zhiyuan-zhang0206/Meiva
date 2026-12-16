@@ -132,12 +132,12 @@ Read the fleet and pending schedules through the CLI:
 ```bash
 meiva agents ls --query <id>
 meiva schedules ls
-meiva schedules cancel <schedule_id>
+meiva schedules stop <schedule_key>
 ```
 
 `ls` reports each agent's node, harness and generation. The startup identity header
 carries the current harness, model and non-empty reasoning effort. Use `schedules ls`
-to inspect pending attempts; keep the returned schedule ID so you can cancel an
+to inspect pending attempts; keep the returned schedule key so you can stop an
 attempt before it fires.
 
 ## Command (user-level command)
