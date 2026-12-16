@@ -15,6 +15,7 @@ from base.cluster.authority.peer_contract.tests.signing import AGENT, OTHER_AGEN
 from gateway.http.tests.node_fixture import (
     GATEWAY_TOKEN,
     get_when,
+    lease_fixture_ports,
     operator_key,
     serve_fixture,
     start_host,
@@ -225,13 +226,13 @@ def _assert_agy_terminal(worked: dict[str, JsonValue], terminal: dict[str, JsonV
     "provider", ["claude", "claude-long", "agy-record-first", "agy-notification-first"]
 )
 async def test_work_steps_use_scoped_sse_and_survive_owner_restart(
-    tmp_path: Path, unused_tcp_port_factory: Callable[[], int], provider: str
+    tmp_path: Path, provider: str
 ) -> None:
     source, target = (tmp_path / "source").resolve(), (tmp_path / "target").resolve()
     source.mkdir()
     target.mkdir()
     source_port, target_port, source_peer, target_peer, source_gateway, target_gateway = (
-        unused_tcp_port_factory() for _ in range(6)
+        lease_fixture_ports(6)
     )
     origin, owner = configure_operator_relay(
         source, target, source_port, target_port, source_peer, target_peer, target_peer
