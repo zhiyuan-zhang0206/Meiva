@@ -5,7 +5,7 @@ import type { HttpTransport } from "../transport";
 import { createFrozenChatApi } from "./api";
 
 const observedAt = "2026-12-13T08:00:00.000Z";
-const rosterPath = "/api/node/chat/live/agents";
+const rosterPath = "/api/chat/live/agents";
 
 function setup(respond: HttpTransport["fetch"]) {
   const fetch = vi.fn<HttpTransport["fetch"]>((path, options) =>
@@ -59,9 +59,9 @@ describe("Node Status adapter", () => {
     await expect(api.getSystemStatus()).rejects.toMatchObject({ status: 405 });
     await expect(api.getStatsDashboard(0)).rejects.toMatchObject({ status: 405 });
     expect(fetch.mock.calls.map(([url, init]) => [url, new Headers(init.headers).get("X-Meiva-Browser-Origin")])).toEqual([
-      ["/api/node/status/live", nodeBrowserOrigin()],
-      ["/api/node/status/usage?hours=0", nodeBrowserOrigin()],
-      ["/api/node/status/balances", nodeBrowserOrigin()],
+      ["/api/status/live", nodeBrowserOrigin()],
+      ["/api/status/usage?hours=0", nodeBrowserOrigin()],
+      ["/api/status/balances", nodeBrowserOrigin()],
     ]);
   });
 
@@ -90,7 +90,7 @@ describe("Node Status adapter", () => {
     const { api, fetch } = setup(() => Promise.resolve(Response.json(live)));
     await api.login("operator", "fixture");
     await expect(api.nodeStatus.read()).resolves.toEqual(live);
-    expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/node/status/live"]);
+    expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/status/live"]);
   });
 
   it("invalidates the browser session on an expired operator bearer", async () => {
@@ -126,14 +126,14 @@ describe("Node Status adapter", () => {
     await expect(api.nodeStatus.usage(0)).resolves.toEqual(populated);
   });
 
-  it("posts attention focus updates to /api/node/attention/focus with keepalive support", async () => {
+  it("posts attention focus updates to /api/attention/focus with keepalive support", async () => {
     const { api, fetch } = setup(() => Promise.resolve(Response.json({ accepted: true }, { status: 202 })));
     await api.login("operator", "fixture");
     await api.recordAttentionFocus({ client_id: "tab-1", agent_id: 405 });
     await api.recordAttentionFocus({ client_id: "tab-1", agent_id: null }, { keepalive: true });
     expect(fetch.mock.calls.map(([path, init]) => [path, init.method, init.keepalive])).toEqual([
-      ["/api/node/attention/focus", "POST", undefined],
-      ["/api/node/attention/focus", "POST", true],
+      ["/api/attention/focus", "POST", undefined],
+      ["/api/attention/focus", "POST", true],
     ]);
   });
 });
@@ -177,13 +177,13 @@ describe("Node Schedules adapter", () => {
 
   it("uses signed Node schedule routes and normalizes optional fields", async () => {
     const { api, fetch } = setup((path) => {
-      if (path === "/api/node/schedules") return Promise.resolve(Response.json(snapshot));
-      if (path.startsWith("/api/node/schedules/runs")) {
+      if (path === "/api/schedules") return Promise.resolve(Response.json(snapshot));
+      if (path.startsWith("/api/schedules/runs")) {
         return Promise.resolve(Response.json([
           { id: 10, ran_at: observedAt, ok: true, agent_id: null, note: null, scheduled_for: observedAt },
         ]));
       }
-      if (path.startsWith("/api/node/schedules/logs")) {
+      if (path.startsWith("/api/schedules/logs")) {
         return Promise.resolve(Response.json({ source: "latest", lines: ["ok"] }));
       }
       if (path.endsWith("/delete")) return Promise.resolve(Response.json({ status: "deleted" }));
@@ -212,15 +212,15 @@ describe("Node Schedules adapter", () => {
     await expect(api.nodeSchedules.logs(target)).resolves.toEqual({ source: "latest", lines: ["ok"] });
 
     expect(fetch.mock.calls.map(([path, init]) => [path, init.method])).toEqual([
-      ["/api/node/schedules", "GET"],
-      ["/api/node/schedules", "GET"],
-      ["/api/node/schedules/item?host=laptop-air&scope=machine&id=1", "GET"],
-      ["/api/node/schedules/stop", "POST"],
-      ["/api/node/schedules/start", "POST"],
-      ["/api/node/schedules/run-now", "POST"],
-      ["/api/node/schedules/delete", "POST"],
-      ["/api/node/schedules/runs?host=laptop-air&scope=machine&id=1&limit=50", "GET"],
-      ["/api/node/schedules/logs?host=laptop-air&scope=machine&id=1&lines=200", "GET"],
+      ["/api/schedules", "GET"],
+      ["/api/schedules", "GET"],
+      ["/api/schedules/item?host=laptop-air&scope=machine&id=1", "GET"],
+      ["/api/schedules/stop", "POST"],
+      ["/api/schedules/start", "POST"],
+      ["/api/schedules/run-now", "POST"],
+      ["/api/schedules/delete", "POST"],
+      ["/api/schedules/runs?host=laptop-air&scope=machine&id=1&limit=50", "GET"],
+      ["/api/schedules/logs?host=laptop-air&scope=machine&id=1&lines=200", "GET"],
     ]);
   });
 

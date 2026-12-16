@@ -45,19 +45,24 @@ HOSTS = ("office-air", "office-mini", "laptop-air", "main-mini")
 UUID7 = r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 _UUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
 _UUID_ALTERNATION = re.compile(rf"\((?:\?:)?{_UUID}(?:\|{_UUID})+\)")
-_API_RULE = re.compile(r'^(\s*RewriteRule\s+"\^\(?/api/node\b[^"]*"\s+")http://127\.0\.0\.1:8290')
-_ROSTER_RULE = 'RewriteRule "^(/api/node/agents(?:/aliases/[1-9][0-9]{0,18})?)$"'
-_HISTORY_RULE = f'RewriteRule "^(/api/node/agents/{UUID7}/history)$"'
-_COMMANDS_RULE = 'RewriteRule "^(/api/node/commands)$"'
-_AGENT_COMMANDS_RULE = f'RewriteRule "^(/api/node/agents/{UUID7}/commands)$"'
-_API_REVERSE = "ProxyPassReverse /api/node http://127.0.0.1:8280/api/node"
+_API_RULE = re.compile(r'^(\s*RewriteRule\s+"\^\(?/api\b[^"]*"\s+")http://127\.0\.0\.1:8290')
+_ROSTER_RULE = 'RewriteRule "^(/api/agents(?:/aliases/[1-9][0-9]{0,18})?)$"'
+_HISTORY_RULE = f'RewriteRule "^(/api/agents/{UUID7}/history)$"'
+_COMMANDS_RULE = 'RewriteRule "^(/api/commands)$"'
+_AGENT_COMMANDS_RULE = f'RewriteRule "^(/api/agents/{UUID7}/commands)$"'
+_AGENT_STEPS_RULE = f'RewriteRule "^(/api/agents/{UUID7}/steps)$"'
+_AGENT_ACTIVITY_RULE = f'RewriteRule "^(/api/agents/{UUID7}/activity)$"'
+_SCHEDULES_GET_RULE = 'RewriteRule "^(/api/schedules(?:/(?:item|runs|logs))?)$"'
+_SCHEDULES_POST_RULE = 'RewriteRule "^(/api/schedules/(?:start|stop|run-now|delete))$"'
+_ATTENTION_POST_RULE = 'RewriteRule "^(/api/attention/focus)$"'
+_API_REVERSE = "ProxyPassReverse /api http://127.0.0.1:8280/api"
 _SERVICES = {"host": 18281, "host_peer": 18282, "gateway": 8280, "web": 8290}
 _PROBES = (
     *((port, "/healthz", 200) for port in (18281, 18282)),
-    (8280, "/api/node/agents", 401),
+    (8280, "/api/agents", 401),
     (8290, "/login", 200),
     (3000, "/login", 200),
-    (3000, "/api/node/agents", 401),
+    (3000, "/api/agents", 401),
 )
 _SSH = (
     "/usr/bin/ssh",
@@ -72,48 +77,88 @@ _SSH = (
 )
 
 
+def _normalize_api_prefix(line: str, directive: str) -> str:
+    if not directive.startswith(
+        ("RewriteRule ", "RewriteCond ", "<LocationMatch ", "ProxyPassReverse ")
+    ):
+        return line
+    updated = _UUID_ALTERNATION.sub(UUID7, line)
+    updated = updated.replace("/api/node/", "/api/")
+    return (
+        updated.replace("/api/node ", "/api ")
+        .replace('"/api/node"', '"/api"')
+        .replace("/api/node(", "/api(")
+    )
+
+
 def render_httpd_conf(config: str) -> str:
     lines = config.splitlines(keepends=True)
-    if not any(
-        line.lstrip().startswith(('RewriteRule "^(/api/node/', 'RewriteRule "^/api/node/'))
-        for line in lines
-    ):
+    api_prefixes = (
+        'RewriteRule "^(/api/node/',
+        'RewriteRule "^/api/node/',
+        'RewriteRule "^(/api/',
+        'RewriteRule "^/api/',
+    )
+    if not any(line.lstrip().startswith(api_prefixes) for line in lines):
         raise ValueError("expected MetaHarness Node RewriteRule directives")
+    normalized = config.replace("/api/node/", "/api/").replace("/api/node ", "/api ")
     rendered: list[str] = []
-    additions = [
-        rule
-        for rule in (_ROSTER_RULE, _HISTORY_RULE, _COMMANDS_RULE, _AGENT_COMMANDS_RULE)
-        if rule not in config
+    post_additions = [
+        rule for rule in (_SCHEDULES_POST_RULE, _ATTENTION_POST_RULE) if rule not in normalized
     ]
+    get_additions = [
+        rule
+        for rule in (
+            _ROSTER_RULE,
+            _HISTORY_RULE,
+            _COMMANDS_RULE,
+            _AGENT_COMMANDS_RULE,
+            _AGENT_STEPS_RULE,
+            _AGENT_ACTIVITY_RULE,
+            _SCHEDULES_GET_RULE,
+        )
+        if rule not in normalized
+    ]
+    auth_post_prefixes = (
+        'RewriteRule "^(/api/node/auth/(?:login|logout))',
+        'RewriteRule "^(/api/auth/(?:login|logout))',
+    )
+    roster_prefixes = (
+        'RewriteRule "^(/api/node/chat/live/agents)',
+        'RewriteRule "^(/api/chat/live/agents)',
+    )
     for line in lines:
         directive = line.lstrip()
         indent = line[: len(line) - len(directive)]
         newline = "\r\n" if line.endswith("\r\n") else "\n"
-        if directive.startswith('RewriteRule "^(/api/node/chat/live/agents)'):
-            rendered.extend(_get_rules(additions, rendered, indent, newline))
-            additions.clear()
+        if directive.startswith(auth_post_prefixes):
+            rendered.extend(_method_rules(post_additions, rendered, indent, newline, "POST"))
+            post_additions.clear()
+        if directive.startswith(roster_prefixes):
+            rendered.extend(_method_rules(get_additions, rendered, indent, newline, "GET"))
+            get_additions.clear()
         if (
             directive.startswith("ProxyPassReverse / http://127.0.0.1:8290/")
-            and _API_REVERSE not in config
+            and _API_REVERSE not in normalized
         ):
             rendered.append(f"{indent}{_API_REVERSE}{newline}")
-        updated = (
-            _UUID_ALTERNATION.sub(UUID7, line)
-            if directive.startswith(("RewriteRule ", "RewriteCond ", "<LocationMatch "))
-            else line
-        )
+        updated = _normalize_api_prefix(line, directive)
         rendered.append(_API_RULE.sub(r"\g<1>http://127.0.0.1:8280", updated))
-    if additions:
+    if get_additions:
         raise ValueError("expected a RewriteRule for the Node live roster")
+    if post_additions:
+        raise ValueError("expected a RewriteRule for the Node auth login/logout")
     return "".join(rendered)
 
 
-def _get_rules(rules: list[str], rendered: list[str], indent: str, newline: str) -> list[str]:
+def _method_rules(
+    rules: list[str], rendered: list[str], indent: str, newline: str, method: str
+) -> list[str]:
     if not rules:
         return []
     condition = rendered[-1]
-    if condition.strip() != "RewriteCond %{REQUEST_METHOD} ^GET$":
-        raise ValueError("expected a GET guard before the Node live roster rule")
+    if condition.strip() != f"RewriteCond %{{REQUEST_METHOD}} ^{method}$":
+        raise ValueError(f"expected a {method} guard before the Node route rule")
     return [
         part
         for rule in rules

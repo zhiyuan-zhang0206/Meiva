@@ -24,7 +24,7 @@ from gateway.http.tests.node_fixture import (
 from gateway.http.tests.node_operator_fixture import configure_operator_relay
 from gateway.http.tests.test_node_operator_relay_process import seed_prior_chat
 
-_AGENT = f"/api/node/agents/{AGENT}"
+_AGENT = f"/api/agents/{AGENT}"
 _FILE = UUID("0190a000-0000-4000-9000-00000000f007")
 _CONTENT = b"an attached file\x00" * 3000
 _BLOB = f"{_AGENT}/attachments/{_FILE}"
@@ -166,7 +166,7 @@ async def _exercise_message(
 async def _exercise_download(client: httpx.AsyncClient) -> None:
     download = await client.get(f"{_BLOB}?generation=0")
     assert base64.b64decode(_Blob.model_validate_json(download.content).data) == _CONTENT
-    other = await client.get(f"/api/node/agents/{OTHER_AGENT}/attachments/{_FILE}?generation=0")
+    other = await client.get(f"/api/agents/{OTHER_AGENT}/attachments/{_FILE}?generation=0")
     assert other.status_code == 404
     wrong_generation = await client.get(f"{_BLOB}?generation=1")
     assert wrong_generation.status_code == 409

@@ -27,7 +27,7 @@ def live_node_status_router(
     authenticate: Callable[..., Awaitable[None] | None],
     call_host: Callable[[str, dict[str, object]], Awaitable[Response]],
 ) -> APIRouter:
-    router = APIRouter(prefix="/api/node/status", dependencies=[Depends(authenticate)])
+    router = APIRouter(prefix="/api/status", dependencies=[Depends(authenticate)])
 
     @router.get("/live")
     async def status(request: Request) -> Response:

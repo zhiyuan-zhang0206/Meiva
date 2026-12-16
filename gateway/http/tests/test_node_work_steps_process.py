@@ -24,7 +24,7 @@ from gateway.http.tests.node_operator_fixture import configure_operator_relay, o
 
 _OBJECT = TypeAdapter(dict[str, JsonValue])
 _ROWS = TypeAdapter(list[dict[str, JsonValue]])
-_AGENT = f"/api/node/agents/{AGENT}"
+_AGENT = f"/api/agents/{AGENT}"
 _TIMELINE = f"{_AGENT}/timeline?generation=0"
 
 
@@ -291,5 +291,5 @@ async def test_work_steps_use_scoped_sse_and_survive_owner_restart(
             assert _rows(await get_when(client, f"{ingress}{_TIMELINE}", settled)) == before
             assert (await client.get(f"{ingress}{_AGENT}/timeline?generation=1")).status_code == 409
             assert (
-                await client.get(f"{ingress}/api/node/agents/{OTHER_AGENT}/timeline?generation=0")
+                await client.get(f"{ingress}/api/agents/{OTHER_AGENT}/timeline?generation=0")
             ).status_code == 404

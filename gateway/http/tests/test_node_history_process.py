@@ -45,7 +45,7 @@ from gateway.http.tests.node_fixture import (
     start_host,
 )
 
-_AGENT_ROUTE = f"/api/node/agents/{AGENT}"
+_AGENT_ROUTE = f"/api/agents/{AGENT}"
 _RECEIPT = TypeAdapter(dict[str, object])
 _PUBLICATION_FACTS = TypeAdapter(list[tuple[str, str]])
 _OLD_REPLY = "A verified provider reply"
@@ -295,7 +295,7 @@ async def test_node_import_history_requires_proof_and_local_ownership(
             timeout=10,
         ) as web,
     ):
-        roster = await get_when(web, "/api/node/agents", lambda reply: reply.status_code == 200)
+        roster = await get_when(web, "/api/agents", lambda reply: reply.status_code == 200)
         assert _RECEIPT.validate_json(roster.content) == {
             "agents": [],
             "archived_agents": [str(AGENT)],
@@ -304,7 +304,7 @@ async def test_node_import_history_requires_proof_and_local_ownership(
         assert (
             await web.get(history, headers={"Authorization": f"Bearer {OWNER_TOKEN}"})
         ).status_code == 401
-        assert (await web.get(f"/api/node/agents/{OTHER_AGENT}/history")).status_code == 404
+        assert (await web.get(f"/api/agents/{OTHER_AGENT}/history")).status_code == 404
         assert (await web.get(f"{_AGENT_ROUTE}/timeline")).status_code == 404
         _ = receipt.write_bytes(proof + b" ")
         assert (await web.get(history)).status_code == 503
@@ -315,7 +315,7 @@ async def test_node_import_history_requires_proof_and_local_ownership(
 
         saved = database.rename(database.with_suffix(".saved"))
         try:
-            roster = await web.get("/api/node/agents")
+            roster = await web.get("/api/agents")
             assert roster.status_code == 200
             assert _RECEIPT.validate_json(roster.content) == {"agents": []}
             assert not database.exists()
@@ -331,7 +331,7 @@ async def test_node_import_history_requires_proof_and_local_ownership(
                 chain=[origin, signed_handoff(origin, "air")],
             )
         assert (await web.get(history)).status_code == 503
-        roster = await web.get("/api/node/agents")
+        roster = await web.get("/api/agents")
         assert roster.status_code == 200
         assert _RECEIPT.validate_json(roster.content) == {"agents": []}
 
@@ -449,7 +449,7 @@ async def test_blocked_import_has_independent_read_only_history(
 
 
 async def _assert_blocked_execution(web: httpx.AsyncClient) -> None:
-    roster = await get_when(web, "/api/node/agents", lambda reply: reply.status_code == 200)
+    roster = await get_when(web, "/api/agents", lambda reply: reply.status_code == 200)
     assert _RECEIPT.validate_json(roster.content) == {
         "agents": [],
         "archived_agents": [str(AGENT)],

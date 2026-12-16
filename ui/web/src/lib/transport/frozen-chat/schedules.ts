@@ -9,7 +9,7 @@ import type {
 import type { NodeSchedulesClient } from "../gateway/api-factory";
 import { ApiError } from "../gateway/plans";
 
-const SCHEDULES = "/api/node/schedules";
+const SCHEDULES = "/api/schedules";
 
 function invalid(): never {
   throw new ApiError(502, "The node returned invalid Schedules data.");

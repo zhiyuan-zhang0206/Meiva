@@ -96,14 +96,14 @@ async def _next_event(lines: AsyncIterator[str], target: str) -> str:
 async def _verify_sse_stream(client: httpx.AsyncClient, browser_port: int) -> None:
     async with client.stream(
         "GET",
-        f"http://127.0.0.1:{browser_port}/api/node/agents/{AGENT}/stream?generation=0",
+        f"http://127.0.0.1:{browser_port}/api/agents/{AGENT}/stream?generation=0",
         timeout=10.0,
     ) as stream:
         assert stream.status_code == 200
         lines = stream.aiter_lines()
         assert await _next_event(lines, "reset") == "reset"
         send = await client.post(
-            f"http://127.0.0.1:{browser_port}/api/node/agents/{AGENT}/inbox?generation=0",
+            f"http://127.0.0.1:{browser_port}/api/agents/{AGENT}/inbox?generation=0",
             headers={"Origin": _BROWSER_ORIGIN},
             json={"operation_key": operator_key("consolidated-sse"), "content": "hello"},
         )
@@ -131,11 +131,11 @@ async def test_single_process_agent_host_serves_browser_http_sse_and_persists_se
             assert health.status_code == 200
             _ = await get_when(
                 client,
-                f"http://127.0.0.1:{browser_port}/api/node/auth/check",
+                f"http://127.0.0.1:{browser_port}/api/auth/check",
                 lambda r: r.status_code == 200,
             )
             login = await client.post(
-                f"http://127.0.0.1:{browser_port}/api/node/auth/login",
+                f"http://127.0.0.1:{browser_port}/api/auth/login",
                 headers={
                     "Origin": _BROWSER_ORIGIN,
                     "Authorization": f"Bearer {GATEWAY_TOKEN}",
@@ -143,7 +143,7 @@ async def test_single_process_agent_host_serves_browser_http_sse_and_persists_se
             )
             assert login.status_code == 200
             assert stat.S_IMODE(session_db.stat().st_mode) == 0o600
-            roster = await client.get(f"http://127.0.0.1:{browser_port}/api/node/chat/live/agents")
+            roster = await client.get(f"http://127.0.0.1:{browser_port}/api/chat/live/agents")
             assert roster.status_code == 200
             agents = _VALUES.validate_json(roster.content)["agents"]
             assert isinstance(agents, list)
@@ -153,11 +153,11 @@ async def test_single_process_agent_host_serves_browser_http_sse_and_persists_se
         async with serve_fixture(home, "agent-host-2.log", start):
             check = await get_when(
                 client,
-                f"http://127.0.0.1:{browser_port}/api/node/auth/check",
+                f"http://127.0.0.1:{browser_port}/api/auth/check",
                 lambda r: r.status_code == 200,
             )
             assert check.json() == {"authenticated": True}
             roster_after = await client.get(
-                f"http://127.0.0.1:{browser_port}/api/node/chat/live/agents",
+                f"http://127.0.0.1:{browser_port}/api/chat/live/agents",
             )
             assert roster_after.status_code == 200

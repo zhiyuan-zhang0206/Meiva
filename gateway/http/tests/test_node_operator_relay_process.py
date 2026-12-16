@@ -29,11 +29,11 @@ from gateway.http.tests.node_fixture import (
 )
 from gateway.http.tests.node_operator_fixture import configure_operator_relay, operator_grant
 
-_AGENT_ROUTE = f"/api/node/agents/{AGENT}"
+_AGENT_ROUTE = f"/api/agents/{AGENT}"
 _VALUES: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 _ROWS: TypeAdapter[list[dict[str, JsonValue]]] = TypeAdapter(list[dict[str, JsonValue]])
 _LOST_KEY = operator_key("operator-relay-lost-ack")
-_LIVE_AGENTS = "/api/node/chat/live/agents"
+_LIVE_AGENTS = "/api/chat/live/agents"
 _LIVE_TARGET = _AGENT_ROUTE
 
 
@@ -128,7 +128,7 @@ async def _verify_default_off(source: Path, origin: Path, client: httpx.AsyncCli
     inactive = source / "operator-disabled.json"
     _ = inactive.write_text(json.dumps(config))
     async with serve_fixture(source, "disabled.log", partial(start_host, source, inactive)):
-        _ = await get_when(client, "/api/node/agents", lambda r: r.status_code == 200)
+        _ = await get_when(client, "/api/agents", lambda r: r.status_code == 200)
         assert (await _send(client, "not-granted", "must be refused")).status_code == 404
         assert (await client.get(_LIVE_AGENTS)).json() == {"agents": []}
         assert (await _scoped_send(client, "no-scope", "must be refused")).status_code == 404
@@ -249,7 +249,7 @@ async def test_operator_relay_real_nodes_drop_ack_cold_retry_and_cancel(
     ):
         await _verify_default_off(source, origin, client)
         async with serve_fixture(source, "ingress.log", ingress):
-            _ = await get_when(client, "/api/node/agents", lambda r: r.status_code == 200)
+            _ = await get_when(client, "/api/agents", lambda r: r.status_code == 200)
             assert (await _send(client, "offline-before-start", "not delivered")).status_code == 503
             assert (await client.get(timeline)).status_code == 503
             assert (await client.get(_LIVE_AGENTS)).json() == {
@@ -311,9 +311,9 @@ async def test_operator_live_agents_requires_a_local_grant_and_reports_each_acti
             stop=False,
             alias="42" if legacy_aliases else None,
         )
-        assert (await client.get("/api/node/chat/agents")).status_code == 404
+        assert (await client.get("/api/chat/agents")).status_code == 404
         if not legacy_aliases:
-            assert (await client.get("/api/node/agents/aliases/42")).status_code == 404
+            assert (await client.get("/api/agents/aliases/42")).status_code == 404
         assert (await client.get(f"{_LIVE_TARGET}/timeline?generation=1")).status_code == 409
         assert (
             await _scoped_send(client, operator_key("stale-scope"), "must be refused", generation=1)
@@ -489,7 +489,7 @@ async def _authorize_live_chat(client: httpx.AsyncClient, ingress: str, watch: s
     )
     assert (await client.get(f"{ingress}{_AGENT_ROUTE}/stream?generation=1")).status_code == 409
     assert (
-        await client.get(f"{ingress}/api/node/agents/{OTHER_AGENT}/stream?generation=0")
+        await client.get(f"{ingress}/api/agents/{OTHER_AGENT}/stream?generation=0")
     ).status_code == 404
 
 
@@ -556,13 +556,13 @@ async def test_workspace_documents_use_the_exact_signed_grant_on_both_nodes(
         ) as client,
     ):
         async with serve_fixture(source, "ingress.log", ingress):
-            _ = await get_when(client, "/api/node/agents", lambda r: r.status_code == 200)
+            _ = await get_when(client, "/api/agents", lambda r: r.status_code == 200)
             assert (await client.get(document)).status_code == 503
         config = _VALUES.validate_json(origin.read_bytes())
         config["operator_peer_grants"] = [operator_grant("air", ["timeline"])]
         _ = origin.write_bytes(_VALUES.dump_json(config))
         async with serve_fixture(source, "ingress.log", ingress):
-            _ = await get_when(client, "/api/node/agents", lambda r: r.status_code == 200)
+            _ = await get_when(client, "/api/agents", lambda r: r.status_code == 200)
             assert (await client.get(document)).status_code == 403
         config["operator_peer_grants"] = [operator_grant("air", granted)]
         _ = origin.write_bytes(_VALUES.dump_json(config))

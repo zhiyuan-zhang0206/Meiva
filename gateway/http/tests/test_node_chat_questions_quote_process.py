@@ -29,7 +29,7 @@ from .test_node_operator_relay_process import (
     timeline_rows,
 )
 
-_TARGET = f"/api/node/agents/{AGENT}"
+_TARGET = f"/api/agents/{AGENT}"
 _GENERATION = {"generation": "0"}
 _HISTORY = "7" * 64
 _OBJECT = TypeAdapter(dict[str, JsonValue])
@@ -162,7 +162,7 @@ async def _assert_question_scope(client: httpx.AsyncClient, database: Path) -> N
     assert (await client.get(f"{_TARGET}/questions", params=_GENERATION)).json() == {"open": []}
     assert (await client.get(f"{_TARGET}/questions", params={"generation": 1})).status_code == 409
     assert (
-        await client.get(f"/api/node/agents/{OTHER_AGENT}/questions", params=_GENERATION)
+        await client.get(f"/api/agents/{OTHER_AGENT}/questions", params=_GENERATION)
     ).status_code == 404
     assert (
         await client.get(
@@ -412,7 +412,7 @@ async def _assert_quote_with_unavailable_body(
     public_row = next(row for row in timeline_rows(page) if row["inbox_id"] == published)
     assert public_row["reply_unavailable"] is True and public_row["reply"] is None
     if interrupt == "harness_switch":
-        roster = await client.get("/api/node/chat/live/agents")
+        roster = await client.get("/api/chat/live/agents")
         [current] = _ROWS.validate_python(_OBJECT.validate_json(roster.content)["agents"])
         assert current["harness"] == "codex"
     reference = {

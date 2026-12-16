@@ -7,13 +7,13 @@ export function nodeSessionFetch(next: HttpTransport["fetch"], password = "fixtu
   return async (path, init) => {
     const headers = new Headers(init.headers);
     if (headers.get("X-Meiva-Browser-Origin") !== nodeBrowserOrigin()) throw new Error("Missing test origin");
-    if (path === "/api/node/auth/check") return Response.json({ authenticated: active });
-    if (path === "/api/node/auth/login") {
+    if (path === "/api/auth/check") return Response.json({ authenticated: active });
+    if (path === "/api/auth/login") {
       if (headers.get("Authorization") !== `Bearer ${password}`) return new Response(null, { status: 401 });
       active = true;
       return Response.json({ ok: true });
     }
-    if (path === "/api/node/auth/logout") {
+    if (path === "/api/auth/logout") {
       active = false;
       return Response.json({ ok: true });
     }

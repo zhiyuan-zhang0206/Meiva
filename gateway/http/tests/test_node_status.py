@@ -78,7 +78,7 @@ async def test_node_status_reads_the_live_fleet_without_archive_or_agents(tmp_pa
         local, "mini", owner_port, owner_peer, {"air": f"http://127.0.0.1:{remote_peer}"}
     )
     remote_config = _owner_profile(remote, "air", remote_port, remote_peer, {})
-    route = "/api/node/status/live"
+    route = "/api/status/live"
     async with (
         serve_fixture(local, "owner.log", partial(start_host, local, local_config)),
         serve_fixture(
@@ -110,7 +110,7 @@ async def test_node_status_reads_the_live_fleet_without_archive_or_agents(tmp_pa
         }
         assert (await client.get(route + "?node=other")).status_code == 400
         assert (await client.post(route)).status_code == 405
-        assert (await client.get("/api/node/chat/agents")).status_code == 404
+        assert (await client.get("/api/chat/agents")).status_code == 404
 
 
 def _quota_config(config: Path, entries: tuple[tuple[str, str], ...]) -> None:
@@ -174,7 +174,7 @@ async def test_subscription_balances_follow_signed_owners_without_agent_history(
         air / "subscription-balances" / "antigravity-two.json",
         wrong_owner.model_dump_json().encode(),
     )
-    route = "/api/node/status/balances"
+    route = "/api/status/balances"
     async with (
         serve_fixture(mini, "owner.log", partial(start_host, mini, mc)),
         serve_fixture(air, "owner.log", partial(start_host, air, ac)),
@@ -214,9 +214,7 @@ async def test_cluster_usage_and_replicated_balances_sync_via_host_db(tmp_path: 
             trust_env=False,
         ) as client,
     ):
-        probe = await get_when(
-            client, "/api/node/status/usage?hours=1", lambda r: r.status_code == 200
-        )
+        probe = await get_when(client, "/api/status/usage?hours=1", lambda r: r.status_code == 200)
         now = LiveHostUsage.model_validate_json(probe.content).as_of
         hour_str = hour_utc_str(now)
         now_str = format_utc_us(now)
@@ -262,7 +260,7 @@ async def test_cluster_usage_and_replicated_balances_sync_via_host_db(tmp_path: 
         async with serve_fixture(mini, "owner.log", partial(start_host, mini, mc)):
             usage_reply = await get_when(
                 client,
-                "/api/node/status/usage?hours=1",
+                "/api/status/usage?hours=1",
                 lambda r: (
                     r.status_code == 200
                     and LiveHostUsage.model_validate_json(r.content).tokens is not None
@@ -280,7 +278,7 @@ async def test_cluster_usage_and_replicated_balances_sync_via_host_db(tmp_path: 
 
             bal_reply = await get_when(
                 client,
-                "/api/node/status/balances",
+                "/api/status/balances",
                 lambda r: (
                     r.status_code == 200
                     and any(
@@ -310,10 +308,10 @@ async def test_attention_focus_ingests_and_replicates_to_peer_live_usage(tmp_pat
         serve_fixture(air, "gateway.log", partial(start_gateway, air, air_gateway, air_port)),
         httpx.AsyncClient(trust_env=False) as client,
     ):
-        mini_focus = f"http://127.0.0.1:{mini_gateway}/api/node/attention/focus"
+        mini_focus = f"http://127.0.0.1:{mini_gateway}/api/attention/focus"
         unauth = await get_when(
             client,
-            f"http://127.0.0.1:{mini_gateway}/api/node/status/live",
+            f"http://127.0.0.1:{mini_gateway}/api/status/live",
             lambda r: r.status_code == 401,
         )
         assert unauth.status_code == 401
@@ -324,12 +322,12 @@ async def test_attention_focus_ingests_and_replicates_to_peer_live_usage(tmp_pat
         client.headers["Authorization"] = f"Bearer {GATEWAY_TOKEN}"
         _ = await get_when(
             client,
-            f"http://127.0.0.1:{mini_gateway}/api/node/status/usage?hours=1",
+            f"http://127.0.0.1:{mini_gateway}/api/status/usage?hours=1",
             lambda r: r.status_code == 200,
         )
         _ = await get_when(
             client,
-            f"http://127.0.0.1:{air_gateway}/api/node/status/usage?hours=1",
+            f"http://127.0.0.1:{air_gateway}/api/status/usage?hours=1",
             lambda r: r.status_code == 200,
         )
         first = await client.post(mini_focus, json={"client_id": "tab-1", "agent_id": 10})
@@ -349,7 +347,7 @@ async def test_attention_focus_ingests_and_replicates_to_peer_live_usage(tmp_pat
 
         air_usage = await get_when(
             client,
-            f"http://127.0.0.1:{air_gateway}/api/node/status/usage?hours=1",
+            f"http://127.0.0.1:{air_gateway}/api/status/usage?hours=1",
             _has_synced_attention,
         )
         parsed = LiveHostUsage.model_validate_json(air_usage.content)

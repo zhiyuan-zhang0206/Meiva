@@ -46,18 +46,27 @@ def _proxy_rules() -> Iterator[tuple[str, str, str]]:
 @pytest.mark.parametrize(
     "method,path",
     [
-        ("GET", "/api/node/agents"),
-        ("GET", "/api/node/commands"),
-        ("GET", "/api/node/agents/aliases/405"),
-        ("GET", "/api/node/chat/live/agents"),
-        ("GET", "/api/node/status/live"),
-        ("GET", "/api/node/status/usage"),
-        ("GET", "/api/node/status/balances"),
-        ("GET", "/api/node/auth/check"),
-        ("POST", "/api/node/auth/login"),
-        ("POST", "/api/node/auth/logout"),
+        ("GET", "/api/agents"),
+        ("GET", "/api/commands"),
+        ("GET", "/api/agents/aliases/405"),
+        ("GET", "/api/chat/live/agents"),
+        ("GET", "/api/status/live"),
+        ("GET", "/api/status/usage"),
+        ("GET", "/api/status/balances"),
+        ("GET", "/api/auth/check"),
+        ("POST", "/api/auth/login"),
+        ("POST", "/api/auth/logout"),
+        ("GET", "/api/schedules"),
+        ("GET", "/api/schedules/item"),
+        ("GET", "/api/schedules/runs"),
+        ("GET", "/api/schedules/logs"),
+        ("POST", "/api/schedules/start"),
+        ("POST", "/api/schedules/stop"),
+        ("POST", "/api/schedules/run-now"),
+        ("POST", "/api/schedules/delete"),
+        ("POST", "/api/attention/focus"),
         *[
-            ("GET", f"/api/node/agents/{_AGENT}/{route}")
+            ("GET", f"/api/agents/{_AGENT}/{route}")
             for route in (
                 "timeline",
                 "stream",
@@ -65,6 +74,8 @@ def _proxy_rules() -> Iterator[tuple[str, str, str]]:
                 "workspace/to-user",
                 "questions",
                 "commands",
+                "steps",
+                "activity",
                 "files/list",
                 "files/content",
                 "files/raw",
@@ -72,7 +83,7 @@ def _proxy_rules() -> Iterator[tuple[str, str, str]]:
             )
         ],
         *[
-            ("POST", f"/api/node/agents/{_AGENT}/{route}")
+            ("POST", f"/api/agents/{_AGENT}/{route}")
             for route in (
                 "inbox",
                 "turns/1/cancel",
@@ -95,15 +106,15 @@ def test_active_node_routes_proxy_directly(method: str, path: str) -> None:
 @pytest.mark.parametrize(
     "path",
     [
-        f"/api/node/agents/{_AGENT}/files/invalid",
-        f"/api/node/agents/{_AGENT}/questions/extra",
-        f"/api/node/agents/{_AGENT}/attachments/{_AGENT}",
-        f"/api/node/agents/{_ATTACHMENT}/questions",
-        f"/api/node/agents/{_AGENT.upper()}/questions",
-        f"/api/node/agents/{_AGENT.replace('-adda', '-7dda')}/questions",
-        "/api/node/agents/405/questions",
-        "/api/node/agents/aliases/0",
-        "/api/node/auth/unknown",
+        f"/api/agents/{_AGENT}/files/invalid",
+        f"/api/agents/{_AGENT}/questions/extra",
+        f"/api/agents/{_AGENT}/attachments/{_AGENT}",
+        f"/api/agents/{_ATTACHMENT}/questions",
+        f"/api/agents/{_AGENT.upper()}/questions",
+        f"/api/agents/{_AGENT.replace('-adda', '-7dda')}/questions",
+        "/api/agents/405/questions",
+        "/api/agents/aliases/0",
+        "/api/auth/unknown",
     ],
 )
 def test_invalid_node_paths_are_not_proxied(path: str) -> None:

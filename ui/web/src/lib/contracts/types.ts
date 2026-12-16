@@ -363,7 +363,7 @@ export type DeliveredUploadAcceptance = Schemas["Acceptance"];
 export type DeliveredUploadStatus = Schemas["DeliveryStatus"];
 export type TimelineUploadFile = Schemas["TimelineUploadFile"];
 
-// --- Schedules (GET /api/schedules & /api/node/schedules) ---
+// --- Schedules (GET /api/schedules) ---
 
 export type NodeScheduleScope = Schemas["HostScheduleScope"];
 export type NodeScheduleTarget = Schemas["HostScheduleTarget"];

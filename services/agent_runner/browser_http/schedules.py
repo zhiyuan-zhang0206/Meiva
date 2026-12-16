@@ -49,7 +49,7 @@ def node_schedules_router(
     authenticate: Callable[..., Awaitable[None] | None],
     call_host: _CallHost,
 ) -> APIRouter:
-    router = APIRouter(prefix="/api/node/schedules", dependencies=[Depends(authenticate)])
+    router = APIRouter(prefix="/api/schedules", dependencies=[Depends(authenticate)])
 
     @router.get("")
     async def list_schedules(request: Request) -> Response:
