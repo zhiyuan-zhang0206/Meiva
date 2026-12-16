@@ -484,3 +484,93 @@ async def _assert_reopened_session(
     assert datetime.fromisoformat(legacy.reply_created_at).utcoffset() == UTC.utcoffset(None)
     assert await new_executor.replay_input_timestamp(AGENT, legacy.turn) == "2026-12-12T00:00:00Z"
     assert reopened.read_input_timestamp(AGENT, previous, "unbound") is None
+
+
+async def test_startup_recovery_retires_stale_provider_writer_and_admits_next_turn(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    writes, config = _configured(home)
+    first_req = InboundRequest(
+        AGENT, 0, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey("crashed"), "chat", "first"
+    )
+    second_req = InboundRequest(
+        AGENT, 0, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey("follow-up"), "chat", "next"
+    )
+    first = writes.accept(first_req).receipt
+    _ = writes.accept(second_req).receipt
+
+    async def crash_mid_turn(turn: HostTurnInput) -> HostTurnResult:
+        HostAgyBackground(writes, system_clock().now, {AGENT: home}).reserve(
+            AGENT, 0, uuid5(AGENT, turn.inbound.receipt.inbox_operation_id)
+        )
+        with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+            assert provider_writer_pending(conn)
+            assert holds_provider_writer(
+                conn, writer=uuid5(AGENT, turn.inbound.receipt.inbox_operation_id), generation=0
+            )
+        raise asyncio.CancelledError
+
+    crashed_turns = HostTurnExecutor(writes, crash_mid_turn, system_clock().now)
+    with pytest.raises(asyncio.CancelledError):
+        _ = await crashed_turns.run_next(AGENT)
+
+    # Simulate daemon restart: turns.recover marks RUNNING -> RECONCILIATION_REQUIRED,
+    # and recover_startup retires the dead-process writable host_provider_writer.
+    _ = (home / "reply-blocks.json").write_text(
+        json.dumps([f"{HIDE_FROM_USER}\nprivate", f"{DISPLAY_TO_USER}\nreply 1: next"])
+    )
+    restarted = HostHarnessAdapter(
+        {AGENT: config},
+        writes,
+        clock=system_clock(),
+        background=HostAgyBackground(writes, system_clock().now, {AGENT: home}),
+    )
+    executor = HostTurnExecutor(
+        writes, restarted.run_turn, system_clock().now, restarted.read_reply
+    )
+    recovered = executor.recover(AGENT)
+    assert recovered is not None and recovered.status is HostTurnStatus.RECONCILIATION_REQUIRED
+    assert recovered.failure_reason is HostTurnFailure.DAEMON_RESTART
+    assert restarted.recover_startup(AGENT) is True
+    assert restarted.recover_startup(AGENT) is False
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert not provider_writer_pending(conn)
+
+    # Unstick the Antigravity turn cleanly, then verify the queued turn admits without ProviderWriterOccupiedError.
+    settled, session_id = await restarted.reconcile_agy_turn(
+        AGENT,
+        first.inbox_id,
+        generation=0,
+        operator=f"operator:{CLUSTER}",
+        decided_at=datetime(2026, 12, 16, tzinfo=UTC),
+    )
+    assert settled.status is HostTurnStatus.FAILED
+    assert settled.failure_reason is HostTurnFailure.INTERRUPTED
+    assert session_id == "unconfirmed"
+    executor.record_external_settlement(AGENT, settled)
+
+    async with restarted.resident_scope():
+        admitted = await executor.run_next(AGENT)
+    assert admitted is not None and admitted.inbox_id == 2
+    assert admitted.status is HostTurnStatus.COMPLETED
+    assert admitted.result is not None
+    assert await restarted.read_reply(AGENT, admitted.result) == "reply 1: next"
+
+
+def test_startup_recovery_preserves_frozen_transfer_writer_fence(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    writes, config = _configured(home)
+    HostAgyBackground(writes, system_clock().now, {AGENT: home}).reserve(
+        AGENT, 0, uuid5(AGENT, "before-handoff")
+    )
+    writes.freeze_for_transfer(AGENT)
+    restarted = HostHarnessAdapter(
+        {AGENT: config},
+        writes,
+        clock=system_clock(),
+        background=HostAgyBackground(writes, system_clock().now, {AGENT: home}),
+    )
+    assert restarted.recover_startup(AGENT) is False
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert provider_writer_pending(conn)

@@ -5,6 +5,7 @@ import base64
 from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
@@ -48,6 +49,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostProviderStatus,
     HostTurnInput,
     HostTurnNotSubmittedError,
+    HostTurnRecord,
     HostTurnResult,
 )
 from services.agent_runner.agent_host.invocation.provider.agy_background_record import (
@@ -90,6 +92,13 @@ from services.agent_runner.agent_host.invocation.provider.reply_stream import (
 from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 
 from .host_agy_background import HostAgyBackground
+from .host_turn_interruption import (
+    AgyTurnInterruption,
+    agy_isolation_digest,
+    dry_run_unknown_agy_turn,
+    interrupt_unknown_agy_turn,
+    prepare_agy_interruption,
+)
 from .reply import public_reply, public_reply_blocks
 
 # meiva:link base/lm/harness/docs/owner-turn.md
@@ -477,6 +486,58 @@ class HostHarnessAdapter:
                 await self.retire(agent)
             except (OSError, ValueError, RuntimeError):
                 logger.opt(exception=True).warning("Could not retire Antigravity provider writer")
+
+    def recover_startup(self, agent: UUID) -> bool:
+        config = self._configs.get(agent)
+        if config is None or config.harness is not Harness.ANTIGRAVITY or agent in self._residents:
+            return False
+        background = self._background or HostAgyBackground(self._writes, self._clock.now, {})
+        return background.retire_stale_writer(agent)
+
+    async def reconcile_agy_turn(
+        self,
+        agent: UUID,
+        inbox_id: int,
+        *,
+        generation: int,
+        operator: str,
+        decided_at: datetime,
+        session_id: str | None = None,
+        dry_run: bool = False,
+    ) -> tuple[HostTurnRecord, str]:
+        config = self._configs[agent]
+        if config.harness is not Harness.ANTIGRAVITY:
+            raise ValueError("Antigravity interruption requires an Antigravity agent")
+        interruption, resolved_session = await asyncio.to_thread(
+            prepare_agy_interruption,
+            self._writes,
+            agent,
+            inbox_id,
+            generation=generation,
+            operator=operator,
+            decided_at=decided_at,
+            session_id=session_id,
+        )
+        if not dry_run and agent in self._residents:
+            await self.retire(agent)
+
+        def verify_isolation(request: AgyTurnInterruption) -> str:
+            if not dry_run and agent in self._residents:
+                raise ValueError("Antigravity resident is still active in this process")
+            return agy_isolation_digest(
+                request.agent,
+                request.generation,
+                request.writer,
+                request.writer_inbox_id,
+                request.inbox_id,
+                request.operation_id,
+            )
+
+        run = dry_run_unknown_agy_turn if dry_run else interrupt_unknown_agy_turn
+        settled = await asyncio.to_thread(
+            run, self._writes, interruption, verify_isolation=verify_isolation
+        )
+        return settled, resolved_session
 
     def prove_reconciliation(
         self, agent: UUID, session_id: str, provider_turn_id: str | None, input_key: str

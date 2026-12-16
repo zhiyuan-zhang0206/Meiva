@@ -97,7 +97,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         self._opening = AgyOpening(transport_factory, self._home, count_prefix)
         self._closing = SessionCleanup()
         self._transport: AgyTransport | None = None
-        self._transport_failed = self._recycle_when_idle = False
+        self._transport_failed = self._recycle_when_idle = self._resume_projection = False
         self._retirement: asyncio.Task[None] | None = None
         self._retirement_error: Exception | None = None
         self._prompt_turn: PromptTurn | None = None
@@ -331,7 +331,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             )
             if self._projection is None:
                 required = self._resume_projection or self._subagents.has_children(self._session_id)
-                self._projection = OutputProjection(turn.transcript_offset, fences_replay=required)
+                self._projection = OutputProjection(turn.transcript_offset, fences_replay=True)
                 turn.requires_output_attribution = required or turn.capture_record_projection
             elif self._resume_projection:
                 self._projection.fences_replay = True
@@ -665,7 +665,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         if self._projection is not None:
             turn.close_projection(self._projection, rows)
         elif self._background.has_detached:
-            self._projection = OutputProjection(len(rows))
+            self._projection = OutputProjection(len(rows), fences_replay=True)
         self._complete(ticket)
         turn.finished.set()
         self._recycle_idle_peer()

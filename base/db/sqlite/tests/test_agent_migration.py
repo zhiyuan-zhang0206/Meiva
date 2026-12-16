@@ -10,6 +10,7 @@ from base.db.sqlite.agent_migration import (
     agent_db_needs_host_migration,
     ensure_agent_db_migrated,
     migrate_agent_db,
+    migrate_host_db_legacy_owner_schema,
 )
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.boundary.untyped import object_sequence
@@ -587,3 +588,93 @@ def test_agent_db_migration_does_not_mutate_clean_host_db(tmp_path: Path) -> Non
         assert not agent_db_needs_host_migration(conn)
     assert not ensure_agent_db_migrated(db_path, darwin=False, timeout_s=5.0)
     assert sha256(db_path.read_bytes()).hexdigest() == before
+
+
+def test_host_db_legacy_schedule_schema_migration(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "legacy-host.db"
+    with write_transaction(db_path, darwin=False, timeout_s=5.0) as conn:
+        # domain-owner-ok: sqlite migration from legacy owner schema
+        _ = conn.executescript(
+            """
+            CREATE TABLE owner_agent_number_head (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                namespace TEXT NOT NULL,
+                next_ordinal INTEGER NOT NULL CHECK (next_ordinal >= 0)
+            ) STRICT;
+            CREATE TABLE owner_schedule_definitions (
+                schedule_id INTEGER PRIMARY KEY CHECK (schedule_id > 0),
+                definition_json TEXT NOT NULL
+            ) STRICT;
+            CREATE TABLE owner_schedule_read_scope (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                owner_agent_id INTEGER NOT NULL,
+                revision INTEGER NOT NULL CHECK (revision >= 0)
+            ) STRICT;
+            CREATE TABLE owner_schedule_read_entries (
+                schedule_id INTEGER PRIMARY KEY,
+                payload TEXT NOT NULL
+            ) STRICT;
+            CREATE TABLE owner_schedule_read_runtime (
+                schedule_id INTEGER PRIMARY KEY,
+                payload TEXT NOT NULL
+            ) STRICT;
+            CREATE TABLE schedule_occurrences (
+                schedule_id TEXT NOT NULL,
+                nominal_fire_at TEXT NOT NULL,
+                state TEXT NOT NULL,
+                owner_generation INTEGER NOT NULL CHECK (owner_generation >= 0),
+                PRIMARY KEY (schedule_id, nominal_fire_at)
+            ) STRICT, WITHOUT ROWID;
+            CREATE TABLE schedule_wake_intents (
+                schedule_id TEXT NOT NULL,
+                nominal_fire_at TEXT NOT NULL,
+                owner_generation INTEGER NOT NULL CHECK (owner_generation >= 0),
+                approval_digest TEXT NOT NULL,
+                PRIMARY KEY (schedule_id, nominal_fire_at)
+            ) STRICT, WITHOUT ROWID;
+            INSERT INTO owner_agent_number_head VALUES (1, 'ns-1', 3);
+            INSERT INTO owner_schedule_definitions VALUES (7, '{"kind":"cron"}');
+            INSERT INTO owner_schedule_read_scope VALUES (1, 405, 1);
+            INSERT INTO owner_schedule_read_entries VALUES (7, '{"id":7}');
+            INSERT INTO owner_schedule_read_runtime VALUES (7, '{"running":false}');
+            INSERT INTO schedule_occurrences VALUES ('7', '2026-12-16T00:00:00Z', 'queued', 0);
+            INSERT INTO schedule_wake_intents VALUES ('7', '2026-12-16T00:00:00Z', 0, 'dig-1');
+            """
+        )
+        for prefix in (
+            "owner_schedule_definitions",  # domain-owner-ok: sqlite migration from legacy owner schema
+            "schedule_occurrences",
+            "owner_schedule_read_entries",  # domain-owner-ok: sqlite migration from legacy owner schema
+            "owner_schedule_read_runtime",  # domain-owner-ok: sqlite migration from legacy owner schema
+        ):
+            for event in ("INSERT", "UPDATE", "DELETE"):
+                # domain-owner-ok: sqlite migration from legacy owner schema
+                _ = conn.execute(
+                    f"""
+                    CREATE TRIGGER {prefix}_revision_{event.lower()}
+                    AFTER {event} ON {prefix}
+                    BEGIN
+                      UPDATE owner_schedule_read_scope SET revision=revision+1 WHERE singleton=1;
+                    END
+                    """  # noqa: S608
+                )
+
+    with write_transaction(db_path, darwin=False, timeout_s=5.0) as conn:
+        assert migrate_host_db_legacy_owner_schema(conn)
+        assert not migrate_host_db_legacy_owner_schema(conn)
+
+    with write_transaction(db_path, darwin=False, timeout_s=5.0) as conn:
+        assert not migrate_host_db_legacy_owner_schema(conn)
+        _assert_triggers(conn)
+        _ = conn.execute('UPDATE host_schedule_read_entries SET payload = \'{"id":7,"v":2}\'')
+        _ = conn.execute("UPDATE schedule_occurrences SET state = 'done'")
+        assert conn.execute(
+            "SELECT host_agent_id, revision FROM host_schedule_read_scope"
+        ).fetchone() == (
+            405,
+            3,
+        )
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]

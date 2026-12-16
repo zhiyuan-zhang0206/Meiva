@@ -390,17 +390,17 @@ class HostTurnExecutor:
                 if result.harness == "meiva":
                     raise ValueError("Native completion must commit with its checkpoint")
                 terminal = replace(
-                    current,
-                    status=HostTurnStatus.COMPLETED,
-                    result=result,
-                    failure_reason=None,
+                    current, status=HostTurnStatus.COMPLETED, result=result, failure_reason=None
                 )
             settled = finish_steered_group(conn, current, terminal, self._finish)
+        self.record_external_settlement(agent, settled)
+        return settled
+
+    def record_external_settlement(self, agent: UUID, settled: HostTurnRecord) -> None:
         if self.observe_activity is not None:
             self.observe_activity(agent, settled)
         self.writes.waker.wake(agent)
         self._notify_timeline(agent, settled.generation)
-        return settled
 
     def read(self, agent: UUID, inbox_id: int) -> HostTurnRecord | None:
         if type(inbox_id) is not int or not 0 < inbox_id <= MAX_SEQ:

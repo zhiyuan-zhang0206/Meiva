@@ -2,7 +2,7 @@ exports = ["host_agy_background.py", "host_harness.py", "host_turn_interruption.
 
 [uses]
 "host_agy_background.py" = ["reply.py"]
-"host_harness.py" = ["host_agy_background.py", "reply.py"]
+"host_harness.py" = ["host_agy_background.py", "host_turn_interruption.py", "reply.py"]
 
 [purity]
 "__init__.py" = "strict"

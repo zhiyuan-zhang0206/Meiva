@@ -10,6 +10,14 @@ from base.host.boundary.untyped import object_of, object_sequence
 AGENT_HOST_SCHEMA_VERSION: Final[int] = 1
 
 # domain-owner-ok: sqlite migration from legacy owner schema
+_HOST_SCHEDULE_TABLE_RENAMES: Final[tuple[tuple[str, str], ...]] = (
+    ("owner_schedule_definitions", "host_schedule_definitions"),
+    ("owner_schedule_read_scope", "host_schedule_read_scope"),
+    ("owner_schedule_read_entries", "host_schedule_read_entries"),
+    ("owner_schedule_read_runtime", "host_schedule_read_runtime"),
+)
+
+# domain-owner-ok: sqlite migration from legacy owner schema
 _AGENT_TABLE_RENAMES: Final[tuple[tuple[str, str], ...]] = (
     ("owner_inbox", "host_inbox"),
     ("owner_inbox_received", "host_inbox_received"),
@@ -20,10 +28,7 @@ _AGENT_TABLE_RENAMES: Final[tuple[tuple[str, str], ...]] = (
     ("owner_agent_steps", "host_agent_steps"),
     ("owner_chat_attachments", "host_chat_attachments"),
     ("owner_authority", "host_authority"),
-    ("owner_schedule_definitions", "host_schedule_definitions"),
-    ("owner_schedule_read_scope", "host_schedule_read_scope"),
-    ("owner_schedule_read_entries", "host_schedule_read_entries"),
-    ("owner_schedule_read_runtime", "host_schedule_read_runtime"),
+    *_HOST_SCHEDULE_TABLE_RENAMES,
     ("owner_agy_background", "host_agy_background"),
     ("owner_agy_background_uncertain", "host_agy_background_uncertain"),
     ("owner_native_admissions", "host_native_admissions"),
@@ -43,11 +48,21 @@ _AGENT_TABLE_RENAMES: Final[tuple[tuple[str, str], ...]] = (
 )
 
 # domain-owner-ok: sqlite migration from legacy owner schema
-_AGENT_COLUMN_RENAMES: Final[tuple[tuple[str, str, str], ...]] = (
-    ("placement_link", "owner_node", "host_node"),
+_SCHEDULE_GENERATION_COLUMN_RENAMES: Final[tuple[tuple[str, str, str], ...]] = (
     ("schedule_occurrences", "owner_generation", "host_generation"),
     ("schedule_wake_intents", "owner_generation", "host_generation"),
+)
+
+# domain-owner-ok: sqlite migration from legacy owner schema
+_HOST_SCHEDULE_COLUMN_RENAMES: Final[tuple[tuple[str, str, str], ...]] = (
+    *_SCHEDULE_GENERATION_COLUMN_RENAMES,
     ("host_schedule_read_scope", "owner_agent_id", "host_agent_id"),
+)
+
+# domain-owner-ok: sqlite migration from legacy owner schema
+_AGENT_COLUMN_RENAMES: Final[tuple[tuple[str, str, str], ...]] = (
+    ("placement_link", "owner_node", "host_node"),
+    *_HOST_SCHEDULE_COLUMN_RENAMES,
     ("host_native_admissions", "runtime_owner", "runtime_host"),
 )
 
@@ -58,10 +73,9 @@ _HOST_NUMBER_TABLE_RENAMES: Final[tuple[tuple[str, str], ...]] = (
     ("owner_remote_agent_numbers", "host_remote_agent_numbers"),
 )
 
-# domain-owner-ok: sqlite migration from legacy owner schema
-_SCHEDULE_GENERATION_COLUMN_RENAMES: Final[tuple[tuple[str, str, str], ...]] = (
-    ("schedule_occurrences", "owner_generation", "host_generation"),
-    ("schedule_wake_intents", "owner_generation", "host_generation"),
+_HOST_DB_TABLE_RENAMES: Final[tuple[tuple[str, str], ...]] = (
+    *_HOST_NUMBER_TABLE_RENAMES,
+    *_HOST_SCHEDULE_TABLE_RENAMES,
 )
 
 # domain-owner-ok: sqlite migration from legacy owner schema
@@ -234,13 +248,40 @@ def _verify_sqlite_integrity(conn: Connection) -> None:
         )
 
 
-def _apply_agent_migration(
-    conn: Connection, tables: set[str], indexes: set[str], triggers: dict[str, str]
-) -> None:
+def _drop_legacy_schedule_triggers(conn: Connection, triggers: dict[str, str]) -> bool:
     had_legacy_triggers = _has_legacy_schedule_triggers(triggers)
+    if not had_legacy_triggers:
+        return False
     for trigger_name in (*_LEGACY_TRIGGER_NAMES, *_OCCURRENCE_TRIGGER_NAMES):
         if trigger_name in triggers:
             _ = conn.execute(f"DROP TRIGGER IF EXISTS {trigger_name}")
+    return True
+
+
+def _recreate_schedule_read_triggers(conn: Connection, tables: set[str]) -> None:
+    missing = [
+        name
+        for name in ("host_schedule_read_scope", *_SCHEDULE_TRACKED_TABLES)
+        if name not in tables
+    ]
+    if missing:
+        raise RuntimeError(f"cannot recreate schedule read triggers; missing tables: {missing!r}")
+    for table in _SCHEDULE_TRACKED_TABLES:
+        for event in _EVENTS:
+            trigger_name = f"{table}_revision_{event.lower()}"
+            _ = conn.execute(f"""
+                CREATE TRIGGER IF NOT EXISTS {trigger_name}
+                AFTER {event} ON {table}
+                BEGIN
+                  UPDATE host_schedule_read_scope SET revision=revision+1 WHERE singleton=1;
+                END
+            """)  # noqa: S608
+
+
+def _apply_agent_migration(
+    conn: Connection, tables: set[str], indexes: set[str], triggers: dict[str, str]
+) -> None:
+    had_legacy_triggers = _drop_legacy_schedule_triggers(conn, triggers)
     if _LEGACY_USAGE_INDEX in indexes:
         _ = conn.execute(f"DROP INDEX IF EXISTS {_LEGACY_USAGE_INDEX}")
 
@@ -252,25 +293,7 @@ def _apply_agent_migration(
             f"CREATE INDEX IF NOT EXISTS {_HOST_USAGE_INDEX} ON host_llm_usage_ledger (occurred_at)"
         )
     if had_legacy_triggers:
-        missing = [
-            name
-            for name in ("host_schedule_read_scope", *_SCHEDULE_TRACKED_TABLES)
-            if name not in tables
-        ]
-        if missing:
-            raise RuntimeError(
-                f"cannot recreate schedule read triggers; missing tables: {missing!r}"
-            )
-        for table in _SCHEDULE_TRACKED_TABLES:
-            for event in _EVENTS:
-                trigger_name = f"{table}_revision_{event.lower()}"
-                _ = conn.execute(f"""
-                    CREATE TRIGGER IF NOT EXISTS {trigger_name}
-                    AFTER {event} ON {table}
-                    BEGIN
-                      UPDATE host_schedule_read_scope SET revision=revision+1 WHERE singleton=1;
-                    END
-                """)  # noqa: S608
+        _recreate_schedule_read_triggers(conn, tables)
 
     _verify_sqlite_integrity(conn)
     _record_migration_marker(conn)
@@ -337,25 +360,36 @@ def migrate_host_number_tables(conn: Connection) -> bool:
     return _rename_tables(conn, tables, _HOST_NUMBER_TABLE_RENAMES)
 
 
+def _apply_host_db_legacy_migration(conn: Connection) -> bool:
+    tables, _, triggers = _read_schema_objects(conn)
+    had_legacy_triggers = _drop_legacy_schedule_triggers(conn, triggers)
+    changed_tables = _rename_tables(conn, tables, _HOST_DB_TABLE_RENAMES)
+    changed_cols = _rename_columns(conn, tables, _HOST_SCHEDULE_COLUMN_RENAMES)
+    if had_legacy_triggers:
+        _recreate_schedule_read_triggers(conn, tables)
+    changed = had_legacy_triggers or changed_tables or changed_cols
+    if changed:
+        _verify_sqlite_integrity(conn)
+    return changed
+
+
 def migrate_host_db_legacy_owner_schema(conn: Connection) -> bool:
-    """Idempotently migrate legacy ``owner_*`` tables and columns in ``host.db``."""
-    tables, _, _ = _read_schema_objects(conn)
+    """Idempotently migrate legacy ``owner_*`` tables, columns, and triggers in ``host.db``."""
     if conn.in_transaction:
         _ = conn.execute("SAVEPOINT host_owner_schema_migration")
         try:
-            changed_tables = _rename_tables(conn, tables, _HOST_NUMBER_TABLE_RENAMES)
-            changed_cols = _rename_columns(conn, tables, _SCHEDULE_GENERATION_COLUMN_RENAMES)
-            if changed_tables or changed_cols:
-                _verify_sqlite_integrity(conn)
+            changed = _apply_host_db_legacy_migration(conn)
         except Exception:
             _ = conn.execute("ROLLBACK TO host_owner_schema_migration")
             _ = conn.execute("RELEASE host_owner_schema_migration")
             raise
         _ = conn.execute("RELEASE host_owner_schema_migration")
-        return changed_tables or changed_cols
-    changed_tables = _rename_tables(conn, tables, _HOST_NUMBER_TABLE_RENAMES)
-    changed_cols = _rename_columns(conn, tables, _SCHEDULE_GENERATION_COLUMN_RENAMES)
-    if changed_tables or changed_cols:
-        _verify_sqlite_integrity(conn)
-        return True
-    return False
+        return changed
+    _ = conn.execute("BEGIN IMMEDIATE")
+    try:
+        changed = _apply_host_db_legacy_migration(conn)
+    except Exception:
+        _ = conn.execute("ROLLBACK")
+        raise
+    _ = conn.execute("COMMIT")
+    return changed

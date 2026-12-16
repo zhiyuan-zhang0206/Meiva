@@ -44,7 +44,7 @@ def node_connection(
         return None
     if argv[1].partition("=")[0] == "--node-config":
         return argv, None
-    if argv[1] == "configure":
+    if argv[1] in {"configure", "reconcile"}:
         from cli.commands.agents.node_client import runtime_arguments
 
         return runtime_arguments(argv, env, user_home=user_home), None
@@ -602,12 +602,6 @@ def _add_message_choice(*parsers: argparse.ArgumentParser) -> None:
         )
 
 
-def _h_agents_configure(args: argparse.Namespace) -> int:
-    from cli.commands.agents.node_client import run_runtime_command
-
-    return run_runtime_command(args)
-
-
 def _h_agents_visibility(args: argparse.Namespace) -> int:
     from cli.commands.agents.visibility import cmd_visibility
 
@@ -660,23 +654,9 @@ def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
     _add_inbox_parser(agents_sub)
 
     _add_send_parser(agents_sub)
-    configure = agents_sub.add_parser(
-        "configure", help="change the local Agent Host runtime for subsequent turns"
-    )
-    configure.add_argument("agent_id", type=_integer_or_uuid)
-    configure.add_argument(
-        "--host-config",
-        dest="host_config",
-        type=Path,
-        default=Path("~/.meiva-node/node.json"),
-        help="local Agent Host node.json used to find its loopback port and credential",
-    )
-    act = configure.add_mutually_exclusive_group(required=True)
-    act.add_argument("--model", help="explicit provider model")
-    act.add_argument("--clear", action="store_true", help="restore the birth configuration")
-    configure.add_argument("--harness", choices=["codex", "claude_code", "antigravity"])
-    configure.add_argument("--reasoning-effort")
-    configure.set_defaults(func=_h_agents_configure)
+    from cli.commands.agents.host_parsers import add_host_parsers
+
+    add_host_parsers(agents_sub, integer_or_uuid=_integer_or_uuid)
 
     int_p = agents_sub.add_parser(
         "interrupt", help="interrupt the agent's running turn and tell it why; it stays alive"
