@@ -45,6 +45,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.host_status i
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.listener import (
     PeerRoute,
+    StreamPeerRoute,
     serve_peer_listener,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_wire import (
@@ -61,6 +62,14 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnResult,
 )
 from services.agent_runner.agent_host.lifecycle.instance import take_instance_lock
+from services.agent_runner.host_deploy import (
+    DEPLOY_PREPARE_PATH,
+    DeployPrepareRequest,
+    PeerDeployService,
+    ReleaseAnnouncement,
+    build_deploy_route_table,
+    sign_release_announcement,
+)
 
 _TOKEN = "cluster-bearer-token-fixture-0123456789abcdef"  # noqa: S105
 
@@ -391,3 +400,106 @@ async def test_peer_listener_serves_host_local_routes_only(
         with suppress(asyncio.CancelledError):
             await asyncio.wait_for(task, timeout=5.0)
         await exchange.client.aclose()
+
+
+async def test_node_config_deploy_and_peer_listener_routes(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    now = datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC)
+    membership = signed_membership(
+        nodes=(NodeKey("air", public_key(KEYS["air"])), NodeKey("mini", public_key(KEYS["mini"])))
+    )
+    trust = verify_document(membership)
+    base_doc: dict[str, object] = {
+        "node": "mini",
+        "cluster": CLUSTER,
+        "operator_key": public_key(KEYS["operator"]).hex(),
+        "genesis_digest": trust.revision.digest,
+        "membership": [
+            {
+                "payload": membership.signing_bytes().decode(),
+                "signature": membership.signature.hex(),
+            }
+        ],
+        "agents": [],
+        "port": 18281,
+        "local_token_file": str(tmp_path / "node-token"),
+    }
+    assert NodeConfig.model_validate_json(json.dumps(base_doc)).deploy is None
+    with_deploy = NodeConfig.model_validate_json(
+        json.dumps(
+            {
+                **base_doc,
+                "deploy": {
+                    "python_bin": "/opt/homebrew/bin/python3.12",
+                    "uv_bin": "/opt/homebrew/bin/uv",
+                    "node_bin": "/opt/homebrew/bin/node",
+                    "pnpm_bin": "/opt/homebrew/bin/pnpm",
+                    "host_label": "io.meiva.host.mini",
+                    "web_label": "io.meiva.web.mini",
+                    "controller_nodes": ["air"],
+                },
+            }
+        )
+    )
+    assert with_deploy.deploy is not None
+    assert with_deploy.deploy.controller_nodes == ("air",)
+
+    port = unused_tcp_port_factory()
+    key_file = tmp_path / "node-key.hex"
+    _ = key_file.write_text(KEYS["mini"].private_bytes_raw().hex())
+    key_file.chmod(0o600)
+    svc = PeerDeployService(
+        host_home=tmp_path,
+        config_path=tmp_path / "node.json",
+        user_home=tmp_path,
+        local_node="mini",
+        port=18281,
+        uid=501,
+        darwin=False,
+        deploy_config=None,
+        read_trust=lambda: trust,
+        clock=lambda: now,
+        mint_nonce=lambda: "n-listener-1",
+    )
+    routes = tuple(StreamPeerRoute(p, h, lim) for p, h, lim in build_deploy_route_table(svc))
+    stop = asyncio.Event()
+    task = asyncio.create_task(
+        serve_peer_listener(
+            PeerConfig(port=port, node_key_file=key_file, cluster_token_file=None, endpoints={}),
+            tmp_path,
+            LoadedCommit(source_root=tmp_path, sha="a" * 40),
+            stop,
+            routes,
+            poll_s=0.05,
+        )
+    )
+    try:
+        async with httpx.AsyncClient(timeout=2.0, trust_env=False) as client:
+            await _wait_ready(client, port)
+            ann = ReleaseAnnouncement(
+                cluster=CLUSTER,
+                release_id="rel-rt-check",
+                commit_sha="b" * 40,
+                backend_tar_sha256="c" * 64,
+                backend_tar_bytes=12,
+                components=("backend",),
+                source_node="air",
+                issued_at_ms=int(now.timestamp() * 1000),
+                expires_at_ms=int(now.timestamp() * 1000) + 60_000,
+                nonce="nonce-rt-01",
+            )
+            prep = DeployPrepareRequest(
+                signed_announcement=sign_release_announcement(
+                    ann, KEYS["air"].sign, signer_kind="node", signer_node="air"
+                )
+            )
+            resp = await client.post(
+                f"http://127.0.0.1:{port}{DEPLOY_PREPARE_PATH}",
+                content=prep.model_dump_json().encode(),
+            )
+            assert resp.status_code == 403
+    finally:
+        stop.set()
+        with suppress(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=5.0)

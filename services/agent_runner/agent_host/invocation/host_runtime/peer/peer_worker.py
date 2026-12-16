@@ -23,13 +23,17 @@ from services.agent_runner.agent_host.invocation.agent_message_http import (
     agent_message_peer_route,
 )
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
+from services.agent_runner.host_deploy import (
+    PeerDeployService,
+    build_deploy_route_table,
+)
 
-from ..config import PeerConfig, read_local_token
+from ..config import NodeConfig, PeerConfig, read_local_token
 from .agent_calls import AgentPeerCalls
 from .endpoint import peer_endpoint, resolve_peer_endpoint
 from .host_deliver import HostDeliverClient, host_deliver_peer_route
 from .host_status import HostStatusPeer
-from .listener import PeerRoute, serve_peer_listener
+from .listener import PeerRoute, StreamPeerRoute, serve_peer_listener
 from .machine_peer import MachineSchedulePeer
 from .machine_peer_wire import MACHINE_LOOKUP, MACHINE_SUBMIT, MachineScheduleGrant
 from .operator_relay import OperatorRelay
@@ -50,6 +54,7 @@ class PeerWorker:
     http_client: httpx.AsyncClient | None = None
     endpoints: Mapping[str, httpx.URL] | None = None
     bearer_token: str | None = None
+    mint_nonce: Callable[[], str] | None = None
 
 
 def digest_local_token(token: str) -> str:
@@ -131,6 +136,40 @@ async def start_peer_worker(
         http_client=client,
         endpoints=endpoints,
         bearer_token=bearer_token,
+        mint_nonce=nonce,
+    )
+
+
+def _deploy_peer_routes(
+    peer: PeerWorker,
+    home: Path,
+    route_clock: Callable[[], datetime] | None,
+    deploy_context: tuple[NodeConfig, Path | None, Path, int, bool] | None,
+) -> tuple[StreamPeerRoute, ...]:
+    if deploy_context is None or route_clock is None or peer.mint_nonce is None:
+        return ()
+    node_cfg, cfg_path, u_home, u_uid, is_darwin = deploy_context
+    deploy_svc = PeerDeployService(
+        host_home=home,
+        config_path=(home / "node.json") if cfg_path is None else cfg_path,
+        user_home=u_home,
+        local_node=node_cfg.node,
+        port=node_cfg.port,
+        uid=u_uid,
+        darwin=is_darwin,
+        deploy_config=node_cfg.deploy,
+        read_trust=peer.delivery.writes.read_membership_snapshot,
+        clock=route_clock,
+        mint_nonce=peer.mint_nonce,
+        endpoints=dict(peer.endpoints or {}),
+        resolve_endpoint=partial(resolve_peer_endpoint, peer.config),
+        http_client=peer.http_client,
+        sign=peer.sign,
+        bearer_token=peer.bearer_token,
+    )
+    return tuple(
+        StreamPeerRoute(path, handler, limit)
+        for path, handler, limit in build_deploy_route_table(deploy_svc)
     )
 
 
@@ -145,6 +184,7 @@ async def serve_peer_worker(
     workers: OperatorWorkersPeer | None = None,
     clock: Callable[[], datetime] | None = None,
     extra_routes: tuple[PeerRoute, ...] = (),
+    deploy_context: tuple[NodeConfig, Path | None, Path, int, bool] | None = None,
 ) -> None:
     calls = peer.agent_calls
     handler = agent_message_peer_route(
@@ -178,6 +218,7 @@ async def serve_peer_worker(
         else PeerRoute(OPERATOR_PEER_PATH, operator.receive, MAX_OPERATOR_REQUEST),
         None if workers is None else workers.route(),
         *(() if peer.status is None else peer.status.routes()),
+        *_deploy_peer_routes(peer, home, route_clock, deploy_context),
         *extra_routes,
     )
     cluster_token_digest = (

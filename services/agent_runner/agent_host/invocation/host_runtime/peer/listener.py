@@ -7,7 +7,8 @@ from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
-from base.daemon.health import RouteHandler, start_health_server, stop_health_server
+from base.daemon.health import start_health_server, stop_health_server
+from base.daemon.http_transport import RouteHandler, ServedRoute
 from base.native_process.loaded_commit import LoadedCommit
 
 from ..config import PeerConfig
@@ -22,10 +23,17 @@ class PeerRoute:
     limit: int
 
 
+@dataclass(frozen=True, slots=True)
+class StreamPeerRoute:
+    path: str
+    handler: ServedRoute
+    limit: int
+
+
 def _peer_route_table(
-    routes: tuple[PeerRoute | None, ...],
-) -> tuple[dict[tuple[str, str], RouteHandler], dict[tuple[str, str], int]]:
-    handlers: dict[tuple[str, str], RouteHandler] = {}
+    routes: tuple[PeerRoute | StreamPeerRoute | None, ...],
+) -> tuple[dict[tuple[str, str], ServedRoute], dict[tuple[str, str], int]]:
+    handlers: dict[tuple[str, str], ServedRoute] = {}
     limits: dict[tuple[str, str], int] = {}
     for entry in routes:
         if entry is None:
@@ -40,7 +48,7 @@ async def serve_peer_listener(
     home: Path,
     image: LoadedCommit,
     stop: asyncio.Event,
-    routes: tuple[PeerRoute | None, ...],
+    routes: tuple[PeerRoute | StreamPeerRoute | None, ...],
     *,
     poll_s: float,
     cluster_token_digest: str | None = None,

@@ -1,0 +1,527 @@
+from __future__ import annotations
+
+import json
+import logging
+import shutil
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final
+
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
+
+from .config import DEFAULT_EXTRA_PATH
+from .contracts import (
+    Clock,
+    DeployResult,
+    DetachedSpawner,
+    HealthProbe,
+    Monotonic,
+    PruneResult,
+    Sleep,
+    SubprocessRunner,
+    UrlProbe,
+    format_release_id,
+)
+from .fs_ops import (
+    atomic_symlink,
+    default_health_probe,
+    default_probe_url,
+    default_run_subprocess,
+    default_spawn_detached,
+    prune_releases,
+    read_symlink_target,
+    sqlite_backup,
+    write_deploy_status,
+)
+from .launchd import graceful_restart_launchd_service
+from .plist import render_host_plist
+
+_log = logging.getLogger(__name__)
+DEFAULT_HOST_LABEL: Final[str] = "com.meiva.agent-host"
+PREFLIGHT_SCRIPT: Final[str] = (
+    "import pathlib, sys; "
+    "from services.agent_runner.agent_host.invocation.host_runtime.config import read_config; "
+    "read_config(pathlib.Path(sys.argv[2]), home=pathlib.Path(sys.argv[1]))"
+)
+
+
+def read_active_agent_ids(config_path: Path) -> tuple[str, ...] | None:
+    if not config_path.is_file():
+        return None
+    try:
+        doc = object_of(json.loads, config_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        _log.warning("Unable to inspect %s for active agents: %s", config_path, exc)
+        return None
+    if not is_object_dict(doc):
+        return None
+    raw_agents = doc.get("agents")
+    if not is_object_list(raw_agents):
+        return None
+    ids: list[str] = []
+    for entry in raw_agents:
+        if is_object_dict(entry) and entry.get("activate", True):
+            agent_id = entry.get("agent")
+            if isinstance(agent_id, str) and agent_id:
+                ids.append(agent_id)
+    return tuple(ids)
+
+
+def active_agent_dbs(home: Path, config_path: Path) -> list[Path]:
+    agents_dir = home / "state" / "agents"
+    if not agents_dir.is_dir():
+        return []
+    active_ids = read_active_agent_ids(config_path)
+    if active_ids is None:
+        return sorted(agents_dir.glob("*/agent.db"))
+    return sorted(
+        candidate
+        for agent_id in active_ids
+        if (candidate := agents_dir / agent_id / "agent.db").is_file()
+    )
+
+
+def count_running_turns(home: Path, config_path: Path) -> int:
+    from base.db.sqlite.write import read_transaction
+
+    total = 0
+    for db in active_agent_dbs(home, config_path):
+        try:
+            with read_transaction(db, timeout_s=2.0) as conn:
+                turns_table = (
+                    "host_turns"
+                    if conn.execute(
+                        "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'host_turns'"
+                    ).fetchone()
+                    is not None
+                    # domain-owner-ok: rolling-deploy fallback for pre-migration agent.db
+                    else "owner_turns"
+                )
+                row = object_of(
+                    conn.execute(
+                        f"SELECT COUNT(*) FROM {turns_table} WHERE status = 'running'"  # noqa: S608
+                    ).fetchone
+                )
+        except Exception:
+            continue
+        if (
+            isinstance(row, tuple)
+            and row
+            and isinstance(row[0], int)
+            and not isinstance(row[0], bool)
+        ):
+            total += row[0]
+    return total
+
+
+def run_backend_preflight(
+    *,
+    venv_python: Path,
+    source_root: Path,
+    home: Path,
+    config_path: Path,
+    user_home: Path,
+    meiva_home: Path,
+    path_env: str,
+    run_subprocess: SubprocessRunner,
+) -> None:
+    env = {
+        "PATH": path_env,
+        "HOME": str(user_home.resolve()),
+        "MEIVA_HOME": str(meiva_home),
+        "MEIVA_CONFIG_FETCH": "skip",
+        "PYTHONPATH": str(source_root.resolve()),
+    }
+    code, output = run_subprocess(
+        [
+            str(venv_python),
+            "-c",
+            PREFLIGHT_SCRIPT,
+            str(home.resolve()),
+            str(config_path.resolve()),
+        ],
+        env,
+    )
+    if code != 0:
+        raise RuntimeError(f"Release preflight failed (exit={code}): {output.strip()}")
+
+
+@dataclass(slots=True)
+class CoreNodeDeployer:
+    home: Path
+    config_path: Path
+    user_home: Path
+    port: int
+    clock: Clock
+    monotonic: Monotonic
+    sleep: Sleep
+    uid: int
+    browser_port: int | None = None
+    label: str = DEFAULT_HOST_LABEL
+    run_subprocess: SubprocessRunner = default_run_subprocess
+    probe_url: UrlProbe = default_probe_url
+    probe_health: HealthProbe | None = None
+    spawn_detached: DetachedSpawner = default_spawn_detached
+    graceful_timeout_s: float = 30.0
+    path_env: str = DEFAULT_EXTRA_PATH
+    python_executable: Path | None = None
+    backup_host_db: bool = True
+    darwin: bool = False
+
+    @property
+    def releases_dir(self) -> Path:
+        return self.home / "releases"
+
+    @property
+    def current_link(self) -> Path:
+        return self.home / "current"
+
+    @property
+    def previous_link(self) -> Path:
+        return self.home / "previous"
+
+    def _status_path(self, release_id: str) -> Path:
+        return self.home / "state" / "deploy-runs" / f"{release_id}.json"
+
+    def _write_status(self, result: DeployResult) -> None:
+        write_deploy_status(self._status_path(result.release_id), result, now=self.clock())
+
+    def render_plist(
+        self,
+        *,
+        entry_script: Path,
+        python_bin: Path | None = None,
+        meiva_home: Path | None = None,
+        extra_path: str = DEFAULT_EXTRA_PATH,
+        extra_env: Mapping[str, str] | None = None,
+        extra_args: Sequence[str] = (),
+    ) -> bytes:
+        interpreter = self.python_executable if python_bin is None else python_bin
+        if interpreter is None:
+            raise ValueError("python_bin is required")
+        return render_host_plist(
+            host_home=self.home,
+            config_path=self.config_path,
+            user_home=self.user_home,
+            entry_script=entry_script,
+            python_bin=interpreter,
+            label=self.label,
+            meiva_home=meiva_home,
+            extra_path=extra_path,
+            extra_env=extra_env,
+            extra_args=extra_args,
+        )
+
+    def stage(
+        self,
+        source: Path,
+        *,
+        release_id: str | None = None,
+        sha: str | None = None,
+        venv_path: Path | None = None,
+        copy_source: bool = False,
+    ) -> DeployResult:
+        src = source.resolve()
+        if not (
+            src / "services" / "agent_runner" / "agent_host" / "invocation" / "host_runtime"
+        ).is_dir():
+            raise FileNotFoundError(f"Invalid Meiva source root: {src}")
+        resolved_venv = (src / ".venv") if venv_path is None else venv_path.resolve()
+        venv_python = resolved_venv / "bin" / "python"
+        if not venv_python.exists():
+            raise FileNotFoundError(f"Release virtualenv python not found: {venv_python}")
+
+        chosen_id = format_release_id("rel-", release_id=release_id, sha=sha, now=self.clock())
+        release_dir = self.releases_dir / chosen_id
+        if release_dir.exists():
+            raise FileExistsError(f"Release already exists: {release_dir}")
+        release_dir.mkdir(parents=True, exist_ok=True)
+        staged_source = release_dir / "source"
+        staged_venv = release_dir / ".venv"
+        try:
+            if copy_source:
+                ignore = shutil.ignore_patterns(
+                    ".git", ".venv", ".worktrees", "node_modules", "__pycache__"
+                )
+                _ = shutil.copytree(src, staged_source, ignore=ignore, symlinks=True)
+            else:
+                staged_source.symlink_to(src)
+            staged_venv.symlink_to(resolved_venv)
+            run_backend_preflight(
+                venv_python=venv_python,
+                source_root=staged_source,
+                home=self.home,
+                config_path=self.config_path,
+                user_home=self.user_home,
+                meiva_home=release_dir / ".preflight-meiva-home",
+                path_env=self.path_env,
+                run_subprocess=self.run_subprocess,
+            )
+        except Exception:
+            shutil.rmtree(release_dir, ignore_errors=True)
+            raise
+
+        result = DeployResult(
+            release_id=chosen_id,
+            status="staged",
+            current_target=str(target)
+            if (target := read_symlink_target(self.current_link))
+            else None,
+            previous_target=str(prev)
+            if (prev := read_symlink_target(self.previous_link))
+            else None,
+            backup_dir=None,
+            message=f"Staged release {chosen_id} and passed preflight",
+        )
+        self._write_status(result)
+        return result
+
+    def _restart_service(self) -> None:
+        target = f"gui/{self.uid}/{self.label}"
+        graceful_restart_launchd_service(
+            target,
+            run_subprocess=self.run_subprocess,
+            sleep=self.sleep,
+            monotonic=self.monotonic,
+            graceful_timeout_s=self.graceful_timeout_s,
+        )
+
+    def _wait_for_drain(self, timeout_s: float, *, poll_s: float = 0.5) -> None:
+        deadline = self.monotonic() + max(0.0, timeout_s)
+        while True:
+            running = count_running_turns(self.home, self.config_path)
+            if running == 0:
+                return
+            if self.monotonic() >= deadline:
+                raise TimeoutError(f"Drain timeout exceeded with {running} active turn(s) running")
+            self.sleep(poll_s)
+
+    def _create_backups(self, release_id: str) -> Path:
+        backup_dir = self.home / "state" / "backups" / release_id
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        if self.config_path.is_file():
+            _ = shutil.copy2(self.config_path, backup_dir / "node.json")
+        state_dir = self.home / "state"
+        managed_births = state_dir / "managed-chat-births.json"
+        if managed_births.is_file():
+            (backup_dir / "managed-chat-births.json").parent.mkdir(parents=True, exist_ok=True)
+            _ = shutil.copy2(managed_births, backup_dir / "managed-chat-births.json")
+        if self.backup_host_db:
+            for name in ("host.db", "node.db", "runtime-overrides.sqlite3"):
+                db = state_dir / name
+                if db.is_file():
+                    sqlite_backup(db, backup_dir / name, darwin=self.darwin)
+            for agent_db in active_agent_dbs(self.home, self.config_path):
+                rel = agent_db.relative_to(state_dir)
+                sqlite_backup(agent_db, backup_dir / rel, darwin=self.darwin)
+        return backup_dir
+
+    def _probe_single_url(self, url: str, *, expected_sha: str | None) -> bool:
+        if expected_sha is None:
+            if self.probe_health is not None:
+                ok, _sha = self.probe_health(url, 2.0)
+                return ok
+            return self.probe_url(url, 2.0)
+        health_fn = default_health_probe if self.probe_health is None else self.probe_health
+        ok, sha = health_fn(url, 2.0)
+        return ok and sha == expected_sha
+
+    def _wait_healthy(
+        self,
+        timeout_s: float,
+        *,
+        poll_s: float = 0.25,
+        expected_sha: str | None = None,
+    ) -> bool:
+        urls = [f"http://127.0.0.1:{self.port}/healthz"]
+        if self.browser_port is not None:
+            urls.append(f"http://127.0.0.1:{self.browser_port}/healthz")
+        deadline = self.monotonic() + max(0.0, timeout_s)
+        while True:
+            if all(self._probe_single_url(url, expected_sha=expected_sha) for url in urls):
+                return True
+            if self.monotonic() >= deadline:
+                return False
+            self.sleep(poll_s)
+
+    def _spawn_detached_activate(
+        self, release_id: str, *, drain_timeout_s: float, health_timeout_s: float, force: bool
+    ) -> DeployResult:
+        if self.python_executable is None:
+            raise ValueError("python_executable is required for detached activation")
+        cmd = [
+            str(self.python_executable),
+            "-m",
+            "scripts.host_ops.host_deploy.node_deploy",
+            "activate",
+            "--home",
+            str(self.home.resolve()),
+            "--config",
+            str(self.config_path.resolve()),
+            "--user-home",
+            str(self.user_home.resolve()),
+            "--port",
+            str(self.port),
+            "--label",
+            self.label,
+            "--release",
+            release_id,
+            "--drain-timeout-s",
+            str(drain_timeout_s),
+            "--health-timeout-s",
+            str(health_timeout_s),
+        ]
+        if self.browser_port is not None:
+            cmd.extend(["--browser-port", str(self.browser_port)])
+        if force:
+            cmd.append("--force")
+        pid = self.spawn_detached(cmd, self.home / "logs" / f"deploy-{release_id}.log")
+        scheduled = DeployResult(
+            release_id=release_id,
+            status="scheduled_detached",
+            current_target=str(cur) if (cur := read_symlink_target(self.current_link)) else None,
+            previous_target=str(prev)
+            if (prev := read_symlink_target(self.previous_link))
+            else None,
+            backup_dir=None,
+            message=f"Spawned detached activation process pid={pid}",
+        )
+        self._write_status(scheduled)
+        return scheduled
+
+    def _rollback_failed_activation(
+        self,
+        release_id: str,
+        prior_target: Path | None,
+        prior_previous: Path | None,
+        backup_dir: Path,
+        *,
+        health_timeout_s: float,
+        poll_s: float,
+        write_status: bool = True,
+    ) -> None:
+        if prior_target is not None:
+            atomic_symlink(self.current_link, prior_target)
+            if prior_previous is not None and prior_previous != prior_target:
+                atomic_symlink(self.previous_link, prior_previous)
+            try:
+                self._restart_service()
+                _ = self._wait_healthy(health_timeout_s, poll_s=poll_s, expected_sha=None)
+            except Exception:
+                _log.warning(
+                    "Rollback restart probe failed after restoring %s",
+                    prior_target,
+                    exc_info=True,
+                )
+        failed = DeployResult(
+            release_id=release_id,
+            status="rolled_back",
+            current_target=str(prior_target) if prior_target else None,
+            previous_target=str(prior_previous)
+            if prior_previous
+            else (str(prior_target) if prior_target else None),
+            backup_dir=str(backup_dir),
+            message=f"Health probe failed for {release_id}; rolled back to previous release",
+        )
+        if write_status:
+            self._write_status(failed)
+        raise RuntimeError(failed.message)
+
+    def activate(
+        self,
+        release_id: str,
+        *,
+        drain_timeout_s: float = 120.0,
+        health_timeout_s: float = 30.0,
+        poll_s: float = 0.25,
+        force: bool = False,
+        detached: bool = False,
+        expected_sha: str | None = None,
+        write_status: bool = True,
+    ) -> DeployResult:
+        release_dir = (self.releases_dir / release_id).resolve()
+        if not (release_dir / "source").exists():
+            raise FileNotFoundError(f"Staged release not found: {release_dir}")
+
+        if detached:
+            return self._spawn_detached_activate(
+                release_id,
+                drain_timeout_s=drain_timeout_s,
+                health_timeout_s=health_timeout_s,
+                force=force,
+            )
+
+        if not force:
+            self._wait_for_drain(drain_timeout_s, poll_s=poll_s)
+
+        backup_dir = self._create_backups(release_id)
+        prior_target = read_symlink_target(self.current_link)
+        prior_previous = read_symlink_target(self.previous_link)
+        if prior_target is not None:
+            atomic_symlink(self.previous_link, prior_target)
+        atomic_symlink(self.current_link, release_dir)
+
+        try:
+            self._restart_service()
+            healthy = self._wait_healthy(health_timeout_s, poll_s=poll_s, expected_sha=expected_sha)
+        except Exception as exc:
+            _log.warning("Activation health check failed for %s: %s", release_id, exc)
+            healthy = False
+
+        if not healthy:
+            self._rollback_failed_activation(
+                release_id,
+                prior_target,
+                prior_previous,
+                backup_dir,
+                health_timeout_s=health_timeout_s,
+                poll_s=poll_s,
+                write_status=write_status,
+            )
+
+        active = DeployResult(
+            release_id=release_id,
+            status="active",
+            current_target=str(release_dir),
+            previous_target=str(prior_target) if prior_target else None,
+            backup_dir=str(backup_dir),
+            message=f"Activated release {release_id}",
+        )
+        if write_status:
+            self._write_status(active)
+        return active
+
+    def rollback(self, *, health_timeout_s: float = 30.0, poll_s: float = 0.25) -> DeployResult:
+        previous_target = read_symlink_target(self.previous_link)
+        if previous_target is None or not previous_target.exists():
+            raise FileNotFoundError(
+                f"Previous release link is missing or dangling: {self.previous_link}"
+            )
+        prior_current = read_symlink_target(self.current_link)
+        atomic_symlink(self.current_link, previous_target)
+        if prior_current is not None and prior_current != previous_target:
+            atomic_symlink(self.previous_link, prior_current)
+        self._restart_service()
+        if not self._wait_healthy(health_timeout_s, poll_s=poll_s, expected_sha=None):
+            raise RuntimeError(f"Health probe failed after rolling back to {previous_target.name}")
+        result = DeployResult(
+            release_id=previous_target.name,
+            status="rolled_back_manual",
+            current_target=str(previous_target),
+            previous_target=str(prior_current) if prior_current else None,
+            backup_dir=None,
+            message=f"Rolled back current release to {previous_target.name}",
+        )
+        self._write_status(result)
+        return result
+
+    def prune(self, *, keep: int = 5, dry_run: bool = False) -> PruneResult:
+        return prune_releases(
+            self.releases_dir,
+            current_link=self.current_link,
+            previous_link=self.previous_link,
+            keep=keep,
+            dry_run=dry_run,
+        )
