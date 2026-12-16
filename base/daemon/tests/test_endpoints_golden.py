@@ -11,16 +11,9 @@ from pydantic import BaseModel, TypeAdapter
 from base.host.env.registry import health_port_env_aliases
 
 _FIXED_PORTS: Mapping[str, int] = {
-    "labeler": 8103,
     "memory_indexer": 8105,
-    "heartbeat": 8107,
-    "events_maintenance": 8109,
-    "delivery_watchdog": 8110,
     "ops": 8113,
     "agent_host": 8114,
-    "pg_backup": 8116,
-    "ttl_reaper": 8121,
-    "schedule_manager": 8122,
 }
 
 
@@ -31,7 +24,22 @@ class _Row(BaseModel):
     legacy_pidfile: Path
 
 
-def _rows(home: Path, overrides: Mapping[str, int]) -> dict[str, _Row]:
+# The `MEIVA_<NAME>_HEALTH_PORT` keys of the retired daemons. A home born before their slots left
+# the fixed port table still carries them in its `.env`.
+_RETIRED_ALIASES = (
+    "MEIVA_LABELER_HEALTH_PORT",
+    "MEIVA_HEARTBEAT_HEALTH_PORT",
+    "MEIVA_DELIVERY_WATCHDOG_HEALTH_PORT",
+    "MEIVA_EVENTS_MAINTENANCE_HEALTH_PORT",
+    "MEIVA_PG_BACKUP_HEALTH_PORT",
+    "MEIVA_TTL_REAPER_HEALTH_PORT",
+    "MEIVA_SCHEDULE_MANAGER_HEALTH_PORT",
+)
+
+
+def _rows(
+    home: Path, overrides: Mapping[str, int], *, extra_env: Mapping[str, str] | None = None
+) -> dict[str, _Row]:
     aliases = health_port_env_aliases()
     result = subprocess.run(
         [sys.executable, "-m", "base.daemon.tests._endpoint_child"],
@@ -39,6 +47,7 @@ def _rows(home: Path, overrides: Mapping[str, int]) -> dict[str, _Row]:
             "PATH": os.defpath,
             "MEIVA_HOME": str(home),
             "MEIVA_CONFIG_FETCH": "skip",
+            **(extra_env or {}),
             **{aliases[name]: str(port) for name, port in overrides.items()},
         },
         capture_output=True,
@@ -83,3 +92,12 @@ def test_pidfiles_follow_the_home(tmp_path: Path) -> None:
     assert {name: row.pidfile for name, row in rows.items()} == {
         name: tmp_path / "run" / f"{name}.pid" for name in _FIXED_PORTS
     }
+
+
+def test_retired_health_port_keys_are_ignored_at_startup(tmp_path: Path) -> None:
+    # Junk values a live port field would reject prove the boot reads none of them, from the
+    # home's `.env` or from the process environment.
+    _ = (tmp_path / ".env").write_text("".join(f"{key}=not-a-port\n" for key in _RETIRED_ALIASES))
+    rows = _rows(tmp_path, {}, extra_env=dict.fromkeys(_RETIRED_ALIASES, "not-a-port"))
+    assert {name: row.port for name, row in rows.items()} == _FIXED_PORTS
+    assert not set(_RETIRED_ALIASES) & set(health_port_env_aliases().values())
