@@ -15,15 +15,17 @@ import { FocusReporter } from "./focus-reporter";
 import { IDLE_AFTER_MS, IDLE_CHECK_MS } from "./focus-plan";
 
 let posts: (number | null)[];
+let keepalivePosts: { agentId: number | null; keepalive?: boolean }[];
 let browser: FakeBrowser;
 let tab: FakeTab;
 
-function mount() {
+function mount(frozenChat = false) {
   const api: Api = {
     ...cacheOnlyApi(),
     newOperationKey: () => "tab-key",
-    recordAttentionFocus: (body: AttentionFocusIn) => {
+    recordAttentionFocus: (body: AttentionFocusIn, options?: { keepalive?: boolean }) => {
       posts.push(body.agent_id);
+      keepalivePosts.push({ agentId: body.agent_id, keepalive: options?.keepalive });
       return Promise.resolve();
     },
   };
@@ -39,7 +41,7 @@ function mount() {
     "",
   );
   const reporter = (agentId: number | null) => (
-    <ApiProvider api={api}>
+    <ApiProvider api={api} frozenChat={frozenChat}>
       <BrowserProvider browser={browser}>
         <StreamHubProvider hub={hub}>
           <WallClockProvider wallNow={() => Date.now()}>
@@ -59,6 +61,7 @@ function mount() {
 beforeEach(() => {
   vi.useFakeTimers();
   posts = [];
+  keepalivePosts = [];
   browser = fakeBrowser();
   useStore.setState({ activeId: null });
 });
@@ -136,4 +139,15 @@ it("skips sidebar selections that never become the presented conversation", () =
   expect(posts).toEqual([3]);
   present(5);
   expect(posts).toEqual([3, 5]);
+});
+
+it("uses keepalive recordAttentionFocus instead of beacon when frozenChat hides", () => {
+  const { present } = mount(true);
+  present(3);
+  act(() => tab.page.show(false));
+  expect(browser.actions.beaconed).toHaveLength(0);
+  expect(keepalivePosts).toEqual([
+    { agentId: 3, keepalive: undefined },
+    { agentId: null, keepalive: true },
+  ]);
 });

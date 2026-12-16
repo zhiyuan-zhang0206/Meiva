@@ -33,13 +33,22 @@ function rosterReadSignal(signal?: AbortSignal): AbortSignal {
   return signal === undefined ? timeout : AbortSignal.any([signal, timeout]);
 }
 
-async function readSigned(transport: HttpTransport, path: string, origin: string, signal?: AbortSignal, body?: unknown, login?: string): Promise<unknown> {
+async function readSigned(
+  transport: HttpTransport,
+  path: string,
+  origin: string,
+  signal?: AbortSignal,
+  body?: unknown,
+  login?: string,
+  keepalive?: boolean,
+): Promise<unknown> {
   const response = await transport.fetch(path, {
     method: body === undefined ? "GET" : "POST", signal, headers: {
       [BROWSER_ORIGIN]: origin, ...(login === undefined ? {} : { Authorization: `Bearer ${login}` }),
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(keepalive ? { keepalive: true } : {}),
     cache: "no-store", credentials: "same-origin", mode: "same-origin", redirect: "error",
   });
   const issue: unknown = response.ok ? null : await response.json().catch(() => null);
@@ -96,10 +105,10 @@ export function createFrozenChatApi(transport: HttpTransport, sessionInvalid: ()
     return session;
   }
 
-  async function requestLive(path: string, signal?: AbortSignal, body?: unknown) {
+  async function requestLive(path: string, signal?: AbortSignal, body?: unknown, keepalive?: boolean) {
     const current = authorized();
     const requestSignal = path === LIVE_ROSTER ? rosterReadSignal(signal) : signal;
-    const payload = await readSigned(transport, path, current.origin, requestSignal, body).catch((error: unknown) => {
+    const payload = await readSigned(transport, path, current.origin, requestSignal, body, undefined, keepalive).catch((error: unknown) => {
       if (session === current && error instanceof ApiError && error.status === 401) {
         session = null;
         sessionInvalid();
@@ -160,6 +169,9 @@ export function createFrozenChatApi(transport: HttpTransport, sessionInvalid: ()
       async balances(signal) {
         return readNodeBalances(await requestLive(`${STATUS}/balances`, signal));
       },
+    },
+    async recordAttentionFocus(body, options) {
+      await requestLive("/api/node/attention/focus", undefined, body, options?.keepalive);
     },
     async login(_username, password) {
       if (password.length === 0) throw new ApiError(401, "Invalid credentials.");

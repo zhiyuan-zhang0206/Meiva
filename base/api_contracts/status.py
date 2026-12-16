@@ -199,6 +199,19 @@ class HostTurnActivity(BaseModel):
     reconciliation_required: int
 
 
+class HostAttentionSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    switches: Annotated[int, Field(ge=0)]
+    looks: Annotated[int, Field(ge=0)]
+    glances: Annotated[int, Field(ge=0)]
+    looks_without_message: Annotated[int, Field(ge=0)]
+    focused_seconds: Annotated[float, Field(ge=0, allow_inf_nan=False)]
+    mean_look_seconds: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
+    quiet_seconds: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
+    messages: Annotated[int, Field(ge=0)]
+
+
 class LiveHostUsage(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     scope: Literal["live_host_usage"] = "live_host_usage"
@@ -214,6 +227,7 @@ class LiveHostUsage(BaseModel):
     openai_cost_usd: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
     anthropic_cost_usd: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
     google_cost_usd: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
+    attention: HostAttentionSummary | None = None
 
 
 type SubscriptionProvider = Literal["codex", "claude", "antigravity"]

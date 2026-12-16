@@ -200,7 +200,7 @@ export function StatusCards({
     title: windowedTitle ?? errMsg ?? detail ?? (frozen && cost == null ? t("statusMetricUnavailable") : title),
   }));
   // meiva:link base/agents/inbox/attention/README.md
-  const attention = stats?.attention;
+  const attention = stats?.attention ?? liveUsage?.attention;
   const attentionCards: { label: string; value: string; title?: string }[] = [
     {
       label: t("attentionSwitches"),
@@ -330,15 +330,11 @@ export function StatusCards({
           </div>
         )}
         {liveUsage && !windowMismatch && (
-          <div className="grid grid-cols-2 gap-1 px-3 pb-2.5" data-testid="status-host-activity">
-            {[
-              { label: t("statusObservedAgents"), value: liveUsage.activity?.agents },
-              { label: t("statusStartedTurns"), value: liveUsage.activity?.started },
-              { label: t("statusCompletedTurns"), value: liveUsage.activity?.completed },
-              { label: t("statusFailedTurns"), value: liveUsage.activity?.failed },
-              { label: t("statusTurnsToReview"), value: liveUsage.activity?.reconciliation_required },
-              { label: t("statusRunningTurns"), value: liveUsage.running },
-            ].map(({ label, value }) => renderUsageCard({ label, value: value?.toLocaleString() ?? "—" }))}
+          <div className="grid grid-cols-1 gap-1 px-3 pb-2.5" data-testid="status-host-activity">
+            {renderUsageCard({
+              label: t("statusObservedAgents"),
+              value: liveUsage.activity?.agents.toLocaleString() ?? "—",
+            })}
           </div>
         )}
         <div className="grid grid-cols-2 gap-1 px-3 pb-2.5">
@@ -349,7 +345,7 @@ export function StatusCards({
           <div className="pb-1 text-[10px] tracking-wide text-muted-foreground">
             {t("attentionSection")}
           </div>
-          {frozen
+          {frozen && !attention
             ? <p className="text-muted-foreground">{t("statusAttentionUnavailable")}</p>
             : <div className="grid grid-cols-2 gap-1">{attentionCards.map(renderUsageCard)}</div>}
         </div>

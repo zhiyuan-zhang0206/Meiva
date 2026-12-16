@@ -124,8 +124,11 @@ export function createControlApi(http: Http) {
       );
     },
 
-    recordAttentionFocus: (body: AttentionFocusIn): Promise<void> => {
-      return f("/api/attention/focus", postJson(body)).then(http.accepted);
+    recordAttentionFocus: (body: AttentionFocusIn, options?: { keepalive?: boolean }): Promise<void> => {
+      return f("/api/attention/focus", {
+        ...postJson(body),
+        ...(options?.keepalive ? { keepalive: true } : {}),
+      }).then(http.accepted);
     },
 
     getFiringAlerts: (): Promise<FiringAlerts> => {

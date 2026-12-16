@@ -20,6 +20,7 @@ from base.agents.upload_delivery.host_attachments import (
 )
 from base.api_contracts.ask import AnswerQuestions
 from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq
+from base.api_contracts.web.attention import AttentionFocusIn
 from base.api_contracts.web.statistics import StatsWindowHours
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 
@@ -403,6 +404,22 @@ def create_browser_app(
             raise HTTPException(503, "Local agent host roster is unavailable") from None
         return Response(
             labeled, media_type="application/json", headers={"Cache-Control": "no-store"}
+        )
+
+    @app.post("/api/node/attention/focus", dependencies=[Depends(sessions.authenticate)])
+    async def attention_focus(submission: AttentionFocusIn) -> Response:
+        reply = await call_host("attention-focus", submission.model_dump(mode="json"))
+        if reply.status_code not in {200, 202}:
+            raise HTTPException(
+                503,
+                "Local Agent Host attention tracking is unavailable",
+                headers={"Cache-Control": "no-store"},
+            )
+        return Response(
+            reply.body,
+            status_code=202,
+            media_type="application/json",
+            headers={"Cache-Control": "no-store"},
         )
 
     @app.get("/healthz")

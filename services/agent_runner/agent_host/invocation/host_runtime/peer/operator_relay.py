@@ -1,4 +1,6 @@
 import asyncio
+import json
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -9,6 +11,7 @@ from uuid import UUID
 from pydantic import JsonValue, TypeAdapter
 
 from base.agents.inbox.host_write import NotCurrentHostError
+from base.agents.incarnation.identity import parse_agent_uuid
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.placement import PlacementPrefix
 from base.cluster.authority.peer_contract.trust import (
@@ -16,6 +19,9 @@ from base.cluster.authority.peer_contract.trust import (
     PeerContractError,
     canonical_json,
 )
+from base.daemon.health import RouteHandler
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.host.net.peer_exchange import PeerHTTPStatusError
 from base.telemetry.host_telemetry import record_peer_rpc, record_roster_fanout
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
@@ -550,3 +556,56 @@ def configure_operator_peers(
         remote_children=None if workers is None else workers.query,
     )
     return workers, relay
+
+
+class UserSendObserver(Protocol):
+    def __call__(self, agent: UUID, *, operation_key: str | None = None) -> None: ...
+
+
+_RELAY_LOG = logging.getLogger(__name__)
+
+
+def notify_inserted_user_send(
+    observer: UserSendObserver | None, agent: UUID, answer: tuple[int, bytes, str]
+) -> None:
+    if observer is None or answer[0] != 200:
+        return
+    try:
+        payload = object_of(json.loads, answer[1])
+    except ValueError:
+        _RELAY_LOG.debug("Skipping non-JSON operator send response")
+        return
+    if is_object_dict(payload) and payload.get("inserted") is True:
+        op_id = payload.get("inbox_operation_id")
+        observer(agent, operation_key=op_id if isinstance(op_id, str) else None)
+
+
+def wrap_scoped_send_observer(
+    base: RouteHandler, observer: UserSendObserver | None
+) -> RouteHandler:
+    if observer is None:
+        return base
+
+    async def handle(raw: bytes) -> tuple[int, bytes, str]:
+        answer = await base(raw)
+        if answer[0] != 200:
+            return answer
+        try:
+            req = object_of(json.loads, raw)
+        except ValueError:
+            _RELAY_LOG.debug("Skipping non-JSON scoped operator request")
+            return answer
+        if (
+            is_object_dict(req)
+            and req.get("action") == "send"
+            and isinstance(raw_agent := req.get("agent"), str)
+        ):
+            try:
+                agent = parse_agent_uuid(UUID(raw_agent))
+            except ValueError:
+                _RELAY_LOG.debug("Skipping scoped send with invalid agent UUID")
+                return answer
+            notify_inserted_user_send(observer, agent, answer)
+        return answer
+
+    return handle
