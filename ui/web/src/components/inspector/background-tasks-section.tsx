@@ -7,7 +7,7 @@ import { useId, useState } from "react";
 import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
 import { Section } from "@/components/inspector/inspector-section";
 import { useSyncedShimmer } from "@/components/ui/use-synced-shimmer";
-import type { AgentInspectLive, BackgroundTask, LiveSubagent } from "@/lib/contracts/types";
+import type { AgentInspectLive, BackgroundTask, LiveShell, LiveSubagent } from "@/lib/contracts/types";
 import { useNow } from "@/lib/format/now/use-now";
 import { formatUptime } from "@/lib/format/time";
 import { cn } from "@/lib/format/utils";
@@ -37,7 +37,13 @@ export function SubagentsSection({ inspect, workers: liveWorkers, onWorkerNaviga
       <ul className="space-y-1">
         {workers.map((worker, index) => (
           <MeivaWorkerRow
-            key={"agent" in worker ? worker.agent : worker.source === "harness" ? `harness:${worker.external_id ?? index}` : `platform:${worker.id ?? index}`}
+            key={
+              worker.source === "harness"
+                ? `harness:${worker.external_id ?? index}`
+                : "agent" in worker && worker.agent != null
+                  ? worker.agent
+                  : `platform:${"id" in worker ? (worker.id ?? index) : index}`
+            }
             worker={worker}
             now={now}
             onNavigate={onWorkerNavigate}
@@ -48,11 +54,14 @@ export function SubagentsSection({ inspect, workers: liveWorkers, onWorkerNaviga
   );
 }
 
-export function ShellsSection({ inspect }: { inspect: AgentInspectLive }) {
+export function ShellsSection({ inspect, shells: liveShells }: {
+  inspect?: AgentInspectLive;
+  shells?: readonly LiveShell[];
+}) {
   const t = useTranslations("inspector");
   const [selected, setSelected] = useState<string>();
-  const { tasks: shells, shells_available } = inspect.background_work;
-  const unavailable = !shells_available;
+  const shells = liveShells ?? inspect?.background_work.tasks ?? [];
+  const unavailable = inspect ? !inspect.background_work.shells_available : false;
   if (selected !== undefined && !shells.some((task) => task.task_id === selected)) setSelected(undefined);
   if (shells.length === 0 && !unavailable) return null;
   const { Icon, section, title } = AGENT_ACTIVITIES.shells;
@@ -63,7 +72,7 @@ export function ShellsSection({ inspect }: { inspect: AgentInspectLive }) {
           {shells.map((task) => (
             <BackgroundTaskRow
               key={task.task_id}
-              agentId={inspect.agent_id}
+              agentId={inspect?.agent_id}
               task={task}
               open={selected === task.task_id}
               onToggle={() => setSelected(selected === task.task_id ? undefined : task.task_id)}
@@ -79,8 +88,8 @@ export function ShellsSection({ inspect }: { inspect: AgentInspectLive }) {
 function BackgroundTaskRow({
   agentId, task, open, onToggle,
 }: {
-  agentId: number;
-  task: BackgroundTask;
+  agentId?: number;
+  task: BackgroundTask | LiveShell;
   open: boolean;
   onToggle: () => void;
 }) {
@@ -95,7 +104,7 @@ function BackgroundTaskRow({
   const isHarness = task.source === "harness";
   const kind = t("taskShell");
   const shellSessionId = isHarness ? null : (task.shell_session_id ?? null);
-  const expandable = shellSessionId != null;
+  const expandable = agentId != null && shellSessionId != null;
   const harnessName = task.harness ? harnessLabel(task.harness) : t("sourceHarness");
   const subtitle = isHarness
     ? `${kind} · ${harnessName}`

@@ -469,22 +469,26 @@ class OperatorRelay:
             return 404, b'{"error":"operator activity requires a runnable Agent"}', _JSON_CONTENT
         if call.values == _LEGACY_ROSTER_CAPABILITY:
             return 200, _legacy_roster_wire(row), _JSON_CONTENT
-        return 200, row.wire(), _JSON_CONTENT
+        return 200, canonical_json(row.model_dump(mode="json")), _JSON_CONTENT
 
 
 def _legacy_roster_wire(row: LiveOperatorAgent) -> bytes:
     counts = {"active_shells_count", "active_schedules_count", "active_workers_count"}
+    legacy_worker_fields = counts | {"source", "external_id", "started_at"}
     value = row.model_dump(
         mode="json",
         exclude={
             "worker_observations": True,
-            "harness_workers_count": True,
+            "shells": True,
             "active_shells_count": True,
-            "worker": counts,
+            "active_workers_count": True,
+            "parent_alias": True,
+            "subagents": True,
+            "worker": legacy_worker_fields,
         },
     )
     direct = [
-        item.worker.model_dump(mode="json", exclude=counts)
+        item.worker.model_dump(mode="json", exclude=legacy_worker_fields)
         for item in row.worker_observations or ()
         if item.parent == row.agent
     ]

@@ -1,4 +1,5 @@
 import asyncio
+import re
 from collections import defaultdict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -11,8 +12,9 @@ from threading import Lock
 from uuid import UUID
 
 from base.agents.inbox.host_write import NotCurrentHostError
+from base.agents.incarnation.host_sdk import ShellSessionRow
 from base.api_contracts.agent_contract import Harness, parse_spawner_agent_id
-from base.api_contracts.live_chat import LiveSubagent
+from base.api_contracts.live_chat import LiveShell, LiveSubagent
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.trust import ClusterTrust
@@ -43,6 +45,8 @@ from .operator_wire import (
 _STATUS_ORDER = {"running": 0, "error": 1, "scheduled": 2, "stopped": 3}
 
 _SCHEDULE_KINDS = (BackgroundKind.SCHEDULE, BackgroundKind.CRON, BackgroundKind.WAKEUP)
+_SAFE_TOKEN_RE = re.compile(r"[^A-Za-z0-9_.:-]+")
+_MAX_TOKEN_LEN = 112
 
 type LiveScheduleWork = Callable[[UUID, int], tuple[BackgroundItem, ...]]
 type _WorkerStamp = tuple[int, int, int, int]
@@ -105,6 +109,7 @@ class OperatorActivity:
     models: Mapping[UUID, LiveHostModel]
     workers: Mapping[UUID, WorkerIdentity]
     shell_counts: Callable[[UUID], int] | None = None
+    shell_rows: Callable[[UUID], tuple[ShellSessionRow, ...]] | None = None
     _worker_cache: dict[UUID, tuple[_WorkerStamp, _CachedWorker]] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
@@ -126,6 +131,7 @@ class OperatorActivity:
             capabilities,
             authorize,
             include_schedules=include_schedules,
+            include_shells=include_workers,
             trust=trust,
         )
         if row is None:
@@ -139,7 +145,16 @@ class OperatorActivity:
             schedules = _combine_schedules(row.active_schedules, native)
             row = row.model_copy(update={"active_schedules": schedules})
         if include_workers:
-            row = row.model_copy(update={"harness_workers_count": _harness_workers(native)})
+            harness_shells = _harness_shells(native, harness=row.harness)
+            combined_shells = (*(row.shells or ()), *harness_shells)
+            harness_workers = _harness_subagents(native, harness=row.harness, node=row.node)
+            row = row.model_copy(
+                update={
+                    "shells": combined_shells or None,
+                    "active_shells_count": row.active_shells_count + len(harness_shells),
+                    "subagents": harness_workers or None,
+                }
+            )
             return await self._with_workers(row, membership_verified=trust is not None)
         return row
 
@@ -206,6 +221,7 @@ class OperatorActivity:
                 worker, self.schedule_work(worker.agent, generation)
             )
             for worker, generation in snapshots
+            if worker.agent is not None
         }
 
     def _snapshot_workers(
@@ -305,10 +321,19 @@ class OperatorActivity:
             return loaded
         return loaded
 
+    def _platform_shell_count(self, agent: UUID) -> int:
+        if self.shell_counts is not None:
+            return self.shell_counts(agent)
+        if self.shell_rows is not None:
+            return len(self.shell_rows(agent))
+        return 0
+
     def _refresh_worker_identity(
         self, worker: LiveSubagent, identity: WorkerIdentity
     ) -> LiveSubagent:
-        shells = 0 if self.shell_counts is None else self.shell_counts(worker.agent)
+        if worker.agent is None:
+            return worker
+        shells = self._platform_shell_count(worker.agent)
         alias = None if identity.alias is None else str(identity.alias)
         if (
             worker.active_shells_count == shells
@@ -357,7 +382,7 @@ class OperatorActivity:
             model=identity.model,
             last_active_at=last_active,
             display_to_user=identity.display_to_user,
-            active_shells_count=0 if self.shell_counts is None else self.shell_counts(agent),
+            active_shells_count=self._platform_shell_count(agent),
             active_schedules_count=len(platform or ()),
         )
 
@@ -368,6 +393,7 @@ class OperatorActivity:
         authorize: HostScopeCheck,
         *,
         include_schedules: bool,
+        include_shells: bool = False,
         trust: ClusterTrust | None,
     ) -> LiveOperatorAgent | None:
         harness = self.agents.get(agent)
@@ -382,11 +408,25 @@ class OperatorActivity:
                 return None
             authorize(current_trust, state)
             return self._project_activity(
-                agent, conn, state, harness, capabilities, include_schedules=include_schedules
+                agent,
+                conn,
+                state,
+                harness,
+                capabilities,
+                include_schedules=include_schedules,
+                include_shells=include_shells,
             )
 
         rows = tuple(self.writes.read_roster_snapshots((agent,), project, membership_verified=True))
         return rows[0] if rows else None
+
+    def _project_shells(
+        self, agent: UUID, *, include_shells: bool
+    ) -> tuple[tuple[LiveShell, ...], int]:
+        if include_shells and self.shell_rows is not None:
+            platform_shells = tuple(_platform_shell(item) for item in self.shell_rows(agent))
+            return platform_shells, len(platform_shells)
+        return (), self._platform_shell_count(agent)
 
     def _project_activity(
         self,
@@ -397,6 +437,7 @@ class OperatorActivity:
         capabilities: LiveOperations,
         *,
         include_schedules: bool,
+        include_shells: bool = False,
     ) -> LiveOperatorAgent:
         alias = None if self.aliases is None else self.aliases.by_agent.get(agent)
         generation = state.placement.generation
@@ -407,6 +448,13 @@ class OperatorActivity:
             and turn.generation == generation
             and turn.status is HostTurnStatus.RUNNING
         )
+        platform_shells, shell_count = self._project_shells(agent, include_shells=include_shells)
+        chat_view = read_chat_view(conn, generation) if _reads_chat_view(capabilities) else None
+        schedules = (
+            _read_agent_schedules(conn, node, alias, generation)
+            if include_schedules and alias is not None
+            else None
+        )
         return LiveOperatorAgent(
             agent=agent,
             generation=generation,
@@ -414,27 +462,22 @@ class OperatorActivity:
             node=node,
             capabilities=capabilities,
             status="running" if running else "idling",
-            chat_view=(
-                read_chat_view(conn, generation)
-                if any(
-                    (
-                        capabilities.set_chat_visibility,
-                        capabilities.advance_chat_seen,
-                        capabilities.mark_chat_unread,
-                        capabilities.clear_chat_unread,
-                    )
-                )
-                else None
-            ),
+            chat_view=chat_view,
             alias=None if alias is None else str(alias),
             host_model=self.models.get(agent),
-            active_schedules=(
-                _read_agent_schedules(conn, node, alias, generation)
-                if include_schedules and alias is not None
-                else None
-            ),
-            active_shells_count=0 if self.shell_counts is None else self.shell_counts(agent),
+            active_schedules=schedules,
+            shells=platform_shells or None,
+            active_shells_count=shell_count,
         )
+
+
+def _reads_chat_view(capabilities: LiveOperations) -> bool:
+    return bool(
+        capabilities.set_chat_visibility
+        or capabilities.advance_chat_seen
+        or capabilities.mark_chat_unread
+        or capabilities.clear_chat_unread
+    )
 
 
 def _observations(
@@ -462,6 +505,105 @@ def _with_harness_activity(
 
 def _harness_workers(native: tuple[BackgroundItem, ...]) -> int:
     return sum(item.kind is BackgroundKind.AGENT for item in native)
+
+
+def _unique_harness_token(item: BackgroundItem, *, prefix: str, index: int, used: set[str]) -> str:
+    candidate = ""
+    if item.item_id:
+        candidate = _SAFE_TOKEN_RE.sub("-", item.item_id.strip()).strip("-")[:_MAX_TOKEN_LEN]
+    if not candidate:
+        digest = sha256(
+            f"{item.kind.value}:{item.description}:{item.until}:{item.started_at}".encode()
+        ).hexdigest()[:12]
+        candidate = f"{prefix}-{index}-{digest}"
+    token = candidate
+    suffix = 2
+    while token in used:
+        token = f"{candidate[: _MAX_TOKEN_LEN - 8]}-{suffix}"
+        suffix += 1
+    used.add(token)
+    return token
+
+
+def _epoch_to_utc(epoch: float | None) -> datetime | None:
+    if epoch is None:
+        return None
+    return datetime.fromtimestamp(epoch, tz=UTC)
+
+
+def _platform_shell(row: ShellSessionRow) -> LiveShell:
+    return LiveShell(
+        task_id=f"shell:{row.session_id}",
+        kind="shell",
+        source="platform",
+        harness=None,
+        status="running",
+        label=row.label,
+        started_at=row.created_at,
+        inspectable=False,
+        uptime_seconds=None,
+        shell_session_id=row.session_id,
+        expires_at=row.expires_at,
+    )
+
+
+def _harness_shells(
+    native: tuple[BackgroundItem, ...], *, harness: Harness
+) -> tuple[LiveShell, ...]:
+    used: set[str] = set()
+    items: list[LiveShell] = []
+    for index, item in enumerate(native):
+        if item.kind is not BackgroundKind.COMMAND:
+            continue
+        token = _unique_harness_token(item, prefix="cmd", index=index, used=used)
+        items.append(
+            LiveShell(
+                task_id=f"harness:{token}",
+                kind="shell",
+                source="harness",
+                harness=harness,
+                status="running",
+                label=item.description,
+                started_at=_epoch_to_utc(item.started_at),
+                inspectable=False,
+                uptime_seconds=None,
+                shell_session_id=None,
+                expires_at=_epoch_to_utc(item.until),
+            )
+        )
+    return tuple(items)
+
+
+def _harness_subagents(
+    native: tuple[BackgroundItem, ...], *, harness: Harness, node: str
+) -> tuple[LiveSubagent, ...]:
+    used: set[str] = set()
+    workers: list[LiveSubagent] = []
+    for index, item in enumerate(native):
+        if item.kind is not BackgroundKind.AGENT:
+            continue
+        token = _unique_harness_token(item, prefix="agent", index=index, used=used)
+        started_at = _epoch_to_utc(item.started_at)
+        workers.append(
+            LiveSubagent(
+                source="harness",
+                agent=None,
+                external_id=token,
+                alias=None,
+                label=item.description,
+                status="running",
+                harness=harness,
+                node=node,
+                model=None,
+                started_at=started_at,
+                last_active_at=started_at,
+                display_to_user=False,
+                active_shells_count=0,
+                active_schedules_count=0,
+                active_workers_count=item.active_workers_count,
+            )
+        )
+    return tuple(workers)
 
 
 def _read_agent_schedules(

@@ -1,10 +1,23 @@
 from typing import Annotated, Literal
 
-from pydantic import UUID7, AwareDatetime, BaseModel, ConfigDict, Field, JsonValue, model_validator
+from pydantic import UUID7, BaseModel, ConfigDict, Field, JsonValue, model_validator
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.live_chat import ChatViewAction, ChatViewState, LiveSubagent
-from base.api_contracts.runtime_event import ConfirmedSeq
+from base.api_contracts.live_chat import (
+    ActiveSchedule,
+    ChatViewAction,
+    LiveHostModel,
+    LiveOperations,
+    LiveOperatorAgent,
+    LiveShell,
+    LiveSubagent,
+    WorkerObservation,
+)
+from base.api_contracts.live_chat import (
+    LiveGeneration as Generation,
+)
+from base.api_contracts.live_chat import (
+    LiveNodeID as NodeID,
+)
 from base.cluster.authority.peer_contract.placement import PlacementPrefix
 from base.cluster.authority.peer_contract.trust import (
     ClusterTrust,
@@ -37,9 +50,36 @@ def operator_permission(action: OperatorQuery) -> OperatorPermission:
             return action
 
 
-type NodeID = Annotated[str, Field(min_length=1, max_length=128)]
+__all__ = [
+    "MAX_OPERATOR_REPLY",
+    "MAX_OPERATOR_REQUEST",
+    "OPERATOR_PEER_PATH",
+    "ActiveSchedule",
+    "Digest",
+    "Generation",
+    "LiveHostModel",
+    "LiveOperations",
+    "LiveOperatorAgent",
+    "LiveShell",
+    "LiveSubagent",
+    "NodeID",
+    "OperatorAction",
+    "OperatorCall",
+    "OperatorPeerGrant",
+    "OperatorPermission",
+    "OperatorQuery",
+    "OperatorReply",
+    "ReplyStatus",
+    "ScopedOperatorCall",
+    "WorkerObservation",
+    "live_operations",
+    "operator_permission",
+    "permits_operator_payload",
+    "require_operator_scope",
+    "verify_operator_grant",
+]
+
 type Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
-type Generation = Annotated[int, Field(ge=0, le=2**63 - 1)]
 type ReplyStatus = Literal[200, 400, 404, 409, 503]
 
 
@@ -91,90 +131,11 @@ class OperatorReply(_Wire):
     values: dict[str, JsonValue]
 
 
-def _unset(value: object) -> bool:
-    return value is None
-
-
-def _zero(value: int) -> bool:
-    return value == 0
-
-
-class LiveOperations(_Wire):
-    submit: bool
-    stop: bool
-    set_chat_visibility: Literal[True] | None = Field(default=None, exclude_if=_unset)
-    advance_chat_seen: Literal[True] | None = Field(default=None, exclude_if=_unset)
-    mark_chat_unread: Literal[True] | None = Field(default=None, exclude_if=_unset)
-    clear_chat_unread: Literal[True] | None = Field(default=None, exclude_if=_unset)
-    attachments: Literal[True] | None = Field(default=None, exclude_if=_unset)
-    workspace_files: Literal[True] | None = Field(default=None, exclude_if=_unset)
-
-
 class ScopedOperatorCall(_Wire):
     action: OperatorAction
     agent: UUID7
     generation: Generation
     values: dict[str, JsonValue]
-
-
-class ActiveSchedule(_Wire):
-    id: Annotated[int, Field(gt=0, le=2**63 - 1)] | None
-    external_id: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None
-    source: Literal["platform", "harness"]
-    name: Annotated[str, Field(min_length=1, max_length=1024)]
-    status: Literal["scheduled", "running", "stopped", "error"]
-    trigger_kind: Literal["at", "cron", "every"]
-    cron_expr: Annotated[str, Field(max_length=1024)] | None
-    interval_seconds: Annotated[int, Field(gt=0)] | None
-    run_at: AwareDatetime | None
-    timezone: Annotated[str, Field(max_length=128)] | None
-    next_launch_at: AwareDatetime | None
-
-    @model_validator(mode="after")
-    def validate_identity(self) -> "ActiveSchedule":
-        if (self.source == "platform", self.source == "harness") != (
-            self.id is not None,
-            self.external_id is not None,
-        ):
-            raise ValueError("active schedule identity differs from its source")
-        return self
-
-
-type _DisplayText = Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")]
-
-
-class LiveHostModel(_Wire):
-    model: _DisplayText
-    reasoning_effort: _DisplayText | None
-
-
-class WorkerObservation(_Wire):
-    parent: UUID7
-    worker: LiveSubagent
-
-
-class LiveOperatorAgent(_Wire):
-    agent: UUID7
-    generation: Generation
-    harness: Harness
-    node: NodeID
-    capabilities: LiveOperations
-    alias: ConfirmedSeq | None = None
-    status: Literal["running", "idling"] | None = Field(default=None, exclude_if=_unset)
-    chat_view: ChatViewState | None = Field(default=None, exclude_if=_unset)
-    active_schedules: tuple[ActiveSchedule, ...] | None = Field(default=None, exclude_if=_unset)
-    host_model: LiveHostModel | None = Field(default=None, exclude_if=_unset)
-    subagents: tuple[LiveSubagent, ...] | None = Field(default=None, exclude_if=_unset)
-    worker_observations: tuple[WorkerObservation, ...] | None = Field(
-        default=None, exclude_if=_unset
-    )
-    harness_workers_count: int = Field(default=0, ge=0, exclude_if=_zero)
-    active_shells_count: int = Field(default=0, ge=0, exclude_if=_zero)
-    worker_parent: UUID7 | None = Field(default=None, exclude_if=_unset)
-    worker: LiveSubagent | None = Field(default=None, exclude_if=_unset)
-    kind: Literal["cluster", "external"] | None = Field(default=None, exclude_if=_unset)
-    client_name: str | None = Field(default=None, exclude_if=_unset)
-    last_seen_at: AwareDatetime | None = Field(default=None, exclude_if=_unset)
 
 
 def live_operations(grant: OperatorPeerGrant) -> LiveOperations:

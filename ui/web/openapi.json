@@ -173,6 +173,172 @@
         "title": "ActiveDraftBlock",
         "type": "object"
       },
+      "ActiveSchedule": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 9223372036854775807,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "external_id": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Id"
+          },
+          "source": {
+            "enum": [
+              "platform",
+              "harness"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "scheduled",
+              "running",
+              "stopped",
+              "error"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "trigger_kind": {
+            "enum": [
+              "at",
+              "cron",
+              "every"
+            ],
+            "title": "Trigger Kind",
+            "type": "string"
+          },
+          "cron_expr": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cron Expr"
+          },
+          "interval_seconds": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval Seconds"
+          },
+          "run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run At"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
+          "next_launch_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Launch At"
+          }
+        },
+        "required": [
+          "id",
+          "external_id",
+          "source",
+          "name",
+          "status",
+          "trigger_kind",
+          "cron_expr",
+          "interval_seconds",
+          "run_at",
+          "timezone",
+          "next_launch_at"
+        ],
+        "title": "ActiveSchedule",
+        "type": "object"
+      },
+      "AdvanceChatSeen": {
+        "additionalProperties": false,
+        "properties": {
+          "operation_key": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Operation Key",
+            "type": "string"
+          },
+          "action": {
+            "const": "advance_chat_seen",
+            "title": "Action",
+            "type": "string"
+          },
+          "up_to_id": {
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "title": "Up To Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operation_key",
+          "action",
+          "up_to_id"
+        ],
+        "title": "AdvanceChatSeen",
+        "type": "object"
+      },
       "AdvancePublicationSeen": {
         "additionalProperties": false,
         "properties": {
@@ -1564,6 +1730,69 @@
         "title": "BackgroundTaskUnavailable",
         "type": "object"
       },
+      "ChatViewState": {
+        "additionalProperties": false,
+        "properties": {
+          "hidden": {
+            "title": "Hidden",
+            "type": "boolean"
+          },
+          "unread": {
+            "title": "Unread",
+            "type": "boolean"
+          },
+          "seen_id": {
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "title": "Seen Id",
+            "type": "string"
+          },
+          "manual_unread_revision": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manual Unread Revision"
+          }
+        },
+        "required": [
+          "hidden",
+          "unread",
+          "seen_id",
+          "manual_unread_revision"
+        ],
+        "title": "ChatViewState",
+        "type": "object"
+      },
+      "ChatViewWrite": {
+        "discriminator": {
+          "mapping": {
+            "advance_chat_seen": "#/components/schemas/AdvanceChatSeen",
+            "clear_chat_unread": "#/components/schemas/ClearChatUnread",
+            "mark_chat_unread": "#/components/schemas/MarkChatUnread",
+            "set_chat_visibility": "#/components/schemas/SetChatVisibility"
+          },
+          "propertyName": "action"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/SetChatVisibility"
+          },
+          {
+            "$ref": "#/components/schemas/AdvanceChatSeen"
+          },
+          {
+            "$ref": "#/components/schemas/MarkChatUnread"
+          },
+          {
+            "$ref": "#/components/schemas/ClearChatUnread"
+          }
+        ]
+      },
       "ChoiceQuestion": {
         "additionalProperties": false,
         "properties": {
@@ -1609,6 +1838,34 @@
           "options"
         ],
         "title": "ChoiceQuestion",
+        "type": "object"
+      },
+      "ClearChatUnread": {
+        "additionalProperties": false,
+        "properties": {
+          "operation_key": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Operation Key",
+            "type": "string"
+          },
+          "action": {
+            "const": "clear_chat_unread",
+            "title": "Action",
+            "type": "string"
+          },
+          "observed_revision": {
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "title": "Observed Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operation_key",
+          "action",
+          "observed_revision"
+        ],
+        "title": "ClearChatUnread",
         "type": "object"
       },
       "ClearPublicationUnread": {
@@ -2479,6 +2736,361 @@
         "title": "HarnessModelOption",
         "type": "object"
       },
+      "HostScheduleEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "schedule_key": {
+            "title": "Schedule Key",
+            "type": "string"
+          },
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/HostScheduleScope"
+          },
+          "scope_agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Agent"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "command": {
+            "default": "python schedule.py",
+            "title": "Command",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "machine": {
+            "title": "Machine",
+            "type": "string"
+          },
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "created_by_agent_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Agent Id"
+          },
+          "plugin_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plugin Name"
+          },
+          "managed": {
+            "title": "Managed",
+            "type": "boolean"
+          },
+          "trigger_kind": {
+            "$ref": "#/components/schemas/TriggerKind"
+          },
+          "run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run At"
+          },
+          "cron_expr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cron Expr"
+          },
+          "interval_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval Seconds"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          },
+          "timeout_seconds": {
+            "title": "Timeout Seconds",
+            "type": "integer"
+          },
+          "next_launch_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Launch At"
+          },
+          "placement_status": {
+            "default": "ok",
+            "enum": [
+              "ok",
+              "unregistered",
+              "paused",
+              "stopped",
+              "offline"
+            ],
+            "title": "Placement Status",
+            "type": "string"
+          },
+          "placement_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Placement Reason"
+          }
+        },
+        "required": [
+          "schedule_key",
+          "host",
+          "scope",
+          "id",
+          "name",
+          "enabled",
+          "status",
+          "machine",
+          "managed",
+          "trigger_kind",
+          "timezone",
+          "timeout_seconds"
+        ],
+        "title": "HostScheduleEntry",
+        "type": "object"
+      },
+      "HostScheduleScope": {
+        "enum": [
+          "machine",
+          "local_agent",
+          "external"
+        ],
+        "type": "string"
+      },
+      "HostScheduleTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "host": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Host",
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/HostScheduleScope"
+          },
+          "id": {
+            "exclusiveMinimum": 0,
+            "maximum": 9223372036854775807,
+            "title": "Id",
+            "type": "integer"
+          },
+          "scope_agent": {
+            "anyOf": [
+              {
+                "format": "uuid7",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Agent"
+          }
+        },
+        "required": [
+          "host",
+          "scope",
+          "id"
+        ],
+        "title": "HostScheduleTarget",
+        "type": "object"
+      },
+      "HostSchedulesSnapshot": {
+        "additionalProperties": false,
+        "properties": {
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "schedules": {
+            "items": {
+              "$ref": "#/components/schemas/HostScheduleEntry"
+            },
+            "title": "Schedules",
+            "type": "array"
+          },
+          "unavailable_nodes": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Unavailable Nodes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "observed_at",
+          "schedules"
+        ],
+        "title": "HostSchedulesSnapshot",
+        "type": "object"
+      },
+      "HostTurnActivity": {
+        "additionalProperties": false,
+        "properties": {
+          "agents": {
+            "title": "Agents",
+            "type": "integer"
+          },
+          "started": {
+            "title": "Started",
+            "type": "integer"
+          },
+          "completed": {
+            "title": "Completed",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "reconciliation_required": {
+            "title": "Reconciliation Required",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "agents",
+          "started",
+          "completed",
+          "failed",
+          "reconciliation_required"
+        ],
+        "title": "HostTurnActivity",
+        "type": "object"
+      },
+      "HostUsageWindow": {
+        "enum": [
+          0,
+          1,
+          6,
+          24,
+          72,
+          168,
+          720
+        ],
+        "type": "integer"
+      },
       "ImageDimensions": {
         "additionalProperties": false,
         "properties": {
@@ -2887,6 +3499,815 @@
         "title": "InventoryWriteResult",
         "type": "object"
       },
+      "LiveGeneration": {
+        "maximum": 9223372036854775807,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "LiveHostModel": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "$ref": "#/components/schemas/_DisplayText"
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/_DisplayText"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "model",
+          "reasoning_effort"
+        ],
+        "title": "LiveHostModel",
+        "type": "object"
+      },
+      "LiveHostPeerObservation": {
+        "additionalProperties": false,
+        "properties": {
+          "node": {
+            "title": "Node",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/LiveHostState"
+          }
+        },
+        "required": [
+          "node",
+          "state"
+        ],
+        "title": "LiveHostPeerObservation",
+        "type": "object"
+      },
+      "LiveHostState": {
+        "enum": [
+          "responding",
+          "unavailable",
+          "unverified"
+        ],
+        "type": "string"
+      },
+      "LiveHostStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "node": {
+            "title": "Node",
+            "type": "string"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "peers": {
+            "items": {
+              "$ref": "#/components/schemas/LiveHostPeerObservation"
+            },
+            "title": "Peers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "node",
+          "observed_at",
+          "peers"
+        ],
+        "title": "LiveHostStatus",
+        "type": "object"
+      },
+      "LiveHostUsage": {
+        "additionalProperties": false,
+        "properties": {
+          "scope": {
+            "const": "live_host_usage",
+            "default": "live_host_usage",
+            "title": "Scope",
+            "type": "string"
+          },
+          "node": {
+            "title": "Node",
+            "type": "string"
+          },
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "window_hours": {
+            "$ref": "#/components/schemas/HostUsageWindow"
+          },
+          "recording_since": {
+            "format": "date-time",
+            "title": "Recording Since",
+            "type": "string"
+          },
+          "activity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HostTurnActivity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "running": {
+            "title": "Running",
+            "type": "integer"
+          },
+          "tokens": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StatsTokens"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "subscription_cost_usd": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subscription Cost Usd"
+          },
+          "openai_cost_usd": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Openai Cost Usd"
+          },
+          "anthropic_cost_usd": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anthropic Cost Usd"
+          },
+          "google_cost_usd": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Google Cost Usd"
+          }
+        },
+        "required": [
+          "node",
+          "as_of",
+          "window_hours",
+          "recording_since",
+          "activity",
+          "running"
+        ],
+        "title": "LiveHostUsage",
+        "type": "object"
+      },
+      "LiveNodeID": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      },
+      "LiveOperations": {
+        "additionalProperties": false,
+        "properties": {
+          "submit": {
+            "title": "Submit",
+            "type": "boolean"
+          },
+          "stop": {
+            "title": "Stop",
+            "type": "boolean"
+          },
+          "set_chat_visibility": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Chat Visibility"
+          },
+          "advance_chat_seen": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Advance Chat Seen"
+          },
+          "mark_chat_unread": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mark Chat Unread"
+          },
+          "clear_chat_unread": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clear Chat Unread"
+          },
+          "attachments": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attachments"
+          },
+          "workspace_files": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Files"
+          }
+        },
+        "required": [
+          "submit",
+          "stop"
+        ],
+        "title": "LiveOperations",
+        "type": "object"
+      },
+      "LiveOperatorAgent": {
+        "additionalProperties": false,
+        "properties": {
+          "agent": {
+            "format": "uuid7",
+            "title": "Agent",
+            "type": "string"
+          },
+          "generation": {
+            "$ref": "#/components/schemas/LiveGeneration"
+          },
+          "harness": {
+            "$ref": "#/components/schemas/Harness"
+          },
+          "node": {
+            "$ref": "#/components/schemas/LiveNodeID"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/LiveOperations"
+          },
+          "alias": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alias"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "running",
+                  "idling"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "chat_view": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatViewState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "active_schedules": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ActiveSchedule"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Schedules"
+          },
+          "host_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LiveHostModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subagents": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LiveSubagent"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subagents"
+          },
+          "shells": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LiveShell"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shells"
+          },
+          "worker_observations": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/WorkerObservation"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worker Observations"
+          },
+          "active_shells_count": {
+            "default": 0,
+            "minimum": 0,
+            "title": "Active Shells Count",
+            "type": "integer"
+          },
+          "active_workers_count": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Workers Count"
+          },
+          "parent_alias": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Alias"
+          },
+          "worker_parent": {
+            "anyOf": [
+              {
+                "format": "uuid7",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worker Parent"
+          },
+          "worker": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LiveSubagent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "cluster",
+                  "external"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "client_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Name"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          }
+        },
+        "required": [
+          "agent",
+          "generation",
+          "harness",
+          "node",
+          "capabilities"
+        ],
+        "title": "LiveOperatorAgent",
+        "type": "object"
+      },
+      "LiveShell": {
+        "additionalProperties": false,
+        "properties": {
+          "task_id": {
+            "pattern": "^(?:shell|harness):[A-Za-z0-9_.:-]{1,128}$",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "shell",
+            "default": "shell",
+            "title": "Kind",
+            "type": "string"
+          },
+          "source": {
+            "default": "platform",
+            "enum": [
+              "platform",
+              "harness"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "harness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Harness"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "const": "running",
+            "default": "running",
+            "title": "Status",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "inspectable": {
+            "default": false,
+            "title": "Inspectable",
+            "type": "boolean"
+          },
+          "uptime_seconds": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uptime Seconds"
+          },
+          "shell_session_id": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shell Session Id"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          }
+        },
+        "required": [
+          "task_id"
+        ],
+        "title": "LiveShell",
+        "type": "object"
+      },
+      "LiveSubagent": {
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "default": "platform",
+            "enum": [
+              "platform",
+              "harness"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "agent": {
+            "anyOf": [
+              {
+                "format": "uuid7",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
+          "external_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Id"
+          },
+          "alias": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alias"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "idling"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "harness": {
+            "$ref": "#/components/schemas/Harness"
+          },
+          "node": {
+            "title": "Node",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "last_active_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Active At"
+          },
+          "display_to_user": {
+            "default": false,
+            "title": "Display To User",
+            "type": "boolean"
+          },
+          "active_shells_count": {
+            "default": 0,
+            "minimum": 0,
+            "title": "Active Shells Count",
+            "type": "integer"
+          },
+          "active_schedules_count": {
+            "default": 0,
+            "minimum": 0,
+            "title": "Active Schedules Count",
+            "type": "integer"
+          },
+          "active_workers_count": {
+            "default": 0,
+            "minimum": 0,
+            "title": "Active Workers Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "harness",
+          "node"
+        ],
+        "title": "LiveSubagent",
+        "type": "object"
+      },
+      "LiveSubscriptionBalances": {
+        "additionalProperties": false,
+        "properties": {
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/SubscriptionBalance"
+            },
+            "maxItems": 128,
+            "title": "Entries",
+            "type": "array"
+          },
+          "unavailable_nodes": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Unavailable Nodes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "observed_at",
+          "entries"
+        ],
+        "title": "LiveSubscriptionBalances",
+        "type": "object"
+      },
       "LivenessState": {
         "description": "Observed reachability, separate from agent lifecycle intent.",
         "enum": [
@@ -3100,6 +4521,28 @@
           "paused"
         ],
         "title": "MachineStatus",
+        "type": "object"
+      },
+      "MarkChatUnread": {
+        "additionalProperties": false,
+        "properties": {
+          "operation_key": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Operation Key",
+            "type": "string"
+          },
+          "action": {
+            "const": "mark_chat_unread",
+            "title": "Action",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operation_key",
+          "action"
+        ],
+        "title": "MarkChatUnread",
         "type": "object"
       },
       "MarkPublicationUnread": {
@@ -3481,6 +4924,143 @@
           "models"
         ],
         "title": "ModelsResponse",
+        "type": "object"
+      },
+      "NodeObservationState": {
+        "enum": [
+          "responding",
+          "unavailable",
+          "unverified"
+        ],
+        "type": "string"
+      },
+      "NodeServiceKind": {
+        "enum": [
+          "entry_gateway",
+          "local_agent_host",
+          "agent_host_peer"
+        ],
+        "type": "string"
+      },
+      "NodeServiceState": {
+        "enum": [
+          "responding",
+          "degraded",
+          "unavailable",
+          "unverified"
+        ],
+        "type": "string"
+      },
+      "NodeStatusObservation": {
+        "additionalProperties": false,
+        "properties": {
+          "node": {
+            "title": "Node",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/NodeObservationState"
+          },
+          "observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed At"
+          },
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/NodeStatusService"
+            },
+            "title": "Services",
+            "type": "array"
+          },
+          "agent_count": {
+            "title": "Agent Count",
+            "type": "null"
+          },
+          "up_since_at": {
+            "title": "Up Since At",
+            "type": "null"
+          }
+        },
+        "required": [
+          "node",
+          "state",
+          "observed_at",
+          "services"
+        ],
+        "title": "NodeStatusObservation",
+        "type": "object"
+      },
+      "NodeStatusService": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "$ref": "#/components/schemas/NodeServiceKind"
+          },
+          "state": {
+            "$ref": "#/components/schemas/NodeServiceState"
+          },
+          "observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed At"
+          }
+        },
+        "required": [
+          "service",
+          "state",
+          "observed_at"
+        ],
+        "title": "NodeStatusService",
+        "type": "object"
+      },
+      "NodeStatusSnapshot": {
+        "additionalProperties": false,
+        "properties": {
+          "scope": {
+            "const": "live_node_hosts",
+            "default": "live_node_hosts",
+            "title": "Scope",
+            "type": "string"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/NodeStatusObservation"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "full_cluster_status": {
+            "const": "unavailable",
+            "default": "unavailable",
+            "title": "Full Cluster Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "observed_at",
+          "nodes"
+        ],
+        "title": "NodeStatusSnapshot",
         "type": "object"
       },
       "Object": {
@@ -6482,6 +8062,33 @@
         "title": "ServicesStatus",
         "type": "object"
       },
+      "SetChatVisibility": {
+        "additionalProperties": false,
+        "properties": {
+          "operation_key": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Operation Key",
+            "type": "string"
+          },
+          "action": {
+            "const": "set_chat_visibility",
+            "title": "Action",
+            "type": "string"
+          },
+          "hidden": {
+            "title": "Hidden",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "operation_key",
+          "action",
+          "hidden"
+        ],
+        "title": "SetChatVisibility",
+        "type": "object"
+      },
       "ShellCaptureResponse": {
         "description": "GET /api/agents/{id}/shell/{sid} response — a recent tail of one\npersistent-shell session's terminal output.\n\n`lines` is the session's most recent output (up to the last 200 lines,\nhistory that has scrolled past included), one string per line with no\ntrailing newline. `session_name` is the resolved session name the\ncapture came from. Backs the shell monitor page, which polls it while open;\nthe session must be live (404 otherwise).\n\n`created_at` / `uptime_seconds` come from the runner's session record\n(the launch epoch + probe-time uptime); `expires_at` is the gateway-owned\nTTL deadline from `agent_shell_ttls` — None when the session has no TTL\nrow (page and schedule sessions carry their own lifecycle).\n`renewals` / `last_renewed_at` carry the\nrow's explicit-renewal facts (meiva.shell.sessions.renew); the monitor page\nshows a renewed-count badge so an extension is visible, never silent.\nTogether they let the monitor page's title bar render runtime + TTL\nwithout a second probe.",
         "properties": {
@@ -7130,6 +8737,136 @@
         ],
         "title": "StatsWindowHours",
         "type": "integer"
+      },
+      "SubscriptionAccountID": {
+        "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$",
+        "type": "string"
+      },
+      "SubscriptionBalance": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/SubscriptionAccountID"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/SubscriptionProvider"
+          },
+          "node": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Node",
+            "type": "string"
+          },
+          "observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed At"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "windows": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SubscriptionWindow"
+            },
+            "maxItems": 4,
+            "title": "Windows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "account",
+          "provider",
+          "node"
+        ],
+        "title": "SubscriptionBalance",
+        "type": "object"
+      },
+      "SubscriptionProvider": {
+        "enum": [
+          "codex",
+          "claude",
+          "antigravity"
+        ],
+        "type": "string"
+      },
+      "SubscriptionWindow": {
+        "additionalProperties": false,
+        "properties": {
+          "group": {
+            "default": "default",
+            "enum": [
+              "default",
+              "gemini",
+              "claude_gpt"
+            ],
+            "title": "Group",
+            "type": "string"
+          },
+          "name": {
+            "enum": [
+              "primary",
+              "secondary",
+              "session",
+              "weekly"
+            ],
+            "title": "Name",
+            "type": "string"
+          },
+          "remaining_percent": {
+            "maximum": 100,
+            "minimum": 0,
+            "title": "Remaining Percent",
+            "type": "number"
+          },
+          "duration_minutes": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Minutes"
+          },
+          "resets_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resets At"
+          }
+        },
+        "required": [
+          "name",
+          "remaining_percent"
+        ],
+        "title": "SubscriptionWindow",
+        "type": "object"
       },
       "SuggestionFeedback": {
         "additionalProperties": false,
@@ -7833,6 +9570,25 @@
         "title": "UserMessageFeed",
         "type": "object"
       },
+      "WorkerObservation": {
+        "additionalProperties": false,
+        "properties": {
+          "parent": {
+            "format": "uuid7",
+            "title": "Parent",
+            "type": "string"
+          },
+          "worker": {
+            "$ref": "#/components/schemas/LiveSubagent"
+          }
+        },
+        "required": [
+          "parent",
+          "worker"
+        ],
+        "title": "WorkerObservation",
+        "type": "object"
+      },
       "WorkspaceDirEntry": {
         "additionalProperties": false,
         "properties": {
@@ -7970,6 +9726,12 @@
         ],
         "title": "WorkspaceFileResponse",
         "type": "object"
+      },
+      "_DisplayText": {
+        "maxLength": 256,
+        "minLength": 1,
+        "pattern": "\\S",
+        "type": "string"
       }
     }
   }

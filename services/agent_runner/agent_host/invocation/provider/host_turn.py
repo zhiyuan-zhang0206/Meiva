@@ -35,7 +35,7 @@ from base.lm.harness.claude.transcript.output_evidence import (
 from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.codex import CodexCodeAct, CodexConfig, CodexWorkspacePolicy
 from base.lm.harness.codex.session import CodexSession
-from base.lm.harness.session import BackgroundItem
+from base.lm.harness.session import BackgroundItem, BackgroundWorkReporting
 from base.lm.harness.session.acp.transport import StdioMcpToolScope
 from base.lm.harness.wiring import cli_timezone, explicit_claude_environ, open_antigravity_session
 from base.log import logger
@@ -563,6 +563,7 @@ async def run_host_turn(
     draft: VisibleDraft | None = None,
     work: ProviderWorkSteps | None = None,
     steering: ProviderChatSteering | None = None,
+    on_session: Callable[[BackgroundWorkReporting], AbstractContextManager[None]] | None = None,
 ) -> HostHarnessOutcome:
     _validate_directories(config)
     if resume is not None:
@@ -571,7 +572,14 @@ async def run_host_turn(
     match config.harness:
         case Harness.CLAUDE_CODE:
             return await _run_claude(
-                config, input, resume, clock, drafts=drafts, work=work, steering=steering
+                config,
+                input,
+                resume,
+                clock,
+                drafts=drafts,
+                work=work,
+                steering=steering,
+                on_session=on_session,
             )
         case Harness.CODEX:
             return await _run_session(
@@ -584,6 +592,7 @@ async def run_host_turn(
                 drafts=drafts,
                 work=work,
                 steering=steering,
+                on_session=on_session,
             )
         case Harness.ANTIGRAVITY:
             return await _run_session(
@@ -595,6 +604,7 @@ async def run_host_turn(
                 drafts=drafts,
                 work=work,
                 steering=steering,
+                on_session=on_session,
             )
         case _:
             return HostHarnessOutcome("not_submitted", resume, "unsupported owner harness")
@@ -616,6 +626,7 @@ async def _run_claude(
     drafts: ProviderReplyDrafts | None,
     work: ProviderWorkSteps | None,
     steering: ProviderChatSteering | None,
+    on_session: Callable[[BackgroundWorkReporting], AbstractContextManager[None]] | None = None,
 ) -> HostHarnessOutcome:
     expected = resume or key_uuid(f"host-session:{input.key}")
     floor = None
@@ -644,6 +655,7 @@ async def _run_claude(
         work=work,
         observe_claude_rate_limit=config.observe_claude_rate_limit,
         steering=steering,
+        on_session=on_session,
     )
     return replace(
         outcome,
@@ -664,6 +676,7 @@ async def _run_session(
     work: ProviderWorkSteps | None = None,
     observe_claude_rate_limit: ClaudeRateLimitObserver | None = None,
     steering: ProviderChatSteering | None = None,
+    on_session: Callable[[BackgroundWorkReporting], AbstractContextManager[None]] | None = None,
 ) -> HostHarnessOutcome:
     observed = ObservedHostTurn(drafts=drafts, work=work, steering=steering)
     submitted = False
@@ -684,6 +697,8 @@ async def _run_session(
         if codex_home is not None:
             codex_floor = await _capture_opened_codex(session, codex_home, expected)
         with registrations:
+            if on_session is not None:
+                _ = registrations.enter_context(on_session(session))
             if isinstance(session, AgySession):
                 await session.deliver_with_opening((input,), prepare=prepare)
             else:

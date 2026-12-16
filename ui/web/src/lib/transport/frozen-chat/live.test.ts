@@ -127,11 +127,49 @@ describe("live Chat transport", () => {
       agents: [{ ...live, active_workers_count: 1, subagents: [subagent] }],
     })[0];
     const counts = { active_shells_count: 2, active_schedules_count: 3, active_workers_count: 4 };
-    expect(parse({ ...worker, ...counts }).subagents).toEqual([{ ...worker, ...counts }]);
+    expect(parse({ ...worker, ...counts }).subagents).toEqual([{ ...worker, source: "platform", ...counts }]);
     expect(parse(worker).subagents).toEqual([{
-      ...worker, active_shells_count: 0, active_schedules_count: 0, active_workers_count: 0,
+      ...worker, source: "platform", active_shells_count: 0, active_schedules_count: 0, active_workers_count: 0,
     }]);
     expect(() => parse({ ...worker, active_workers_count: -1 })).toThrow("Invalid live Chat roster");
+
+    const harnessSubagent = {
+      source: "harness", agent: null, external_id: "conv-abc", alias: null,
+      label: "Codebase Researcher", status: "running", harness: "antigravity", node: "node-y",
+      model: null, started_at: "2026-12-13T09:00:00Z", last_active_at: "2026-12-13T09:00:00Z",
+      display_to_user: false, active_shells_count: 0, active_schedules_count: 0, active_workers_count: 2,
+    };
+    expect(parse(harnessSubagent).subagents).toEqual([harnessSubagent]);
+    for (const bad of [
+      { ...harnessSubagent, external_id: "" },
+      { ...harnessSubagent, display_to_user: true },
+      { ...harnessSubagent, agent: worker.agent },
+    ]) {
+      expect(() => parse(bad)).toThrow("Invalid live Chat roster");
+    }
+  });
+
+  it("validates structured active shells on live Chat agents", () => {
+    const platformShell = {
+      task_id: "shell:0", kind: "shell", source: "platform", harness: null,
+      status: "running", label: "dev-box", started_at: "2026-12-13T09:00:00Z",
+      inspectable: false, uptime_seconds: null, shell_session_id: 0, expires_at: "2026-12-13T10:00:00Z",
+    };
+    const harnessShell = {
+      task_id: "harness:cmd-1", kind: "shell", source: "harness", harness: "claude_code",
+      status: "running", label: "pnpm test --watch", started_at: "2026-12-13T09:00:00Z",
+      inspectable: false, uptime_seconds: null, shell_session_id: null, expires_at: null,
+    };
+    const row = { ...live, active_shells_count: 2, shells: [platformShell, harnessShell] };
+    expect(readLiveRoster({ agents: [row] })).toEqual([row]);
+    for (const bad of [
+      { ...platformShell, shell_session_id: null },
+      { ...platformShell, task_id: "harness:0" },
+      { ...harnessShell, inspectable: true },
+      { ...harnessShell, shell_session_id: 1 },
+    ]) {
+      expect(() => readLiveRoster({ agents: [{ ...live, shells: [bad] }] })).toThrow("Invalid live Chat roster");
+    }
   });
 
   it("accepts the Host's active platform and harness schedules on their Agent row", () => {

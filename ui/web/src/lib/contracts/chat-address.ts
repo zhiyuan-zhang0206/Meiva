@@ -1,22 +1,15 @@
 import type { components } from "./types-generated";
 
+type Schemas = components["schemas"];
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
 export type AgentUuid = `${string}-${string}-${string}-${string}-${string}`;
 export type ConversationAddress = number | AgentUuid;
-export type AgentKind = "cluster" | "external";
-export type LiveAgentStatus = "online" | "running" | "idling";
+export type AgentKind = NonNullable<Schemas["LiveOperatorAgent"]["kind"]>;
+export type LiveAgentStatus = "online" | NonNullable<Schemas["LiveOperatorAgent"]["status"]>;
 
-export interface LiveChatViewState {
-  readonly hidden: boolean;
-  readonly unread: boolean;
-  readonly seen_id: string;
-  readonly manual_unread_revision: string | null;
-}
-
-export type LiveChatViewChange =
-  | { readonly action: "set_chat_visibility"; readonly hidden: boolean }
-  | { readonly action: "advance_chat_seen"; readonly up_to_id: string }
-  | { readonly action: "mark_chat_unread" }
-  | { readonly action: "clear_chat_unread"; readonly observed_revision: string };
+export type LiveChatViewState = Schemas["ChatViewState"];
+export type LiveChatViewChange = DistributiveOmit<Schemas["ChatViewWrite"], "operation_key">;
 
 export interface LiveChatCapabilities {
   readonly set_chat_visibility?: boolean;
@@ -61,38 +54,23 @@ export interface LiveInspectorMetadata {
   readonly active_schedules?: readonly LiveSchedule[];
   readonly active_workers_count?: number;
   readonly subagents?: readonly LiveSubagent[];
+  readonly active_shells_count?: number;
+  readonly shells?: readonly LiveShell[];
 }
 
-export interface LiveSubagent {
-  readonly agent: AgentUuid;
-  readonly alias: string | null;
-  readonly label: string | null;
-  readonly status: "running" | "idling";
-  readonly harness: components["schemas"]["Harness"];
-  readonly node: string;
-  readonly model: string | null;
-  readonly last_active_at: string | null;
-  readonly display_to_user: boolean;
-  readonly active_shells_count: number;
-  readonly active_schedules_count: number;
-  readonly active_workers_count: number;
-}
+export type LiveSubagent = Schemas["LiveSubagent"];
+export type LiveShell = Schemas["LiveShell"];
+export type LiveSchedule = Schemas["ActiveSchedule"];
 
-export interface LiveSchedule {
-  readonly id: number | null;
-  readonly external_id: string | null;
-  readonly source: "platform" | "harness";
-  readonly name: string;
-  readonly status: "scheduled" | "running" | "stopped" | "error";
-  readonly trigger_kind: "at" | "cron" | "every";
-  readonly cron_expr: string | null;
-  readonly interval_seconds: number | null;
-  readonly run_at: string | null;
-  readonly timezone: string | null;
-  readonly next_launch_at: string | null;
-}
-
-export function liveConversationLabel({ agent, alias, label }: LiveConversationLink): string {
+export function liveConversationLabel({
+  agent,
+  alias,
+  label,
+}: {
+  readonly agent: string;
+  readonly alias?: string | null;
+  readonly label?: string | null;
+}): string {
   if (alias == null) return label ?? agent;
   return label ? `#${alias} · ${label}` : `#${alias}`;
 }

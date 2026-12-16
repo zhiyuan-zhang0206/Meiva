@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import UUID7, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from .placement import PlacementStatus
 
@@ -12,6 +12,8 @@ DEFAULT_COMMAND = "python schedule.py"
 type TriggerKind = Literal["at", "cron", "every"]
 
 type DeclarativeTriggerKind = Literal["at", "cron", "every"]
+
+type HostScheduleScope = Literal["machine", "local_agent", "external"]
 
 
 class ScheduleSummary(BaseModel):
@@ -116,3 +118,62 @@ class ScheduleRunView(BaseModel):
 class ScheduleLogsView(BaseModel):
     source: str
     lines: list[str]
+
+
+class HostScheduleEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    schedule_key: str
+    host: str
+    scope: HostScheduleScope
+    scope_agent: str | None = None
+    id: int
+    name: str
+    description: str | None = None
+    command: str = DEFAULT_COMMAND
+    enabled: bool
+    status: str
+    last_error: str | None = None
+    created_at: AwareDatetime | None = None
+    updated_at: AwareDatetime | None = None
+    machine: str
+    agent_id: int | None = None
+    created_by_agent_id: int | None = None
+    plugin_name: str | None = None
+    managed: bool
+    trigger_kind: TriggerKind
+    run_at: AwareDatetime | None = None
+    cron_expr: str | None = None
+    interval_seconds: int | None = None
+    timezone: str
+    timeout_seconds: int
+    next_launch_at: AwareDatetime | None = None
+    placement_status: PlacementStatus = "ok"
+    placement_reason: str | None = None
+
+
+class HostSchedulesSnapshot(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    observed_at: AwareDatetime
+    schedules: tuple[HostScheduleEntry, ...]
+    unavailable_nodes: tuple[str, ...] = ()
+
+
+class HostScheduleTarget(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    host: Annotated[str, Field(min_length=1, max_length=128)]
+    scope: HostScheduleScope
+    id: Annotated[int, Field(gt=0, le=2**63 - 1)]
+    scope_agent: UUID7 | None = None
+
+    @model_validator(mode="after")
+    def _validate_scope(self) -> Self:
+        if self.host.strip() != self.host:
+            raise ValueError("host must not contain outer whitespace")
+        if self.scope == "local_agent" and self.scope_agent is None:
+            raise ValueError("local_agent schedules require scope_agent")
+        if self.scope != "local_agent" and self.scope_agent is not None:
+            raise ValueError("only local_agent schedules accept scope_agent")
+        return self
