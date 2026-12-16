@@ -24,8 +24,17 @@ from base.lm.provider_api import (
 from . import decision_protocol
 
 ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/decisions"
-MODEL = "gemini-decision-1"
+MODEL = "gemini-decision-2"
+MODEL_V1 = "gemini-decision-1"
 _MAX_QUESTIONS = 1000
+_DECISION_SPEC = DecisionModelSpec(
+    context_window=256_000,
+    media_types=frozenset({"image", "audio", "video", "pdf"}),
+    max_questions=_MAX_QUESTIONS,
+)
+_SOURCE_URL = (
+    "https://blog.google/innovation-and-ai/technology/developers-tools/gemini-decisions-api/"
+)
 
 
 class GeminiDecisionBinding:
@@ -48,7 +57,7 @@ class GeminiDecisionBinding:
             api_key=None,
             headers={"x-goog-api-key": self._key},
             payload={
-                "model": MODEL,
+                "model": self._ctx.model,
                 "input": [{"type": "text", "text": state}],
                 "questions": encoded.payload,
             },
@@ -72,20 +81,25 @@ DECISION_PROVIDER = DecisionProviderContribution(
     key_env="GEMINI_API_KEY",
     build=build,
     models={
-        MODEL: DecisionModelSpec(
-            context_window=256_000,
-            media_types=frozenset({"image", "audio", "video", "pdf"}),
-            max_questions=_MAX_QUESTIONS,
-        )
+        MODEL: _DECISION_SPEC,
+        MODEL_V1: _DECISION_SPEC,
     },
     pricing={
         MODEL: PriceRates(
             cache_miss=0.10,
             cache_hit=0.10,
             output=0.0,
-            source_url="https://blog.google/innovation-and-ai/technology/developers-tools/gemini-decisions-api/",
+            source_url=_SOURCE_URL,
+            source_checked_at="2026-12-16",
+            vendor="google",
+        ),
+        MODEL_V1: PriceRates(
+            cache_miss=0.10,
+            cache_hit=0.10,
+            output=0.0,
+            source_url=_SOURCE_URL,
             source_checked_at="2026-11-12",
             vendor="google",
-        )
+        ),
     },
 )

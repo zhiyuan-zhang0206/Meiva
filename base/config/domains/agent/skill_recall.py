@@ -30,16 +30,15 @@ class AgentSkillRecallSettings(EnvSettings):
 
     skill_recall_model: str = Field(
         title="Skill suggestion decision model",
-        default="liquid-d1.2-ultra",
+        default="gemini-decision-2",
         alias="MEIVA_SKILL_RECALL_MODEL",
         description=(
             "Decision model that scores the skill index for skill recall: one yes/no question "
             "per skill against the shared conversation state, split into parallel batches of "
             "at most the model's `max_questions` when the catalog exceeds a single request cap "
-            "(128 on Liquid AI). Must be a decision model (not a chat model). Default switched "
-            "to liquid-d1.2-ultra on 2026-11-29 after live verification of parallel batching, "
-            "recall-first thresholds, and peer-gate separation; recalibrate thresholds before "
-            "changing the model or prompt wording."
+            "(1000 on Gemini Decisions, 128 on Liquid AI). Must be a decision model (not a chat "
+            "model). Default switched to gemini-decision-2 on 2026-12-16; recalibrate thresholds "
+            "before changing the model or prompt wording."
         ),
         json_schema_extra={
             "restart_required": "agent",

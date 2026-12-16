@@ -100,11 +100,15 @@ class GeminiServer:
         self.reply = response.model_dump(mode="json", by_alias=True, exclude_none=True)
 
     def answer_decisions(
-        self, answers: Mapping[str, Mapping[str, object]], *, input_tokens: int = 225
+        self,
+        answers: Mapping[str, Mapping[str, object]],
+        *,
+        input_tokens: int = 225,
+        model: str = "gemini-decision-2",
     ) -> None:
         self.status = 200
         self.reply = {
-            "model": "gemini-decision-1",
+            "model": model,
             "answers": {qid: dict(answer) for qid, answer in answers.items()},
             "usage": {
                 "total_tokens": input_tokens,

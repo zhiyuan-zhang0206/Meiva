@@ -70,7 +70,7 @@ def _inbound(content: str, source: str, inbound_id: int) -> HumanMessage:
 
 
 _CONFIG: RunnableConfig = {"configurable": {"thread_id": "1042"}}
-_MODEL = "liquid-d1.2-ultra"
+_MODEL = "gemini-decision-2"
 
 
 class _Scorer:
