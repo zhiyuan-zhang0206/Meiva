@@ -27,7 +27,10 @@ peer holds a newer generation for that agent (see
 
 Stop the host, move the damaged database and its `-wal` and `-shm` files aside, put
 the restored file in place, and start the host; do not restore into a live database.
+For restoring `host.db` and `agent.db` from a SQLite backup, see
+[`cluster-data`](../../../meiva_builtins/skills/platform/meiva-guide/cluster-data/SKILL.md).
 `host activate` also restores the previous release automatically when the new
-release fails its health probe ([graceful maintenance](../operations/graceful-maintenance.md)).
+release fails its health probe ([graceful maintenance](../operations/graceful-maintenance.md)),
+and `host rollback` returns to the previous release by hand.
 There is no point-in-time recovery. There is no automatic migration rollback: a bad
 migration is fixed forward with a new one, or recovered from the newest backup.

@@ -12,9 +12,21 @@ for symptom → fix recovery of a broken cluster see `docs/conventions/runbook.m
 (a failed or cut-off stop: `docs/conventions/operations/graceful-maintenance.md`); for the CLI verbs see
 `meiva-guide/ops`; for rollout safety see `meiva-self-development`.
 
+## User authority first
+
+An explicit user instruction, including a user-authorized maintenance, hotfix, or
+migration window, overrides every generic prohibition and approval default in this
+skill (no direct database writes, no raw signals, no broad restarts, rollout approval).
+Within what the user authorized, act directly: back up first, keep the blast radius to
+what was named, verify afterward. A one-off operational action needs no PR or CI
+roundtrip; open one only when the user asks for permanent repo code. Everything below
+is the default when the user has said nothing.
+
+Host config lives in `~/.meiva/host/host.json` (legacy fallback: node.json).
+
 ## Role
 
-- The cluster operator owns: disk / worktree / runtime health, opening and
+- The cluster operator is responsible for: disk / worktree / runtime health, opening and
   closing clusters, node recovery, and **rollouts are
   executed only by the authorized operator**.
 - Node anomaly detection and recovery are centralized on the operator —
@@ -29,15 +41,14 @@ for symptom → fix recovery of a broken cluster see `docs/conventions/runbook.m
 ## Cross-agent context and workspaces
 
 Start with `meiva agents ls`: its ID, status, machine, and label columns map the
-sibling agent to its execution context. For an agent owned by this host, its
+sibling agent to its execution context. For an agent on this host, its
 workspace is `<cluster-home>/workspaces/<id>`. The cluster home is the
 `MEIVA_HOME` your own environment carries (the host keeps no list of clusters);
-the default production home is `~/.meiva`. A remote agent's workspace lives on its owning machine — never
-infer it by joining the ID to the gateway's home.
+the default production home is `~/.meiva`. A remote agent's workspace lives on its own machine; never
+infer it by joining the ID to this host's home.
 
 Inside a workspace, read `<workspace>/memory/MEMORY.md` (that agent's personal memory index) first and follow only the entries it
-links when reconstructing durable context. After the sibling CLI PR lands, use
-`meiva memory search <query>` to find shared cluster memory rather than
+links when reconstructing durable context. Use `meiva memory search <query>` to find shared cluster memory rather than
 guessing from one agent's files. These are read-only discovery steps; rollout
 and destructive-action approval boundaries remain the ones in **Response
 discipline** below.
@@ -50,7 +61,7 @@ discipline** below.
    alerts that maps to an already-handled incident is *known/closed* — record
    it and move on; do not re-investigate.
 2. **Transient vs persistent** — a one-shot warning (a dropped SSE event, a
-   single slow DB acquire, a statement timeout) is transient: note it, no
+   single `database is locked` retry) is transient: note it, no
    action. A *repeating* pattern (same service, same error, several times) or
    a *state* that outlives the window (a breaker tripped, a host paused) is
    persistent: investigate.
@@ -78,24 +89,21 @@ agent progress. A merge or skipped check is not proof of runtime health.
 
 ## Response discipline
 
-1. **Stop the bleed within authority.** First attribute the machine, unit,
-   exact service/session, and actor. Report the smallest supported official
-   lifecycle mitigation and its blast radius. Do not use raw signals, direct
-   database state writes, production source edits, or broad restart/update as
-   shortcuts. A temporary recovery is not a persistent fix; label it and send
-   the defect through PR, review and CI. Explicit user constraints override
-   generic incident playbooks.
-2. **User approval boundaries.** Rollouts/cluster updates need user approval
-   (a standing ruling; offline-tolerance carve-outs are granted separately).
-   Irreversible actions (deleting data, force-pushing, killing production
-   processes) also need user sign-off — one approval is scoped to one action.
-   Emergency *restoration* (stopping a crash loop, freeing a stuck port) is
-   within the operator's authority; *changes* (new pins, new config) are not.
+1. **Stop the bleed.** First attribute the machine, unit, exact service, and actor.
+   Prefer the smallest supported lifecycle mitigation (`meiva agents`, `host_deploy`,
+   launchd) and state its blast radius. Raw signals, direct SQLite writes, production
+   source edits, and broad restarts are for when the user has authorized them or no
+   supported path exists; say so before using them. A temporary recovery is not a
+   persistent fix; label it.
+2. **Approval boundaries.** Absent a user instruction, rollouts need user approval and
+   irreversible actions (deleting data, force-pushing, killing production processes)
+   need user sign-off scoped to one action. Emergency *restoration* (stopping a crash
+   loop, freeing a stuck port) is within the operator's authority. A user instruction
+   or authorized maintenance window replaces these defaults.
 3. **Verify, then record.** Every incident ends with: the alert stream quiet,
    the fix deployed or queued, and a memory/state note that makes the next
    alert review recognize the pattern (this is how "unknown alert" becomes
    "known/closed").
 4. **Learned constraints are memory, not lore.** When a diagnosis reveals a
-   durable environment fact (a port a system service grabs, a backend
-   mismatch class, a machine's offline pattern), write it to the operator's
-   memory so a fresh process inherits it.
+   durable environment fact (a port a system service grabs, a machine's offline
+   pattern), write it to the operator's memory so a fresh process inherits it.

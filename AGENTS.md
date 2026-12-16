@@ -4,6 +4,15 @@ Read [docs/contributing.md](docs/contributing.md) before repository work. It is
 the contributor entry point for setup, scoped validation, self-review and PRs.
 Follow the user's authorized scope.
 
+## User authority
+
+Explicit user instructions take precedence over every generic rule below and
+in linked docs. User-authorized maintenance, hotfixes and direct database or
+config migrations (for example a one-off SQLite edit on a host's `state/host.db`
+or `state/agents/<uuid>/agent.db`, or a `~/.meiva/host/host.json` change) override
+standing prohibitions and need no PR or CI roundtrip unless the user asks for
+permanent repository code. Do not bake transitional shims into the repository.
+
 ## Project invariants
 
 - Keep the core small. Meiva uses one `execute_code(code: str)` tool and the
@@ -11,14 +20,15 @@ Follow the user's authorized scope.
 - Fail fast on invalid model input and unknown enum values. Validate raw inputs
   at their boundary; do not silently replace required data with defaults.
 - Prefer established dependencies over parallel implementations. Supported
-  runtimes are Python 3.12, Postgres 17 and Redis 8.2; runtime upgrades require
-  an explicit project decision. No beta/nightly dependencies. The OpenTelemetry
+  runtime is Python 3.12 with SQLite storage and the `host_runtime`
+  (`~/.meiva/host/host.json`, `state/host.db`, `state/agents/<uuid>/agent.db`);
+  runtime upgrades require an explicit project decision. No beta/nightly dependencies. The OpenTelemetry
   Python contrib `0.xbN` release line is its regular release channel. Pin new
   contrib instrumentation to the same release as the existing locked components.
 - Source, comments, documentation, prompts and errors are English. Locale copy
   trees (`locales/`, `*.po`) are the only raw-CJK exception.
-- Keep one owner for shared facts and vocabulary. Respect the enforced import
-  contracts and generate derived schema/types/constants from their owners.
+- Keep one source of truth for shared facts and vocabulary. Respect the enforced import
+  contracts and generate derived schema/types/constants from their sources.
 - A public SDK entry must guard an invariant or make a frequent operation
   shorter or harder to misuse; pure aliases are removed. See
   [when a public SDK entry earns its place](docs/conventions/python-conventions.md#when-a-public-sdk-entry-earns-its-place).
@@ -27,12 +37,12 @@ Follow the user's authorized scope.
 - Development is separate from a running deployment. Use an isolated checkout,
   its own real virtualenv and a temporary `MEIVA_HOME` for development tools that
   import application code. Pytest supplies its own isolation. A preview of a
-  frontend or gateway change runs on a cluster of its own (own home, data plane,
-  gateway and frontend); it never uses a production home, database or gateway.
+  frontend or host change runs with its own home and host; it never uses a
+  production home or database unless the user authorizes it.
   Inspecting or messaging agents on a running host uses that host's `meiva` CLI
   (`meiva agents ls`, `meiva agents timeline <id>`; `meiva agents send <id> <text>`
   carries operator chat only; see [meiva-guide](.agents/skills/meiva-guide/SKILL.md)),
-  never `.venv/bin/meiva` against the production home or raw gateway HTTP calls.
+  never `.venv/bin/meiva` against the production home.
 - Merged migrations are immutable. Fix forward, synchronize `db/schema.sql`,
   and use expand-contract for lossy changes. See the [migration guide](db/docs/migrations.md).
 
@@ -52,7 +62,7 @@ Follow the user's authorized scope.
 - Package `README.md` files and component-local `docs/` (plus the
   [architecture index](docs/README.md)) describe the current system and
   package boundaries in standard Markdown; `check_doc_references.py` checks links
-  and CLI flags. Update the relevant owner in the same PR as the code.
+  and CLI flags. Update the relevant docs in the same PR as the code.
 - [Documentation maintenance](docs/conventions/doc-maintenance.md) owns placement:
   current cross-cutting rules in `docs/conventions/`, choices in
   `docs/decisions/`, incident analyses in `docs/postmortems/`, and plans in `future/`.

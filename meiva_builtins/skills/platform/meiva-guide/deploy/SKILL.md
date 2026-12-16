@@ -6,10 +6,10 @@ description: "Sets up a Meiva agent host on a new machine and deploys, updates o
 # Deploy a Meiva agent host
 
 Each machine runs an agent host: `services/agent_runner/agent_host/`, configured by its
-node home's `node.json`, with one SQLite `agent.db` per agent. Hosts are deployed by the
-agent-host deployer, `python -m scripts.host_ops.host_deploy`, run from the source
-checkout. The legacy PostgreSQL/Redis cluster lifecycle CLI that once initialized,
-started and joined hosts was retired; do not look for its verbs.
+host home's `host.json` (legacy fallback: node.json), with `state/host.db` and one SQLite
+`agent.db` per agent. The process is `services.agent_runner.agent_host` (`invocation.host_runtime`).
+Hosts are deployed by `python -m scripts.host_ops.host_deploy` (`inspect`, `host`, `web`,
+`fleet --transport peer`), run from the source checkout.
 
 The `docs/conventions/runbook.md` in the Meiva source checkout describes the runtime contract.
 Use [secrets](references/secrets.md) for credential handling.
@@ -41,7 +41,7 @@ starts no service. Package-manager mirrors are configured separately; see
 
 ## Configure the host
 
-Create the node home (the deployer's default is `~/.meiva/host`) and its `node.json`:
+Create the host home (the deployer's default is `~/.meiva/host`) and its `host.json`:
 the node name, its signed membership, its agents and their workspaces, the harness
 executables, the local API port and the private operator token file. The
 `services/agent_runner/agent_host/lifecycle/docs/host-local.md` in the source checkout
@@ -66,12 +66,14 @@ subcommands; each one's `--help` owns its flags.
   same for the web UI.
 - `adopt --node <name>` adopts a legacy layout and renders the LaunchAgents; it is a
   dry run unless given `--apply`.
-- `fleet` deploys the backend and/or the web UI across the hosts named in the fleet
-  deploy config (`--config`, default `~/.meiva/fleet-deploy.json`); `--dry-run` plans
-  without deploying.
+- `fleet --transport peer` deploys the backend and/or the web UI across the hosts named in
+  the fleet deploy config (`--config`, default `~/.meiva/fleet-deploy.json`) over signed
+  peer deploy (`:18282`); `--dry-run` plans without deploying.
+- `inspect <release_id>` shows the per-stage timing recorded for a release.
 
-Merging a PR does not deploy it. A result from anywhere else does not replace CI,
-review or operator authorization for production.
+Merging a PR does not deploy it. Explicit user instructions and user-authorized
+maintenance or hotfix windows take precedence over generic cautions; a one-off operation
+the user authorized needs no PR or CI roundtrip.
 
 ## Dev worktrees
 

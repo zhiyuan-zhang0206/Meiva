@@ -1,9 +1,17 @@
 ---
 name: meiva-self-development
-description: Changes Meiva kernel code through isolated worktrees, reviewed PRs, CI, and an explicitly authorized verified deployment. Read before changing kernel or release behavior.
+description: Changes Meiva kernel code through isolated worktrees, PRs, CI, and a verified deployment with scripts.host_ops.host_deploy. Read before changing kernel or release behavior.
 ---
 
 # Meiva self-development
+
+## User authority
+
+Explicit user instructions and user-authorized maintenance, hotfixes and direct
+database or config migrations (SQLite `state/host.db`, `state/agents/<uuid>/agent.db`,
+`~/.meiva/host/host.json`) override the generic prohibitions below. Such one-off
+operations need no PR or CI roundtrip unless the user asks for permanent
+repository code.
 
 ## Development is not deployment
 
@@ -13,8 +21,8 @@ development worktree from production. Do not edit, reset, switch branches,
 reinstall packages, or reload modules in a running production tree.
 
 Run any script, test or subagent that imports application code with a temporary
-`MEIVA_HOME` (`export MEIVA_HOME="$(mktemp -d)" MEIVA_CONFIG_FETCH=skip`), or inside the
-Docker/Tart verification boundary. Unset, the home is `~/.meiva`, which on a host
+`MEIVA_HOME` (`export MEIVA_HOME="$(mktemp -d)" MEIVA_CONFIG_FETCH=skip`).
+Unset, the home is `~/.meiva`, which on a host
 that also runs production is production (`docs/conventions/dev-setup.md`).
 
 The running interpreter keeps imported modules. A merged commit, an on-disk
@@ -34,19 +42,22 @@ protection; the old orchestrator controls the first rollout of a new safeguard.
    workflow runs do not prove behavior.
 4. Submit the PR and address feedback; maintainers handle merging.
    Merge proves repository integration, not production health.
-5. Only the designated operator performs the separately authorized rollout.
-   Contributors must not launch competing deployments, bulk lifecycle
-   operations, or production hotfixes.
+5. Rollout is performed by the user or an operator the user authorizes.
+   Contributors must not launch competing deployments or bulk lifecycle
+   operations without that authorization.
 
 ## Deployment gates
 
-Deploy through the agent-host deployer (`scripts/host_ops/host_deploy/`,
-`python -m scripts.host_ops.host_deploy --help`). Do not copy historical
+Deploy with `scripts.host_ops.host_deploy` (`python -m scripts.host_ops.host_deploy --help`;
+`inspect`, `host`, `web`, `fleet --transport peer`). Each host keeps `~/.meiva/host/`
+with `host.json`, `state/host.db`, `state/agents/<uuid>/agent.db` and
+`state/deploy-runs/<release_id>.json`; the process is
+`services.agent_runner.agent_host`. Do not copy historical
 drain timeouts or assume old code understands a new flag. Record before rollout:
 
 - Exact machine, user, unit home and ports. Local process listings cannot
   establish remote machine state.
-- Fixed target SHA; current installed/running versions; gateway, runner,
+- Fixed target SHA; current installed/running versions; host runtime,
   schema and plugin compatibility.
 - No conflicting rollout, live lease or unauthorized lifecycle actor.
 - Validation evidence for the target revision and its compatibility boundaries.
@@ -55,14 +66,13 @@ drain timeouts or assume old code understands a new flag. Record before rollout:
 
 Prepare downloads, builds and remote backup transfer while serving when the
 supported protocol permits. Never remove recovery gates to shorten maintenance.
-Report actual phase elapsed time and failed-host state. Native data-plane
-services remain native; Docker is not a deployment prerequisite.
+Report actual phase elapsed time and failed-host state. Docker is not a deployment prerequisite.
 
 ## Verification and recovery
 
-Use the agent-host deployer's supported commands. Do not substitute raw signals, direct
-database state changes, source resets, or hand-built per-host Git/package
-installation sequences for deployment.
+Use the `host_deploy` commands for deployment; do not substitute raw signals,
+source resets, or hand-built per-host Git/package installation sequences.
+Direct database state changes are allowed only under the user authority above.
 
 Verify every participating unit's target, installed and running versions,
 service identities/start times, readiness, maintenance state and its release,
@@ -84,7 +94,7 @@ the precise blocker and request a scoped recovery decision.
 
 Preview clusters are isolated test infrastructure, never a reason to touch
 production. Run them only where authorized. When local clusters are forbidden,
-use CI-hosted native Postgres/Redis. Assert actual state/effects, not success
+use CI with temporary SQLite homes. Assert actual state/effects, not success
 words in an agent's report. Distinguish setup failure, skipped execution and
 test failure; preserve exact test/head identities and logs.
 

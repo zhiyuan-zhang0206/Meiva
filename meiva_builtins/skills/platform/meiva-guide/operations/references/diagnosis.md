@@ -1,120 +1,89 @@
 # Production diagnosis playbooks
 
 Read this reference only for the task or mode selected by the skill entrypoint.
-Run command examples from the original skill directory unless they specify
-another working directory.
+User instructions and user-authorized maintenance windows take precedence over the
+default cautions below ([operations](../SKILL.md)).
 
 ## Observe first
 
 Before the per-symptom checks below, establish what the cluster recorded for the affected
 agent, machine or service in the window, from any machine and without ssh: the Loki window
 by `agent_id` and `machine`, then the trace for any `trace_id` it shows
-([troubleshooting](../../troubleshooting/SKILL.md)). Only then read
-`netstat`/`lsof`, `ps` and log files on the host; a check that finds nothing in one store
-(events carry nothing below INFO; DEBUG lives in the host's log files) does not show the thing did not happen.
+([troubleshooting](../../troubleshooting/SKILL.md)). Only then read `lsof`, `ps` and
+`~/.meiva/host/logs/agent-host.err.log` on the host; a check that finds nothing in one
+store (events carry nothing below INFO; DEBUG lives in the host's log files) does not show
+the thing did not happen.
+
+Host surfaces to probe (`agent_host`, `invocation.host_runtime`): `:8280` `/api/*` browser
+HTTP, `:18281/healthz`, `:18282/host-local/deploy-status` (signed peer deploy), `:8290/login`
+(web). Records: `~/.meiva/host/state/host.db` and `state/agents/<uuid>/agent.db`, opened
+read-only (`mode=ro`) for diagnosis ([cluster-data](../../cluster-data/SKILL.md)).
 
 ## Diagnosis playbooks
 
-Each playbook: symptoms → checks → likely causes → response. The cases are
-from real incidents; the concrete sizes and dates are illustrative.
+Each playbook: symptoms, checks, likely causes, response. Sizes and dates are illustrative.
 
 ### Disk / storage bloat
 
-- Symptoms: disk alarm, checkpoint tables growing, slow queries.
-- Checks: `df -h`; checkpoint counts per thread (`checkpoints` group by
-  thread_id); blob table size; orphan worktrees / stale cluster homes.
-- Causes: LangGraph's PostgresSaver is append-only — inactive agents'
-  checkpoint threads grow without bound (a real incident: 21GB in ~12h). Orphaned
-  dev-cluster homes an older version left behind (a deleted worktree whose
-  cluster was never stopped; a worktree no longer owns one).
-- Response: checkpoints are never deleted automatically (never-delete ruling);
-  the events-maintenance daemon only samples table sizes and runs the blob
-  vacuum. Reclaiming space is an operator-led capacity decision. The legacy cluster
-  lifecycle CLI that stopped a leftover cluster was retired, so confirm with `ps`/`lsof`
-  that nothing still runs from an orphan home (escalate if something does) *before*
-  deleting the directory; delete verified-obsolete backups only with
-  user approval.
+- Symptoms: disk alarm, slow queries, a large `state/` directory.
+- Checks: `df -h`; `du -sh ~/.meiva/host/state/agents/*/agent.db* | sort -h`
+  (a large `-wal` file means checkpoints are not completing); old release directories;
+  orphan worktrees.
+- Causes: a long-lived agent's `agent.db`, an unbounded WAL, accumulated
+  releases, leftover worktrees or dev homes.
+- Response: prune old releases with `host_deploy host prune` / `web prune`; remove
+  verified-obsolete worktrees and backups. Deleting data needs user approval unless the
+  user already authorized the cleanup.
 
 ### Memory / heap growth
 
 - Symptoms: OOM kills, agent processes growing, slow respawns.
-- Checks: RSS per process; the checkpointer's in-memory state; whether a
-  compaction explains a drop.
-- Causes: unbounded checkpoint accumulation (same as disk), a hot loop
-  holding state, a leak in a long-lived daemon.
-- Response: attribute the exact consumer and use the smallest authorized
-  official lifecycle operation. Never raw-kill a process or bulk-message a
-  fleet from a symptom. Pin the regression in CI and verify actual progress.
+- Checks: RSS per process (`ps -eo pid,rss,lstart,command`); which agent's process;
+  recent turns for that agent (`meiva agents timeline <agent_id>`).
+- Causes: a hot loop holding state, a leak in a long-lived daemon.
+- Response: attribute the exact consumer and use the smallest lifecycle operation that
+  fits. Verify actual progress afterward.
 
 ### Connectivity / port conflicts
 
-- Symptoms: service won't start ("another unit answers on this daemon's
-  health ports"), healthz refused, host shows offline while the private
-  network is up.
-- Checks: `netstat`/`lsof` for the port; identity mismatch message tells you
-  which *other* unit holds it; verify the private network / the machine's
-  reachable address is up (whatever the operator's VPN overlay client
-  reports); machines table `last_seen_at`.
-- Causes: two units on one host sharing a default health port (the 8100s are
-  a shared segment — pin per-unit ports in `.env`); an orphaned Chrome holding
-  CDP 9222; stale pidfile pointing at the wrong process.
-- Response: pin a per-unit port (`MEIVA_*_HEALTH_PORT`) on the colliding unit;
-  for system-service grabs pick a free port; kill the orphan; fix the pidfile
-  accounting after stop/start (a missing pidfile leaves services unkillable
-  and new instances unable to bind).
+- Symptoms: host will not start, `:18281/healthz` refused, a peer shows offline while
+  Tailscale is up.
+- Checks: `lsof -nP -iTCP:8280 -iTCP:18280 -iTCP:18281 -iTCP:18282 -iTCP:8290 -sTCP:LISTEN`;
+  `tailscale status`; the tail of `logs/agent-host.err.log`; the peer's
+  `:18282/host-local/deploy-status`.
+- Causes: a stale or duplicate process holding a port, an unloaded LaunchAgent, a peer
+  asleep or off the tailnet, a signing-key or bearer-token mismatch (`node-gateway.token`).
+- Response: kill the stale process by exact PID, `launchctl kickstart` the host unit,
+  or wake / reconnect the peer.
 
-### Process / session backend issues
+### Process issues
 
-- Symptoms: services dying in a loop, sessions not found, "duplicate
-  session" launch failures, watchdog respawn fights.
-- Checks: session records
-  (`run/sessions/*.json`), the session-backend in use
-  (`get_backend()` vs `get_shell_backend()`).
-- Causes: **service** sessions live in `PosixProcSessionBackend` while **PTY** sessions (agent shells, watchers,
-  schedules) live in `get_shell_backend()`. Code
-  that probes sessions on the wrong backend sees an empty set and relaunches
-  into live sessions — the schedule-manager regression: launch
-  on the service backend, liveness probe on the service backend → "duplicate session"
-  every reconcile tick, breaker tripped. Also: a deleted dev worktree whose
-  launchd probe + daemon survived keeps killing the main cluster's open pages
-  (same agent-id-derived ports) — tear down the whole unit, not just the dir.
-- Response: match the backend to the session type (PTY → `get_shell_backend`),
-  kill stale sessions by exact name (`=name`, prefix matching kills siblings),
-  remove the whole stale unit (kill its sessions by exact name, bootout its probes,
-  delete their plists).
+- Symptoms: a service dying in a loop, respawn fights, a stale process after a rollout.
+- Checks: `launchctl print gui/$UID/<label>`; process start times against the deploy
+  completion time; the `logs/agent-host.err.log` tail.
+- Causes: a crash loop from bad config, a duplicate unit, a process that kept running old
+  code across a deploy.
+- Response: fix the cause shown in the log; restart the exact unit through launchd or
+  `host_deploy`; remove the stale unit completely rather than only its directory.
 
-### Schedules not running / breaker tripped
+### Schedules not running
 
-- Symptoms: schedule launch failures, `status='error'` in `schedules`,
-  breaker warnings, a scheduled job (e.g. 4AM consolidation) silently missed.
-- Checks: `schedules` table status; gateway log launch failures; runner
-  process alive?; the schedule session's pane output.
-- Causes: the manager asked the wrong session backend — schedule sessions
-  run on `get_shell_backend()` (the pty-sessions service; the launch command
-  rides the service's initial-command mechanism, so a PTY login shell can run
-  a schedule runner). A backend mismatch (manager on one backend, session
-  on the other) makes reconcile relaunch every tick and collide with the live
-  session (`duplicate session` -> breaker trip). Also:
-  a stale session from before a rollout that the new gateway cannot adopt; a
-  crash-looping script tripping the breaker (`error` is terminal — recovery is
-  an explicit API restart/start, which relaunches and resets status).
-- Response: clear the stale session (`meiva.shell.sessions.kill(id)` on the `meiva-schedule-N`
-  session, or close it through the pty-sessions service), `POST
-  /api/schedules/{id}/restart`, verify `status='running'` and the next fire
-  fires (check the runner's session log for "Firing:" + the downstream
-  effect, e.g. the memory-pool commit). If a restart flips back to `error`
-  within ~30s with `duplicate session` launch failures, it is a backend
-  mismatch, not a stale session — fix the code, do not keep restarting.
+- Symptoms: a scheduled job silently missed, a schedule in `error`.
+- Checks: `meiva schedules ls`, `meiva schedules runs <name>`,
+  `meiva schedules logs <name>`; `cluster_schedules` and `cluster_schedule_runs` in
+  `host.db`.
+- Causes: the schedule's host is offline, its runner crashed on a script error, or a
+  stale session from before a rollout.
+- Response: fix the script or host, then `meiva schedules start <name>` (or `run-now`)
+  and confirm the next fire and its downstream effect.
 
 ### Message delivery stalled
 
-- Symptoms: `[delivery] inbound ... still pending after 30s` warnings.
-- Checks: the target agent's status and machine (`agents_meta`), the
-  machine's `last_seen_at` (a pending message usually means the target's
-  machine is offline, not a delivery bug), whether delivery resumed after
-  the machine returned.
-- Causes: target machine offline (its agent cannot start); a wedged
-  pub/sub wake.
-- Response: if the machine is offline, wait for its return (delivery
-  resumes); if it is online but stuck, check the delivery watchdog and the
-  agent's own loop. Do not resend from the operator side — that duplicates.
+- Symptoms: a message to an agent stays unanswered.
+- Checks: the target agent's status and machine (`meiva agents ls --query <id>`); whether
+  that host answers `:18281/healthz`; the target's `agent.db` inbox read-only.
+- Causes: the target machine is offline or its host is down; the agent's own turn is
+  stuck.
+- Response: if the machine is offline, wait for its return; if online but stuck,
+  inspect the agent's recent turns (`meiva agents timeline <id>`). Do not resend from
+  the operator side: that duplicates.
