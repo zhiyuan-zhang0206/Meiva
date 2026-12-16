@@ -9,7 +9,9 @@ import signal
 import sqlite3
 import sys
 from collections.abc import Mapping
+from datetime import UTC, datetime, tzinfo
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
@@ -258,6 +260,35 @@ def _reap_stale_deploys(*, home: Path, user_home: Path, node: str, uid: int) -> 
         )
 
 
+def resolve_system_timezone(
+    environ: Mapping[str, str],
+    now: datetime,
+    *,
+    localtime_path: str = "/etc/localtime",
+) -> str | tzinfo:
+    """Resolve the host OS's own time zone for local attention quiet-hours calculations."""
+    raw_tz = environ.get("TZ", "").strip()
+    if raw_tz:
+        try:
+            _ = ZoneInfo(raw_tz)
+        except (ZoneInfoNotFoundError, ValueError):
+            return now.astimezone().tzinfo or UTC
+        return raw_tz
+    try:
+        target = os.path.realpath(localtime_path)
+    except OSError:
+        target = ""
+    marker = "/zoneinfo/"
+    if marker in target:
+        candidate = target.split(marker, 1)[1]
+        try:
+            _ = ZoneInfo(candidate)
+            return candidate
+        except (ZoneInfoNotFoundError, ValueError):
+            logging.getLogger(__name__).debug("Ignoring non-IANA localtime target %r", candidate)
+    return now.astimezone().tzinfo or UTC
+
+
 def _build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Run a MetaHarness Agent Host.")
     _ = parser.add_argument("--home", type=Path, required=True, help="Absolute node home")
@@ -298,6 +329,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO)
     home = require_directory(args.home)
     clock = Clock(ClockConfig("UTC", None, message_timestamp_weekday=False), timers=SYSTEM_TIMERS)
+    system_timezone = resolve_system_timezone(os.environ, clock.now())
     config = apply_external_runtime_overrides(
         read_config(args.config, home=home),
         issuer_url=args.external_mcp_issuer_url,
@@ -378,6 +410,7 @@ def main() -> None:
             browser=browser,
             user_home=user_home,
             config_path=args.config.resolve(),
+            system_timezone=system_timezone,
         )
         asyncio.run(_run(instance, process))
     finally:

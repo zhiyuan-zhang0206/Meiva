@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import closing
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 from base.api_contracts.status import SubscriptionBalance, SubscriptionWindow
@@ -11,6 +11,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.host_db.attention 
     read_attention_focus_events,
     read_attention_quiet_hours,
     record_attention_focus,
+    summarize_host_attention,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.host_db.migrate import (
     ensure_host_db,
@@ -325,6 +326,12 @@ def test_attention_spans_record_sync_and_read_quiet_hours(tmp_path: Path) -> Non
         assert [e.kind for e in events] == ["attention_span", "attention_span"]
     with host_db_connection(db_air) as conn_air:
         assert read_attention_quiet_hours(conn_air).timezone is None
+        assert (
+            read_attention_quiet_hours(conn_air, default_timezone="America/Los_Angeles").timezone
+            == "America/Los_Angeles"
+        )
+        fixed_tz = timezone(timedelta(hours=8))
+        assert read_attention_quiet_hours(conn_air, default_timezone=fixed_tz).timezone == fixed_tz
         _ = apply_peer_sync_batch(
             conn_air,
             peer_host="main-mini",
@@ -339,6 +346,22 @@ def test_attention_spans_record_sync_and_read_quiet_hours(tmp_path: Path) -> Non
             ("tab-1", 101),
             ("tab-1", 102),
         ]
+        summary = summarize_host_attention(
+            conn_air,
+            sends=(),
+            since=t0 - timedelta(minutes=5),
+            until=t0 + timedelta(minutes=10),
+            default_timezone="Europe/London",
+        )
+        assert summary.quiet_seconds == 480.0
+        shanghai_summary = summarize_host_attention(
+            conn_air,
+            sends=(),
+            since=t0 - timedelta(minutes=5),
+            until=t0 + timedelta(minutes=10),
+            default_timezone="Asia/Shanghai",
+        )
+        assert shanghai_summary.quiet_seconds == 0.0
     with host_db_connection(db_mini, read_only=True) as conn_mini:
-        quiet = read_attention_quiet_hours(conn_mini)
+        quiet = read_attention_quiet_hours(conn_mini, default_timezone="America/Los_Angeles")
         assert (quiet.start_hour, quiet.end_hour, quiet.timezone) == (23, 8, "Asia/Shanghai")

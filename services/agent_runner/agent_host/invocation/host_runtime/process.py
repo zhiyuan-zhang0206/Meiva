@@ -3,6 +3,7 @@ import logging
 from collections.abc import Callable, Mapping
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field, replace
+from datetime import tzinfo
 from functools import partial
 from pathlib import Path
 from typing import Protocol
@@ -107,6 +108,7 @@ class HostProcess:
     browser: BrowserListenerConfig | None = None
     user_home: Path = field(kw_only=True)
     config_path: Path | None = None
+    system_timezone: str | tzinfo | None = None
 
 
 def _host_turns(
@@ -326,6 +328,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             user_home=process.user_home,
             list_agents=lambda: tuple(active),
             mint_span_id=lambda: str(fresh_agent(process.clock)),
+            system_timezone=process.system_timezone,
         )
         turns, provider_roster = _host_turns(
             writes, process, home, active, harness, sdk, watch, usage

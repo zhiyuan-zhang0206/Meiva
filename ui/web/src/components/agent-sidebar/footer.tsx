@@ -172,9 +172,9 @@ export function StatusCards({
     },
     {
       label: t("attentionQuietHours"),
-      value: attention?.quiet_seconds != null
-        ? `${Math.round(attention.quiet_seconds / 60)}m`
-        : attention ? t("attentionTimeZoneUnset") : placeholder,
+      value: attention
+        ? attention.quiet_seconds === null ? "—" : `${Math.round(attention.quiet_seconds / 60)}m`
+        : placeholder,
     },
   ].map((card) => ({
     ...card,
@@ -183,9 +183,10 @@ export function StatusCards({
   const valueClass = failedWithoutData
     ? "font-mono tabular-nums text-sm text-destructive"
     : "font-mono tabular-nums text-sm";
-  const renderUsageCard = (card: { label: string; value: string }) => (
+  const renderUsageCard = (card: { label: string; value: string; testId?: string }) => (
     <div
       key={card.label}
+      data-testid={card.testId}
       className={cn("gap-0.5 px-2 py-1.5 rounded bg-sidebar-accent/40", MIN_W_0, FLEX, FLEX_COL)}
     >
       <span className="truncate text-[10px] tracking-wide text-muted-foreground">
@@ -200,7 +201,7 @@ export function StatusCards({
   );
   return (
     <div className="text-xs">
-      <div className={cn("items-center justify-between border-b border-border px-3 py-2", FLEX)}>
+      <div className={cn("items-center justify-between border-b border-border px-3 py-1.5", FLEX)}>
         <div className={cn("items-center gap-1.5", FLEX)}>
           <span className="text-[10px] tracking-wide text-muted-foreground">
             {t("statusPanel")}
@@ -227,14 +228,14 @@ export function StatusCards({
       </div>
       {frozen ? <SubscriptionBalances now={now} card={PluginStatCard} /> : null}
       {pluginCards.length > 0 && (
-          <div className="divide-y divide-border/60 px-3 py-2">
+          <div className="divide-y divide-border/50 px-3 py-1.5">
             {pluginCards.map((card) => (
               <PluginStatCard key={card.key} card={card} now={now} />
             ))}
           </div>
       )}
       <div className="border-t border-border">
-        <div className={cn("items-center justify-between px-3 pt-2 pb-1.5", FLEX)}>
+        <div className={cn("items-center justify-between px-3 pt-1.5 pb-1", FLEX)}>
           <div className={cn("items-center gap-1.5 text-[10px] font-medium tracking-wide text-muted-foreground", FLEX)}>
             <Activity className="size-3" aria-hidden />
             <span>{t("statusUsageSection")}</span>
@@ -261,7 +262,7 @@ export function StatusCards({
           />
         </div>
         {frozen && (
-          <div className="px-3 pb-2 text-muted-foreground">
+          <div className="px-3 pb-1.5 text-[11px] leading-4 text-muted-foreground">
             {liveUsage
               ? liveHasMetrics
                 ? t("statusLiveUsageClusterSource", { since: formatAbsolute(liveUsage.recording_since) })
@@ -269,19 +270,18 @@ export function StatusCards({
               : errMsg}
           </div>
         )}
-        {liveUsage && !windowMismatch && (
-          <div className="grid grid-cols-1 gap-1 px-3 pb-2.5" data-testid="status-host-activity">
-            {renderUsageCard({
-              label: t("statusObservedAgents"),
-              value: liveUsage.activity?.agents.toLocaleString() ?? "—",
-            })}
-          </div>
-        )}
-        <div className="grid grid-cols-2 gap-1 px-3 pb-2.5">
+        <div className="grid grid-cols-2 gap-1 px-3 pb-2">
           {coreCards.map(renderUsageCard)}
           {providerCards.map(renderUsageCard)}
+          {liveUsage && !windowMismatch
+            ? renderUsageCard({
+                label: t("statusObservedAgents"),
+                value: liveUsage.activity?.agents.toLocaleString() ?? "—",
+                testId: "status-host-activity",
+              })
+            : null}
         </div>
-        <div className="px-3 pb-2.5" data-testid="status-attention">
+        <div className="px-3 pb-2" data-testid="status-attention">
           <div className="pb-1 text-[10px] tracking-wide text-muted-foreground">
             {t("attentionSection")}
           </div>
@@ -317,42 +317,50 @@ function PluginStatCard({ card, now }: { card: PluginStatCardModel; now: Date })
     <div
       title={title}
       className={cn(
-        "gap-1 py-2.5",
+        "gap-0.5 py-1.5",
         MIN_W_0,
         FLEX,
         FLEX_COL,
         card.stale && "opacity-60",
       )}
     >
-      <span className="break-words text-xs font-medium text-muted-foreground">
+      <span className="break-words text-[11px] font-medium leading-4 text-muted-foreground">
         {card.label}
       </span>
       <span
         className={cn(
-          "whitespace-pre-line break-words text-sm font-medium leading-5 tabular-nums",
+          "whitespace-pre-line break-words text-[13px] font-medium leading-4 tabular-nums",
           (card.status === "error" || card.status === "warn") ? "text-destructive" : "text-foreground",
         )}
       >
         {card.value ?? "—"}
       </span>
       {card.detail ? (
-        <span className="whitespace-pre-line break-words text-xs leading-5 text-muted-foreground">
+        <span className="whitespace-pre-line break-words text-[11px] leading-4 text-muted-foreground">
           {card.detail}
         </span>
       ) : null}
-      {card.resets.map((reset) => {
-        const remainingMs = Date.parse(reset.resets_at) - now.getTime();
-        const text = remainingMs <= 0
-          ? t("pluginStatAwaitingRefresh")
-          : remainingMs < 60_000
-            ? t("pluginStatResetSoon")
-            : t("pluginStatResetIn", { time: formatResetCountdown(reset.resets_at, now) });
-        return (
-          <span key={reset.label} title={formatAbsolute(reset.resets_at)} className="text-xs leading-5 text-muted-foreground">
-            {reset.label} · {text}
-          </span>
-        );
-      })}
+      {card.resets.length > 0 ? (
+        <div className={cn("flex-wrap items-center gap-x-2 gap-y-0.5", FLEX)}>
+          {card.resets.map((reset) => {
+            const remainingMs = Date.parse(reset.resets_at) - now.getTime();
+            const text = remainingMs <= 0
+              ? t("pluginStatAwaitingRefresh")
+              : remainingMs < 60_000
+                ? t("pluginStatResetSoon")
+                : t("pluginStatResetIn", { time: formatResetCountdown(reset.resets_at, now) });
+            return (
+              <span
+                key={reset.label}
+                title={formatAbsolute(reset.resets_at)}
+                className="text-[11px] leading-4 text-muted-foreground"
+              >
+                {reset.label} · {text}
+              </span>
+            );
+          })}
+        </div>
+      ) : null}
     </div>
   );
 }

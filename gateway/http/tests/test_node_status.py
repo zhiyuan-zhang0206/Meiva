@@ -349,3 +349,4 @@ async def test_attention_focus_ingests_and_replicates_to_peer_live_usage(tmp_pat
         assert parsed.attention is not None
         assert parsed.attention.switches == 1
         assert parsed.attention.looks == 2
+        assert parsed.attention.quiet_seconds is not None and parsed.attention.quiet_seconds >= 0

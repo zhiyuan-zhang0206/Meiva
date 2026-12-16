@@ -6,8 +6,10 @@ import type { ComponentType } from "react";
 
 import { Spinner } from "@/components/ui/spinner";
 import type { SubscriptionBalance } from "@/lib/contracts/types";
+import { FLEX } from "@/lib/layout/layout";
 import type { PluginStatCard } from "@/lib/plugins/plugin-stats";
 import { useApi } from "@/lib/transport/transport-context";
+import { cn } from "@/lib/format/utils";
 
 const REFRESH_MS = 60_000;
 type Translate = ReturnType<typeof useTranslations<"sidebar">>;
@@ -54,7 +56,7 @@ function balanceCards(
       else if (window.remaining_percent < 100) details.push(`${name} · ${t("statusBalanceResetMissing")}`);
     }
     return { key: `${row.provider}/${row.account}/${group}`, label,
-      value: values.length ? values.join("\n") : null, detail: details.join("\n"),
+      value: values.length ? values.join("\n") : null, detail: details.join(" · "),
       status: null, updatedAt: row.observed_at ?? null, resets, stale };
   });
 }
@@ -83,20 +85,22 @@ export function SubscriptionBalances({
   const allSatisfied = cards.length > 0 && cards.every((card) => card.value !== null && !card.stale);
   const showUnavailable = unavailable.length > 0 && !allSatisfied;
   return (
-    <section className="px-3 py-2" aria-label={t("statusBalancesSection")}>
-      <div className="text-[10px] font-medium tracking-wide text-muted-foreground">
-        {t("statusBalancesSection")}
+    <section className="px-3 py-1.5" aria-label={t("statusBalancesSection")}>
+      <div className={cn("items-center justify-between pb-0.5", FLEX)}>
+        <span className="text-[10px] font-medium tracking-wide text-muted-foreground">
+          {t("statusBalancesSection")}
+        </span>
+        {query.isLoading ? <Spinner className="size-3" label={t("statusPanelUpdating")} /> : null}
       </div>
-      {query.isLoading ? <Spinner className="size-3" label={t("statusPanelUpdating")} /> : null}
       {!query.isLoading && cards.length === 0 ? (
-        <p className="py-1 text-muted-foreground">{t("statusQuotasUnavailable")}</p>
+        <p className="py-0.5 text-[11px] leading-4 text-muted-foreground">{t("statusQuotasUnavailable")}</p>
       ) : null}
       {showUnavailable ? (
-        <p className="py-1 text-muted-foreground">{t("statusBalanceNodesUnavailable", {
+        <p className="py-0.5 text-[11px] leading-4 text-muted-foreground">{t("statusBalanceNodesUnavailable", {
           nodes: unavailable.join(", "),
         })}</p>
       ) : null}
-      <div className="divide-y divide-border/60">
+      <div className="divide-y divide-border/50">
         {cards.map((card) => <Card key={card.key} card={card} now={now} />)}
       </div>
     </section>
