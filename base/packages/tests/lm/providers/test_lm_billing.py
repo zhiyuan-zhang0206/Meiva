@@ -47,6 +47,7 @@ def test_emit_billing_from_message_skips_missing_usage_metadata(tmp_path: Path) 
         ("baseten-bison-1", "baseten"),
         ("drex-max-v1.2", "nace"),
         ("gemini-decision-1", "google"),
+        ("gemini-decision-2", "google"),
         ("gpt-6-luna-decisions", "openai"),
         # meiva:note
         # Alibaba family ids nest directly after the stem; a bare dash prefix

@@ -48,6 +48,7 @@ async def verify() -> None:
             "jev-1.13.0",
             "gpt-6-luna-decisions",
             "gemini-decision-1",
+            "gemini-decision-2",
             "liquid-d1.2",
             "liquid-d1.2-ultra",
         }

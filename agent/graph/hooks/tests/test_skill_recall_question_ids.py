@@ -53,7 +53,7 @@ def _sample_skills() -> tuple[Skill, ...]:
     )
 
 
-async def test_default_liquid_provider_recalls_colon_and_over_64_char_subskills(
+async def test_liquid_provider_recalls_colon_and_over_64_char_subskills(
     model_catalog: ModelCatalog,
     loguru_records: LogRecords,
 ) -> None:
@@ -112,7 +112,9 @@ async def test_default_liquid_provider_recalls_colon_and_over_64_char_subskills(
             )
         ],
         candidates,
-        agent=fixture_slices({}, default_reader=defaults()),
+        agent=fixture_slices(
+            {"skill_recall_model": "liquid-d1.2-ultra"}, default_reader=defaults()
+        ),
         catalog=catalog,
         keys=inert_keys(catalog),
         agent_id=7683,
@@ -139,7 +141,7 @@ async def test_gemini_provider_recalls_colon_and_over_64_char_subskills_without_
     )
     assert len(_LONG_IDENTIFIER) > 64
 
-    provider = model_catalog.decision_provider_of("gemini-decision-1")
+    provider = model_catalog.decision_provider_of("gemini-decision-2")
     assert provider is not None
     original_build = provider.build
     wire_keys_seen: list[list[str]] = []
@@ -148,6 +150,7 @@ async def test_gemini_provider_recalls_colon_and_over_64_char_subskills_without_
         assert str(request.url) == "https://generativelanguage.googleapis.com/v1beta/decisions"
         body = object_of(json.loads, request.content)
         assert is_object_dict(body)
+        assert body.get("model") == "gemini-decision-2"
         questions = body.get("questions")
         assert is_object_dict(questions) and questions
         for qid in questions:
@@ -182,7 +185,7 @@ async def test_gemini_provider_recalls_colon_and_over_64_char_subskills_without_
         return httpx.Response(
             200,
             json={
-                "model": "gemini-decision-1",
+                "model": "gemini-decision-2",
                 "answers": answers,
                 "usage": {"total_input_tokens": 175, "total_output_tokens": 0},
             },
@@ -212,9 +215,7 @@ async def test_gemini_provider_recalls_colon_and_over_64_char_subskills_without_
             )
         ],
         candidates,
-        agent=fixture_slices(
-            {"skill_recall_model": "gemini-decision-1"}, default_reader=defaults()
-        ),
+        agent=fixture_slices({}, default_reader=defaults()),
         catalog=catalog,
         keys=inert_keys(catalog),
         agent_id=7683,
@@ -228,5 +229,5 @@ async def test_gemini_provider_recalls_colon_and_over_64_char_subskills_without_
     assert result.identifiers == {"meiva-guide:mcp", _LONG_IDENTIFIER}
     usage_rows = loguru_records.extras(event="llm_usage")
     assert len(usage_rows) == 1
-    assert usage_rows[0]["model"] == "gemini-decision-1"
+    assert usage_rows[0]["model"] == "gemini-decision-2"
     assert usage_rows[0]["in_total"] == 175

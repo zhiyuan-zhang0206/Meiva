@@ -230,6 +230,12 @@ def test_repo_catalog_registers_builtin_decision_providers() -> None:
             1000,
             frozenset({"image", "audio", "video", "pdf"}),
         ),
+        "gemini-decision-2": (
+            256_000,
+            256_000,
+            1000,
+            frozenset({"image", "audio", "video", "pdf"}),
+        ),
     }
 
     assert set(catalog.decision_models) == set(expected_specs)
@@ -261,6 +267,8 @@ def test_repo_catalog_registers_builtin_decision_providers() -> None:
         ("liquid-d1.2", 0.02, "2026-11-29"),
         ("baseten-bison-1", 0.10, "2026-11-29"),
         ("drex-max-v1.2", 0.03, "2026-11-29"),
+        ("gemini-decision-1", 0.10, "2026-11-12"),
+        ("gemini-decision-2", 0.10, "2026-12-16"),
     ],
 )
 def test_repo_decision_prices_are_input_only_with_provenance(

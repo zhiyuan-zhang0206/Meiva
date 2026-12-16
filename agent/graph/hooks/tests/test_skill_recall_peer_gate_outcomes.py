@@ -28,7 +28,7 @@ from base.lm.provider_api import (
 from base.log.tests.log_records import LogRecords
 from base.packages.tests.model_catalog import inert_keys
 
-_MODEL = "liquid-d1.2-ultra"
+_MODEL = "gemini-decision-2"
 _AT = datetime(2026, 11, 18, tzinfo=UTC)
 
 
