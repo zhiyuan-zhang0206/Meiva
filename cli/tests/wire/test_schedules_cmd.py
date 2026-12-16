@@ -2,14 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
-import psycopg
 import pytest
 
-from cli.commands.management import schedules as _sched
 from cli.database.tests.cli_tests import operator_database as operator_database
 from cli.database.tests.command_inputs import command_runtime as command_runtime
 from cli.tests.wire.public_gateway import PublicGateway
@@ -360,24 +356,3 @@ def test_runs_empty(wire: PublicGateway, capsys: pytest.CaptureFixture[str]) -> 
     wire.respond("get", [])
     assert wire.run("schedules", "runs", "7", "--limit", str(50)) == 0
     assert "(no runs yet)" in capsys.readouterr().out
-
-
-def test_provision_creates_builtins(
-    db_conn: psycopg.Connection,
-    capsys: pytest.CaptureFixture[str],
-    operator_database: Callable[[], Any],
-) -> None:
-    assert _sched.cmd_schedules_provision(database_factory=operator_database) == 0
-    out = capsys.readouterr().out
-    assert "self-evolution-weekly" in out
-    assert "memory-arbiter" in out
-    assert "not-a-builtin-schedule" not in out
-    with db_conn.cursor() as cur:
-        cur.execute("SELECT name, enabled FROM schedules ORDER BY name")
-        rows = dict(cur.fetchall())
-    assert rows["self-evolution-weekly"] is True
-    assert rows["memory-arbiter"] is True
-    assert "not-a-builtin-schedule" not in rows
-
-    assert _sched.cmd_schedules_provision(database_factory=operator_database) == 0
-    assert "(all built-in schedules already present and current)" in capsys.readouterr().out

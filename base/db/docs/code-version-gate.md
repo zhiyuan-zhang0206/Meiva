@@ -58,7 +58,7 @@ reviewed compatible release after verifying the fleet as described in the
 
 Tests: `base/native_process/tests/test_loaded_commit.py` (the count, on real repositories),
 `base/db/tests/test_connect_helpers.py` (per-checkout restore against a fake and real Postgres),
-`tests/components/cli/test_pgbouncer_wire.py` (the name in a real PgBouncer's client list).
+`base/tests/test_pgbouncer_wire.py` (the name in a real PgBouncer's client list).
 
 Parent: [infrastructure utilities](../../docs/infrastructure-utilities.md).
 

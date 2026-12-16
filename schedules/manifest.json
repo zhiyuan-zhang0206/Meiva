@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "policy": "Built-in schedules ship with Meiva as declarative single-round cron/every programs. Product schedules are created enabled by default; cluster-operator schedules are created but disabled. provision_builtin_schedules() (schedule-manager start + `meiva schedules provision`) creates missing built-ins keyed by name and resyncs code plus trigger policy from this manifest. Existing enabled state and description remain operator-owned; a daemon-to-declarative upgrade queues the legacy PTY for reaping before the first declarative launch.",
+  "policy": "Built-in schedules ship with Meiva as declarative single-round cron/every programs. Product schedules are created enabled by default; cluster-operator schedules are created but disabled. provision_builtin_schedules() (at schedule-manager start) creates missing built-ins keyed by name and resyncs code plus trigger policy from this manifest. Existing enabled state and description remain operator-owned; a daemon-to-declarative upgrade queues the legacy PTY for reaping before the first declarative launch.",
   "builtin_schedules": [
     {
       "name": "c9-daily-report",

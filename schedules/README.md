@@ -106,12 +106,8 @@ Built-in provisioning (`base/daemon/schedules/builtin_schedules.py`) creates eve
 manifest schedule missing from the `schedules` table, with `enabled` taken
 from the manifest's `default_enabled`. Schedules with `placement: "gateway"` (the default) are assigned
 to the gateway machine. Schedules with `placement: "per_machine"` (such as `harness-cli-update`) are provisioned
-for each machine in `machines` carrying the `agent-runner` role as `<name>:<machine>`. It runs:
-
-1. **at gateway startup lifespan** (before serving traffic) — gated by
-   `settings.gateway.provision_builtin_schedules`, and
-2. **`meiva schedules provision`** — manual restore, works even while the
-   gateway is down.
+for each machine in `machines` carrying the `agent-runner` role as `<name>:<machine>`. It runs at gateway startup lifespan (before serving traffic), gated by
+`settings.gateway.provision_builtin_schedules`.
 
 Provisioning is **idempotent**. A missing row is created. An existing row whose
 script, command, trigger, timezone, or timeout differs from the template is
@@ -170,9 +166,7 @@ script, so a template's CLI takes its own flags only (keep them usable for
 manual runs). On deploy, new manifest entries are
 provisioned and changed templates are resynced at the next gateway startup;
 changed `default_enabled` / description only apply to rows that do not
-exist yet — an existing cluster's rows keep their operator-set state. To push a
-template into a running cluster without a restart of the manager, run
-`meiva schedules provision`.
+exist yet — an existing cluster's rows keep their operator-set state.
 
 ## Machine placement & Multi-machine operation
 
@@ -223,8 +217,7 @@ system rows default to the gateway when no machine is explicit.
   Stateful watches keep their window in workspace `state.json`, so a process
   boundary does not reset alert streaks.
 - **A template change reaches a running cluster at the next gateway startup**
-  (see "How built-ins get created"), or at once through
-  `meiva schedules provision`. A resynced declarative schedule uses the new
+  (see "How built-ins get created"). A resynced declarative schedule uses the new
   script on its next fire. A
   disabled row keeps its operator-selected state. `meiva schedules get <name>`
   shows which script the row holds. A
@@ -252,9 +245,7 @@ system rows default to the gateway when no machine is explicit.
   lines before they can fire. Exit codes: 0 clean / 1 red / 2 tool error. Run it on the
   host that runs the schedules, or from a dev worktree to check the same table
   against in-development code. `--check-file PATH` checks one script file
-  instead of the table (the falsification hook); `--rows-file PATH` sweeps a
-  JSON dump of the table (`[[id, name, script], ...]`) with no database access and
-  no signal; a non-clean sweep of the live table emits one `schedule_verify_failed`
+  instead of the table (the falsification hook); a non-clean sweep of the live table emits one `schedule_verify_failed`
   event for the Grafana rule to read (`--no-notify` suppresses that for a dry run).
 - Deploy a one-off system schedule with:
 

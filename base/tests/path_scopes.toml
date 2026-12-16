@@ -5,4 +5,5 @@
 ]
 "base.agents.inbox.tests.inbound_helpers" = [
     "test_caller_persistence.py",
+    "test_pgbouncer_wire.py",
 ]
