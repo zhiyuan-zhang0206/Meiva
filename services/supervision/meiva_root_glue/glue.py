@@ -61,7 +61,7 @@ from services.supervision.meiva_root_glue.diagnostics import (
     RoundsInputs,
 )
 from services.supervision.roster.composition import build_services, setting
-from services.supervision.roster.field_values import flag, real, text, whole
+from services.supervision.roster.field_values import real, text, whole
 from services.supervision.roster.service_spec import ServiceSpec
 
 _log = logging.getLogger(__name__)
@@ -357,9 +357,6 @@ def probe_config_from_settings(*, home: Path) -> ProbeConfig:
     return ProbeConfig(
         home=home,
         helper_socket=helper_client(home=home).sock_path,
-        redis_url=text(setting("redis_url"), "redis_url"),
-        db_url=text(setting("db_url"), "db_url"),
-        pgbouncer_enabled=flag(setting("pgbouncer_enabled"), "pgbouncer_enabled"),
         gateway_health_url=text(setting("gateway_health_url"), "gateway_health_url"),
         browser_cdp_port=whole(setting("browser_cdp_port"), "browser_cdp_port"),
         browser_profile=profile_dir(home),
@@ -449,7 +446,6 @@ def build_wiring(
     resolved_diagnostics = (
         build_diagnostics(
             requested,
-            machine=machine,
             config=probe_config_from_settings(home=home) if probe_config is None else probe_config,
             clock=clock,
             macos=Platform.current().system == "darwin",

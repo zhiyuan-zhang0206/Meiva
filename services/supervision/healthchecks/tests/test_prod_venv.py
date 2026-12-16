@@ -62,13 +62,13 @@ def _runner_that_hangs_on(uv: str, timers: ManualTimers) -> tuple[CommandRunner,
 
 
 # meiva:note
-# A real virtualenv at `<root>/.venv` whose site-packages holds the four packages the import smoke
+# A real virtualenv at `<root>/.venv` whose site-packages holds the three packages the import smoke
 # names, as real directories: complete, or hollow (no `__init__.py`), or with one missing.
 def _checkout(root: Path, damage: str) -> Path:
     venv.EnvBuilder(with_pip=False, symlinks=True).create(root / ".venv")
     site = next((root / ".venv/lib").glob("python*/site-packages"))
-    for name in ("meiva", "pydantic", "psycopg", "fastapi"):
-        if name == "psycopg" and damage == "missing":
+    for name in ("meiva", "pydantic", "fastapi"):
+        if name == "fastapi" and damage == "missing":
             continue
         package = site / name
         package.mkdir()
@@ -236,7 +236,7 @@ def test_real_isolated_import_detects_damage_without_writes(tmp_path: Path, dama
     site = _checkout(tmp_path, damage)
     shadow = tmp_path / "shadow"
     shadow.mkdir()
-    (shadow / "psycopg.py").write_text("")
+    (shadow / "fastapi.py").write_text("")
     before = _package_files(site)
 
     observation = hc.observe_venv(
@@ -257,6 +257,6 @@ def test_real_isolated_import_detects_damage_without_writes(tmp_path: Path, dama
         message = observation.violations[0]
         if damage == "missing":
             assert "No module named" in message
-            assert "psycopg" in message
+            assert "fastapi" in message
         else:
             assert "meiva: hollow package" in message
