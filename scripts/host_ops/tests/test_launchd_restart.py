@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
+from pathlib import Path
 
 import pytest
 
@@ -32,7 +33,9 @@ def test_graceful_restart_running_pid_exits_cleanly_then_kickstarts() -> None:
         ]
     )
 
-    def fake_run(args: Sequence[str], _env: dict[str, str] | None) -> tuple[int, str]:
+    def fake_run(
+        args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
+    ) -> tuple[int, str]:
         calls.append(list(args))
         if args[:2] == ["launchctl", "print"]:
             return next(print_outputs)
@@ -72,7 +75,9 @@ def test_graceful_restart_skips_kickstart_when_keepalive_respawns_new_pid() -> N
         ]
     )
 
-    def fake_run(args: Sequence[str], _env: dict[str, str] | None) -> tuple[int, str]:
+    def fake_run(
+        args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
+    ) -> tuple[int, str]:
         calls.append(list(args))
         if args[:2] == ["launchctl", "print"]:
             return next(print_outputs)
@@ -101,7 +106,9 @@ def test_graceful_restart_falls_back_to_kickstart_k_after_timeout(
     sleeps: list[float] = []
     mono = [0.0]
 
-    def fake_run(args: Sequence[str], _env: dict[str, str] | None) -> tuple[int, str]:
+    def fake_run(
+        args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
+    ) -> tuple[int, str]:
         calls.append(list(args))
         if args[:2] == ["launchctl", "print"]:
             return 0, "\tstate = running\n\tpid = 12345\n"
@@ -132,7 +139,9 @@ def test_graceful_restart_stopped_service_kickstarts_without_k() -> None:
     calls: list[list[str]] = []
     mono = [0.0]
 
-    def fake_run(args: Sequence[str], _env: dict[str, str] | None) -> tuple[int, str]:
+    def fake_run(
+        args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
+    ) -> tuple[int, str]:
         calls.append(list(args))
         if args[:2] == ["launchctl", "print"]:
             return 113, "Could not find service"
@@ -152,7 +161,9 @@ def test_graceful_restart_stopped_service_kickstarts_without_k() -> None:
 
 
 def test_graceful_restart_raises_when_kickstart_fails() -> None:
-    def fake_run(args: Sequence[str], _env: dict[str, str] | None) -> tuple[int, str]:
+    def fake_run(
+        args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
+    ) -> tuple[int, str]:
         if args[:2] == ["launchctl", "print"]:
             return 0, "\tstate = not running\n"
         return 1, "Operation not permitted"

@@ -36,6 +36,7 @@ from services.agent_runner.host_deploy import (
     LocalDeployConfig,
     PeerControllerConfig,
     PeerDeployService,
+    SubprocessRunner,
     atomic_symlink,
     build_deploy_route_table,
     load_activate_spec,
@@ -149,34 +150,44 @@ def _seed_peer_cluster_homes(tmp_path: Path) -> tuple[Path, Path, Path, Path, Pa
     return ctrl_home, mini_home, mini_user_home, mini_agents_dir, ctrl_key, mini_key
 
 
-def _make_fleet_runner_hooks(
-    mini_layout: HostLayout, now: datetime
-) -> Callable[[Sequence[str], dict[str, str] | None], tuple[int, str]]:
-    def fake_stage_run(args: Sequence[str], _env: dict[str, str] | None) -> tuple[int, str]:
+def _make_fleet_runner_hooks(mini_layout: HostLayout, now: datetime) -> SubprocessRunner:
+    def fake_stage_run(
+        args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
+    ) -> tuple[int, str]:
         if args[0] == "/opt/homebrew/bin/uv":
             src_dir = Path(args[2])
+            assert cwd == src_dir
             py = src_dir / ".venv" / "bin" / "python"
             py.parent.mkdir(parents=True, exist_ok=True)
             _ = py.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
             py.chmod(0o755)
-        elif args[0] == "/opt/homebrew/bin/pnpm" and "build" in args:
+        elif args[0] == "/opt/homebrew/bin/pnpm":
             web_dir = Path(args[2])
-            (web_dir / ".next").mkdir(parents=True, exist_ok=True)
-            _ = (web_dir / ".next" / "BUILD_ID").write_text("web-123\n", encoding="utf-8")
-            next_bin = web_dir / "node_modules" / "next" / "dist" / "bin" / "next"
-            next_bin.parent.mkdir(parents=True, exist_ok=True)
-            _ = next_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+            assert cwd == web_dir
+            if "build" in args:
+                (web_dir / ".next").mkdir(parents=True, exist_ok=True)
+                _ = (web_dir / ".next" / "BUILD_ID").write_text("web-123\n", encoding="utf-8")
+                next_bin = web_dir / "node_modules" / "next" / "dist" / "bin" / "next"
+                next_bin.parent.mkdir(parents=True, exist_ok=True)
+                _ = next_bin.write_text("#!/bin/sh\n", encoding="utf-8")
         return 0, ""
 
-    def fake_bootstrap_run(args: Sequence[str], _env: dict[str, str] | None) -> tuple[int, str]:
+    def fake_bootstrap_run(
+        args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
+    ) -> tuple[int, str]:
+        _ = cwd
         if args[:2] == ["launchctl", "bootstrap"]:
             spec_path = mini_layout.deploy_runs_dir / f"rel-{_SHA_NEW[:10]}.spec.json"
             spec = load_activate_spec(spec_path)
             mono = [0.0]
 
             def updater_launchctl(
-                u_args: Sequence[str], _u_env: dict[str, str] | None
+                u_args: Sequence[str],
+                _u_env: dict[str, str] | None,
+                *,
+                cwd: Path | None = None,
             ) -> tuple[int, str]:
+                _ = cwd
                 if u_args[:2] == ["launchctl", "print"]:
                     return 0, "\tstate = not running\n"
                 return 0, ""
@@ -206,9 +217,14 @@ def _make_fleet_runner_hooks(
             ).start()
         return 0, ""
 
-    return lambda args, env: (
-        fake_bootstrap_run(args, env) if args[0] == "launchctl" else fake_stage_run(args, env)
-    )
+    def dispatch(
+        args: Sequence[str], env: dict[str, str] | None = None, *, cwd: Path | None = None
+    ) -> tuple[int, str]:
+        if args[0] == "launchctl":
+            return fake_bootstrap_run(args, env, cwd=cwd)
+        return fake_stage_run(args, env, cwd=cwd)
+
+    return dispatch
 
 
 async def _wait_ports_ready(ports: Sequence[int]) -> None:

@@ -209,6 +209,7 @@ def _build_backend_release(
             str(deploy_cfg.python_bin),
         ],
         sync_env,
+        cwd=source_dir,
     )
     if code != 0:
         raise RuntimeError(f"uv sync failed (exit={code}): {output.strip()}")
@@ -309,12 +310,12 @@ def _build_web_release(
     ]
     if deploy_cfg.pnpm_store_path is not None:
         install_cmd.extend(["--store-dir", str(deploy_cfg.pnpm_store_path)])
-    code, output = run_subprocess(install_cmd, web_env)
+    code, output = run_subprocess(install_cmd, web_env, cwd=web_release_dir)
     if code != 0:
         raise RuntimeError(f"pnpm install failed (exit={code}): {output.strip()}")
 
     build_cmd = [str(deploy_cfg.pnpm_bin), "--dir", str(web_release_dir), "build"]
-    build_code, build_out = run_subprocess(build_cmd, web_env)
+    build_code, build_out = run_subprocess(build_cmd, web_env, cwd=web_release_dir)
     if build_code != 0:
         raise RuntimeError(f"pnpm build failed (exit={build_code}): {build_out.strip()}")
 

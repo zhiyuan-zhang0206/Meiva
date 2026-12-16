@@ -99,11 +99,15 @@ def read_deploy_status(status_path: Path) -> dict[str, object] | None:
 
 
 def default_run_subprocess(
-    args: Sequence[str], env: dict[str, str] | None = None
+    args: Sequence[str],
+    env: dict[str, str] | None = None,
+    *,
+    cwd: Path | None = None,
 ) -> tuple[int, str]:
     completed = subprocess.run(  # noqa: S603 - explicit deployer binary args
         list(args),
         env=env,
+        cwd=None if cwd is None else str(cwd),
         capture_output=True,
         text=True,
         check=False,
