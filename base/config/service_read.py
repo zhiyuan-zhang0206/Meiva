@@ -185,8 +185,6 @@ class ConfigAuthority:
             "max_open_range_bytes",
             "max_references",
             "max_resource_bytes",
-            "max_workspace_bytes",
-            "max_workspace_files",
             "neighbors_default_depth",
             "neighbors_default_limit",
             "ops_concurrency",

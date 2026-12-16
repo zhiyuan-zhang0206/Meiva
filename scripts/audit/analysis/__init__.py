@@ -1,14 +1,13 @@
 # meiva:note
 # The pure decisions of the audit tools in `scripts/audit`.
 #
-# Each audit is an effect shell: it reads the checkout, the GitHub API or the database and prints
+# Each audit is an effect shell: it reads the checkout or the GitHub API and prints
 # what these modules decide. Grouping a reference into its report, what a module move leaves
-# behind, what the branch-protection and schema declarations promise, and what the impact graph
+# behind, what the branch-protection declarations promise, and what the impact graph
 # measures are all values in, decisions out.
 
 from __future__ import annotations
 
-from scripts.audit.analysis.ddl import schema_columns, strip_comments
 from scripts.audit.analysis.moves import (
     is_text,
     module_pair,
@@ -48,34 +47,21 @@ from scripts.audit.analysis.report import (
     render,
     scan,
 )
-from scripts.audit.analysis.schema import (
-    Drift,
-    allowlist_entries,
-    classify_column,
-    classify_table,
-    compare,
-    live_columns,
-)
 
 __all__ = [
     "GENERATED_FILES",
     "Census",
     "Door",
-    "Drift",
     "Hit",
     "Repo",
     "Report",
     "Site",
     "Target",
-    "allowlist_entries",
     "app_provided_checks",
     "as_json",
     "audit_target",
     "build_matcher",
     "census",
-    "classify_column",
-    "classify_table",
-    "compare",
     "drift_report",
     "encode_branch",
     "error_detail",
@@ -86,7 +72,6 @@ __all__ = [
     "is_doc_file",
     "is_text",
     "limit_error",
-    "live_columns",
     "mapping",
     "module_pair",
     "old_references",
@@ -99,7 +84,5 @@ __all__ = [
     "report_text",
     "resolve",
     "scan",
-    "schema_columns",
-    "strip_comments",
     "verdict_line",
 ]

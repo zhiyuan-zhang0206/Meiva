@@ -71,10 +71,10 @@ def _commit_baseline(repo: pathlib.Path, message: str) -> None:
 def test_a_new_dial_in_a_governed_module_fails_directly(
     _repo: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _write(_repo, "gateway/db.py", "import psycopg\ndef dial():\n    psycopg.connect('dsn')\n")
+    _write(_repo, "services/db.py", "import psycopg\ndef dial():\n    psycopg.connect('dsn')\n")
     assert lcs.main([], repo_root=_repo, baseline_base="HEAD", parse_ast=ast.parse) == 1
     assert (
-        "gateway/db.py:3: bypasses the single owner of `postgres-dial`" in capsys.readouterr().out
+        "services/db.py:3: bypasses the single owner of `postgres-dial`" in capsys.readouterr().out
     )
 
 
@@ -90,7 +90,7 @@ def test_a_docs_twin_does_not_change_a_clean_module_owner(
 
 
 @pytest.mark.parametrize("kind", locality.STRICT_SECTIONS)
-@pytest.mark.parametrize("entries", [{}, {"gateway/importer.py::base._priv": 1}])
+@pytest.mark.parametrize("entries", [{}, {"services/importer.py::base._priv": 1}])
 def test_current_retired_fields_cannot_permit_sites(
     _repo: pathlib.Path, capsys: pytest.CaptureFixture[str], kind: str, entries: dict[str, int]
 ) -> None:
@@ -103,14 +103,14 @@ def test_renaming_an_owner_bypass_still_fails_directly(
     _repo: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     dial = "import psycopg\ndef dial():\n    psycopg.connect('dsn')\n"
-    _write(_repo, "gateway/importer.py", dial)
+    _write(_repo, "services/importer.py", dial)
     _commit_baseline(_repo, "No locality allowance")
     _git(_repo, "add", "-A")
     _git(_repo, "commit", "--quiet", "-m", "Original bypass")
-    _git(_repo, "mv", "gateway/importer.py", "gateway/importer_moved.py")
+    _git(_repo, "mv", "services/importer.py", "services/importer_moved.py")
     assert lcs.main([], repo_root=_repo, baseline_base="HEAD", parse_ast=ast.parse) == 1
     output = capsys.readouterr().out
-    assert "gateway/importer_moved.py:3: bypasses the single owner of `postgres-dial`" in output
+    assert "services/importer_moved.py:3: bypasses the single owner of `postgres-dial`" in output
     assert "migrate the baseline" not in output
 
 
@@ -121,7 +121,7 @@ def test_renaming_an_owner_bypass_still_fails_directly(
 def test_a_bypass_line_carries_the_reason_and_the_rule_document(
     _repo: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _write(_repo, "gateway/db.py", "import psycopg\ndef dial():\n    psycopg.connect('dsn')\n")
+    _write(_repo, "services/db.py", "import psycopg\ndef dial():\n    psycopg.connect('dsn')\n")
 
     assert lcs.main([], repo_root=_repo, baseline_base="HEAD", parse_ast=ast.parse) == 1
     out = capsys.readouterr().out
