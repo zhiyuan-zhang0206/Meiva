@@ -23,22 +23,22 @@ opening a PR.
 ## Rule ownership
 
 The [lint boundary](lint-vs-sweeper.md) separates deterministic violations from
-judgment. Existing automated owners remain authoritative; repeat scans do not
+judgment. Existing automated authorities remain authoritative; repeat scans do not
 add protection.
 
-| Class | Automated owner | Remaining judgment |
+| Class | Automated authority | Remaining judgment |
 |---|---|---|
 | deps | Locked installs and dependency checks verify selected versions | Assess upgrade compatibility, support and risk |
 | docs-aging | Reference, symbol, anchor and roster lints guard current facts | Compare plan status with shipped behavior |
 | fail-fast | Ruff S110 and `lint-no-silent-failures` reject silent exceptions | Distinguish invalid model defaults from valid input boundaries |
 | inline-marker | No universal prohibition on TODO/FIXME/XXX/HACK | Verify the unfinished behavior and its consequence |
 | dead-code | No zero-false-positive framework-wide dead-code gate | Prove a candidate has no runtime consumers |
-| boundary | Import layering and structure lints guard declared boundaries | Identify overlapping responsibilities or missing owners |
+| boundary | Import layering and structure lints guard declared boundaries | Identify overlapping responsibilities or missing authorities |
 | skill-desc | `lint_skill_descriptions.py` enforces one hard line: 80 units | List the longest descriptions by measured length — facts only, no band below the line and no "should shorten" |
 | docstring-budget | `agent_docstrings.py` enforces its deterministic rules | Justify rare errors, narration and soft length budgets |
 | stalecopy | Reference lints detect broken targets, not copied stale facts | Compare copied prose with changes to its original |
 | rebase-bypassed hooks | `check-merge-conflict`, repeated by structural CI | No separate debt scan for already-enforced markers |
-| locality | Structure lint guards package doors and declared decision owners | Confirm shared decisions from historical co-change candidates |
+| locality | Structure lint guards package doors and declared decision authorities | Confirm shared decisions from historical co-change candidates |
 
 ## Inspection guidance
 
@@ -90,7 +90,7 @@ minimum support 8 and minimum confidence 0.6; use `--commits`, `--days` or
 Spread metrics and file pairs identify where to read. Confirm a locality
 finding in at least two commits, recording support/confidence, the commit SHAs
 and the particular decision both sides must agree on. Use fingerprint
-`locality:<file-a>:<file-b>`. After establishing one owner, register that decision
+`locality:<file-a>:<file-b>`. After establishing one authority, register that decision
 in [`scripts/rules/owners/decisions.py`](../../../scripts/rules/owners/decisions.py) so the existing gate protects it; only then
 resolve the ledger item.
 

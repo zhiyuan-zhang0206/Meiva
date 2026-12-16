@@ -70,22 +70,8 @@ needs its own stage: `| json model="attributes.model" | json cost_usd="attribute
 Lowercase the trace id before matching. Service-level (non-agent) rows have no `agent_id`
 label: select them by `machine` and `process`.
 
-The gateway answers `GET /api/events` from Loki for the telemetry and
-log events and from Postgres for the audit events, merged newest first:
-
-```
-GET /api/events?agent_id=3048&hours=6
-GET /api/events?trace_id=<hex>&from=<ISO-with-offset>
-```
-
 A trace's whole chain (`exec_envelope`, `hook_timing`, `node_exit`, info-level logs) is there
-within Loki's 7-day window; an older trace has only its audit events, and the per-machine JSONL
-event mirror covers what Loki missed.
-
-`from` must carry a timezone offset. Absent both `from` and `hours` the window is forced to the
-last 24h. `limit` caps at 1000; paging is by time: when `meta.has_more` is true, repeat the request
-with `to=meta.next_to`. An exact count is opt-in via
-`with_total=1`.
+within Loki's 7-day window; the per-machine JSONL event mirror covers what Loki missed.
 
 ## What went wrong — the recipes
 
@@ -158,7 +144,6 @@ trace the event stream only summarizes.
 |---|---|
 | Loki, Prometheus, Tempo | the station's loopback only; from any machine through the gateway: `<gateway>/grafana/api/datasources/proxy/uid/<loki\|prometheus\|tempo>/...` ([`gq`](../SKILL.md#query-the-stack-from-any-machine)) |
 | Grafana | `<gateway>/grafana/` (anonymous viewer behind the gateway's auth; datasource uids `loki`, `prometheus`, `tempo`) |
-| Gateway events API | `<gateway>/api/events` (bearer is the machine token) |
 
 `meiva observability status` reports the marker, containers, and readiness probes; the
 whole stack only exists on the host holding the `$MEIVA_HOME/lgtm-host` marker.

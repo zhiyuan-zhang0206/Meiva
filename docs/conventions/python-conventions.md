@@ -26,9 +26,9 @@ decisions from I/O orchestration, or move related implementation into a cohesive
 subpackage with a narrow `meizel.toml` exports door. Mechanical `_part2` or
 `_helpers` splits change file size without improving the boundary.
 
-The budget covers the eight governed
-packages (`agent`, `meiva`, `meiva_builtins`, `gateway`, `base`, `services`, `ops`,
-`cli`) plus `tests/` and `scripts/`. The retired ambient machine_role() call rejection applies only to the eight packages.
+The budget covers the governed
+packages (`agent`, `meiva`, `meiva_builtins`, `base`, `services`, `ops`,
+`cli`) plus `tests/` and `scripts/`. The retired ambient machine_role() call rejection applies only to the governed packages.
 The TYPE_CHECKING ban follows the checked repository's application, standalone, tooling, template and
 test roles, including helper modules and root/package `conftest.py`; direct `test_*.py`
 modules are excluded. Its reviewed allowances come from that repository's own policy.
@@ -76,7 +76,7 @@ apply those rules to documentation or frontend source.
 
 Enforced by the existing `scripts/lint/code_structure.py` and its pre-commit hook.
 
-## Locality: file privacy, component entries and single owners
+## Locality: file privacy, component entries and single authorities
 
 A `_`-prefixed member or module is private to its definition file, tests included.
 Moving a test or a module does not grant private access, and removing an underscore
@@ -109,16 +109,16 @@ by the existing SDK surface metadata and Installation; do not introduce another 
   skill, `meiva_builtins/skills/` itself, or `meiva_builtins/plugins/`), or any
   file-loader call regardless of its argument, is still a violation. The
   Every measured path-import site fails directly, with no baseline allowance.
-- **Rule 5 — single decision owners.** [`scripts/rules/owners/decisions.py:decision_table`](../../scripts/rules/owners/decisions.py)
-  names design decisions with exactly one owning module — today,
-  `postgres-dial` (`base/db/connections.py`). Any other module making that
-  decision is a bypass; fix it by routing through the owner. A site that
+- **Rule 5 — single decision authorities.** [`scripts/rules/owners/decisions.py:decision_table`](../../scripts/rules/owners/decisions.py)
+  names design decisions with exactly one owning module — for example
+  the one factory that opens every SQLite write or checkpoint connection. Any other module making that
+  decision is a bypass; fix it by routing through the authority. A site that
   genuinely cannot is listed under `[single-owner.<decision>]` in `meizel.policy.toml` with a one-line
   reason — an allowed module that stops bypassing (or disappears) fails as
-  stale, so the map cannot rot into a permission wall. Add a new single-owner
-  decision only once its owner exists: an entry the table `decision_table(policy)`
+  stale, so the map cannot rot into a permission wall. Add a new single-authority
+  decision only once its authority exists: an entry the table `decision_table(policy)`
   returns, with its owning module(s), a `find(tree, roots)` AST scanner, a `fix`
-  message and the `why` the failure prints — why the decision has one owner and
+  message and the `why` the failure prints — why the decision has one authority and
   what a site that decides it again takes on. The table is a value: the caller
   reads the policy and passes it in, so this module opens nothing.
 
@@ -128,7 +128,7 @@ be reintroduced, even empty, in the working tree or in the comparison revision.
 
 Only ambient-state sites retain exact `path::target -> site count` maps in their
 baseline shards until the remaining debt is cleared. Their guards remain shrink-only,
-including when a rule version changes; see the ambient-state lint owner. Why that
+including when a rule version changes; see the ambient-state lint authority. Why that
 baseline may only shrink, and who owns an entry that no longer matches the code, is
 written once in `scripts/structure/baseline_shards.py` and printed by every guard.
 
@@ -152,7 +152,7 @@ What this means for common edits:
 - **Splitting a file, or moving code to another file**, cannot carry a frozen
   site to the new file — fix the reach-in or bypass as part of the split.
 - **Moving a module into a subpackage** can change its component boundary;
-  migrate consumers through the actual owner contract. Private members remain
+  migrate consumers through the actual authority contract. Private members remain
   file-local before and after the move.
 - **A new CLI command** binds its `_h_*` handler directly in
   `cli/parsers/<domain>.py` (`set_defaults(func=_h_x)` referring to the
@@ -190,10 +190,10 @@ ask whether anything reads it to decide what to do, and if so build it in a
 composition root and hand it to the component that uses it. Background work must be
 durable or re-derivable from durable state and run as its own service loop; use a
 per-iteration `async with asyncio.TaskGroup()` for bounded parallelism. An explicit
-Task requires a service owner that retains its identity, collects completion and
+Task requires a service authority that retains its identity, collects completion and
 errors, and provides finite stop/join observation and honest unfinished results.
 A Thread
-requires an explicit service/process owner with admission, stop, retained handles
+requires an explicit service/process authority with admission, stop, retained handles
 and completion/error collection; free-floating `create_task` or thread work is
 forbidden. Rule 9 of `scripts/lint/code_structure.py`
 ([`scripts/rules/state/ambient_state/`](../../scripts/rules/state/ambient_state)) enforces both: new sites fail, today's are
@@ -206,22 +206,22 @@ no inline exemption; `schedules/` is in scope, tests, `__main__.py` and skill sc
 are not.
 
 Thread and Task evidence share executable method syntax through the actual
-`ambient_state/owner_method.py` definition owner. It supplies direct instance
+`ambient_state/owner_method.py` definition authority. It supplies direct instance
 fields, visible assignments/calls and join timeout syntax, excluding nested
-uninvoked definitions and constant-dead branches. Each proof owner retains its
+uninvoked definitions and constant-dead branches. Each proof authority retains its
 lifecycle decisions; dynamic timeout syntax does not prove a finite runtime bound.
 
 Task ownership detection recognizes necessary same-instance wiring, with no file
-list, fixed owner names or marker. Each explicit spawn assigns its actual Task and
+list, fixed authority names or marker. Each explicit spawn assigns its actual Task and
 immediately calls a synchronous registration method, before any suspension. That
-method really inserts the same Task into an owner-created set/dict and attaches a
+method really inserts the same Task into an authority-created set/dict and attaches a
 synchronous completion callback to it. Registration cannot yield, return early,
 replace the Task or immediately remove it. The callback reads that Task's
-exception, retains the original error in an owner field/list, and passes it to an
-observer, directly or through one synchronous same-class helper. The owner's
+exception, retains the original error in an authority field/list, and passes it to an
+observer, directly or through one synchronous same-class helper. The authority's
 async teardown awaits `asyncio.wait` on the same registry or its direct snapshot,
 with an explicit non-None timeout; actual synchronous helper edges cancel work
-or request stop through an owner-created Event/Future consumed by its registered
+or request stop through an authority-created Event/Future consumed by its registered
 worker. An actual retained Popen also permits EOF on its stdin when the same
 worker awaits a bounded wait on that process. These are structural request-stop
 edges, not proof of the native EOF protocol or deadline. Teardown raises from
@@ -243,20 +243,20 @@ admission after stop, generation identity, error classification or every control
 flow path. Reading `Task.exception()` leaves the Task result available to the
 active caller; it does not authorize retiring an unclaimed result. Tests must
 prove those handoffs and late-error visibility, preserve original error identity
-and primary failures, and release/join their blocked work. Finite owner observation
+and primary failures, and release/join their blocked work. Finite authority observation
 does not promise Task termination or finite `asyncio.run` shutdown. Ordinary
-best-effort telemetry/Redis may return honest unfinished work under the accepted
+best-effort telemetry may return honest unfinished work under the accepted
 decision; business data and durable audit have no such relaxation.
 
 Thread ownership detection is conservative and structural, with no file list or
-inline owner marker. The scanner recognizes an instance-held Thread whose target
-is a visible method, a unique constructor/start in the initializer, a real Event created by that owner and read
+inline authority marker. The scanner recognizes an instance-held Thread whose target
+is a visible method, a unique constructor/start in the initializer, a real Event created by that authority and read
 or passed to the worker, and a teardown call graph that sets that same signal,
 joins that same handle with an explicit non-None timeout, checks its liveness,
 and raises the original error retained by the worker. The worker entry captures
-BaseException into an owner field and immediately passes it to an error observer.
+BaseException into an authority field and immediately passes it to an error observer.
 Its else block contains no unprotected work, and any finally block only sets
-owner-created completion Events. A deferred constructor is also recognized when
+authority-created completion Events. A deferred constructor is also recognized when
 the initializer creates the real Lock and Event and retains a None handle, and
 the unique construction is preceded under that same Lock by terminating stop
 and already-created-handle guards. Stop sets the signal under the same Lock;
@@ -354,7 +354,7 @@ has no such parameter (the traceback rides `extra` and is lost), so it is
 
 ## No silent failures
 
-Unexpected failures must reach the operation or service owner. Configuration,
+Unexpected failures must reach the operation or service authority. Configuration,
 schema, invariant and programming errors must not become defaults, stale values,
 skipped components or successful results. Logging an error does not authorize
 recovery.
@@ -393,9 +393,9 @@ selection, briefing assembly and handoff procedures belong in its instructions
 or bundled scripts. One skill needing a convenient wrapper is not sufficient
 reason to add a capability to the SDK.
 
-Choose the owner from the operation's contract and actual consumers before
+Choose the authority from the operation's contract and actual consumers before
 adding a public API. A script may reuse existing non-agent-facing component capabilities through
-an explicit owner interface without turning its selected output or procedure
+an explicit authority interface without turning its selected output or procedure
 into a new SDK method. If size limits or shared implementation require a governed module,
 keep the workflow entry in the skill and the helper internal; placement under
 `meiva/` alone does not justify adding it to `__all_for_meiva__`.
@@ -416,7 +416,7 @@ cannot be wrapped with `meiva.const()`; document it with a PEP 224 docstring.
 
 A public SDK function must meet at least one of two tests:
 
-1. It guards an invariant the underlying API cannot: a cross-process or gateway
+1. It guards an invariant the underlying API cannot: a cross-process or peer
    protocol, authorization, an atomic multi-step operation, lifecycle, or
    framework-internal state.
 2. It makes a frequent operation shorter or harder to misuse. The typical case
@@ -438,7 +438,7 @@ Which package may import which, and how it is enforced:
 Use LangGraph's existing `Runtime[MeivaContext]` for graph-run dependencies rather
 than creating a second implicit context with `ContextVar`. Nodes receive the
 runtime explicitly; helpers receive the values they need as parameters. Outside
-a graph run, use the caller's explicit context or resource owner: `get_runtime()`
+a graph run, use the caller's explicit context or resource authority: `get_runtime()`
 requires an active runnable context and is not a process-wide service locator.
 
 The disposable execution child has no LangGraph runtime. Its bootstrap initializes
@@ -466,8 +466,8 @@ the LangGraph runtime context (`MeivaContext`), not a module global.
 ## Finite-domain vocabulary
 
 Give a finite operational domain (status, outcome, policy or mode) one named
-owner, normally a `StrEnum`. Producers, comparisons, transition tables and
-consumers use that owner's members. Keep distinct domains separate even when
+authority, normally a `StrEnum`. Producers, comparisons, transition tables and
+consumers use that authority's members. Keep distinct domains separate even when
 some serialized values coincide. Trace consumers before changing the vocabulary.
 
 Convert raw wire, configuration and database values at their receiving boundary;
@@ -477,7 +477,7 @@ and wire strings are compatibility contracts; an enum refactor preserves them.
 
 Schema discriminators and configuration choice annotations may require `Literal`.
 Reference canonical members where that framework accepts them and verify the
-consumer's supported set against the owner. When a protocol requires literal
+consumer's supported set against the authority. When a protocol requires literal
 discriminators, keep that declaration authoritative and derive its consumers.
 Check DB constraints and generated schemas/types when their domains change.
 
@@ -496,7 +496,7 @@ enum, and reject an unknown value at the receiving boundary with `ValueError`.
 
 ## Model new cross-process / cross-layer wire shapes
 
-A payload crossing a process boundary (gateway↔agent-runner RPC, SSE events,
+A payload crossing a process boundary (host↔host peer requests, SSE events,
 `additional_kwargs` metadata bags) gets a `BaseModel` / `TypedDict` / `StrEnum`
 at the boundary, not a `dict[str, Any]` unpacked by hand at each call site.
 `base/events/live/projection.py`'s discriminated union (`role: Literal[...]` discriminator +
@@ -578,7 +578,7 @@ justifies, never the first reach.
    is a module that can be `strict`, which is the point.
 3. **A real resource for the shell.** The shell is tested against the real thing at a
    small scale: a child process running a small script that lives next to the test, a
-   listener on port 0, a unix socket under `tmp_path`, the throwaway Postgres and Redis
+   listener on port 0, a unix socket under `tmp_path`, a throwaway SQLite database
    the test fixtures provision, real files under `tmp_path`. A shell that only executes
    a plan needs few tests.
 4. **A port, only for an effect the shell cannot lift or a fault the real resource
@@ -604,11 +604,11 @@ falls back to `os.environ`.
 | A client, a factory | A required parameter with no default. |
 | A path | A value (form 1). A test hands in `tmp_path`; it does not switch `MEIVA_HOME`. |
 | A directory for one call that no caller holds (a per-request unpack, a per-install staging tree, a probe's two files) | A `ScratchSpace` port (`base/paths/scratch.py`: `make`, and `root` for the space itself), handed in from the entry that has one — `SYSTEM_SCRATCH` at a process entry, `FakeScratch` from `base/paths/tests` in a test. A caller that already holds a directory passes it as `parent` and the space's own root is never read. The one file that names where the host keeps temporary space is the port's own, declared `[roots]`; a `tempfile` call in a module above it is an `ambient-read` the module has to record. |
-| An atomic file write, or a filesystem call whose failure a test must cause (`replace`, `fsync`, `fchmod`) | `base/host/atomic_io.AtomicWriter(Fs(...))`. Commit, cleanup and durability faults are injected only in `atomic_io`'s own tests, through the `Fs` a test builds. A caller whose own policy warns, suppresses or never syncs may take a required `AtomicWriter` to test that policy, as specified by the `atomic_io` owner; it does not retest the writer's mechanisms. Other components call `write_text_atomic` or `write_bytes_atomic` and their tests use real files under `tmp_path`; a fault the disk can produce (a target that is a directory, a read-only directory) is made on disk. A test never patches `os.replace`, `Path.replace`, `os.fsync` or `os.fchmod`. |
+| An atomic file write, or a filesystem call whose failure a test must cause (`replace`, `fsync`, `fchmod`) | `base/host/atomic_io.AtomicWriter(Fs(...))`. Commit, cleanup and durability faults are injected only in `atomic_io`'s own tests, through the `Fs` a test builds. A caller whose own policy warns, suppresses or never syncs may take a required `AtomicWriter` to test that policy, as specified by the `atomic_io` authority; it does not retest the writer's mechanisms. Other components call `write_text_atomic` or `write_bytes_atomic` and their tests use real files under `tmp_path`; a fault the disk can produce (a target that is a directory, a read-only directory) is made on disk. A test never patches `os.replace`, `Path.replace`, `os.fsync` or `os.fchmod`. |
 | Time | Reading the clock is a value: `now` is a parameter of the function that decides on it, and backoff, due-slot and deadline logic are pure functions of `now` and the previous state (form 2). Waiting is an effect that stays in the shell loop. A loop whose behavior is the interleaving itself (liveness, heartbeat rounds, a deadline racing a child) takes a required `Timers` (`monotonic`, `sleep`, `asleep`) or `Clock` from `base/clock` (form 4), built by a root as `Clock(config, timers=SYSTEM_TIMERS)`; a test passes `ManualTimers` from `base/clock/tests` (`Clock(config, timers=manual, now=manual.now)`), which never waits and records each sleep in `sleeps`. A test never patches `time`, `asyncio.sleep` or `datetime`. |
 | A socket or a server | A real local service: a listener on port 0, a unix socket under `tmp_path`. Only fault injection (a refused or half-open connect) goes through a `connect` parameter, and only in the clients of `base/host/permissions_helper`. |
 | An HTTP request whose answer a test controls | A real listener on port 0 that the test serves, used through the system opener (form 3). The required `UrlOpener` port (`base/host/net/ports.py`, `urlopen`'s shape) with `FakeUrlOpener` from `base/host/net/tests` (it answers by URL prefix, raises `HTTPError` for a status outside 2xx like `urlopen`, and refuses an unscripted URL) is for an answer a listener cannot script (form 4); a root passes `SYSTEM_URL_OPENER`. A test never patches `urllib.request.urlopen`. |
-| A logger, a meter, a tracer | Production may use the global facade, because it is write-only and decides nothing. A test does not patch it; it reads what was recorded through the capture fixture the facade's owner exports from its `tests/`. |
+| A logger, a meter, a tracer | Production may use the global facade, because it is write-only and decides nothing. A test does not patch it; it reads what was recorded through the capture fixture the facade's authority exports from its `tests/`. |
 | Processes, programs, the platform | The platform, the uid and a resolved program path are values a root reads once (form 1). Building argv, env and cwd is a pure function that returns them (form 2); the shell runs them with `proc.run_bounded`, and a shell test runs a real child (form 3). A required `Host` (`base/host/system/hostport.py`: `run`, `which`, `platform`, `uid`, `environ`, nothing else) with `FakeCommands` from `base/host/tests` as `run` (it records argv, answers by prefix and fails on an unscripted command) is for a fault a real child cannot produce (form 4); a root builds `Host.system(environ=...)` from the environment it already holds. A test never patches `subprocess`, `shutil.which`, `os.access`, `sys.platform` or `platform.system()`. |
 | Signalling a process or a group, reading a pid's group or session | A required `ProcessControl` (`base/native_process/process_control.py`: `kill`, `killpg`, `getpgid`, `getsid`). A root passes `SYSTEM_PROCESS_CONTROL`; a test passes `FakeProcessControl` from `base/native_process/tests` (it records each signal in order, sends none, refuses chosen targets and answers group and session reads from a table), or the system one for a real child it started. A test never patches `os.kill`, `os.killpg`, `os.getpgid` or `os.getsid`. |
 
@@ -774,11 +774,10 @@ Before merging a new or changed endpoint that returns or fans out per-machine
 data, classify the surface and scope it:
 
 - **role-neutral** — applies to every host; no filter.
-- **agent-runner-only** — filter `'agent-runner' = ANY(role)`, guard host-side op.
-- **gateway-only** — guard `'gateway' in machine.role()` using the explicit root-owned `MachineIdentity`.
+- **host-local** — returns only this host's data; guard the host-side op using the explicit root-owned `MachineIdentity`.
 
 The roster (`/api/cluster/roster`) legitimately lists every host — it shows
-`role` as a column, not agent-runner-only data.
+`role` as a column, not host-local data.
 
 ## Lint vs Sweeper boundary
 

@@ -2,34 +2,32 @@
 
 This matrix states the current recovery promise. A backup is not recovery
 proof: the named exercise must complete successfully before its path is treated
-as usable. Never restore an artifact into a live database.
+as usable. Never restore an artifact over a database a running host has open.
 
 | Asset | Backup or recovery media | RPO / RTO declaration | Exercise frequency |
 | --- | --- | --- | --- |
-| Data: Postgres, including checkpoints and conversation history | Encrypted daily local `pg_dump` artifacts in `$MEIVA_HOME/backups/db/`. They are the only Postgres backup: Meiva copies nothing off the machine, so losing the host's disk loses them too ([decision](../../decisions/data/database/2026-11-12-no-offsite-postgres-backup.md)); this deployment's operator keeps copies on other cluster machines with its own schedules ([decision](../../decisions/data/database/2026-12-10-operator-offsite-copy-of-pg-dump.md), [current placement](../../decisions/data/database/2026-12-11-offsite-copy-after-gateway-move.md)). | RPO: at most one daily backup window. RTO: one maintenance window; the production-sized isolated restore measured 136.6 seconds on 2026-08-27, not a guaranteed duration. | Weekly isolated local restore after the Sunday 03:00 cluster-time dump. |
-| Configuration: cluster `.env`, identity, and host wiring | Surviving gateway or runner `.env` secret escrow plus source-controlled installation inputs | No automated configuration-backup RPO/RTO is declared. Rebuilds require a surviving secret and an operator-led install/enrolment procedure. | Verify secret escrow during every recovery exercise and cluster-change review. |
-| Code | The merged Git history and the checkout installed for the cluster | RPO: merged commits. RTO: checkout, dependency sync, and the normal cluster-update path; no wall-clock SLO is declared. | Every cluster update proves the deployed revision can start. |
-| Agent state | Durable conversations and checkpoint state are in the Postgres artifacts above; live processes and in-flight turns are ephemeral | Durable state inherits the database RPO/RTO. Process state has no backup and resumes only from a completed checkpoint after restart. | The weekly logical restore verifies a checkpoint-reader sample. |
+| Host database: `state/host.db` (directory, due-schedule indexes, authorization state, node-owned schedules) | The pre-activation backup that `host activate` takes of the host's configuration and state databases, plus any operator-made SQLite online-backup copy. Meiva schedules no off-machine copy; losing the host's disk loses these too, so the operator keeps copies on other cluster Macs. | RPO: the last activation backup or operator copy. No automated schedule is declared. RTO: restore the file and restart the host. Much of this database is an index that can be rebuilt from the agent databases. | Restore a copy into a scratch home before relying on it. |
+| Agent state: `state/agents/<uuid>/agent.db` (inbox and outbox, checkpoints, schedule claims, transfer journal, timeline index) | The same pre-activation backup, plus operator-made SQLite online-backup copies. Each file is one agent's atomic boundary, so a copy is per agent. | RPO and RTO as above, per agent. An in-flight turn is ephemeral and resumes only from a completed checkpoint after restart. | Open a restored copy read-only and read a checkpoint sample. |
+| Configuration: `~/.meiva/host/host.json` (a legacy `node.json` is still read), the operator token file, host identity and signed membership | The pre-activation backup, the operator's escrow of the operator key and token, and source-controlled installation inputs | No automated configuration RPO/RTO is declared. A rebuild needs the escrowed operator key and an operator-led enrolment. | Verify the escrow during every recovery exercise and cluster-change review. |
+| Code | The merged Git history and the releases staged under the host home (`current` and `previous`) | RPO: merged commits. RTO: `host rollback` for a bad release, or stage and activate again; no wall-clock SLO is declared. | Every activation health-checks the new release and restores the previous one on failure. |
 
-## Automated proofs and alerts
+## Taking a copy
 
-The gateway-owned `pg-backup` scheduler runs the weekly logical drill only after
-a successful daily dump. It writes an owner-only success marker, so a previous
-success does not suppress a later week's proof.
-
-A failed daily logical dump is not attempted again before the next backup hour.
-The drill and dump failure events and their Grafana rules were retired in
-December 2026 with the last code that emitted them. Every
-scheduled backup worker uses private staging and bounded stop, without durable
-custody or blocked-kind retirement. Failures remain failures in scheduler
-health/logs and never advance backup/drill success markers. If cleanup fails,
-inspect the reported private scratch path; no process-family census claims all
-orphans disappeared (`docs/conventions/runbook.md`).
+Never copy `host.db` or an `agent.db` with a plain file copy while the host is
+running: in WAL mode the committed state is split across the main file, `-wal` and
+`-shm`. Use the SQLite online backup API (the `sqlite3` shell's `.backup` command or
+Python's `sqlite3.Connection.backup`), or stop the host first. Copy the result to
+another cluster Mac over the Tailscale network
+([reachability](reachability-and-credentials.md)). A restored agent database carries
+the agent's authority generation; before the host runs it again, confirm no other
+peer holds a newer generation for that agent (see
+[peer-owned runners](../../future/runner-local-authority.md)).
 
 ## Restore procedure
 
-For the isolated logical restore commands and acceptance checks, follow
-[`db-restore.md`](../../../meiva_builtins/skills/platform/meiva-guide/operations/references/db-restore.md).
-There is no point-in-time recovery and no migration rollback (no down migrations): a bad
-migration is fixed forward with a new one, or recovered from the newest daily dump; the
-retired mutable-checkout updater drill is not a supported recovery entrypoint.
+Stop the host, move the damaged database and its `-wal` and `-shm` files aside, put
+the restored file in place, and start the host; do not restore into a live database.
+`host activate` also restores the previous release automatically when the new
+release fails its health probe ([graceful maintenance](../operations/graceful-maintenance.md)).
+There is no point-in-time recovery. There is no automatic migration rollback: a bad
+migration is fixed forward with a new one, or recovered from the newest backup.

@@ -51,7 +51,7 @@ Agent-to-agent and external-to-agent communication:
   - `send` carries operator chat only: `--source` accepts only `user` (the default).
   - A new send needs `--new-operation`, which prints its retry key; after a lost
     response, repeat the send with `--client-message-id KEY` instead.
-  - Never craft raw HTTP requests against gateway endpoints using local cluster
+  - Never craft raw HTTP requests against host endpoints using local
     secrets; always go through `meiva agents send` so provenance and idempotency
     contracts hold.
 
@@ -113,10 +113,10 @@ longer than a few paragraphs, write it to a file and point to its path.
 
 ### Transition Sequence
 When switching harnesses on restart:
-1. The runner calls `/prepare-harness-switch`: the agent is dropped from the active runner cache and the point where the old harness's record ends is noted.
-2. The harness session records (`$MEIVA_HOME/harness/sessions/{agent_id}.{harness}.json`) are kept, so switching back to a harness resumes the conversation it had there.
-3. The runner closes the old harness process.
-4. In one transaction `agents_meta.harness` is updated and a new harness epoch is recorded (`agent_harness_epochs`: one row per stretch of an agent's life on one harness). The agent starts a turn on its new harness; the first note it reads is `[Harness switched from 'a' to 'b' by <who>]`, the command to read the previous epoch, and then your restart message.
+1. The host drops the agent from its active set and notes the point where the old harness's record ends.
+2. The harness session records are kept, so switching back to a harness resumes the conversation it had there.
+3. The host closes the old harness process.
+4. The agent's harness is updated and a new harness epoch is recorded (one stretch of an agent's life on one harness) in the agent's own `agent.db`. The agent starts a turn on its new harness; the first note it reads is `[Harness switched from 'a' to 'b' by <who>]`, the command to read the previous epoch, and then your restart message.
 
 ### What the timeline shows after a switch
 The agent's timeline (web UI, `GET /api/agents/{id}/timeline/v2`) stays continuous across
@@ -168,7 +168,7 @@ payload or agent wake message. The manager owns timing and recovery; payloads
 exit after each round. Create and control them through `meiva.schedules`, the
 `meiva schedules` CLI, or the frontend `/control/schedules` page.
 
-Load `meiva.skills.meiva_guide.schedules` for trigger selection, owner lifecycle,
+Load `meiva.skills.meiva_guide.schedules` for trigger selection, lifecycle,
 local state and verification. Releasing an agent cancels its unfinished schedules.
 Use a system schedule when the work must continue independently.
 
@@ -181,18 +181,17 @@ which layer you're touching before picking the tool.
 
 | Layer | What it controls | Where it lives |
 |---|---|---|
-| **Cluster / host config** | Model keys, DB URLs, service ports, timezone, feature flags — the `.env` fields. | `$MEIVA_HOME/.env` (gateway's for cluster fields; each host's for host fields) |
-| **Agent per-agent config** | Per-agent overrides: model, skills, reasoning effort — the fields a spawn/restart overlay carries. | Passed at spawn as `config_overlay` fields, snapshotted into the agent row |
-| **User settings** | Frontend display preferences (timeline density, theme, etc.) — per-user, synced across frontends. | `user_settings` DB table (TanStack Query + `useUserSettings`) |
+| **Host config** | The host's node configuration. | `~/.meiva/host/host.json` |
+| **Agent per-agent config** | Per-agent overrides: model, skills, reasoning effort — the fields a spawn/restart overlay carries. | Passed at spawn as `config_overlay` fields, snapshotted into the agent's `agent.db` |
+| **User settings** | Frontend display preferences (timeline density, theme, etc.) — per-user, synced across frontends. | The web UI settings panel (TanStack Query + `useUserSettings`) |
 
 ### Adjustment paths by layer
 
-#### Cluster / host config
+#### Host config
 
-The config verbs of the `meiva` CLI and the gateway's `GET/PUT /api/config` route
-were retired with the legacy cluster lifecycle CLI; the agent host serves no config
-route. Edit `$MEIVA_HOME/.env` on the host whose field it is, then restart the
-process that reads it.
+The agent host serves no config route. Edit `~/.meiva/host/host.json` on the host
+whose field it is, then restart the host by activating a release
+(`python -m scripts.host_ops.host_deploy host activate`, see the ops sub-skill).
 
 #### Agent per-agent config
 
@@ -217,8 +216,8 @@ meiva.agents.spawn(
 )
 ```
 
-The agent's model selection is stored on its row at spawn. Live settings
-without per-agent overrides continue to follow cluster configuration.
+The agent's model selection is stored in its `agent.db` at spawn. Live settings
+without per-agent overrides continue to follow host configuration.
 
 To change an agent's model, harness or reasoning effort after spawn, run
 `meiva agents configure <id> --model <model> [--harness <harness>] [--reasoning-effort <effort>]`;
@@ -226,7 +225,6 @@ it applies to subsequent turns.
 
 #### User settings
 
-User settings are frontend-only (display preferences, not cluster config).
+User settings are frontend-only (display preferences, not host config).
 Managed via the settings panel in the web UI; synced through TanStack Query
-(`useUserSettings` hook, `user_settings` DB table). Not accessible from CLI or
-SDK.
+(`useUserSettings` hook). Not accessible from CLI or SDK.

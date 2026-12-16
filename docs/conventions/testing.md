@@ -2,7 +2,7 @@
 
 Run tests from a development checkout, separate from any running deployment.
 Select affected test files and their contract consumers; a changed `base/` module
-can break assertions in gateway, ops or service tests. Use
+can break assertions in host, ops or service tests. Use
 `.venv/bin/python scripts/audit/where_used.py <module-or-symbol>` to find them.
 Full backend, frontend and e2e verification runs in CI.
 
@@ -21,15 +21,11 @@ env -u VIRTUAL_ENV python scripts/host_ops/guard_editable_venv.py .
 env -u VIRTUAL_ENV uv sync --frozen
 ```
 
-Pytest isolates its home and refuses unrequested data-plane access. Native
-resources start only through real fixture dependencies: `db_url`, `db_conn`,
-`database`, `redis_url` or `event_bus`. An assembled Gateway consumer requests
-`gateway_data_plane` (or its existing Gateway owner fixture). A test owning its
-own native instance requests `postgres_access` or `redis_access` and retains
-responsibility for that instance's cleanup. These access fixtures do not start
-the shared resources. Resource URLs and per-test cleanup belong to function
-fixtures; the session holds only requested instances and configuration values.
-Other development
+Pytest isolates its home. State is SQLite (WAL): a test that needs a database
+opens one under its own `tmp_path` home, so there is no database server to start
+and nothing to clean up beyond the temporary directory. Resource paths and per-test
+cleanup belong to function fixtures; the session holds only requested resources and
+configuration values. Other development
 tools that import application code must set a temporary `MEIVA_HOME` before doing
 so; unset `MEIVA_HOME` selects `~/.meiva`, which can be a running deployment.
 See [development setup](dev-setup.md#development-in-a-worktree).
@@ -49,9 +45,8 @@ bounds workers and wall time and never runs the whole suite; see
 
 For the owned audit, content lint, lint, structure, CI, path and PTY screen
 unit contracts, run
-`.venv/bin/pytest --test-environment=static`. This scoped process refuses native
-Postgres/Redis and accepts its owned component directories, descendant paths
-and node IDs; other tests keep the native default. CI runs it in the required
+`.venv/bin/pytest --test-environment=static`. This scoped process accepts its component directories, descendant paths
+and node IDs; other tests keep the default environment. CI runs it in the required
 backend static job and excludes the same paths from native shards. See [fixture environments](../../tests/fixtures/docs/static-environment.md).
 
 Check changed Python files with BasedPyright:
@@ -62,7 +57,7 @@ git diff --name-only --diff-filter=ACMR -z origin/main...HEAD -- '*.py' \
 ```
 
 `pyproject.toml` owns the type-checking ladder. Production code in `base`,
-`ops`, `services`, `agent`, `cli`, `gateway`, `meizel`, `meiva` and
+`ops`, `services`, `agent`, `cli`, `meizel`, `meiva` and
 `meiva_builtins` enforces all seven unknown/missing-type rules as errors.
 Package test directories retain their generated two-rule standard; the
 web integration skill environments preserve their sibling import paths and
@@ -161,7 +156,7 @@ re-implementing the program being imitated. Three conditions hold it honest:
    its meaning, and a rename changes the note in the same edit. Where a producer
    module writes the same state, the note names it.
 3. The file's untyped-site count only decreases. A new double of this kind needs
-   the approval of the owner of the type-checking ladder, recorded in the pull
+   the approval of the authority of the type-checking ladder, recorded in the pull
    request that adds it.
 
 This exemption covers nothing else. An ordinary test that reads an external
@@ -187,8 +182,8 @@ the repository root; do not hand-edit generated output.
 
 ## End-to-end
 
-The e2e harness uses a scripted LLM, real gateway/agent processes, native throwaway
-Postgres/Redis, Next.js and Playwright Chromium. Run one relevant scenario file
+The e2e harness uses a scripted LLM, real agent-host processes, throwaway
+SQLite homes, Next.js and Playwright Chromium. Run one relevant scenario file
 without xdist: these scenarios share ports and cannot run in parallel locally.
 
 ```bash
@@ -224,34 +219,14 @@ known filesystem consumers; runtime source edits still use related-test selectio
 Record the tested revision and relevant commands/results. A missing workflow,
 empty test collection or skipped affected check is not successful verification.
 
-## Throwaway Postgres and cleanup
+## Throwaway homes and cleanup
 
-Interrupted test processes can leave detached postmasters. Each current throwaway
-instance holds `owner.lock`; the next test run reaps instances whose locks were
-released. To invoke the supported sweep directly:
-
-```bash
-.venv/bin/python - <<'PY'
-from base.cluster.dataplane.pg_throwaway_base import ThrowawayConfig, configured_base
-from base.cluster.dataplane.pg_tools import sweep_orphaned_throwaway_clusters
-from base.config import ConfigBoot
-from base.paths import meiva_home
-
-config = ConfigBoot()
-config.read_process_environment()
-throwaway = ThrowawayConfig(
-    configured_base(config.view.data_plane.pg_throwaway_base),
-    home=meiva_home(),
-    environ=config.process_environment(),
-)
-print(sweep_orphaned_throwaway_clusters(config=throwaway))
-PY
-```
-
-The sweep only claims positively identified throwaway instances. Do not remove a
-live lock or identify an orphan merely by age, process name or parent PID; real
-clusters also detach. For manual investigation, identify the exact temporary
-data directory and its owner before acting. Never use a bare filename substring
-with `pkill -f`: it can match production too. Prefer exact owned PIDs and inspect
-the full command line and native process identity before cleanup. Preserve a
+A test or script that needs state creates a temporary home
+(`export MEIVA_HOME="$(mktemp -d)"`, or pytest's `tmp_path`) and removes it
+afterwards; its `state/host.db` and `state/agents/<uuid>/agent.db` are plain files
+there. Interrupted test processes can leave detached child processes (hosts, browsers,
+dev servers). Identify the exact temporary home and the process's authority before
+acting; do not identify an orphan merely by age, process name or parent PID. Never use a
+bare filename substring with `pkill -f`: it can match production too. Prefer exact PIDs
+and inspect the full command line and process identity before cleanup. Preserve a
 checkout while live processes or sessions are anchored there.

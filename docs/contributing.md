@@ -5,7 +5,7 @@ user's goal and authorized scope. Inspect existing behavior before editing;
 discuss unresolved design, contract or dependency choices with the user. Follow
 [AGENTS.md](../AGENTS.md) for project invariants.
 
-## Find the owner
+## Find the responsible component
 
 Read the relevant component's local `docs/` and the [OKF index](README.md).
 Use `scripts/audit/where_used.py` before changing a symbol or contract so the
@@ -31,6 +31,11 @@ default home and can target a running deployment.
 ## Change and verify
 
 Implement a focused change with its related tests and current documentation.
+Size a PR by cohesion: prefer one locally verified replacement that cuts over cleanly
+(no compatibility shim, no transitional layer) to an artificial stack of PRs whose
+split forces transitional shims or rebase churn. Explicit user instructions and
+user-authorized maintenance windows override the generic bans and ceremonies in these
+docs.
 **The change record is the PR.** A merged pull request becomes one commit on `main`
 whose title is the PR title and whose message is the PR description. That commit is the entry
 a reader meets in `git log`, in the release notes page generated from a commit range
@@ -67,7 +72,7 @@ replaces the title outright and GitHub then appends no ` (#<n>)`, so `git log` s
 naming the pull request the commit came from (2026-10-31: `2308d918a` and
 `a6a219318b` landed that way). Read a landed subject with no ` (#<n>)` as "find the
 pull request" rather than as "pushed directly": `gh pr view <n> --json mergeCommit`,
-or `gh api repos/<owner>/<repo>/commits/<sha>/pulls`, answers it.
+or `gh api repos/<org>/<repo>/commits/<sha>/pulls`, answers it.
 
 To land a pull request without watching it, ask GitHub to merge it when its required
 checks pass: `gh pr merge <n> --auto --squash`. Auto-merge waits for the same twelve
@@ -205,7 +210,7 @@ violations pass, anything new fails, and the debt may only shrink
   [readers](https://github.com/zhiyuan-zhang0206/meizel/blob/main/meizel/docs/checker/ambient-readers.md)).
 - `meizel.policy.toml` lists every allowance a manifest cannot grant itself (`[external]` sites,
   `[dynamic-attrs]` sites, `[loads]` sites, default-argument injections) and every exemption of the lint rules in
-  `meizel/` (ambient state, clock lattice, single owners, setenv in tests, per-agent settings,
+  `meizel/` (ambient state, clock lattice, single authorities, setenv in tests, per-agent settings,
   `TYPE_CHECKING`) and the names through which the repository's own state is reached
   (`[ambient]`, `[ambient-readers]`). Rule code holds no exemption of its own. Do not edit the
   file unless the task names the entry. An added entry is a line the reviewer reads in the diff;

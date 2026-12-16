@@ -24,15 +24,14 @@ Take the steps in order and stop when you have the cause.
 2. **Loki window query** by `agent_id` and `machine` (add `level`, `event_name`, a fixed
    window; LogQL aggregates and `| json` fields). Runs from every machine, no ssh. See
    [Query the stack from any machine](#query-the-stack-from-any-machine). Telemetry and log
-   events are Loki's 7 days; audit events are Postgres' permanent record
-   ([cluster-data](../cluster-data/SKILL.md)).
+   events are Loki's 7 days.
 3. **A `trace_id` opens the whole causal chain.** `{machine="<m>"} | trace_id="<id>"` in Loki
    gives the events; Tempo gives the span tree (durations, node path, LLM calls,
    cross-service hops). See [Traces](#traces).
 4. **Metrics for "is it slow, saturated or rising"**: Grafana dashboard `meiva-ops-main`, or PromQL
    below. Never use Prometheus `meiva_llm_usage_*_total` for cost (`increase()` loses
-   each new process's first sample); cost is the `llm_usage_ledger` table
-   ([cluster-data](../cluster-data/SKILL.md)).
+   each new process's first sample); see
+   [cluster-data](../cluster-data/SKILL.md) for cost.
 5. **Last: the DEBUG files on the machine itself** ([Local files](#local-files-last)). Only
    DEBUG lives there alone; reach for it once 1-4 say where to look.
 
@@ -41,14 +40,13 @@ Take the steps in order and stop when you have the cause.
 Zero rows from one store does not mean the thing did not happen. Before concluding
 "never ran / nothing lost":
 
-- Loki holds telemetry and log events, never DEBUG. Lifecycle request/result events are audit
-  events written to Postgres and are almost absent from Loki, so the `audit_events` table
-  ([cluster-data](../cluster-data/SKILL.md)) is where they are. Check the declaration in
-  `base/events/declarations/` to know the category.
-- Loki keeps 7 days (168h, `deploy/lgtm/native/config/loki.yaml`) and never DEBUG. Older: only audit
-  events in Postgres (telemetry and log events are stored nowhere else).
+- Loki holds telemetry and log events, never DEBUG. Audit events (lifecycle request/result) are
+  almost absent from Loki; check the declaration in `base/events/declarations/` to know the
+  category, and read the agent's conversation with `meiva agents timeline <id>`.
+- Loki keeps 7 days (168h, `deploy/lgtm/native/config/loki.yaml`) and never DEBUG. Telemetry and
+  log events older than that are stored nowhere else.
 - Always narrow by `machine`: one agent id's query without it can read as another host.
-- Tempo spans carry no content; messages come from the checkpoint ([find-the-run](references/find-the-run.md)).
+- Tempo spans carry no content; messages come from the agent timeline ([find-the-run](references/find-the-run.md)).
 - `harness_exit_code` is not a failure signal (antigravity logs 1 on a normal process exit).
 
 ## Query the stack from any machine
@@ -134,12 +132,12 @@ linked in Grafana Explore. Build the Explore URL as in `render_trace.py` (inspec
 ## Local files (last)
 
 Use them when Loki and events lack the line: DEBUG, a daemon that died before it could ship, or
-a stack trace the events only summarize. Go to the machine that owns the agent (`meiva agents ls --query <id>` names its node).
+a stack trace the events only summarize. Go to the machine the agent lives on (`meiva agents ls --query <id>` names its node).
 
 - `$MEIVA_HOME/logs/<service>.log` is the current file; Loguru rotations are
   `<service>.YYYY-MM-DD_HH-MM-SS_<pid>.log`, named for when the file **started** (a file named
   `2026-11-23_08-00-04` holds 11-23 08:00 to 11-24 08:00 local time).
-- Lines carry the **machine's local time** with an offset (`+08:00`); events, Loki and Postgres are
+- Lines carry the **machine's local time** with an offset (`+08:00`); events and Loki are
   **UTC**. Convert before comparing windows, and widen a window across a rotation boundary.
 - Exec subprocess output: `$MEIVA_HOME/logs/agent-<id>.log`. Services under a root:
   `$MEIVA_HOME/run/meiva-root/logs/<unit>/`.
@@ -151,7 +149,7 @@ a stack trace the events only summarize. Go to the machine that owns the agent (
 |---|---|
 | LogQL dialect, per-event recipes, raw session logs | [event-stream](references/event-stream.md) |
 | TraceQL, whole-trace fetch, the checkout scripts `fetch_trace.py` / `read_trace.py` / `render_trace.py` | [spans](references/spans.md) |
-| What was actually said: checkpoints, conversation content, psql | [find-the-run](references/find-the-run.md) |
+| What was actually said: conversation content | [find-the-run](references/find-the-run.md) |
 | Alerts, process, disk, connectivity, schedules, delivery | [operations](../operations/SKILL.md) |
 | Cost and cluster tables | [cluster-data](../cluster-data/SKILL.md) |
 

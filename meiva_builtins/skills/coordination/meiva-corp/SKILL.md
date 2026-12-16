@@ -1,6 +1,6 @@
 ---
 name: meiva-corp
-description: "Designs enduring roles and ownership for an Meiva fleet. Use when organizing a cluster's management and reporting structure."
+description: "Designs enduring roles and responsibilities for a Meiva fleet. Use when organizing a cluster's management and reporting structure."
 ---
 
 # Meiva Corp — the organization template
@@ -15,13 +15,18 @@ description: "Designs enduring roles and ownership for an Meiva fleet. Use when 
   always-on for the user, what is shared infrastructure, priorities, and the
   opening-checklist for a new cluster.
 - This skill is the **generic template** for that content layer. It does not
-  reimplement fleet primitives — it only decides roles, ownership, and rules.
+  reimplement fleet primitives — it only decides roles, responsibilities, and rules.
   One sentence: the fleet is the engine; Meiva Corp is the vehicle you build from
   this template.
 
+**User instructions override this template.** When the user has already given
+concrete instructions and authorization, they take precedence over the generic
+roles, rules, and checklist below. Execute them directly instead of running the
+coordination ceremony first; use the template only to fill gaps.
+
 ## Terminology (pinned — do not mix)
 
-- **Lead** = the owner of one project / bet, **reporting directly to the CEO**.
+- **Lead** = the accountable head of one project / bet, **reporting directly to the CEO**.
   Example: the lead of your flagship product.
 - **PoC (Point of Contact)** = a shared-infrastructure role that is **consulted,
   not reported to**. It sits on no project's task or result path.
@@ -143,7 +148,7 @@ reintroducing it is **cross-dependency between infrastructure domains** (they
 start entangling each other), not their count. Three independent infra domains
 (ops / finance / memory) need no coordinator. Signals: PoCs repeatedly need to
 coordinate with each other, or leads complain they must consult multiple infra
-owners and reconcile the answers themselves.
+leads and reconcile the answers themselves.
 
 ## Template vs. instance — the separation rule
 

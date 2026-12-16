@@ -10,6 +10,12 @@ or a peer's completion report does not establish that the goal is met. Keep
 working while continuation is authorized, until acceptance evidence supports
 completion or you deliberately pause with a handoff.
 
+**User instructions override this ceremony.** When the user has already given
+concrete instructions and authorization, execute them directly. Do not force a
+Define-Goal step or stop to ask for confirmation of what was already specified.
+Stop and ask only at a real permission, budget, or irreversible-action boundary
+the user's authorization does not cover.
+
 Reading this skill does not assign you a watcher or worker role. Choose the
 arrangement that serves the goal: execute directly, delegate to peers, review
 another peer's work, or combine implementation and supervision. Change that
@@ -205,7 +211,7 @@ pattern, these responsibilities are useful:
 "idling" and messages you (`meiva.agents.send_message`) once when it does. An
 already-idle target wakes you on the first read. The send is made
 once (the SDK's own bounded retries are the only retry); a wake that lands in a
-gateway / agent restart window is not redelivered. If the send fails the
+`host_runtime` / agent restart window is not redelivered. If the send fails the
 watcher exits 2, so the loss surfaces in its exit notice and you re-launch it.
 It is one-shot: re-launch it each round you still need to keep watching. A
 failed status read only skips one poll round.
