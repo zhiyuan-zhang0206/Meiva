@@ -15,12 +15,11 @@ to a read-only query only when none fits.
 | You want | Use |
 |---|---|
 | Your own identity | `meiva.self.AGENT_ID` |
-| Which agents exist, their status and machine | `meiva.agents` (`meiva.help(meiva.agents)`), or `meiva agents ls [--visible \| --hidden] [--query Q] [--limit N]` |
-| One agent's status, machine, harness, last activity | `meiva agents get <agent_id> [--json]` |
-| Whether a message reached an agent and whether it was picked up (pending, claimed, done; chat, system notes, heartbeats) | `meiva agents inbox <agent_id> [--status pending\|claimed\|done] [--kind K] [--source S] [--hours H] [--limit N] [--full]` (newest first; content is a 200-character preview unless `--full`) |
-| What an agent has been doing | `meiva agents timeline <agent_id> [--limit N] [--before-seq SEQ]` |
+| Which agents exist, their status and machine | `meiva.agents` (`meiva.help(meiva.agents)`), or `meiva agents ls [--query Q] [--limit N]` |
+| One agent's node, harness and generation | `meiva agents ls --query <agent_id>` |
+| What an agent has been doing | `meiva agents timeline <agent_id> [--limit N] [--after-id ID]` |
 | Schedules and their runs | `meiva schedules ls`, `meiva schedules get <name>`, `meiva schedules runs <name> [--limit N]`, `meiva schedules logs <name> [--lines N]` |
-| Open questions waiting for the user | `meiva questions list [--agent ID]` |
+| Open questions waiting for the user | `meiva agents questions <agent_id>` |
 | Files of an agent, delivering something to the user | `meiva.files`, `meiva.ui` |
 
 `meiva <command> --help` owns the exact flags. When the table has a row for your

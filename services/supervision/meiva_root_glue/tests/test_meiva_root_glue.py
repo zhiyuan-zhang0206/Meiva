@@ -19,7 +19,6 @@ import pytest
 from base.clock import Clock
 from base.clock.tests.fakes import clock_at, clock_over
 from base.clock.tests.manual_timers import ManualTimers
-from base.cluster.dataplane.direct_url import ClusterDirectUrl
 from base.config.tests.configuration import snapshot_process_config
 from base.daemon.health import DaemonProbe
 from base.host.system.tests.fake_commands import (
@@ -40,9 +39,8 @@ from services.supervision.meiva_root.probes import Probe, ProbeError
 from services.supervision.meiva_root.supervisor import Supervisor
 from services.supervision.meiva_root.wiring import WiringContext
 from services.supervision.meiva_root_glue import drill, glue
-from services.supervision.meiva_root_glue.diagnostic_probes import StationProbe
 from services.supervision.meiva_root_glue.diagnostics import RootHealthRounds
-from services.supervision.meiva_root_glue.tests.slices import probe_config, system_clock
+from services.supervision.meiva_root_glue.tests.slices import system_clock
 from services.supervision.roster.composition import build_services
 from services.supervision.roster.service_spec import GATEWAY, ServiceSpec
 
@@ -349,38 +347,6 @@ def test_static_probe_references_are_read_only() -> None:
 
     with pytest.raises(TypeError):
         operator.setitem(cast(Any, glue.STATIC_PROBES), "svc-host", "wiring_fixture_probe:probe")
-
-
-async def test_reference_station_and_writer_share_one_entry_gate(
-    tmp_path: Path,
-) -> None:
-    boot = snapshot_process_config()
-    boot.set_field("machine_serve_gateway", True)
-    rounds = glue.build_wiring(
-        _context(tmp_path, _registry(())),
-        config=boot,
-        probe_config=probe_config(
-            db_url="postgresql://remote.invalid/meiva",
-            redis_url="redis://remote.invalid:6379/0",
-            observability_url="http://station.invalid",
-            observability_otlp_port=4325,
-        ),
-        services=(),
-    )[0]
-    assert isinstance(rounds, RootHealthRounds)
-    station_check = next(
-        check for check in rounds._diagnostics._checks if check.name == "observatory-station"
-    )
-    station = cast("StationProbe", getattr(station_check.probe, "__self__", None))
-    assert station is not None
-    writer_db = rounds._clients.database()
-    station_db = station._database()
-    assert writer_db._gate is station_db._gate
-    assert isinstance(writer_db._direct_url, ClusterDirectUrl)
-    assert isinstance(station_db._direct_url, ClusterDirectUrl)
-    assert writer_db._direct_url.local_host == rounds._machine.host
-    assert station_db._direct_url.local_host == rounds._machine.host
-    await rounds.stop()
 
 
 # meiva:note

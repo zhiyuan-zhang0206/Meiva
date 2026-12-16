@@ -134,7 +134,7 @@ linked in Grafana Explore. Build the Explore URL as in `render_trace.py` (inspec
 ## Local files (last)
 
 Use them when Loki and events lack the line: DEBUG, a daemon that died before it could ship, or
-a stack trace the events only summarize. Go to the machine that owns the agent (`meiva agents get <id>`).
+a stack trace the events only summarize. Go to the machine that owns the agent (`meiva agents ls --query <id>` names its node).
 
 - `$MEIVA_HOME/logs/<service>.log` is the current file; Loguru rotations are
   `<service>.YYYY-MM-DD_HH-MM-SS_<pid>.log`, named for when the file **started** (a file named

@@ -5,8 +5,8 @@
 `agent_harness_epochs` records which harness an agent ran on and when: one row per stretch of time on one harness, numbered `seq` 0, 1, 2 per agent. It stores facts only, never conversation content. A harness keeps its own conversation (the built-in `meiva` harness in its checkpoint, an external CLI in its record file), and a timeline reader joins these rows to those sources.
 
 Each harness has its own conversation context. The first switch note contains
-the restart handoff and the command to read the departing epoch's timeline:
-`meiva agents timeline <agent_id> --epoch previous --limit 50`. Put the goal
+the restart handoff. `meiva agents timeline <agent_id>` reads the agent's recent
+conversation. Put the goal
 and next action in the handoff, with a file path for longer context.
 
 ## Columns

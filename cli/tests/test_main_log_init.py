@@ -80,16 +80,23 @@ def test_logging_and_dispatch_borrow_the_same_producer(
     assert all(p.stopped for p in pipelines)
 
 
+# meiva:note
+# A handler that reports without building telemetry of its own: its one event reaches the pipeline
+# only through the producer the entry hands it.
 def _cold_report(args: argparse.Namespace) -> int:
-    from cli.commands.management import schedules_verify
-
-    args.check_file = None
-    args.no_notify = False
-    return schedules_verify.h_schedules_verify(args)
+    telemetry.emit(
+        "telemetry",
+        "converge_file_overwritten",
+        producer=args.producer,
+        level="error",
+        source="cli-cold-report",
+        attributes={"path": "/dev/null", "key": "probe", "surface": "cli"},
+    )
+    return 2
 
 
 def test_cold_reporter_delivers_through_main_owned_pipeline(tmp_path: Path) -> None:
-    event = "schedule_verify_failed"
+    event = "converge_file_overwritten"
     result = 2
     events: list[telemetry.Event] = []
     pipelines: list[telemetry.EventPipeline] = []
@@ -180,7 +187,7 @@ def test_unfinished_command_writer_remains_owned_until_join(
         rng=command_runtime.rng,
     )
     try:
-        telemetry.emit("telemetry", "schedule_verify_failed", producer=owner)
+        telemetry.emit("telemetry", "converge_file_overwritten", producer=owner)
         assert entered.wait(5)
         receipt = owner.close(timeout=0)
         assert receipt is not None
@@ -220,7 +227,7 @@ def test_command_close_preserves_original_writer_error_and_primary(
         )
 
     def dispatch(args: argparse.Namespace) -> int:
-        telemetry.emit("telemetry", "schedule_verify_failed", producer=args.producer)
+        telemetry.emit("telemetry", "converge_file_overwritten", producer=args.producer)
         if body_fails:
             raise primary
         return 0

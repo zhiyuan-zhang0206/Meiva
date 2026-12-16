@@ -164,12 +164,12 @@ def parse_command_args(args_in: list[str]) -> argparse.Namespace:
 
 
 def _node_command_args(argv: list[str]) -> argparse.Namespace | None:
-    if not argv or argv[0] != "agents":
+    if not argv or argv[0] not in {"agents", "schedules"}:
         return None
     try:
         connection = parsers.node_connection(argv, os.environ, user_home=Path.home())
     except (OSError, ValueError) as exc:
-        print(f"meiva agents: {exc}", file=sys.stderr)
+        print(f"meiva {argv[0]}: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
     if connection is None:
         return None
@@ -177,7 +177,15 @@ def _node_command_args(argv: list[str]) -> argparse.Namespace | None:
 
     node_argv, token = connection
     args = parsers.parse_args(node_argv, node_token_file=token)
-    args.node_operation_id = uuid4() if getattr(args, "new_operation", False) else None
+    # meiva:note
+    # A new send (`--new-operation`) or an answer without `--operation-key` is a new operation;
+    # its id is minted here, at the entry, and printed by the command as its retry key.
+    new_answer = (
+        getattr(args, "agents_cmd", None) == "answer"
+        and getattr(args, "operation_key", None) is None
+    )
+    new = getattr(args, "new_operation", False) is True or new_answer
+    args.node_operation_id = uuid4() if new else None
     return args
 
 

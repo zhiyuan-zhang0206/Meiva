@@ -85,9 +85,9 @@ Two distinct clocks govern the loop:
 2. **Announce the contract**: State the primary surface, silence watchdog cap,
    foreground/background split, tightened foreground exec ceiling (when native),
    and that the human can end the mode at any time.
-3. **Tighten `exec_timeout_seconds` (native Meiva harness)**: Call
-   `meiva agents restart <id> --source agent:<id> --message "Enter immersive mode" --config <json>`
-   with `exec_timeout_seconds` in the overlay to set
+3. **Tighten `exec_timeout_seconds` (native Meiva harness)**: Request a
+   self-restart with the message "Enter immersive mode" and
+   `exec_timeout_seconds` in its config overlay to set
    a hard single-call ceiling (typically `25`–`30`s, at most half the silence
    watchdog cap, and strictly below `exec_node_timeout_seconds`). Kernel timeout
    enforcement prevents an accidental slow foreground call from wedging the live
@@ -156,9 +156,9 @@ When the human ends the session:
 1. Update the workspace ledger with final state and open background owners.
 2. Send a concise close: what changed, what remains delegated (with owners and
    ledger path), and the next milestone under default batched reporting.
-3. On the native Meiva harness, call
-   `meiva agents restart <id> --source agent:<id> --message "Exit immersive mode" --config <json>`
-   with the saved `exec_timeout_seconds` in the overlay to restore the original timeout recorded in the ledger; when the post-restart
+3. On the native Meiva harness, request a
+   self-restart with the message "Exit immersive mode" and the saved
+   `exec_timeout_seconds` in its config overlay to restore the original timeout recorded in the ledger; when the post-restart
    turn resumes, see the closed ledger and stop quietly without repeating the
    closing message.
 4. Revert fully to `reduce-context-switch-for-human` (queue results, batch
