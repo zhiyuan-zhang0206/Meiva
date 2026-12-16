@@ -227,10 +227,7 @@ it). See [Cache-write pricing](../pricing/docs/cache-writes.md).
 
 ## Selecting usage scopes
 
-LLM usage is attributed to agents. The independent
-`meiva-dynamic-workflow` [usage script](../../../meiva_builtins/skills/coordination/meiva-dynamic-workflow/references/usage.md)
-selects IDs, windows, and birth ancestry. `base/telemetry/metrics/usage.py` owns its
-read-only aggregation over the ledger, for any window or from its first report. Threshold
+LLM usage is attributed to agents. Usage scopes (IDs, windows, and birth ancestry) are chosen by the caller. Threshold
 notifications leave convergence, preservation, and handoff to the agent.
 
 
