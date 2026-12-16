@@ -4,8 +4,6 @@ import numpy as np
 import pytest
 
 from base.config import ConfigBoot
-from base.db import Database
-from base.db.code_version_gate import ProcessDbGate
 from services.derived.memory_indexer.backends import factory
 from services.derived.memory_indexer.backends.base import KIND_DESC, pk_of
 from services.derived.memory_indexer.backends.numpy import NumPyBackend
@@ -28,13 +26,12 @@ def test_factory_and_probe_registries_stay_in_sync() -> None:
     assert set(factory.BACKENDS) == set(probe.PROBES)
 
 
-def test_factory_default_is_numpy(*, database_gate: ProcessDbGate) -> None:
+def test_factory_default_is_numpy() -> None:
     services = ConfigBoot().view.services
     assert services.memory_search_backend == "numpy"
     assert isinstance(
         factory.get_backend(
             services.memory_search_backend,
-            database=Database.from_settings(gate=database_gate),
             dim=_DIM,
             fingerprint=_FP,
             uri=services.memory_search_uri,
@@ -45,12 +42,12 @@ def test_factory_default_is_numpy(*, database_gate: ProcessDbGate) -> None:
 
 @pytest.mark.parametrize(("name", "backend_class"), [("numpy", NumPyBackend)])
 def test_factory_dispatches_on_the_name_it_is_given(
-    name: str, backend_class: type, *, database_gate: ProcessDbGate
+    name: str,
+    backend_class: type,
 ) -> None:
     assert isinstance(
         factory.get_backend(
             name,
-            database=Database.from_settings(gate=database_gate),
             dim=_DIM,
             fingerprint=_FP,
             uri=_URI,
@@ -59,11 +56,10 @@ def test_factory_dispatches_on_the_name_it_is_given(
     )
 
 
-def test_factory_unknown_backend_fails_fast(*, database_gate: ProcessDbGate) -> None:
+def test_factory_unknown_backend_fails_fast() -> None:
     with pytest.raises(ValueError, match="unknown memory search backend"):
         factory.get_backend(
             "qdrant",
-            database=Database.from_settings(gate=database_gate),
             dim=_DIM,
             fingerprint=_FP,
             uri=_URI,
@@ -75,11 +71,10 @@ def test_pk_of_roundtrips_path_kind_chunk() -> None:
     assert pk_of("/a/b.md", "body", 3) == "/a/b.md\x1fbody\x1f3"
 
 
-def test_empty_upsert_many_is_noop_before_connect(*, database_gate: ProcessDbGate) -> None:
+def test_empty_upsert_many_is_noop_before_connect() -> None:
     for name in (NumPyBackend.name,):
         backend = factory.get_backend(
             name,
-            database=Database.from_settings(gate=database_gate),
             dim=_DIM,
             fingerprint=_FP,
             uri=_URI,
@@ -87,11 +82,10 @@ def test_empty_upsert_many_is_noop_before_connect(*, database_gate: ProcessDbGat
         backend.upsert_many([])
 
 
-def test_readonly_backends_refuse_mutations(*, database_gate: ProcessDbGate) -> None:
+def test_readonly_backends_refuse_mutations() -> None:
     for name in (NumPyBackend.name,):
         backend = factory.get_backend(
             name,
-            database=Database.from_settings(gate=database_gate),
             dim=_DIM,
             fingerprint=_FP,
             uri=_URI,

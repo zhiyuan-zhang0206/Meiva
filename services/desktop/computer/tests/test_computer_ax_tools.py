@@ -14,8 +14,6 @@ from typing import Any
 import pytest
 
 from base.clock.tests.fakes import system_clock
-from base.db import Database
-from base.db.code_version_gate import ProcessDbGate
 from base.host.permissions_helper.client import AxNode, AxTreeResult
 from base.host.permissions_helper.wire import (
     FrontmostApp,
@@ -283,13 +281,10 @@ def fake_ax() -> FakeAxHelper:
 async def call_ax(
     args: dict[str, Any] | None = None,
     daemon: ComputerMcpDaemon | None = None,
-    *,
-    database_gate: ProcessDbGate,
     helper: DesktopHelper | None = None,
 ) -> dict[str, Any]:
     daemon = daemon or ComputerMcpDaemon(
         computer_use_config(),
-        Database.from_settings(gate=database_gate),
         sock="/nonexistent-test.sock",
         helper=helper if helper is not None else FakeAxHelper(),
         clock=system_clock(),
@@ -305,10 +300,8 @@ async def call_ax(
     return json.loads(text_block(res))
 
 
-async def test_ax_tree_defaults_to_the_frontmost_app_and_renders(
-    fake_ax: FakeAxHelper, *, database_gate: ProcessDbGate
-) -> None:
-    out = await call_ax(database_gate=database_gate, helper=fake_ax)
+async def test_ax_tree_defaults_to_the_frontmost_app_and_renders(fake_ax: FakeAxHelper) -> None:
+    out = await call_ax(helper=fake_ax)
     assert out["app"] == "Mail"
     assert out["quality"]["ok"] is True
     assert out["tree"].startswith('[e1] window "Compose" @1000,800 2000x1600')
@@ -320,11 +313,9 @@ async def test_ax_tree_defaults_to_the_frontmost_app_and_renders(
 async def test_explicit_app_target_is_forwarded_without_frontmost_lookup(
     fake_ax: FakeAxHelper,
     target: dict[str, Any],
-    *,
-    database_gate: ProcessDbGate,
 ) -> None:
     fake_ax.forbid_frontmost = True
-    out = await call_ax({"target": target}, database_gate=database_gate, helper=fake_ax)
+    out = await call_ax({"target": target}, helper=fake_ax)
     assert fake_ax.calls[-1][1]["target"] == target
     assert fake_ax.calls[-1][1]["app"] is None
     assert out["pid"] == fake_ax.tree["pid"]
@@ -335,36 +326,36 @@ async def test_explicit_app_target_is_forwarded_without_frontmost_lookup(
     "args", [{"target": {"pid": True}}, {"target": {}}, {"app": "Mail", "target": {"pid": 1}}]
 )
 async def test_ax_target_invalid_or_conflicting_selectors_fail_before_walk(
-    fake_ax: FakeAxHelper, args: dict[str, Any], *, database_gate: ProcessDbGate
+    fake_ax: FakeAxHelper, args: dict[str, Any]
 ) -> None:
     with pytest.raises(ComputerUseError):
-        await call_ax(args, database_gate=database_gate, helper=fake_ax)
+        await call_ax(args, helper=fake_ax)
     assert not any(name == "ax_tree" for name, _ in fake_ax.calls)
 
 
 async def test_tree_target_guarantee_requires_new_capability_before_any_walk(
-    fake_ax: FakeAxHelper, *, database_gate: ProcessDbGate
+    fake_ax: FakeAxHelper,
 ) -> None:
     fake_ax.target_supported = False
     with pytest.raises(ComputerUseError, match="predates ax_tree"):
-        await call_ax({"target": {"pid": 4242}}, database_gate=database_gate, helper=fake_ax)
+        await call_ax({"target": {"pid": 4242}}, helper=fake_ax)
     assert not any(name == "ax_tree" for name, _ in fake_ax.calls)
 
 
 async def test_ax_tree_scope_goes_through_the_raw_id_and_widens_the_walk(
-    fake_ax: FakeAxHelper, database: Database, *, database_gate: ProcessDbGate
+    fake_ax: FakeAxHelper,
 ) -> None:
     daemon = ComputerMcpDaemon(
         computer_use_config(),
-        database,
         sock="/nonexistent-test.sock",
         helper=fake_ax,
         clock=system_clock(),
         home=meiva_home(),
     )
-    await call_ax({"app": "Mail"}, daemon, database_gate=database_gate, helper=fake_ax)
+    await call_ax({"app": "Mail"}, daemon, helper=fake_ax)
     await call_ax(
-        {"app": "Mail", "scope": "e2", "max_nodes": 300}, daemon, database_gate=database_gate
+        {"app": "Mail", "scope": "e2", "max_nodes": 300},
+        daemon,
     )
     call = fake_ax.calls[-1][1]
     assert call["target"] == {"pid": fake_ax.tree["pid"]}
@@ -376,28 +367,26 @@ async def test_ax_tree_scope_goes_through_the_raw_id_and_widens_the_walk(
     )
 
 
-async def test_ax_tree_scope_without_a_prior_walk_is_refused(
-    fake_ax: FakeAxHelper, *, database_gate: ProcessDbGate
-) -> None:
+async def test_ax_tree_scope_without_a_prior_walk_is_refused(fake_ax: FakeAxHelper) -> None:
     with pytest.raises(ComputerUseError, match="call ax_tree first"):
-        await call_ax({"app": "Mail", "scope": "e2"}, database_gate=database_gate, helper=fake_ax)
+        await call_ax({"app": "Mail", "scope": "e2"}, helper=fake_ax)
     assert all(name != "ax_tree" for name, _ in fake_ax.calls)
 
 
 async def test_ax_tree_unusable_window_returns_the_verdict_and_no_tree(
-    fake_ax: FakeAxHelper, *, database_gate: ProcessDbGate
+    fake_ax: FakeAxHelper,
 ) -> None:
     fake_ax.tree = result([])
-    out = await call_ax(database_gate=database_gate, helper=fake_ax)
+    out = await call_ax(helper=fake_ax)
     assert out["tree"] == "" and out["quality"]["reason"] == "no_window"
 
 
 async def test_ax_tree_on_an_old_helper_fails_with_the_rebuild_instruction(
-    fake_ax: FakeAxHelper, *, database_gate: ProcessDbGate
+    fake_ax: FakeAxHelper,
 ) -> None:
     fake_ax.supported = False
     with pytest.raises(ComputerUseError, match="predates ax_tree"):
-        await call_ax(database_gate=database_gate, helper=fake_ax)
+        await call_ax(helper=fake_ax)
     assert all(name != "ax_tree" for name, _ in fake_ax.calls)
 
 
@@ -405,18 +394,15 @@ async def test_ax_tree_on_an_old_helper_fails_with_the_rebuild_instruction(
     "args",
     [{"mode": "everything"}, {"max_nodes": 0}, {"max_nodes": 401}, {"scope": "12"}],
 )
-async def test_ax_tree_rejects_bad_arguments(
-    fake_ax: FakeAxHelper, args: dict[str, Any], *, database_gate: ProcessDbGate
-) -> None:
+async def test_ax_tree_rejects_bad_arguments(fake_ax: FakeAxHelper, args: dict[str, Any]) -> None:
     with pytest.raises(ComputerUseError):
-        await call_ax(args, database_gate=database_gate, helper=fake_ax)
+        await call_ax(args, helper=fake_ax)
     assert fake_ax.calls == []
 
 
-async def test_ax_tree_is_declared_in_the_tool_list(database: Database) -> None:
+async def test_ax_tree_is_declared_in_the_tool_list() -> None:
     daemon = ComputerMcpDaemon(
         computer_use_config(),
-        database,
         sock="/nonexistent-test.sock",
         helper=FakeAxHelper(),
         clock=system_clock(),

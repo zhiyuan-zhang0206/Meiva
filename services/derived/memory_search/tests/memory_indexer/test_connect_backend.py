@@ -9,8 +9,6 @@ from pathlib import Path
 import pytest
 
 from base.clock.tests.manual_timers import ManualTimers
-from base.db import Database
-from base.db.code_version_gate import ProcessDbGate
 from services.derived.memory_indexer import daemon
 from services.derived.memory_indexer.tests.fake_provider import DIM, FINGERPRINT, FakeProvider
 from services.derived.memory_search.tests.search_service import free_port, serve_memory_search
@@ -38,12 +36,11 @@ class _ServiceComesUpWhileWaiting(ManualTimers):
 
 
 async def test_a_live_service_connects_without_waiting(
-    tmp_path: Path, *, database_gate: ProcessDbGate
+    tmp_path: Path,
 ) -> None:
     timers = ManualTimers()
     with serve_memory_search(tmp_path / "vectors.npz", dim=DIM, fingerprint=FINGERPRINT) as uri:
         backend = await daemon.connect_backend_with_retry(
-            Database.from_settings(gate=database_gate),
             FakeProvider(),
             name="numpy",
             uri=uri,
@@ -58,13 +55,12 @@ async def test_a_live_service_connects_without_waiting(
 
 
 async def test_connection_refusals_are_retried_until_the_service_is_up(
-    tmp_path: Path, *, database_gate: ProcessDbGate
+    tmp_path: Path,
 ) -> None:
     port = free_port()
     with ExitStack() as stack:
         timers = _ServiceComesUpWhileWaiting(stack, tmp_path / "vectors.npz", port)
         backend = await daemon.connect_backend_with_retry(
-            Database.from_settings(gate=database_gate),
             FakeProvider(),
             name="numpy",
             uri=f"http://127.0.0.1:{port}",
@@ -77,13 +73,10 @@ async def test_connection_refusals_are_retried_until_the_service_is_up(
     assert timers.sleeps == [2.0]
 
 
-async def test_a_service_that_never_comes_up_ends_in_one_actionable_error(
-    *, database_gate: ProcessDbGate
-) -> None:
+async def test_a_service_that_never_comes_up_ends_in_one_actionable_error() -> None:
     timers = ManualTimers()
     with pytest.raises(RuntimeError, match=r"numpy backend unreachable after 5\.0s") as failure:
         await daemon.connect_backend_with_retry(
-            Database.from_settings(gate=database_gate),
             FakeProvider(),
             name="numpy",
             uri=f"http://127.0.0.1:{free_port()}",
@@ -95,11 +88,10 @@ async def test_a_service_that_never_comes_up_ends_in_one_actionable_error(
     assert timers.sleeps == [2.0, 2.0, 2.0]
 
 
-async def test_a_configuration_error_is_not_retried(*, database_gate: ProcessDbGate) -> None:
+async def test_a_configuration_error_is_not_retried() -> None:
     timers = ManualTimers()
     with pytest.raises(ValueError, match="unknown memory search backend 'nope'"):
         await daemon.connect_backend_with_retry(
-            Database.from_settings(gate=database_gate),
             FakeProvider(),
             name="nope",
             uri="http://127.0.0.1:1",

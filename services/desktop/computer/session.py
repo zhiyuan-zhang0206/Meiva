@@ -14,14 +14,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from base.agents.inbox.insert import emit_prepared_event, insert_inbound_message_in_transaction
-from base.agents.messages.kwargs import NoteTag
 from base.clock import Timers
-from base.db import Database
 from base.host.boundary.fields import optional_float_field, optional_int_field
 from base.host.permissions_helper.client import PermissionsHelperError, UserAbortError
 from base.log import logger
-from base.telemetry import audit_events
 
 from .ax_ids import AxSession
 from .config import (
@@ -57,36 +53,6 @@ def parse_lease_ttl_seconds(raw: object, *, default_s: float) -> int:
 
 def _iso_utc(dt: datetime) -> str:
     return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
-
-
-def send_lease_reminder_note(
-    db: Database,
-    agent_id: int,
-    *,
-    target_uri: str,
-    remaining_seconds: int,
-    expires_at_iso: str,
-) -> None:
-    content = (
-        f"Desktop lease on {target_uri} expires in {remaining_seconds}s (at {expires_at_iso}). "
-        f"Call acquire_control(host={target_uri!r}, ttl_seconds=...) to renew if you need more "
-        f"time, or release_control(host={target_uri!r}) when finished."
-    )
-    try:
-        with db.write_transaction() as conn, conn.cursor() as cur:
-            _, prepared_event = insert_inbound_message_in_transaction(
-                cur,
-                agent_id,
-                content,
-                "system",
-                kind="system_note",
-                payload={"note_tag": NoteTag.SDK_HINT.value},
-            )
-        emit_prepared_event(prepared_event)
-    except Exception:
-        logger.opt(exception=True).warning(
-            "[computer-mcp] failed to deliver lease reminder note to agent {}", agent_id
-        )
 
 
 class ScreenSession:
@@ -286,14 +252,6 @@ class TargetSessionState:
     pointer: tuple[float, float] | None = None
     scale: float | None = None
     mouse_holder: int | None = None
-    reminder_due_at: float | None = None
-    reminder_agent_id: int | None = None
-    reminder_gen: int = 0
-
-    def cancel_reminder(self) -> None:
-        self.reminder_due_at = None
-        self.reminder_agent_id = None
-        self.reminder_gen = 0
 
     def lease_snapshot(self, agent_id: int, *, now: datetime) -> dict[str, object]:
         rem = self.screen.remaining_seconds(agent_id)
@@ -329,21 +287,6 @@ class TargetSessionState:
             f"or release_control(host={target_uri!r}) when done."
         )
 
-    def arm_reminder(self, agent_id: int) -> None:
-        self.cancel_reminder()
-        if self.screen.holder != agent_id:
-            return
-        rem = self.screen.remaining_seconds(agent_id)
-        if (
-            self.screen.holder_ttl_s <= LEASE_REMINDER_LEAD_SECONDS
-            or rem is None
-            or rem <= LEASE_REMINDER_LEAD_SECONDS
-        ):
-            return
-        self.reminder_due_at = self.screen.lease_until - LEASE_REMINDER_LEAD_SECONDS
-        self.reminder_agent_id = agent_id
-        self.reminder_gen = self.screen.generation
-
     async def acquire_implicit(
         self, agent_id: int | None, *, priority_name: str, target_uri: str
     ) -> tuple[bool, str | None]:
@@ -356,22 +299,7 @@ class TargetSessionState:
                 "wait for release_control or the lease to expire, then retry"
             )
             return False, busy
-        newly_acquired = self.screen.generation != gen_before
-        if newly_acquired:
-            self.arm_reminder(agent_id)
-        return newly_acquired, None
-
-    def take_due_reminder(self, *, now_mono: float) -> tuple[int, float] | None:
-        due, aid, gen = self.reminder_due_at, self.reminder_agent_id, self.reminder_gen
-        if due is None or aid is None or now_mono < due:
-            return None
-        self.cancel_reminder()
-        if self.screen.holder != aid or self.screen.generation != gen:
-            return None
-        rem_now = self.screen.remaining_seconds(aid)
-        if rem_now is None or rem_now <= 0:
-            return None
-        return aid, rem_now
+        return self.screen.generation != gen_before, None
 
     def track_effects(self, tool: str, args: dict[str, object], result: dict[str, object]) -> None:
         ocr_scale = self.ocr_cache.get("scale")
@@ -533,50 +461,6 @@ class TargetSessionRegistry:
     def holders_snapshot(self) -> dict[str, int | None]:
         return {uri: st.screen.holder for uri, st in self._states.items()}
 
-    def cancel_all_reminders(self) -> None:
-        for st in self._states.values():
-            st.cancel_reminder()
-
-    async def flush_due_reminders(
-        self, *, db: Database | None, now_fn: Callable[[], datetime]
-    ) -> float | None:
-        if db is None:
-            return None
-        now_mono, soonest = self._timers.monotonic(), None
-        for uri, st in list(self._states.items()):
-            due = st.take_due_reminder(now_mono=now_mono)
-            if due is not None:
-                aid, rem = due
-                await asyncio.to_thread(
-                    send_lease_reminder_note,
-                    db,
-                    aid,
-                    target_uri=uri,
-                    remaining_seconds=max(1, round(rem)),
-                    expires_at_iso=_iso_utc(now_fn() + timedelta(seconds=rem)),
-                )
-            elif st.reminder_due_at is not None:
-                delay = max(0.0, st.reminder_due_at - now_mono)
-                soonest = delay if soonest is None else min(soonest, delay)
-        return soonest
-
-    async def run_reminder_loop(
-        self, stop: asyncio.Event, *, db: Database | None, now_fn: Callable[[], datetime]
-    ) -> None:
-        while not stop.is_set():
-            try:
-                soonest = await self.flush_due_reminders(db=db, now_fn=now_fn)
-            except Exception:
-                logger.opt(exception=True).warning(
-                    "[computer-mcp] lease reminder loop iteration failed"
-                )
-                soonest = None
-            wait_s = 1.0 if soonest is None else min(soonest, 1.0)
-            try:
-                await self._timers.asleep(wait_s)
-            except asyncio.CancelledError:
-                return
-
 
 async def acquire_target_control(
     state: TargetSessionState,
@@ -610,16 +494,13 @@ async def acquire_target_control(
             try:
                 _ = await asyncio.to_thread(acquire_remote, ttl_seconds)
             except UserAbortError as exc:
-                state.cancel_reminder()
                 _ = await state.screen.release(None)
                 state.mouse_holder = None
                 return "error", f"{type(exc).__name__}: {exc}", None
             except Exception as exc:
                 if not was_holder:
-                    state.cancel_reminder()
                     _ = await state.screen.release(agent_id)
                 return "error", f"{type(exc).__name__}: {exc}", None
-        state.arm_reminder(agent_id)
         body: dict[str, object] = {
             "acquired": True,
             "holder": agent_id,
@@ -645,8 +526,6 @@ async def release_target_control(
             agent_id, force=force, helper=helper, target_uri=target_uri
         )
         released = local[0]
-        if released is not None:
-            state.cancel_reminder()
         remote: tuple[bool, str | None] = (False, None)
         if released is not None and target_kind == "local" and helper is not None:
             hide_badge(helper)
@@ -700,7 +579,6 @@ class LocalTargetMixin:
 
 
 def emit_audit_event(
-    db: Database | None,
     event_type: str,
     agent_id: int,
     payload: dict[str, object],
@@ -708,23 +586,11 @@ def emit_audit_event(
     audit_store: SqliteAuditStore | None = None,
     now: datetime | None = None,
 ) -> None:
-    if db is None:
-        if audit_store is not None:
-            _ = audit_store.record(event_type, agent_id, payload, now=now)
-        return
-    from base import telemetry
-    from base.telemetry.audit_events import record_audit
-
-    event = audit_events.prepare_event_log(
-        event_type=event_type, agent_id=agent_id, source=f"agent:{agent_id}", payload=payload
-    )
-    with db.write_transaction() as conn:
-        tagged = record_audit(conn, event)
-    telemetry.emit_prepared(tagged)
+    if audit_store is not None:
+        _ = audit_store.record(event_type, agent_id, payload, now=now)
 
 
 def emit_computer_action(
-    db: Database | None,
     agent_id: int | None,
     tool: str,
     args: dict[str, object],
@@ -746,7 +612,6 @@ def emit_computer_action(
         with suppress(PermissionsHelperError, OSError):
             app = helper.frontmost_app()["app"] or None
     emit_audit_event(
-        db,
         "computer_action",
         agent_id,
         {
@@ -766,7 +631,6 @@ def emit_computer_action(
 
 def note_task_session(
     tracker: TaskSessionTracker,
-    db: Database | None,
     agent_id: int,
     tool: str,
     args: dict[str, object],
@@ -787,7 +651,7 @@ def note_task_session(
     try:
         for event_type, session_agent_id, payload in tracker.note(tid, agent_id, tool, now=now_ts):
             emit_audit_event(
-                db, event_type, session_agent_id, payload, audit_store=audit_store, now=now
+                event_type, session_agent_id, payload, audit_store=audit_store, now=now
             )
     except Exception as e:
         logger.warning(f"[computer-mcp] task-session event failed: {e}")

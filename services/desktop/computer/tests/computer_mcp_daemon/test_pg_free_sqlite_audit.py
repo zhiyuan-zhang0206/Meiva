@@ -110,7 +110,6 @@ async def test_pg_free_computer_daemon_audits_actions_and_task_sessions_over_soc
         store = SqliteAuditStore(audit_db_path(home), darwin=False)
         daemon = mcp_daemon.ComputerMcpDaemon(
             _config(),
-            None,
             str(sock),
             helper=cast(DesktopHelper, helper),
             clock=clock,

@@ -13,7 +13,6 @@ from typing import Any
 import pytest
 
 from base.clock.tests.fakes import system_clock
-from base.db import Database
 from base.host.permissions_helper.client import AxNode, AxTreeResult
 from base.host.permissions_helper.wire import (
     ClickResult,
@@ -171,12 +170,11 @@ async def call(
 
 
 async def test_include_ocr_gap_appends_only_the_text_the_tree_misses(
-    fake_ax: FakeAxHelper, gap: FakeOcr, database: Database
+    fake_ax: FakeAxHelper, gap: FakeOcr
 ) -> None:
     out = await call(
         ComputerMcpDaemon(
             computer_use_config(),
-            database,
             sock="/x.sock",
             helper=fake_ax,
             clock=system_clock(),
@@ -191,14 +189,11 @@ async def test_include_ocr_gap_appends_only_the_text_the_tree_misses(
     assert out["visual_only"] == 1 and "ocr_gap_error" not in out
 
 
-async def test_ocr_failure_is_soft_the_tree_is_still_returned(
-    fake_ax: FakeAxHelper, database: Database
-) -> None:
+async def test_ocr_failure_is_soft_the_tree_is_still_returned(fake_ax: FakeAxHelper) -> None:
     FakeOcr(error="swiftc not found on PATH")
     out = await call(
         ComputerMcpDaemon(
             computer_use_config(),
-            database,
             sock="/x.sock",
             helper=fake_ax,
             clock=system_clock(),
@@ -212,14 +207,11 @@ async def test_ocr_failure_is_soft_the_tree_is_still_returned(
     )
 
 
-async def test_the_gap_needs_a_whole_window_read(
-    fake_ax: FakeAxHelper, gap: FakeOcr, database: Database
-) -> None:
+async def test_the_gap_needs_a_whole_window_read(fake_ax: FakeAxHelper, gap: FakeOcr) -> None:
     with pytest.raises(ComputerUseError, match="drop scope"):
         await call(
             ComputerMcpDaemon(
                 computer_use_config(),
-                database,
                 sock="/x.sock",
                 helper=fake_ax,
                 clock=system_clock(),
@@ -230,12 +222,9 @@ async def test_the_gap_needs_a_whole_window_read(
         )
 
 
-async def test_enable_ax_reaches_the_helper_and_defaults_on(
-    fake_ax: FakeAxHelper, database: Database
-) -> None:
+async def test_enable_ax_reaches_the_helper_and_defaults_on(fake_ax: FakeAxHelper) -> None:
     daemon = ComputerMcpDaemon(
         computer_use_config(),
-        database,
         sock="/x.sock",
         helper=fake_ax,
         clock=system_clock(),
@@ -248,11 +237,10 @@ async def test_enable_ax_reaches_the_helper_and_defaults_on(
 
 
 async def test_a_px_press_clicks_the_text_center_in_logical_points(
-    fake_ax: FakeAxHelper, gap: FakeOcr, clicks: FakeAxHelper, database: Database
+    fake_ax: FakeAxHelper, gap: FakeOcr, clicks: FakeAxHelper
 ) -> None:
     daemon = ComputerMcpDaemon(
         computer_use_config(),
-        database,
         sock="/x.sock",
         helper=fake_ax,
         clock=system_clock(),
@@ -284,11 +272,9 @@ async def test_px_elements_only_press_and_only_the_latest_ones(
     gap: FakeOcr,
     clicks: FakeAxHelper,
     args: dict[str, Any],
-    database: Database,
 ) -> None:
     daemon = ComputerMcpDaemon(
         computer_use_config(),
-        database,
         sock="/x.sock",
         helper=fake_ax,
         clock=system_clock(),
@@ -301,11 +287,10 @@ async def test_px_elements_only_press_and_only_the_latest_ones(
 
 
 async def test_a_later_ax_tree_without_the_gap_retires_the_px_ids(
-    fake_ax: FakeAxHelper, gap: FakeOcr, clicks: FakeAxHelper, database: Database
+    fake_ax: FakeAxHelper, gap: FakeOcr, clicks: FakeAxHelper
 ) -> None:
     daemon = ComputerMcpDaemon(
         computer_use_config(),
-        database,
         sock="/x.sock",
         helper=fake_ax,
         clock=system_clock(),

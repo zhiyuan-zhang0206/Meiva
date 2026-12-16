@@ -16,7 +16,6 @@ import pytest
 
 import services.desktop.computer.mcp_daemon as daemon_mod
 from base.clock.tests.fakes import system_clock
-from base.db import Database
 from base.host.permissions_helper.client import PermissionsHelperClient
 from services.desktop.computer.tests.slices import short_sock_dir
 
@@ -67,14 +66,11 @@ async def test_guard_loop_liveness_beats_from_the_loop() -> None:
 
 
 @pytest.mark.parametrize("cancel", [False, True])
-async def test_run_serves_until_stopped_then_joins_its_watchdog(
-    database: Database, cancel: bool
-) -> None:
+async def test_run_serves_until_stopped_then_joins_its_watchdog(cancel: bool) -> None:
     d, sock, cleanup = short_sock_dir()
     serving = asyncio.create_task(
         daemon_mod.run(
             sock=str(sock),
-            database=lambda: database,
             helper=PermissionsHelperClient(d / "unserved-helper.sock"),
             clock=system_clock(),
             home=d,

@@ -1,10 +1,9 @@
-exports = ["__init__.py", "cluster_rpc.py", "errors.py", "router.py", "ssh_tunnel.py", "win_bridge.py"]
+exports = ["__init__.py", "errors.py", "router.py", "ssh_tunnel.py", "win_bridge.py"]
 
 [uses]
-"__init__.py" = ["cluster_rpc.py", "errors.py", "plan.py", "router.py", "ssh_tunnel.py", "uia_map.py", "win_bridge.py"]
-"cluster_rpc.py" = ["errors.py", "plan.py"]
+"__init__.py" = ["errors.py", "plan.py", "router.py", "ssh_tunnel.py", "uia_map.py", "win_bridge.py"]
 "errors.py" = ["plan.py"]
-"router.py" = ["cluster_rpc.py", "ssh_tunnel.py", "win_bridge.py"]
+"router.py" = ["ssh_tunnel.py", "win_bridge.py"]
 "ssh_tunnel.py" = ["plan.py"]
 "tests" = ["ssh_tunnel.py"]
 "win_bridge.py" = ["errors.py", "plan.py", "uia_map.py"]

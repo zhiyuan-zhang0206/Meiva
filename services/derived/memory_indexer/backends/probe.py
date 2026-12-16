@@ -5,7 +5,7 @@ The indexer daemon runs the selected backend's probe BEFORE the connect
 retry loop. Two outcomes matter:
 
 - `fatal=True` — the backend can never work, no matter how long we retry
-  (e.g. the cluster Postgres lacks the pgvector extension binaries). The
+  (e.g. an unknown backend name). The
   daemon exits immediately with an actionable message instead of a 30s
   retry storm followed by an opaque crash and a 503 search surface.
 - `fatal=False` — the backend is not reachable right now, but might be
@@ -16,8 +16,7 @@ retry loop. Two outcomes matter:
   retries exhaust.
 
 Probes traverse what they certify: a real GET
-/meta for the numpy service, a read-only `pg_available_extensions` check
-for pgvector — not a bare TCP connect
+/meta for the numpy service — not a bare TCP connect
 (`docs/conventions/defensive-patterns.md`).
 """
 
@@ -28,7 +27,6 @@ from dataclasses import dataclass
 
 import httpx
 
-from base.db import Database
 from services.derived.memory_indexer.backends.base import EMBEDDING_SPACE_HEADER, INDEX_API_PREFIX
 
 _PROBE_TIMEOUT_S = 3.0
@@ -43,11 +41,10 @@ class ProbeResult:
     fatal: bool = False
 
 
-def _probe_numpy(database: Database, uri: str, fingerprint: str | None) -> ProbeResult:
+def _probe_numpy(uri: str, fingerprint: str | None) -> ProbeResult:
     """The memory_search service must answer a real GET /meta at the
     configured URI. Not reachable = transient (the session may still be
-    booting) — same retry semantics as the Postgres probe."""
-    del database  # the uniform probe signature; this backend has no database
+    booting)."""
     if fingerprint is None:
         raise ValueError("numpy preflight requires the configured embedding fingerprint")
     try:
@@ -70,14 +67,12 @@ def _probe_numpy(database: Database, uri: str, fingerprint: str | None) -> Probe
         )
 
 
-PROBES: dict[str, Callable[[Database, str, str | None], ProbeResult]] = {
+PROBES: dict[str, Callable[[str, str | None], ProbeResult]] = {
     "numpy": _probe_numpy,
 }
 
 
-def probe_backend(
-    name: str, database: Database, *, uri: str, fingerprint: str | None = None
-) -> ProbeResult:
+def probe_backend(name: str, *, uri: str, fingerprint: str | None = None) -> ProbeResult:
     """The preflight verdict for backend `name`.
 
     Unknown names are a fatal verdict too (with the fix): an unrecognized
@@ -92,4 +87,4 @@ def probe_backend(
             ),
             fatal=True,
         )
-    return probe(database, uri, fingerprint)
+    return probe(uri, fingerprint)
