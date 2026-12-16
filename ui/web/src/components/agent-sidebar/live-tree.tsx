@@ -192,8 +192,9 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
                   )}
                   {link && address !== null && onInspectActivity && (
                     <RowActivity agent={{
+                      active_shells_count: link.active_shells_count ?? link.shells?.length,
                       active_schedules_count: link.active_schedules?.length,
-                      active_workers_count: link.active_workers_count,
+                      active_workers_count: link.active_workers_count ?? link.subagents?.length,
                     }} onInspect={(section) => {
                       dismissHover();
                       onInspectActivity(address, link.agent, section);

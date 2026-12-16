@@ -127,16 +127,18 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
   const currentFile = conversation.workspaceFile;
   const openWorkspace = conversation.openWorkspaceFile;
   const workspace = conversation.workspace;
+  const sharedContextAvailable = workspace !== undefined || conversation.readDocument !== undefined;
+  const effectiveInspecting = inspecting || !sharedContextAvailable;
   const showFiles = currentFile === undefined && browsing;
-  const showTree = !inspecting && (maximized || showFiles);
+  const showTree = !effectiveInspecting && (maximized || showFiles);
   const showDocument = (value: boolean) => {
     setBrowsing(false);
     openWorkspace?.(undefined);
     onDocument(value);
   };
   const kind = ongoing ? "ongoing" : "to-user";
-  const sharedQuery = useLiveWorkspaceDocument(conversation, metadata.node, "to-user", true);
-  const ongoingQuery = useLiveWorkspaceDocument(conversation, metadata.node, "ongoing", true);
+  const sharedQuery = useLiveWorkspaceDocument(conversation, metadata.node, "to-user", sharedContextAvailable);
+  const ongoingQuery = useLiveWorkspaceDocument(conversation, metadata.node, "ongoing", sharedContextAvailable);
   const docQuery = ongoing ? ongoingQuery : sharedQuery;
   const failure = docQuery.error;
   const rejected = failure instanceof ApiError && !failure.retryable;
@@ -153,11 +155,11 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
     openWorkspace?.(path, lines, source, via);
   };
   return (
-    <ContextFrame mobile={mobile} onClose={onClose} inspecting={inspecting} onInspect={onInspect}>
+    <ContextFrame mobile={mobile} onClose={onClose} inspecting={effectiveInspecting} onInspect={sharedContextAvailable ? onInspect : undefined}>
       <PanelBarChrome
         mobile={mobile}
-        inspecting={inspecting}
-        onInspect={mobile ? undefined : onInspect}
+        inspecting={effectiveInspecting}
+        onInspect={sharedContextAvailable && !mobile ? onInspect : undefined}
         onCollapse={onClose}
         onOpenSidebar={onOpenSidebar}
         maximized={maximized}
@@ -185,7 +187,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
           </ContextTabs>
         )}
       />
-      {!inspecting && !maximized && !showFiles && (workspace && openWorkspace ? (
+      {!effectiveInspecting && !maximized && !showFiles && (workspace && openWorkspace ? (
         <HostWorkspacePathBar key={JSON.stringify([operatorScope, currentFile?.path, kind])}
           workspace={workspace} scope={operatorScope} file={currentFile} ongoing={ongoing}
           documentModifiedAt={document?.modified_at} choose={choose} />
@@ -196,7 +198,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
             <HostFileTree workspace={workspace} scope={operatorScope} visible={showTree} selected={currentFile?.path} choose={choose} />
           </div>
         )}
-        {inspecting ? <CurrentInspector metadata={metadata} focusSection={focusSection} onSectionFocused={onSectionFocused} /> : (
+        {effectiveInspecting ? <CurrentInspector metadata={metadata} focusSection={focusSection} onSectionFocused={onSectionFocused} /> : (
           <div className={cn(MIN_W_0, MIN_H_0, FLEX_1, FLEX, FLEX_COL)}>
             {currentFile && workspace && openWorkspace ? <WorkspaceFileView
               key={JSON.stringify([operatorScope, currentFile])} target={currentFile}
@@ -216,7 +218,7 @@ function ContextFrame({ mobile, inspecting, onClose, onInspect, children }: {
   mobile: boolean;
   inspecting: boolean;
   onClose: () => void;
-  onInspect: () => void;
+  onInspect?: () => void;
   children: ReactNode;
 }) {
   const t = useTranslations("toUser");
@@ -238,14 +240,16 @@ function ContextFrame({ mobile, inspecting, onClose, onInspect, children }: {
         <SidebarIconButton label={t("backToMessages")} onClick={onClose} className={cn("items-center gap-2", FLEX)}>
           <ArrowLeft aria-hidden className={ICON_SIZE_CLASS} />{t("backToMessages")}
         </SidebarIconButton>
-        <SidebarIconButton
-          label={tInspector(inspecting ? "closeInspector" : "openInspector")}
-          aria-pressed={inspecting}
-          onClick={onInspect}
-          className={inspecting ? "bg-foreground/20 text-foreground" : undefined}
-        >
-          <ScanSearch aria-hidden className={ICON_SIZE_CLASS} />
-        </SidebarIconButton>
+        {onInspect ? (
+          <SidebarIconButton
+            label={tInspector(inspecting ? "closeInspector" : "openInspector")}
+            aria-pressed={inspecting}
+            onClick={onInspect}
+            className={inspecting ? "bg-foreground/20 text-foreground" : undefined}
+          >
+            <ScanSearch aria-hidden className={ICON_SIZE_CLASS} />
+          </SidebarIconButton>
+        ) : null}
       </header>}
       {children}
     </aside>

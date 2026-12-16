@@ -191,10 +191,12 @@ def _known_nodes_by_agent(
 ) -> dict[UUID, str]:
     known: dict[UUID, str] = {agent: row.node for agent, row in entries.items()}
     for item in local_children:
-        _ = known.setdefault(item.worker.agent, item.worker.node)
+        if item.worker.agent is not None:
+            _ = known.setdefault(item.worker.agent, item.worker.node)
     for row in entries.values():
         for item in row.worker_observations or ():
-            _ = known.setdefault(item.worker.agent, item.worker.node)
+            if item.worker.agent is not None:
+                _ = known.setdefault(item.worker.agent, item.worker.node)
     return known
 
 
@@ -258,7 +260,7 @@ async def _collect_remote_children(
         discovered = False
         for item in round_rows:
             collected.append(item)
-            if item.worker.agent not in known_by_node:
+            if item.worker.agent is not None and item.worker.agent not in known_by_node:
                 known_by_node[item.worker.agent] = item.worker.node
                 discovered = True
         if not discovered:
@@ -276,7 +278,14 @@ async def _collect_local_children(
         root
         for row in entries.values()
         if row.node != local
-        for root in (row.agent, *(item.worker.agent for item in row.worker_observations or ()))
+        for root in (
+            row.agent,
+            *(
+                item.worker.agent
+                for item in row.worker_observations or ()
+                if item.worker.agent is not None
+            ),
+        )
     )
     if not roots:
         return ()
@@ -325,7 +334,7 @@ def _owner_observations(row: LiveOperatorAgent) -> tuple[WorkerObservation, ...]
     return tuple(
         WorkerObservation(parent=row.agent, worker=child)
         for child in row.subagents or ()
-        if child.node == row.node
+        if child.source == "platform" and child.agent is not None and child.node == row.node
     )
 
 
@@ -340,7 +349,7 @@ def _worker_children(
     )
     for item in observations:
         child = item.worker
-        if child.agent != item.parent and child.agent not in entries:
+        if child.agent is not None and child.agent != item.parent and child.agent not in entries:
             children.setdefault(item.parent, {})[child.agent] = child
     for agent, row in entries.items():
         if (
@@ -375,12 +384,13 @@ def _active_worker_ids(
     return active
 
 
-def _worker_order(worker: LiveSubagent) -> tuple[bool, float, UUID]:
-    recent = worker.last_active_at
+def _worker_order(worker: LiveSubagent) -> tuple[bool, float, str]:
+    recent = worker.last_active_at or worker.started_at
+    identity = str(worker.agent) if worker.agent is not None else (worker.external_id or "")
     return (
         worker.status == "running",
         float("-inf") if recent is None else recent.timestamp(),
-        worker.agent,
+        identity,
     )
 
 
@@ -391,7 +401,7 @@ def _active_children(
     parents: defaultdict[UUID, set[UUID]] = defaultdict(set)
     for parent, workers in children.items():
         for worker in workers.values():
-            if not worker.display_to_user:
+            if worker.agent is not None and not worker.display_to_user:
                 hidden[worker.agent] = worker
                 parents[worker.agent].add(parent)
     active = _active_worker_ids(hidden, parents)
@@ -410,6 +420,35 @@ def _active_children(
     }
 
 
+def _visible_entry(
+    agent: UUID,
+    row: LiveOperatorAgent,
+    entries: Mapping[UUID, LiveOperatorAgent],
+    children: Mapping[UUID, Mapping[UUID, LiveSubagent]],
+    active: Mapping[UUID, tuple[LiveSubagent, ...]],
+) -> dict[str, object]:
+    value = row.model_dump(
+        mode="json",
+        exclude={
+            "worker",
+            "worker_parent",
+            "subagents",
+            "worker_observations",
+        },
+    )
+    parent = entries.get(row.worker_parent) if row.worker_parent is not None else None
+    if parent is not None and parent.agent != agent and parent.alias is not None:
+        value["parent_alias"] = parent.alias
+    platform_workers = active.get(agent, ())
+    harness_workers = tuple(child for child in row.subagents or () if child.source == "harness")
+    workers = tuple(sorted((*platform_workers, *harness_workers), key=_worker_order, reverse=True))
+    if workers:
+        value["subagents"] = [child.model_dump(mode="json") for child in workers]
+    if agent in children or harness_workers:
+        value["active_workers_count"] = len(workers)
+    return value
+
+
 def visible_roster(
     entries: dict[UUID, LiveOperatorAgent],
     local_children: tuple[WorkerObservation, ...],
@@ -418,29 +457,10 @@ def visible_roster(
 ) -> list[dict[str, object]]:
     children = _worker_children(entries, local_children)
     active = _active_children(children)
-    visible: list[dict[str, object]] = []
-    for agent, row in entries.items():
-        if row.worker is not None and not row.worker.display_to_user:
-            continue
-        value = row.model_dump(
-            mode="json",
-            exclude={
-                "worker",
-                "worker_parent",
-                "subagents",
-                "worker_observations",
-                "harness_workers_count",
-            },
-        )
-        parent = entries.get(row.worker_parent) if row.worker_parent is not None else None
-        if parent is not None and parent.agent != agent and parent.alias is not None:
-            value["parent_alias"] = parent.alias
-        workers = active.get(agent, ())
-        if workers:
-            value["subagents"] = [child.model_dump(mode="json") for child in workers]
-        if agent in children or row.harness_workers_count:
-            value["active_workers_count"] = len(workers) + row.harness_workers_count
-        visible.append(value)
-    for ext_row in external_agents:
-        visible.append(dict(ext_row))
+    visible: list[dict[str, object]] = [
+        _visible_entry(agent, row, entries, children, active)
+        for agent, row in entries.items()
+        if row.worker is None or row.worker.display_to_user
+    ]
+    visible.extend(dict(ext_row) for ext_row in external_agents)
     return visible

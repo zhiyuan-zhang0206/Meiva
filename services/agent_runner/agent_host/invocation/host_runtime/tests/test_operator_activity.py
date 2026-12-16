@@ -17,7 +17,7 @@ from base.agents.inbox.host_write import (
     OriginPrincipal,
     PrincipalNotAuthorizedError,
 )
-from base.agents.incarnation.host_sdk import SpawnAgent
+from base.agents.incarnation.host_sdk import AllocateShellSession, SpawnAgent
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.tests.signing import KEYS, signed_membership
@@ -188,11 +188,14 @@ async def test_operator_live_agents_tracks_a_spawned_hidden_worker(
         "agent": str(_BIRTH_AGENT),
         "alias": str(alias),
         "display_to_user": False,
+        "external_id": None,
         "harness": "claude_code",
         "label": "Checks",
         "last_active_at": "2026-12-13T00:00:00Z",
         "model": "child-model",
         "node": "mini",
+        "source": "platform",
+        "started_at": None,
     }
     async with asyncio.TaskGroup() as tasks:
         _ = tasks.create_task(HostTurnExecutor(writes, execute, lambda: now).run_next(_BIRTH_AGENT))
@@ -303,7 +306,7 @@ async def _assert_grandchild_activity(
     identities: dict[UUID, WorkerIdentity],
     work: dict[UUID, tuple[BackgroundItem, ...]],
     kind: BackgroundKind,
-    expected: dict[str, int | str | bool],
+    expected: dict[str, int | str | bool | None],
 ) -> None:
     identities[_SECOND_WORKER] = replace(identities[_SECOND_WORKER], parent=_BIRTH_AGENT)
     work[_SECOND_WORKER] = (BackgroundItem(kind, "Pending grandchild work"),)
@@ -648,3 +651,125 @@ async def test_live_sdk_process_spawns_new_model_without_static_parent_grant(
             )
         finally:
             finish.set()
+
+
+async def test_operator_live_agents_projects_harness_subagents_and_unified_shells(
+    tmp_path: Path,
+) -> None:
+    from services.agent_runner.agent_host.invocation.host_runtime.interactions.host_shells import (
+        HostShells,
+    )
+
+    request, parent, state, now = _managed_worker_fixture(tmp_path)
+    writes = birth_writer(request, state.config)
+    provisioned = provision(writes, state.config, home=request.home, user_home=request.home)
+    roster = {parent.agent: Harness.ANTIGRAVITY}
+    identities: dict[UUID, WorkerIdentity] = {}
+    shells = HostShells(writes, request.home, lambda: now)
+    _ = shells.allocate(
+        parent.agent,
+        AllocateShellSession(
+            label="dev-server", cwd=str(parent.workspace), ttl_seconds=120, is_background=True
+        ),
+        workspace=parent.workspace,
+    )
+
+    async def register(entry: AgentConfig) -> None:
+        assert entry.managed_birth is not None
+        worker = managed_worker(entry.managed_birth, entry.model)
+        assert worker is not None
+        _ = ensure_placement_directory(writes, entry.agent)
+        writes.activate(entry.agent, entry.chain())
+        roster[entry.agent] = entry.harness
+        identities[entry.agent] = worker
+
+    birth = ManagedBirthService(
+        state,
+        writes,
+        provisioned.trust,
+        provisioned.aliases,
+        lambda: now,
+        lambda: _BIRTH_AGENT,
+        register,
+        asyncio.Event(),
+    )
+    child_alias = await birth.create_child(
+        parent.agent,
+        SpawnAgent(prompt="Run checks", label="Checks", operation_key="worker", model="m"),
+        nullcontext,
+    )
+    started_epoch = now.timestamp()
+    work: dict[UUID, tuple[BackgroundItem, ...]] = {
+        parent.agent: (
+            BackgroundItem(
+                BackgroundKind.AGENT,
+                "Codebase Researcher",
+                item_id="conv-abc",
+                started_at=started_epoch,
+                active_workers_count=2,
+            ),
+            BackgroundItem(
+                BackgroundKind.COMMAND,
+                "pnpm test --watch",
+                item_id="cmd-1",
+                started_at=started_epoch,
+            ),
+        ),
+        _BIRTH_AGENT: (
+            BackgroundItem(
+                BackgroundKind.COMMAND,
+                "pytest -n 2",
+                item_id="cmd-child",
+                started_at=started_epoch,
+            ),
+        ),
+    }
+    aliases = LegacyAgentAliases("a" * 64, {42: parent.agent}, {parent.agent: 42})
+    activity = OperatorActivity(
+        writes,
+        roster,
+        aliases,
+        lambda agent, _gen: work.get(agent, ()),
+        {},
+        identities,
+        shells.active_count,
+        shells.active_rows,
+    )
+
+    async def unused(*_args: object) -> tuple[int, bytes, str]:
+        raise AssertionError("Live roster must use the read-only activity path")
+
+    grant = OperatorPeerGrant(
+        domain="meiva.operator-peer-grant.v1",
+        cluster=state.config.cluster,
+        ingress="mini",
+        audience="mini",
+        agent=parent.agent,
+        generation=0,
+        actions=("timeline",),
+    )
+    relay = OperatorRelay(
+        writes, unused, (grant,), None, lambda: now, activity.read, activity.children
+    )
+    row = await _only_live_row(relay)
+    _assert_unified_parent_row(row, child_alias)
+
+
+def _assert_unified_parent_row(row: dict[str, object], child_alias: int) -> None:
+    assert row["active_workers_count"] == 2
+    subagents = TypeAdapter(list[dict[str, object]]).validate_python(row["subagents"])
+    assert [
+        (s["source"], s["agent"], s["external_id"], s["label"], s["status"]) for s in subagents
+    ] == [
+        ("harness", None, "conv-abc", "Codebase Researcher", "running"),
+        ("platform", str(_BIRTH_AGENT), None, "Checks", "idling"),
+    ]
+    assert subagents[0]["active_workers_count"] == 2
+    assert (subagents[1]["alias"], subagents[1]["active_shells_count"]) == (str(child_alias), 1)
+
+    assert row["active_shells_count"] == 2
+    shell_rows = TypeAdapter(list[dict[str, object]]).validate_python(row["shells"])
+    assert [(s["source"], s["task_id"], s["label"]) for s in shell_rows] == [
+        ("platform", "shell:0", "dev-server"),
+        ("harness", "harness:cmd-1", "pnpm test --watch"),
+    ]

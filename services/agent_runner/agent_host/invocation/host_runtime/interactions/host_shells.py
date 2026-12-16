@@ -464,6 +464,34 @@ class HostShells:
             pty_socket=self.pty_socket,
         )
 
+    def active_rows(self, agent: UUID) -> tuple[ShellSessionRow, ...]:
+        if not self._db_path.is_file():
+            return ()
+        now_iso = self._now().astimezone(UTC).isoformat()
+        try:
+            with self._read_tx() as conn:
+                rows = object_sequence(
+                    conn.execute(
+                        """
+                        SELECT agent_uuid, session_id, pty_name, label, cwd,
+                               created_at, expires_at, is_background, notify_policy,
+                               log_path, completion_token, completed_at, exit_code,
+                               completion_delivered_at, reaped_at, released_at
+                        FROM agent_shells
+                        WHERE agent_uuid = ?
+                          AND released_at IS NULL
+                          AND reaped_at IS NULL
+                          AND completed_at IS NULL
+                          AND expires_at > ?
+                        ORDER BY session_id ASC
+                        """,
+                        (str(agent), now_iso),
+                    ).fetchall()
+                )
+        except (OSError, SQLiteError):
+            return ()
+        return tuple(_decode_row(item).to_wire() for item in rows)
+
     def active_count(self, agent: UUID) -> int:
         if not self._db_path.is_file():
             return 0

@@ -3,7 +3,8 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
-from contextlib import nullcontext
+from collections.abc import Generator
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from base.lm.harness.claude.transcript.output_evidence import (
 )
 from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.delivery import HarnessInput
+from base.lm.harness.session import BackgroundWorkReporting
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from services.agent_runner.agent_host.invocation.provider.claude_record import (
     prove_host_turn,
@@ -330,3 +332,30 @@ async def test_claude_owner_keeps_the_reader_for_the_steered_prompt(
         )
         assert "added request" in read_host_reply(config.provider_home, config.workspace, second)
     assert len(_launches(config)) == 1
+
+
+async def test_run_host_turn_exposes_active_session_for_background_work(
+    config: HostHarnessConfig,
+) -> None:
+    seen: list[BackgroundWorkReporting] = []
+    exited = False
+
+    @contextmanager
+    def track(session: BackgroundWorkReporting) -> Generator[None]:
+        nonlocal exited
+        seen.append(session)
+        try:
+            yield
+        finally:
+            exited = True
+
+    outcome = await run_host_turn(
+        config,
+        HarnessInput.of("track-bg", "hello"),
+        resume=None,
+        clock=system_clock(),
+        on_session=track,
+    )
+    assert outcome.status == "completed"
+    assert len(seen) == 1
+    assert exited is True

@@ -35,27 +35,27 @@ function balanceCards(
       group === "gemini" ? "statusGeminiBalance" : "statusClaudeGptBalance",
     )}`;
     const windows = row.windows.filter((item) => item.group === group);
-    const stale = windows.length > 0 && (fetchFailed || row.expires_at === null ||
+    const stale = windows.length > 0 && (fetchFailed || row.expires_at == null ||
       Date.parse(row.expires_at) <= now.getTime() ||
-      windows.some((item) => item.resets_at !== null && Date.parse(item.resets_at) <= now.getTime()));
+      windows.some((item) => item.resets_at != null && Date.parse(item.resets_at) <= now.getTime()));
     const values: string[] = [];
     const details = [row.node];
     if (stale) details.push(t("statusBalanceStale"));
     if (windows.length === 0) details.push(t("statusBalanceMissing"));
     const resets: PluginStatCard["resets"] = [];
     for (const window of windows) {
-      const name = window.duration_minutes !== null
+      const name = window.duration_minutes != null
         ? windowDuration(window.duration_minutes)
         : t(window.name === "secondary" || window.name === "weekly"
           ? "statusSecondaryWindow" : "statusPrimaryWindow");
       const percent = window.remaining_percent.toLocaleString(undefined, { maximumFractionDigits: 1 });
       values.push(`${name} · ${t("statusBalanceRemaining", { percent })}`);
-      if (window.resets_at !== null) resets.push({ label: name, resets_at: window.resets_at });
+      if (window.resets_at != null) resets.push({ label: name, resets_at: window.resets_at });
       else if (window.remaining_percent < 100) details.push(`${name} · ${t("statusBalanceResetMissing")}`);
     }
     return { key: `${row.provider}/${row.account}/${group}`, label,
       value: values.length ? values.join("\n") : null, detail: details.join("\n"),
-      status: null, updatedAt: row.observed_at, resets, stale };
+      status: null, updatedAt: row.observed_at ?? null, resets, stale };
   });
 }
 

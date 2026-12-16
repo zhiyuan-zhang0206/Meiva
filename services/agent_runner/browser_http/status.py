@@ -1,42 +1,26 @@
 from collections.abc import Awaitable, Callable
-from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import AwareDatetime, BaseModel
 
 from base.api_contracts.status import (
     HostUsageRequest,
     LiveHostStatus,
     LiveHostUsage,
     LiveSubscriptionBalances,
+    NodeStatusObservation,
+    NodeStatusService,
+    NodeStatusSnapshot,
+)
+from base.api_contracts.status import (
+    NodeServiceKind as ServiceName,
+)
+from base.api_contracts.status import (
+    NodeServiceState as ReadState,
 )
 
-type ReadState = Literal["responding", "degraded", "unavailable", "unverified"]
-type ServiceName = Literal["entry_gateway", "local_agent_host", "agent_host_peer"]
+__all__ = ["NodeStatusSnapshot", "ReadState", "ServiceName", "live_node_status_router"]
 
 _NO_CACHE = {"Cache-Control": "no-store"}
-
-
-class _Service(BaseModel):
-    service: ServiceName
-    state: ReadState
-    observed_at: AwareDatetime | None
-
-
-class _Node(BaseModel):
-    node: str
-    state: ReadState
-    observed_at: AwareDatetime | None
-    services: tuple[_Service, ...]
-    agent_count: None = None
-    up_since_at: None = None
-
-
-class NodeStatusSnapshot(BaseModel):
-    scope: Literal["live_node_hosts"] = "live_node_hosts"
-    observed_at: AwareDatetime
-    nodes: tuple[_Node, ...]
-    full_cluster_status: Literal["unavailable"] = "unavailable"
 
 
 def live_node_status_router(
@@ -104,20 +88,24 @@ def live_node_status_router(
 
 def _live_snapshot(host: LiveHostStatus) -> NodeStatusSnapshot:
     seen = host.observed_at
-    local = _Node(
+    local = NodeStatusObservation(
         node=host.node,
         state="responding",
         observed_at=seen,
         services=(
-            _Service(service="entry_gateway", state="responding", observed_at=seen),
-            _Service(service="local_agent_host", state="responding", observed_at=seen),
+            NodeStatusService(service="entry_gateway", state="responding", observed_at=seen),
+            NodeStatusService(service="local_agent_host", state="responding", observed_at=seen),
         ),
     )
-    peers: list[_Node] = []
+    peers: list[NodeStatusObservation] = []
     for peer in host.peers:
         seen_at = None if peer.state == "unverified" else seen
-        observed = _Service(service="agent_host_peer", state=peer.state, observed_at=seen_at)
+        observed = NodeStatusService(
+            service="agent_host_peer", state=peer.state, observed_at=seen_at
+        )
         peers.append(
-            _Node(node=peer.node, state=peer.state, observed_at=seen_at, services=(observed,))
+            NodeStatusObservation(
+                node=peer.node, state=peer.state, observed_at=seen_at, services=(observed,)
+            )
         )
     return NodeStatusSnapshot(scope="live_node_hosts", observed_at=seen, nodes=(local, *peers))

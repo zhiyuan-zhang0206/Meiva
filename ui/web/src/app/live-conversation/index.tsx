@@ -107,7 +107,7 @@ export function LiveChat({ children, client, getJournal }: {
   const closeWorkspaceTab = useCallback<NonNullable<LiveContinuationView["closeWorkspaceTab"]>>((...args) => {
     if (fileActions.current.workspace === workspace) fileActions.current.close(...args);
   }, [workspace]);
-  const readDocument = useMemo(() => grant
+  const readDocument = useMemo(() => grant?.capabilities.workspace_files
     ? (kind: LiveWorkspaceDocumentKind, signal: AbortSignal) => client.workspaceDocument(grant, kind, signal)
     : undefined, [client, grant]);
   const readActivity = useMemo(() => grant
@@ -211,7 +211,7 @@ export function LiveChat({ children, client, getJournal }: {
   const value = useMemo(() => ({
     agents: liveAgents, updateView, loading,
     failure: failed ? { retry: () => { void refetch({ cancelRefetch: false }); }, retrying: isFetching } : undefined,
-    continuation: selected === null || liveContinuing === undefined || readDocument === undefined ? undefined : {
+    continuation: selected === null || liveContinuing === undefined ? undefined : {
       ...continuation, address: selected, agent: liveContinuing.agent, generation: liveContinuing.generation,
       label: liveContinuing.alias === null ? liveConversationLabel(liveContinuing) : `Agent ${liveConversationLabel(liveContinuing)}`,
       inspector: liveContinuing,
