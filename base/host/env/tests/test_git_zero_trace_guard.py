@@ -269,12 +269,19 @@ def test_the_agent_id_comes_from_the_session_registration_by_handle(world: World
     assert f"fix-{SELF_ID}-b" in world.remote_branches(world.trace_free)
 
 
-@pytest.mark.parametrize("word", ["meiva", "Meizel", "antigravity"])
+@pytest.mark.parametrize("word", ["meiva", "Meizel"])
 def test_a_platform_word_in_the_remote_branch_name_is_blocked(world: World, word: str) -> None:
     world.plain("checkout", "-q", "-b", f"feat/{word}-thing")
     result = world.git("push", "origin", "HEAD", MEIVA_ZERO_TRACE_GIT_REMOTES=PATTERN)
     assert _blocked(result), result.stderr
     assert world.remote_branches(world.trace_free) == set()
+
+
+def test_public_coding_agent_branch_names_are_allowed(world: World) -> None:
+    world.plain("checkout", "-q", "-b", "feat/antigravity-thing")
+    result = world.git("push", "origin", "HEAD", MEIVA_ZERO_TRACE_GIT_REMOTES=PATTERN)
+    assert result.returncode == 0, result.stderr
+    assert "feat/antigravity-thing" in world.remote_branches(world.trace_free)
 
 
 def test_the_remote_name_of_a_refspec_is_what_is_judged(world: World) -> None:
@@ -291,12 +298,10 @@ def test_the_remote_name_of_a_refspec_is_what_is_judged(world: World) -> None:
     "message",
     [
         "work\n\nCo-authored-by: Meiva #8720",
-        "work\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>",
-        "work\n\n\U0001f916 Generated with [Claude Code](https://claude.com/claude-code)",
         "work\n\nsee /home/u/.meiva/workspaces/1/notes.md",
     ],
 )
-def test_an_ai_trailer_or_platform_path_in_a_pending_commit_is_blocked(
+def test_a_meiva_trailer_or_platform_path_in_a_pending_commit_is_blocked(
     world: World, message: str
 ) -> None:
     world.plain("checkout", "-q", "-b", "clean-name")
@@ -306,6 +311,21 @@ def test_an_ai_trailer_or_platform_path_in_a_pending_commit_is_blocked(
     assert "commit " in result.stderr
     assert "git commit --amend" in result.stderr
     assert world.remote_branches(world.trace_free) == set()
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "work\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>",
+        "work\n\n\U0001f916 Generated with [Claude Code](https://claude.com/claude-code)",
+    ],
+)
+def test_public_coding_agent_trailers_are_allowed(world: World, message: str) -> None:
+    world.plain("checkout", "-q", "-b", "clean-name")
+    world.commit(message)
+    result = world.git("push", "origin", "clean-name", MEIVA_ZERO_TRACE_GIT_REMOTES=PATTERN)
+    assert result.returncode == 0, result.stderr
+    assert "clean-name" in world.remote_branches(world.trace_free)
 
 
 def test_only_the_commits_the_push_adds_are_read(world: World) -> None:
