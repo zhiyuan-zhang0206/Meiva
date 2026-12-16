@@ -37,8 +37,8 @@ class LinkedReply:
             and parts[1:3] == [agent, str(self.generation)]
         ):
             kind = parts[3]
-            if kind in ("to-user", "ongoing"):
-                return await asyncio.to_thread(self._document, workspace, kind)
+            if kind == "to-user":
+                return await asyncio.to_thread(self._document, workspace)
             return None
         if parts[0] == _PRIOR_PREFIX and parts[1:2] == [agent]:
             return await self._prior_text(parts)
@@ -66,14 +66,12 @@ class LinkedReply:
             return None
         return await self.read_reply(self.agent, inbox_id) if self.read_reply else None
 
-    def _document(self, workspace: Path, kind: str) -> str | None:
+    def _document(self, workspace: Path) -> str | None:
         with self.writes.local_turn_transaction(
             self.agent, write=False, authorize=self.authorize
         ) as (_, state):
             if state.placement.generation == self.generation:
-                content, _ = read_workspace_document(
-                    workspace, "ongoing" if kind == "ongoing" else "to-user", max_bytes=1 << 20
-                )
+                content, _ = read_workspace_document(workspace, "to-user", max_bytes=1 << 20)
                 return content
         return None
 

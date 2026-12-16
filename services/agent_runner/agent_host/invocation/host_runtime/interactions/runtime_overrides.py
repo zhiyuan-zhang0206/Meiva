@@ -314,6 +314,11 @@ class RuntimeHarnesses:
             dry_run=dry_run,
         )
 
+    def prove_startup_completion(
+        self, agent: UUID, previous: HostTurnResult | None, input_key: str
+    ) -> HostTurnResult | None:
+        return self._adapter(agent).prove_startup_completion(agent, previous, input_key)
+
     def prove_reconciliation(
         self,
         agent: UUID,

@@ -496,7 +496,6 @@ async def _authorize_live_chat(client: httpx.AsyncClient, ingress: str, watch: s
 async def _assert_workspace_read(client: httpx.AsyncClient, workspace: Path) -> None:
     root = f"{_AGENT_ROUTE}/workspace"
     to_user = f"{root}/to-user?generation=0"
-    ongoing = f"{root}/ongoing?generation=0"
     doc = workspace / "to_user.md"
     for content in ("first context", "updated context", ""):
         _ = doc.write_text(content)
@@ -509,17 +508,17 @@ async def _assert_workspace_read(client: httpx.AsyncClient, workspace: Path) -> 
         assert isinstance(instant, str) and datetime.fromisoformat(
             instant
         ).utcoffset() == timedelta(0)
-    assert (await client.get(ongoing)).json() == {"content": None, "modified_at": None}
-    _ = (workspace / "ongoing.md").write_text("latest work")
-    assert _VALUES.validate_json((await client.get(ongoing)).content)["content"] == "latest work"
     assert (await client.get(to_user + "&file=unapproved")).status_code == 400
+    assert (await client.get(f"{root}/ongoing?generation=0")).status_code == 422
     assert (await client.get(f"{root}/other?generation=0")).status_code == 422
     assert (await client.get(f"{root}/to-user?generation=1")).status_code == 409
     assert (
         await client.get(to_user, headers={"Authorization": "Bearer forbidden"})
     ).status_code == 401
+    target = workspace / "other.md"
+    _ = target.write_text("target")
     doc.unlink()
-    doc.symlink_to(workspace / "ongoing.md")
+    doc.symlink_to(target)
     assert (await client.get(to_user)).status_code == 503
 
 

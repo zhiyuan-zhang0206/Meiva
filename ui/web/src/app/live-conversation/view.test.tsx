@@ -217,11 +217,12 @@ it("reports a rejected timeline read and leaves sending unavailable", async () =
   expect(screen.getByRole("button", { name: "Send test message" }).hasAttribute("disabled")).toBe(true);
 });
 
-it("reports a fenced turn even before the operator requests a stop", async () => {
+it("does not render needs-reconciliation alerts for a reconciliation_required turn", async () => {
   renderTurn({ ...initial, status: "reconciliation_required", reply: null });
-  expect((await screen.findByRole("alert")).textContent).toBe(
-    "This turn may have produced effects and needs reconciliation.",
-  );
+  await screen.findByText(initial.input);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText(/needs reconciliation/i)).toBeNull();
+  expect(screen.getByTestId("turn-notice").childElementCount).toBe(0);
 });
 
 it("shows the selected Agent's cached timeline immediately while the network is pending", async () => {
@@ -253,11 +254,12 @@ it("shows the selected Agent's cached timeline immediately while the network is 
   expect(screen.getByText("Cached an agent")).toBeTruthy();
 });
 
-it("reports when stopping leaves a turn to review", async () => {
+it("does not render needs-reconciliation alerts after stopping a turn", async () => {
   renderTurn({ ...initial, status: "reconciliation_required", cancel_requested: true, reply: null });
-  expect((await screen.findByRole("alert")).textContent).toBe(
-    "The stop was requested. This turn may have produced effects and needs reconciliation.",
-  );
+  await screen.findByText(initial.input);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText(/needs reconciliation/i)).toBeNull();
+  expect(screen.getByTestId("turn-notice").childElementCount).toBe(0);
 });
 
 it("submits a stop once and keeps the composer clear after confirmation", async () => {

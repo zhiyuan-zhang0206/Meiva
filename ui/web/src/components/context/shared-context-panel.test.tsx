@@ -93,7 +93,6 @@ beforeEach(() => {
   transport.getSettings.mockImplementation(() => new Promise(() => undefined));
   transport.putSetting.mockImplementation(() => new Promise(() => undefined));
   transport.getToUser.mockImplementation(() => new Promise(() => undefined));
-  transport.getOngoing.mockResolvedValue({ content: null, version: null, modified_at: null });
   transport.getAgentRoster.mockResolvedValue({ agents: [], ancestors: [] });
   transport.getAgentInspectLive.mockImplementation(() => new Promise(() => undefined));
   transport.getAgentInspectStatistics.mockImplementation(() => new Promise(() => undefined));
@@ -113,54 +112,26 @@ it("shows the document as the first file tab and keeps the inspector out of the 
   expect(screen.getByText("No content")).toBeTruthy();
   expect(screen.queryByTestId("shared-inspector")).toBeNull();
   const tabs = screen.getAllByRole("tab");
-  expect(tabs.map((tab) => tab.textContent)).toEqual(["Shared context", "Ongoing"]);
+  expect(tabs.map((tab) => tab.textContent)).toEqual(["Shared context"]);
   expect(tabs[0].getAttribute("aria-selected")).toBe("true");
 });
 
-it.each([false, true])("shows Ongoing as a fixed tab and refreshes the Markdown (mobile=%s)", async (mobile) => {
-  renderPanelView({ mobile });
-  fireEvent.click(screen.getByRole("tab", { name: "Ongoing" }));
-  expect(await screen.findByText("No ongoing items")).toBeTruthy();
-
-  transport.getOngoing.mockResolvedValue({
-    content: "## Doing\n- Review results",
-    version: "review",
-    modified_at: null,
-  });
-  await act(() => qc.invalidateQueries({ queryKey: ["ongoing", 7] }));
-  expect(await screen.findByRole("heading", { name: "Doing" })).toBeTruthy();
-  expect(screen.getByRole("img", { name: "Has ongoing items" })).toBeTruthy();
-  expect(screen.getAllByRole("tab")).toHaveLength(2);
-  if (!mobile) {
-    fireEvent.click(screen.getByRole("button", { name: "Fill the page" }));
-    expect(await screen.findByRole("heading", { name: "Doing" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Back to the side panel" }));
-  }
-
-  fireEvent.click(screen.getByRole("tab", { name: "Shared context" }));
-  expect(screen.getByText("No content")).toBeTruthy();
-});
-
-it.each([false, true])("renders current workspace documents and separates absence from refusal (mobile=%s)", async (mobile) => {
+it.each([false, true])("renders current workspace document and separates absence from refusal (mobile=%s)", async (mobile) => {
   const agent = "0190a000-0000-7000-8000-000000000001";
   const generation = 3;
   const node = "mini";
-  const readDocument = vi.fn<NonNullable<LiveContinuationView["readDocument"]>>((kind) => Promise.resolve(
-    kind === "to-user"
-      ? { content: "# Current work\n[Private](/private/notes.md)", modified_at: "2026-12-13T08:00:00Z" }
-      : { content: null, modified_at: null },
+  const readDocument = vi.fn<NonNullable<LiveContinuationView["readDocument"]>>(() => Promise.resolve(
+    { content: "# Current work\n[Private](/private/notes.md)", modified_at: "2026-12-13T08:00:00Z" },
   ));
   function CurrentPanel() {
-    const [ongoing, setOngoing] = useState(false);
     return (
       <CurrentSharedContextPanel
         metadata={{ node, harness: "codex" }}
         conversation={{ agent, generation, readDocument }}
         mobile={mobile}
         onClose={vi.fn()}
-        ongoing={ongoing}
         inspecting={false}
-        onDocument={setOngoing}
+        onDocument={vi.fn()}
         onInspect={vi.fn()}
       />
     );
@@ -169,111 +140,16 @@ it.each([false, true])("renders current workspace documents and separates absenc
   expect(await screen.findByRole("heading", { name: "Current work" })).toBeTruthy();
   expect(screen.queryByRole("link", { name: "Private" })).toBeNull();
   expect(screen.getByTestId("path-bar").textContent).toContain("to_user.md");
-  expect(readDocument.mock.calls.map(([kind]) => kind)).toEqual(["to-user", "ongoing"]);
-  fireEvent.click(screen.getByRole("tab", { name: "Ongoing" }));
-  expect(await screen.findByText("No ongoing items")).toBeTruthy();
-  expect(screen.getByTestId("path-bar").textContent).toContain("ongoing.md");
-  expect(readDocument.mock.calls.at(-1)?.[0]).toBe("ongoing");
+  expect(readDocument.mock.calls.map(([kind]) => kind)).toEqual(["to-user"]);
   readDocument.mockRejectedValueOnce(new ApiError(403, "Denied"));
-  await act(() => qc.invalidateQueries({ queryKey: [...liveWorkspaceQueryKey(agent, node, generation), "ongoing"] }));
+  await act(() => qc.invalidateQueries({ queryKey: [...liveWorkspaceQueryKey(agent, node, generation), "to-user"] }));
   expect(await screen.findByTestId("document-failure")).toBeTruthy();
-  expect(screen.queryByText("No ongoing items")).toBeNull();
 
   readDocument.mockResolvedValueOnce({ content: "## New work", modified_at: "2026-12-13T09:00:00Z" });
-  await act(() => qc.invalidateQueries({ queryKey: [...liveWorkspaceQueryKey(agent, node, generation), "ongoing"] }));
+  await act(() => qc.invalidateQueries({ queryKey: [...liveWorkspaceQueryKey(agent, node, generation), "to-user"] }));
   expect(await screen.findByRole("heading", { name: "New work" })).toBeTruthy();
   expect(transport.getWorkspaceFile).not.toHaveBeenCalled();
   expect(transport.getToUser).not.toHaveBeenCalled();
-  expect(transport.getOngoing).not.toHaveBeenCalled();
-});
-
-it.each([false, true])("reads the frozen Ongoing document without general workspace access (mobile=%s)", async (mobile) => {
-  transport.getOngoing.mockResolvedValue({
-    content: "# Doing\n[Jump](#doing)\n[Private](/private/notes.md)\n![Photo](https://example.test/photo.png)\n\n```python\nprint(41)\n```",
-    version: "review",
-    modified_at: "2026-12-13T08:00:00Z",
-  });
-  renderPanelView({ mobile, frozenChat: true });
-  const tab = screen.getByRole("tab", { name: /^Ongoing/ });
-  fireEvent.click(tab);
-  expect(await screen.findByRole("heading", { name: "Doing" })).toBeTruthy();
-  expect(tab.getAttribute("aria-selected")).toBe("true");
-  expect(screen.getByRole("link", { name: "Jump" }).getAttribute("href")).toBe("#doing");
-  expect(screen.queryByRole("link", { name: "Private" })).toBeNull();
-  expect(screen.queryByRole("img", { name: "Photo" })).toBeNull();
-  expect(screen.getByText("Photo")).toBeTruthy();
-  expect(screen.getByText("print(41)").tagName.toLowerCase()).toBe("code");
-  expect(screen.queryByRole("button", { name: "Edit the path" })).toBeNull();
-  expect(screen.getByTestId("path-bar").textContent).toContain("ongoing.md");
-  expect(transport.getOngoing).toHaveBeenCalledWith(7, expect.any(AbortSignal));
-  expect(transport.getWorkspaceFile).not.toHaveBeenCalled();
-  expect(transport.listWorkspaceDir).not.toHaveBeenCalled();
-  if (!mobile) fireEvent.click(screen.getByRole("button", { name: "Fill the page" }));
-  expect(screen.getByRole("heading", { name: "Doing" })).toBeTruthy();
-  expect(transport.listWorkspaceDir).not.toHaveBeenCalled();
-});
-
-it("distinguishes no frozen proof, a verified empty file and an expired manifest", async () => {
-  transport.getOngoing.mockRejectedValue(new ApiError(503, "missing proof", { code: "frozen_context_unavailable" }));
-  renderPanelView({ frozenChat: true });
-  fireEvent.click(screen.getByRole("tab", { name: "Ongoing" }));
-  expect(await screen.findByText("This document is unavailable from its original node.")).toBeTruthy();
-  expect(screen.queryByText("No ongoing items")).toBeNull();
-
-  transport.getOngoing.mockResolvedValue({ content: null, version: null, modified_at: null });
-  await act(() => qc.invalidateQueries({ queryKey: ["ongoing", 7] }));
-  expect(await screen.findByText("No ongoing items")).toBeTruthy();
-  transport.getOngoing.mockResolvedValue({ content: "Reviewed old text", version: "review", modified_at: null });
-  await act(() => qc.invalidateQueries({ queryKey: ["ongoing", 7] }));
-  expect(await screen.findByText("Reviewed old text")).toBeTruthy();
-
-  transport.getOngoing.mockRejectedValue(new ApiError(409, "manifest changed"));
-  await act(() => qc.invalidateQueries({ queryKey: ["ongoing", 7] }));
-  expect(await screen.findByText("Chat history changed. Reload to read the document.")).toBeTruthy();
-  expect(screen.queryByText("Reviewed old text")).toBeNull();
-});
-
-it("shows an error when the Ongoing document could not be read", async () => {
-  transport.getOngoing.mockRejectedValue(new Error("Offline"));
-  renderPanelView();
-  fireEvent.click(screen.getByRole("tab", { name: "Ongoing" }));
-  expect(await screen.findByText("Document unavailable. Try again later.")).toBeTruthy();
-  expect(screen.queryByRole("img", { name: "Has ongoing items" })).toBeNull();
-});
-
-it.each([
-  new ApiError(503, "unavailable", { code: "http_503", retryable: true }),
-  new ApiError(413, "too large", { code: "to_user_document_too_large", retryable: false }),
-  new ApiError(422, "unreadable", { code: "to_user_document_unreadable", retryable: false }),
-])("marks a loaded Ongoing snapshot as stale on failed refresh (%s)", async (error) => {
-  transport.getOngoing.mockResolvedValue({
-    content: "## Waiting\n- Prior work",
-    version: "prior",
-    modified_at: null,
-  });
-  renderPanelView();
-  fireEvent.click(await screen.findByRole("tab", { name: /^Ongoing/ }));
-  expect(await screen.findByText("Prior work")).toBeTruthy();
-  transport.getOngoing.mockRejectedValue(error);
-
-  await act(() => qc.invalidateQueries({ queryKey: ["ongoing", 7] }));
-  expect(await screen.findByText("Refresh failed. Showing the last loaded version.")).toBeTruthy();
-  expect(screen.getByText("Prior work")).toBeTruthy();
-  expect(screen.queryByRole("img", { name: "Has ongoing items" })).toBeNull();
-
-  transport.getOngoing.mockResolvedValue({ content: null, version: null, modified_at: null });
-  await act(() => qc.invalidateQueries({ queryKey: ["ongoing"] }));
-  expect(await screen.findByText("No ongoing items")).toBeTruthy();
-  expect(screen.queryByTestId("document-stale")).toBeNull();
-});
-
-it("reads the fixed tab breadcrumb by explicit workspace path", async () => {
-  renderPanelView();
-  fireEvent.click(await screen.findByRole("tab", { name: "Ongoing" }));
-  await waitFor(() => expect(transport.getWorkspaceFile).toHaveBeenCalledWith(
-    7, "~/.meiva/workspaces/7/ongoing.md", expect.anything(),
-  ));
-  expect(transport.getWorkspaceFile).not.toHaveBeenCalledWith(7, "ongoing.md", expect.anything());
 });
 
 it("renders WorkspaceFileView when activeFile is set for this agent", async () => {
@@ -501,13 +377,12 @@ it("opens Host document references, keeps tree folders and file tabs, and restor
       name: "a.md", extension: ".md", size: 11, binary: false, content: "# Report", modified_at }),
     file: loadImage,
   };
-  const readDocument: NonNullable<LiveContinuationView["readDocument"]> = (kind) => Promise.resolve({
+  const readDocument: NonNullable<LiveContinuationView["readDocument"]> = () => Promise.resolve({
     modified_at,
-    content: kind === "ongoing" ? "# In progress" : "# Shared notes\n[Read report](./reports/a.md#L2)\n![Plot](./plot.png)",
+    content: "# Shared notes\n[Read report](./reports/a.md#L2)\n![Plot](./plot.png)",
   });
   const open = vi.fn();
   function Panel() {
-    const [ongoing, setOngoing] = useState(false);
     const [active, select] = useState<LiveContinuationView["workspaceFile"]>();
     const [tabs, setTabs] = useState<NonNullable<LiveContinuationView["workspaceTabs"]>>([]);
     return <CurrentSharedContextPanel metadata={{ node, harness: "codex" }}
@@ -520,11 +395,10 @@ it("opens Host document references, keeps tree folders and file tabs, and restor
         },
         closeWorkspaceTab: (file) => { setTabs((old) => old.filter((tab) => tab !== file)); select(undefined); },
       }}
-      mobile={false} inspecting={false} ongoing={ongoing}
-      onDocument={setOngoing} onClose={vi.fn()} onInspect={vi.fn()} />;
+      mobile={false} inspecting={false}
+      onDocument={vi.fn()} onClose={vi.fn()} onInspect={vi.fn()} />;
   }
   renderPanel(<ApiProvider api={transport} frozenChat><Panel /></ApiProvider>);
-  expect(await screen.findByRole("img", { name: "Has ongoing items" })).toBeTruthy();
   const image = await screen.findByRole("img", { name: "Plot" });
   expect(image.className).toContain("cursor-zoom-in");
   expect(loadImage).toHaveBeenCalledWith("./plot.png", expect.anything(), source, undefined);
@@ -558,9 +432,6 @@ it("opens Host document references, keeps tree folders and file tabs, and restor
   expect(screen.getByRole("tree")).toBeTruthy();
   expect(screen.getByRole("button", { name: "a.md" })).toBeTruthy();
   expect(screen.getByRole("heading", { name: "Shared notes" })).toBeTruthy();
-  fireEvent.click(screen.getByRole("tab", { name: /Ongoing/ }));
-  expect(await screen.findByRole("heading", { name: "In progress" })).toBeTruthy();
-  expect(screen.getByRole("tree")).toBeTruthy();
 });
 
 it.each([false, true])("renders CurrentInspector directly without shared-context toggle when workspace and readDocument are unavailable (mobile=%s)", (mobile) => {
@@ -573,7 +444,6 @@ it.each([false, true])("renders CurrentInspector directly without shared-context
         conversation={{ agent, generation }}
         mobile={mobile}
         onClose={vi.fn()}
-        ongoing={false}
         inspecting={false}
         onDocument={vi.fn()}
         onInspect={vi.fn()}
@@ -591,5 +461,4 @@ it.each([false, true])("renders CurrentInspector directly without shared-context
   expect(screen.queryByText(/This file can't be shown here/i)).toBeNull();
   expect(transport.getWorkspaceFile).not.toHaveBeenCalled();
   expect(transport.getToUser).not.toHaveBeenCalled();
-  expect(transport.getOngoing).not.toHaveBeenCalled();
 });

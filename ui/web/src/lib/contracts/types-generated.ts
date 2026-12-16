@@ -749,11 +749,6 @@ export interface components {
             sha256: string;
             content_type: string;
         };
-        OngoingDocument: {
-            content: string | null;
-            version: string | null;
-            modified_at: string | null;
-        };
         OpenQuestion: {
             id: number;
             title: string;

@@ -137,7 +137,6 @@ function FolderMenu({ agentId, start, onClose, host }: {
 interface PathBarProps {
   agentId: number;
   documentModifiedAt: string | null | undefined;
-  ongoing?: boolean;
   readOnly?: boolean;
 }
 
@@ -145,12 +144,12 @@ export function PathBar({ readOnly, ...props }: PathBarProps) {
   return readOnly ? <FixedDocumentPath {...props} /> : <WorkspacePathBar {...props} />;
 }
 
-export function FixedDocumentPath({ documentModifiedAt, ongoing }: Pick<PathBarProps, "documentModifiedAt" | "ongoing">) {
+export function FixedDocumentPath({ documentModifiedAt }: Pick<PathBarProps, "documentModifiedAt">) {
   const t = useTranslations("toUser");
   const now = useWallDate();
   return (
     <div data-testid="path-bar" className={cn(BAR_CLASS, "font-mono text-[11px] text-muted-foreground", MIN_W_0)}>
-      <span className={cn("px-0.5 text-foreground", FLEX_1)}>{ongoing ? "ongoing.md" : "to_user.md"}</span>
+      <span className={cn("px-0.5 text-foreground", FLEX_1)}>to_user.md</span>
       {documentModifiedAt && (
         <span className="shrink-0 whitespace-nowrap pl-2 font-sans text-[10px]">
           {t("updated", { time: formatRelative(documentModifiedAt, now) })}
@@ -160,7 +159,7 @@ export function FixedDocumentPath({ documentModifiedAt, ongoing }: Pick<PathBarP
   );
 }
 
-function WorkspacePathBar({ agentId, documentModifiedAt, ongoing = false }: PathBarProps) {
+function WorkspacePathBar({ agentId, documentModifiedAt }: PathBarProps) {
   const t = useTranslations("toUser");
   const client = useApi();
   const now = useWallDate();
@@ -248,7 +247,7 @@ function WorkspacePathBar({ agentId, documentModifiedAt, ongoing = false }: Path
   };
 
   const segment = "rounded px-0.5 py-0.5 hover:bg-accent hover:text-foreground";
-  const detail = shown === null || ongoing
+  const detail = shown === null
     ? (documentModifiedAt ? t("updated", { time: formatRelative(documentModifiedAt, now) }) : null)
     : (file.data ? formatFileSize(file.data.size) : null);
   const toggle = (at: number, path: string | null, anchor: HTMLElement) => {
@@ -367,11 +366,10 @@ function WorkspacePathBar({ agentId, documentModifiedAt, ongoing = false }: Path
   );
 }
 
-export function HostWorkspacePathBar({ workspace, scope, file, ongoing, documentModifiedAt, choose }: {
+export function HostWorkspacePathBar({ workspace, scope, file, documentModifiedAt, choose }: {
   workspace: HostWorkspace;
   scope: string;
   file?: LiveWorkspaceFile;
-  ongoing: boolean;
   documentModifiedAt?: string | null;
   choose: (path: string, lineRange?: string, sourceItemId?: string, via?: readonly string[]) => void;
 }) {
@@ -416,7 +414,7 @@ export function HostWorkspacePathBar({ workspace, scope, file, ongoing, document
   const data = content.isError || (file?.sourceItemId && content.isFetching && !content.isFetchedAfterMount)
     ? undefined : content.data;
   const canonical = data?.path;
-  const writablePath = file?.path ?? (ongoing ? "ongoing.md" : "to_user.md");
+  const writablePath = file?.path ?? "to_user.md";
   const inside = data?.root.kind === "workspace" && canonical !== undefined
     ? data.root.path ? canonical.slice(data.root.path.length + 1) : canonical
     : undefined;

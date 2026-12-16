@@ -21,7 +21,7 @@ import { ZoomableImage } from "@/components/content/zoomable-image";
 import { InlineError } from "@/components/ui/inline-error";
 import { Spinner } from "@/components/ui/spinner";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { isOngoingPath, useWorkspaceFileStore, type WorkspaceFileTarget } from "@/lib/context/workspace-file-store";
+import { useWorkspaceFileStore, type WorkspaceFileTarget } from "@/lib/context/workspace-file-store";
 import { cn, formatFileSize } from "@/lib/format/utils";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0 } from "@/lib/layout/layout";
 import { API_BASE } from "@/lib/transport/api-base";
@@ -98,10 +98,8 @@ export function WorkspaceFileView({ agentId, target, operator }: WorkspaceFileVi
   const { openFile } = useWorkspaceFileStore();
 
   const hosted = operator === undefined && "agentId" in target;
-  const workspaceAgentId = hosted ? resolveWorkspaceFile(target.path, target.machineAgentId ?? agentId,
-    { preserveExplicit: isOngoingPath(target, agentId) }).workspaceAgentId : null;
-  const requestPath = hosted ? resolveWorkspaceFile(target.path, target.machineAgentId ?? agentId,
-    { preserveExplicit: isOngoingPath(target, agentId) }).requestPath : target.path;
+  const workspaceAgentId = hosted ? resolveWorkspaceFile(target.path, target.machineAgentId ?? agentId).workspaceAgentId : null;
+  const requestPath = hosted ? resolveWorkspaceFile(target.path, target.machineAgentId ?? agentId).requestPath : target.path;
 
   const sourceItemId = operator === undefined ? undefined : target.sourceItemId;
   const via = operator === undefined ? undefined : target.via;

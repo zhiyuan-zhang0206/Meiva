@@ -526,7 +526,8 @@ def test_workspace_section_needs_an_agent_and_the_gate() -> None:
     assert agent_workspace_pointer(gated_on, agent_id=None) == ""
     rendered = agent_workspace_pointer(gated_on, agent_id=1)
     assert rendered.startswith("# Workspace")
-    assert "## Doing" in rendered and "## Waiting" in rendered
+    assert "to_user.md" in rendered
+    assert "ongoing.md" not in rendered and "## Doing" not in rendered
 
 
 # ── activation telemetry (an earlier issue) ────────────────────────────────────────
@@ -595,7 +596,8 @@ def test_long_running_operation_without_fleet():
     assert "Deliver the result and end the turn when done" in prompt
     assert "Python `script` in `meiva.schedules`" in prompt
     assert "`meiva.shell.run_background` or `meiva.shell.sessions`" in prompt
-    assert "waiting conditions in `ongoing.md` or personal memory" in prompt
+    assert "waiting conditions in personal memory" in prompt
+    assert "ongoing.md" not in prompt
 
 
 def test_harness_sdk_expand_section_exposes_identity() -> None:

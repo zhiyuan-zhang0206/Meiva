@@ -644,8 +644,6 @@ async def test_drive_external_sets_handoff_on_cold_session_and_refreshes_disk_wh
     )
     workspace = paths.workspace_dir(agent_id, home=unit_home)
     env = _seed_stub_record(unit_home, workspace, harness, "warm-session-1")
-    ongoing = "Check the persisted cold-start work."
-    _ = (workspace / "ongoing.md").write_text(f"## Doing\n- {ongoing}", encoding="utf-8")
 
     def custom_section(_slices: AgentSlices, *, catalog: object) -> str:
         del catalog
@@ -674,7 +672,6 @@ async def test_drive_external_sets_handoff_on_cold_session_and_refreshes_disk_wh
         assert f"# Role & Operating Context — Agent #{agent_id}" in first_sent
         assert "meiva.self" in first_sent
         assert "# Custom Plugin Section" in first_sent
-        assert ongoing in first_sent
 
         updated_ctx = replace(
             ctx,
@@ -685,10 +682,8 @@ async def test_drive_external_sets_handoff_on_cold_session_and_refreshes_disk_wh
             second = await _drive(updated_ctx, agent_id, aops_pool, database_gate)
         assert second.completed_idle
         second_sent = session.delivered[1][0].text
-        assert ongoing not in second_sent
         assert "# Role & Operating Context" not in second_sent
         on_disk = instructions_path(workspace).read_text(encoding="utf-8")
-        assert ongoing not in on_disk
         assert "one brief visible confirmation" in on_disk
         assert "Skip low-information opening acknowledgements" not in on_disk
     finally:

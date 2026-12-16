@@ -5,7 +5,7 @@ import { fakeBrowser, pageWrapper, type FakeBrowser } from "@/lib/browser/testin
 
 import { PUSHED_ENTRY } from "./reference-url";
 import { useWorkspaceFileHistory } from "./workspace-file-history";
-import { ongoingTab, useWorkspaceFileStore } from "./workspace-file-store";
+import { useWorkspaceFileStore } from "./workspace-file-store";
 
 // meiva:note
 // The workspace file viewer moves through the page's history: every open is
@@ -41,36 +41,6 @@ describe("workspace file history", () => {
     act(() => page.traverse(url));
     expect(onOpenFile).toHaveBeenCalledTimes(4);
     expect(store().activeFile).toEqual(target);
-  });
-  it("signals the destination alias when Ongoing navigation leaves another agent's Inspector", () => {
-    const page = fakeBrowser({ href: `${ORIGIN}/?agent_id=7` });
-    const opened = vi.fn();
-    mount(page, 7, opened);
-    act(() => store().selectTab(ongoingTab(8)));
-    expect(opened).toHaveBeenLastCalledWith(8);
-    const address = page.href();
-    act(() => page.traverse(`${ORIGIN}/?agent_id=7`));
-    expect(opened).toHaveBeenCalledTimes(1);
-    act(() => page.traverse(address));
-    expect(opened).toHaveBeenLastCalledWith(8);
-    expect(store().activeFile).toEqual(ongoingTab(8));
-  });
-
-  it("reuses the fixed Ongoing tab for explicit aliases and preserves ordinary line-range tabs", () => {
-    const path = "/Users/runner/.meiva/workspaces/7/ongoing.md";
-    const page = fakeBrowser({ href: `${ORIGIN}/?agent_id=7&view=${path}` });
-    mount(page);
-    expect(store().activeFile).toEqual(ongoingTab(7));
-    expect(store().tabs[7]).toBeUndefined();
-
-    const line = { agentId: 7, path: ongoingTab(7).path, lineRange: "3" };
-    act(() => store().openFile(line));
-    expect(store().activeFile).toEqual(line);
-    expect(page.actions.pushed).toHaveLength(1);
-    act(() => store().selectTab(ongoingTab(7)));
-    expect(store().activeFile).toEqual(ongoingTab(7));
-    act(() => store().closeTab(line));
-    expect(store().activeFile).toEqual(ongoingTab(7));
   });
 
   it("pushes an entry per opened file, drops an old to-user chain, and replaces a new line range in place", () => {

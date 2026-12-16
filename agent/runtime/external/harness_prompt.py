@@ -5,8 +5,6 @@ from agent.db import ClaimedInbound
 from agent.preparation.external import TurnFacts, prepare_external
 from agent.preparation.inbound import is_human_wake_item, prepare_external_inbound
 from agent.preparation.prepare import HOOK_NOTES_KEY
-from agent.preparation.prompt.compaction import ONGOING_COMPACT_REMINDER
-from agent.preparation.prompt.context_notes import ongoing_context
 from agent.preparation.question_context import read_agent_open_questions
 from base.agents.context import MeivaContext
 from base.agents.messages.harness_input_key import external_preparation_key, external_wire_input_key
@@ -51,13 +49,9 @@ def render_wake(
 
 # meiva:link base/lm/harness/docs/harness.md
 async def compaction_note(ctx: MeivaContext, agent_id: int) -> str:
-    questions = reinjection_text(
+    return reinjection_text(
         await read_agent_open_questions(ctx, agent_id),
         source="read from the database, not from your summary",
-    )
-    ongoing = ongoing_context(ctx, agent_id)
-    return "\n\n".join(
-        filter(None, (questions, ongoing, ONGOING_COMPACT_REMINDER if ongoing else ""))
     )
 
 

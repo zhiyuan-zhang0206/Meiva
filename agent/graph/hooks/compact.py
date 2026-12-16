@@ -34,7 +34,7 @@ from agent.messages import (
     system_note_message,
 )
 from agent.nodes import CLAIM, INIT_CONTEXT, NodeName
-from agent.preparation.prompt.compaction import ONGOING_COMPACT_REMINDER, compact_contract
+from agent.preparation.prompt.compaction import compact_contract
 from agent.preparation.prompt.live import read_compact_doc
 from agent.preparation.question_context import read_agent_open_questions
 from agent.state import AgentState, CompactState, ContextReset
@@ -576,7 +576,6 @@ def _reminder_content(
             "render for the user, so detail can live in linked files. Edit in place, "
             "without a separate notification."
         )
-        parts.append(ONGOING_COMPACT_REMINDER)
     questions = reminder_text(open_questions)
     if questions:
         parts.append(questions)

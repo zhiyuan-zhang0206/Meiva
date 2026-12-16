@@ -15,10 +15,8 @@ from base.agents.messages.delivery.retry_io import retryable_database_error
 from base.agents.messages.reply_intent import delivery_disabled_entries
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.to_user import (
-    ONGOING_FILENAME,
     ToUserLimits,
     read_document,
-    read_ongoing,
     to_user_limits_from_agent,
 )
 from base.api_contracts.agent_contract import Harness
@@ -223,38 +221,13 @@ def machine_clause(ctx: MeivaContext) -> str | None:
     return machine_name_text(name)
 
 
-def ongoing_context(ctx: MeivaContext, agent_id: int) -> str:
-    slices = ctx.require_agent()
-    if not slices.read("agent", "workspace_in_system_prompt"):
-        return ""
-    workspace = ctx.agent_workspace(agent_id)
-    try:
-        ongoing = read_ongoing(workspace, limits=to_user_limits_from_agent(slices)).content
-    except (OSError, ValueError) as exc:
-        logger.warning("Could not read ongoing work in {}: {}", workspace, exc)
-        return ""
-    if ongoing is None:
-        return ""
-    raw = ongoing.encode("utf-8")
-    budget = slices.read("agent", "ongoing_context_max_bytes")
-    excerpt = raw[:budget].decode("utf-8", errors="ignore")
-    notice = (
-        f"\n\nOngoing work excerpt truncated. Read `{workspace / ONGOING_FILENAME}` for the full file."
-        if len(raw) > budget
-        else ""
-    )
-    return f"Current ongoing work from `{ONGOING_FILENAME}`:\n{excerpt}{notice}"
-
-
-def workspace_facts(
-    workspace: Path, home: Path, *, limits: ToUserLimits, ongoing: str = ""
-) -> Workspace:
+def workspace_facts(workspace: Path, home: Path, *, limits: ToUserLimits) -> Workspace:
     display = workspace_display(workspace, home)
     try:
         document = read_document(workspace, limits=limits)
     except (OSError, ValueError) as exc:
-        return Workspace(display, None, str(exc), ongoing)
-    return Workspace(display, document.content, None, ongoing)
+        return Workspace(display, None, str(exc))
+    return Workspace(display, document.content, None)
 
 
 def agent_id_note(ctx: MeivaContext) -> HumanMessage | None:
@@ -269,7 +242,6 @@ def agent_id_note(ctx: MeivaContext) -> HumanMessage | None:
             ctx.agent_workspace(aid),
             ctx.require_user_home(),
             limits=to_user_limits_from_agent(ctx.require_agent()),
-            ongoing=ongoing_context(ctx, aid),
         )
         if ctx.require_agent().read("agent", "workspace_in_system_prompt")
         else None

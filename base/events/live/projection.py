@@ -430,10 +430,6 @@ class ToUserChanged(_Base):
     role: Literal["to_user_changed"] = "to_user_changed"
 
 
-class OngoingChanged(_Base):
-    role: Literal["ongoing_changed"] = "ongoing_changed"
-
-
 class WorkspacePanelsResync(_Base):
     agent_id: int = Field(default=0, ge=0, le=0)
     role: Literal["workspace_panels_resync"] = "workspace_panels_resync"
@@ -533,7 +529,6 @@ Event = Annotated[
     | InboundCommitted
     | LabelUpdated
     | ToUserChanged
-    | OngoingChanged
     | WorkspacePanelsResync
     | TokenUsage
     | LLMDone
@@ -572,7 +567,6 @@ ROLE_CLASSES: tuple[tuple[type[Event], bool], ...] = (
     (InboundCommitted, False),
     (LabelUpdated, True),
     (ToUserChanged, True),
-    (OngoingChanged, True),
     (WorkspacePanelsResync, True),
     (TokenUsage, False),
     (LLMDone, False),

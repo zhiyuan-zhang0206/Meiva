@@ -65,7 +65,6 @@ export {
   DEFAULT_DATE_FORMAT,
   USER_SETTING_DEFAULTS,
   type DateFormat,
-  type OngoingDocument,
   type ToUserDocument,
   type WorkspaceDirListing,
   type WorkspaceFileResponse,

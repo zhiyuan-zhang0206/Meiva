@@ -1,4 +1,4 @@
-from base.agents.to_user.document import ensure_document, read_document, read_ongoing
+from base.agents.to_user.document import ensure_document, read_document
 from base.agents.to_user.errors import ToUserFileTooLarge, ToUserReadFailure, read_failure
 from base.agents.to_user.limits import (
     ToUserLimits,
@@ -7,9 +7,7 @@ from base.agents.to_user.limits import (
 )
 from base.agents.to_user.models import (
     DOCUMENT_FILENAME,
-    ONGOING_FILENAME,
     FileRoot,
-    OngoingDocument,
     ToUserDocument,
     ToUserReadRequest,
     WorkspaceDirEntry,
@@ -30,10 +28,8 @@ from base.agents.to_user.validators import (
 __all__ = [
     "CACHE_CONTROL",
     "DOCUMENT_FILENAME",
-    "ONGOING_FILENAME",
     "FileRoot",
     "FileValidators",
-    "OngoingDocument",
     "ToUserDocument",
     "ToUserFileTooLarge",
     "ToUserLimits",
@@ -49,7 +45,6 @@ __all__ = [
     "range_applies",
     "read_document",
     "read_failure",
-    "read_ongoing",
     "read_resource",
     "resolve_file",
     "to_user_limits",

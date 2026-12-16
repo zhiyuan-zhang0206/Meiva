@@ -62,7 +62,6 @@ def _proxy_rules() -> Iterator[tuple[str, str, str]]:
                 "stream",
                 "history",
                 "workspace/to-user",
-                "workspace/ongoing",
                 "questions",
                 "files/list",
                 "files/content",

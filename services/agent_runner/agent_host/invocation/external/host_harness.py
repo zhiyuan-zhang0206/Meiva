@@ -31,12 +31,13 @@ from base.lm.harness import HarnessInput, ImageBlock
 from base.lm.harness.antigravity.transcript.input_store import MAX_SCAN_BYTES
 from base.lm.harness.base_session import SessionClock
 from base.lm.harness.claude import OAUTH_TOKEN_ENV
+from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.delivery import IMAGE_MIME_TYPES, MAX_IMAGE_BYTES, MAX_INPUT_IMAGE_BYTES
 from base.lm.harness.session import BackgroundItem, BackgroundWorkReporting
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from base.log import logger
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_turn import require_running_claim
+from services.agent_runner.agent_host.invocation.host_turn_claims import require_running_claim
 from services.agent_runner.agent_host.invocation.host_turn_store import (
     has_turn_schema,
     latest_turn,
@@ -561,6 +562,19 @@ class HostHarnessAdapter:
             run, self._writes, interruption, verify_isolation=verify_isolation
         )
         return settled, resolved_session
+
+    def prove_startup_completion(
+        self, agent: UUID, previous: HostTurnResult | None, input_key: str
+    ) -> HostTurnResult | None:
+        config = self._configs.get(agent)
+        if config is None or config.harness is not Harness.CLAUDE_CODE:
+            return None
+        prev = previous if previous and previous.harness == Harness.CLAUDE_CODE.value else None
+        sid = prev.session_id if prev is not None else key_uuid(f"host-session:{input_key}")
+        try:
+            return self.prove_reconciliation(agent, sid, None, input_key)
+        except (OSError, RuntimeError, ValueError):
+            return None
 
     def prove_reconciliation(
         self, agent: UUID, session_id: str, provider_turn_id: str | None, input_key: str

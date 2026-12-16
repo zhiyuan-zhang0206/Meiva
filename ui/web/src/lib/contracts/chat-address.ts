@@ -38,7 +38,7 @@ export function isExternalAgent(agent: Pick<LiveConversationLink, "kind" | "harn
   return agent.harness === "external_mcp" || agent.harness === "claude_duet";
 }
 
-export type LiveWorkspaceDocumentKind = "to-user" | "ongoing";
+export type LiveWorkspaceDocumentKind = "to-user";
 
 export interface LiveWorkspaceDocument {
   readonly content: string | null;

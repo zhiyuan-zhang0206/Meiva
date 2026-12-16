@@ -19,7 +19,6 @@ from base.agents.observation.roster import (
 )
 from base.agents.observation.snapshot import OpenQuestion
 from base.agents.to_user.models import (
-    OngoingDocument,
     ToUserDocument,
     WorkspaceDirListing,
     WorkspaceFileResponse,
@@ -220,7 +219,6 @@ _RESPONSE_MODELS: tuple[type[object], ...] = (
     NodeStatusService,
     NodeStatusSnapshot,
     Object,
-    OngoingDocument,
     OpenQuestion,
     PendingInbound,
     PluginStat,

@@ -6,7 +6,6 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from sqlite3 import Connection
-from sqlite3 import Error as SQLiteError
 from threading import Lock
 from typing import Literal
 from uuid import UUID
@@ -15,11 +14,7 @@ from loguru import logger
 
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import AgentFrozenError, InboundRequest, NotCurrentHostError
-from base.agents.inbox.sqlite_store import (
-    HostInboundFact,
-    read_inbound_fact,
-    read_inbound_facts,
-)
+from base.agents.inbox.sqlite_store import read_inbound_facts
 from base.agents.incarnation.prior_messages import read_latest_prior_reply
 from base.agents.to_user.delivery.sqlite_store import append_publication_reference
 from base.api_contracts.runtime_event import MAX_SEQ
@@ -28,6 +23,30 @@ from base.host.boundary.untyped import object_of
 from base.telemetry.host_telemetry import emit_turn
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_native_stop import has_native_admission
+from services.agent_runner.agent_host.invocation.host_turn_claims import (
+    INBOX_PAGE_SIZE as _INBOX_PAGE_SIZE,
+)
+from services.agent_runner.agent_host.invocation.host_turn_claims import (
+    allow_interruption as _allow_interruption,
+)
+from services.agent_runner.agent_host.invocation.host_turn_claims import (
+    claim_input as _claim_input,
+)
+from services.agent_runner.agent_host.invocation.host_turn_claims import (
+    is_restart_recoverable as _is_restart_recoverable,
+)
+from services.agent_runner.agent_host.invocation.host_turn_claims import (
+    require_claim_receipt as _require_claim_receipt,
+)
+from services.agent_runner.agent_host.invocation.host_turn_claims import (
+    require_running_claim as require_running_claim,
+)
+from services.agent_runner.agent_host.invocation.host_turn_claims import (
+    uncertain_turn as _uncertain,
+)
+from services.agent_runner.agent_host.invocation.host_turn_claims import (
+    validate_claim as _validate_claim,
+)
 from services.agent_runner.agent_host.invocation.host_turn_store import (
     HostTimelineEntry as HostTimelineEntry,
 )
@@ -54,7 +73,6 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
     steered_foreground,
     steered_turns,
     timeline_entries,
-    upgrade_turn_schema_for_interruption,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostAgyStopWithoutProjectionError,
@@ -67,10 +85,6 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnResult,
     HostTurnStatus,
 )
-
-_TURN_INBOUND_KINDS = frozenset({"chat", "message"})
-_INBOX_PAGE_SIZE = 128
-_BLOCKS_ADMISSION = frozenset({HostTurnStatus.RUNNING, HostTurnStatus.RECONCILIATION_REQUIRED})
 
 
 class HostTurnNotFoundError(LookupError): ...
@@ -355,6 +369,52 @@ class HostTurnExecutor:
         if self.observe_activity is not None:
             self.observe_activity(agent, recovered)
         return recovered
+
+    def recover_startup(
+        self,
+        agent: UUID,
+        *,
+        prove_completion: Callable[[UUID, HostTurnResult | None, str], HostTurnResult | None]
+        | None = None,
+    ) -> HostTurnRecord | None:
+        """Settle interrupted or prior-restart turns cleanly on host daemon startup."""
+        with self.writes.local_turn_transaction(agent, write=False) as (conn, state):
+            current = latest_turn(conn) if has_turn_schema(conn) else None
+            if not _is_restart_recoverable(current):
+                return None
+            _validate_claim(conn, agent, current, current_generation=state.placement.generation)
+            if has_native_admission(conn, current.inbox_id):
+                return self.recover(agent) if current.status is HostTurnStatus.RUNNING else None
+            previous_record = latest_completed(conn)
+            previous = None if previous_record is None else previous_record.result
+        proven: HostTurnResult | None = None
+        if prove_completion is not None:
+            try:
+                proven = prove_completion(agent, previous, current.inbox_operation_id)
+            except (OSError, RuntimeError, ValueError):
+                proven = None
+        with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
+            current = latest_turn(conn) if has_turn_schema(conn) else None
+            if not _is_restart_recoverable(current) or has_native_admission(conn, current.inbox_id):
+                return None
+            _validate_claim(conn, agent, current, current_generation=state.placement.generation)
+            terminal = (
+                replace(
+                    current, status=HostTurnStatus.COMPLETED, result=proven, failure_reason=None
+                )
+                if proven is not None
+                else replace(
+                    current,
+                    status=HostTurnStatus.FAILED,
+                    failure_reason=HostTurnFailure.INTERRUPTED,
+                )
+            )
+            settled = finish_steered_group(
+                conn, current, terminal, self._finish, settle_unconfirmed_interrupted=True
+            )
+        if self.observe_activity is not None:
+            self.observe_activity(agent, settled)
+        return settled
 
     def is_drained(self, agent: UUID) -> bool:
         with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
@@ -716,83 +776,3 @@ def _foreground_claim(conn: Connection, record: HostTurnRecord) -> HostTurnRecor
     if root is None or not parent[1]:
         raise HostTurnNotFoundError("Steered input has no active foreground claim")
     return root
-
-
-def require_running_claim(conn: Connection, request: HostTurnInput) -> HostTurnRecord:
-    receipt = request.inbound.receipt
-    claim = read_turn(conn, receipt.inbox_id)
-    if (
-        claim is None
-        or claim.status is not HostTurnStatus.RUNNING
-        or claim.generation != request.generation
-        or not claim.matches(request.inbound.receipt)
-        or read_inbound_fact(conn, receipt.agent, receipt.inbox_id) != request.inbound
-    ):
-        raise NotCurrentHostError("No matching owner turn claim")
-    return claim
-
-
-def _allow_interruption(conn: Connection) -> bool:
-    _ = conn.execute("SAVEPOINT host_turn_interruption")
-    try:
-        upgrade_turn_schema_for_interruption(conn)
-    except (SQLiteError, ValueError):
-        _ = conn.execute("ROLLBACK TO host_turn_interruption")
-        logger.opt(exception=True).warning(
-            "Could not upgrade the host turn journal for interruption"
-        )
-        return False
-    finally:
-        _ = conn.execute("RELEASE host_turn_interruption")
-    return True
-
-
-def _uncertain(running: HostTurnRecord) -> HostTurnRecord:
-    return replace(
-        running,
-        status=HostTurnStatus.RECONCILIATION_REQUIRED,
-        failure_reason=HostTurnFailure.EXECUTION_UNCERTAIN,
-    )
-
-
-def _require_claim_receipt(conn: Connection, agent: UUID, claim: HostTurnRecord) -> None:
-    fact = read_inbound_fact(conn, agent, claim.inbox_id)
-    if fact is None or not claim.matches(fact.receipt):
-        raise ValueError("owner turn no longer matches its accepted inbox receipt")
-
-
-def _validate_claim(
-    conn: Connection, agent: UUID, claim: HostTurnRecord, *, current_generation: int
-) -> None:
-    if claim.generation > current_generation:
-        raise ValueError("owner turn was claimed by an uncommitted generation")
-    _require_claim_receipt(conn, agent, claim)
-
-
-def _next_inbound(conn: Connection, agent: UUID, *, after_id: int) -> HostInboundFact | None:
-    while rows := read_inbound_facts(conn, agent, after_id=after_id, limit=_INBOX_PAGE_SIZE):
-        for row in rows:
-            if row.kind in _TURN_INBOUND_KINDS:
-                return row
-        after_id = rows[-1].receipt.inbox_id
-    return None
-
-
-def _claim_input(conn: Connection, agent: UUID, generation: int) -> HostTurnInput | None:
-    existing = has_turn_schema(conn)
-    current = latest_turn(conn) if existing else None
-    if current is not None:
-        _validate_claim(conn, agent, current, current_generation=generation)
-        if current.status in _BLOCKS_ADMISSION:
-            return None
-    fact = _next_inbound(conn, agent, after_id=0 if current is None else current.inbox_id)
-    if fact is None:
-        return None
-    if fact.receipt.generation > generation:
-        raise ValueError("inbox receipt belongs to a future owner generation")
-    previous = current if current is not None and current.result else None
-    if previous is None and existing:
-        previous = latest_completed(conn)
-    if previous is not None and previous is not current:
-        _validate_claim(conn, agent, previous, current_generation=generation)
-    return HostTurnInput(fact, generation, None if previous is None else previous.result)
