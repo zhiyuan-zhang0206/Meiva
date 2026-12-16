@@ -34,6 +34,7 @@ class BrowserListenerConfig:
     tls_cert_file: Path | None = None
     tls_key_file: Path | None = None
     extra_routers: tuple[APIRouter, ...] = ()
+    commit_sha: str | None = None
 
 
 def build_browser_listener(
@@ -48,6 +49,7 @@ def build_browser_listener(
     tls_cert_file: Path | None = None,
     tls_key_file: Path | None = None,
     extra_routers: tuple[APIRouter, ...] = (),
+    commit_sha: str | None = None,
 ) -> BrowserListenerConfig:
     if port < 1 or port > 65535:
         raise ValueError("Browser listener port must be between 1 and 65535")
@@ -67,6 +69,7 @@ def build_browser_listener(
         tls_cert_file=tls_cert_file,
         tls_key_file=tls_key_file,
         extra_routers=extra_routers,
+        commit_sha=commit_sha,
     )
 
 
@@ -131,6 +134,7 @@ async def maybe_start_browser_server(
         browser_origins=browser.browser_origins,
         session_db_path=browser.session_db_path,
         extra_routers=browser.extra_routers,
+        commit_sha=browser.commit_sha,
     )
     config = uvicorn.Config(
         app,

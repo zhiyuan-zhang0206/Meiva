@@ -1032,6 +1032,9 @@ root = "services/agent_runner/exec_host/tests"
 root = "services/agent_runner/external_mcp/tests"
 
 [[tool.pyright.executionEnvironments]]
+root = "services/agent_runner/host_deploy/tests"
+
+[[tool.pyright.executionEnvironments]]
 root = "services/agent_runner/pty_sessions/tests"
 
 [[tool.pyright.executionEnvironments]]

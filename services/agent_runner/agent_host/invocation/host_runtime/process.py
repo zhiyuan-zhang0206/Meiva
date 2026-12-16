@@ -68,8 +68,7 @@ from .routes import HostCommands, LocalRoutes, local_operator_routes, operator_w
 from .schedules import (
     ScheduleLaunch,
     machine_grants,
-    require_machine_routes,
-    send_machine_schedule,
+    machine_schedule_sender,
     start_host_schedules,
 )
 
@@ -107,6 +106,7 @@ class HostProcess:
     linked_files: LinkedFilePolicy | None = None
     browser: BrowserListenerConfig | None = None
     user_home: Path = field(kw_only=True)
+    config_path: Path | None = None
 
 
 def _host_turns(
@@ -668,6 +668,7 @@ def _start_peer_tasks(
     if peer is None:
         return
     poll_s = process.config.poll_s
+    ctx = process.config, process.config_path, process.user_home, process.euid, process.darwin
     peer_extra_routes = (mcp_bridge.sync_route(), *schedule_peer_routes)
     _ = tasks.create_task(
         serve_peer_worker(
@@ -680,6 +681,7 @@ def _start_peer_tasks(
             workers=workers,
             clock=process.clock.now,
             extra_routes=peer_extra_routes,
+            deploy_context=ctx,
         )
     )
     _ = tasks.create_task(mcp_bridge.run_host_sync(peer, stop))
@@ -735,18 +737,8 @@ async def _start_sdk(
         aliases is None or any(aliases.by_alias.get(item.alias) != item.agent for item in targets)
     ):
         raise ValueError("schedule message target differs from the verified legacy alias")
-    machine = None if peer is None else peer.machine
-    require_machine_routes(process.config, machine)
-    sender = (
-        None
-        if peer is None or machine is None
-        else partial(
-            send_machine_schedule,
-            machine,
-            peer.exchange,
-            asyncio.get_running_loop(),
-            timeout_s=_PEER_TIMEOUT_S,
-        )
+    sender = machine_schedule_sender(
+        process.config, peer, asyncio.get_running_loop(), timeout_s=_PEER_TIMEOUT_S
     )
     authority = HostSDKServer(
         host_sdk_socket_path(home, serving),

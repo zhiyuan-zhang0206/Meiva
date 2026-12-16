@@ -27,6 +27,7 @@ from base.paths.home import home_from_env, is_default_home_of
 from services.agent_runner.browser_http.app import read_gateway_token
 from services.agent_runner.browser_http.live_labels import LiveChatLabels
 from services.agent_runner.browser_http.server import BrowserListenerConfig, build_browser_listener
+from services.agent_runner.host_deploy import default_run_subprocess, reap_stale_deploy_plists
 
 from ...lifecycle.instance import HeldInstanceLock, take_instance_lock
 from ..provider.host_turn import HOST_HARNESS_ENV_KEYS
@@ -203,7 +204,11 @@ def build_schedule_environment(
 
 
 def _browser_listener(
-    args: _HostArguments, *, home: Path, fallback_token_digest: str
+    args: _HostArguments,
+    *,
+    home: Path,
+    fallback_token_digest: str,
+    commit_sha: str | None = None,
 ) -> BrowserListenerConfig | None:
     if args.browser_port is None:
         return None
@@ -232,11 +237,28 @@ def _browser_listener(
         live_chat_labels=labels,
         tls_cert_file=args.browser_tls_cert_file,
         tls_key_file=args.browser_tls_key_file,
+        commit_sha=commit_sha,
     )
 
 
-def main() -> None:
-    guard_default_logging()
+def _reap_stale_deploys(*, home: Path, user_home: Path, node: str, uid: int) -> None:
+    if sys.platform != "darwin":
+        return
+    try:
+        _ = reap_stale_deploy_plists(
+            host_home=home,
+            user_home=user_home,
+            node=node,
+            uid=uid,
+            run_subprocess=default_run_subprocess,
+        )
+    except Exception:
+        logging.getLogger(__name__).warning(
+            "Failed to reap stale deploy launchd plists", exc_info=True
+        )
+
+
+def _build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Run a MetaHarness Agent Host.")
     _ = parser.add_argument("--home", type=Path, required=True, help="Absolute node home")
     _ = parser.add_argument(
@@ -266,8 +288,13 @@ def main() -> None:
         action="store_true",
         help="Allow DNS-resolved 198.18.0.0/15 TUN fake-IP targets for external MCP webhooks",
     )
+    return parser
+
+
+def main() -> None:
+    guard_default_logging()
     args = _HostArguments()
-    _ = parser.parse_args(namespace=args)
+    _ = _build_arg_parser().parse_args(namespace=args)
     logging.basicConfig(level=logging.INFO)
     home = require_directory(args.home)
     clock = Clock(ClockConfig("UTC", None, message_timestamp_weekday=False), timers=SYSTEM_TIMERS)
@@ -299,8 +326,12 @@ def main() -> None:
     verify_sqlite_version(sqlite3.sqlite_version_info)
     instance = take_instance_lock(home)
     try:
+        image = LoadedCommit.capture()
+        _reap_stale_deploys(home=home, user_home=user_home, node=config.node, uid=os.geteuid())
         token_digest = digest_local_token(read_local_token(config.local_token_file, home=home))
-        browser = _browser_listener(args, home=home, fallback_token_digest=token_digest)
+        browser = _browser_listener(
+            args, home=home, fallback_token_digest=token_digest, commit_sha=image.sha
+        )
         environment = _harness_environment(
             config, user_home, os.environ, projection if managed else None
         )
@@ -324,7 +355,7 @@ def main() -> None:
         os.environ.update(schedule_environment)
         process = HostProcess(
             config,
-            LoadedCommit.capture(),
+            image,
             token_digest,
             environment,
             sys.platform == "darwin",
@@ -346,6 +377,7 @@ def main() -> None:
             ),
             browser=browser,
             user_home=user_home,
+            config_path=args.config.resolve(),
         )
         asyncio.run(_run(instance, process))
     finally:
