@@ -25,7 +25,7 @@
 #   - The child writes stdout/stderr line-buffered onto the pipe (both
 #     streams merge chronologically — same as what running Python in a
 #     terminal shows); the parent drains the pipe into a `StreamingTextIO`
-#     and pushes each new accumulated chunk to redis every 50ms poll
+#     and pushes each new accumulated chunk to the stream every 50ms poll
 #     (frontend streaming). Accumulation is bounded by
 #     `exec_output_accumulation_max_chars`: past it the middle is dropped as
 #     it streams and a `StreamCap` rides the result to the envelope, so a

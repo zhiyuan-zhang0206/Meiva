@@ -4,8 +4,6 @@ import asyncio
 from collections.abc import Callable
 
 from langchain_core.runnables import RunnableConfig
-from psycopg import OperationalError
-from psycopg_pool import PoolTimeout
 
 from agent.checkpoint import CHECKPOINT_INTERVAL_KEY
 from agent.runtime.native.seal import (
@@ -74,8 +72,8 @@ async def request_stalled_native_stop(
     try:
         async with asyncio.timeout(timeout_s):
             request = await stops.claim_stall(turn.turn, timeout_s)
-    except (OperationalError, PoolTimeout, TimeoutError):
-        logger.opt(exception=True).warning("Native stall stop claim could not reach PostgreSQL")
+    except TimeoutError:
+        logger.opt(exception=True).warning("Native stall stop claim timed out")
         return turn.active_stop
     if turn.deliver_stop(request):
         return request

@@ -188,11 +188,6 @@ EVENTS: dict[str, EventSpec] = {
         "an Antigravity input association lacked row proof or its committed state blocked export",
         tier="anomaly",
     ),
-    "runtime_publication_unattributed": telemetry_event(
-        "runtime_publication_unattributed",
-        "visible runtime reply rows held for missing or ambiguous publication attribution",
-        tier="anomaly",
-    ),
     "harness_record_row_unread": telemetry_event(
         "harness_record_row_unread",
         "a row of a harness CLI's record has a kind the reader does not know and is skipped; "

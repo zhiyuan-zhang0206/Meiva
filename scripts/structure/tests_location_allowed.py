@@ -56,14 +56,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "the compaction triggers point at the meiva.self.compact contract in meiva_builtins/commands/compact.md",
     ),
-    "tests/components/meiva/test_migration_baseline.py": (
-        "contract",
-        "asserts the baseline schema and trigger contracts of db/schema.sql and migrations/",
-    ),
-    "tests/components/base/test_agents_meta_spawner.py": (
-        "contract",
-        "asserts the agents_meta spawner-lineage constraints the schema enforces",
-    ),
     "tests/components/base/test_config_lite_table.py": (
         "contract",
         "drift locks of the generated config index, base/host/env/config_lite_table.json, against its generator and the live registry",

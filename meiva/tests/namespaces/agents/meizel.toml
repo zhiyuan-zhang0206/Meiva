@@ -1,2 +1,0 @@
-[uses]
-"test_sdk_coldstart.py" = ["coldstart_probe.py"]
