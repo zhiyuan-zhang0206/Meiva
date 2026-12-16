@@ -1,12 +1,8 @@
 exports = ["bootstrap", "guards"]
 
 [uses]
-"bootstrap/child_main_dispatch.py" = ["guards/start_delivery_handles.py"]
-"bootstrap/test_checkout_guard.py" = ["guards/checkout_guard_child.py"]
 "bootstrap/test_command_runtime.py" = ["guards/command_runtime_child.py"]
 "bootstrap/test_dotenv_boot_launcher_context_cli.py" = ["guards/launcher_context_child.py"]
 "test_main_dispatch.py" = ["bootstrap"]
 "test_main_log_init.py" = ["bootstrap"]
 "test_main_telemetry_exit.py" = ["bootstrap"]
-"test_unit_capability_cli.py" = ["bootstrap"]
-"test_start_gate.py" = ["bootstrap/child_admitted_home.py", "guards/start_refusal_child.py"]

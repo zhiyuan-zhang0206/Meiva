@@ -1,9 +1,6 @@
 """Explicit plugin scaffolding and its isolation from host convergence."""
 
-import inspect
 import subprocess
-from collections.abc import Callable
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -14,11 +11,8 @@ from base.packages.plugins.enable_config import write_local
 from base.packages.plugins.loading.scaffold import ScaffoldFacts
 from base.paths import meiva_home
 from base.paths.tests.homes import point_home
-from base.telemetry import EventPipeline
 from cli.commands.extensions import memory
 from cli.commands.extensions.memory import run_plugin_scaffolds, scaffold_facts
-from cli.commands.lifecycle import converge_host
-from cli.database import OperatorDatabaseFactory
 from cli.database.runtime import CommandRuntime
 from cli.database.tests.cli_tests import operator_database as operator_database
 from cli.database.tests.cli_tests import operator_pipeline as operator_pipeline
@@ -126,56 +120,6 @@ def test_scaffold_execution_stays_fail_fast(*, command_runtime: CommandRuntime) 
         run_plugin_scaffolds(machine=command_runtime.machine, facts=_facts(command_runtime))
 
 
-def test_converge_steps_do_not_scaffold_plugins() -> None:
-    """Changing this back would reintroduce memory-repository Git work to start."""
-    assert "plugin scaffolds" not in {step.name for step in converge_host.CONVERGE_STEPS}
-
-    references = {
-        step.name: inspect.getsource(step.apply)
-        for step in converge_host.CONVERGE_STEPS
-        if "run_plugin_scaffolds" in inspect.getsource(step.apply)
-        or "scaffold" in inspect.getsource(step.apply)
-    }
-    assert references == {}
-
-
-_HOST_INTEGRATION_STEP_NAMES = frozenset(
-    {
-        "health preflight",
-        "otel collector sidecar",
-        "lgtm native backends",
-        "lgtm observability stack",
-        "permissions helper build + sign + load",
-        "cross-machine transfer backend",
-        "github PR capability",
-        "macOS firewall allow list",
-        "Homebrew formula pins",
-        "reap legacy-named sessions",
-        "screen capture availability",
-        "accessibility availability",
-        "health probe cron job",
-        "watchdog probe job",
-        "hold watchdog job",
-    }
-)
-
-
-def _skip_host_integration(_ctx: converge_host.ConvergeCtx) -> None:
-    return
-
-
-def _hermetic_converge_steps() -> tuple[converge_host.ConvergeStep, ...]:
-    # meiva:note
-    # Replace only production steps that reach host services with no-ops so the test runs
-    # the real CONVERGE_STEPS tuple hermetically without touching host-wide infrastructure.
-    return tuple(
-        replace(step, apply=_skip_host_integration)
-        if step.name in _HOST_INTEGRATION_STEP_NAMES
-        else step
-        for step in converge_host.CONVERGE_STEPS
-    )
-
-
 def _install_memory_plugin() -> None:
     write_local({"plugins": {"meiva_memory": {"enabled": True}}}, home=meiva_home())
 
@@ -196,35 +140,6 @@ def _make_dirty_memory_repo(pool: Path, branch: str) -> None:
     subprocess.run(["git", "-C", str(pool), "commit", "-qm", "seed"], check=True)  # noqa: S603
     tracked.write_text("dirty\n", encoding="utf-8")
     (pool / "untracked.md").write_text("untracked\n", encoding="utf-8")
-
-
-def test_converge_ignores_a_dirty_wrong_branch_memory_pool(
-    tmp_path: Path,
-    operator_database: OperatorDatabaseFactory,
-    operator_pipeline: Callable[[], EventPipeline],
-    *,
-    command_runtime: CommandRuntime,
-) -> None:
-    """Converge must not invoke Git in runtime memory paths, even when poisoned."""
-    _install_memory_plugin()
-    command_runtime.machine.set(role="agent-runner", name="test-runner")
-    memory_pool = paths.vault_dir(home=paths.meiva_home())
-    _make_dirty_memory_repo(memory_pool, "main")
-
-    converge_host.converge_host(
-        tmp_path / "repo",
-        frozenset({"agent-runner"}),
-        steps=_hermetic_converge_steps(),
-        services=frozenset(),
-        database_factory=operator_database,
-        producer=operator_pipeline,
-        command=command_runtime,
-    )
-
-    assert (memory_pool / "tracked.md").read_text(encoding="utf-8") == "dirty\n"
-    assert (memory_pool / "untracked.md").read_text(encoding="utf-8") == "untracked\n"
-    assert not (memory_pool / "memory" / "MEMORY.md").exists()
-    assert not (memory_pool / ".githooks").exists()
 
 
 def test_memory_init_returns_a_clean_error_for_the_wrong_branch_guard(

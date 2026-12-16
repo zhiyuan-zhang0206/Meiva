@@ -1,4 +1,4 @@
-"""`meiva config` + `meiva presets` + `meiva schedules` — gateway-API management verbs.
+"""`meiva schedules` — gateway-API schedule management verbs.
 
 Builders plus their `_h_*` handlers; `_add_script_args` is the shared
 `--script` / `--script-file` pair used by `schedules create` and `update`.
@@ -24,30 +24,6 @@ class _ScheduleUpdateFields:
     machine: str | None
     enable: bool
     disable: bool
-
-
-def _h_config_audit(args: argparse.Namespace) -> int:
-    from cli.commands.management.config import h_config_audit
-
-    return h_config_audit(args)
-
-
-def _h_config_get(args: argparse.Namespace) -> int:
-    from cli.commands.management.config import h_config_get
-
-    return h_config_get(args)
-
-
-def _h_config_set(args: argparse.Namespace) -> int:
-    from cli.commands.management.config import h_config_set
-
-    return h_config_set(args)
-
-
-def _h_config_unset(args: argparse.Namespace) -> int:
-    from cli.commands.management.config import h_config_unset
-
-    return h_config_unset(args)
 
 
 def _h_schedules_ls(args: argparse.Namespace) -> int:
@@ -144,49 +120,6 @@ def _h_schedules_verify(args: argparse.Namespace) -> int:
     from cli.commands.management.schedules_verify import h_schedules_verify
 
     return h_schedules_verify(args)
-
-
-def add_config_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    # `meiva config` — read / set / unset cluster + host config via the gateway. The
-    # handlers defer the cli.commands.management.config import (which loads Settings) so
-    # `meiva --help` builds the parser without a configured .env.
-    config_p = sub.add_parser(
-        "config",
-        help="read/set/unset cluster + host config (writes the gateway/host .env via the gateway)",
-    )
-    config_sub = config_p.add_subparsers(dest="config_cmd", required=True)
-
-    get_p = config_sub.add_parser("get", help="print all config fields, or one field's value")
-    get_p.add_argument("key", nargs="?", default=None, help="env-var or field name (optional)")
-    get_p.add_argument("--machine", default=None, help="target agent-runner (host fields)")
-    get_p.add_argument("--local", action="store_true", help="read this unit's .env directly")
-    get_p.set_defaults(func=_h_config_get)
-
-    set_p = config_sub.add_parser("set", help="set one or more KEY=VALUE config fields")
-    set_p.add_argument(
-        "assignments", nargs="+", metavar="KEY=VALUE", help="e.g. DEEPSEEK_API_KEY=sk-..."
-    )
-    set_p.add_argument("--machine", default=None, help="target agent-runner (host fields)")
-    set_p.add_argument("--local", action="store_true", help="edit this unit's .env directly")
-    set_p.set_defaults(func=_h_config_set)
-
-    unset_p = config_sub.add_parser(
-        "unset", help="revert one or more fields to their default (drop from .env)"
-    )
-    unset_p.add_argument("keys", nargs="+", help="env-var or field name(s)")
-    unset_p.add_argument("--machine", default=None, help="target agent-runner (host fields)")
-    unset_p.add_argument("--local", action="store_true", help="edit this unit's .env directly")
-    unset_p.set_defaults(func=_h_config_unset)
-
-    audit_p = config_sub.add_parser("audit", help="print the .env write audit trail (newest first)")
-    # an earlier task cli-default inventory: display bound — the audit view is
-    # recent-first, and a larger value only widens the printed list.
-    audit_p.add_argument("--last", type=int, default=20, help="how many records to show (1..200)")
-    audit_p.add_argument("--key", default=None, help="only records touching this .env alias")
-    audit_p.add_argument(
-        "--machine", default=None, help="fetch through the gateway: a machine name or 'all'"
-    )
-    audit_p.set_defaults(func=_h_config_audit)
 
 
 def _add_create_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:

@@ -221,7 +221,7 @@ class TestConsumptionMatrixDeclarations:
         from base.host.env.registry import health_port_env_aliases
 
         aliases = health_port_env_aliases()
-        assert set(aliases) == {"memory_indexer", "ops", "agent_host"}
+        assert set(aliases) == {"memory_indexer", "agent_host"}
         meta = _fields()
         for svc, alias in aliases.items():
             assert meta[f"{svc}_health_port"]["alias"] == alias

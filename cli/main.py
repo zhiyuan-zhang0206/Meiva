@@ -20,36 +20,28 @@ from __future__ import annotations
 
 import argparse
 import os
-import subprocess
 import sys
 from collections.abc import Callable, MutableMapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, TextIO
+from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
 from base.host.boundary.options import options
 from base.host.env.bootstrap import BootstrapFetchError
-from base.native_process.os_platform import (
-    LockTimeoutError,
-    ensure_line_buffered_stdio,
-)
+from base.native_process.os_platform import ensure_line_buffered_stdio
 
 # Only the settings-free parser composition entry is imported here. Domain
 # adapters lazy-import runtime commands when their bound handler is dispatched.
 from cli import parsers
 from cli.startup.entry_plan import (
     LITE_VERBS,
-    needs_stop_probe,
-    needs_transport_key,
     normalize_profile_env,
     select_lite_api_token,
-    stops_local_collector,
     uses_lite_config,
 )
-from cli.startup.log_sinks import pre_dispatch_log_sink
 from cli.startup.settings_failure import settings_failure_text
 
 if TYPE_CHECKING:
@@ -59,8 +51,6 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ProducerFactory",
-    "bind_entry_facts",
-    "bind_init_inputs",
     "deliver_lite_api_token",
     "dispatch_command",
     "dispatch_parsed",
@@ -120,130 +110,9 @@ def normalize_process_profile() -> None:
 def opt_into_lite_config(
     args_in: Sequence[str], *, environ: MutableMapping[str, str], home: Path
 ) -> None:
-    from cli.preflight import unit_already_stopped
-
-    stopped = unit_already_stopped(home) if needs_stop_probe(args_in) else False
-    if uses_lite_config(args_in, unit_stopped=stopped):
+    if uses_lite_config(args_in):
         environ.setdefault("MEIVA_CONFIG_FETCH", "skip")
         deliver_lite_api_token(environ, home=home)
-
-
-@dataclass(frozen=True)
-class _InitArguments:
-    config_file: str | None
-    ssl_cert_file: str | None
-    transport_key: str
-
-
-# meiva:note
-# Hand `meiva init` the host facts of its caller, the process facts beyond its site.
-#
-# Init reads none of them itself: the caller's tool directories, which ports of the
-# fixed table something already holds, the names this host answers to, the instant and the
-# secrets a new home is born with, and the transport key of a database-capability bundle
-# (`args.transport_key`, taken out of the environment by `_take_transport_key`). A
-# `--ssl-cert-file` is pinned into the process before dispatch because the gateway join that
-# follows dials with it.
-def bind_init_inputs(args: argparse.Namespace) -> None:
-    import random
-    import secrets
-    from datetime import UTC, datetime
-
-    from base import cluster
-    from cli.startup.service_path import BirthFacts, CallerHost
-    from services.backup.artifact import passphrase
-
-    init = options(args, _InitArguments)
-    table = cluster.new_home_ports()
-    args.caller_host = CallerHost(
-        service_path=os.environ.get("MEIVA_SERVICE_PATH"),
-        path=os.environ.get("PATH", ""),
-        virtual_env=os.environ.get("VIRTUAL_ENV"),
-        prefix_venv=sys.prefix if sys.prefix != sys.base_prefix else None,
-        occupied_ports=frozenset(
-            port for port in table.values() if isinstance(port, int) and not cluster.port_free(port)
-        ),
-        local_names=_local_names() if init.config_file is not None else frozenset(),
-        birth=BirthFacts(
-            now=datetime.now(UTC),
-            cluster_secret=secrets.token_urlsafe(32),
-            redis_admin_password=secrets.token_urlsafe(32),
-            redis_password=secrets.token_urlsafe(32),
-            backup_passphrase=passphrase.mint(random.SystemRandom()),
-        ),
-        transport_key=init.transport_key,
-        user_home=Path.home(),
-    )
-    if init.ssl_cert_file is not None:
-        os.environ["SSL_CERT_FILE"] = init.ssl_cert_file
-
-
-# meiva:note
-# The host names and interface addresses by which this host is known, in lowercase. Only a
-# first-start config file can name a remote data plane that must not be this host, so only an
-# init that carries one pays for the lookup.
-def _local_names() -> frozenset[str]:
-    import socket
-
-    import psutil
-
-    names = {socket.gethostname().lower(), socket.getfqdn().lower()}
-    for addresses in psutil.net_if_addrs().values():
-        names.update(a.address.split("%", 1)[0].lower() for a in addresses)
-    return frozenset(names)
-
-
-# meiva:note
-# Take the transport key of a database-capability bundle out of the environment, the one place
-# either verb that carries a bundle (`meiva init` and `meiva cluster db-authority install-unit`)
-# reads it.
-#
-# The key leaves the process environment before any step runs, so no child process any of those
-# steps spawns inherits it; the verb receives it as `args.transport_key`. Every other verb
-# leaves the variable alone.
-def _take_transport_key(args_in: Sequence[str]) -> str | None:
-    if not needs_transport_key(args_in):
-        return None
-    from base.host.db_authority.unit import CAPABILITY_KEY_ENV
-
-    return os.environ.pop(CAPABILITY_KEY_ENV, "")
-
-
-# meiva:note
-# Hand the verb what only the process entry can read: the site `init` and `start` act on (the
-# home and the checkout whose CLI runs) and the transport key of a capability bundle.
-def bind_entry_facts(
-    args: argparse.Namespace, args_in: Sequence[str], *, home: Path, checkout: Path
-) -> None:
-    transport_key = _take_transport_key(args_in)
-    if transport_key is not None:
-        args.transport_key = transport_key
-    verb = tuple(args_in[:1])
-    if verb == ("init",):
-        from cli.start_runtime import HomeSite
-
-        args.site = HomeSite(home, checkout)
-    elif verb == ("start",):
-        from cli.start_runtime import HomeSite
-
-        args.site = HomeSite(
-            home,
-            checkout,
-            pid=os.getpid(),
-            started_at=datetime.now(UTC).isoformat(),
-        )
-
-
-# meiva:note
-# The new web login password, read where the operator's terminal is: typed twice at a no-echo
-# prompt, or the first line of `stdin`. The process entry owns both, so `meiva auth set-password`
-# receives the string as `args.password`; it never travels in argv.
-def read_new_password(*, prompt: bool, stdin: TextIO) -> str:
-    import getpass
-
-    from cli.startup.password_input import read_password_from_prompt, read_password_from_stdin
-
-    return read_password_from_prompt(getpass.getpass) if prompt else read_password_from_stdin(stdin)
 
 
 # meiva:note
@@ -289,20 +158,12 @@ def deliver_lite_api_token(environ: MutableMapping[str, str], *, home: Path) -> 
 
 
 # meiva:note
-# Parse `args_in` into an `argparse.Namespace` with its `retained_children` list bound.
-def parse_command_args(
-    args_in: list[str],
-    *,
-    retained_children: list[subprocess.Popen[bytes]] | None = None,
-) -> argparse.Namespace:
-    return parsers.parse_args(
-        args_in, retained_children=[] if retained_children is None else retained_children
-    )
+# Parse `args_in` into an `argparse.Namespace`.
+def parse_command_args(args_in: list[str]) -> argparse.Namespace:
+    return parsers.parse_args(args_in)
 
 
-def _node_command_args(
-    argv: list[str], retained_children: list[subprocess.Popen[bytes]] | None
-) -> argparse.Namespace | None:
+def _node_command_args(argv: list[str]) -> argparse.Namespace | None:
     if not argv or argv[0] != "agents":
         return None
     try:
@@ -315,14 +176,9 @@ def _node_command_args(
     from uuid import uuid4
 
     node_argv, token = connection
-    args = parsers.parse_args(node_argv, retained_children=retained_children, node_token_file=token)
+    args = parsers.parse_args(node_argv, node_token_file=token)
     args.node_operation_id = uuid4() if getattr(args, "new_operation", False) else None
     return args
-
-
-@dataclass(frozen=True)
-class _PasswordChoice:
-    prompt: bool
 
 
 @dataclass(frozen=True)
@@ -338,66 +194,36 @@ def _invoke(args: argparse.Namespace) -> int:
 
 
 # meiva:note
-# Build the invocation's runtime and bind the clock it just built for this command.
-#
-# A verb that writes its audit row on a host that runs no daemon — `meiva config set` — binds no
-# event pipeline and no process label, but the row it writes states the instant it was written at:
-# the event it stages for that row is stamped with this clock, then dropped with the one line that
-# says this process has nowhere to send it.
-def _invocation_runtime(home: Path, *, suppress_local_otlp: bool) -> CommandRuntime:
+# Build the invocation's runtime and bind the clock it just built for this command, so every event
+# the command stages is stamped on the same time source as the rest of what it stamps.
+def _invocation_runtime(home: Path) -> CommandRuntime:
     from base import telemetry
     from cli.database.runtime import CommandRuntime
 
-    command = CommandRuntime.create(home, suppress_local_otlp=suppress_local_otlp)
+    command = CommandRuntime.create(home)
     telemetry.bind_process_clock(command.clock.now)
     return command
 
 
 # meiva:note
-# Execute an already-parsed CLI namespace against an explicit `declared` home and `checkout`.
+# Execute an already-parsed CLI namespace against an explicit `declared` home.
 def dispatch_parsed(
     args: argparse.Namespace,
-    args_in: Sequence[str],
     *,
     declared: Path,
-    checkout: Path,
     producer_factory: ProducerFactory,
     open_database: OpenDatabase,
 ) -> int:
     home = declared.resolve()
-    bind_entry_facts(args, args_in, home=home, checkout=checkout)
-    if tuple(args_in[:2]) == ("auth", "set-password"):
-        from cli.startup.password_input import PasswordInputError
-
-        try:
-            args.password = read_new_password(
-                prompt=options(args, _PasswordChoice).prompt, stdin=sys.stdin
-            )
-        except PasswordInputError as exc:
-            print(f"meiva auth set-password: {exc}; nothing was changed", file=sys.stderr)
-            return 1
-    if tuple(args_in[:1]) == ("init",):
-        bind_init_inputs(args)
-        return _invoke(args)
-    if tuple(args_in[:1]) == ("start",):
-        from cli.start_identity import require_initialized
-        from cli.start_runtime import site_of
-
-        try:
-            require_initialized(site_of(args).home)
-        except (ValueError, TypeError, RuntimeError, OSError) as exc:
-            print(f"meiva start: {exc}", file=sys.stderr)
-            return 1
     from base.cluster.machine import MachineRoleInvalid
     from base.paths.private_dir import ensure_private_dir
     from cli.database import operator_database_factory
-    from cli.database.lifecycle_audit import AuditUnavailableError
 
     # meiva:note
     # The one place the operator's home is created (owner-only, a symlinked home refused); the
     # runtime built next only holds the path.
     ensure_private_dir(declared)
-    command = _invocation_runtime(home, suppress_local_otlp=stops_local_collector(args_in))
+    command = _invocation_runtime(home)
     args.runtime = command
     database_factory = operator_database_factory(
         local_host=command.machine.host,
@@ -408,22 +234,7 @@ def dispatch_parsed(
     producer = producer_factory(command.machine, command.home, command)
     args.producer = producer
     try:
-        sink = pre_dispatch_log_sink(args_in)
-        if sink is not None:
-            producer.initialize_logging(sink)
         return _invoke(args)
-    except LockTimeoutError as exc:
-        print(
-            f"meiva: another local lifecycle operation is active; retry after it finishes: {exc}",
-            file=sys.stderr,
-        )
-        return 1
-    except AuditUnavailableError as exc:
-        # meiva:note
-        # The refusal happens before the command body ran: an unattributable lifecycle command
-        # could change the host with no row naming who asked for it.
-        print(f"✗ meiva: {exc}", file=sys.stderr)
-        return 1
     except ValidationError as exc:
         return print_settings_load_failure(exc)
     except (BootstrapFetchError, MachineRoleInvalid) as exc:
@@ -442,26 +253,16 @@ def dispatch_parsed(
         producer.close_command(primary=sys.exception())
 
 
-def main(
-    argv: list[str],
-    *,
-    retained_children: list[subprocess.Popen[bytes]] | None = None,
-) -> int:
+def main(argv: list[str]) -> int:
     """Run one command with the operator event pipeline as its telemetry producer."""
-    node_args = _node_command_args(argv, retained_children)
+    node_args = _node_command_args(argv)
     if node_args is not None:
         return _invoke(node_args)
 
-    from base.deploy import start_trace
-
-    start_trace.begin(
-        enabled=start_trace.requested(os.environ), pid=os.getpid(), now=datetime.now(UTC)
-    )
     from cli.database import open_operator_database
 
     return run_command(
         argv,
-        retained_children=retained_children,
         producer_factory=operator_producer,
         open_database=open_operator_database,
     )
@@ -496,7 +297,6 @@ def operator_producer(
 def run_command(
     argv: list[str],
     *,
-    retained_children: list[subprocess.Popen[bytes]] | None,
     producer_factory: ProducerFactory,
     open_database: OpenDatabase,
 ) -> int:
@@ -505,7 +305,6 @@ def run_command(
     return recording_exit(
         lambda: dispatch_command(
             argv,
-            retained_children=retained_children,
             producer_factory=producer_factory,
             open_database=open_database,
         ),
@@ -521,7 +320,6 @@ def run_command(
 def dispatch_command(
     argv: list[str],
     *,
-    retained_children: list[subprocess.Popen[bytes]] | None,
     producer_factory: ProducerFactory,
     open_database: OpenDatabase,
 ) -> int:
@@ -530,27 +328,24 @@ def dispatch_command(
     # session) streams its own progress in real time instead of block-buffering it to the end of
     # the log, out of order against its children's unbuffered output.
     ensure_line_buffered_stdio()
-    node_args = _node_command_args(argv, retained_children)
+    node_args = _node_command_args(argv)
     if node_args is not None:
         return _invoke(node_args)
     normalize_process_profile()
     # meiva:note
     # The home this command acts on is read here, once, before anything else. `declared` is the
     # path as the environment spells it (a symlinked home is refused when it is created); `home`
-    # is the resolved path every later owner (the checkout gate, the lite-config opt-in, the
-    # init/start site, the command runtime, the producer) is handed.
+    # is the resolved path every later owner (the lite-config opt-in, the command runtime, the
+    # producer) is handed.
     from base.paths.home import resolve_meiva_home
 
     declared = resolve_meiva_home()
-    checkout = Path(__file__).resolve().parents[1]
     if argv and argv[0] in _LITE_VERBS:
         opt_into_lite_config(argv, environ=os.environ, home=declared)
-    args = parse_command_args(argv, retained_children=retained_children)
+    args = parse_command_args(argv)
     return dispatch_parsed(
         args,
-        argv,
         declared=declared,
-        checkout=checkout,
         producer_factory=producer_factory,
         open_database=open_database,
     )

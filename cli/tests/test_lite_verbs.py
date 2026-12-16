@@ -9,8 +9,7 @@ from base.cluster.machine import GatewayAccess, GatewayApiTokenMissing, gateway_
 from base.host.db_authority import unit
 from base.host.net.auth import delivered_token
 from base.host.private_storage import write_private_bytes
-from base.native_process.root_control import instance_lock
-from base.paths import repo_root, root_run_dir
+from base.paths import repo_root
 from cli import main as cli_main
 
 _EXPLICIT_BEARER = "explicit-operator-api-bearer-00000001"
@@ -50,32 +49,8 @@ def _install_runner_capability(home: Path, *, token: str) -> None:
     )
 
 
-def test_restart_is_not_settings_lite(tmp_path: Path) -> None:
-    assert _dispatched_fetch_env(["restart"], home=tmp_path) is None
-
-
-def test_stop_of_a_running_root_requires_cluster_config(tmp_path: Path) -> None:
-    lock = instance_lock.acquire_instance_lock(root_run_dir(tmp_path))
-    try:
-        assert _dispatched_fetch_env(["stop"], home=tmp_path) is None
-    finally:
-        instance_lock.release_instance_lock(lock)
-
-
-def test_force_stop_stays_settings_lite(tmp_path: Path) -> None:
-    assert _dispatched_fetch_env(["stop", "--force"], home=tmp_path) == "skip"
-
-
-def test_stop_with_no_running_root_stays_settings_lite(tmp_path: Path) -> None:
-    assert _dispatched_fetch_env(["stop"], home=tmp_path) == "skip"
-
-
 def test_pty_stays_settings_lite(tmp_path: Path) -> None:
     assert _dispatched_fetch_env(["pty", "status"], home=tmp_path) == "skip"
-
-
-def test_status_stays_settings_lite(tmp_path: Path) -> None:
-    assert _dispatched_fetch_env(["status"], home=tmp_path) == "skip"
 
 
 @pytest.mark.parametrize(

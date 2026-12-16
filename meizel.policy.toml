@@ -95,7 +95,6 @@ plugin-mechanism-files = "reasons"
 "base/db/protocols.py" = "_DynamicView is the structural type of the configuration view, which answers any slice name by forwarding to the live settings (base/config/_lite.py); a declaration with no body"
 "base/lm/factory.py" = "resolves the 'module:factory_name' reference in MEIVA_LLM_OVERRIDE; the attribute name is operator input"
 "base/packages/plugins/loading/plugin_loader.py" = "binds a plugin submodule as an attribute of its parent package after a by-path load, as the import system does; the names are the plugin's own module names"
-"cli/commands/lifecycle/stop/restart.py" = "a tee wrapper around a text stream that forwards every other attribute to the stream it wraps"
 "cli/commands/management/schedule_verify_checks.py" = "resolves the callee chains a user-written schedule script names against the live SDK namespace; the names are the script author's"
 "meiva/__init__.py" = "the meiva package hook serves the settings constants and the names plugins contribute; the plugin names are known only after the plugins load, and a missing name triggers that load"
 "meiva/mcps/__init__.py" = "meiva.mcps.<server> returns a proxy for a configured MCP server; the server names come from the operator's MCP configuration"
@@ -415,7 +414,6 @@ bootstrap-mirror-owners = ["base/host/env/bootstrap.py"]
 "base/cluster/dataplane/pg_stall_watchdog.py" = "probes the throwaway Postgres base/cluster/dataplane/pg_tools.py started, under the same home-free constraint"
 "base/cluster/dataplane/pg_tools.py" = "provisions the throwaway Postgres it just started; run config-free by scripts/ci/migration_smoke.py"
 "base/host/db_authority/unit.py" = "probes an installed unit capability's own runner login at the served endpoint, the credential under test"
-"cli/commands/data_plane/cluster_instance.py" = "proves the running postmaster demands a password by dialing a role that cannot exist, with no credential"
 
 [single-owner.sqlite-connect]
 "base/lm/usage/receipt.py" = "legacy usage receipt spool owns its separate file and lock until authority storage cutover"
@@ -455,7 +453,6 @@ rule-inputs = [
 "MEIVA_TELEMETRY_OTLP_CHILD_DEFER_MAX_AGE_S" = "read live by agent/execution/child.py (the delivery plan is parsed in base/telemetry/delivery/defer_plan.py)"
 
 [no-os-environ.files]
-"cli/tests/bootstrap/test_start_identity.py" = "Exercises the settings-free birth boundary; environment is the actual input before Settings exists."
 "tests/components/cli/test_start_repo_guard.py" = "Verifies checkout/home routing before Settings can be constructed."
 
 # turn-scoped-config (scripts.rules.state.turn_scoped_config): files that read per-agent fields off the

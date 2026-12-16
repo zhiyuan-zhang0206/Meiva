@@ -1,7 +1,0 @@
-exports = ["context_inputs.py"]
-
-[uses]
-"conftest.py" = ["context_inputs.py"]
-"test_converge_browser.py" = ["context_inputs.py"]
-"test_converge_helper_steps.py" = ["context_inputs.py"]
-"test_converge_transfer_backend.py" = ["context_inputs.py"]

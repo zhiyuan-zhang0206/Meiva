@@ -42,7 +42,7 @@ def main(name: str) -> None:
         },
         home=meiva_home(),
     )
-    args = parsers.parse_args(["plugins", "inspect", name], retained_children=[])
+    args = parsers.parse_args(["plugins", "inspect", name])
     args.runtime = CommandRuntime.create(paths.meiva_home())
     rc = args.func(args)
     current = installed()

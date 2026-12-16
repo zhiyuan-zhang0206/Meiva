@@ -12,10 +12,9 @@ from base.host.db_authority.model import GenerationSecret
 def seed_active_generation(home: Path) -> GenerationSecret:
     """Record an active write generation in `home`'s private ledger, no database.
 
-    The same ledger, pending mint and activation `meiva start` performs at birth, minus
-    the catalog roles (their proof is on real PostgreSQL in
-    tests/components/lifecycle/db_authority/). Returns the generation's secret record,
-    whose `.api` carries the gateway and runner machine API tokens.
+    The same ledger, pending mint and activation the retired `meiva start` performed at
+    birth, minus the catalog roles. Returns the generation's secret record, whose `.api`
+    carries the gateway and runner machine API tokens.
     """
     from base.host.db_authority.ledger import activate, begin_mint, create_ledger, read_secret
     from base.host.db_authority.model import GATEWAY_GROUP, RUNNER_GROUP, Groups, VerifiedGeneration

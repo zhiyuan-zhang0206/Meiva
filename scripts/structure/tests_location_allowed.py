@@ -64,10 +64,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "asserts the agents_meta spawner-lineage constraints the schema enforces",
     ),
-    "tests/components/base/test_bare_meiva_contract.py": (
-        "contract",
-        "the host converge step wires the bare meiva launcher script, scripts/meiva-launcher.sh",
-    ),
     "tests/components/base/test_config_lite_table.py": (
         "contract",
         "drift locks of the generated config index, base/host/env/config_lite_table.json, against its generator and the live registry",
@@ -191,10 +187,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
     "tests/integration/test_impersonation_audit_root_inventory.py": (
         "contract",
         "scans every production module for audit-construction roots against a classified inventory",
-    ),
-    "tests/components/lifecycle/db_authority/test_api_tokens.py": (
-        "integration",
-        "the machine API token acceptance matrix across the cli, the gateway and unit capabilities: spans base, cli, gateway, no one of which may import all the others",
     ),
     "tests/components/plugins/test_grafana_dashboard_render.py": (
         "contract",

@@ -19,9 +19,9 @@ import pytest
 
 from base.host.net.tests.local_http import closed_port_url
 from cli import parsers as _parsers
-from cli.commands.cluster.tests.gateway_server import SECRET, Reply, access_to, serving
 from cli.commands.extensions.memory import cmd_memory_refresh, cmd_memory_search
 from cli.commands.extensions.parsers import mcp as _mcp
+from cli.commands.observability.tests.gateway_server import SECRET, Reply, access_to, serving
 from cli.database.runtime import CommandRuntime
 from cli.database.tests.command_inputs import command_runtime as command_runtime
 

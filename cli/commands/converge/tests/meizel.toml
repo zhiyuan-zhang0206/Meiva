@@ -1,4 +1,1 @@
 exports = ["external_skills.py"]
-
-[uses]
-"test_packages_job_converge.py" = ["child_packages_job_gate.py"]

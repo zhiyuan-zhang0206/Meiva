@@ -1,18 +1,9 @@
-exports = ["firewall.py", "firewall_command.py", "frontend_env.py", "harness_clis.py", "health_preflight.py", "incomplete.py", "os_jobs.py", "ownership_preflight.py", "plans", "rendered_file.py", "runner.py", "spec.py", "steps.py", "telemetry_token.py", "tests", "walg_retirement.py"]
+exports = ["firewall.py", "firewall_command.py", "plans", "rendered_file.py", "spec.py", "tests"]
 
 [uses]
-"runner.py" = ["incomplete.py", "plans", "spec.py"]
 "firewall.py" = ["plans", "spec.py"]
 "firewall_command.py" = ["firewall.py", "plans"]
-"frontend_env.py" = ["spec.py"]
-"harness_clis.py" = ["spec.py"]
-"health_preflight.py" = ["spec.py"]
-"os_jobs.py" = ["spec.py"]
-"ownership_preflight.py" = ["plans", "spec.py"]
-"steps.py" = ["plans", "spec.py"]
-"telemetry_token.py" = ["spec.py"]
-"tests" = ["harness_clis.py", "health_preflight.py", "os_jobs.py", "plans", "rendered_file.py", "spec.py", "steps.py", "telemetry_token.py"]
-"walg_retirement.py" = ["plans", "spec.py"]
+"tests" = ["plans", "rendered_file.py", "spec.py"]
 
 [purity]
 "__init__.py" = "strict"

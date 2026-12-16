@@ -61,11 +61,6 @@ class ServiceHealthPortFields:
     memory_indexer_health_port: int | None = health_port_field(
         "memory_indexer", title="Memory indexer health port"
     )
-    # The ops daemon is the agent-runner's inbound port the gateway dials to run
-    # cluster ops; the runner registers the resulting URL itself.
-    ops_health_port: int | None = health_port_field(
-        "ops", capability="agent-runner", title="Operations service health port"
-    )
     # `writable`: the one official repair surface for a hosted-runner port that
     # collides on a mirrored localhost namespace (`.env` hand-edits were the only
     # fix during the 8114 incident). Host scope stays

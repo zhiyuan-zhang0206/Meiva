@@ -1,7 +1,0 @@
-exports = ["events.py", "metrics.py", "tests"]
-
-[uses]
-"tests" = ["events.py", "metrics.py"]
-
-[purity]
-"__init__.py" = "strict"
