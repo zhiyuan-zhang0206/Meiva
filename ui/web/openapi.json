@@ -2736,6 +2736,77 @@
         "title": "HarnessModelOption",
         "type": "object"
       },
+      "HostAttentionSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "switches": {
+            "minimum": 0,
+            "title": "Switches",
+            "type": "integer"
+          },
+          "looks": {
+            "minimum": 0,
+            "title": "Looks",
+            "type": "integer"
+          },
+          "glances": {
+            "minimum": 0,
+            "title": "Glances",
+            "type": "integer"
+          },
+          "looks_without_message": {
+            "minimum": 0,
+            "title": "Looks Without Message",
+            "type": "integer"
+          },
+          "focused_seconds": {
+            "minimum": 0,
+            "title": "Focused Seconds",
+            "type": "number"
+          },
+          "mean_look_seconds": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Look Seconds"
+          },
+          "quiet_seconds": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quiet Seconds"
+          },
+          "messages": {
+            "minimum": 0,
+            "title": "Messages",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "switches",
+          "looks",
+          "glances",
+          "looks_without_message",
+          "focused_seconds",
+          "mean_look_seconds",
+          "quiet_seconds",
+          "messages"
+        ],
+        "title": "HostAttentionSummary",
+        "type": "object"
+      },
       "HostScheduleEntry": {
         "additionalProperties": false,
         "properties": {
@@ -3691,6 +3762,16 @@
               }
             ],
             "title": "Google Cost Usd"
+          },
+          "attention": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HostAttentionSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [

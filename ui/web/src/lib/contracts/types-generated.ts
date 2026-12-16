@@ -407,6 +407,16 @@ export interface components {
             reasoning_effort_options?: string[];
             reasoning_effort_default?: string | null;
         };
+        HostAttentionSummary: {
+            switches: number;
+            looks: number;
+            glances: number;
+            looks_without_message: number;
+            focused_seconds: number;
+            mean_look_seconds: number | null;
+            quiet_seconds: number | null;
+            messages: number;
+        };
         HostScheduleEntry: {
             schedule_key: string;
             host: string;
@@ -550,6 +560,7 @@ export interface components {
             openai_cost_usd?: number | null;
             anthropic_cost_usd?: number | null;
             google_cost_usd?: number | null;
+            attention?: components["schemas"]["HostAttentionSummary"] | null;
         };
         LiveNodeID: string;
         LiveOperations: {
