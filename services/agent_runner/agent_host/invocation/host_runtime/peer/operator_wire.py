@@ -13,7 +13,7 @@ from base.cluster.authority.peer_contract.trust import (
     check_signature,
 )
 
-OPERATOR_PEER_PATH = "/owner-local/operator-peer"
+OPERATOR_PEER_PATH = "/host-local/operator-peer"
 MAX_OPERATOR_REQUEST = 64 << 10
 MAX_OPERATOR_REPLY = 8 << 20
 
@@ -211,7 +211,7 @@ def permits_operator_payload(
     grant: OperatorPeerGrant, action: OperatorAction, values: dict[str, JsonValue]
 ) -> bool:
     if action == "workspace_files" and (source := values.get("source_item_id")) is not None:
-        if isinstance(source, str) and source.startswith(("owner-doc:", "host-doc:")):
+        if isinstance(source, str) and source.startswith("host-doc:"):
             return "workspace_document" in grant.actions
         return "timeline" in grant.actions
     return (

@@ -347,7 +347,7 @@ def _browser_client(bridge: HostExternalMcpBridge) -> httpx.AsyncClient:
     route_map = local_operator_routes(local_routes, None, None)
 
     async def call_host(path: str, payload: dict[str, object]) -> Response:
-        handler = route_map[("POST", f"/owner-local/{path}")]
+        handler = route_map[("POST", f"/host-local/{path}")]
         status, body_bytes, ctype = await handler(json.dumps(payload).encode())
         return Response(content=body_bytes, status_code=status, media_type=ctype)
 

@@ -31,15 +31,15 @@ from base.daemon.schedules.host_read_store import (
 )
 from base.daemon.schedules.occurrence import CustodyGate, OccurrenceKey
 
-HOST_SCHEDULES_LIST_PATH = "/owner-local/host-schedules"
-HOST_SCHEDULES_ITEM_PATH = "/owner-local/host-schedules/item"
-HOST_SCHEDULES_START_PATH = "/owner-local/host-schedules/start"
-HOST_SCHEDULES_STOP_PATH = "/owner-local/host-schedules/stop"
-HOST_SCHEDULES_RUN_NOW_PATH = "/owner-local/host-schedules/run-now"
-HOST_SCHEDULES_DELETE_PATH = "/owner-local/host-schedules/delete"
-HOST_SCHEDULES_RUNS_PATH = "/owner-local/host-schedules/runs"
-HOST_SCHEDULES_LOGS_PATH = "/owner-local/host-schedules/logs"
-HOST_SCHEDULES_PEER_PATH = "/owner-local/host-schedules-peer"
+HOST_SCHEDULES_LIST_PATH = "/host-local/host-schedules"
+HOST_SCHEDULES_ITEM_PATH = "/host-local/host-schedules/item"
+HOST_SCHEDULES_START_PATH = "/host-local/host-schedules/start"
+HOST_SCHEDULES_STOP_PATH = "/host-local/host-schedules/stop"
+HOST_SCHEDULES_RUN_NOW_PATH = "/host-local/host-schedules/run-now"
+HOST_SCHEDULES_DELETE_PATH = "/host-local/host-schedules/delete"
+HOST_SCHEDULES_RUNS_PATH = "/host-local/host-schedules/runs"
+HOST_SCHEDULES_LOGS_PATH = "/host-local/host-schedules/logs"
+HOST_SCHEDULES_PEER_PATH = "/host-local/host-schedules-peer"
 
 JSON_MEDIA = "application/json"
 _LOG_TAIL_MAX_BYTES = 512 * 1024

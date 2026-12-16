@@ -19,20 +19,16 @@ from base.api_contracts.status import (
 from base.cluster.authority.peer_contract.trust import ClusterTrust, PeerContractError
 from base.daemon.health import RouteHandler
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
-from services.agent_runner.agent_host.invocation.host_boot import (
-    route_path_aliases,
-    with_host_local_aliases,
-)
 
 from ..config import NodeConfig
 from .listener import PeerRoute
 from .subscription_balances import LocalSubscriptionBalances
 
-OWNER_STATUS_PATH = "/owner-local/status"
-OWNER_STATUS_PEER_PATH = "/owner-local/status-peer"
-OWNER_BALANCES_PATH = "/owner-local/balances"
-OWNER_BALANCES_PEER_PATH = "/owner-local/balances-peer"
-OWNER_STATUS_PACKET_LIMIT = 2_048
+HOST_STATUS_PATH = "/host-local/status"
+HOST_STATUS_PEER_PATH = "/host-local/status-peer"
+HOST_BALANCES_PATH = "/host-local/balances"
+HOST_BALANCES_PEER_PATH = "/host-local/balances-peer"
+HOST_STATUS_PACKET_LIMIT = 2_048
 _BALANCES_REPLY_MAX = 32_768
 _QUERY_TIMEOUT_S = 1.5
 _PEER_REFRESH_INTERVAL = timedelta(seconds=60)
@@ -50,13 +46,9 @@ class HostStatusPeer:
     local_balances: Callable[[], tuple[SubscriptionBalance, ...]] = tuple
 
     def routes(self) -> tuple[PeerRoute, ...]:
-        return tuple(
-            PeerRoute(alias, handler, OWNER_STATUS_PACKET_LIMIT)
-            for path, handler in (
-                (OWNER_STATUS_PEER_PATH, self.receive),
-                (OWNER_BALANCES_PEER_PATH, self.receive_balances),
-            )
-            for alias in route_path_aliases(path)
+        return (
+            PeerRoute(HOST_STATUS_PEER_PATH, self.receive, HOST_STATUS_PACKET_LIMIT),
+            PeerRoute(HOST_BALANCES_PEER_PATH, self.receive_balances, HOST_STATUS_PACKET_LIMIT),
         )
 
     async def observe(self, node: str) -> LiveHostPeerObservation:
@@ -64,9 +56,7 @@ class HostStatusPeer:
         if node in self.endpoints:
             try:
                 async with asyncio.timeout(_QUERY_TIMEOUT_S):
-                    _ = await self.exchange.post_peer(
-                        node, OWNER_STATUS_PEER_PATH, b"{}", limit=256
-                    )
+                    _ = await self.exchange.post_peer(node, HOST_STATUS_PEER_PATH, b"{}", limit=256)
                 state = "responding"
             except (OSError, ValueError):
                 state = "unavailable"
@@ -78,7 +68,7 @@ class HostStatusPeer:
         try:
             async with asyncio.timeout(_QUERY_TIMEOUT_S):
                 reply = await self.exchange.post_peer(
-                    node, OWNER_BALANCES_PEER_PATH, b"{}", limit=_BALANCES_REPLY_MAX
+                    node, HOST_BALANCES_PEER_PATH, b"{}", limit=_BALANCES_REPLY_MAX
                 )
             result = LiveSubscriptionBalances.model_validate_json(reply)
             if result.unavailable_nodes or any(entry.node != node for entry in result.entries):
@@ -125,12 +115,10 @@ class HostStatusService:
     )
 
     def routes(self) -> dict[tuple[str, str], RouteHandler]:
-        return with_host_local_aliases(
-            {
-                ("POST", OWNER_STATUS_PATH): self.read,
-                ("POST", OWNER_BALANCES_PATH): self.read_balances,
-            }
-        )
+        return {
+            ("POST", HOST_STATUS_PATH): self.read,
+            ("POST", HOST_BALANCES_PATH): self.read_balances,
+        }
 
     async def read(self, raw: bytes) -> _Answer:
         if raw != b"{}":

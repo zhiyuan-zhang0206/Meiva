@@ -277,12 +277,12 @@ The Node gateway uses this token on its internal requests.
 
 | Route | Fields | Committed result |
 | --- | --- | --- |
-| `/owner-local/roster` | Empty object | Active Agent UUIDs, owning node and placement generation, plus any configured local archive UUIDs |
-| `/owner-local/inbox` | `agent`, `operation_key`, `content` | Inbox ID, operation identity, digest and insertion flag |
-| `/owner-local/turns` | `agent`, `inbox_id` | Claimed turn status and reply when verified |
-| `/owner-local/cancel` | `agent`, decimal string `inbox_id`, claim `generation` | The target turn's status and durable `cancel_requested` flag |
-| `/owner-local/reconcile` | `agent`, numeric `inbox_id`, claim `generation`, `session_id`, `provider_turn_id` for Codex, explicit `dry_run` boolean | Proven completion and reply visibility. Applying commits the outcome without rerunning the input. |
-| `/owner-local/timeline` | `agent`, optional `order`, `after_id` or `before_id`, and `limit` | Received input, its operator or other source class, status and verified reply, with a next cursor |
+| `/host-local/roster` | Empty object | Active Agent UUIDs, owning node and placement generation, plus any configured local archive UUIDs |
+| `/host-local/inbox` | `agent`, `operation_key`, `content` | Inbox ID, operation identity, digest and insertion flag |
+| `/host-local/turns` | `agent`, `inbox_id` | Claimed turn status and reply when verified |
+| `/host-local/cancel` | `agent`, decimal string `inbox_id`, claim `generation` | The target turn's status and durable `cancel_requested` flag |
+| `/host-local/reconcile` | `agent`, numeric `inbox_id`, claim `generation`, `session_id`, `provider_turn_id` for Codex, explicit `dry_run` boolean | Proven completion and reply visibility. Applying commits the outcome without rerunning the input. |
+| `/host-local/timeline` | `agent`, optional `order`, `after_id` or `before_id`, and `limit` | Received input, its operator or other source class, status and verified reply, with a next cursor |
 
 The roster is a best-effort discovery view. Agents without a readable local
 placement are omitted. Each returned placement reflects the committed state of
@@ -306,7 +306,7 @@ regular file owned by the service account and pin its SHA-256 as
 checks the receipt against the Agent's committed import and signed placement.
 Keep the receipt and pin with the Agent when provisioning the next owner.
 
-The local \`/owner-local/history\` POST accepts \`agent\`, an optional decimal
+The local \`/host-local/history\` POST accepts \`agent\`, an optional decimal
 string \`after_id\` and an optional integer \`limit\`. It returns the imported
 publication IDs, timestamps, available inline text and seen flags, with
 \`next_after_id\` when another page exists. It reads the reconciled publication
@@ -690,7 +690,7 @@ requiring HTTPS, keep the peer listener on loopback and forward the peer
 route through an HTTPS terminator on that node. Configure the terminator's
 HTTPS origin for the other nodes.
 
-The loopback operator route `/owner-local/send` accepts a local Agent UUID
+The loopback operator route `/host-local/send` accepts a local Agent UUID
 under `source`, with target `agent`, `operation_key`, and `content`. A
 pending response means the sender's outbox committed. Re-submit the same
 request to read its settled receipt after the target commits and signs the
@@ -851,7 +851,7 @@ provider refusal, permission denial or limit settles the input and exposes
 its `provider_status` while preserving the resume identity. An unproved
 result stays pending reconciliation. Detached background work is outside the
 foreground receipt. Read proved background publications through
-`POST /owner-local/background` with the Agent ID and a publication cursor.
+`POST /host-local/background` with the Agent ID and a publication cursor.
 The local owner keeps one persistent provider writer reservation while the
 ACP session is open. Frozen Agents drain that producer before the handoff
 can be exported. The source export checks the reservation in Agent SQLite

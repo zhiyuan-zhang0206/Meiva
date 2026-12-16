@@ -105,7 +105,7 @@ the agent identity boundary in `base/agents/incarnation/identity.py`.
 
 ## Complete cluster metadata reads
 
-The owner peer listener serves `POST /owner-local/cluster-read` on the
+The host peer listener serves `POST /host-local/cluster-read` on the
 configured private peer network. Requests sign the cluster, exact membership
 version and digest, sender and recipient nodes, query, and a fresh nonce. Each
 reply signs the complete page and binds the original request digest. The

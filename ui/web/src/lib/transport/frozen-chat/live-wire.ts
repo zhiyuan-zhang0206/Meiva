@@ -159,7 +159,6 @@ type ActivityCount = "active_shells_count" | "active_schedules_count" | "active_
 type LiveSubagentWire = Omit<LiveSubagent, ActivityCount> & Partial<Pick<LiveSubagent, ActivityCount>>;
 type LiveRosterRow = Omit<LiveChatAgent, "subagents"> & {
   readonly host_model?: unknown;
-  readonly owner_model?: unknown;
   readonly subagents?: readonly LiveSubagentWire[];
 };
 
@@ -200,7 +199,7 @@ function liveAgent(row: LiveRosterRow): LiveChatAgent {
       active_workers_count: worker.active_workers_count ?? 0,
     })),
   };
-  const rawModel = row.host_model ?? row.owner_model;
+  const rawModel = row.host_model;
   if (!record(rawModel)) return agent;
   const { model, reasoning_effort: effort } = rawModel;
   if (typeof model !== "string" || !displayText(model) ||

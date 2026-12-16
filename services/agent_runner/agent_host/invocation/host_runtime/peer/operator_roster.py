@@ -26,7 +26,7 @@ from .operator_wire import (
 )
 
 _log = logging.getLogger(__name__)
-OPERATOR_WORKERS_PEER_PATH = "/owner-local/operator-workers"
+OPERATOR_WORKERS_PEER_PATH = "/host-local/operator-workers"
 OPERATOR_WORKERS_REQUEST_LIMIT = 64 << 10
 OPERATOR_WORKERS_REPLY_LIMIT = 1 << 20
 _JSON = "application/json"

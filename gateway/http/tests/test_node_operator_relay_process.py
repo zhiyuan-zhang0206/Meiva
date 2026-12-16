@@ -104,7 +104,7 @@ async def _verify_peer_denials(peer: httpx.AsyncClient) -> None:
         ("air", str(AGENT), 0, "workspace_files"),
     ):
         response = await peer.post(
-            "/owner-local/operator-peer",
+            "/host-local/operator-peer",
             content=canonical_json(
                 {
                     "ingress": ingress,

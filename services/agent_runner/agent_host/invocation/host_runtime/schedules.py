@@ -20,7 +20,6 @@ from base.host.env.agent_env import HOST_SCHEDULE_SDK_SOCKET_ENV
 from base.native_process.process_control import ProcessControl
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
-from services.agent_runner.agent_host.invocation.host_boot import route_path_aliases
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_schedules import (
     HostScheduleEntry,
@@ -228,7 +227,7 @@ def host_schedule_peer_routes(service: HostSchedulesService) -> tuple[PeerRoute,
     if service.peer is None:
         return ()
     path, handler, limit = service.peer.route_spec()
-    return tuple(PeerRoute(alias, handler, limit) for alias in route_path_aliases(path))
+    return (PeerRoute(path, handler, limit),)
 
 
 def start_host_schedules(

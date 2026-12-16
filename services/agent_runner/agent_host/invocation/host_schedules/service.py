@@ -29,7 +29,6 @@ from base.daemon.schedules.host_read_store import (
 )
 from base.daemon.schedules.occurrence import CustodyGate
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
-from services.agent_runner.agent_host.invocation.host_boot import with_host_local_aliases
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.wake.schedule_manager.host_local import (
     HostScheduleConfigurationError,
@@ -130,24 +129,18 @@ class HostSchedulesService:
         )
 
     def routes(self) -> dict[tuple[str, str], RouteHandler]:
-        return with_host_local_aliases(
-            {
-                ("POST", HOST_SCHEDULES_LIST_PATH): self.read_list,
-                ("POST", HOST_SCHEDULES_ITEM_PATH): self._target_route("get", HostScheduleTarget),
-                ("POST", HOST_SCHEDULES_START_PATH): self._target_route(
-                    "start", HostScheduleTarget
-                ),
-                ("POST", HOST_SCHEDULES_STOP_PATH): self._target_route("stop", HostScheduleTarget),
-                ("POST", HOST_SCHEDULES_RUN_NOW_PATH): self._target_route(
-                    "run_now", HostScheduleTarget
-                ),
-                ("POST", HOST_SCHEDULES_DELETE_PATH): self._target_route(
-                    "delete", HostScheduleTarget
-                ),
-                ("POST", HOST_SCHEDULES_RUNS_PATH): self._runs_route,
-                ("POST", HOST_SCHEDULES_LOGS_PATH): self._logs_route,
-            }
-        )
+        return {
+            ("POST", HOST_SCHEDULES_LIST_PATH): self.read_list,
+            ("POST", HOST_SCHEDULES_ITEM_PATH): self._target_route("get", HostScheduleTarget),
+            ("POST", HOST_SCHEDULES_START_PATH): self._target_route("start", HostScheduleTarget),
+            ("POST", HOST_SCHEDULES_STOP_PATH): self._target_route("stop", HostScheduleTarget),
+            ("POST", HOST_SCHEDULES_RUN_NOW_PATH): self._target_route(
+                "run_now", HostScheduleTarget
+            ),
+            ("POST", HOST_SCHEDULES_DELETE_PATH): self._target_route("delete", HostScheduleTarget),
+            ("POST", HOST_SCHEDULES_RUNS_PATH): self._runs_route,
+            ("POST", HOST_SCHEDULES_LOGS_PATH): self._logs_route,
+        }
 
     def _target_route(
         self, action: HostScheduleAction, model: type[HostScheduleTarget]

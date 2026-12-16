@@ -23,8 +23,6 @@ __all__ = [
     "HOST_PASSTHROUGH_KEYS",
     "HOST_SCHEDULE_SDK_SOCKET_ENV",
     "HOST_SDK_SOCKET_ENV",
-    "LEGACY_OWNER_SCHEDULE_SDK_SOCKET_ENV",
-    "LEGACY_OWNER_SDK_SOCKET_ENV",
     "MACOS_GNU_BIN_DIRS",
     "MEIVA_HOME_ENV",
     "MEIVA_PYTHON_ENV",
@@ -105,22 +103,17 @@ def temp_dir_of(environ: Mapping[str, str]) -> Path:
 
 
 HOST_SDK_SOCKET_ENV = "MEIVA_HOST_SDK_SOCKET"
-LEGACY_OWNER_SDK_SOCKET_ENV = "MEIVA_OWNER_SDK_SOCKET"
 HOST_SCHEDULE_SDK_SOCKET_ENV = "MEIVA_HOST_SCHEDULE_SDK_SOCKET"
-LEGACY_OWNER_SCHEDULE_SDK_SOCKET_ENV = "MEIVA_OWNER_SCHEDULE_SDK_SOCKET"
 CHROME_MCP_SOCKET_ENV = "MEIVA_CHROME_MCP_SOCKET"
 COMPUTER_MCP_SOCKET_ENV = "MEIVA_COMPUTER_MCP_SOCKET"
 
 
 def host_sdk_socket_from(environ: Mapping[str, str]) -> str | None:
-    return environ.get(HOST_SDK_SOCKET_ENV) or environ.get(LEGACY_OWNER_SDK_SOCKET_ENV)
+    return environ.get(HOST_SDK_SOCKET_ENV) or None
 
 
 def host_schedule_sdk_socket_from(environ: Mapping[str, str]) -> str | None:
-    configured = environ.get(HOST_SCHEDULE_SDK_SOCKET_ENV)
-    if configured is not None:
-        return configured
-    return environ.get(LEGACY_OWNER_SCHEDULE_SDK_SOCKET_ENV)
+    return environ.get(HOST_SCHEDULE_SDK_SOCKET_ENV)
 
 
 _SESSION_DELIVERY_KEYS = frozenset(
@@ -130,7 +123,6 @@ _SESSION_DELIVERY_KEYS = frozenset(
         MEIVA_PYTHON_EXECUTABLE_ENV,
         "MEIVA_HARNESS_HANDLE",
         HOST_SDK_SOCKET_ENV,
-        LEGACY_OWNER_SDK_SOCKET_ENV,
         CHROME_MCP_SOCKET_ENV,
         COMPUTER_MCP_SOCKET_ENV,
         "CLAUDE_CONFIG_DIR",

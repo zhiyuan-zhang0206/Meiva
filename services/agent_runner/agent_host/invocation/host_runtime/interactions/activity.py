@@ -51,7 +51,7 @@ from ..host_db import (
 from .runtime_overrides import RuntimeHarnesses
 from .usage_ledger import HostUsageLedgerService
 
-OWNER_ACTIVITY_PATH = "/owner-local/usage"
+HOST_ACTIVITY_PATH = "/host-local/usage"
 _TIMEOUT_S = 0.25
 _RETENTION = timedelta(days=30)
 _SCHEMA = """

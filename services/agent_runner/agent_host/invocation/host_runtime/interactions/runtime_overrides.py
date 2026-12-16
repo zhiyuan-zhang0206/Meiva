@@ -44,7 +44,7 @@ from ..peer.operator_activity import WorkerIdentity
 from ..peer.operator_wire import LiveHostModel
 from .operator_contracts import operator_json as json_response
 
-RUNTIME_PATH = "/owner-local/agents/runtime"
+RUNTIME_PATH = "/host-local/agents/runtime"
 
 
 class RuntimePin(StrictJSON):
