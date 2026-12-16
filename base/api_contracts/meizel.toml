@@ -11,7 +11,6 @@ exports = ["agent_contract.py", "ask.py", "caller_identity.py", "config.py", "co
 "idempotency.py" = "strict"
 "launch_retry.py" = "strict"
 "live_chat.py" = "strict"
-"mcp_tool_contract.py" = "strict"
 "memory_search.py" = "strict"
 "metric_spec.py" = "strict"
 "question.py" = "strict"
