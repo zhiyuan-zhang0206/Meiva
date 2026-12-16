@@ -145,7 +145,7 @@ it.each([false, true])("renders current workspace documents and separates absenc
   const agent = "0190a000-0000-7000-8000-000000000001";
   const generation = 3;
   const node = "mini";
-  const readDocument = vi.fn<LiveContinuationView["readDocument"]>((kind) => Promise.resolve(
+  const readDocument = vi.fn<NonNullable<LiveContinuationView["readDocument"]>>((kind) => Promise.resolve(
     kind === "to-user"
       ? { content: "# Current work\n[Private](/private/notes.md)", modified_at: "2026-12-13T08:00:00Z" }
       : { content: null, modified_at: null },
@@ -501,7 +501,7 @@ it("opens Host document references, keeps tree folders and file tabs, and restor
       name: "a.md", extension: ".md", size: 11, binary: false, content: "# Report", modified_at }),
     file: loadImage,
   };
-  const readDocument: LiveContinuationView["readDocument"] = (kind) => Promise.resolve({
+  const readDocument: NonNullable<LiveContinuationView["readDocument"]> = (kind) => Promise.resolve({
     modified_at,
     content: kind === "ongoing" ? "# In progress" : "# Shared notes\n[Read report](./reports/a.md#L2)\n![Plot](./plot.png)",
   });
@@ -561,4 +561,35 @@ it("opens Host document references, keeps tree folders and file tabs, and restor
   fireEvent.click(screen.getByRole("tab", { name: /Ongoing/ }));
   expect(await screen.findByRole("heading", { name: "In progress" })).toBeTruthy();
   expect(screen.getByRole("tree")).toBeTruthy();
+});
+
+it.each([false, true])("renders CurrentInspector directly without shared-context toggle when workspace and readDocument are unavailable (mobile=%s)", (mobile) => {
+  const agent = "0190a000-0000-7000-8000-000000000017";
+  const generation = 0;
+  renderPanel(
+    <ApiProvider api={transport} frozenChat>
+      <CurrentSharedContextPanel
+        metadata={{ node: "mac-mini", harness: "claude_duet" }}
+        conversation={{ agent, generation }}
+        mobile={mobile}
+        onClose={vi.fn()}
+        ongoing={false}
+        inspecting={false}
+        onDocument={vi.fn()}
+        onInspect={vi.fn()}
+      />
+    </ApiProvider>,
+  );
+
+  expect(screen.getByTestId("shared-inspector")).toBeTruthy();
+  expect(screen.getByText("Claude Duet")).toBeTruthy();
+  expect(screen.getByText("mac-mini")).toBeTruthy();
+  expect(screen.queryByTestId("open-inspector")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Inspector/i })).toBeNull();
+  expect(screen.queryByTestId("path-bar")).toBeNull();
+  expect(screen.queryByTestId("document-failure")).toBeNull();
+  expect(screen.queryByText(/This file can't be shown here/i)).toBeNull();
+  expect(transport.getWorkspaceFile).not.toHaveBeenCalled();
+  expect(transport.getToUser).not.toHaveBeenCalled();
+  expect(transport.getOngoing).not.toHaveBeenCalled();
 });

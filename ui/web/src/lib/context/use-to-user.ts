@@ -47,11 +47,11 @@ export function useLiveWorkspaceDocument(conversation: Pick<LiveContinuationView
   const read = conversation.readDocument;
   return useQuery({
     queryKey: [...liveWorkspaceQueryKey(conversation.agent, node, conversation.generation), kind],
-    queryFn: shown ? ({ signal }) => read(kind, signal) : skipToken,
+    queryFn: shown && read ? ({ signal }) => read(kind, signal) : skipToken,
     retry: false,
     refetchOnMount: "always",
     refetchOnWindowFocus: "always",
-    refetchInterval: ({ state }) => shown &&
+    refetchInterval: ({ state }) => shown && read !== undefined &&
       !(state.error instanceof ApiError && !state.error.retryable) ? 5_000 : false,
   });
 }
