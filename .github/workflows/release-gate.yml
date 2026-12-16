@@ -273,7 +273,7 @@ jobs:
       - name: Validate code structure and locality
         if: matrix.lane == 'analysis'
         run: |
-          env -u VIRTUAL_ENV uv run pre-commit run lint-code-structure --all-files
+          env -u VIRTUAL_ENV uv run pre-commit run --hook-stage manual lint-code-structure --all-files
           env -u VIRTUAL_ENV uv run python -m meizel check
 
   backend-static:

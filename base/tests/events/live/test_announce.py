@@ -38,14 +38,14 @@ class _RecordingBus:
     channel = "meiva:test-events"
 
     def __init__(self) -> None:
-        self.published: list[tuple[str, str]] = []
+        self.published: list[str] = []
 
-    def publish_best_effort_sync(self, payload: str, *, context: str) -> int:
-        self.published.append((payload, context))
+    def publish_best_effort_sync(self, payload: str) -> int:
+        self.published.append(payload)
         return 0
 
-    async def publish_best_effort(self, payload: str, *, context: str) -> int:
-        self.published.append((payload, context))
+    async def publish_best_effort(self, payload: str) -> int:
+        self.published.append(payload)
         return 0
 
 
@@ -62,8 +62,7 @@ def test_sync_lifecycle_hint_has_no_snapshot(
     bus = _RecordingBus()
     publisher(cast(EventBus, bus), 7)
     assert len(bus.published) == 1
-    payload, context = bus.published[0]
-    assert context == role
+    payload = bus.published[0]
     assert json.loads(payload) == {"role": role, "agent_id": 7}
 
 
@@ -71,6 +70,5 @@ async def test_async_lifecycle_hint_needs_no_connection() -> None:
     bus = _RecordingBus()
     await announce.publish_agent_updated(cast(EventBus, bus), 7)
     assert len(bus.published) == 1
-    payload, context = bus.published[0]
-    assert context == "agent_updated"
+    payload = bus.published[0]
     assert json.loads(payload) == {"role": "agent_updated", "agent_id": 7}
