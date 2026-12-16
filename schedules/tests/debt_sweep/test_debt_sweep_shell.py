@@ -22,7 +22,6 @@ import pytest
 from base.agents.context import MeivaContext
 from base.cluster.machine import MachineIdentityReader
 from base.daemon.schedules.inputs import ScheduleInputs
-from base.db import Database
 from base.host.proc import run_bounded
 from base.native_process.loaded_commit import LoadedCommit
 from base.telemetry.tests.capture.event_capture import EmittedEvents
@@ -53,8 +52,6 @@ _LEAD = ReportRecipient("debt-sweep-daily", "MEIVA_DEBT_SWEEP_REPORT_AGENT", "le
 # meiva:note
 # The shell never opens the database: a schedule on the host runtime has no Postgres to lend, so
 # the inputs hand it a database that fails the test if anything asks for one.
-def _no_database() -> Database:
-    raise AssertionError("this schedule must not open the database")
 
 
 def _repo(tmp_path: Path, script_body: str) -> Path:
@@ -181,7 +178,6 @@ def test_a_failed_sweep_wakes_the_p0_lead(
     repo = _repo(tmp_path, _EVIDENCE)
     job = _job(tmp_path, repo)
     inputs = ScheduleInputs(
-        _no_database,
         emitted_events.producer,
         LoadedCommit(repo, None),
         machine=machine_identity,
@@ -215,7 +211,6 @@ def test_a_p0_lead_that_cannot_be_reached_is_an_error_not_a_silent_failure(
 ) -> None:
     job = _job(tmp_path, _repo(tmp_path, _EVIDENCE))
     inputs = ScheduleInputs(
-        _no_database,
         emitted_events.producer,
         LoadedCommit(tmp_path, None),
         machine=machine_identity,

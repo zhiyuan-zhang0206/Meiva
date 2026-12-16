@@ -18,7 +18,6 @@ import pytest
 from base.agents.context import MeivaContext
 from base.cluster.machine import MachineIdentityReader
 from base.daemon.schedules.inputs import ScheduleInputs
-from base.db import Database
 from base.host.system.tests.fake_commands import FakeCommands, Reply, fake_host
 from base.native_process.loaded_commit import LoadedCommit
 from base.telemetry.tests.capture.event_capture import EmittedEvents
@@ -44,8 +43,6 @@ _LEAD = ReportRecipient("c9-daily-report", "MEIVA_CI_USAGE_REPORT_AGENT", "lead"
 # meiva:note
 # The shell never opens the database: a schedule on the host runtime has no Postgres to lend, so
 # the inputs hand it a database that fails the test if anything asks for one.
-def _no_database() -> Database:
-    raise AssertionError("this schedule must not open the database")
 
 
 def test_manifest_declares_c9_daily_report_schedule() -> None:
@@ -203,7 +200,6 @@ def test_a_failed_reconciliation_wakes_the_p0_lead(
     commands.on(("gh", "api"), Reply(stderr="gh api down", returncode=1), repeat=True)
     job = _job(tmp_path, commands)
     inputs = ScheduleInputs(
-        _no_database,
         emitted_events.producer,
         LoadedCommit(_REPO_ROOT, None),
         machine=machine_identity,
