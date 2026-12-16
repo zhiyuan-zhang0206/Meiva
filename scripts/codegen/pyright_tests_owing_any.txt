@@ -14,7 +14,6 @@ base/db/tests
 base/deploy
 base/events/live
 base/events/notifications
-base/events/signals
 base/events/tests
 base/host/db_authority
 base/host/env

@@ -1,11 +1,8 @@
 exports = [
-    "alarms",
     "contract.py",
     "declarations",
     "live",
-    "reads",
     "scan_kinds.py",
-    "signals",
     "tests",
     "notifications",
 ]
@@ -22,7 +19,6 @@ exports = [
 "declarations" = ["vocabulary.py"]
 "loader.py" = ["declarations", "vocabulary.py"]
 "notifications" = ["live"]
-"reads" = ["contract.py"]
 "tests" = ["contract.py", "declarations", "loader.py", "scan_kinds.py", "vocabulary.py"]
 
 [loads]
