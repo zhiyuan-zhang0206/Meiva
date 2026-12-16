@@ -71,11 +71,9 @@ def _commit_baseline(repo: pathlib.Path, message: str) -> None:
 def test_a_new_dial_in_a_governed_module_fails_directly(
     _repo: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _write(_repo, "gateway/db.py", "import psycopg\ndef dial():\n    psycopg.connect('dsn')\n")
+    _write(_repo, "ops/db.py", "import psycopg\ndef dial():\n    psycopg.connect('dsn')\n")
     assert lcs.main([], repo_root=_repo, baseline_base="HEAD", parse_ast=ast.parse) == 1
-    assert (
-        "gateway/db.py:3: bypasses the single owner of `postgres-dial`" in capsys.readouterr().out
-    )
+    assert "ops/db.py:3: bypasses the single owner of `postgres-dial`" in capsys.readouterr().out
 
 
 def test_a_docs_twin_does_not_change_a_clean_module_owner(
@@ -90,7 +88,7 @@ def test_a_docs_twin_does_not_change_a_clean_module_owner(
 
 
 @pytest.mark.parametrize("kind", locality.STRICT_SECTIONS)
-@pytest.mark.parametrize("entries", [{}, {"gateway/importer.py::base._priv": 1}])
+@pytest.mark.parametrize("entries", [{}, {"ops/importer.py::base._priv": 1}])
 def test_current_retired_fields_cannot_permit_sites(
     _repo: pathlib.Path, capsys: pytest.CaptureFixture[str], kind: str, entries: dict[str, int]
 ) -> None:
@@ -103,14 +101,14 @@ def test_renaming_an_owner_bypass_still_fails_directly(
     _repo: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     dial = "import psycopg\ndef dial():\n    psycopg.connect('dsn')\n"
-    _write(_repo, "gateway/importer.py", dial)
+    _write(_repo, "ops/importer.py", dial)
     _commit_baseline(_repo, "No locality allowance")
     _git(_repo, "add", "-A")
     _git(_repo, "commit", "--quiet", "-m", "Original bypass")
-    _git(_repo, "mv", "gateway/importer.py", "gateway/importer_moved.py")
+    _git(_repo, "mv", "ops/importer.py", "ops/importer_moved.py")
     assert lcs.main([], repo_root=_repo, baseline_base="HEAD", parse_ast=ast.parse) == 1
     output = capsys.readouterr().out
-    assert "gateway/importer_moved.py:3: bypasses the single owner of `postgres-dial`" in output
+    assert "ops/importer_moved.py:3: bypasses the single owner of `postgres-dial`" in output
     assert "migrate the baseline" not in output
 
 
@@ -121,7 +119,7 @@ def test_renaming_an_owner_bypass_still_fails_directly(
 def test_a_bypass_line_carries_the_reason_and_the_rule_document(
     _repo: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _write(_repo, "gateway/db.py", "import psycopg\ndef dial():\n    psycopg.connect('dsn')\n")
+    _write(_repo, "ops/db.py", "import psycopg\ndef dial():\n    psycopg.connect('dsn')\n")
 
     assert lcs.main([], repo_root=_repo, baseline_base="HEAD", parse_ast=ast.parse) == 1
     out = capsys.readouterr().out
@@ -135,7 +133,7 @@ def test_a_bypass_line_carries_the_reason_and_the_rule_document(
 # Presence is a filesystem fact, not a decode: an exempted module that exists but is not UTF-8 still
 # counts as present, so a stale exemption is reported as a deletion rather than as a read failure.
 def test_existing_files_counts_an_undecodable_allowed_module(tmp_path: pathlib.Path) -> None:
-    binary = tmp_path / "gateway" / "binary.py"
+    binary = tmp_path / "ops" / "binary.py"
     binary.parent.mkdir(parents=True)
     binary.write_bytes(b"\xff\xfe not utf-8")
     decision = decisions.Decision(
@@ -144,9 +142,9 @@ def test_existing_files_counts_an_undecodable_allowed_module(tmp_path: pathlib.P
         fix="use the owner",
         why="one owner keeps the posture",
         allowed={
-            "gateway/binary.py": "historical exemption",
-            "gateway/gone.py": "historical exemption",
+            "ops/binary.py": "historical exemption",
+            "ops/gone.py": "historical exemption",
         },
     )
 
-    assert lcs.existing_files(tmp_path, {"fake-decision": decision}) == {"gateway/binary.py"}
+    assert lcs.existing_files(tmp_path, {"fake-decision": decision}) == {"ops/binary.py"}
