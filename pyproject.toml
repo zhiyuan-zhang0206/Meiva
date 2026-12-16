@@ -911,9 +911,6 @@ root = "ops/cluster_status/tests"
 root = "ops/private_files/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "ops/pty_close_notices/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "ops/rpc_schemas/tests"
 
 [[tool.pyright.executionEnvironments]]
@@ -993,9 +990,6 @@ root = "services/agent_runner/agent_host/invocation/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "services/agent_runner/browser_http/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/agent_runner/exec_host/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "services/agent_runner/external_mcp/tests"

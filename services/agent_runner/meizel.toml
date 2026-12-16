@@ -1,4 +1,4 @@
-exports = ["agent_host", "browser_http", "exec_host", "external_mcp", "host_deploy", "pty_sessions", "tests", "understanding"]
+exports = ["agent_host", "browser_http", "external_mcp", "host_deploy", "pty_sessions", "tests", "understanding"]
 
 [uses]
 "agent_host" = ["browser_http", "external_mcp", "host_deploy"]

@@ -465,7 +465,7 @@ def test_the_launch_rewrite_wraps_only_the_capped_units() -> None:
         "--",
         *argv,
     ]
-    exec_argv = ["python", "-m", "services.agent_runner.exec_host.daemon"]
+    exec_argv = ["python", "-c", "pass"]
     assert glue.memory_scoped_argv("exec-host", exec_argv, caps=caps) == [
         "systemd-run",
         "--user",
