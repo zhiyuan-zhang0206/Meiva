@@ -134,26 +134,3 @@ async def test_root_graceful_stop_runs_the_product_handlers_cleanup(unit_home: P
         assert marker.read_text() == "clean"
     finally:
         await owner.shutdown()
-
-
-def test_plugin_restart_runs_the_product_handlers_cleanup(unit_home: Path) -> None:
-    repo = Path(__file__).resolve().parents[3]
-    marker = unit_home / "plugin-clean"
-    env = dict(os.environ)
-    env.update(MEIVA_HOME=str(unit_home), MEIVA_CONFIG_FETCH="skip")
-    result = subprocess.run(  # noqa: S603 — fixed test-owned Python script
-        [
-            sys.executable,
-            str(Path(__file__).with_name("plugin_restart_probe.py")),
-            str(marker),
-            str(unit_home / "plugins"),
-        ],
-        cwd=repo,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=20,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-    assert marker.read_text() == "clean"

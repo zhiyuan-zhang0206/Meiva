@@ -36,12 +36,6 @@ class ClaudeOpeningInputRecordConfirmed(TypedDict):
     submit_to_accept_ms: float
 
 
-class RecordRecoveryStalled(TypedDict):
-    binding_id: str
-    source_kind: str
-    reason: str
-
-
 class AgyAcpStartup(TypedDict):
     resumed: bool
     spawn_ms: float
@@ -292,29 +286,6 @@ EVENTS: dict[str, EventSpec] = {
         payload=HarnessCloseResidue,
         tier="anomaly",
     ),
-    "harness_close_residue_gone": telemetry_event(
-        "harness_close_residue_gone",
-        "every process a failed harness close left running has exited, so the agent's next "
-        "session is admitted",
-        tier="noise",
-    ),
-    "harness_close_failed": telemetry_event(
-        "harness_close_failed",
-        "closing an external harness session raised",
-        tier="anomaly",
-    ),
-    "harness_close_failures": telemetry_event(
-        "harness_close_failures",
-        "external harness session closes raised while the agent host was running; host-level, "
-        "no agent_id: one count over every hosted agent's closes",
-        tier="anomaly",
-    ),
-    "harness_exit_record_failed": telemetry_event(
-        "harness_exit_record_failed",
-        "a harness session closed cleanly but its child exit status could not be written; the "
-        "agent row keeps what it had and NULL still means never observed",
-        tier="anomaly",
-    ),
     "harness_usage_uncertain": telemetry_event(
         "harness_usage_uncertain",
         "an external harness reported incomplete or ambiguous usage, so the turn carries "
@@ -337,16 +308,6 @@ EVENTS: dict[str, EventSpec] = {
         "runtime_timeline_timing_coverage",
         "host runtime timeline coverage for one turn, including matched observations and file-derived times",
     ),
-    "runtime_timeline_untimed_record_rows": telemetry_event(
-        "runtime_timeline_untimed_record_rows",
-        "count of record seal candidates without host observations or bounded file times",
-    ),
-    "record_recovery_stalled": telemetry_event(
-        "record_recovery_stalled",
-        "a record source has continuously deferred for at least five minutes",
-        payload=RecordRecoveryStalled,
-        tier="anomaly",
-    ),
     "antigravity_input_binding_unproven": telemetry_event(
         "antigravity_input_binding_unproven",
         "an Antigravity input association lacked row proof or its committed state blocked export",
@@ -360,11 +321,6 @@ EVENTS: dict[str, EventSpec] = {
     "runtime_harness_switch_failed": telemetry_event(
         "runtime_harness_switch_failed",
         "a harness switch command ended with a failed receipt and kept the current harness",
-        tier="anomaly",
-    ),
-    "runtime_harness_switch_gap": telemetry_event(
-        "runtime_harness_switch_gap",
-        "a harness switch preserved the verified history cut and reported an unprocessed range",
         tier="anomaly",
     ),
     "harness_live_timeline_failed": telemetry_event(
@@ -437,23 +393,10 @@ EVENTS: dict[str, EventSpec] = {
         "compaction",
         tier="anomaly",
     ),
-    "harness_notice_failed": telemetry_event(
-        "harness_notice_failed",
-        "an unsolicited provider report could not be written as an inbound; the report is lost "
-        "and the agent that was waiting on it is never told",
-        tier="anomaly",
-    ),
     "harness_background_work_lost": telemetry_event(
         "harness_background_work_lost",
         "an external harness CLI process was replaced while it held background work (a command, a "
         "sub-agent, a timer); the agent's next input carries a note naming what was lost",
-    ),
-    "harness_background_work_evicted": telemetry_event(
-        "harness_background_work_evicted",
-        "the host evicted a hosted runtime whose external CLI still held background work, because "
-        "the cache was over its size bound with nothing idle left to evict; its next input "
-        "carries a note naming what was lost",
-        tier="anomaly",
     ),
     "agy_subagent_descriptor_unreadable": telemetry_event(
         "agy_subagent_descriptor_unreadable",
