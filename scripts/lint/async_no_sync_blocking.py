@@ -97,8 +97,6 @@ REPO_BLOCKING_HELPERS = {
     # process holds it; the gateway reaches it from a sync handler)
     "mutate",
     # sync ops (subprocess / .env)
-    "config_read_op",
-    "config_write_op",
     # process / session backends
     "kill_session",
     "has_session",
