@@ -113,7 +113,7 @@ def _write_launch_record(home: Path, *services: str) -> None:
 
 # meiva:note
 # A fresh home: no root answers and no start has written a manifest yet.
-def test_a_gateway_host_reports_its_services_data_plane_and_relay(
+def test_a_gateway_host_reports_its_services_and_data_plane(
     status: _Status, capsys: pytest.CaptureFixture[str]
 ) -> None:
     out = status.run(capsys, role="gateway")
@@ -135,11 +135,6 @@ def test_a_gateway_host_reports_its_services_data_plane_and_relay(
     infra = out.split("infra (pg/redis):\n", 1)[1].split("\n\n", 1)[0]
     assert re.search(r"^  [✓✗] postgres \(", infra, re.MULTILINE)
     assert f"  ✓ redis (127.0.0.1:{status.redis_port})" in infra
-    # meiva:note
-    # The host-level relay must not disappear behind healthy service rows.
-    relay = out.split("redis bridge (private-network ingress):\n", 1)[1].split("\n", 1)[0]
-    assert relay.startswith("  ")
-    assert relay.strip()
     assert "lgtm (observability backend):" not in out
 
 
@@ -155,7 +150,6 @@ def test_a_pure_agent_runner_reports_agent_host_and_skips_the_central_services(
     # A pure agent-runner owns no entry port and no local pg/redis.
     assert "infra (pg/redis): skipped (agent-runner uses central node)" in out
     assert "infra (pg/redis):\n" not in out
-    assert "redis bridge (private-network ingress):" not in out
     assert "gate (fleet UI entry):" not in out
     assert "lgtm (observability backend):" not in out
     # meiva:note

@@ -25,7 +25,7 @@ Cluster identity is **path-only** (`base/cluster/`, #629/#633): there is no `MEI
 ### Network & Host
 | Variable | Set at | Purpose |
 |------|--------|------|
-| `MEIVA_MACHINE_HOST` | converge | Reachable IP/hostname of this machine; Postgres, its pooler and Linux Redis bind to this address (macOS Redis stays loopback-only, relayed off-box by the root-supervised `redis-bridge` unit) |
+| `MEIVA_MACHINE_HOST` | converge | Reachable IP/hostname of this machine; Postgres, its pooler and Linux Redis bind to this address (macOS Redis stays loopback-only and serves no off-box clients) |
 | `MEIVA_MACHINE_NAME` | converge | Machine name (e.g., my-mac) |
 | `MEIVA_GATEWAY_URL` | at startup | Gateway HTTP address |
 

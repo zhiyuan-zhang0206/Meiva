@@ -99,8 +99,3 @@ Remote-managed data planes skip local server and extension preparation entirely.
   human secret (`base/host/db_authority/api.py`, [Machine API tokens](../../../../base/host/db_authority/docs/api-tokens.md)).
   It runs before the collector step because that step renders the token into the sidecar's
   config; a first start that published it later would render a collector with no remote ingress.
-- `redis_bridge.py` retires the standalone launchd job and installed relay copy an
-  earlier layout left (the relay now runs as the root-supervised `redis-bridge` unit)
-  and exposes the authenticated Redis PING used by `meiva status` and the alert-only
-  cluster health check (`probe_redis_bridge` takes the home and the host whose platform
-  decides whether a relay is needed). Redis itself never widens beyond loopback.
