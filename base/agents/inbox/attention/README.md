@@ -56,8 +56,9 @@ counts are `count_switches` over rolling durations measured in UTC.
 
 **Usage panel.** `GET /api/stats/dashboard` returns `attention` (`StatsAttention`)
 over the panel's window. The sidebar Status popover shows switches, glances, the
-mean look and quiet-hours time under the usage grid. If `MEIVA_TIMEZONE` is unset,
-the quiet-hours value is null and the panel shows “Time zone unset.”
+mean look and quiet-hours time under the usage grid. Agent Hosts fall back to the
+host system's own time zone when no operator override is configured; when a
+snapshot omits `quiet_seconds` (null), the panel shows “—.”
 
 **The hourly report.** The built-in `attention-report` schedule
 (`schedules/jobs/attention/`) runs at the top of every hour. It sends the hour's

@@ -5,7 +5,7 @@ import json
 import sqlite3
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, tzinfo
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
 from typing import TypeGuard
@@ -143,7 +143,17 @@ def _valid_timezone(raw: object) -> str | None:
     return raw.strip()
 
 
-def read_attention_quiet_hours(conn: sqlite3.Connection) -> QuietHours:
+def _coerce_timezone(raw: object) -> str | tzinfo | None:
+    if isinstance(raw, tzinfo):
+        return raw
+    return _valid_timezone(raw)
+
+
+def read_attention_quiet_hours(
+    conn: sqlite3.Connection,
+    *,
+    default_timezone: str | tzinfo | None = None,
+) -> QuietHours:
     """Read optional timezone and quiet_hours from replicated operator_settings."""
     rows = object_sequence(
         conn.execute(
@@ -158,7 +168,7 @@ def read_attention_quiet_hours(conn: sqlite3.Connection) -> QuietHours:
             settings[key] = object_of(json.loads, _cell_str(row[1]))
         except ValueError:
             continue
-    tz = _valid_timezone(settings.get("timezone"))
+    tz: str | tzinfo | None = _valid_timezone(settings.get("timezone"))
     start_hour, end_hour = 0, 6
     quiet_cfg = settings.get("quiet_hours")
     if is_object_dict(quiet_cfg):
@@ -175,6 +185,8 @@ def read_attention_quiet_hours(conn: sqlite3.Connection) -> QuietHours:
             start_hour, end_hour = raw_start, raw_end
         if tz is None:
             tz = _valid_timezone(quiet_cfg.get("timezone"))
+    if tz is None and default_timezone is not None:
+        tz = _coerce_timezone(default_timezone)
     return QuietHours(start_hour, end_hour, tz)
 
 
@@ -184,10 +196,11 @@ def summarize_host_attention(
     sends: Sequence[UserSend],
     since: datetime,
     until: datetime,
+    default_timezone: str | tzinfo | None = None,
 ) -> HostAttentionSummary:
     """Summarize operator attention from replicated spans, user sends, and quiet hours."""
     events = read_attention_focus_events(conn, since=since, until=until)
-    quiet = read_attention_quiet_hours(conn)
+    quiet = read_attention_quiet_hours(conn, default_timezone=default_timezone)
     spans = segments(events, until=until)
     summary = summarize(spans, sends, since=since, until=until, quiet=quiet)
     return HostAttentionSummary(
@@ -238,6 +251,7 @@ class HostAttentionService:
     darwin: bool
     clock: Callable[[], datetime]
     mint_span_id: Callable[[], str] | None = None
+    default_timezone: str | tzinfo | None = None
 
     def init_user_sends(self, conn: sqlite3.Connection, cutoff: str) -> None:
         _ = conn.execute(
@@ -312,4 +326,10 @@ class HostAttentionService:
         with host_db_connection(
             self.host_db, read_only=True, timeout_s=_ATTENTION_TIMEOUT_S
         ) as host_conn:
-            return summarize_host_attention(host_conn, sends=sends, since=since, until=now)
+            return summarize_host_attention(
+                host_conn,
+                sends=sends,
+                since=since,
+                until=now,
+                default_timezone=self.default_timezone,
+            )
