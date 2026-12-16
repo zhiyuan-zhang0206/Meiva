@@ -29,8 +29,7 @@ its `terminal` (the process streams), its `clock` (the UTC instant a command sta
 the same `timers`) and its `rng` (the one random generator, from which `new_id()` derives a
 gateway request's idempotency key) are read or built once in `create` too, so a command never
 reads `Path.home()`, `$SHELL`, `repo_root()`, `sys.stdin`, the wall clock or `uuid`. The entry
-binds the runtime, its database factory and its telemetry producer on the namespace
-(`args.runtime`, `args.database_factory`, `args.producer`). `CommandRuntime.helper` is the one
+binds the runtime and its telemetry producer on the namespace (`args.runtime`, `args.producer`). `CommandRuntime.helper` is the one
 place the real permissions-helper factory is chosen:
 `base.sessions.helperproc.helper_for(host.platform, home=home)` returns `helper_client` bound
 to the home on macOS, which reads the helper's port only when a code path calls it, and `None`

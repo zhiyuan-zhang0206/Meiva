@@ -25,8 +25,6 @@ from cli.commands.converge.tests.external_skills import (
 from cli.commands.extensions import external_skills as bridge
 from cli.commands.extensions.external_skill_host import filesystem as bridge_fs
 from cli.commands.extensions.tests.support import killed_converge as killed
-from cli.database import OperatorDatabaseFactory
-from cli.database.tests.cli_tests import operator_database as operator_database
 from cli.database.tests.cli_tests import operator_pipeline as operator_pipeline
 from cli.database.tests.command_inputs import command_config_machine as command_config_machine
 from cli.database.tests.command_inputs import command_runtime as command_runtime
@@ -46,7 +44,6 @@ def _converge(ctx: Any, *, host_home: Path | None = None) -> None:
 
 def test_source_change_after_snapshot_does_not_mix_generations(
     tmp_path: Path,
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -70,7 +67,6 @@ def test_source_change_after_snapshot_does_not_mix_generations(
         skill_ctx(
             repo,
             tmp_path,
-            operator_database=operator_database,
             producer=operator_pipeline,
             command_config_machine=command_config_machine,
         ),
@@ -87,7 +83,6 @@ def test_source_change_after_snapshot_does_not_mix_generations(
 def test_linked_target_is_preserved_without_following(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -106,7 +101,6 @@ def test_linked_target_is_preserved_without_following(
         skill_ctx(
             repo,
             tmp_path,
-            operator_database=operator_database,
             producer=operator_pipeline,
             command_config_machine=command_config_machine,
         ),
@@ -126,7 +120,6 @@ def test_windows_reparse_attribute_is_rejected() -> None:
 def test_late_edit_between_check_and_claim_is_restored_not_overwritten(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -137,7 +130,6 @@ def test_late_edit_between_check_and_claim_is_restored_not_overwritten(
     context = skill_ctx(
         repo,
         tmp_path,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -163,7 +155,6 @@ def test_late_edit_between_check_and_claim_is_restored_not_overwritten(
 def test_target_appearing_after_claim_is_not_replaced(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -174,7 +165,6 @@ def test_target_appearing_after_claim_is_not_replaced(
     context = skill_ctx(
         repo,
         tmp_path,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -201,7 +191,6 @@ def test_target_appearing_after_claim_is_not_replaced(
 
 def test_late_previous_destination_during_claim_is_not_replaced_or_owned(
     tmp_path: Path,
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -212,7 +201,6 @@ def test_late_previous_destination_during_claim_is_not_replaced_or_owned(
     context = skill_ctx(
         repo,
         tmp_path,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -244,7 +232,6 @@ def test_late_previous_destination_during_claim_is_not_replaced_or_owned(
 
 def test_late_target_during_verification_restore_is_not_replaced_or_disowned(
     tmp_path: Path,
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -255,7 +242,6 @@ def test_late_target_during_verification_restore_is_not_replaced_or_disowned(
     context = skill_ctx(
         repo,
         tmp_path,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -289,7 +275,6 @@ def test_late_target_during_verification_restore_is_not_replaced_or_disowned(
 
 def test_late_target_during_activation_restore_is_not_replaced_or_disowned(
     tmp_path: Path,
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -300,7 +285,6 @@ def test_late_target_during_activation_restore_is_not_replaced_or_disowned(
     context = skill_ctx(
         repo,
         tmp_path,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -337,7 +321,6 @@ def test_late_target_during_activation_restore_is_not_replaced_or_disowned(
 
 def test_preexisting_generation_sibling_is_preserved_without_false_ownership(
     tmp_path: Path,
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -348,7 +331,6 @@ def test_preexisting_generation_sibling_is_preserved_without_false_ownership(
     context = skill_ctx(
         repo,
         tmp_path,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -381,7 +363,6 @@ def test_preexisting_generation_sibling_is_preserved_without_false_ownership(
 # paths one publication used instead of observing whatever the clock minted.
 def test_the_injected_generation_id_is_the_one_every_converge_records(
     tmp_path: Path,
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -392,7 +373,6 @@ def test_the_injected_generation_id_is_the_one_every_converge_records(
     context = skill_ctx(
         repo,
         tmp_path,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -425,7 +405,6 @@ def test_the_injected_generation_id_is_the_one_every_converge_records(
 def test_concurrent_converges_serialize_on_the_clients_lock(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -436,7 +415,6 @@ def test_concurrent_converges_serialize_on_the_clients_lock(
     context = skill_ctx(
         repo,
         tmp_path,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -464,7 +442,6 @@ def test_marker_spoof_without_external_ledger_is_unmanaged(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -491,7 +468,6 @@ def test_marker_spoof_without_external_ledger_is_unmanaged(
         skill_ctx(
             repo,
             tmp_path,
-            operator_database=operator_database,
             producer=operator_pipeline,
             command_config_machine=command_config_machine,
         ),
@@ -507,7 +483,6 @@ def test_permission_only_modification_is_a_conflict(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -518,7 +493,6 @@ def test_permission_only_modification_is_a_conflict(
     context = skill_ctx(
         repo,
         tmp_path,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -537,7 +511,6 @@ def test_permission_only_modification_is_a_conflict(
 
 def test_source_modes_are_materialized_and_recorded(
     tmp_path: Path,
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -552,7 +525,6 @@ def test_source_modes_are_materialized_and_recorded(
     context = skill_ctx(
         repo,
         tmp_path,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -575,7 +547,6 @@ def test_source_modes_are_materialized_and_recorded(
 def test_external_filesystem_failure_is_label_only_and_fail_soft(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -591,7 +562,6 @@ def test_external_filesystem_failure_is_label_only_and_fail_soft(
             skill_ctx(
                 repo,
                 tmp_path,
-                operator_database=operator_database,
                 producer=operator_pipeline,
                 command_config_machine=command_config_machine,
             ),
@@ -610,7 +580,6 @@ def test_external_filesystem_failure_is_label_only_and_fail_soft(
 def test_cleanup_failure_after_activation_is_retried_without_rollback(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -621,7 +590,6 @@ def test_cleanup_failure_after_activation_is_retried_without_rollback(
     context = skill_ctx(
         repo,
         tmp_path,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -659,7 +627,6 @@ def test_cleanup_failure_after_activation_is_retried_without_rollback(
 def test_interrupted_post_activation_commit_is_reported_and_not_resumed(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -670,7 +637,6 @@ def test_interrupted_post_activation_commit_is_reported_and_not_resumed(
     context = skill_ctx(
         repo,
         tmp_path,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -701,7 +667,6 @@ def test_interrupted_post_activation_commit_is_reported_and_not_resumed(
 
 def test_partial_stage_copy_remains_tracked_until_cleanup_finishes(
     tmp_path: Path,
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -712,7 +677,6 @@ def test_partial_stage_copy_remains_tracked_until_cleanup_finishes(
     context = skill_ctx(
         repo,
         tmp_path,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )
@@ -747,7 +711,6 @@ def test_partial_stage_copy_remains_tracked_until_cleanup_finishes(
 # ledger keeps saying `claimed`. A converge reports it and neither follows nor replaces the link.
 def test_late_target_keeps_stage_and_previous_in_transaction_state(
     tmp_path: Path,
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
@@ -758,7 +721,6 @@ def test_late_target_keeps_stage_and_previous_in_transaction_state(
     context = skill_ctx(
         repo,
         tmp_path,
-        operator_database=operator_database,
         producer=operator_pipeline,
         command_config_machine=command_config_machine,
     )

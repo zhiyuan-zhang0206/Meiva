@@ -23,7 +23,11 @@ def _declares_exempt_gate(node: ast.AST) -> bool:
     )
 
 
-def test_only_the_cli_database_owner_declares_exempt_admission() -> None:
+# meiva:note
+# The exempt gate skips the cluster's code-version minimum. Its one holder was the CLI's operator
+# database factory, retired with the data plane, so no production entry may declare one now; a new
+# holder is a decision to make in review, not a line to add here.
+def test_no_production_entry_declares_exempt_admission() -> None:
     root = Path(__file__).resolve().parents[3]
     skipped = {"tests", "ui", "docs", "node_modules", "assets", "demos"}
     callers: set[str] = set()
@@ -39,4 +43,4 @@ def test_only_the_cli_database_owner_declares_exempt_admission() -> None:
             for node in ast.walk(ast.parse(text)):
                 if _declares_exempt_gate(node):
                     callers.add(path.relative_to(root).as_posix())
-    assert callers == {"cli/database/__init__.py"}
+    assert callers == set()

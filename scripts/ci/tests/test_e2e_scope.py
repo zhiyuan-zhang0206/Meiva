@@ -184,17 +184,17 @@ def test_a_relative_import_inside_a_package_test_file_is_followed(tmp_path: Path
 def test_a_package_test_helper_reached_through_a_top_level_test_module_counts(
     tmp_path: Path,
 ) -> None:
-    helper = tmp_path / "gateway" / "tests" / "agents" / "auth.py"
+    helper = tmp_path / "services" / "tests" / "agents" / "auth.py"
     helper.parent.mkdir(parents=True)
     helper.write_text("")
     fixtures = tmp_path / "tests" / "fixtures"
     fixtures.mkdir(parents=True)
-    (fixtures / "client.py").write_text("from gateway.tests.agents.auth import credentials\n")
+    (fixtures / "client.py").write_text("from services.tests.agents.auth import credentials\n")
     e2e = tmp_path / "tests" / "e2e"
     e2e.mkdir()
     (e2e / "test_flow.py").write_text("from tests.fixtures.client import client\n")
 
-    assert e2e_scope.e2e_reached_unit_tests(tmp_path) == {"gateway/tests/agents/auth.py"}
+    assert e2e_scope.e2e_reached_unit_tests(tmp_path) == {"services/tests/agents/auth.py"}
 
 
 def test_a_known_dynamic_entry_whose_call_is_gone_is_stale(tmp_path: Path) -> None:

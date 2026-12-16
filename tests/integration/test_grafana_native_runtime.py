@@ -66,7 +66,6 @@ _NATIVE_ENVIRONMENT = {
     "GF_ANALYTICS_CHECK_FOR_UPDATES": "false",
     "GF_PLUGINS_PREINSTALL_DISABLED": "true",
     "MEIVA_ALERTS_WEBHOOK_TOKEN": "",
-    "GRAFANA_PG_PASSWORD": "",
 }
 # meiva:note
 # The values the disposable Grafana runs on: one box, loopback services, the gateway's alert
@@ -85,7 +84,6 @@ _RENDER_VALUES = NativeRenderValues(
     tempo_retention_hours=168,
     loki_url="http://127.0.0.1:3100",
     prometheus_url="http://127.0.0.1:9090",
-    pg_url="127.0.0.1:5433",
     alerts_webhook_url="http://127.0.0.1:8000/api/alerts",
     alerts_webhook_token=WEBHOOK_TOKEN,
     telemetry_loki_url="http://127.0.0.1:3100",

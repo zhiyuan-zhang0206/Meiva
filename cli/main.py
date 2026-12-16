@@ -46,7 +46,7 @@ from cli.startup.settings_failure import settings_failure_text
 
 if TYPE_CHECKING:
     from base.cluster.machine import MachineIdentityReader
-    from cli.database import OpenDatabase, OperatorEventPipeline
+    from cli.database import OperatorEventPipeline
     from cli.database.runtime import CommandRuntime
 
 __all__ = [
@@ -212,12 +212,10 @@ def dispatch_parsed(
     *,
     declared: Path,
     producer_factory: ProducerFactory,
-    open_database: OpenDatabase,
 ) -> int:
     home = declared.resolve()
     from base.cluster.machine import MachineRoleInvalid
     from base.paths.private_dir import ensure_private_dir
-    from cli.database import operator_database_factory
 
     # meiva:note
     # The one place the operator's home is created (owner-only, a symlinked home refused); the
@@ -225,12 +223,6 @@ def dispatch_parsed(
     ensure_private_dir(declared)
     command = _invocation_runtime(home)
     args.runtime = command
-    database_factory = operator_database_factory(
-        local_host=command.machine.host,
-        home=command.home,
-        open_database=open_database,
-    )
-    args.database_factory = database_factory
     producer = producer_factory(command.machine, command.home, command)
     args.producer = producer
     try:
@@ -259,13 +251,7 @@ def main(argv: list[str]) -> int:
     if node_args is not None:
         return _invoke(node_args)
 
-    from cli.database import open_operator_database
-
-    return run_command(
-        argv,
-        producer_factory=operator_producer,
-        open_database=open_operator_database,
-    )
+    return run_command(argv, producer_factory=operator_producer)
 
 
 def operator_producer(
@@ -294,20 +280,11 @@ def operator_producer(
 # A definition the scheduler runs carries `MEIVA_JOB_HEARTBEAT` (the file the run must write) and
 # nothing else does, so this is the one place a job command proves it ran: the exit code it
 # really reported, from the pid that did the work, written whether it succeeded or failed.
-def run_command(
-    argv: list[str],
-    *,
-    producer_factory: ProducerFactory,
-    open_database: OpenDatabase,
-) -> int:
+def run_command(argv: list[str], *, producer_factory: ProducerFactory) -> int:
     from base.host.system.cron.heartbeat_record import recording_exit
 
     return recording_exit(
-        lambda: dispatch_command(
-            argv,
-            producer_factory=producer_factory,
-            open_database=open_database,
-        ),
+        lambda: dispatch_command(argv, producer_factory=producer_factory),
         environ=os.environ,
         pid=os.getpid(),
         clock=lambda: datetime.now(UTC),
@@ -315,14 +292,8 @@ def run_command(
 
 
 # meiva:note
-# Run one command; `producer_factory(machine, home, command)` builds its producer and
-# `open_database(config, gate, direct_url)` every database handle of the command.
-def dispatch_command(
-    argv: list[str],
-    *,
-    producer_factory: ProducerFactory,
-    open_database: OpenDatabase,
-) -> int:
+# Run one command; `producer_factory(machine, home, command)` builds its producer.
+def dispatch_command(argv: list[str], *, producer_factory: ProducerFactory) -> int:
     # meiva:note
     # Line-buffer stdout so a long command piped into `tee` (every detached rollout / updater
     # session) streams its own progress in real time instead of block-buffering it to the end of
@@ -343,12 +314,7 @@ def dispatch_command(
     if argv and argv[0] in _LITE_VERBS:
         opt_into_lite_config(argv, environ=os.environ, home=declared)
     args = parse_command_args(argv)
-    return dispatch_parsed(
-        args,
-        declared=declared,
-        producer_factory=producer_factory,
-        open_database=open_database,
-    )
+    return dispatch_parsed(args, declared=declared, producer_factory=producer_factory)
 
 
 def entry() -> int:
