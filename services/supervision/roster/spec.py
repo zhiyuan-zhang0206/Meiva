@@ -36,7 +36,6 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import assert_never
 
-from base.cluster.dataplane.redis_bridge import RedisBridgeUnconfiguredError, redis_bridge_endpoint
 from base.cluster.machine import MachineIdentityReader, MachineRoles
 from base.host.net.url_secret import names_foreign_host
 from base.host.remote_hosts import has_remote_hosts
@@ -53,12 +52,10 @@ from base.telemetry.observability import (
 )
 from services.supervision.roster.composition import build_services
 from services.supervision.roster.gate_plan import (
-    BridgeFact,
     BrowserFact,
     CollectorFact,
     ComputerFact,
     EmbeddingGemmaFact,
-    FlagFact,
     GateFact,
     GateKind,
     GateSettings,
@@ -77,7 +74,6 @@ from services.supervision.roster.service_spec import (
 # flag, the platform probe or the marker file the session's kind names. `gate_plan` judges it.
 def _gate_fact(
     kind: GateKind,
-    session: str,
     *,
     settings: GateSettings,
     machine: MachineIdentityReader,
@@ -85,8 +81,6 @@ def _gate_fact(
     home: Path,
 ) -> GateFact | None:
     match kind:
-        case "flag":
-            return FlagFact(enabled=_flag_enabled(session, settings=settings))
         case "browser":
             enabled = settings.browser_enabled
             return BrowserFact(
@@ -115,24 +109,12 @@ def _gate_fact(
             return CollectorFact(
                 allowed=_collector_allowed(machine, home=home, environ=host.environ)
             )
-        case "bridge":
-            return _bridge_fact(machine, settings=settings, host=host, home=home)
         case "embeddinggemma":
             return EmbeddingGemmaFact(settings=settings.embeddinggemma, self_host=machine.host())
         case "none":
             return None
         case _:
             assert_never(kind)
-
-
-# meiva:note
-# The settings flag of a session whose only gate is one flag.
-def _flag_enabled(session: str, *, settings: GateSettings) -> bool:
-    match session:
-        case "delivery-watchdog":
-            return settings.delivery_watchdog_enabled
-        case _:
-            raise ValueError(f"session {session!r} has no settings-flag gate")
 
 
 # meiva:note
@@ -152,24 +134,6 @@ def _collector_allowed(
         unit_home=home,
         endpoint_explicit=endpoint_override_is_explicit("MEIVA_TELEMETRY_OTLP_ENDPOINT", environ),
     )
-
-
-# meiva:note
-# The relay exists only on a macOS gateway with a local data plane and a declared non-loopback
-# address; the same answer drives `meiva status` and the cluster health probe.
-def _bridge_fact(
-    machine: MachineIdentityReader, *, settings: GateSettings, host: Host, home: Path
-) -> BridgeFact:
-    try:
-        endpoint = redis_bridge_endpoint(
-            home,
-            machine_host=machine.host,
-            remote_data_plane=lambda: names_foreign_host(settings.db_url, settings.redis_url),
-            platform=host.platform.system,
-        )
-    except RedisBridgeUnconfiguredError as exc:
-        return BridgeFact(unconfigured=str(exc), has_endpoint=False)
-    return BridgeFact(unconfigured=None, has_endpoint=endpoint is not None)
 
 
 def _plugin_gate_reason(spec: ServiceSpec) -> str | None:
@@ -210,7 +174,7 @@ def gate_reason(
     kind = gate_kind(spec.session)
     return gate_reason_of(
         spec.session,
-        _gate_fact(kind, spec.session, settings=settings, machine=machine, host=host, home=home),
+        _gate_fact(kind, settings=settings, machine=machine, host=host, home=home),
     )
 
 

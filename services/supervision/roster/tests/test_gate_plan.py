@@ -6,13 +6,10 @@ import pytest
 
 from services.derived.embeddinggemma.launch import EmbeddingGemmaSettings
 from services.supervision.roster.gate_plan import (
-    BridgeFact,
     BrowserFact,
     CollectorFact,
     ComputerFact,
     EmbeddingGemmaFact,
-    FlagFact,
-    GateFact,
     GateKind,
     StationFact,
     gate_kind,
@@ -24,7 +21,8 @@ from services.supervision.roster.gate_plan import (
     ("session", "kind"),
     [
         ("heartbeat", "none"),
-        ("delivery-watchdog", "flag"),
+        ("delivery-watchdog", "none"),
+        ("redis-bridge", "none"),
         ("browser", "browser"),
         ("browser-mcp", "browser"),
         ("computer-mcp", "computer-mcp"),
@@ -32,7 +30,6 @@ from services.supervision.roster.gate_plan import (
         ("prometheus", "station"),
         ("grafana", "station"),
         ("otel-collector", "collector"),
-        ("redis-bridge", "bridge"),
         ("embeddinggemma", "embeddinggemma"),
         ("gateway", "none"),
         ("ops", "none"),
@@ -49,24 +46,6 @@ def test_an_ungated_session_is_never_gated_out() -> None:
 def test_a_gated_session_without_its_fact_is_refused() -> None:
     with pytest.raises(ValueError, match="needs its gate fact"):
         gate_reason("browser", None)
-
-
-@pytest.mark.parametrize(
-    ("session", "expected"),
-    [
-        ("delivery-watchdog", "disabled (MEIVA_DELIVERY_WATCHDOG_ENABLED off)"),
-    ],
-)
-def test_a_flag_session_names_its_flag_when_off_and_runs_when_on(
-    session: str, expected: str
-) -> None:
-    assert gate_reason(session, FlagFact(enabled=False)) == expected
-    assert gate_reason(session, FlagFact(enabled=True)) is None
-
-
-def test_a_flag_fact_for_another_session_is_refused() -> None:
-    with pytest.raises(ValueError, match="no settings-flag gate"):
-        gate_reason("browser", FlagFact(enabled=True))
 
 
 def test_the_browser_family_is_gated_by_its_flag_before_the_platform() -> None:
@@ -108,26 +87,6 @@ def test_the_collector_names_the_override_that_would_allow_it() -> None:
     assert reason is not None
     assert "lgtm-host" in reason
     assert "MEIVA_TELEMETRY_OTLP_ENDPOINT" in reason
-
-
-@pytest.mark.parametrize(
-    ("fact", "expected"),
-    [
-        (
-            BridgeFact(unconfigured="redis ingress is not declared", has_endpoint=False),
-            "redis ingress is not declared",
-        ),
-        (
-            BridgeFact(unconfigured=None, has_endpoint=False),
-            "no off-box Redis ingress on this host",
-        ),
-        (BridgeFact(unconfigured=None, has_endpoint=True), None),
-    ],
-)
-def test_the_relay_is_gated_by_its_declaration_and_its_endpoint(
-    fact: GateFact, expected: str | None
-) -> None:
-    assert gate_reason("redis-bridge", fact) == expected
 
 
 _SHA = "e7a8a2204b91e0f96e92960e84a09a89212e1633dcb7575a9bf3378b4df77f4c"
