@@ -336,16 +336,48 @@ def _rate_limit(message: object, turn_id: str | None) -> list[BridgeEvent]:
     info: object = getattr(message, "rate_limit_info", None)
     if info is None:
         return []
-    return [
-        RateLimitObserved(
-            status=str(getattr(info, "status", "unknown")),
-            utilization=_float_or_none(getattr(info, "utilization", None)),
-            resets_at=_int_or_none(getattr(info, "resets_at", None)),
-            rate_limit_type=_text(getattr(info, "rate_limit_type", None)),
-            turn_id=turn_id,
-            session_id=_text(getattr(message, "session_id", None)),
+    top = RateLimitObserved(
+        status=str(getattr(info, "status", "unknown")),
+        utilization=_float_or_none(getattr(info, "utilization", None)),
+        resets_at=_int_or_none(getattr(info, "resets_at", None)),
+        rate_limit_type=_text(getattr(info, "rate_limit_type", None)),
+        turn_id=turn_id,
+        session_id=_text(getattr(message, "session_id", None)),
+    )
+    events = _unified_rate_limit_windows(info, top=top)
+    seen_types = {event.rate_limit_type for event in events if isinstance(event, RateLimitObserved)}
+    if not events or (top.utilization is not None and top.rate_limit_type not in seen_types):
+        events.append(top)
+    return events
+
+
+def _unified_rate_limit_windows(info: object, *, top: RateLimitObserved) -> list[BridgeEvent]:
+    raw: object = getattr(info, "raw", None)
+    unified = raw.get("unifiedWindows") if is_object_dict(raw) else None
+    if not is_object_dict(unified):
+        return []
+    events: list[BridgeEvent] = []
+    for window_type, window in unified.items():
+        if not is_object_dict(window):
+            continue
+        utilization = _float_or_none(window.get("utilization"))
+        resets_at = _int_or_none(window.get("resetsAt"))
+        if resets_at is None:
+            resets_at = _int_or_none(window.get("resets_at"))
+        if window_type == top.rate_limit_type:
+            utilization = top.utilization if utilization is None else utilization
+            resets_at = top.resets_at if resets_at is None else resets_at
+        events.append(
+            RateLimitObserved(
+                status=_text(window.get("status")) or top.status,
+                utilization=utilization,
+                resets_at=resets_at,
+                rate_limit_type=window_type,
+                turn_id=top.turn_id,
+                session_id=top.session_id,
+            )
         )
-    ]
+    return events
 
 
 # meiva:note
