@@ -104,7 +104,9 @@ def test_stage_preflight_pass_and_fail_closed(tmp_path: Path) -> None:
     src = _make_source(tmp_path, "repo")
     calls: list[list[str]] = []
 
-    def fail_preflight(args: Sequence[str], _env: dict[str, str] | None) -> tuple[int, str]:
+    def fail_preflight(
+        args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
+    ) -> tuple[int, str]:
         calls.append(list(args))
         return 1, "Invalid config field"
 
@@ -121,7 +123,9 @@ def test_stage_preflight_pass_and_fail_closed(tmp_path: Path) -> None:
     assert not (home / "current").exists()
     assert len(calls) == 1
 
-    def pass_preflight(args: Sequence[str], _env: dict[str, str] | None) -> tuple[int, str]:
+    def pass_preflight(
+        args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
+    ) -> tuple[int, str]:
         calls.append(list(args))
         return 0, ""
 
@@ -157,7 +161,9 @@ def test_activate_drains_backs_up_flips_and_auto_rollbacks(tmp_path: Path) -> No
     sleeps: list[float] = []
     mono = [0.0]
 
-    def fake_run(args: Sequence[str], _env: dict[str, str] | None) -> tuple[int, str]:
+    def fake_run(
+        args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
+    ) -> tuple[int, str]:
         restarts.append(" ".join(args))
         return 0, ""
 
@@ -168,6 +174,11 @@ def test_activate_drains_backs_up_flips_and_auto_rollbacks(tmp_path: Path) -> No
             with sqlite3.connect(str(agent_db)) as conn:
                 _ = conn.execute("UPDATE host_turns SET status = 'completed' WHERE inbox_id = 1")
 
+    def fake_preflight_or_run(
+        args: Sequence[str], env: dict[str, str] | None = None, *, cwd: Path | None = None
+    ) -> tuple[int, str]:
+        return (0, "") if "-c" in args else fake_run(args, env, cwd=cwd)
+
     deployer = NodeDeployer(
         home=home,
         config_path=config,
@@ -177,7 +188,7 @@ def test_activate_drains_backs_up_flips_and_auto_rollbacks(tmp_path: Path) -> No
         clock=lambda: datetime(2026, 12, 15, 12, 0, tzinfo=UTC),
         monotonic=lambda: mono[0],
         sleep=fake_sleep,
-        run_subprocess=lambda args, env: (0, "") if "-c" in args else fake_run(args, env),
+        run_subprocess=fake_preflight_or_run,
         probe_url=lambda _url, _t: True,
     )
 
@@ -244,12 +255,17 @@ def test_activate_detached_and_manual_rollback(tmp_path: Path) -> None:
         spawned.append((list(args), log_path))
         return 42424
 
+    def noop_run(
+        _args: Sequence[str], _env: dict[str, str] | None = None, *, cwd: Path | None = None
+    ) -> tuple[int, str]:
+        return 0, ""
+
     deployer = NodeDeployer(
         home=home,
         config_path=config,
         user_home=user_home,
         port=18281,
-        run_subprocess=lambda _args, _env: (0, ""),
+        run_subprocess=noop_run,
         probe_url=lambda _url, _t: True,
         spawn_detached=fake_spawn,
     )
@@ -285,12 +301,18 @@ def test_backups_and_drain_scope_to_active_configured_agents(tmp_path: Path) -> 
         encoding="utf-8",
     )
     src = _make_source(tmp_path, "repo-scoped")
+
+    def noop_run(
+        _args: Sequence[str], _env: dict[str, str] | None = None, *, cwd: Path | None = None
+    ) -> tuple[int, str]:
+        return 0, ""
+
     deployer = NodeDeployer(
         home=home,
         config_path=config,
         user_home=user_home,
         port=18281,
-        run_subprocess=lambda _args, _env: (0, ""),
+        run_subprocess=noop_run,
         probe_url=lambda _url, _t: True,
     )
     _ = deployer.stage(src, release_id="scoped")
@@ -319,7 +341,9 @@ def test_node_deploy_graceful_restart_on_activate_and_rollback(tmp_path: Path) -
     running_pid: list[int | None] = [8801]
     mono = [0.0]
 
-    def fake_run(args: Sequence[str], _env: dict[str, str] | None) -> tuple[int, str]:
+    def fake_run(
+        args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
+    ) -> tuple[int, str]:
         if "-c" in args:
             return 0, ""
         calls.append(list(args))
@@ -372,6 +396,11 @@ def test_stage_sha_and_prune_preserves_current_and_previous(tmp_path: Path) -> N
     config = home / "node.json"
     _ = config.write_text('{"node":"mini"}', encoding="utf-8")
 
+    def noop_run(
+        _args: Sequence[str], _env: dict[str, str] | None = None, *, cwd: Path | None = None
+    ) -> tuple[int, str]:
+        return 0, ""
+
     deployer = NodeDeployer(
         home=home,
         config_path=config,
@@ -379,7 +408,7 @@ def test_stage_sha_and_prune_preserves_current_and_previous(tmp_path: Path) -> N
         port=18281,
         uid=501,
         clock=lambda: datetime(2026, 12, 15, 12, 0, tzinfo=UTC),
-        run_subprocess=lambda _args, _env: (0, ""),
+        run_subprocess=noop_run,
         probe_url=lambda _url, _t: True,
     )
 

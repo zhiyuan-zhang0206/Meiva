@@ -241,6 +241,65 @@ async def test_stream_bundle_via_filebody_and_verify_sha(
         await server.wait_closed()
 
 
+def _make_sample_bundles_and_announcement(
+    now: datetime,
+    *,
+    rel_id: str,
+    source_node: str,
+    nonce: str,
+    package_json: bytes,
+) -> tuple[bytes, bytes, ReleaseAnnouncement]:
+    backend_tar = _make_tar_gz_bytes(
+        {
+            "services/agent_runner/agent_host/invocation/host_runtime/__init__.py": b"",
+            "pyproject.toml": b"[project]\nname='meiva'\n",
+        }
+    )
+    web_tar = _make_tar_gz_bytes(
+        {
+            "ui/web/package.json": package_json,
+            "ui/web/src/app/page.tsx": b"export default function Page() { return null; }\n",
+        }
+    )
+    ann = ReleaseAnnouncement(
+        cluster=CLUSTER,
+        release_id=rel_id,
+        commit_sha=_COMMIT,
+        backend_tar_sha256=hashlib.sha256(backend_tar).hexdigest(),
+        backend_tar_bytes=len(backend_tar),
+        web_tar_sha256=hashlib.sha256(web_tar).hexdigest(),
+        web_tar_bytes=len(web_tar),
+        components=("backend", "web"),
+        source_node=source_node,
+        issued_at_ms=int(now.timestamp() * 1000),
+        expires_at_ms=int(now.timestamp() * 1000) + 60_000,
+        nonce=nonce,
+    )
+    return backend_tar, web_tar, ann
+
+
+def _assert_staged_commands(
+    commands: list[tuple[list[str], dict[str, str] | None, Path | None]],
+    layout: HostLayout,
+    rel_id: str,
+    uv_cache: Path,
+    pnpm_store: Path,
+) -> None:
+    uv_cmd, uv_env, uv_cwd = commands[0]
+    assert "--frozen" in uv_cmd
+    assert "--no-dev" in uv_cmd
+    assert uv_env is not None
+    assert uv_env["UV_CACHE_DIR"] == str(uv_cache)
+    assert uv_cwd == layout.releases_dir / rel_id / "source"
+    pnpm_install_cmd, _, pnpm_install_cwd = commands[2]
+    assert "--store-dir" in pnpm_install_cmd
+    assert str(pnpm_store) in pnpm_install_cmd
+    assert pnpm_install_cwd == layout.web_releases_dir / rel_id
+    pnpm_build_cmd, _, pnpm_build_cwd = commands[3]
+    assert "build" in pnpm_build_cmd
+    assert pnpm_build_cwd == layout.web_releases_dir / rel_id
+
+
 async def test_prepare_peer_release_stages_backend_and_web(tmp_path: Path) -> None:
     now = datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC)
     host_home = tmp_path / "host"
@@ -252,23 +311,20 @@ async def test_prepare_peer_release_stages_backend_and_web(tmp_path: Path) -> No
     layout = HostLayout(host_home)
 
     rel_id = f"rel-{_COMMIT[:10]}"
-    backend_tar = _make_tar_gz_bytes(
-        {
-            "services/agent_runner/agent_host/invocation/host_runtime/__init__.py": b"",
-            "pyproject.toml": b"[project]\nname='meiva'\n",
-        }
-    )
-    web_tar = _make_tar_gz_bytes(
-        {
-            "ui/web/package.json": b'{"name":"meiva-frontend"}\n',
-            "ui/web/src/app/page.tsx": b"export default function Page() { return null; }\n",
-        }
+    backend_tar, web_tar, ann = _make_sample_bundles_and_announcement(
+        now,
+        rel_id=rel_id,
+        source_node="air",
+        nonce="prep-nonce-0001",
+        package_json=b'{"name":"meiva-frontend"}\n',
     )
 
-    commands: list[tuple[list[str], dict[str, str] | None]] = []
+    commands: list[tuple[list[str], dict[str, str] | None, Path | None]] = []
 
-    def fake_run(args: Sequence[str], env: dict[str, str] | None) -> tuple[int, str]:
-        commands.append((list(args), env))
+    def fake_run(
+        args: Sequence[str], env: dict[str, str] | None, *, cwd: Path | None = None
+    ) -> tuple[int, str]:
+        commands.append((list(args), env, cwd))
         if args[0] == "/opt/homebrew/bin/uv":
             src_dir = Path(args[2])
             py = src_dir / ".venv" / "bin" / "python"
@@ -296,20 +352,6 @@ async def test_prepare_peer_release_stages_backend_and_web(tmp_path: Path) -> No
         uv_cache_dir=uv_cache,
         pnpm_store_path=pnpm_store,
     )
-    ann = ReleaseAnnouncement(
-        cluster=CLUSTER,
-        release_id=rel_id,
-        commit_sha=_COMMIT,
-        backend_tar_sha256=hashlib.sha256(backend_tar).hexdigest(),
-        backend_tar_bytes=len(backend_tar),
-        web_tar_sha256=hashlib.sha256(web_tar).hexdigest(),
-        web_tar_bytes=len(web_tar),
-        components=("backend", "web"),
-        source_node="air",
-        issued_at_ms=int(now.timestamp() * 1000),
-        expires_at_ms=int(now.timestamp() * 1000) + 60_000,
-        nonce="prep-nonce-0001",
-    )
 
     async def fake_fetch(component: str, dest: Path) -> None:
         _ = dest.write_bytes(backend_tar if component == "backend" else web_tar)
@@ -336,8 +378,88 @@ async def test_prepare_peer_release_stages_backend_and_web(tmp_path: Path) -> No
     assert status_doc["status"] == "staged"
     assert status_doc["commit_sha"] == _COMMIT
 
-    uv_cmd, uv_env = commands[0]
-    assert "--frozen" in uv_cmd and "--no-dev" in uv_cmd
-    assert uv_env is not None and uv_env["UV_CACHE_DIR"] == str(uv_cache)
-    pnpm_install_cmd, _ = commands[2]
-    assert "--store-dir" in pnpm_install_cmd and str(pnpm_store) in pnpm_install_cmd
+    _assert_staged_commands(commands, layout, rel_id, uv_cache, pnpm_store)
+
+
+async def test_prepare_peer_release_sets_cwd_for_corepack_pnpm_real_subprocess(
+    tmp_path: Path,
+) -> None:
+    now = datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC)
+    host_home = tmp_path / "host"
+    user_home = tmp_path / "user"
+    tools_dir = tmp_path / "tools"
+    for directory in (host_home, user_home, tools_dir):
+        directory.mkdir()
+    cfg_path = host_home / "node.json"
+    _ = cfg_path.write_text('{"node":"office-air"}', encoding="utf-8")
+    layout = HostLayout(host_home)
+
+    fake_uv = tools_dir / "uv"
+    _ = fake_uv.write_text(
+        "#!/bin/sh\n"
+        "set -eu\n"
+        'test -f "pyproject.toml"\n'
+        'mkdir -p ".venv/bin"\n'
+        'cat > ".venv/bin/python" << "EOF"\n'
+        "#!/bin/sh\nexit 0\nEOF\n"
+        'chmod +x ".venv/bin/python"\n',
+        encoding="utf-8",
+    )
+    fake_uv.chmod(0o755)
+
+    fake_node = tools_dir / "node"
+    _ = fake_node.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake_node.chmod(0o755)
+
+    # Simulate corepack: inspects cwd (not --dir) for packageManager "pnpm@11.9.0".
+    fake_pnpm = tools_dir / "pnpm"
+    _ = fake_pnpm.write_text(
+        "#!/bin/sh\n"
+        "set -eu\n"
+        'if [ ! -f "package.json" ] || ! grep -q \'"packageManager":"pnpm@11.9.0"\' "package.json"; then\n'
+        '  echo "ERROR: Your current pnpm is v11.5.0" >&2\n'
+        "  exit 1\n"
+        "fi\n"
+        'if [ "${3:-}" = "build" ]; then\n'
+        '  mkdir -p ".next" "node_modules/next/dist/bin"\n'
+        '  echo "corepack-ok" > ".next/BUILD_ID"\n'
+        '  echo "#!/bin/sh" > "node_modules/next/dist/bin/next"\n'
+        "fi\n",
+        encoding="utf-8",
+    )
+    fake_pnpm.chmod(0o755)
+
+    rel_id = f"rel-{_COMMIT[:10]}"
+    backend_tar, web_tar, ann = _make_sample_bundles_and_announcement(
+        now,
+        rel_id=rel_id,
+        source_node="main-mini",
+        nonce="prep-corepack-0001",
+        package_json=b'{"name":"meiva-frontend","packageManager":"pnpm@11.9.0"}\n',
+    )
+    deploy_cfg = LocalDeployConfig(
+        python_bin=Path("/opt/homebrew/bin/python3.12"),
+        uv_bin=fake_uv,
+        node_bin=fake_node,
+        pnpm_bin=fake_pnpm,
+        host_label="io.meiva.host.office-air",
+        web_label="io.meiva.web.office-air",
+    )
+
+    async def fake_fetch(component: str, dest: Path) -> None:
+        _ = dest.write_bytes(backend_tar if component == "backend" else web_tar)
+
+    res = await prepare_peer_release(
+        layout=layout,
+        config_path=cfg_path,
+        user_home=user_home,
+        deploy_cfg=deploy_cfg,
+        announcement=ann,
+        fetch_bundle=fake_fetch,
+        clock=lambda: now,
+        disk_free_bytes=lambda _p: 10 * 1024 * 1024 * 1024,
+    )
+    assert res.status == "staged"
+    assert (layout.web_releases_dir / rel_id / ".next" / "BUILD_ID").read_text(
+        encoding="utf-8"
+    ).strip() == "corepack-ok"

@@ -36,7 +36,12 @@ from services.agent_runner.host_deploy.peer_routes import (
     PeerDeployService,
     build_deploy_route_table,
 )
-from services.agent_runner.host_deploy.plist import deploy_plist_label
+from services.agent_runner.host_deploy.plist import (
+    deploy_plist_label,
+    host_plist_label,
+    render_deploy_plist,
+    render_host_plist,
+)
 from services.agent_runner.host_deploy.updater import (
     load_activate_spec,
     run_transient_update,
@@ -227,7 +232,9 @@ def _run_updater_for_v2(
         "gui/501/io.meiva.web.mini": 2001,
     }
 
-    def updater_run(args: Sequence[str], _env: dict[str, str] | None) -> tuple[int, str]:
+    def updater_run(
+        args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
+    ) -> tuple[int, str]:
         updater_calls.append(list(args))
         if args[:2] == ["launchctl", "print"]:
             pid = running_pids.get(args[2])
@@ -294,7 +301,9 @@ def _setup_activate_fixture(
     atomic_symlink(layout.web_current_link, layout.web_releases_dir / "rel-v1")
     agent_db = _seed_databases(home)
 
-    def fake_launchctl(args: Sequence[str], _env: dict[str, str] | None) -> tuple[int, str]:
+    def fake_launchctl(
+        args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
+    ) -> tuple[int, str]:
         launchctl_calls.append(list(args))
         if args[:2] == ["launchctl", "print"]:
             return 0, "\tstate = running\n\tpid = 4242\n"
@@ -480,7 +489,9 @@ def test_transient_updater_rolls_back_on_sha_mismatch_and_reaps_stale_plists(
     mono = [0.0]
     calls: list[list[str]] = []
 
-    def fake_run(args: Sequence[str], _env: dict[str, str] | None) -> tuple[int, str]:
+    def fake_run(
+        args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
+    ) -> tuple[int, str]:
         calls.append(list(args))
         if args[:2] == ["launchctl", "print"]:
             return 0, "\tstate = not running\n"
@@ -516,7 +527,9 @@ def test_transient_updater_rolls_back_on_sha_mismatch_and_reaps_stale_plists(
     _ = (layout.deploy_runs_dir / "rel-active.json").write_text('{"status":"activating"}\n')
     _ = (layout.deploy_runs_dir / "rel-stale.json").write_text('{"status":"active"}\n')
 
-    def reap_run(args: Sequence[str], _env: dict[str, str] | None) -> tuple[int, str]:
+    def reap_run(
+        args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
+    ) -> tuple[int, str]:
         if args[:2] == ["launchctl", "print"] and "rel-active" in args[2]:
             return 0, "\tstate = running\n\tpid = 7777\n"
         return 0, "\tstate = not running\n"
@@ -551,3 +564,205 @@ async def test_browser_http_healthz_reports_commit_sha() -> None:
         resp = await client.get("/healthz")
         assert resp.status_code == 200
         assert resp.json() == {"ok": True, "sha": _COMMIT_V2}
+
+
+def test_plist_validation_preserves_venv_symlink_and_allows_toolchain_and_cutover_home(
+    tmp_path: Path,
+) -> None:
+    toolchain_py = (
+        tmp_path
+        / ".codex"
+        / "staging"
+        / "metaharness"
+        / "3b252f078c"
+        / "toolchain"
+        / "python"
+        / "bin"
+        / "python3.12"
+    )
+    toolchain_py.parent.mkdir(parents=True)
+    _ = toolchain_py.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    toolchain_py.chmod(0o755)
+
+    host_home = tmp_path / "host"
+    rel_dir = host_home / "releases" / "rel-1234"
+    src_dir = rel_dir / "source"
+    src_dir.mkdir(parents=True)
+    venv_py = src_dir / ".venv" / "bin" / "python"
+    venv_py.parent.mkdir(parents=True)
+    venv_py.symlink_to(toolchain_py)
+    (rel_dir / ".venv").symlink_to(Path("source") / ".venv")
+
+    spec_path = host_home / "state" / "deploy-runs" / "rel-1234.spec.json"
+    spec_path.parent.mkdir(parents=True)
+    _ = spec_path.write_text("{}", encoding="utf-8")
+
+    # Venv symlink is preserved (not resolved to base toolchain) so pyvenv.cfg remains active.
+    plist_bytes = render_deploy_plist(
+        host_home=host_home,
+        user_home=tmp_path,
+        python_bin=rel_dir / ".venv" / "bin" / "python",
+        source_root=src_dir,
+        spec_path=spec_path,
+        release_id="rel-1234",
+        label=deploy_plist_label("main-mini", "rel-1234"),
+    )
+    parsed = _OBJ.validate_python(plistlib.loads(plist_bytes))
+    assert parsed["ProgramArguments"] == [
+        str(venv_py.parent.resolve() / "python"),
+        "-m",
+        "services.agent_runner.host_deploy.updater",
+        "--spec",
+        str(spec_path.resolve()),
+    ]
+
+    # Direct toolchain fallback python + toolchain PATH are allowed.
+    fallback_bytes = render_deploy_plist(
+        host_home=host_home,
+        user_home=tmp_path,
+        python_bin=toolchain_py,
+        source_root=src_dir,
+        spec_path=spec_path,
+        release_id="rel-1234",
+        label=deploy_plist_label("main-mini", "rel-1234"),
+        extra_path=f"{toolchain_py.parent}:/opt/homebrew/bin:/usr/bin:/bin",
+    )
+    assert toolchain_py.name in str(_OBJ.validate_python(plistlib.loads(fallback_bytes)))
+
+    # Cutover host_home (e.g. office-air/office-mini) is allowed as the configured root,
+    # while paths outside host_home referencing another cutover or legacy source tree are rejected.
+    cutover_home = tmp_path / ".meiva-cutover-office-air-501" / "node-home"
+    cutover_src = cutover_home / "releases" / "rel-1234" / "source"
+    cutover_src.mkdir(parents=True)
+    cutover_spec = cutover_home / "state" / "deploy-runs" / "rel-1234.spec.json"
+    cutover_spec.parent.mkdir(parents=True)
+    _ = cutover_spec.write_text("{}", encoding="utf-8")
+    cutover_bytes = render_deploy_plist(
+        host_home=cutover_home,
+        user_home=tmp_path,
+        python_bin=toolchain_py,
+        source_root=cutover_src,
+        spec_path=cutover_spec,
+        release_id="rel-1234",
+        label=deploy_plist_label("office-air", "rel-1234"),
+    )
+    assert cutover_home.name in str(_OBJ.validate_python(plistlib.loads(cutover_bytes)))
+
+    for bad_source in (
+        tmp_path / ".codex" / "staging" / "metaharness" / "source",
+        tmp_path / ".codex" / "staging" / "metaharness" / "source-deltas" / "d1",
+        tmp_path / ".codex" / "staging" / "metaharness" / "cumulative-roll" / "r1",
+        tmp_path / ".meiva-cutover-other" / "node-home" / "source",
+    ):
+        with pytest.raises(ValueError, match="legacy staging paths"):
+            _ = render_deploy_plist(
+                host_home=cutover_home,
+                user_home=tmp_path,
+                python_bin=toolchain_py,
+                source_root=bad_source,
+                spec_path=cutover_spec,
+                release_id="rel-1234",
+                label=deploy_plist_label("office-air", "rel-1234"),
+            )
+
+    with pytest.raises(ValueError, match="legacy staging paths"):
+        _ = render_deploy_plist(
+            host_home=host_home,
+            user_home=tmp_path,
+            python_bin=toolchain_py,
+            source_root=src_dir,
+            spec_path=spec_path,
+            release_id="rel-1234",
+            label=deploy_plist_label("main-mini", "rel-1234"),
+            extra_path=f"{toolchain_py.parent}:{tmp_path / '.codex/staging/metaharness/source'}",
+        )
+
+    # render_host_plist allows toolchain python_bin, while still rejecting cutover host_home.
+    _ = render_host_plist(
+        host_home=host_home,
+        config_path=host_home / "node.json",
+        user_home=tmp_path,
+        entry_script=host_home / "bin" / "node_entry.py",
+        python_bin=toolchain_py,
+        label=host_plist_label("main-mini"),
+    )
+    with pytest.raises(ValueError, match="legacy staging paths"):
+        _ = render_host_plist(
+            host_home=cutover_home,
+            config_path=cutover_home / "node.json",
+            user_home=tmp_path,
+            entry_script=cutover_home / "bin" / "node_entry.py",
+            python_bin=toolchain_py,
+            label=host_plist_label("office-air"),
+        )
+
+
+async def test_deploy_activate_succeeds_with_toolchain_symlinked_venv(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    now = datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC)
+    port = unused_tcp_port_factory()
+    launchctl_calls: list[list[str]] = []
+    layout, _home, _key_file, _agent_db, svc, _agents_dir = _setup_activate_fixture(
+        tmp_path, now, launchctl_calls
+    )
+    toolchain_py = (
+        tmp_path
+        / ".codex"
+        / "staging"
+        / "metaharness"
+        / "3b252f078c"
+        / "toolchain"
+        / "python"
+        / "bin"
+        / "python3.12"
+    )
+    toolchain_py.parent.mkdir(parents=True)
+    _ = toolchain_py.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    toolchain_py.chmod(0o755)
+    venv_py = layout.releases_dir / "rel-v2" / "source" / ".venv" / "bin" / "python"
+    venv_py.unlink()
+    venv_py.symlink_to(toolchain_py)
+
+    table = build_deploy_route_table(svc)
+    server = await start_daemon_http(
+        host="127.0.0.1",
+        port=port,
+        health_response=lambda: (200, b'{"ok":true}'),
+        extra_routes={("POST", p): h for p, h, _ in table},
+        body_limits={("POST", p): lim for p, _, lim in table},
+    )
+    try:
+        async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
+            await _wait_ready(client, port)
+            act_req = DeployActionRequest(
+                cluster=CLUSTER,
+                target_node="mini",
+                action="activate",
+                release_id="rel-v2",
+                components=("backend",),
+                source_node="air",
+                issued_at_ms=int(now.timestamp() * 1000),
+                nonce="act-toolchain-0001",
+            )
+            resp = await client.post(
+                f"http://127.0.0.1:{port}{DEPLOY_ACTIVATE_PATH}",
+                content=sign_deploy_action(
+                    act_req, KEYS["air"].sign, signer_kind="node", signer_node="air"
+                )
+                .model_dump_json()
+                .encode(),
+            )
+            assert resp.status_code == 200
+            body = _OBJ.validate_python(resp.json())
+            plist_doc = _OBJ.validate_python(
+                plistlib.loads(Path(str(body["plist_path"])).read_bytes())
+            )
+            prog = plist_doc["ProgramArguments"]
+            assert isinstance(prog, list)
+            assert prog[0] == str(venv_py.resolve().parent / "python") or prog[0] == str(
+                venv_py.parent.resolve() / "python"
+            )
+    finally:
+        server.close()
+        await server.wait_closed()

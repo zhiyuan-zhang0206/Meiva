@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import plistlib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -12,6 +13,17 @@ from .contracts import validate_node_name, validate_release_id
 
 LEGACY_STAGING_MARKERS: tuple[str, ...] = (".codex/staging", ".meiva-cutover-")
 DEPLOY_PLIST_PREFIX: str = "io.meiva.deploy."
+_DISALLOWED_STAGING_SEGMENTS: frozenset[str] = frozenset(
+    {
+        "cumulative-roll",
+        "live-cutover",
+        "node-home",
+        "releases",
+        "source",
+        "source-deltas",
+        "web",
+    }
+)
 
 
 def host_plist_label(node_name: str) -> str:
@@ -44,17 +56,64 @@ def _iter_plist_strings(value: object) -> list[str]:
     return []
 
 
-def find_legacy_staging_paths(plist_bytes: bytes) -> list[str]:
+def _normalize_executable_path(executable: Path) -> Path:
+    """Resolve parent directories while preserving the executable symlink (e.g. .venv/bin/python)."""
+    return executable.parent.resolve() / executable.name
+
+
+def _is_allowed_toolchain_path(candidate: str) -> bool:
+    if ".meiva-cutover-" in candidate:
+        return False
+    parts = Path(os.path.normpath(candidate)).parts
+    for idx in range(len(parts) - 1):
+        if parts[idx] == ".codex" and parts[idx + 1] == "staging":
+            tail = parts[idx + 2 :]
+            return (
+                "toolchain" in tail
+                and ".codex" not in tail
+                and not any(seg in _DISALLOWED_STAGING_SEGMENTS for seg in tail)
+            )
+    return False
+
+
+def _is_within_allowed_roots(candidate: str, allowed_roots: Sequence[Path]) -> bool:
+    if not allowed_roots or ".codex/staging" in candidate:
+        return False
+    norm_path = Path(os.path.normpath(candidate))
+    if not norm_path.is_absolute():
+        return False
+    if any(seg in {"source-deltas", "cumulative-roll"} for seg in norm_path.parts):
+        return False
+    resolved_candidate = _normalize_executable_path(norm_path)
+    return any(resolved_candidate.is_relative_to(root.resolve()) for root in allowed_roots)
+
+
+def _is_clean_staging_candidate(candidate: str, *, allowed_roots: Sequence[Path]) -> bool:
+    if not any(marker in candidate for marker in LEGACY_STAGING_MARKERS):
+        return True
+    if _is_allowed_toolchain_path(candidate):
+        return True
+    return _is_within_allowed_roots(candidate, allowed_roots)
+
+
+def find_legacy_staging_paths(
+    plist_bytes: bytes, *, allowed_roots: Sequence[Path] = ()
+) -> list[str]:
     parsed = object_of(plistlib.loads, plist_bytes)
     hits: list[str] = []
     for text in _iter_plist_strings(parsed):
-        if any(marker in text for marker in LEGACY_STAGING_MARKERS):
+        if not any(marker in text for marker in LEGACY_STAGING_MARKERS):
+            continue
+        entries = text.split(os.pathsep) if os.pathsep in text else [text]
+        if any(
+            not _is_clean_staging_candidate(entry, allowed_roots=allowed_roots) for entry in entries
+        ):
             hits.append(text)
     return hits
 
 
-def validate_clean_plist(plist_bytes: bytes) -> None:
-    hits = find_legacy_staging_paths(plist_bytes)
+def validate_clean_plist(plist_bytes: bytes, *, allowed_roots: Sequence[Path] = ()) -> None:
+    hits = find_legacy_staging_paths(plist_bytes, allowed_roots=allowed_roots)
     if hits:
         raise ValueError(
             "LaunchAgent plist contains legacy staging paths: " + ", ".join(sorted(set(hits)))
@@ -195,7 +254,7 @@ def render_deploy_plist(
     payload: dict[str, object] = {
         "Label": label,
         "ProgramArguments": [
-            str(python_bin.resolve()),
+            str(_normalize_executable_path(python_bin)),
             "-m",
             "services.agent_runner.host_deploy.updater",
             "--spec",
@@ -209,5 +268,5 @@ def render_deploy_plist(
         "EnvironmentVariables": env_vars,
     }
     rendered = plistlib.dumps(payload, fmt=plistlib.FMT_XML, sort_keys=False)
-    validate_clean_plist(rendered)
+    validate_clean_plist(rendered, allowed_roots=(resolved_home,))
     return rendered
