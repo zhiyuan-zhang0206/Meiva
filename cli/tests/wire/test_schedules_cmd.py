@@ -356,5 +356,3 @@ def test_runs_empty(wire: PublicGateway, capsys: pytest.CaptureFixture[str]) -> 
     wire.respond("get", [])
     assert wire.run("schedules", "runs", "7", "--limit", str(50)) == 0
     assert "(no runs yet)" in capsys.readouterr().out
-
-
