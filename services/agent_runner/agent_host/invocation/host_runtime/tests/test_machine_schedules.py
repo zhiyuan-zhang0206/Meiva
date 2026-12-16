@@ -89,7 +89,7 @@ def _definition(
         "from pathlib import Path\n"
         "from os import environ\n"
         f"assert Path.cwd() == Path({str(expected)!r})\n"
-        "assert 'MEIVA_AGENT_ID' not in environ and 'MEIVA_OWNER_AGENT_UUID' not in environ\n"
+        "assert 'MEIVA_AGENT_ID' not in environ and 'MEIVA_HOST_AGENT_UUID' not in environ\n"
         f"with Path({str(marker)!r}).open('a') as output:\n"
         "    output.write('once\\n')\n"
     )
@@ -182,7 +182,7 @@ def _start(home: Path) -> Generator[subprocess.Popen[bytes]]:
         "MEIVA_HOME": str(home),
         "MEIVA_CONFIG_FETCH": "skip",
         "MEIVA_AGENT_ID": "123",
-        "MEIVA_OWNER_AGENT_UUID": "fixture-must-be-scrubbed",
+        "MEIVA_HOST_AGENT_UUID": "fixture-must-be-scrubbed",
     }
     with (home / "runtime.log").open("ab") as log:
         process = subprocess.Popen(  # noqa: S603 - fixed module with fixtures only

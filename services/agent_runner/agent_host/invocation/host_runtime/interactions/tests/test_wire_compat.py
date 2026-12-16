@@ -103,52 +103,58 @@ async def _seed_prior_and_live(tmp_path: Path) -> tuple[HostLocalWrites, Path, i
     return writes, workspace, inbox_id
 
 
-async def test_linked_reply_accepts_host_and_owner_prefixes(tmp_path: Path) -> None:
+async def test_linked_reply_accepts_host_prefixes_only(tmp_path: Path) -> None:
     writes, workspace, inbox_id = await _seed_prior_and_live(tmp_path)
 
     async def read_reply(_agent: UUID, target_inbox: int) -> str | None:
         return "assistant live reply" if target_inbox == inbox_id else None
 
     linked = LinkedReply(writes, AGENT, 0, _authorize, read_reply)
-    for prefix in ("owner-doc", "host-doc"):
-        assert (
-            await linked.text(f"{prefix}:{AGENT}:0:to-user", workspace) == "See [report](report.md)"
-        )
-    for prefix in ("owner-prior", "host-prior"):
-        assert (
-            await linked.text(f"{prefix}:{AGENT}:{_PRIOR_DIGEST}", workspace) == "prior reply text"
-        )
-    for prefix in ("owner-live", "host-live"):
-        assert (
-            await linked.text(f"{prefix}:{AGENT}:0:{inbox_id}:1", workspace)
-            == "assistant live reply"
-        )
+    assert await linked.text(f"host-doc:{AGENT}:0:to-user", workspace) == "See [report](report.md)"
+    assert await linked.text(f"owner-doc:{AGENT}:0:to-user", workspace) is None
+    assert await linked.text(f"host-prior:{AGENT}:{_PRIOR_DIGEST}", workspace) == "prior reply text"
+    assert await linked.text(f"owner-prior:{AGENT}:{_PRIOR_DIGEST}", workspace) is None
+    assert (
+        await linked.text(f"host-live:{AGENT}:0:{inbox_id}:1", workspace) == "assistant live reply"
+    )
+    assert await linked.text(f"owner-live:{AGENT}:0:{inbox_id}:1", workspace) is None
     assert await linked.text(f"host-live:{OTHER_AGENT}:0:{inbox_id}:1", workspace) is None
 
 
-async def test_quote_admission_accepts_host_and_owner_prefixes(tmp_path: Path) -> None:
+async def test_quote_admission_accepts_host_prefixes_only(tmp_path: Path) -> None:
     writes, _workspace, inbox_id = await _seed_prior_and_live(tmp_path)
 
-    for prefix in ("owner-prior", "host-prior"):
-        quote = HostChatQuote(
-            source_item_id=f"{prefix}:{AGENT}:{_PRIOR_DIGEST}",
-            role="assistant",
-            text="prior reply",
-        )
-        assert await valid_host_quote(writes, _OPERATOR, AGENT, 0, quote, _authorize) is True
-    for prefix in ("owner-live", "host-live"):
-        user_quote = HostChatQuote(
-            source_item_id=f"{prefix}:{AGENT}:0:{inbox_id}:0",
-            role="user",
-            text="user prompt",
-        )
-        asst_quote = HostChatQuote(
-            source_item_id=f"{prefix}:{AGENT}:0:{inbox_id}:1",
-            role="assistant",
-            text="assistant live",
-        )
-        assert await valid_host_quote(writes, _OPERATOR, AGENT, 0, user_quote, _authorize) is True
-        assert await valid_host_quote(writes, _OPERATOR, AGENT, 0, asst_quote, _authorize) is True
+    host_prior = HostChatQuote(
+        source_item_id=f"host-prior:{AGENT}:{_PRIOR_DIGEST}",
+        role="assistant",
+        text="prior reply",
+    )
+    legacy_prior = HostChatQuote(
+        source_item_id=f"owner-prior:{AGENT}:{_PRIOR_DIGEST}",
+        role="assistant",
+        text="prior reply",
+    )
+    assert await valid_host_quote(writes, _OPERATOR, AGENT, 0, host_prior, _authorize) is True
+    assert await valid_host_quote(writes, _OPERATOR, AGENT, 0, legacy_prior, _authorize) is False
+
+    user_quote = HostChatQuote(
+        source_item_id=f"host-live:{AGENT}:0:{inbox_id}:0",
+        role="user",
+        text="user prompt",
+    )
+    asst_quote = HostChatQuote(
+        source_item_id=f"host-live:{AGENT}:0:{inbox_id}:1",
+        role="assistant",
+        text="assistant live",
+    )
+    legacy_live = HostChatQuote(
+        source_item_id=f"owner-live:{AGENT}:0:{inbox_id}:1",
+        role="assistant",
+        text="assistant live",
+    )
+    assert await valid_host_quote(writes, _OPERATOR, AGENT, 0, user_quote, _authorize) is True
+    assert await valid_host_quote(writes, _OPERATOR, AGENT, 0, asst_quote, _authorize) is True
+    assert await valid_host_quote(writes, _OPERATOR, AGENT, 0, legacy_live, _authorize) is False
     wrong_agent = HostChatQuote(
         source_item_id=f"host-live:{OTHER_AGENT}:0:{inbox_id}:1",
         role="assistant",

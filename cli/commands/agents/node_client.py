@@ -286,7 +286,7 @@ def _send(client: httpx.Client, config: _Config, opts: _SendOptions) -> None:
 
 
 def runtime_arguments(argv: list[str], env: Mapping[str, str], *, user_home: Path) -> list[str]:
-    if {"--host-config", "--owner-config"} & {arg.partition("=")[0] for arg in argv[2:]}:
+    if "--host-config" in {arg.partition("=")[0] for arg in argv[2:]}:
         return argv
     home = env.get("MEIVA_NODE_HOME")
     path = Path(home).expanduser() if home else user_home / ".meiva-node"
@@ -334,7 +334,7 @@ def run_runtime_command(args: argparse.Namespace) -> int:
         agent = str(opts.agent_id) if isinstance(opts.agent_id, UUID) else opts.agent_id
         with _open_client(config) as client:
             response = client.post(
-                "/owner-local/agents/runtime", json={"agent": agent, "override": pin}
+                "/host-local/agents/runtime", json={"agent": agent, "override": pin}
             )
         if response.is_error:
             error = _NODE_ERROR.validate_json(response.content).get("error")

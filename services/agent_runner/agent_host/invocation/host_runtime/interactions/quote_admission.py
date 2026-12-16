@@ -11,8 +11,8 @@ from services.agent_runner.agent_host.invocation.host_local import HostLocalWrit
 from services.agent_runner.agent_host.invocation.host_turn_store import has_published_reply
 from services.agent_runner.agent_host.invocation.host_turn_types import HostScopeCheck
 
-_PRIOR_PREFIXES = ("owner-prior", "host-prior")
-_LIVE_PREFIXES = ("owner-live", "host-live")
+_PRIOR_PREFIX = "host-prior"
+_LIVE_PREFIX = "host-live"
 
 
 async def valid_host_quote(
@@ -24,7 +24,7 @@ async def valid_host_quote(
     authorize: HostScopeCheck,
 ) -> bool:
     locator = quote.source_item_id.split(":")
-    if len(locator) == 3 and locator[0] in _PRIOR_PREFIXES and locator[1] == str(agent):
+    if len(locator) == 3 and locator[0] == _PRIOR_PREFIX and locator[1] == str(agent):
 
         def prior_role() -> Literal["user", "assistant"] | None:
             with writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
@@ -36,7 +36,7 @@ async def valid_host_quote(
         return await asyncio.to_thread(prior_role) == quote.role
     if (
         len(locator) != 5
-        or locator[0] not in _LIVE_PREFIXES
+        or locator[0] != _LIVE_PREFIX
         or locator[1:3] != [str(agent), str(generation)]
         or not locator[3].isascii()
         or not locator[3].isdecimal()

@@ -256,7 +256,7 @@ async def test_local_reconciliation_previews_then_settles_without_replay(tmp_pat
         {},
         prove_reconciliation=prove,
     )
-    route = routes.build(None)["POST", "/owner-local/reconcile"]
+    route = routes.build(None)["POST", "/host-local/reconcile"]
     request = {"agent": str(AGENT), "generation": 0, "inbox_id": first, "session_id": session}
     status, _, _ = await route(json.dumps({**request, "dry_run": False}).encode())
     assert status == 409

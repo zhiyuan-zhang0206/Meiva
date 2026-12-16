@@ -23,7 +23,7 @@ from base.agents.context.clients import ClientSet
 from base.agents.context.gateway_client.transport import GatewayTransportInputs
 from base.agents.context.identity import AgentIdentity, ExternalLease
 from base.agents.sdk.operation_ids import ExecutionIdentity, OperationIds
-from base.host.env.agent_env import HOST_SDK_SOCKET_ENV, LEGACY_OWNER_SDK_SOCKET_ENV
+from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
 from meiva import ui
 from meiva.sdk_surface import process_context
 
@@ -140,15 +140,11 @@ async def test_ui_set_steps_validates_requires_host_socket_and_routes_via_host_s
     with pytest.raises(TypeError, match="list of dicts"):
         _ = ui.set_steps(cast(list[dict[str, object]], cast(object, "not-a-list")))
 
-    if HOST_SDK_SOCKET_ENV not in os.environ and LEGACY_OWNER_SDK_SOCKET_ENV not in os.environ:
+    if HOST_SDK_SOCKET_ENV not in os.environ:
         with pytest.raises(RuntimeError, match="node host SDK socket"):
             _ = ui.set_steps([{"title": "Phase 1", "status": "in_progress"}])
     else:
-        missing_env = {
-            k: v
-            for k, v in os.environ.items()
-            if k not in (HOST_SDK_SOCKET_ENV, LEGACY_OWNER_SDK_SOCKET_ENV)
-        }
+        missing_env = {k: v for k, v in os.environ.items() if k != HOST_SDK_SOCKET_ENV}
         proc_missing = await asyncio.create_subprocess_exec(
             sys.executable,
             __file__,

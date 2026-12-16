@@ -9,7 +9,6 @@ from pathlib import Path
 
 from base.daemon.health import RouteHandler, start_health_server, stop_health_server
 from base.native_process.loaded_commit import LoadedCommit
-from services.agent_runner.agent_host.invocation.host_boot import route_path_aliases
 
 from ..config import PeerConfig
 
@@ -31,9 +30,8 @@ def _peer_route_table(
     for entry in routes:
         if entry is None:
             continue
-        for path in route_path_aliases(entry.path):
-            _ = handlers.setdefault(("POST", path), entry.handler)
-            _ = limits.setdefault(("POST", path), entry.limit)
+        _ = handlers.setdefault(("POST", entry.path), entry.handler)
+        _ = limits.setdefault(("POST", entry.path), entry.limit)
     return handlers, limits
 
 
@@ -53,7 +51,7 @@ async def serve_peer_listener(
     while not stop.is_set():
         try:
             server = await start_health_server(
-                "owner_peer",
+                "host_peer",
                 config.port,
                 home=home,
                 image=image,

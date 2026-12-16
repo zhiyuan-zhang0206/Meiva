@@ -36,7 +36,7 @@ from services.agent_runner.agent_host.invocation.host_local import HostLocalWrit
 
 from .listener import PeerRoute
 
-HOST_DELIVER_PATH = "/owner-local/host-deliver"
+HOST_DELIVER_PATH = "/host-local/host-deliver"
 MAX_HOST_DELIVER_BYTES = 256 * 1024
 _MAX_CLOCK_SKEW_MS = 300_000
 _MAX_REPLY_BYTES = 16 * 1024

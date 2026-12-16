@@ -215,7 +215,7 @@ def test_host_snapshot_replicates_to_host_db_and_outbox(tmp_path: Path) -> None:
     assert events[0].entity_key == "codex:codex-52"
 
 
-def test_host_snapshot_accepts_legacy_owner_home_alias(tmp_path: Path) -> None:
+def test_host_snapshot_rejects_legacy_owner_home_flag(tmp_path: Path) -> None:
     home = tmp_path.resolve() / "host"
     home.mkdir()
     result = subprocess.run(  # noqa: S603
@@ -223,6 +223,8 @@ def test_host_snapshot_accepts_legacy_owner_home_alias(tmp_path: Path) -> None:
             sys.executable,
             "-m",
             "meiva_builtins.plugins.meiva_usage.host_snapshot",
+            "--host-home",
+            str(home),
             "--owner-home",
             str(home),
             "--node",
@@ -241,8 +243,5 @@ def test_host_snapshot_accepts_legacy_owner_home_alias(tmp_path: Path) -> None:
         timeout=15,
         check=False,
     )
-    assert result.returncode == 0, result.stderr.decode()
-    observed = SubscriptionBalance.model_validate_json(
-        (home / "subscription-balances" / "codex-compat.json").read_bytes()
-    )
-    assert observed.account == "compat"
+    assert result.returncode == 2
+    assert "unrecognized arguments: --owner-home" in result.stderr.decode()

@@ -25,7 +25,7 @@ from services.agent_runner.browser_http.server import (
 
 from ..agent_message_delivery import AgentMessageDelivery
 from ..agent_message_http import unconfigured_exchange
-from ..host_boot import HostLocalBoot, with_host_local_aliases
+from ..host_boot import HostLocalBoot
 from ..host_local import HostLocalWrites
 from ..host_turn import HostTurnExecutor
 from ..host_turn_types import HostTurnInput, HostTurnResult
@@ -33,7 +33,7 @@ from .birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_
 from .config import AgentConfig, ManagedBirthFacts, NodeConfig
 from .host_sdk import HostSDKServer, host_sdk_socket_path, serve_host_sdk
 from .interactions.activity import (
-    OWNER_ACTIVITY_PATH,
+    HOST_ACTIVITY_PATH,
     HostUsageServices,
     prepare_host_balances,
     prepare_usage_services,
@@ -590,17 +590,15 @@ async def _run_live_services(
             external_bridge=mcp_bridge,
         )
 
-        extra_routes = with_host_local_aliases(
-            {
-                **local_operator_routes(local_routes, delivery, op_relay),
-                ("POST", OWNER_ACTIVITY_PATH): read_usage,
-                ("POST", RUNTIME_PATH): runtime_route(
-                    harness, provider_roster, worker_identities, provisioned.aliases, birth_service
-                ),
-                **live_status.routes(),
-                **sched_http,
-            }
-        )
+        extra_routes = {
+            **local_operator_routes(local_routes, delivery, op_relay),
+            ("POST", HOST_ACTIVITY_PATH): read_usage,
+            ("POST", RUNTIME_PATH): runtime_route(
+                harness, provider_roster, worker_identities, provisioned.aliases, birth_service
+            ),
+            **live_status.routes(),
+            **sched_http,
+        }
         server = await start_health_server(
             "agent_host",
             config.port,

@@ -515,10 +515,10 @@ async def test_host_schedules_peer_query_uses_bounded_timeout(tmp_path: Path) ->
         assert [(s.host, s.scope, s.id) for s in snap.schedules] == [("mini", "machine", 1)]
 
 
-async def test_host_schedules_exposes_host_local_route_aliases(tmp_path: Path) -> None:
+async def test_host_schedules_exposes_host_local_routes_only(tmp_path: Path) -> None:
     service = _build_service(tmp_path / "mini", "mini", with_agent=False, with_external=False)
     routes = service.routes()
-    for owner_path in (
+    for host_path in (
         HOST_SCHEDULES_LIST_PATH,
         HOST_SCHEDULES_ITEM_PATH,
         HOST_SCHEDULES_START_PATH,
@@ -528,13 +528,12 @@ async def test_host_schedules_exposes_host_local_route_aliases(tmp_path: Path) -
         HOST_SCHEDULES_RUNS_PATH,
         HOST_SCHEDULES_LOGS_PATH,
     ):
-        host_path = owner_path.replace("/owner-local/", "/host-local/", 1)
-        assert routes["POST", host_path] is routes["POST", owner_path]
+        assert host_path.startswith("/host-local/")
+        assert ("POST", host_path) in routes
+        legacy_path = host_path.replace("/host-local/", "/owner-local/", 1)
+        assert ("POST", legacy_path) not in routes
 
-    owner_resp = await routes["POST", HOST_SCHEDULES_LIST_PATH](b"{}")
     host_resp = await routes["POST", "/host-local/host-schedules"](b"{}")
     assert host_resp[0] == 200
-    assert (
-        HostSchedulesSnapshot.model_validate_json(host_resp[1]).schedules
-        == HostSchedulesSnapshot.model_validate_json(owner_resp[1]).schedules
-    )
+    snap = HostSchedulesSnapshot.model_validate_json(host_resp[1])
+    assert [(s.host, s.scope, s.id) for s in snap.schedules] == [("mini", "machine", 1)]

@@ -20,30 +20,7 @@ HOST_DB_FILENAME = "host.db"
 LEGACY_NODE_DB_FILENAME = "node.db"
 HOST_DB_BUSY_TIMEOUT_MS = 5000
 _MIGRATION_TMP_FILENAME = ".host.db.migrating"
-OWNER_LOCAL_PREFIX = "/owner-local/"
 HOST_LOCAL_PREFIX = "/host-local/"
-LOCAL_ROUTE_PREFIXES = (OWNER_LOCAL_PREFIX, HOST_LOCAL_PREFIX)
-
-
-def host_local_alias_path(path: str) -> str | None:
-    if path.startswith(OWNER_LOCAL_PREFIX):
-        return f"{HOST_LOCAL_PREFIX}{path.removeprefix(OWNER_LOCAL_PREFIX)}"
-    return None
-
-
-def route_path_aliases(path: str) -> tuple[str, ...]:
-    alias = host_local_alias_path(path)
-    return (path,) if alias is None else (path, alias)
-
-
-def with_host_local_aliases(
-    routes: Mapping[tuple[str, str], RouteHandler],
-) -> dict[tuple[str, str], RouteHandler]:
-    expanded: dict[tuple[str, str], RouteHandler] = {}
-    for (method, path), handler in routes.items():
-        for alias in route_path_aliases(path):
-            _ = expanded.setdefault((method, alias), handler)
-    return expanded
 
 
 def _cleanup_sqlite_sidecars(path: Path) -> None:
@@ -96,7 +73,7 @@ class HostLocalBoot:
         agents = state / "agents"
         host_database = state / HOST_DB_FILENAME
         if any(path.resolve() != path for path in (state, agents, host_database)):
-            raise ValueError("owner-local databases must belong to the locked daemon home")
+            raise ValueError("host-local databases must belong to the locked daemon home")
         agents.mkdir(parents=True, exist_ok=True)
         host_database = migrate_node_db_to_host_db(state, darwin=darwin, timeout_s=self.timeout_s)
         for agent_db in sorted(agents.glob("*/agent.db")):
@@ -119,9 +96,7 @@ class HostLocalBoot:
         self, instance: HeldInstanceLock, *, local_node: str, darwin: bool
     ) -> dict[tuple[str, str], RouteHandler]:
         writes = self.open_writer(instance, local_node=local_node, darwin=darwin)
-        routes = with_host_local_aliases(self.bind_routes(writes))
-        if any(not path.startswith(LOCAL_ROUTE_PREFIXES) for _, path in routes):
-            raise ValueError(
-                "owner-local routes must use the /owner-local/ or /host-local/ namespace"
-            )
+        routes = dict(self.bind_routes(writes))
+        if any(not path.startswith(HOST_LOCAL_PREFIX) for _, path in routes):
+            raise ValueError("host-local routes must use the /host-local/ namespace")
         return routes
