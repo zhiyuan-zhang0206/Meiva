@@ -35,7 +35,6 @@ from services.agent_runner.host_deploy.git_store import (
 from services.agent_runner.host_deploy.meiva_entry import LAUNCHER
 from services.agent_runner.host_deploy.plist import (
     BINARY_KINDS,
-    ROLLBACK_ENV,
     SIDECAR_MODULES,
     render_sidecar_plist,
     validate_clean_plist,
@@ -350,7 +349,9 @@ def _env_of(plist: dict[str, object]) -> dict[str, str]:
     return {str(k): str(v) for k, v in env.items()} if isinstance(env, dict) else {}  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
 
 
-_STRIPPED_ENV: Final[frozenset[str]] = frozenset({"HOME", "PATH", *ROLLBACK_ENV})
+# `MEIVA_CONFIG_FETCH` is the retired fetch opt-out that units rendered before its removal still
+# carry; it is stripped so a re-rendered unit does not inherit it.
+_STRIPPED_ENV: Final[frozenset[str]] = frozenset({"HOME", "PATH", "MEIVA_CONFIG_FETCH"})
 
 
 def _discover(

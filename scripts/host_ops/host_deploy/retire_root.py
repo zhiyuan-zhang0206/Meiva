@@ -246,7 +246,7 @@ def blockers(facts: Mapping[str, str], *, accept_tunnel_gap: bool) -> list[str]:
 
 def _ctl(target: FleetHostTarget, legacy_home: Path, action: str, *extra: str) -> str:
     q, current = shlex.quote, f"{target.host_home}/current"
-    env = f"MEIVA_CONFIG_FETCH=skip MEIVA_HOME={q(str(legacy_home))} PYTHONPATH={q(current)}"
+    env = f"MEIVA_HOME={q(str(legacy_home))} PYTHONPATH={q(current)}"
     sock = permissions_helper_socket(legacy_home, FIXED_PORTS["permissions_helper"])
     return (
         f"cd {q(current)} && {env} {q(current)}/.venv/bin/python -m "

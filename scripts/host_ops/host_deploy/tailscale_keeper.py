@@ -100,7 +100,6 @@ def render_keeper_plist(
             "HOME": str(user_home),
             "PATH": extra_path,
             "MEIVA_HOME": str(host_home),
-            "MEIVA_CONFIG_FETCH": "skip",
             "PYTHONPATH": str(current),
         },
     }
