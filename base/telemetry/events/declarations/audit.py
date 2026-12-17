@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from typing import NotRequired, TypedDict
 
-from base.events.vocabulary import EventSpec, audit_event
+from base.telemetry.events.vocabulary import EventSpec, audit_event
 
 # Functional TypedDict: the producer writes the literal key ``"from"`` (a
 # Python keyword, unusable in class-syntax TypedDict fields). The class-syntax
-# ``from_`` spelling made the SQL-key derivation read ``attributes->>'from_'``
-# — a key that never exists — while the producer wrote ``"from"`` (audit
-# 2026-08-08 P2: the registry itself drifting). This form declares the real
-# wire key so `_sql_keys`/`payload_keys` derive ``attributes->>'from'``.
+# ``from_`` spelling made the derived payload keys read ``from_`` — a key that
+# never exists — while the producer wrote ``"from"`` (audit 2026-08-08 P2: the
+# registry itself drifting). This form declares the real wire key so
+# `payload_keys` derives ``from``.
 StatusChange = TypedDict(
     "StatusChange",
     {

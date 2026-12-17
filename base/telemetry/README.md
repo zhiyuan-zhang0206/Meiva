@@ -5,6 +5,7 @@ Its component nodes describe the current contracts and implementation.
 
 ## Documented components
 
+- [Event contracts](events/docs/events.md) — the declared OTLP event vocabulary and payload schemas.
 - [Metrics](metrics/docs/metrics.md) — Metrics.
 - [OTLP export backend](otlp/docs/telemetry-otlp/telemetry-otlp.md) — OTLP export backend.
 

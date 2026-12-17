@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from base.events.contract import payload_keys
+from base.telemetry.events.contract import payload_keys
 from base.telemetry.otlp.telemetry_otlp import METRIC_DISPOSITION
 from base.telemetry.otlp.telemetry_otlp_metrics import strip_unit_suffix, unit_for
 from tests.scripts.alert_rules.rule_helpers import (

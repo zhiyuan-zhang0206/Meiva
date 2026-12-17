@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from base.events.contract import EVENTS
+from base.telemetry.events.contract import EVENTS
 
 pytestmark = pytest.mark.registry
-_REPO = Path(__file__).resolve().parents[3]
+_REPO = Path(__file__).resolve().parents[4]
 _CALLEES = {"emit", "emit_prepared", "prepare_event"}
 _CATEGORIES = {"audit", "telemetry", "log"}
 
@@ -134,6 +134,6 @@ def test_every_literal_emit_site_names_a_declared_event_in_a_declared_category()
                 mismatched.append(f"{where} (declared {spec.category})")
     assert scanned >= 8, "the scan found almost no call sites: it is looking in the wrong place"
     assert undeclared == [], (
-        "emit() raises for these event names: declare them in base/events/declarations"
+        "emit() raises for these event names: declare them in base/telemetry/events/declarations"
     )
     assert mismatched == [], "emit() raises for these categories: they contradict the declaration"

@@ -1354,7 +1354,7 @@ jobs:
                       "git", "diff", "--name-only", "--no-renames", "-z",
                       os.environ["LINT_STRUCTURE_BASELINE_BASE"], "HEAD",
                   ])
-                  # The hook regexes own the union (including base/events/,
+                  # The hook regexes own the union (including base/telemetry/events/,
                   # ui/web/openapi.json and base/config/; not db/schema.sql).
                   config = yaml.safe_load(Path(".pre-commit-config.yaml").read_text())
                   hooks = {hook["id"]: hook for repo in config["repos"] for hook in repo["hooks"]}

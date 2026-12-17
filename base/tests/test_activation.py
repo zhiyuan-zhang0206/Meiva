@@ -65,7 +65,7 @@ def test_emit_failure_is_swallowed() -> None:
 
 
 def test_registered_event_name_is_on_contract() -> None:
-    from base.events.contract import EVENTS, payload_keys
+    from base.telemetry.events.contract import EVENTS, payload_keys
 
     spec = EVENTS[activation.PLUGIN_ACTIVATION_EVENT]
     assert spec.category == "telemetry"

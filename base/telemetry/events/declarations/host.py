@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from base.events.vocabulary import EventSpec, telemetry_event
+from base.telemetry.events.vocabulary import EventSpec, telemetry_event
 
 EVENTS: dict[str, EventSpec] = {
     "host_turn_stall_timeout": telemetry_event(

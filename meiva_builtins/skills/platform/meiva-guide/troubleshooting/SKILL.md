@@ -41,7 +41,7 @@ Zero rows from one store does not mean the thing did not happen. Before concludi
 "never ran / nothing lost":
 
 - Loki holds telemetry and log events, never DEBUG. Audit events (lifecycle request/result) are
-  almost absent from Loki; check the declaration in `base/events/declarations/` to know the
+  almost absent from Loki; check the declaration in `base/telemetry/events/declarations/` to know the
   category, and read the agent's conversation with `meiva agents timeline <id>`.
 - Loki keeps 7 days (168h, `deploy/lgtm/native/config/loki.yaml`) and never DEBUG. Telemetry and
   log events older than that are stored nowhere else.

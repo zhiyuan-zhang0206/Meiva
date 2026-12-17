@@ -1,4 +1,4 @@
-"""Merge the per-domain event declarations of ``base/events/declarations/``.
+"""Merge the per-domain event declarations of ``base/telemetry/events/declarations/``.
 
 ``load_events`` imports every module of that package and merges their ``EVENTS``, so a new
 domain is a new file there with nothing else to register.
@@ -8,10 +8,10 @@ import importlib
 import pkgutil
 from collections.abc import Iterable, Mapping
 
-from base.events import declarations
-from base.events.vocabulary import EventSpec
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
+from base.telemetry.events import declarations
+from base.telemetry.events.vocabulary import EventSpec
 
 
 def merge_events(modules: Iterable[tuple[str, Mapping[str, EventSpec]]]) -> dict[str, EventSpec]:
