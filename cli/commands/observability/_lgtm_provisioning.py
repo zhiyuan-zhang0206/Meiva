@@ -57,7 +57,7 @@ def render_dashboard() -> DashboardOutcome:
         rendered = render_dashboard_json()
     except Exception as exc:
         return FailedDashboardRender(str(exc))
-    return RenderedDashboard(rendered, ())
+    return RenderedDashboard(rendered)
 
 
 def _digest(content: str) -> str:
@@ -88,12 +88,6 @@ def _provision_dashboard(
             pass
         case _:
             assert_never(outcome)
-    if outcome.failed_plugins:
-        print(
-            f"  ! lgtm native: plugin load failures (skipped, panels missing from this render): "
-            f"{', '.join(outcome.failed_plugins)}",
-            file=sys.stderr,
-        )
     digest = _digest(outcome.content)
     current = dest.read_text(encoding="utf-8") if dest.exists() else None
     rendered_plan = plan_rendered_dashboard(

@@ -39,12 +39,10 @@ DASHBOARD_FOLDER = "Meiva"
 
 
 # meiva:note
-# The dashboard document the metric-registry render produced and the plugins whose load failed
-# (skipped, so their panels are missing from the render).
+# The dashboard document the metric-registry render produced.
 @dataclass(frozen=True)
 class RenderedDashboard:
     content: str
-    failed_plugins: tuple[str, ...]
 
 
 # meiva:note

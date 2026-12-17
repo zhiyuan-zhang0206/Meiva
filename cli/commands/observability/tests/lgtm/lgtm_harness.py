@@ -62,7 +62,7 @@ __all__ = [
 # The dashboard document a render of the metric registries produced, fixed so that these tests
 # do not depend on the plugin registry.
 STUB_DASHBOARD = RenderedDashboard(
-    '{"uid": "meiva-ops-main", "title": "Meiva Ops", "panels": [{"id": 1}]}\n', ()
+    '{"uid": "meiva-ops-main", "title": "Meiva Ops", "panels": [{"id": 1}]}\n'
 )
 
 

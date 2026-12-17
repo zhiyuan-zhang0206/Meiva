@@ -123,7 +123,7 @@ def test_a_render_is_installed_recorded_and_not_rewritten_when_unchanged(
 ) -> None:
     native = tmp_path / "native"
     content = _json({"uid": _UID, "title": "Rendered", "panels": [{"id": 1}]})
-    rendered = RenderedDashboard(content, failed_plugins=("broken-plugin",))
+    rendered = RenderedDashboard(content)
 
     written = _render(_repo(tmp_path), native, rendered)
 
@@ -134,10 +134,8 @@ def test_a_render_is_installed_recorded_and_not_rewritten_when_unchanged(
     assert hashes["$dashboard-source"] == "render"
     captured = capsys.readouterr()
     assert "meiva-ops dashboard re-rendered" in captured.out
-    assert "plugin load failures" in captured.err
-    assert "broken-plugin" in captured.err
 
-    _render(_repo(tmp_path), native, RenderedDashboard(content, failed_plugins=()))
+    _render(_repo(tmp_path), native, RenderedDashboard(content))
 
     assert "re-rendered" not in capsys.readouterr().out
     assert _dashboard(native).read_text(encoding="utf-8") == content
@@ -278,7 +276,7 @@ def test_a_render_answers_the_destinations_it_changed(tmp_path: Path) -> None:
     (source / "alerting").mkdir()
     (source / "alerting/contact.yml").write_text("contactPoints: []\n", encoding="utf-8")
     native = tmp_path / "native"
-    dashboard = RenderedDashboard(_json(_REFERENCE), ())
+    dashboard = RenderedDashboard(_json(_REFERENCE))
 
     def render() -> tuple[Path, ...]:
         written: list[Any] = []
