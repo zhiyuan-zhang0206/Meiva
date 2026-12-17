@@ -359,9 +359,11 @@ def test_required_job_identity_and_unconditional_lint() -> None:
     assert JOB["name"] == "backend structure (pre-commit lint + codegen freshness)"
     assert JOB["timeout-minutes"] == 25
     assert JOB["needs"] == ["classify"]
-    assert (
-        JOB["if"]
-        == "${{ github.event_name != 'pull_request' && needs.classify.result == 'success' }}"
+    # Pull requests that touch backend files run it too; the aggregate's pull-request path does
+    # not read its result, so it is informational there and gating on push and schedule.
+    assert JOB["if"] == (
+        "${{ needs.classify.result == 'success' && "
+        "(github.event_name != 'pull_request' || needs.classify.outputs.backend == 'true') }}"
     )
     assert LINT["if"] == "github.event_name != 'pull_request'"
     assert INCREMENTAL_LINT["if"] == "github.event_name == 'pull_request'"
