@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from base.config import get_field
+from base.config import ConfigBoot
 from base.config.domains.services.settings import ServiceSettings
 from base.daemon.endpoints import ServiceEndpoint, ServiceEndpoints
 from base.host.env.health_ports import health_port
@@ -19,12 +19,16 @@ def _reader(environment: Mapping[str, str]) -> Callable[[str], object]:
     return fields.__getitem__
 
 
-def test_every_health_daemon_has_an_endpoint_from_its_setting_and_the_run_dir() -> None:
+def test_every_health_daemon_has_an_endpoint_from_its_setting_and_the_run_dir(
+    process_config: ConfigBoot,
+) -> None:
     home = meiva_home()
-    table = ServiceEndpoints.from_fields(get_field, runtime=run_dir(home))
+    table = ServiceEndpoints.from_fields(process_config.get_field, runtime=run_dir(home))
     assert {e.name for e in table} == set(health_port_env_aliases())
     for endpoint in table:
-        assert endpoint.health_port == int(str(get_field(f"{endpoint.name}_health_port")))
+        assert endpoint.health_port == int(
+            str(process_config.get_field(f"{endpoint.name}_health_port"))
+        )
         assert endpoint.pidfile == run_dir(home) / f"{endpoint.name}.pid"
 
 
@@ -67,7 +71,7 @@ def test_a_healthz_url_names_the_host_the_caller_reaches_it_from() -> None:
 
 def test_an_unregistered_daemon_is_a_key_error() -> None:
     with pytest.raises(KeyError):
-        ServiceEndpoints.from_fields(get_field, runtime=Path("/run")).of("no_such_daemon")
+        ServiceEndpoints.from_fields(_reader({}), runtime=Path("/run")).of("no_such_daemon")
 
 
 def test_tables_use_only_their_reader_and_runtime(tmp_path: Path) -> None:

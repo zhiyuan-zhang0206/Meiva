@@ -8,7 +8,7 @@ import pytest
 
 from base import cluster
 from base.cluster import ports as cluster_ports
-from base.config import get_field
+from base.config import ConfigBoot
 from base.config.config_registry import field_infos
 from base.host.env import port_lease, registry
 from base.host.env.port_table import FIXED_PORTS
@@ -104,11 +104,11 @@ def test_settings_defaults_match_the_table() -> None:
         assert urlsplit(default).port == FIXED_PORTS[slot], field
 
 
-def test_the_session_holds_no_table_port_in_any_setting(process_config: object) -> None:
+def test_the_session_holds_no_table_port_in_any_setting(process_config: ConfigBoot) -> None:
     table = set(FIXED_PORTS.values())
     holders: dict[str, object] = {}
     for name in sorted(field_infos()):
-        value = get_field(name)
+        value = process_config.get_field(name)
         if isinstance(value, int) and not isinstance(value, bool) and value in table:
             holders[name] = value
         elif isinstance(value, str):

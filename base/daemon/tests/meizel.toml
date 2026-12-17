@@ -1,4 +1,4 @@
-exports = ["fakes.py", "health_support.py"]
+exports = ["health_support.py"]
 
 [uses]
 "test_endpoints_golden.py" = ["_endpoint_child.py"]
