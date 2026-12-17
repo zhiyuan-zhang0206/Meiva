@@ -1,0 +1,10 @@
+{
+ "codex_cli_version": "0.166.0",
+ "scenario": "the first turn of s1 (basic) with one developer context message the reconciler's shape list does not name (generic.developer_instructions, memories.instructions, host_skills.instructions, permissions.instructions, collaboration_mode.instructions; the kinds and provenances as a Codex 0.166.0 rollout on this machine wrote them on 2026-12-18) carrying Meiva's MEIVA_DISPLAY_TO_USER instruction. Production agents 9695 and 9711 had task_complete and a final answer in such a record and could not be reconciled ('ambiguous').",
+ "recordings": [
+  "basic/rollout.jsonl rows 0-22"
+ ],
+ "sanitization": [
+  "Derived from the sanitized basic fixture (rows 0-22). One synthetic developer row is put back where the basic sanitization dropped the developer rows (ordinal 4, after task_started): its text stands in for the handoff instruction, and its metadata copies the observed shape."
+ ]
+}
