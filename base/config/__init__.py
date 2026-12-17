@@ -57,8 +57,7 @@
 # meiva:link base/docs/configuration/configuration.md
 
 # meiva:note
-# The metadata machinery (`get_config_metadata`, `BOOTSTRAP_FIELDS`,
-# `bootstrap_config_values`, …) walks the sub-models and keys everything by the flat
+# The metadata machinery (`get_config_metadata`, `BOOTSTRAP_FIELDS`, …) walks the sub-models and keys everything by the flat
 # field NAME — field names stay globally unique across sub-models, so the wire /
 # `.env` / bootstrap surfaces are unchanged. The frontend's config-panel display
 # grouping is NOT this metadata: the top-level display sections are the frontend's
@@ -264,9 +263,6 @@ if TYPE_CHECKING:
     )
     from base.config.profiles import (
         FieldRef as FieldRef,
-    )
-    from base.config.service_read import (
-        bootstrap_config_values as bootstrap_config_values,
     )
     from base.config.service_read import (
         current_field_values as current_field_values,

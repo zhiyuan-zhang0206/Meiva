@@ -69,17 +69,6 @@ def test_current_field_values_coerces_bool(authority: ConfigAuthority):
     assert authority.current_field_values()["trace_enabled"] is True
 
 
-@pytest.mark.usefixtures("served_gateway_home")
-def test_bootstrap_serves_comma_list_not_repr(tmp_path: Path, authority: ConfigAuthority):
-    """A NoDecode comma-list field set in .env reaches an agent as the raw "a,b"
-    env text, not a Python list repr (which the agent would split into garbage)."""
-
-    _write(authority, {"skills_to_inject_into_system_prompt": ["alpha", "beta"]}, set())
-
-    vals = authority.bootstrap_config_values(provider_key_envs=(), plugin_cluster_config="")
-    assert vals["MEIVA_SKILLS_TO_INJECT_INTO_SYSTEM_PROMPT"] == "alpha,beta"
-
-
 def test_current_field_values_decodes_nodecode_comma_list(authority: ConfigAuthority):
     """A NoDecode comma-list field reads back as a list (split like the model's
     _split_comma_list validator), not a silently mis-typed raw string."""
