@@ -182,17 +182,8 @@ the repository root; do not hand-edit generated output.
 
 ## End-to-end
 
-The e2e harness uses a scripted LLM, real agent-host processes, throwaway
-SQLite homes, Next.js and Playwright Chromium. Run one relevant scenario file
-without xdist: these scenarios share ports and cannot run in parallel locally.
-
-```bash
-.venv/bin/playwright install chromium
-.venv/bin/pytest tests/e2e/visual/test_accessibility.py -v
-HEADED=1 .venv/bin/pytest tests/e2e/visual/test_accessibility.py -v
-```
-
-See [the e2e harness](../../tests/e2e/README.md) for configuration. Match verification
+The e2e fakes (scripted LLM, port server) live in [`tests/e2e`](../../tests/e2e/README.md); the
+browser layout suite was retired and no Playwright suite runs in CI. Match verification
 to observable effects: re-read actual state rather than trusting an agent's
 success report. A regression test should fail when its target defect is restored;
 a deliberately inverted assertion alone does not demonstrate that property.

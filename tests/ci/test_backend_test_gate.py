@@ -30,7 +30,6 @@ _SHAPES = {
     ],
     "e2e": [
         ("Exercise the Node gateway with its host process fixtures", "pytest-node"),
-        ("Exercise browser layout with stubbed gateway responses", "pytest-visual"),
     ],
 }
 
