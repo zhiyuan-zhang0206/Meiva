@@ -42,15 +42,19 @@ constraints: the system timezone is the authority and a schedule carries its own
   - An `AgentSchedule` lives in its owner's `agent.db` and only delivers a message. It travels
     with the agent and is fenced by the agent's custody gate.
   - A `NodeSchedule` lives in `host.db` and delivers a message or runs a script, either a
-    release built-in or an operator-approved imported script.
+    release built-in or the script text stored on the row (an imported or operator-created script).
   - A message fire is one commit in the owner's `agent.db`: the outbox row, under the key
     `schedule:<owner>:<id>:<slot>`, and the cursor advance together.
   - A refused or failed fire skips that slot and becomes the schedule's `last_error`; it is not
     retried and it never stops a schedule.
   - A schedule is enabled (with a next fire) or stopped. Deleting or cancelling removes the row,
     and an `at` schedule that fired is stopped.
-- **Approvals.** The approval plane is deleted. Message schedules need no approval. Built-ins
-  are release code. Imported scripts keep their digest, which only an operator CLI changes.
+- **Approvals.** The approval plane is deleted entirely (owner ruling 2026-12-18): `host.json`
+  `machine_schedules`, the registry fields, script digests and `meiva schedules approve`. It
+  protected nothing: on every host the host and every agent run as the same OS user, `host.db`
+  is that user's `0600` file, and nothing sandboxes agent code, so an agent's `execute_code`
+  can already read and write `host.db` (script text and digest alike), read the files a script
+  reads and start persistent processes as that user. The import drops the approval data.
 - **Script runs never outlive the host.** The host is each runner's parent and records only its
   process group id. A host stop or start kills a still-live group and records the run
   `interrupted`. Under the same host a run ends on its exit status: 0 succeeds, anything else
@@ -94,7 +98,7 @@ constraints: the system timezone is the authority and a schedule carries its own
   - Killing the run and resuming at the next slot is simpler and observable.
 - **Re-homing imported machine message rows into their creators' `agent.db`.** This changes the
   origin principal a receiver sees, and it needs a live creator. The import is 1:1 instead.
-- **Keeping per-script message target lists.** Scripts are release code or operator-approved,
+- **Keeping per-script message target lists.** Scripts are release code or operator-created,
   and `send` is not a lifecycle action. Attribution to `machine-schedule:<node>` is kept.
 - **A fleet-wide time base for built-ins pinned in the manifest.** That puts a fleet fact in the
   repository.
