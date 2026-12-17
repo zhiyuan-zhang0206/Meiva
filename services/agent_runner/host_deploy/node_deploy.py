@@ -146,18 +146,9 @@ def count_running_turns(home: Path, config_path: Path) -> int:
     for db in active_agent_dbs(home, config_path):
         try:
             with read_transaction(db, timeout_s=2.0) as conn:
-                turns_table = (
-                    "host_turns"
-                    if conn.execute(
-                        "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'host_turns'"
-                    ).fetchone()
-                    is not None
-                    # domain-owner-ok: rolling-deploy fallback for pre-migration agent.db
-                    else "owner_turns"
-                )
                 row = object_of(
                     conn.execute(
-                        f"SELECT COUNT(*) FROM {turns_table} WHERE status = 'running'"  # noqa: S608
+                        "SELECT COUNT(*) FROM host_turns WHERE status = 'running'"
                     ).fetchone
                 )
         except Exception:

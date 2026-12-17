@@ -154,9 +154,6 @@ _MARKER_PATHS = frozenset(
         "services/agent_runner/agent_host/invocation/host_runtime/capabilities/tests/test_decisions.py",
         # The cutover step that renames the pre-rename host-local token file on disk.
         "services/agent_runner/host_deploy/node_deploy.py",
-        # Rolling-deploy fallbacks retired once every host runs the renamed release.
-        "services/agent_runner/agent_host/invocation/host_runtime/interactions/runtime_overrides.py",
-        "services/agent_runner/agent_host/invocation/host_runtime/tests/test_runtime_overrides.py",
     }
 )
 
