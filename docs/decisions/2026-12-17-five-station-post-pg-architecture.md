@@ -53,6 +53,10 @@ surface and another thing to deploy).
 - PG migration receipts are retired. `delta_read_compat` stays only until legacy delta
   checkpoints have been compacted.
 
+Superseded in part (2026-12-18): for external harnesses, turn recovery and the quarantine state
+are replaced by record projection and the graceful stop protocol in
+[external harness CLIs own their truth](2026-12-18-external-cli-owns-its-truth.md).
+
 Rejected: a parallel external-agent store in `host.db` (a second source of truth for the
 same turns); automatic retry of `EXECUTION_UNCERTAIN` turns (it can run a tool twice).
 
