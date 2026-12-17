@@ -33,10 +33,8 @@ from base.agents.context.identity import AgentIdentity, ExternalLease
 from base.api_contracts.agent_contract import Harness
 from base.clock import Clock
 from base.cluster.machine import MachineIdentityReader
-from base.config.agent_pins import resolve_agent_config_pins
 from base.host.env.agent_slices import PluginConfigView
 from base.log import guard_default_logging
-from base.packages.plugins.config_view import resolve_agent_plugin_pins
 from base.paths.home import resolve_meiva_home
 from meiva.boot import bind_launched_context, harness_failure
 from meiva.boot_external import (
@@ -154,12 +152,7 @@ class HarnessAttachment(ExternalAttachment):
             self._boot,
             validate_state=None,
         )
-        self._resolve_config(*self._read_config())
-
-    def _read_config(
-        self,
-    ) -> tuple[Mapping[str, object] | None, Mapping[str, object] | None]:
-        return None, None
+        self._resolve_config()
 
     def _require_registration(self) -> HarnessRegistration:
         registration = self._store.load(self.agent_id)
@@ -221,20 +214,17 @@ class HarnessAttachment(ExternalAttachment):
             case _:
                 assert_never(boot)
 
-    def _resolve_config(
-        self, overlay: Mapping[str, object] | None, birth: Mapping[str, object] | None
-    ) -> None:
+    # meiva:note
+    # A harness agent pins no framework or plugin setting: its per-agent facts are the host
+    # registry's, which the attachment does not read. The view serves the installed plugin
+    # configuration as it is.
+    def _resolve_config(self) -> None:
         from meiva.sdk_surface.installation import installed
 
         installation = installed()
         if installation is None:
             raise RuntimeError("the SDK surface was not installed for the attachment")
-        self.config = (
-            resolve_agent_config_pins(overlay, birth),
-            PluginConfigView(
-                installation.configs, resolve_agent_plugin_pins(overlay, installation.configs)
-            ),
-        )
+        self.config = ({}, PluginConfigView(installation.configs, {}))
 
     def _restore_prior_context(self) -> None:
         if self._bound and self._prior_context is not None:

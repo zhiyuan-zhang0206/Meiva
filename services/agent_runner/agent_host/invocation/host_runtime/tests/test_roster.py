@@ -1,7 +1,6 @@
-from datetime import UTC, datetime, timedelta, timezone, tzinfo
+from datetime import timedelta, timezone
 from pathlib import Path
 from uuid import UUID
-from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -124,30 +123,6 @@ def test_build_schedule_environment_injects_node_machine_name(tmp_path: Path) ->
     }
 
 
-def test_resolve_system_timezone_uses_tz_or_localtime_or_fallback(tmp_path: Path) -> None:
-    from services.agent_runner.agent_host.invocation.host_runtime.__main__ import (
-        resolve_system_timezone,
-    )
-
-    now = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
-    assert resolve_system_timezone({"TZ": "Asia/Tokyo"}, now) == "Asia/Tokyo"
-
-    zone_target = tmp_path / "usr" / "share" / "zoneinfo" / "America" / "Los_Angeles"
-    zone_target.parent.mkdir(parents=True)
-    _ = zone_target.write_text("")
-    localtime_link = tmp_path / "localtime"
-    localtime_link.symlink_to(zone_target)
-    assert (
-        resolve_system_timezone({}, now, localtime_path=str(localtime_link))
-        == "America/Los_Angeles"
-    )
-
-    fallback = resolve_system_timezone({}, now, localtime_path=str(tmp_path / "missing"))
-    assert isinstance(fallback, (str, tzinfo))
-    if isinstance(fallback, str):
-        _ = ZoneInfo(fallback)
-
-
 def test_agent_host_takes_the_web_upstream_port_from_its_command_line() -> None:
     from services.agent_runner.agent_host.invocation.host_runtime.__main__ import build_arg_parser
 
@@ -158,9 +133,7 @@ def test_agent_host_takes_the_web_upstream_port_from_its_command_line() -> None:
 
 
 def test_native_children_carry_the_system_timezone_not_a_fixed_utc() -> None:
-    from services.agent_runner.agent_host.invocation.host_runtime.__main__ import (
-        child_timezone_name,
-    )
+    from base.clock.system_zone import zone_name as child_timezone_name
     from services.agent_runner.agent_host.invocation.host_runtime.native import (
         native_child_environment,
     )

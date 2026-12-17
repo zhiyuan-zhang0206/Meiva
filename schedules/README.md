@@ -30,7 +30,6 @@ directory. The manifest is the single expression of the built-in policy
 |----------|---------|-------|---------|
 | `c9-daily-report` | cron `0 5 * * *` | product | **enabled** |
 | `debt-sweep-daily` | cron `30 6 * * *` | product | **enabled** |
-| `adversarial-eval-weekly` | cron `0 4 * * 3` | product | **enabled** |
 | `memory-arbiter` | cron `0 4,7 * * *` | product | **enabled** |
 | `model-update-tracker` | cron `0 6 * * *` | product | **enabled** |
 | `harness-cli-update` | cron `30 4 * * *` per machine | product | **enabled** |
@@ -44,7 +43,7 @@ glances, looks without a message, time in quiet hours), the switch counts of the
 previous seven days, to the agents listed in `MEIVA_ATTENTION_REPORT_AGENTS`. It ships enabled
 and requires both an explicit `MEIVA_TIMEZONE` and at least one recipient; see [`base/agents/inbox/attention`](../base/agents/inbox/attention/README.md).
 
-- **product** schedules (adversarial evaluation, self-evolution, memory, model
+- **product** schedules (self-evolution, memory, model
   tracking, debt clearing, CI observability, harness CLI convergence) are Meiva's own
   improvement loops — they ship and start by default.
 - `harness-cli-update` runs at 04:30 cluster time with `placement: "per_machine"`. It provisions
@@ -87,15 +86,8 @@ Built-in slots sit in the off-peak trough: the cluster workday peaks at
 09:00-12:00 and 14:00-18:00 cluster time, so every daily and weekly fire lands
 outside it.
 
-The adversarial weekly batch owns its counted loopback HTTP server in a lexical
-scope (`schedules/jobs/adversarial_scenario.py`). One batch-local executor serves
-requests while the batch updates the partner document and collects counts. Leaving
-the batch, including by an error, shuts down the server, joins the worker and
-closes the socket. Server-loop failures propagate to the schedule's existing
-batch-error reporting. [The batch](docs/adversarial-eval.md) and
-[the debt sweep](docs/debt-sweep.md) each keep their decisions in
-strict modules under `schedules/plans/` and their effects in shells under
-`schedules/jobs/`.
+[The debt sweep](docs/debt-sweep.md) keeps its decisions in strict modules under
+`schedules/plans/` and its effects in shells under `schedules/jobs/`.
 
 ### How built-ins get created
 

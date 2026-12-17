@@ -17,8 +17,8 @@ from base.telemetry import bind_identity_if_unbound
 from meiva.boot import (
     ClientInputs,
     deferred_clock_now,
-    environment_clock,
-    environment_machine,
+    launched_clock,
+    launched_machine,
     process_clients,
 )
 from meiva.sdk_surface import process_context
@@ -53,11 +53,12 @@ def fresh_schedule_entry(
     from base.host.env.boot_actions import boot_process_environment
 
     process_env = dict(environment) if environment is not None else boot_process_environment(home)
-    machine = environment_machine(process_env)
+    machine = launched_machine(process_env)
+    clock = launched_clock(process_env)
     prior = getattr(meiva, "context", None)
     rng = random.SystemRandom()
     clients = process_clients(
-        inputs=ClientInputs.from_environment(process_env), machine=machine, home=home, rng=rng
+        inputs=ClientInputs.launched(clock), machine=machine, home=home, rng=rng
     )
     schedule_raw = process_env.get("MEIVA_SCHEDULE_ID")
     owner_raw = process_env.get("MEIVA_AGENT_ID")
@@ -75,7 +76,7 @@ def fresh_schedule_entry(
             identity=identity,
             clients=clients,
             machine=machine,
-            clock_factory=lambda: environment_clock(process_env),
+            clock_factory=lambda: clock,
             meiva_home=home,
             user_home=Path.home(),
             environ=process_env,

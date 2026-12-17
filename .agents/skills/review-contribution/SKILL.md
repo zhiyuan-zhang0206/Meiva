@@ -25,6 +25,13 @@ Use [docs/contributing.md](../../../docs/contributing.md) for the contribution p
    [technology selection](../../../docs/conventions/technology-selection.md) and
    [philosophy](../../../docs/conventions/philosophy.md). Check whether an existing
    third-party or project capability already owns the responsibility.
+   For a rarely used but needed feature, flag and remove automated machinery
+   for an extremely rare failure state that an operator can fix by hand (fencing
+   generations, recovery links, signed chains, intermediate-state recovery
+   flows). Make the operation atomic, succeed or fail, and document the manual
+   fix for the rare leftover. Example: agent transfer between hosts needs no
+   placement generation or RECOVERY link, because a transfer either succeeds or
+   fails.
 4. Match validation to the changed behavior and its consumers using
    [testing](../../../docs/conventions/testing.md). Check that evidence exercised
    the defect or contract, and distinguish skipped, missing and successful checks.
