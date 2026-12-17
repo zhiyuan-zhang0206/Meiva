@@ -1,24 +1,24 @@
 ---
 name: schedules
-description: "Creates declarative Meiva schedules for one-shot, cron, or fixed-interval work."
+description: "Creates declarative Meiva schedules that wake an agent once, on a cron cadence, or at a fixed interval."
 ---
 
 # Declarative Schedules
 
 Use `meiva.schedules` inside an agent and `meiva schedules` from a shell.
-A schedule runs a Python payload once per fire and records the outcome. The
-manager owns timing, recovery and process lifetime. Choose the trigger, skip
-condition, error policy, machine, owner and stopping condition from the request.
-Reuse existing schedules and event delivery before creating another monitor.
+A schedule delivers a message to an agent once per fire. The host that runs the
+agent owns timing and delivery. Choose the trigger, the message, the target
+agent and the stopping condition from the request. Reuse existing schedules and
+event delivery before creating another monitor.
 
-## Choose a trigger and payload
+## Choose a trigger and message
 
-- `at(aware_datetime, ...)`: one fire; a missed instant catches up once.
+- `at(aware_datetime, ...)`: one fire.
 - `cron("0 3 * * *", ...)`: wall-clock cadence; `timezone` defaults to the
-  configured timezone. Missed slots are skipped and fires never overlap.
-- `every(60, ...)`: fixed interval of at least 30 seconds, measured after completion.
-- Supply exactly one of `script` or `message`. A message wakes `target_agent_id`,
-  defaulting to the owner; a system message schedule needs an explicit target.
+  configured timezone.
+- `every(60, ...)`: fixed interval of at least 30 seconds.
+- `message` is required. It wakes `target_agent_id`, which defaults to the
+  agent that creates the schedule. That agent owns the schedule.
 
 ```python
 from datetime import datetime, timedelta, timezone
@@ -29,68 +29,43 @@ reminder = meiva.schedules.at(
     name="review-result", message="Review the saved result and resume the task.",
 )
 check = meiva.schedules.every(
-    60, name="check-result",
-    script="from pathlib import Path\nprint(Path('state.json').exists())\n",
-    timeout_seconds=30,
+    600, name="check-ci", message="Check CI on the open PR and report only a change.",
 )
 nightly = meiva.schedules.cron(
     "0 3 * * *", name="nightly-review", message="Review the nightly evidence.",
-    owner_agent_id=None, target_agent_id=42,
+    target_agent_id=42,
 )
 ```
 
-## Single-round contract and local state
+## One round per wake
 
-Write one bounded round and exit 0 on success. Never put `while True`, sleeping
-until the next fire, `write_beat`, or a resident daemon inside a schedule. Raise
-on failure so the run and `last_error` capture the error. A skipped round can
-simply return. For event/threshold work, use an `every` trigger whose script checks
-once and sends a message only when action is needed. Short-lived event-stream
-waits belong in `meiva.shell.run_background(..., timeout=...)` instead.
-
-The payload runs on its selected machine in
-`$MEIVA_HOME/workspaces/<owner_agent_id>/schedules/<schedule_id>/`.
-System schedules use `$MEIVA_HOME/schedules/<schedule_id>/`.
-`run.py` is the materialized payload and `latest.log` contains its latest output.
-Ordinary local files such as `state.json` persist between fires: use them for
-baselines, debouncing and delivery receipts. Persist progress before a terminal
-notification, record successful delivery, then disable the schedule when finished:
+The woken turn does one bounded round of work: check the condition, act or
+report, and return. Keep progress in ordinary workspace files, such as
+`state.json`, so the next wake can resume or skip. For event or threshold work, use an
+`every` trigger whose message asks for one check, and report only when action
+is needed. Short-lived event-stream waits belong in
+`meiva.shell.run_background(..., timeout=...)` instead. Once the work is done and its
+result is recorded, disable or cancel the schedule:
 
 ```python
-import os
 import meiva
 
-# After the terminal result and successful notification are durably recorded:
-meiva.schedules.disable(int(os.environ["MEIVA_SCHEDULE_ID"]))
+meiva.schedules.cancel(check.id)
 ```
-
-Disable can terminate an active fire during reconciliation, so put it last.
-Local files belong to that machine; do not assume shared storage across hosts.
-
-## Ownership and lifecycle
-
-SDK creation defaults to `owner_agent_id="self"`. Pass an explicit agent id to
-place work with another owner, or `None` for a system schedule. Owner placement
-follows the owner's machine unless `machine` is supplied. Agent release cancels
-unfinished owned schedules and stops active fires. Use a system schedule for work
-that must continue independently. A system schedule with a message payload needs
-an explicit target agent.
-An owned payload retains schedule provenance and owner identity; it does not
-own the agent's turn and cannot restart the owner through `meiva.self`.
 
 ## Inspect and control
 
 `meiva.schedules.list()` and `get(id)` return durable schedule state.
-`enable(id)` calculates the next eligible fire; `disable(id)` stops future fires
-and any active fire; `cancel(id)` cancels unfinished work; `run_now(id)` enables
-an idle schedule and makes one fire immediately eligible. Inspect `last_error`,
-the run outcome and logs before claiming the work succeeded.
+`enable(id)` resumes future fires; `disable(id)` stops them; `cancel(id)` ends
+the schedule; `run_now(id)` delivers its message immediately. An unknown id
+raises `LookupError`. Inspect `last_error` and the status before claiming the
+work succeeded.
 
 ## CLI
 
 Creating a schedule is the SDK's job (`meiva.schedules.at`, `cron` and `every`); the CLI reads
-and controls existing ones through the Node gateway. `meiva schedules ls` prints each schedule's
+and controls existing ones. `meiva schedules ls` prints each schedule's
 key (`host:scope:scope_agent:id`); `get`, `start`, `stop`, `run-now`, `runs` and `logs` take that
 key, and `delete` removes an external schedule. CLI help owns exact flag syntax.
-After creation, retain the id and read back its trigger, owner, machine and next
-fire. Apply the user's existing authorization; ask only for unsettled decisions.
+After creation, keep the id and read back its trigger, target and next fire.
+Apply the user's existing authorization; ask only for unsettled decisions.

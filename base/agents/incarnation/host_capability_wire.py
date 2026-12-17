@@ -19,7 +19,9 @@ from base.api_contracts.memory_search import (
 )
 from base.api_contracts.runtime_event import LegacyAgentAlias
 
-MEMORY_SEARCH_MAX_K = 50
+# The most hits one memory search answers; `memory_recall_inject_max` is bounded by the same
+# number, so a recall request never outgrows it.
+MEMORY_SEARCH_MAX_K = 100
 
 type ScheduleReadFields = dict[str, int | str | bool | None]
 type ScheduleOperation = Literal["cancel", "enable", "disable", "run_now"]

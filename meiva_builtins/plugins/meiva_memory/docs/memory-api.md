@@ -25,16 +25,17 @@ An agent hands standing guidance to the descendants it spawns by writing pure Ma
 
 - `SHARED_PATH: PosixPath` — shared memory root directory `~/.meiva/vault/memory`
 - `PERSONAL_PATH: PosixPath` — the agent's own memory folder, `<workspace>/memory`, resolved from the current SDK identity (an attached external lease first, then the process identity) when read; raises when no identity is bound
-- `search(query, k=5, *, timeout=None) → list[MemoryMatch]` — semantic search; returns up to `k` `MemoryMatch(path, description, tags, score, chunk)` named tuples, most relevant first. `path` is absolute, `score` is a decision model's probability (0..1) that the matched `chunk` (the note's highest-scoring passage among its retrieved chunks, or its description line) is relevant to the query, and every match is returned whatever its score — the caller decides what a weak match deserves. `timeout` bounds one attempt (default = the gateway's own search deadline + 3s, 18s); when given it also travels in the request as the search's deadline, so the gateway stops ranking when it passes, and the HTTP timeout is `timeout` + 3s. A congested index answers 503 (`IndexerUnavailable`) in ~1s instead of queueing the call. A search returns at most the candidate budget one search ranks (`memory_rerank_candidates`, 50), deduplicated to one entry per file, whatever `k` is
+- `search(query, k=5, *, timeout=None) → list[MemoryMatch]` — searches the shared pool; returns up to `k` (at most 100) `MemoryMatch(path, description, tags, score, chunk)` named tuples, most relevant first. `path` is absolute, `chunk` is the passage that matched, and `score` ranks the passage against the query: the embedding similarity when the memory index answers, a term-match score when the host falls back to scanning notes. Every match is returned whatever its score; the caller decides what a weak match deserves. `timeout` bounds the search in seconds (at most 15) and travels in the request as its deadline. Without a host SDK connection (a process the host did not launch) it raises `RuntimeError`; a host that cannot answer raises `HostSDKError`
 - `MemoryMatch` — the result tuple above, exported in `__all_for_meiva__` so `help(meiva.memory)` renders its fields
-- `IndexerUnavailable` — exception when the indexer service is unavailable, or when the decision model that ranks results fails (search never falls back to unranked vector order)
 
-Search is two stages, both on the gateway: vector search returns up to two top-matching chunks from each of the
-closest `memory_rerank_candidates` notes (default 50), then the decision model
-`memory_rerank_model` answers a recall-first yes/no relevance question for up to `memory_rerank_candidates` candidate chunks (one request per candidate; `purpose` tells recall from an agent search), deduplicates by path keeping each file's highest-scoring chunk, and orders the response by the probability of yes. That count is the most decision requests one search issues: neither `k` nor the request's `exclude` list (paths dropped before ranking, used by passive recall; internal, not an `meiva.memory.search` parameter) changes it. No text is generated. The gateway response contains only
-`results`, each with a memory-root-relative `path`, frontmatter `description` and `tags`, the
-`score` and the matched `chunk`. The SDK resolves each path against the runner's memory root;
-the HTTP response has no duplicate bare-path list.
+The search runs on the host that launched the agent: the SDK sends one `SearchMemory`
+request over the host SDK socket, and the host's capability service answers it (see
+[Host capabilities](../../../../services/agent_runner/agent_host/invocation/host_runtime/capabilities/README.md)).
+An agent's search tries the memory-search sidecar's semantic index first (the query is
+embedded with the indexer's EmbeddingGemma model), then the sidecar's text search, then a
+scan of the pool's Markdown files. Each hit carries a pool-relative `path`, the note's
+frontmatter `description` and `tags`, the `score` and the matched passage; the SDK resolves
+the path against the runner's memory root.
 
 Personal-index injection and `PERSONAL_PATH` resolve the current SDK identity:
 an attached external lease takes precedence over a hosted turn, then the process
@@ -54,5 +55,6 @@ Validator](memory-pool-scaffold.md) for the consolidated pool's checks.
 - [meiva_memory — Memory Pool Plugin](meiva_memory.md) — the owning plugin
 - [Memory-Indexer — Memory Pool Vector Index](../../../../services/docs/gateway_side/memory_indexer/memory-indexer.md) — vector index service
 - [Memory Search — NumPy exact-search service](../../../../services/docs/gateway_side/memory_search/memory-search.md) — the vector store service
+- [Host capabilities](../../../../services/agent_runner/agent_host/invocation/host_runtime/capabilities/README.md) — the host side of `search`
 - [Memory Recall — Passive Memory Recall](memory-recall.md) — passive recall mechanism (provided by the same plugin)
 - [Memory Pool Scaffold and Validator](memory-pool-scaffold.md) — the rules a written note is checked against at commit time

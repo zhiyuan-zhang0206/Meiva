@@ -9,8 +9,10 @@ a compaction, or on a fork (the fork keeps the inherited copy in the source's
 history and grafts its own chain's after the fork marker). Only `INHERIT.md` is
 injected; optional detail files under `memory/inherit/<slug>.md` stay on disk for
 descendants to read on demand.
-The chain read is one light gateway round-trip (no tie graph), cached per
-process: `born_spawner` is append-only, so a row's chain never changes. Entry
+The chain read is one `ReadBornChain` request over the host SDK socket, answered from
+the host's recorded birth parents (see [Host capabilities](../../../../services/agent_runner/agent_host/invocation/host_runtime/capabilities/README.md)).
+It is read at each establishment; a process the host did not launch, or a host that
+cannot answer, gets no note for that window. Entry
 files are read off THIS machine's workspaces — an ancestor on another machine
 is skipped and named in the footer (same-machine read, v1). Ranks, switches and
 the window-side wiring are
@@ -53,10 +55,10 @@ chain read failed, or no ancestor declared anything.
 (`split_ancestors`), the body of one entry (`extract_inherit_body`) and the note
 text with both size caps applied (`render_inherited`). It takes plain values and returns
 values, warnings included, so it logs nothing and reads nothing. `inheritance/inherit.py` is the thin
-shell: it reads the agent's slices, makes the one gateway call, reads the `INHERIT.md` files of the
+shell: it reads the agent's slices, makes the one host call, reads the `INHERIT.md` files of the
 local ancestors, logs the returned warnings and wraps the text into the note. The
-tests run the pure half on literal values and the shell against a gateway on a port-0
-listener and entry files under a unit home.
+tests run the pure half on literal values and the shell against a host SDK listener on a
+Unix socket (`tests/host_reads/`) and entry files under a unit home.
 
 ## Key Dependencies
 
