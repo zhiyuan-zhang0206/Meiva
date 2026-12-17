@@ -31,8 +31,6 @@ such as `fetch_one`.
 
 ## Key dependencies
 
-- [Inbound Provenance Facts](../messages/docs/inbound-provenance.md) — provenance facts stored with an
-  inbound row.
 ## Entry points
 
 - `base/agents/inbox/insert.py:insert_inbound_message`
