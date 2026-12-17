@@ -11,7 +11,6 @@ if TYPE_CHECKING:
     # `_TYPE_CHECKING_ALLOWED`).
     from langchain_core.language_models.chat_models import BaseChatModel
 
-from base.config import settings
 from base.lm.effort import validate_effort
 from base.lm.provider_api import (
     BuildContext,
@@ -22,6 +21,19 @@ from base.lm.provider_api import (
 from base.lm.registry import ModelSpec, ModelTuning
 
 _QWEN_EFFORT_LEVELS = ("none", "high")
+
+
+# meiva:note
+# The endpoint an unset `MEIVA_DASHSCOPE_BASE_URL` dials: the `LmSettings` field default, which
+# stays the one place the public Beijing endpoint is named.
+def _default_base_url() -> str:
+    from base.config.domains.lm import LmSettings
+    from base.host.boundary.untyped import object_of
+
+    default = object_of(getattr, LmSettings.model_fields["dashscope_base_url"], "default")
+    if not isinstance(default, str):
+        raise TypeError("LmSettings.dashscope_base_url must default to a URL string")
+    return default
 
 
 def qwen_extra_body(
@@ -92,7 +104,7 @@ def build(ctx: BuildContext) -> BaseChatModel:
     return ReasoningContentChatModel(
         model=ctx.model,  # type: ignore[call-arg]
         api_key=api_key,  # type: ignore[arg-type]
-        base_url=settings.lm.dashscope_base_url,
+        base_url=ctx.keys.get("MEIVA_DASHSCOPE_BASE_URL") or _default_base_url(),
         stream_usage=True,
         disable_streaming=ctx.disable_streaming,
         timeout=ctx.timeout,
@@ -106,6 +118,7 @@ PROVIDER = ProviderContribution(
         provider_key="qwen",
         display_name="Alibaba",
         key_env="DASHSCOPE_API_KEY",
+        extra_key_envs=("MEIVA_DASHSCOPE_BASE_URL",),
         build=build,
         effort_levels=_QWEN_EFFORT_LEVELS,
         vision=True,
