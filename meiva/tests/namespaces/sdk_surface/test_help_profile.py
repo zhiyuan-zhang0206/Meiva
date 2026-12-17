@@ -157,17 +157,16 @@ def test_external_harness_profile_hides_attach_and_compact_in_self(
 
 def _declared_styles(repo_root: Path) -> set[str]:
     styles: set[str] = set()
-    for root in (repo_root / "meiva", repo_root / "meiva_builtins/plugins"):
-        for path in root.rglob("*.py"):
-            if "__pycache__" in path.parts:
-                continue
-            try:
-                tree = ast.parse(path.read_text(encoding="utf-8"))
-            except SyntaxError:
-                continue
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "doc_variants":
-                    styles.update(keyword.arg for keyword in node.keywords if keyword.arg)
+    for path in (repo_root / "meiva").rglob("*.py"):
+        if "__pycache__" in path.parts:
+            continue
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except SyntaxError:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "doc_variants":
+                styles.update(keyword.arg for keyword in node.keywords if keyword.arg)
     return styles
 
 

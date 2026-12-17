@@ -116,9 +116,9 @@ def test_importing_pool_ops_as_a_plain_module_loads_no_sibling_submodule() -> No
     """Importing `meiva_builtins.features.memory.pool_ops` as a plain module
     (the way the consolidation scripts do) must not
     pull in the plugin's declaration surface (`plugin.py`, `sdk.py`,
-    `services.py`, ...) as a side effect. `meiva_builtins/__init__.py`,
-    `meiva_builtins/plugins/__init__.py`, and `meiva_builtins/features/memory/
-    __init__.py` are all side-effect-free (no imports, no declarations),
+    `services.py`, ...) as a side effect. `meiva_builtins/__init__.py` and
+    `meiva_builtins/features/memory/__init__.py` are both side-effect-free
+    (no imports, no declarations),
     which this fresh-subprocess import locks in."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("MEIVA_")}
     res = subprocess.run(  # noqa: S603 — fixed argv, repository-owned driver script

@@ -2,7 +2,7 @@ exports = ["authority", "derive.py", "frontend_build.py", "listener_plan.py", "m
 
 [uses]
 "__init__.py" = ["derive.py", "ports.py", "record.py"]
-"derive.py" = ["machine", "record.py", "transport_encryption.py"]
+"derive.py" = ["machine", "record.py"]
 "port_preflight.py" = ["listener_plan.py", "machine"]
 "record.py" = ["ports.py"]
 "tests" = ["__init__.py", "frontend_build.py", "listener_plan.py", "machine", "port_preflight.py", "ports.py", "transport_encryption.py"]
