@@ -587,8 +587,6 @@ class LocalRoutes:
                     alias = None if self.aliases is None else self.aliases.by_agent.get(agent)
                     birth = self.managed_births.get(agent)
                     if birth is not None:
-                        if not birth.display_to_user:
-                            continue
                         alias = birth.alias
                     model = self.models.get(agent)
                     agents.append(
@@ -597,12 +595,14 @@ class LocalRoutes:
                             "generation": placement.generation,
                             "harness": harness.value,
                             "node": placement.host_node,
+                            "display_to_user": birth is None or birth.display_to_user,
                             **({"host_model": model.model_dump()} if model else {}),
                             **({"alias": alias} if alias is not None else {}),
                         }
                     )
             if self.external_bridge is not None:
-                agents.extend(self.external_bridge.list_node_roster(live=False))
+                external = self.external_bridge.list_node_roster(live=False)
+                agents.extend({**row, "display_to_user": True} for row in external)
             return {"agents": agents, **({"archived_agents": archived} if archived else {})}
 
         return _json(200, await asyncio.to_thread(snapshot))
@@ -615,10 +615,6 @@ class LocalRoutes:
             ext = await asyncio.to_thread(self.external_bridge.resolve_external, alias)
             if ext is not None:
                 return UUID(ext.uuid)
-        if agent is None or (
-            agent in self.managed_births and not self.managed_births[agent].display_to_user
-        ):
-            return None
         return agent
 
     async def read_timeline(self, body: bytes) -> JSONAnswer:
