@@ -26,6 +26,7 @@ from scripts.host_ops.host_deploy.single_origin import (
     plan_target,
     set_flag,
 )
+from services.agent_runner.host_deploy.plist import CloudflaredPathRule
 
 _HOST = "io.meiva.host.mini"
 _WEB = "io.meiva.web.mini"
@@ -184,6 +185,27 @@ def test_plan_edits_ports_in_place_and_keeps_everything_else(tmp_path: Path) -> 
     assert plan.cloudflared_config.rstrip().endswith("service: http_status:404")
 
 
+def test_plan_renders_the_configured_path_rules(tmp_path: Path) -> None:
+    _ = _install(tmp_path)
+    target = _target(tmp_path)
+    assert target.single_origin is not None and target.single_origin.cloudflared is not None
+    cloudflared = dataclasses.replace(
+        target.single_origin.cloudflared,
+        path_rules=(("meiva.example.test", (CloudflaredPathRule(path="^/mcp($|/)", port=18280),)),),
+    )
+    target = dataclasses.replace(
+        target, single_origin=dataclasses.replace(target.single_origin, cloudflared=cloudflared)
+    )
+    plan = plan_target(_local_ops(target, tmp_path, tmp_path), target)
+    assert plan.cloudflared_config is not None
+    assert plan.cloudflared_config.endswith(
+        "  - hostname: meiva.example.test\n    path: '^/mcp($|/)'\n"
+        "    service: http://127.0.0.1:18280\n"
+        "  - hostname: meiva.example.test\n    service: http_status:404\n"
+        "  - service: http_status:404\n"
+    )
+
+
 def test_plan_is_idempotent_on_an_already_switched_host(tmp_path: Path) -> None:
     agents, _host, _web = _install(tmp_path)
     target = _target(tmp_path, cloudflared=False)
@@ -246,6 +268,26 @@ def test_fleet_config_parses_the_single_origin_block(tmp_path: Path) -> None:
     parsed = load_fleet_config(path).hosts["mini"].single_origin
     assert parsed is not None and parsed.retire_labels == ("com.meiva.chat.local-3000",)
     assert parsed.cloudflared is not None and parsed.cloudflared.hostnames == ("a.example.test",)
+    assert parsed.cloudflared.path_rules == ()
+
+
+def test_fleet_config_keeps_path_rules_in_order(tmp_path: Path) -> None:
+    rules = [{"path": "^/mcp($|/)", "port": 8280}, {"path": "^/login$", "port": 8290}]
+    path = tmp_path / "fleet.json"
+    _ = path.write_text(
+        json.dumps(_fleet_doc(cloudflared={"path_rules": {"a.example.test": rules}}))
+    )
+    parsed = load_fleet_config(path).hosts["mini"].single_origin
+    assert parsed is not None and parsed.cloudflared is not None
+    assert parsed.cloudflared.path_rules == (
+        (
+            "a.example.test",
+            (
+                CloudflaredPathRule(path="^/mcp($|/)", port=8280),
+                CloudflaredPathRule(path="^/login$", port=8290),
+            ),
+        ),
+    )
 
 
 @pytest.mark.parametrize(
@@ -256,6 +298,15 @@ def test_fleet_config_parses_the_single_origin_block(tmp_path: Path) -> None:
         _fleet_doc(cloudflared={"tunnel": "a b"}),
         _fleet_doc(retire_labels=["x; rm -rf /"]),
         _fleet_doc(retire_labels="not-a-list"),
+        _fleet_doc(cloudflared={"path_rules": {"b.example.test": []}}),
+        _fleet_doc(cloudflared={"path_rules": {"a.example.test": [{"path": "/x", "port": 8280}]}}),
+        _fleet_doc(cloudflared={"path_rules": {"a.example.test": [{"path": "^/x"}]}}),
+        _fleet_doc(
+            cloudflared={
+                "path_rules": {"a.example.test": [{"path": "^/x", "port": 8280, "method": "GET"}]}
+            }
+        ),
+        _fleet_doc(cloudflared={"path_rules": {"a.example.test": {"path": "^/x", "port": 8280}}}),
     ],
 )
 def test_fleet_config_rejects_a_bad_single_origin_block(
