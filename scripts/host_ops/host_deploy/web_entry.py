@@ -1,3 +1,5 @@
+# INVARIANT: launchd starts this file with the bare toolchain Python (no venv, no PYTHONPATH), so it
+# must stay 100% stdlib: never import a third-party package or any module from this repository.
 from __future__ import annotations
 
 import argparse
@@ -21,7 +23,9 @@ def resolve_web_target(
         raise ValueError(f"Invalid web port: {port}")
     resolved_home = home.resolve()
     unified = resolved_home / "current" / "ui" / "web"
-    current_dir = unified if unified.is_dir() else resolved_home / "web" / "current"
+    current_dir = (
+        unified if (unified / ".next" / "BUILD_ID").is_file() else resolved_home / "web" / "current"
+    )
     if not current_dir.exists():
         raise FileNotFoundError(f"Current web release link does not exist: {current_dir}")
     web_root = current_dir.resolve()
