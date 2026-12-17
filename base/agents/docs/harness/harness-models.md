@@ -6,13 +6,13 @@ node owns how model and reasoning-effort choices are discovered, validated and
 executed per harness.
 
 `meiva` runs every spawnable model declared in the native `ModelCatalog` through
-its configured provider API keys (`GET /api/models`). External harnesses
+its configured provider API keys. External harnesses
 (`claude_code`, `codex`, `antigravity`) own their own
-account-specific and CLI-version-dependent catalogues: `harness_probe` queries
-each signed-in CLI in real time (`base/agents/birth/harness_model_probe.py`,
+account-specific and CLI-version-dependent catalogues: `probe_local_harnesses`
+(`meiva harness status`) queries each signed-in CLI in real time (`base/agents/birth/harness_model_probe.py`,
 `base/agents/model/harness_models.py`) and publishes `models`
 (`ProbedHarnessModel(id, reasoning_effort_options, reasoning_effort_default)`)
-and `default_model` on the machine's harness availability row. Static model
+and `default_model` on each harness probe row. Static model
 registry entries carry no external harness tables, and uncatalogued CLI models
 (such as `gpt-oss-120b` in `agy` or CLI-only models in `claude` and `codex`)
 are selectable and runnable without native catalog registration,
@@ -56,12 +56,9 @@ through the same rule (`normalizeModelId`, see
 
 If a signed-in external CLI fails its model probe or returns zero models, its
 probe row degrades to `status="unknown"` with the failure reason and
-`launchable=False`. When a caller spawns or switches onto an external harness on
-a machine whose gateway `HarnessProbeCache` is cold, the gateway coalesces an
-on-demand `harness_probe` (`ensure_machine_harnesses`) and validates
-`(llm_model, reasoning_effort)` against the live `ProbedHarnessModel` list via
-`resolve_probed_harness_selection` before creating or restarting the agent.
-Unsupported models or efforts fail fast with `InvalidModelConfig` (HTTP 400). A birth or a
+`launchable=False`. A spawn or switch onto an external harness is not checked
+against a probe: `validate_model_config` admits any non-blank `llm_model` and a
+string `reasoning_effort` there, refusing only internal decision models. A birth or a
 model switch must name the effort of a model whose probe lists effort options, and must name none
 for a model that lists none; `reasoning_effort_default` only preselects the picker and is how
 transfer and stored legacy rows resolve an effort they never pinned (see

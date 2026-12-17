@@ -8,73 +8,54 @@ description: "Selects registered LLMs and config overlays for Meiva workers. Use
 You pick a worker's model at spawn time:
 
 ```python
-
 meiva.agents.spawn(
     prompt="...",
     config_overlay={"llm_model": model_id, "reasoning_effort": effort},
 )
 ```
 
-`model_id` is an id read from the live roster (next section), never a name
-remembered from elsewhere; `effort` is one of that model's `reasoning_effort_options`
-from the same roster entry. Every fresh spawn requires an explicit model.
-Include its supported effort when applicable. A fork keeps its source model and effort.
+Every spawn names `llm_model` explicitly; `reasoning_effort` is one of that model's
+effort levels, and `harness` (`meiva`, `claude_code`, `codex`, `antigravity`)
+defaults to the parent's. Choose under shared memory's
+`meiva/rulings/model/model-and-provider-policy.md`.
 
-This skill carries judgment that holds whichever models are registered: how to
-choose, and how to spend. It names no model as preferred, required or
-forbidden; that kind of policy lives in the places listed under "Where policy
-lives".
+This skill carries judgment that holds whichever models are registered. It names
+no model as preferred, required or forbidden; that policy lives in the places
+listed under "Where policy lives".
 
-## Where model names come from — enumerate, never hardcode
+## Where model ids come from — read the roster, never remember one
 
-The roster moves. Never grep the source for a model id and never trust a name
-copied from an old doc or an old spawn; list the current roster first:
+There is no models CLI or SDK listing. Read the current roster from its source:
 
-- **Live list (agents, scripts)** — `GET /api/models` returns the spawnable
-  roster grouped by provider, with current pricing, context window, effort
-  options and `superseded_by` — the same data the spawn picker renders:
+- **Native (`meiva`) harness** — the static catalog built by
+  `base/lm/providers/registry.py` (`build_model_catalog`) from each provider's
+  `base/lm/providers/<vendor>/provider.py` declarations. Each `ModelSpec`
+  carries `spawnable`, `superseded_by`, `context_window`, `effort_levels`,
+  `media_types` and `fast_of`. A model is selectable iff `spawnable=True`. Prices
+  live in the provider's `PriceRates` and are mirrored in
+  `base/lm/pricing/pricing_catalog_archive.json`, the ledger the runtime reads.
+- **External harnesses** — `meiva harness status` probes each local CLI's install
+  and login and prints the models it reports, with their effort levels and default.
 
-  ```python
-  import httpx, os
-  r = httpx.get(
-      f"{os.environ['MEIVA_GATEWAY_URL']}/api/models",
-      headers={"Authorization": f"Bearer {os.environ.get('MEIVA_API_TOKEN', '')}"},
-      timeout=10,
-  )
-  models = r.json()["models"]  # id -> {provider, context_window, pricing,
-                               #         reasoning_effort_options, ...}
-  ```
-
-- **Source of truth (repo-side)** — `base/lm/catalog/__init__.py`'s `ModelCatalog.models` and
-  the derived `supported_models` (provider → spawnable ids). A model is
-  selectable iff `spawnable=True`. Chat prices live in the provider declaration's
-  `PriceRates` and are mirrored in `base/lm/pricing/pricing_catalog_archive.json` —
-  the reviewed ledger the runtime reads (catalog-only services such as
-  embeddings price from the archive alone). The frontend picker and
-  `/api/models` both derive from this registry, so the registry is the only
-  place a model is born.
-- There is no dedicated models CLI yet — the API above or the registry
-  is how an agent lists models.
-
-A config naming an id that is not on the roster fails spawn validation as an
-unknown model; repair it by naming a current id from the roster.
+On the native harness an id not in the catalog fails spawn validation. An
+external harness admits any non-blank id at spawn, so check it against
+`meiva harness status` first.
 
 ## Where policy lives
 
 Which models the operator wants used, and which are stopped, is configuration,
 not skill text:
 
-- A **per-agent config** (the spawn overlay, or `meiva agents configure <id> --model <model>`)
-  pins one agent.
-- The registry's roster flags express availability: a model with
-  `spawnable=False` cannot be selected, and `superseded_by` hides a
-  still-serviceable old model from the picker while older configs keep working.
+- A **per-agent config** (the spawn overlay, or
+  `meiva agents configure <id> --model <model> [--reasoning-effort <level>]`) pins
+  one agent.
+- The catalog's flags express availability: `spawnable=False` cannot be
+  selected, and `superseded_by` marks an old model whose existing configs keep
+  working.
 
-A model that is stopped or withdrawn is expressed there — in the registry or
-the config — never in this skill. When the user names a model to use or avoid,
-that instruction is theirs to give per task or to record in the cluster
-configuration; do not look for it here, and confirm the id is on the roster
-before using it.
+When the user names a model to use or avoid, that instruction is theirs to give
+per task or to record in configuration; confirm the id is on the roster before
+using it.
 
 ## Inference speed is part of the model ID
 
@@ -106,7 +87,7 @@ References: [Claude caching](https://platform.claude.com/docs/en/build-with-clau
 ## Reasoning effort
 
 Effort sets reasoning depth independently of the model and of inference speed.
-Each roster entry lists the levels it accepts (`reasoning_effort_options`); a
+Each roster entry lists the levels it accepts (`effort_levels`); a
 level outside that list is rejected, so read the entry rather than assume a
 vocabulary. Higher effort costs more tokens and time; raise it for a task that
 needs depth, not by default.
@@ -147,16 +128,14 @@ or Antigravity reads images and files with its CLI's own read tools.)
   stays small, and it can read types your own model cannot. Each content type
   (text, image, PDF, audio, video) has its own model, fixed in
   `meiva/understand/wiring.py` (`MODELS`): `deepseek-flash` for text and images,
-  `gemini-3.8-flash` for PDF, audio and video. Read the media types a model
-  accepts from `GET /api/models`.
+  `gemini-3.8-flash` for PDF, audio and video. A model's `media_types` in the
+  catalog lists what it accepts.
 
 ## Don't
 
 - Don't hand an open-ended judgment task to any model and trust the output
   unverified — pair breadth with a cross-checking wave.
-- Select a model explicitly for each fresh spawn and store the choice in
-  the agent's overlay.
-- Verify model IDs from old spawns, chats or docs against the live roster
-  (`GET /api/models` or the registry).
-- Keep model policy in per-agent configuration and the registry's roster
-  flags.
+- Don't reuse a model id from an old spawn, chat or doc without checking it
+  against the roster.
+- Don't write model policy into skills; keep it in per-agent configuration and
+  the catalog's flags.
