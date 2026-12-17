@@ -20,14 +20,11 @@ Each module holds one cohesive slice of the entry-point machinery:
 - `process_context` — the process-local SDK entry: the context and exec-turn state slots behind
   `meiva.context` / `meiva.state` / `meiva.state_update`, the shared-host posture and the loaded code
   image (`meiva/boot.py` builds the contexts and clients and loads plugins above it);
-- `plugins` — the namespace / member install primitives and their exception
-  hierarchy;
 - `wraps` — the wrap layer primitive `install` applies
   (`meiva/__init__.py` builds the curated `meiva.extend` surface from it);
-- `extensions` — `load_extensions`: asks `base.packages.plugins.loading` (plugin discovery, the
-  by-path loader, the registry of what plugins declare) to import the enabled plugins' faces and
-  hands the result to `install`;
-- `skill_sources` — plugin-contributed skill-root providers, carried by the
+- `extensions` — `load_extensions`: installs the SDK surface the built-in features declare
+  (`SdkSurface`: wraps and skill roots) through `install`;
+- `skill_sources` — feature-contributed skill-root providers, carried by the
   installation and kept off the `meiva.skills` namespace so the installer can write
   them even when `MEIVA_SDK_DISABLE` stubs that namespace out; `scoped` holds one
   extra for the duration of a call.
@@ -35,7 +32,7 @@ Each module holds one cohesive slice of the entry-point machinery:
 The per-call plumbing the namespaces (`meiva.files`, `meiva.web`, ...) share:
 
 - `validation` — argument coercion (`coerce_str` / `coerce_typed`) at every SDK
-  entry point, plugin namespaces included;
+  entry point;
 - `batch` — the bounded concurrent executor behind the SDK batch APIs
   (`meiva.web.search` / `meiva.web.fetch` / `meiva.understand`);
 - `metering` — the transparent per-call recorder that emits one `sdk_call`
@@ -43,7 +40,7 @@ The per-call plumbing the namespaces (`meiva.files`, `meiva.web`, ...) share:
 
 `meiva/__init__.py` re-exports the framework entry points (`meiva.help`, ...). The
 agent kernel drives rendering by passing `help()` its render parameters, and reads
-the installed surface through `installation.installed()` / `install.expansions()` and the
+the installed surface through `installation.installed()` and the
 `sdk_disable` entries. None of it is agent-facing: `help(meiva)` lists only the
 `__all_for_meiva__` whitelist, and `MEIVA_SDK_DISABLE` refuses to disable a
 framework module such as this package.
