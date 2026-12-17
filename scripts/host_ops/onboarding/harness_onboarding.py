@@ -46,7 +46,7 @@ class SyncOptions:
     dry_run: bool
 
 
-DEFAULT_CHECKOUT = "~/.meiva/source"
+DEFAULT_CHECKOUT = "~/.meiva/host/current"
 DEFAULT_INTERPRETER = ".venv/bin/python"
 BACKUP_ROOT = "~/.meiva/backups/onboarding-{stamp}"
 STATE_LOG = "~/.meiva/onboarding/install-log.jsonl"

@@ -319,9 +319,9 @@ FIREWALL_MANIFEST: tuple[ManifestEntry, ...] = (
         "Runs Meiva Python services that accept inbound connections",
     ),
     ManifestEntry(
-        "prod venv interpreter",
-        ("~/.meiva/source/.venv/bin/python3*",),
-        "Covers the production virtualenv's listener entry points",
+        "host toolchain interpreter",
+        ("~/.meiva/toolchains/python/bin/python3*",),
+        "Runs the host_deploy launchd entrypoints and their release services",
     ),
     ManifestEntry(
         "dev clone venv interpreter",
