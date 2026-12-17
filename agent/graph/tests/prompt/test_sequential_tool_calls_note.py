@@ -3,7 +3,7 @@ import os
 import pytest
 
 from agent.preparation.prompt.system_prompt import build_system_prompt
-from base.config import settings
+from base.config.domains.agent.settings import AgentSettings
 from base.config.tests.configuration import defaults, fixture_slices
 from base.lm.providers.registry import build_model_catalog
 from base.packages.plugins.extensions import EMPTY
@@ -26,7 +26,7 @@ def _prompt(**changes: object) -> str:
 
 
 def test_sequential_note_defaults_to_off() -> None:
-    assert settings.agent.prompt_sequential_tool_calls_enabled is False
+    assert AgentSettings.from_environment({}).prompt_sequential_tool_calls_enabled is False
     prompt = _prompt()
     assert _SENTENCE not in prompt
     assert "tool calls.\n\nBefore using any `meiva.*` function" in prompt

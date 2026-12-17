@@ -28,12 +28,12 @@ from base.agents.to_user.host_workspace import (
 )
 from base.agents.to_user.models import WorkspaceFileResponse
 from base.agents.to_user.resources import resource_path
-from base.config import settings
+from base.config.domains.to_user import ToUserSettings
 
 # meiva:note
 # The caps the reader takes as a value; the suite reads the same configured numbers the process
 # would have handed a composition root.
-LIMITS = to_user_limits(settings.to_user)
+LIMITS = to_user_limits(ToUserSettings.from_environment({}))
 
 
 def test_missing_empty_and_legacy_html(tmp_path: Path) -> None:

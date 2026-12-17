@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import loguru
+from dotenv import dotenv_values
 from loguru import logger
 from opentelemetry import trace
 from opentelemetry.context import Context
@@ -12,7 +13,7 @@ from opentelemetry.sdk.trace import Span, SpanProcessor, TracerProvider
 
 from base.clock.tests.fakes import system_clock
 from base.cluster.machine import MachineFacts
-from base.config import settings
+from base.config.domains.observability.settings import ObservabilitySettings
 from base.lm.usage import BillingSpan, emit_billing_event
 from base.paths import meiva_home
 from base.telemetry import tracing
@@ -22,7 +23,12 @@ from base.telemetry.tests.capture.armed_tracing import BillingRuntime
 
 
 def disabled() -> None:
-    config = TraceConfig.of(settings.observability, endpoint_explicit=False)
+    values = {
+        name: value
+        for name, value in dotenv_values(meiva_home() / ".env").items()
+        if value is not None
+    }
+    config = TraceConfig.of(ObservabilitySettings.from_environment(values), endpoint_explicit=False)
     assert config.enabled is False
     machine = MachineFacts.of(name="billing-child", role=(), description="billing child")
     tracing.initialize_tracing(
