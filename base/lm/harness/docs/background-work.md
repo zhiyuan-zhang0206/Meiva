@@ -19,8 +19,10 @@ of a turn does not touch background work, but it does end the foreground command
 A Claude Code agent's CLI (`HostClaudeResident`) and a Codex agent's app-server
 (`HostCodexResident`) are residents, kept across turns; `HostResidents` in
 `services/agent_runner/agent_host/invocation/external/host_residents.py` closes them, with the
-selection in `external/resident_policy.py`. Antigravity turns follow their own owner path
-([host turn](host-turn.md)).
+selection in `external/resident_policy.py`. An Antigravity agent's ACP process (`HostAgyResident`)
+is kept the same way by `HostAgyResidents` (`external/host_agy_residents.py`), with the same
+policy, the same in-band interrupt (`session/cancel`) and the same stop note; it also holds the
+agent's provider writer, released once its close is confirmed.
 
 | Cause | Code |
 |---|---|
