@@ -4,7 +4,6 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import ExitStack, suppress
 from dataclasses import dataclass, replace
-from functools import partial
 from pathlib import Path
 
 from base.lm.harness import (
@@ -14,7 +13,6 @@ from base.lm.harness import (
     TurnCompleted,
     TurnOrigin,
     TurnStarted,
-    UnsolicitedOutput,
 )
 from base.lm.harness.claude.session import ClaudeSession
 from base.lm.harness.claude.transcript.output_evidence import (
@@ -85,13 +83,8 @@ class HostClaudeResident:
         self._closing = False
 
     def start(self, tasks: asyncio.TaskGroup) -> None:
-        self._session.route_unsolicited(partial(self._unanswered, tasks))
         _ = tasks.create_task(self._serve())
         _ = tasks.create_task(self._watch())
-
-    def _unanswered(self, tasks: asyncio.TaskGroup, event: UnsolicitedOutput) -> None:
-        if not self._closing:
-            _ = tasks.create_task(self._hand_back(event.text))
 
     @property
     def usable(self) -> bool:
@@ -121,8 +114,8 @@ class HostClaudeResident:
         elif self._wanted is not None and not own:
             self._wanted.put_nowait(event)
 
-    async def _hand_back(self, text: str, *, completed: TurnCompleted | None = None) -> None:
-        if completed is not None and (completed.is_error or completed.interrupted):
+    async def _hand_back(self, text: str, *, completed: TurnCompleted) -> None:
+        if completed.is_error or completed.interrupted:
             text = text or "The turn ended with an error before it replied."
         floor = await asyncio.to_thread(
             capture_claude_record_floor, self._home, self._workspace, self.session_id

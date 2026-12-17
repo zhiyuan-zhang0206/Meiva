@@ -101,6 +101,13 @@ async def test_host_observes_claude_unified_windows_via_sdk(config: HostHarnessC
     ]
 
 
+async def test_a_reported_cwd_under_the_workspace_does_not_fail_the_turn(
+    config: HostHarnessConfig,
+) -> None:
+    result = await _run(config, "cd-key", "fixture cd subdirectory")
+    assert result.status == "completed" and result.session_id is not None
+
+
 async def test_fresh_and_resume_use_the_same_record_in_separate_processes(
     config: HostHarnessConfig,
 ) -> None:

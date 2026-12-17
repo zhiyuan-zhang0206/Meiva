@@ -267,7 +267,6 @@ class SessionFailed(SessionFaulted):
 class UnsolicitedOutput:
     source: str
     text: str
-    tool_use_id: str | None = None
 
 
 # meiva:note
