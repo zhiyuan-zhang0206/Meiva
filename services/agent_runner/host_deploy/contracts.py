@@ -5,7 +5,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Protocol
 
 _NODE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _SHA_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -96,22 +96,6 @@ class HostLayout:
     def backups_dir(self) -> Path:
         return self.state_dir / "backups"
 
-    @property
-    def web_dir(self) -> Path:
-        return self.host_home / "web"
-
-    @property
-    def web_releases_dir(self) -> Path:
-        return self.web_dir / "releases"
-
-    @property
-    def web_current_link(self) -> Path:
-        return self.web_dir / "current"
-
-    @property
-    def web_previous_link(self) -> Path:
-        return self.web_dir / "previous"
-
 
 @dataclass(frozen=True, slots=True)
 class DeployResult:
@@ -153,9 +137,10 @@ class AdoptionReport:
 
 @dataclass(frozen=True, slots=True)
 class ActivateSpec:
+    """One unified release activation: single tree, diff-driven service restarts."""
+
     release_id: str
     commit_sha: str
-    components: tuple[Literal["backend", "web"], ...]
     host_home: str
     config_path: str
     user_home: str
@@ -167,6 +152,9 @@ class ActivateSpec:
     web_label: str | None
     deploy_label: str
     plist_path: str
+    node_name: str = ""
+    launch_agents_dir: str | None = None
+    local_token_file: str | None = None
     drain_timeout_s: float = 120.0
     health_timeout_s: float = 30.0
     web_health_timeout_s: float = 30.0
@@ -174,7 +162,6 @@ class ActivateSpec:
     backup_host_db: bool = True
     force: bool = False
     darwin: bool = True
-    web_unchanged: bool = False
 
 
 def validate_node_name(node_name: str) -> str:

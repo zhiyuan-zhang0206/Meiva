@@ -1,7 +1,7 @@
-"""Post-activation cleanup of superseded releases and backups.
+"""Post-activation cleanup of superseded releases, shared pools, and backups.
 
-Pruning removes old virtualenvs and ``node_modules`` trees and can take minutes, so it runs only
-after the ``active`` status is durable. A failure here never changes the deployment outcome.
+Pruning removes old release worktrees and pooled dependency trees and can take minutes, so it runs
+only after the ``active`` status is durable. A failure here never changes the deployment outcome.
 """
 
 from __future__ import annotations
@@ -12,40 +12,38 @@ from pathlib import Path
 
 from .contracts import ActivateSpec, HostLayout
 from .deploy_timings import StageRecorder, merge_into_status
-from .fs_ops import prune_backups, prune_releases
+from .fs_ops import default_run_subprocess, prune_backups, prune_releases
+from .git_store import remove_release_worktree
+from .shared_pools import prune_shared_pools
 
 _log = logging.getLogger(__name__)
 
 
 def prune_superseded(spec: ActivateSpec, layout: HostLayout) -> dict[str, list[str]]:
-    """Remove releases and backups beyond ``keep_releases``; returns what was removed."""
-    removed: dict[str, list[str]] = {}
-    if "backend" in spec.components:
-        removed["backend_releases"] = list(
-            prune_releases(
-                layout.releases_dir,
-                current_link=layout.current_link,
-                previous_link=layout.previous_link,
-                keep=spec.keep_releases,
-            ).removed
-        )
-        removed["backups"] = list(
+    """Remove releases (worktree and ref), unused pool entries and old backups."""
+    plan = prune_releases(
+        layout.releases_dir,
+        current_link=layout.current_link,
+        previous_link=layout.previous_link,
+        keep=spec.keep_releases,
+        dry_run=True,
+    )
+    for release_id in plan.removed:
+        remove_release_worktree(layout.host_home, release_id, default_run_subprocess)
+    survivors = (
+        [p for p in sorted(layout.releases_dir.iterdir()) if p.is_dir()]
+        if layout.releases_dir.is_dir()
+        else []
+    )
+    return {
+        "releases": list(plan.removed),
+        "shared_pools": list(prune_shared_pools(layout.host_home, survivors)),
+        "backups": list(
             prune_backups(
-                layout.backups_dir,
-                keep=spec.keep_releases,
-                protected_names={spec.release_id},
+                layout.backups_dir, keep=spec.keep_releases, protected_names={spec.release_id}
             )
-        )
-    if "web" in spec.components and spec.web_label is not None:
-        removed["web_releases"] = list(
-            prune_releases(
-                layout.web_releases_dir,
-                current_link=layout.web_current_link,
-                previous_link=layout.web_previous_link,
-                keep=spec.keep_releases,
-            ).removed
-        )
-    return removed
+        ),
+    }
 
 
 PruneFn = Callable[[ActivateSpec, HostLayout], dict[str, list[str]]]

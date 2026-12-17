@@ -82,6 +82,10 @@ def query_launchctl_pid(target: str, run_subprocess: SubprocessRunner) -> int | 
     return parse_launchctl_pid(output)
 
 
+def is_launchd_service_running(target: str, *, run_subprocess: SubprocessRunner) -> bool:
+    return query_launchctl_pid(target, run_subprocess) is not None
+
+
 def _run_kickstart(target: str, run_subprocess: SubprocessRunner, *, kill: bool) -> None:
     cmd = ["launchctl", "kickstart", "-k", target] if kill else ["launchctl", "kickstart", target]
     code, output = run_subprocess(cmd, None)

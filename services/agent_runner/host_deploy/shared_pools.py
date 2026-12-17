@@ -47,8 +47,29 @@ def _link(link: Path, target: Path) -> None:
     link.symlink_to(os.path.relpath(target, link.parent))
 
 
+def _launchd_env(
+    user_home: Path | None, extra_path: str | None, *dirs: Path | None
+) -> dict[str, str]:
+    """A minimal environment that works under launchd, where the login PATH is absent."""
+    parts = [str(d) for d in dirs if d is not None]
+    if extra_path:
+        parts.append(extra_path)
+    env: dict[str, str] = {"PATH": ":".join(parts) if parts else os.environ.get("PATH", "")}
+    if user_home is not None:
+        env["HOME"] = str(user_home)
+    return env
+
+
 def ensure_shared_venv(
-    host_home: Path, release_dir: Path, *, python_bin: Path, run: SubprocessRunner
+    host_home: Path,
+    release_dir: Path,
+    *,
+    python_bin: Path,
+    run: SubprocessRunner,
+    uv_bin: Path = Path("uv"),
+    extra_path: str | None = None,
+    uv_cache_dir: Path | None = None,
+    user_home: Path | None = None,
 ) -> bool:
     """Link `<release>/.venv` to the pooled venv for this lock; True when it was already built."""
     key = _digest([release_dir / "pyproject.toml", release_dir / "uv.lock"])
@@ -57,10 +78,13 @@ def ensure_shared_venv(
     if not hit:
         staging = venv.with_name(f".tmp-{key}-{os.getpid()}")
         shutil.rmtree(staging, ignore_errors=True)
-        env = {**os.environ, "UV_PROJECT_ENVIRONMENT": str(staging)}
+        env = _launchd_env(user_home, extra_path, uv_bin.parent if uv_bin.is_absolute() else None)
+        env["UV_PROJECT_ENVIRONMENT"] = str(staging)
+        if uv_cache_dir is not None:
+            env["UV_CACHE_DIR"] = str(uv_cache_dir)
         rc, output = run(
             [
-                "uv",
+                str(uv_bin),
                 "sync",
                 "--frozen",
                 "--no-install-project",
@@ -80,8 +104,38 @@ def ensure_shared_venv(
     return hit
 
 
+def _web_env(
+    *,
+    pnpm_bin: Path | str,
+    node_bin: Path | None,
+    extra_path: str | None,
+    user_home: Path | None,
+    gateway_port: int,
+) -> dict[str, str]:
+    pnpm_dir = Path(pnpm_bin).parent if Path(pnpm_bin).is_absolute() else None
+    env = _launchd_env(
+        user_home, extra_path, node_bin.parent if node_bin is not None else None, pnpm_dir
+    )
+    env.update(
+        NODE_ENV="production",
+        NEXT_TELEMETRY_DISABLED="1",
+        MEIVA_NODE_CHAT="1",
+        MEIVA_NODE_GATEWAY_URL=f"http://127.0.0.1:{gateway_port}",
+    )
+    return env
+
+
 def ensure_shared_node_modules(
-    host_home: Path, release_dir: Path, *, pnpm_bin: str, run: SubprocessRunner
+    host_home: Path,
+    release_dir: Path,
+    *,
+    pnpm_bin: Path | str,
+    run: SubprocessRunner,
+    node_bin: Path | None = None,
+    pnpm_store_path: Path | None = None,
+    extra_path: str | None = None,
+    user_home: Path | None = None,
+    gateway_port: int = 8280,
 ) -> bool:
     web = release_dir / "ui" / "web"
     key = _digest([web / "package.json", web / "pnpm-lock.yaml"])
@@ -93,9 +147,17 @@ def ensure_shared_node_modules(
         staging.mkdir(parents=True)
         for name in ("package.json", "pnpm-lock.yaml"):
             _ = shutil.copy2(web / name, staging / name)
-        rc, output = run(
-            [pnpm_bin, "install", "--frozen-lockfile", "--prefer-offline"], None, cwd=staging
+        cmd = [str(pnpm_bin), "install", "--frozen-lockfile", "--prefer-offline"]
+        if pnpm_store_path is not None:
+            cmd.extend(["--store-dir", str(pnpm_store_path)])
+        env = _web_env(
+            pnpm_bin=pnpm_bin,
+            node_bin=node_bin,
+            extra_path=extra_path,
+            user_home=user_home,
+            gateway_port=gateway_port,
         )
+        rc, output = run(cmd, env, cwd=staging)
         if rc != 0:
             shutil.rmtree(staging, ignore_errors=True)
             raise RuntimeError(f"pnpm install failed (rc={rc}): {output.strip()[-400:]}")
@@ -141,9 +203,14 @@ def ensure_web_build(
     host_home: Path,
     release_dir: Path,
     *,
-    pnpm_bin: str,
+    pnpm_bin: Path | str,
     run: SubprocessRunner,
     force_rebuild: bool = False,
+    node_bin: Path | None = None,
+    pnpm_store_path: Path | None = None,  # noqa: ARG001 - accepted for call-site symmetry
+    extra_path: str | None = None,
+    user_home: Path | None = None,
+    gateway_port: int = 8280,
 ) -> bool:
     """Provide `<release>/ui/web/.next`, from the pool when the web inputs are unchanged."""
     web = release_dir / "ui" / "web"
@@ -154,7 +221,14 @@ def ensure_web_build(
         _clone_tree(pooled, web / ".next", run)
         _rewrite_server_paths(web / ".next", web)
     else:
-        rc, output = run([pnpm_bin, "--dir", str(web), "build"], None, cwd=release_dir)
+        env = _web_env(
+            pnpm_bin=pnpm_bin,
+            node_bin=node_bin,
+            extra_path=extra_path,
+            user_home=user_home,
+            gateway_port=gateway_port,
+        )
+        rc, output = run([str(pnpm_bin), "--dir", str(web), "build"], env, cwd=release_dir)
         if rc != 0 or not (web / ".next" / "BUILD_ID").is_file():
             raise RuntimeError(f"web build failed (rc={rc}): {output.strip()[-400:]}")
         shutil.rmtree(web / ".next" / "cache", ignore_errors=True)
