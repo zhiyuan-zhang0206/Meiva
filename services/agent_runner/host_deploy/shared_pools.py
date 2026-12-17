@@ -154,8 +154,13 @@ def ensure_shared_node_modules(
         sha.update(path.relative_to(web).as_posix().encode() + b"\0" + path.read_bytes())
     key = sha.hexdigest()[:16]
     modules = _pool(host_home, "node_modules") / key
-    hit = modules.is_dir()
+    # The pool entry wraps a real ``node_modules`` directory: node resolves bare
+    # specifiers by walking up path components literally named ``node_modules``,
+    # and the realpath of the link target must keep one.
+    installed = modules / "node_modules"
+    hit = installed.is_dir()
     if not hit:
+        shutil.rmtree(modules, ignore_errors=True)
         staging = modules.with_name(f".tmp-{key}-{os.getpid()}")
         shutil.rmtree(staging, ignore_errors=True)
         staging.mkdir(parents=True)
@@ -177,9 +182,8 @@ def ensure_shared_node_modules(
         if rc != 0:
             shutil.rmtree(staging, ignore_errors=True)
             raise RuntimeError(f"pnpm install failed (rc={rc}): {output.strip()[-400:]}")
-        (staging / "node_modules").replace(modules)
-        shutil.rmtree(staging, ignore_errors=True)
-    _link(web / "node_modules", modules)
+        staging.replace(modules)
+    _link(web / "node_modules", installed)
     return hit
 
 
@@ -264,7 +268,8 @@ def prune_shared_pools(host_home: Path, protected_releases: Sequence[Path]) -> t
             ("node_modules", release / "ui/web/node_modules"),
         ):
             if link.is_symlink():
-                used[kind].add(link.resolve().name)
+                target = link.resolve()
+                used[kind].add(target.parent.name if target.name == "node_modules" else target.name)
         marker = release / "ui" / "web" / _WEB_MARKER
         if marker.is_file():
             used["web-builds"].add(marker.read_text(encoding="utf-8").strip())
