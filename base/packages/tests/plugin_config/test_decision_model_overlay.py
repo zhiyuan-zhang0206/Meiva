@@ -104,12 +104,10 @@ def test_sane_values_are_admitted(model_catalog: ModelCatalog, field: str, value
 def test_fast_acknowledgement_overlay_inherits_or_overrides_strict_booleans(
     model_catalog: ModelCatalog, enabled: bool
 ) -> None:
-    from base.config.agent_pins import frozen_field_names
     from base.config.tests.configuration import defaults
     from base.host.env.agent_slices import AgentSlices
     from base.packages.plugins.config_registration import resolve_overlay_targets
 
-    assert "fast_acknowledgement" not in frozen_field_names()
     assert resolve_overlay_targets({"fast_acknowledgement": enabled}, home=meiva_home()) == {
         "fast_acknowledgement": (None, "fast_acknowledgement")
     }

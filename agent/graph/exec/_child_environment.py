@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from base.host.env.agent_env import AGENT_BIRTH_CONFIG_ENV, AGENT_CONFIG_OVERLAY_ENV, AGENT_ID_ENV
+from base.host.env.agent_env import AGENT_CONFIG_OVERLAY_ENV, AGENT_ID_ENV
 
 
 @dataclass(frozen=True)
@@ -37,11 +37,9 @@ def build_child_environment(
     source_root: Path | None,
     execution: ChildExecution,
     config_overlay_json: str | None,
-    birth_config_json: str | None,
 ) -> dict[str, str]:
     env = dict(environ)
     env.pop(AGENT_CONFIG_OVERLAY_ENV, None)
-    env.pop(AGENT_BIRTH_CONFIG_ENV, None)
     if source_root is not None and not _cwd_is_inside_checkout(cwd, source_root):
         env.pop("VIRTUAL_ENV", None)
     if execution.agent_id is not None:
@@ -51,6 +49,4 @@ def build_child_environment(
     env["MEIVA_EXEC_RESULT_FILE"] = str(execution.result_path)
     if config_overlay_json is not None:
         env[AGENT_CONFIG_OVERLAY_ENV] = config_overlay_json
-    if birth_config_json is not None:
-        env[AGENT_BIRTH_CONFIG_ENV] = birth_config_json
     return env

@@ -247,7 +247,6 @@ async def _run_local_child(
     chunk_publisher: ExecOutputChunkPublisher | None,
     cancel_event: asyncio.Event,
     config_overlay: dict[str, object] | None,
-    birth_config: dict[str, object] | None,
     timers: Timers,
 ) -> tuple[int | None, bool, bool] | ExecCrashed:
     domain: ExecProcessDomain | None = None
@@ -260,7 +259,6 @@ async def _run_local_child(
                 request_path,
                 result_path,
                 config_overlay=config_overlay,
-                birth_config=birth_config,
             )
             proc, domain = spawn_exec_child(launch)
         except OSError as exc:
@@ -331,7 +329,6 @@ async def run_in_subprocess(
     result_id: UUID,
     state: Mapping[str, object] | None = None,
     config_overlay: dict[str, object] | None = None,
-    birth_config: dict[str, object] | None = None,
     execution_identity: ExecutionIdentity | None = None,
 ) -> tuple[ExecResult, ResultPayload | None]:
     guard_failure = _editable_guard_failure(parent)
@@ -369,7 +366,6 @@ async def run_in_subprocess(
             chunk_publisher=chunk_publisher,
             cancel_event=cancel_event,
             config_overlay=config_overlay,
-            birth_config=birth_config,
             timers=clock,
         )
         if isinstance(outcome, ExecCrashed):

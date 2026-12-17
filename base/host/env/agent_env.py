@@ -1,5 +1,5 @@
 # meiva:note
-# The environment variables that carry an agent's id, config overlay and birth stamp to a child.
+# The environment variables that carry an agent's id and config overlay to a child.
 #
 # The config ones travel as JSON in env vars, never argv (an earlier issue: argv is world-readable via `ps`). They
 # are not Settings fields: they are process-bound carriers the exec launcher writes and the child
@@ -14,7 +14,6 @@ from pathlib import Path
 from base.host.env.config_lite_table import FIELD_ALIASES, FIELD_SCOPES
 
 __all__ = [
-    "AGENT_BIRTH_CONFIG_ENV",
     "AGENT_CONFIG_OVERLAY_ENV",
     "AGENT_ID_ENV",
     "CHROME_MCP_SOCKET_ENV",
@@ -40,7 +39,6 @@ __all__ = [
 
 AGENT_ID_ENV = "MEIVA_AGENT_ID"
 AGENT_CONFIG_OVERLAY_ENV = "MEIVA_AGENT_CONFIG_OVERLAY"
-AGENT_BIRTH_CONFIG_ENV = "MEIVA_AGENT_BIRTH_CONFIG"
 MEIVA_HOME_ENV = "MEIVA_HOME"
 MEIVA_PYTHON_ENV = "MEIVA_PYTHON"
 MEIVA_PYTHON_EXECUTABLE_ENV = "MEIVA_PYTHON_EXECUTABLE"

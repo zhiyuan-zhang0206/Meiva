@@ -3,7 +3,6 @@ from __future__ import annotations
 import pytest
 from pydantic import Field
 
-import base.config as base_config
 from base.config.base import EnvSettings
 
 
@@ -67,29 +66,3 @@ class TestRegistryEnforcement:
             )
 
         _registry_with(Fine)
-
-
-class TestRealRoster:
-    def test_every_per_agent_field_is_classified(self) -> None:
-        per_agent = base_config.per_agent_field_names()
-        frozen = base_config.frozen_field_names()
-        live = base_config.live_field_names()
-        assert frozen | live == per_agent
-        assert not frozen & live
-
-    def test_identity_material_is_frozen(self) -> None:
-        assert base_config.frozen_field_names() == {
-            "reasoning_effort",
-            "claude_thinking_budget_tokens",
-            "skills_to_inject_into_system_prompt",
-            "skills_to_expand_at_start",
-            "system_prompt_extra",
-            "user_delivery_mode",
-            "sdk_disable",
-            "eval_isolation",
-            "eval_network_allowlist",
-        }
-
-    def test_lifecycle_lookup_rejects_a_non_per_agent_field(self) -> None:
-        with pytest.raises(KeyError):
-            base_config.field_lifecycle("labeler_model")

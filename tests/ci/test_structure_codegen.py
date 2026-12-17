@@ -598,7 +598,6 @@ def test_every_codegen_input_family_selects_freshness() -> None:
         "scripts/codegen/dump_openapi.py",
         "scripts/codegen/openapi_schema.py",
         "base/api_contracts/web/schedules.py",
-        "base/agents/model/birth_config.py",
         "base/api_contracts/agent_contract.py",
         "base/api_contracts/contracts.py",
         "base/agents/history/timeline.py",

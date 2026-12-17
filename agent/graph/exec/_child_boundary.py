@@ -52,7 +52,6 @@ def plan_child_launch(
     result_path: Path,
     *,
     config_overlay: dict[str, object] | None,
-    birth_config: dict[str, object] | None,
 ) -> ChildLaunch:
     env = build_child_environment(
         parent.environ,
@@ -60,7 +59,6 @@ def plan_child_launch(
         source_root=parent.source_root,
         execution=ChildExecution(agent_id, request_path, result_path),
         config_overlay_json=json.dumps(config_overlay, sort_keys=True) if config_overlay else None,
-        birth_config_json=json.dumps(birth_config, sort_keys=True) if birth_config else None,
     )
     if parent.host_sdk is not None:
         env[HOST_SDK_SOCKET_ENV] = str(parent.host_sdk.socket)

@@ -1,14 +1,11 @@
-exports = ["birth_config.py", "harness_models.py", "model_id.py", "overlay_columns.py"]
+exports = ["harness_models.py", "model_id.py", "overlay_columns.py"]
 
 [uses]
 "harness_models.py" = ["model_id.py"]
-"restart_config.py" = ["harness_models.py", "overlay_columns.py"]
 "tests" = ["harness_models.py", "model_id.py", "overlay_columns.py"]
 
 [purity]
 "__init__.py" = "strict"
 "harness_models.py" = "strict"
 "model_id.py" = "strict"
-"model_overrides.py" = "strict"
 "overlay_columns.py" = "strict"
-"restart_config.py" = "strict"
