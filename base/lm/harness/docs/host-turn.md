@@ -18,12 +18,14 @@ configuration belong in the provider profile or configured executable.
 
 The agent host offers newly committed local and peer Chat receipts to the
 running foreground. The next eligible receipt is reserved before delivery and
-becomes visible when the provider confirms it in context. Antigravity drains
-every queued receipt into the active turn as steering prompts, so a later
+becomes visible when the provider confirms it in context. Antigravity and Claude
+drain every queued receipt into the active turn as steering prompts, so a later
 receipt does not wait for an earlier prompt result; the exact transcript row
 bound to a steered input key can confirm its in-context state during the active
-turn. Claude and Codex keep one outstanding steering input; Claude's reader
-stays with an input that revives as a successor turn. Explicit refusals return
+turn. The Claude CLI owns its queue: it joins each prompt to the turn at a tool
+boundary or runs it as a successor turn, and Claude's reader stays with every
+input that revives as a successor turn. Codex keeps one outstanding steering
+input. Explicit refusals return
 to the queue at the original position. A Claude input that the provider revives
 at a turn boundary stays with the same provider process and event reader.
 
@@ -60,7 +62,10 @@ A turn the CLI starts by itself, over a finished background task or a fired
 timer, carries no input of ours. The resident proves it from the record and the
 host admits it as a `harness_turn` inbox row from principal `harness` whose
 payload is the proof; the adapter settles that row from the proof without
-delivering anything, so its answer is published once, as a reply-only turn. See
+delivering anything, so its answer is published once, as a reply-only turn. An
+input is not held while such a turn runs: the resident writes it to the CLI at
+once. If the CLI joins it to its own turn, that turn is the input's turn and is
+not reported again. See
 [background tasks](../claude/docs/background-tasks.md#outliving-a-host-turn).
 
 The host adapter also requires Claude's JSONL evidence for the input and closing
