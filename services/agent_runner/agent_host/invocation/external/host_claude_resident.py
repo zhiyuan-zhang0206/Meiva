@@ -299,10 +299,7 @@ class HostClaudeResidents:
     async def retire(self, agent: UUID) -> None:
         resident = self._live.pop(agent, None)
         if resident is not None:
-            if self._tasks is None:
-                await self._finish(agent, resident)
-            else:
-                self._closing[agent] = self._tasks.create_task(self._finish(agent, resident))
+            self._closing[agent] = asyncio.ensure_future(self._finish(agent, resident))
         if (closing := self._closing.get(agent)) is not None:
             await asyncio.shield(closing)
 
