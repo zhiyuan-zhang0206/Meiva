@@ -2,11 +2,11 @@
 
 This directory owns the installed schedule payloads and their policy. Every
 built-in is a declarative `cron` or `every` run-to-completion program. Public
-schedules also support one-shot `at` triggers. Schedules are machine-placed and
-reconciled by the host-local
-`schedule-manager`. Manage them through `meiva.schedules`, `meiva schedules`, or
-the `/control/schedules` page. The engine boundary is documented in
-[the schedules guide](../services/wake/schedule_manager/docs/).
+schedules also support one-shot `at` triggers. Schedules run in the host's
+`HostScheduleEngine`; manage them through `meiva.schedules`, `meiva schedules`, or
+the `/control/schedules` page. The engine is documented in
+[the host schedule engine decision](../docs/decisions/agents/scheduling/2026-12-18-host-schedule-engine.md)
+and [the host runtime guide](../services/agent_runner/agent_host/lifecycle/docs/host-local.md#schedules).
 
 ## Where an entry script lives
 
@@ -91,34 +91,18 @@ outside it.
 
 ### How built-ins get created
 
-Built-in provisioning (`base/daemon/schedules/builtin_schedules.py`) creates every
-manifest schedule missing from the `schedules` table, with `enabled` taken
-from the manifest's `default_enabled`. Schedules with `placement: "gateway"` (the default) are assigned
-to the gateway machine. Schedules with `placement: "per_machine"` (such as `harness-cli-update`) are provisioned
-for each machine in `machines` carrying the `agent-runner` role as `<name>:<machine>`. It runs at gateway startup lifespan (before serving traffic), gated by
-`settings.gateway.provision_builtin_schedules`.
-
-Provisioning is **idempotent**. A missing row is created. An existing row whose
-script, command, trigger, timezone, or timeout differs from the template is
-**resynced** to it: the DB copy
-of a built-in is a snapshot made when the row was created, and a snapshot goes
-stale the moment a library function the script calls changes shape (2026-10-03:
-`catch_up()` gained a required `db`, 13 stored copies crash-looped). The resync
-writes a `schedule_versions` row (`builtin-resync <hash>`, so the replaced text stays
-recoverable). The updated script is used on its next fire. `enabled` and `description` of an existing row are never touched, so
-`meiva schedules stop <name>` (or disable in the UI) keeps a built-in around without
-running. Delete a built-in and the next provision brings it back with its manifest
-default. The checkout is the source of truth for a built-in's code: a hand edit of
-its stored script is replaced at the next provision; edit the template instead.
-Schedules that are not in the manifest (agent-created ones) are never read or
-written by provisioning. Rationale and rejected alternatives:
+`base/daemon/schedules/builtin_schedules.py` loads and validates the manifest. The host schedule
+engine runs rows; it does not yet create the built-in rows from the manifest, so a built-in
+exists on a host only as a node schedule an operator created or an earlier release imported.
+Until the release reconciler lands, the manifest and the templates are the source of truth for
+what a built-in should be, and `meiva schedules` shows what a host actually runs. Rationale of
+the earlier resync-from-repo rule:
 [decision](../docs/decisions/agents/scheduling/2026-10-03-builtin-schedules-resync-from-repo.md).
 
 ### Adding or changing a built-in
 
 Edit the script template and the manifest entry (name, class, default_enabled,
-description, trigger and timeout), PR it, and deploy: the next gateway startup
-syncs it into existing clusters.
+description, trigger and timeout), PR it, and deploy.
 
 Four places change together; each one left out fails a directory-wide gate
 rather than a review:
@@ -148,14 +132,11 @@ where it runs. Materialization changes the script directory, not the installed m
 roots (`schedules/tests/test_scripts_entry.py` runs every template from a copy). Tests
 live in `schedules/tests/`.
 
-A `.py` template is executed in-process by the runner, which hands it a clean
-`sys.argv` — just its own path, exactly what `python <script>` would give it; the
-runner's own argv (`python -m services.wake.schedule_manager.runner <id>`) never reaches the
-script, so a template's CLI takes its own flags only (keep them usable for
-manual runs). On deploy, new manifest entries are
-provisioned and changed templates are resynced at the next gateway startup;
-changed `default_enabled` / description only apply to rows that do not
-exist yet — an existing cluster's rows keep their operator-set state.
+A node schedule runs a `.py` template as `python schedule.py` in
+`state/node-schedules/<id>/` with a clean `sys.argv` — just its own path, exactly what
+`python <script>` would give it — so a template's CLI takes its own flags only (keep them usable
+for manual runs). The engine sets `MEIVA_SCHEDULE_ID` and the slot it fires for
+(`MEIVA_SCHEDULED_FOR`).
 
 ## Machine placement & Multi-machine operation
 

@@ -215,7 +215,7 @@ continue to work.
 This profile accepts text chat, runs `execute_code` in a local subprocess, and
 commits prefix replies and cancellation evidence through SQLite. Node gateway
 reads expose committed replies. Feature state, live SSE,
-open questions, Agent schedules, heartbeat, and central usage accounting
+open questions, heartbeat, and central usage accounting
 require separate host-local implementations. The profile disables SDK
 modules that depend on cluster or legacy workspace authority.
 
@@ -528,8 +528,7 @@ row. `scope="configured"` identifies this view and `uncovered_legacy_count`
 counts legacy aliases outside it. Each peer filters its in-memory metadata
 first and reads SQLite only for the requested page and one lookahead row.
 Different roster digests, unavailable peers, and stale placements fail closed.
-This view does not require `cluster_read` or a machine schedule scope. A full
-legacy directory for approved schedule readers remains separately configured.
+This view does not require `cluster_read`.
 
 Point reads and interrupts use the peer listener, membership, numeric aliases
 and the peer directory (see [peer requests between Nodes](#peer-requests-between-nodes)).
@@ -549,30 +548,16 @@ Use an explicit `operation_key` for retryable calls from external Python or MCP.
 The reason is delivered as ordinary Agent chat. Background work retains its
 existing independent lifecycle.
 
-### Cluster directory and schedule reads
+### Cluster directory and directory-only identities
 
-Set `cluster_read` on all participating Nodes. Configure `expected_nodes` with
-the complete set of active signed members and use the enrolled peer listener
-and endpoint for each member. Each Node reports its machine schedule scope and
-its current Agent scopes. `machine_paused` must match the persisted machine
-schedule scope. A paused Node can answer reads with its original definitions
-and cursor while its schedule runner is disabled.
+A schedule is not part of any cluster read: it belongs to one host or Agent and is listed through
+that owner (`meiva schedules ls`; `meiva.schedules.list()` answers the calling Agent's own).
 
-Authorize each schedule SDK reader by approved schedule ID in `machine_readers`, or by
-Agent UUID and approved schedule ID in `agent_readers`. Each grant lists
-`agents`, `schedules`, or both. The private socket requires the original
-schedule process or its live descendant and the current occurrence claim. The
-host rechecks the claim before returning a cluster read. Read grants confer
-no operator credentials and do not confer permission to send messages.
-
-Seed the schedule read projection in each machine and each numbered Agent
-database from the reviewed offline cut. An empty scope needs its own seed to
-prove complete coverage. For Agent directory rows, install reviewed
-`directory_facts` or pin the reviewed `agents` and `agents_meta` row digests
-with `directory_source_sha256` and the migration receipt. The source pin is
-the SHA-256 of the canonical JSON object with `agents` and `agents_meta` keys
-and their respective row digests as values. The current host reads activity
-from the committed turn journal.
+For Agent directory rows, install reviewed `directory_facts` or pin the reviewed `agents` and
+`agents_meta` row digests with `directory_source_sha256` and the migration receipt. The source pin
+is the SHA-256 of the canonical JSON object with `agents` and `agents_meta` keys and their
+respective row digests as values. The current host reads activity from the committed turn
+journal.
 
 Use `directory_only: true` for an approved, already staged legacy directory
 identity. It requires the pinned migration receipt, both frozen directory
@@ -591,12 +576,6 @@ signed origin remains a coverage failure. Issuing a regular executable
 origin for a previously unassigned archived identity is outside this path.
 
 `meiva.agents.list_agents()` retains the legacy filters and numeric cursor.
-`meiva.schedules.list()` includes paused, completed, cancelled, and disabled
-rows. `meiva.schedules.get(id)` resolves the ID from the same complete view.
-Schedule reads carry public metadata and sanitized error categories. Script
-bodies, the secret environment, and provider credentials stay in host custody.
-An unavailable, stale, or conflicting source causes the whole SDK read to
-report cluster unavailability.
 
 ### Live operator relay between host nodes
 
@@ -802,105 +781,42 @@ child's UUID and number; the child's placement stays on the Node that hosts it.
 
 ## Schedules
 
-Enable an Agent's runner with `agents[].enable_schedules: true`. In the same
-entry, `schedule_script_digests` maps each approved local schedule ID (a decimal
-string) to the lowercase SHA-256 of its reviewed script. This config admits
-only the reviewed script bytes. Schedules use the interpreter that launched
-the host host and a node-local environment. They run independently of the
-chat inbox and use the Agent's SQLite occurrence journal to settle once.
+The host runs one schedule engine (`services/agent_runner/agent_host/invocation/host_schedules/`)
+as a task of the host process. Its decision record is
+[the host schedule engine](../../../../../docs/decisions/agents/scheduling/2026-12-18-host-schedule-engine.md).
+There is nothing to enable or approve: no `host.json` key and no registry field configures a
+schedule.
 
-Machine-owned schedules use the named node's `state/host.db` (migrated automatically on boot from legacy `state/node.db` when present). During offline
-staging, bind the database to its signed cluster and original node with
-`MachineScheduleScope` and import definitions, exact cursors and occurrence
-keys in one transaction. A machine schedule profile can reuse the enrolled
-peer key outside the node home when it names the exact same `node_key_file`.
-The configured custody directory, file account and mode, and enrolled public key
-are checked before the runner starts. An `at` definition keeps its configured `run_at` even
-if a legacy manual launch changed the next cursor. The cursor is the occurrence
-identity. Keep unknown claims in the journal and leave the legacy runner
-fenced before enabling the converted schedule. Stage already paused machines with
-`MachineScheduleScope(..., paused=True)`. Their stored scope refuses execution
-even if a launch profile was supplied.
-Agent and machine profiles admit only exact ID and approval-digest matches
-before checking or reconciling occurrences. Other definitions and their read
-status remain as staged, including past cursors and old completed claims.
-
-Seed each Agent or machine schedule read scope in its host staging transaction
-with `seed_host_schedule_reads` and the verified legacy metadata. The seed
-covers every definition and can attest an empty scope. Keep the verified
-numeric aliases and frozen cursor. Import an existing error as the fixed
-`ScheduleError.IMPORTED` category when source diagnostics were withheld. An
-old running status needs reconciled custody before it can enter the seed.
-
-Read through the verified local placement or machine scope in one SQLite read
-transaction. The projection returns SDK fields and the monotonic revision for
-that scope. A paused scope keeps its stored enabled values and cursors. Each
-admission records the legacy running status with its occurrence, and a settled
-occurrence advances the cursor with the available result. An incomplete scope,
-an unverified run, or a completed occurrence awaiting cursor advancement makes
-the projection unavailable. The read row carries bounded diagnostic messages.
-Scripts, environment names and values, and subprocess output stay outside it.
-
-Set `machine_schedules` to an object with the original `workspace` schedules
-directory, the enrolled `node_key_file` inside the node home, and
-`script_digests` containing the approved decimal schedule IDs and SHA-256
-digests. The host process checks the committed membership, matching node key
-and database scope before starting the machine scheduler. A machine schedule
-runs in its original `<workspace>/<schedule-id>` directory without Agent
-identity variables. Its process claim and outcome live under
-`state/schedule-runs`. Cold restart uses the same outcome and native process
-custody checks as Agent schedules. Missing or uncertain proof holds the
-occurrence, and a completed occurrence advances its own cursor. For a live
-round, a matching outcome and supervised exit also settle a known failure
-and advance recurrence. A failed result alone cannot settle after a crash.
-
-A migrated generated wake may carry a typed `wake` with a UUIDv7 target and
-the reviewed message text. The stored script remains its source evidence.
-Approve that definition's `approval_digest`, which binds both the evidence
-and the delivered target and text. The runner records the occurrence and
-wake intent in one transaction, then sends using its stable nominal-slot key.
-A committed target inbox receipt allows settlement. Restart can resume this
-idempotent send when the recorded intent still matches. An imported legacy
-claim with no wake intent stays held. A machine wake requires a local target
-and uses the node's machine-schedule principal. An Agent wake uses its
-Agent message outbox and can wait for a remote committed receipt.
-
-`machine_schedules.secret_env_files` maps an approved machine schedule ID to a
-private JSON file inside the explicit node home. Each file must be a regular
-file owned by the node process user with no group or other permissions. Its
-string keys must exactly match the names requested by the stored definition.
-The node injects the values only into that schedule's subprocess. Reserved
-`MEIVA_*` and interpreter environment variables are refused.
-
-Approved Python schedules that call `meiva.agents.send_message` may retain
-their original Python control flow. `schedule_message_targets` maps an approved
-schedule ID to exact `alias` and `agent` pairs. Add it under the local Agent
-profile or `machine_schedules`. The node verifies these pairs against the
-operator-signed legacy alias document and requires the target on this node.
-
-The same host SDK Unix socket authenticates the runner's registered native
-process and its descendants. The child receives the socket address. Its live
-schedule claim, current source authority, and matching target are checked
-before the inbox commit. Each call uses a key derived from the occurrence
-and the caller's native birth and ordinal, so retrying a call after a lost
-response reuses the committed inbox receipt. Machine rounds use the original
-node's schedule principal. Other host SDK operations use their own caller
-authorization.
-
-A machine schedule can send to an Agent another Node hosts. No operator grant
-is configured: the peer listener requires the cluster token, the destination
-requires the sending Node to be another active member of the signed membership,
-and it accepts the wake only for an Agent it hosts at the generation the request
-names. It records the sending Node's `machine-schedule:<node>` principal. The
-source finds the destination through the peer directory that Agent messages use
-(see [peer requests between Nodes](#peer-requests-between-nodes)). It reserves
-the call in its machine SQLite database before the first submission. The SDK
-returns success only after the destination's receipt for that exact attempt.
-
-When the first submission has an uncertain result, subsequent attempts and
-host restart use the receipt lookup action. An absent receipt keeps the effect
-unresolved and holds the occurrence. The lookup never inserts an inbox message
-or reruns the Python script.
+- **Where schedules live.** An Agent's schedule is a row in that Agent's `agent.db`; it only sends
+  a message from the Agent and travels with it. A node schedule is a row in `state/host.db`; it
+  sends a message to a local Agent as `machine-schedule:<node>` or runs a Python script. The
+  engine is the only writer. The CLI, the web Schedules view, `/mcp` and `meiva.schedules` all
+  call it.
+- **Firing.** A fire hands the message to its target, then advances the cursor. A catch-up after
+  downtime fires one slot, not every missed one. A refused fire (a frozen or inactive target)
+  becomes the schedule's `last_error`; the next slot fires as usual. A node message reaches only
+  an Agent this host runs; a target another host runs is refused the same way.
+- **Scripts.** A node script runs with the interpreter that started the host, in
+  `state/node-schedules/<id>/`, with the host's allowlisted schedule environment and `TZ` set to
+  the schedule's zone (`MEIVA_SCHEDULE_ID` names the schedule). A run never outlives the host: a
+  host stop or start kills a still-running process group and records the run `interrupted`.
+  There is no re-adoption and no outcome file.
+- **The host SDK.** The host SDK Unix socket authenticates a script's process and its descendants
+  only while the engine reports that run's slot as running. A script may message any Agent this
+  host runs through `meiva.agents.send_message`; each call uses a key derived from the schedule,
+  its slot and the call's ordinal, so a retry after a lost response reuses the committed receipt.
+  An Agent number this host does not run is refused. A script does not read the cluster
+  directory or the other schedules.
+- **Time zone.** Every row stores an IANA zone. A schedule created without one takes the host's
+  system zone; creation fails when the system zone has no IANA name.
+- **First start after the switch.** The host imports the legacy schedule tables of `host.db` and
+  of each `agent.db` once, before any writer starts, keeping a copy beside each database
+  (`<database>.pre-schedule-import`) and moving the script directories to
+  `state/node-schedules/<id>/`. It then drops the retired keys (`machine_schedules`,
+  `enable_schedules`, `schedule_script_digests`, `schedule_message_targets`) from `host.json`
+  (copy: `host.json.pre-schedule-import`) and from the registry bodies. Loading a configuration
+  that still carries them reads them as absent and writes nothing. Rolling back is manual: stop
+  the host and restore the copies.
 
 An external Agent's first turn opens a new provider session. On restart or
 handoff, the host verifies the most recent completed turn and its provider

@@ -6,8 +6,8 @@ description: "Creates declarative Meiva schedules that wake an agent once, on a 
 # Declarative Schedules
 
 Use `meiva.schedules` inside an agent and `meiva schedules` from a shell.
-A schedule delivers a message to an agent once per fire. The host that runs the
-agent owns timing and delivery. Choose the trigger, the message, the target
+A schedule delivers a message to an agent once per fire. The host's schedule engine
+owns timing and delivery; a schedule you create lives in your own agent database. Choose the trigger, the message, the target
 agent and the stopping condition from the request. Reuse existing schedules and
 event delivery before creating another monitor.
 
@@ -18,7 +18,8 @@ event delivery before creating another monitor.
   configured timezone.
 - `every(60, ...)`: fixed interval of at least 30 seconds.
 - `message` is required. It wakes `target_agent_id`, which defaults to the
-  agent that creates the schedule. That agent owns the schedule.
+  agent that creates the schedule. That agent owns the schedule. The target must be an
+  agent this host runs.
 
 ```python
 from datetime import datetime, timedelta, timezone
@@ -55,7 +56,8 @@ meiva.schedules.cancel(check.id)
 
 ## Inspect and control
 
-`meiva.schedules.list()` and `get(id)` return durable schedule state.
+`meiva.schedules.list()` and `get(id)` return the calling agent's own durable schedule
+state.
 `enable(id)` resumes future fires; `disable(id)` stops them; `cancel(id)` ends
 the schedule; `run_now(id)` delivers its message immediately. An unknown id
 raises `LookupError`. Inspect `last_error` and the status before claiming the
@@ -66,6 +68,6 @@ work succeeded.
 Creating a schedule is the SDK's job (`meiva.schedules.at`, `cron` and `every`); the CLI reads
 and controls existing ones. `meiva schedules ls` prints each schedule's
 key (`host:scope:scope_agent:id`); `get`, `start`, `stop`, `run-now`, `runs` and `logs` take that
-key, and `delete` removes an external schedule. CLI help owns exact flag syntax.
+key, and `delete` removes a schedule. CLI help owns exact flag syntax.
 After creation, keep the id and read back its trigger, target and next fire.
 Apply the user's existing authorization; ask only for unsettled decisions.

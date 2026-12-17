@@ -40,7 +40,7 @@ from pathlib import Path
 db = Path.home() / ".meiva/host/state/host.db"
 with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as conn:
     rows = conn.execute(
-        "SELECT * FROM cluster_schedule_runs ORDER BY rowid DESC LIMIT 50"
+        "SELECT * FROM schedule_runs ORDER BY nominal_fire_at DESC LIMIT 50"
     ).fetchall()
 ```
 
@@ -72,7 +72,8 @@ How to use it:
 | Database | Table | Holds |
 |---|---|---|
 | `host.db` | `host_agent_registry`, `host_agent_numbers`, `local_agent_summary` | Agents on this host (configured, managed children, remote routes), their numbers and summary status |
-| `host.db` | `cluster_schedules`, `cluster_schedule_runs` | Scheduled work and its run history |
+| `host.db` | `schedules`, `schedule_runs` | The node's schedules and their script run history |
+| `agent.db` | `schedules` | The agent's own schedules |
 | `host.db` | `local_usage_hourly`, `peer_usage_hourly_cache` | Hourly usage, local and cached from peers |
 | `agent.db` | `host_turns`, `host_turn_work_items`, `host_turn_timing` | Turns and their work and timing |
 | `agent.db` | `host_llm_usage_ledger` | One row per LLM usage record; the ground truth for cost |

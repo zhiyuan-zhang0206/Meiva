@@ -105,7 +105,7 @@ available. Commands use the legacy runtime when no local token is found.
 - `meiva skill update/scan`
 - `meiva schedules ls/get/start/stop/run-now/delete/runs/logs`: a client of the Node gateway's
   `/api/schedules`, connected the same way as `meiva agents`. Every verb but `ls` takes the
-  `host:scope:scope_agent:id` key that `ls` prints; `delete` takes external schedules only.
+  `host:scope:scope_agent:id` key that `ls` prints; `delete` removes the schedule.
 - `meiva observability status/render` (short alias `meiva obs`; the former `lgtm`
   verb and the `on`/`off` toggle are retired): reads this host's observability stack (its
   marker, containers and readiness probes) and renders the meiva-ops dashboard. The runtime
