@@ -22,7 +22,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 _CHILD = str(Path(__file__).with_name("_boot_lite_child.py"))
 
 # The real merged pin map of a `deepseek-v4-flash` exec child (an earlier task
-# BLK-1): what `MEIVA_AGENT_CONFIG_OVERLAY` carries in production.
+# BLK-1): what the request's launch block carries in production.
 _PINMAP: dict[str, object] = {
     "claude_thinking_budget_tokens": None,
     "eval_isolation": False,
@@ -135,13 +135,14 @@ def test_exec_child_closure_stays_lite_with_real_pin_map(
     request.write_text(
         json.dumps(
             {
-                "v": 1,
+                "v": 2,
                 "code": code,
                 "agent_id": None,
                 "context": {
                     "identity": {"agent_id": None, "owns_loop": True, "actor": None},
                 },
                 "timeout_s": 30.0,
+                "launch": {"machine": "canary-node", "otlp_endpoint": None, "settings": _PINMAP},
             }
         ),
         encoding="utf-8",
@@ -152,7 +153,6 @@ def test_exec_child_closure_stays_lite_with_real_pin_map(
         default_home=_isolated_boot_home,
         env={
             "MEIVA_PROCESS_PROFILE": "agent",
-            "MEIVA_AGENT_CONFIG_OVERLAY": json.dumps(_PINMAP),
             "MEIVA_EXEC_REQUEST_FILE": str(request),
             "MEIVA_EXEC_RESULT_FILE": str(result),
         },

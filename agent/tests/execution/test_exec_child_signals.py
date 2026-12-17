@@ -16,7 +16,7 @@ from agent.execution.protocol import (
     write_request,
 )
 from agent.tests.execution.test_exec_child import AGENT_ID, child_env
-from meiva.tests.fixtures.pin_agent import exec_context
+from meiva.tests.fixtures.pin_agent import exec_context, exec_launch
 
 
 def _text_stream(stream: IO[str]) -> IO[str]:
@@ -34,6 +34,7 @@ def test_child_sigterm_writes_timed_out_envelope(tmp_path: Path) -> None:
         timeout_s=60.0,
         state=None,
         incarnation=None,
+        launch=exec_launch(),
     )
     env = child_env(tmp_path, request_path, result_path)
     # meiva:note

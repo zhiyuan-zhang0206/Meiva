@@ -28,9 +28,6 @@ from functools import lru_cache
 from typing import Literal
 
 from base.host.env.agent_env import (
-    AGENT_CONFIG_OVERLAY_ENV,
-)
-from base.host.env.agent_env import (
     HOST_PASSTHROUGH_KEYS as HOST_PASSTHROUGH_KEYS,
 )
 from base.host.env.agent_env import (
@@ -125,7 +122,6 @@ _GUIDE_PASSTHROUGH_KEYS = frozenset(
     {
         "SSL_CERT_FILE",
         "REQUESTS_CA_BUNDLE",
-        AGENT_CONFIG_OVERLAY_ENV,
     }
 )
 

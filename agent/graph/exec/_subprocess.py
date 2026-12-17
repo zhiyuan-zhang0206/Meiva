@@ -28,6 +28,7 @@ from uuid import UUID
 import psutil
 
 from agent.execution.protocol import (
+    ExecLaunch,
     ResultPayload,
     make_request_path,
     make_result_path,
@@ -43,6 +44,7 @@ from base.log import logger
 from base.native_process.exec_domain import KILL_GRACE_S, ExecProcessDomain
 from base.native_process.exec_kill_notice import read_notice
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
+from base.telemetry.host_telemetry import resolve_otel_endpoint
 from base.telemetry.tracing import exec_trace_environment
 from base.toolchain import editable_install
 
@@ -202,6 +204,7 @@ def _write_request_failure(
     context: MeivaContext,
     timeout: float,
     state: Mapping[str, object] | None,
+    launch: ExecLaunch,
     execution_identity: ExecutionIdentity | None,
 ) -> ExecCrashed | None:
     try:
@@ -212,6 +215,7 @@ def _write_request_failure(
             timeout_s=timeout,
             state=state,
             incarnation=context.original_incarnation,
+            launch=launch,
             execution_identity=execution_identity,
         )
     except BaseException as exc:
@@ -228,20 +232,13 @@ async def _run_local_child(
     timeout: float,
     stream: StreamingTextIO,
     cancel_event: asyncio.Event,
-    config_overlay: dict[str, object] | None,
     timers: Timers,
 ) -> tuple[int | None, bool, bool] | ExecCrashed:
     domain: ExecProcessDomain | None = None
     reader: ExecOutputPipe | None = None
     try:
         try:
-            launch = plan_child_launch(
-                parent,
-                agent_id,
-                request_path,
-                result_path,
-                config_overlay=config_overlay,
-            )
+            launch = plan_child_launch(parent, agent_id, request_path, result_path)
             proc, domain = spawn_exec_child(launch)
         except OSError as exc:
             return ExecCrashed(
@@ -316,8 +313,13 @@ async def run_in_subprocess(
     request_path = make_request_path(exec_dir, agent_id, request_id=request_id)
     result_path = make_result_path(exec_dir, agent_id, result_id=result_id)
 
+    launch = ExecLaunch(
+        machine=parent.node,
+        otlp_endpoint=resolve_otel_endpoint(parent.environ),
+        settings=config_overlay or {},
+    )
     request_error = _write_request_failure(
-        request_path, code, context, timeout, state, execution_identity
+        request_path, code, context, timeout, state, launch, execution_identity
     )
     if request_error is not None:
         return request_error, None
@@ -340,7 +342,6 @@ async def run_in_subprocess(
             timeout=timeout,
             stream=stream,
             cancel_event=cancel_event,
-            config_overlay=config_overlay,
             timers=clock,
         )
         if isinstance(outcome, ExecCrashed):

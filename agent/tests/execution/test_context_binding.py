@@ -24,7 +24,7 @@ from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of
 from base.lm.providers.registry import build_model_catalog
 from base.paths import meiva_home
-from meiva.tests.fixtures.pin_agent import snapshot_clients
+from meiva.tests.fixtures.pin_agent import exec_launch, snapshot_clients
 
 
 def _start(tmp_path: Path, agent_id: int, code: str) -> tuple[subprocess.Popen[str], Path]:
@@ -42,6 +42,7 @@ def _start(tmp_path: Path, agent_id: int, code: str) -> tuple[subprocess.Popen[s
         timeout_s=30,
         state={"messages": [], "halted": False},
         incarnation=None,
+        launch=exec_launch(),
     )
     env = os.environ | {
         "MEIVA_HOME": str(tmp_path / "home"),

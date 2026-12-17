@@ -49,13 +49,14 @@ def stateless_request() -> dict[str, object]:
     req.write_text(
         json.dumps(
             {
-                "v": 1,
+                "v": 2,
                 "code": "pass",
                 "agent_id": None,
                 "context": {
                     "identity": {"agent_id": None, "owns_loop": True, "actor": None},
                 },
                 "timeout_s": 1.0,
+                "launch": {"machine": "probe-node", "otlp_endpoint": None, "settings": {}},
             }
         ),
         encoding="utf-8",

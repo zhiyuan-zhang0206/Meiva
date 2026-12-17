@@ -25,7 +25,7 @@ from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.native_process.tests.host_pipe import live_host_control
-from meiva.tests.fixtures.pin_agent import exec_context
+from meiva.tests.fixtures.pin_agent import exec_context, exec_launch
 
 _AGENT_ID = 424242
 _TRACE_DRAIN_PROBE = Path(__file__).with_name("_exec_trace_drain_child.py")
@@ -84,23 +84,21 @@ def _spawn(
     code: str,
     endpoint: str,
     *,
-    corrupt_request: bool = False,
+    launch_settings: dict[str, object] | None = None,
     trace_environment: Mapping[str, str] | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     exec_dir = tmp_path / "exec"
     request_path = make_request_path(exec_dir, agent_id=_AGENT_ID, request_id=UUID(int=1))
     result_path = make_result_path(exec_dir, agent_id=_AGENT_ID, result_id=UUID(int=2))
-    if corrupt_request:
-        request_path.write_text("corrupt request body", encoding="utf-8")
-    else:
-        write_request(
-            request_path,
-            code=code,
-            context=exec_context(_AGENT_ID).describe(),
-            timeout_s=60.0,
-            state=None,
-            incarnation=None,
-        )
+    write_request(
+        request_path,
+        code=code,
+        context=exec_context(_AGENT_ID).describe(),
+        timeout_s=60.0,
+        state=None,
+        incarnation=None,
+        launch=exec_launch(launch_settings, otlp_endpoint=endpoint),
+    )
     env = os.environ.copy()
     env.update(
         {
@@ -323,7 +321,10 @@ def test_boot_crash_child_delivers_the_crash_envelope_record(
     tmp_path: Path, otlp_receiver: http.server.ThreadingHTTPServer
 ) -> None:
     proc, result_path = _spawn(
-        tmp_path, "print('never runs')", _endpoint(otlp_receiver), corrupt_request=True
+        tmp_path,
+        "print('never runs')",
+        _endpoint(otlp_receiver),
+        launch_settings={"not_a_setting": 1},
     )
     assert proc.returncode == 0, proc.stderr
     payload = read_result(result_path)

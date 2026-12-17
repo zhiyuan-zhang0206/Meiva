@@ -30,6 +30,7 @@ from base.agents.context import MeivaContext
 from base.agents.context.clients import ClientSet
 from base.agents.context.extensions import ExtensionRegistry
 from base.agents.sdk.operation_ids import ExecutionIdentity, OperationIds
+from base.clock import Clock
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.env.agent_env import AGENT_ID_ENV
@@ -115,22 +116,6 @@ def _arm_watchdog(timeout_s: float) -> None:
 
     timer.daemon = True
     timer.start()
-
-
-def pop_overlay_env() -> dict[str, object] | None:
-    import json as _json
-
-    from base.host.env.agent_env import AGENT_CONFIG_OVERLAY_ENV
-
-    raw = os.environ.pop(AGENT_CONFIG_OVERLAY_ENV, "")
-    if not raw:
-        return None
-    value = object_of(_json.loads, raw)
-    if not is_object_dict(value):
-        raise TypeError(
-            f"{AGENT_CONFIG_OVERLAY_ENV} must be a JSON object, got {type(value).__name__}"
-        )
-    return value
 
 
 def apply_framework_overlay(overlay: dict[str, object] | None, *, config: _FieldSetter) -> bool:
@@ -437,14 +422,13 @@ def deliver_run_telemetry(result_path: str, payload: ResultPayload, *, clients: 
 # this process reads once at start (clock, homes, generator and bus), none of which crosses the
 # request envelope.
 def _request_context(
-    request: RequestPayload, *, home: Path, config: object, context: MeivaContext, model: object
+    request: RequestPayload,
+    *,
+    home: Path,
+    clock: Clock,
+    context: MeivaContext,
+    model: object,
 ) -> MeivaContext:
-    from base.clock import SYSTEM_TIMERS, Clock
-    from base.clock.configuration import clock_config_from_boot
-    from base.config import ConfigBoot
-
-    if not isinstance(config, ConfigBoot):
-        raise TypeError("the child's request context needs its booted ConfigBoot")
     rng = context.require_rng()
     return replace(
         MeivaContext.from_description(
@@ -454,7 +438,7 @@ def _request_context(
             machine=context.require_machine(),
             environ=os.environ,
         ),
-        clock_factory=lambda: Clock(clock_config_from_boot(config), timers=SYSTEM_TIMERS),
+        clock_factory=lambda: clock,
         meiva_home=home,
         exec_model=model if isinstance(model, str) else None,
         user_home=Path.home(),
@@ -472,15 +456,17 @@ def builtin_exec_surface() -> object:
 
 
 def run_child(
-    request_path: str,
+    request: RequestPayload,
+    report_request_read: Callable[[], None],
     result_path: str,
     boot_started_at: float,
     *,
     config: object,
+    clock: Clock,
     context: MeivaContext,
 ) -> None:
     child = import_runtime(boot_started_at)
-    from agent.execution.protocol import read_request, write_result
+    from agent.execution.protocol import write_result
     from base.config import ConfigBoot
 
     if not isinstance(config, ConfigBoot):
@@ -498,15 +484,15 @@ def run_child(
         home=home,
         deployed_sha=deployed_sha,
     )
-    request = read_request(Path(request_path))
+    report_request_read()
     payload = ResultPayload(kind="done")
 
-    overlay = pop_overlay_env()
+    overlay = dict(request.launch.settings)
     from meiva.sdk_surface import process_context
 
-    model = (overlay or {}).get("llm_model")
+    model = overlay.get("llm_model")
     process_context.bind_context(
-        _request_context(request, home=home, config=config, context=context, model=model)
+        _request_context(request, home=home, clock=clock, context=context, model=model)
     )
 
     framework_overlay_applied = apply_framework_overlay(overlay, config=config)
@@ -601,6 +587,16 @@ def main() -> None:
         _run_child_process(request_path, result_path, boot_started_at, tracing=tracing)
 
 
+# meiva:note
+# What the child's span recording reads. Content stays out of spans: the exec child records only
+# the parent's trace, and an operator who wants content in traces records it in the host.
+@dataclass(frozen=True)
+class _ExecTrace:
+    telemetry_otlp_endpoint: str
+    trace_enabled: bool = True
+    trace_strip_content: bool = True
+
+
 def _run_child_process(
     request_path: str, result_path: str, boot_started_at: float, *, tracing: contextlib.ExitStack
 ) -> None:
@@ -613,14 +609,21 @@ def _run_child_process(
     try:
         line_buffered_output()
         _install_signal_handlers()
-        from base.cluster.machine.configured import ConfiguredMachineIdentity
+        from agent.execution.protocol import read_request_deferring_report
+        from base.cluster.machine import MachineFacts
         from base.config import ConfigBoot
-        from meiva.boot import derived_clients
+        from meiva.boot import ClientInputs, launched_clock, process_clients
 
+        request, report_request_read = read_request_deferring_report(Path(request_path))
+        launch = request.launch
         config = ConfigBoot()
         config.boot()
-        machine = ConfiguredMachineIdentity(config)
-        if trace.get_current_span().get_span_context().is_valid:
+        machine = MachineFacts.of(name=launch.machine, role=())
+        clock = launched_clock(os.environ)
+        if (
+            launch.otlp_endpoint is not None
+            and trace.get_current_span().get_span_context().is_valid
+        ):
             from base.telemetry.otlp.trace_workers import ExecTraceDrain
             from base.telemetry.tracing import build_process_tracer
 
@@ -628,8 +631,8 @@ def _run_child_process(
                 service="meiva.exec",
                 machine=machine,
                 home=resolve_meiva_home(),
-                settings=config.view.observability,
-                environ=config.process_environment(),
+                settings=_ExecTrace(launch.otlp_endpoint),
+                environ=os.environ,
             )
             if provider is not None:
                 trace.set_tracer_provider(provider)
@@ -639,7 +642,10 @@ def _run_child_process(
                         "execute_code", record_exception=False, set_status_on_exception=False
                     )
                 )
-        clients = derived_clients(config, machine)
+        clients = process_clients(
+            inputs=ClientInputs.exporting_to(clock, launch.otlp_endpoint),
+            machine=machine,
+        )
         # meiva:note
         # The generator this process reads once at start: the keyed SDK requests a child makes
         # (pin-or-mint idempotency keys) mint through the context's `require_new_id`, and a
@@ -647,7 +653,15 @@ def _run_child_process(
         context = MeivaContext(
             clients=clients, machine=machine, environ=os.environ, rng=random.SystemRandom()
         )
-        run_child(request_path, result_path, boot_started_at, config=config, context=context)
+        run_child(
+            request,
+            report_request_read,
+            result_path,
+            boot_started_at,
+            config=config,
+            clock=clock,
+            context=context,
+        )
     except BaseException as exc:
         write_crashed_result(result_path, exc)
 

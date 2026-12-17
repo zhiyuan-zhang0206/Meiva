@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import json
 import signal
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -39,8 +38,8 @@ class ChildLaunch:
 # meiva:note
 # The child's launch: the parent's own environment (settings already materialized by
 # dotenv_boot), plus the identity the session env allowlist deliberately drops and
-# the two envelope paths. Only explicit per-agent maps are exported; ambient parent carriers are
-# removed so an unbound child cannot inherit another agent's pins (JSON in env, never argv).
+# the two envelope paths. The agent's settings travel in the request file's launch block, never in
+# the environment, so an unbound child cannot inherit another agent's pins.
 #
 # A child spawned outside its interpreter checkout drops VIRTUAL_ENV so a bare uv command
 # cannot target a different checkout's editable install. Children running inside their own
@@ -50,15 +49,12 @@ def plan_child_launch(
     agent_id: int | None,
     request_path: Path,
     result_path: Path,
-    *,
-    config_overlay: dict[str, object] | None,
 ) -> ChildLaunch:
     env = build_child_environment(
         parent.environ,
         cwd=parent.cwd,
         source_root=parent.source_root,
         execution=ChildExecution(agent_id, request_path, result_path),
-        config_overlay_json=json.dumps(config_overlay, sort_keys=True) if config_overlay else None,
     )
     if parent.host_sdk is not None:
         env[HOST_SDK_SOCKET_ENV] = str(parent.host_sdk.socket)

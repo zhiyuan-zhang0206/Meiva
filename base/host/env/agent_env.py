@@ -1,9 +1,7 @@
 # meiva:note
-# The environment variables that carry an agent's id and config overlay to a child.
-#
-# The config ones travel as JSON in env vars, never argv (an earlier issue: argv is world-readable via `ps`). They
-# are not Settings fields: they are process-bound carriers the exec launcher writes and the child
-# boot consumes.
+# The environment variable that carries an agent's id to a child. It is not a Settings field: it is
+# a process-bound carrier the launcher writes and the child boot consumes. An exec child's settings
+# travel in its request file, not here.
 
 from __future__ import annotations
 
@@ -14,7 +12,6 @@ from pathlib import Path
 from base.host.env.config_lite_table import FIELD_ALIASES, FIELD_SCOPES
 
 __all__ = [
-    "AGENT_CONFIG_OVERLAY_ENV",
     "AGENT_ID_ENV",
     "CHROME_MCP_SOCKET_ENV",
     "COMPUTER_MCP_SOCKET_ENV",
@@ -38,7 +35,6 @@ __all__ = [
 ]
 
 AGENT_ID_ENV = "MEIVA_AGENT_ID"
-AGENT_CONFIG_OVERLAY_ENV = "MEIVA_AGENT_CONFIG_OVERLAY"
 MEIVA_HOME_ENV = "MEIVA_HOME"
 MEIVA_PYTHON_ENV = "MEIVA_PYTHON"
 MEIVA_PYTHON_EXECUTABLE_ENV = "MEIVA_PYTHON_EXECUTABLE"
