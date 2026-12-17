@@ -45,19 +45,6 @@ from services.agent_runner.agent_host.invocation.host_turn_claims import (
 from services.agent_runner.agent_host.invocation.host_turn_claims import (
     validate_claim as _validate_claim,
 )
-from services.agent_runner.agent_host.invocation.host_turn_execution import TurnExecution
-from services.agent_runner.agent_host.invocation.host_turn_recovery import (
-    interrupted,
-    native_admission_seal,
-    quarantine,
-    stage_restart_note,
-)
-from services.agent_runner.agent_host.invocation.host_turn_replay import (
-    HostWorkOutput,
-    Replay,
-    SettledReplayCache,
-    replay_key,
-)
 from services.agent_runner.agent_host.invocation.host_turn_store import (
     HostTimelineEntry as HostTimelineEntry,
 )
@@ -99,6 +86,19 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnResult,
     HostTurnStatus,
 )
+from services.agent_runner.agent_host.invocation.settlement.execution import TurnExecution
+from services.agent_runner.agent_host.invocation.settlement.recovery import (
+    interrupted,
+    native_admission_seal,
+    quarantine,
+    stage_restart_note,
+)
+from services.agent_runner.agent_host.invocation.settlement.replay import (
+    HostWorkOutput,
+    Replay,
+    SettledReplayCache,
+    replay_key,
+)
 
 
 class HostTurnNotFoundError(LookupError): ...
@@ -112,6 +112,17 @@ type CompletionProof = Callable[[UUID, HostTurnResult | None, str], HostTurnResu
 # The settled terminal and whether its writer is confirmed isolated, so a steered input that
 # never reached provider context settles interrupted instead of uncertain.
 type _Terminal = tuple[HostTurnRecord, bool]
+
+
+def _startup_terminal(
+    agent: UUID, current: HostTurnRecord, *, isolated: bool, proven: HostTurnResult | None
+) -> HostTurnRecord:
+    """The terminal record a restart settles an unfinished turn into."""
+    if not isolated:
+        return quarantine(agent, current, "old provider writer survived the restart")
+    if proven is not None:
+        return replace(current, status=HostTurnStatus.COMPLETED, result=proven, failure_reason=None)
+    return interrupted(current)
 
 
 @dataclass(frozen=True, slots=True)
@@ -398,14 +409,7 @@ class HostTurnExecutor:
             if not _is_restart_recoverable(claimed) or claimed != current:
                 return None
             _validate_claim(conn, agent, current, current_generation=state.placement.generation)
-            if not isolated:
-                terminal = quarantine(agent, current, "old provider writer survived the restart")
-            elif proven is not None:
-                terminal = replace(
-                    current, status=HostTurnStatus.COMPLETED, result=proven, failure_reason=None
-                )
-            else:
-                terminal = interrupted(current)
+            terminal = _startup_terminal(agent, current, isolated=isolated, proven=proven)
             settled = finish_steered_group(
                 conn, current, terminal, self.finish, settle_unconfirmed_interrupted=True
             )

@@ -656,33 +656,11 @@ class TurnLedger:
         turns = {turn.turn: turn for turn in self.turns}
         order = [turn.turn for turn in self.turns]
         for observed in projection.turns_observed:
-            current = turns.get(observed.turn)
-            if current is None:
-                _supersede(turns, order)
-                order.append(observed.turn)
-                turns[observed.turn] = LedgerTurn(observed.turn, observed.origin, observed.cause)
-            else:
-                turns[observed.turn] = replace(
-                    current, origin=observed.origin, cause=observed.cause
-                )
+            _observe(turns, order, observed)
         for delivery in projection.deliveries:
-            name = delivery.turn if delivery.turn in turns else (order[-1] if order else None)
-            if name is None:
-                raise ValueError("A delivery precedes every turn of the record")
-            turn = turns[name]
-            turns[name] = replace(turn, inputs=(*turn.inputs, delivery.input_key))
+            _deliver(turns, order, delivery)
         for closed in projection.turns_closed:
-            turn = turns.get(closed.turn)
-            if turn is None:
-                continue
-            if turn.status in _CLOSED and not turn.superseded:
-                continue
-            status = LedgerStatus(closed.reason)
-            if status is LedgerStatus.OPEN:
-                raise ValueError("A closed turn cannot be open")
-            turns[closed.turn] = replace(
-                turn, status=status, closed_at=closed.offset, superseded=False
-            )
+            _close(turns, closed)
         kept = order[-LEDGER_TURNS_LIMIT:]
         return TurnLedger(
             tuple(turns[name] for name in kept), (*self.redelivered, *projection.redelivered)
@@ -695,6 +673,34 @@ class TurnLedger:
             return self
         ended = replace(open_turn, status=LedgerStatus.INTERRUPTED)
         return replace(self, turns=(*self.turns[:-1], ended))
+
+
+def _observe(turns: dict[str, LedgerTurn], order: list[str], observed: TurnObserved) -> None:
+    current = turns.get(observed.turn)
+    if current is not None:
+        turns[observed.turn] = replace(current, origin=observed.origin, cause=observed.cause)
+        return
+    _supersede(turns, order)
+    order.append(observed.turn)
+    turns[observed.turn] = LedgerTurn(observed.turn, observed.origin, observed.cause)
+
+
+def _deliver(turns: dict[str, LedgerTurn], order: Sequence[str], delivery: Delivery) -> None:
+    name = delivery.turn if delivery.turn in turns else (order[-1] if order else None)
+    if name is None:
+        raise ValueError("A delivery precedes every turn of the record")
+    turn = turns[name]
+    turns[name] = replace(turn, inputs=(*turn.inputs, delivery.input_key))
+
+
+def _close(turns: dict[str, LedgerTurn], closed: TurnClosed) -> None:
+    turn = turns.get(closed.turn)
+    if turn is None or (turn.status in _CLOSED and not turn.superseded):
+        return
+    status = LedgerStatus(closed.reason)
+    if status is LedgerStatus.OPEN:
+        raise ValueError("A closed turn cannot be open")
+    turns[closed.turn] = replace(turn, status=status, closed_at=closed.offset, superseded=False)
 
 
 def _supersede(turns: dict[str, LedgerTurn], order: Sequence[str]) -> None:

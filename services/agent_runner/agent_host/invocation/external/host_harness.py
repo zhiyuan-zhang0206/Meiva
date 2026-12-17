@@ -121,6 +121,25 @@ class _Resident:
     process: HostAgyResident
 
 
+def _require_completed(result: HostHarnessOutcome, resume: str | None) -> None:
+    """Raise the typed host-turn failure for any provider outcome but a verifiable completion."""
+    if result.status == "auth_failed":
+        logger.warning("Provider authentication failed; the turn failed as not submitted")
+    if result.status in ("not_submitted", "auth_failed"):
+        raise HostTurnNotSubmittedError(result.detail or "Provider startup failed")
+    if result.status == "interrupted":
+        raise HostTurnInterruptedError(result.detail or "The provider ended the turn on request")
+    if result.status == "unsealed_stop":
+        detail = "Antigravity stopped without a verifiable native projection"
+        if resume is not None and result.session_id == resume:
+            raise HostAgyStopWithoutProjectionError(detail)
+        raise HostTurnOutcomeUnknownError(detail)
+    if result.status != "completed":
+        raise HostTurnOutcomeUnknownError(result.detail or "Provider outcome is unknown")
+    if result.session_id is None:
+        raise HostTurnContractError("Provider completed a turn without a session identity")
+
+
 class HostHarnessAdapter:
     def __init__(
         self,
@@ -228,23 +247,7 @@ class HostHarnessAdapter:
         )
         work = self._work_observer(request, on_work_step)
         result = await self._invoke(request, config, prompt, resume, draft=draft, work=work)
-        if result.status == "auth_failed":
-            logger.warning("Provider authentication failed; the turn failed as not submitted")
-        if result.status in ("not_submitted", "auth_failed"):
-            raise HostTurnNotSubmittedError(result.detail or "Provider startup failed")
-        if result.status == "interrupted":
-            raise HostTurnInterruptedError(
-                result.detail or "The provider ended the turn on request"
-            )
-        if result.status == "unsealed_stop":
-            detail = "Antigravity stopped without a verifiable native projection"
-            if resume is not None and result.session_id == resume:
-                raise HostAgyStopWithoutProjectionError(detail)
-            raise HostTurnOutcomeUnknownError(detail)
-        if result.status != "completed":
-            raise HostTurnOutcomeUnknownError(result.detail or "Provider outcome is unknown")
-        if result.session_id is None:
-            raise HostTurnContractError("Provider completed a turn without a session identity")
+        _require_completed(result, resume)
         try:
             return await self._verified_turns(config, result, request)
         except (OSError, RuntimeError, ValueError) as error:

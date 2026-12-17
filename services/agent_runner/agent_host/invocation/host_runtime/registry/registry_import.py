@@ -107,22 +107,16 @@ def import_legacy_registry(registry: HostRegistry, config_path: Path) -> Registr
     }
     recorded_at = registry.recorded_at()
     with registry.write() as conn:
-        if import_marker(conn) is None and legacy is None:
-            raise ValueError("host.json is a node bootstrap but host.db has no Agent registry")
-        configured = () if legacy is None else legacy.agents
-        routes = () if legacy is None else legacy.routes
-        rows = [
-            *(agent_row(entry, "configured") for entry in configured),
-            *(agent_row(entry, "managed") for entry in children),
-            *(route_row(route) for route in routes),
-        ]
-        written = upsert_rows(conn, rows, recorded_at=recorded_at)
-        if legacy is not None:
-            replace_documents(conn, _documents(legacy), recorded_at=recorded_at)
-        for receipt, reservation in reservations.items():
-            _merge_reservation(conn, receipt, reservation, recorded_at)
-        mark_imported(conn, digest, recorded_at=recorded_at)
-        _verify(conn, sources.raw, legacy, children, reservations, home=home)
+        written = _apply(
+            conn,
+            sources,
+            digest,
+            legacy,
+            children,
+            reservations,
+            home=home,
+            recorded_at=recorded_at,
+        )
     return RegistryImport(
         digest,
         imported=True,
@@ -132,6 +126,37 @@ def import_legacy_registry(registry: HostRegistry, config_path: Path) -> Registr
         reservations=len(reservations),
         written=written,
     )
+
+
+def _apply(
+    conn: Connection,
+    sources: LegacySources,
+    digest: str,
+    legacy: NodeConfig | None,
+    children: Sequence[AgentConfig],
+    reservations: dict[str, BirthReservation],
+    *,
+    home: Path,
+    recorded_at: str,
+) -> int:
+    """Write the legacy registry into host.db, mark the import and prove it reproduces the source."""
+    if import_marker(conn) is None and legacy is None:
+        raise ValueError("host.json is a node bootstrap but host.db has no Agent registry")
+    configured = () if legacy is None else legacy.agents
+    routes = () if legacy is None else legacy.routes
+    rows = [
+        *(agent_row(entry, "configured") for entry in configured),
+        *(agent_row(entry, "managed") for entry in children),
+        *(route_row(route) for route in routes),
+    ]
+    written = upsert_rows(conn, rows, recorded_at=recorded_at)
+    if legacy is not None:
+        replace_documents(conn, _documents(legacy), recorded_at=recorded_at)
+    for receipt, reservation in reservations.items():
+        _merge_reservation(conn, receipt, reservation, recorded_at)
+    mark_imported(conn, digest, recorded_at=recorded_at)
+    _verify(conn, sources.raw, legacy, children, reservations, home=home)
+    return written
 
 
 def read_legacy_sources(home: Path, config_path: Path) -> LegacySources:
@@ -189,6 +214,28 @@ def _merge_reservation(
     write_reservation(conn, receipt, reservation.model_dump_json(), recorded_at=recorded_at)
 
 
+def _legacy_differs(rebuilt: NodeConfig, legacy: NodeConfig) -> bool:
+    configured = {entry.agent: entry for entry in rebuilt.agents}
+    routes = {entry.agent: entry for entry in rebuilt.routes}
+    return (
+        any(configured.get(entry.agent) != entry for entry in legacy.agents)
+        or any(routes.get(entry.agent) != entry for entry in legacy.routes)
+        or rebuilt.model_dump(include=set(REGISTRY_DOCUMENTS))
+        != legacy.model_dump(include=set(REGISTRY_DOCUMENTS))
+    )
+
+
+def _reservations_differ(conn: Connection, reservations: dict[str, BirthReservation]) -> bool:
+    for receipt, reservation in reservations.items():
+        body = read_reservation(conn, receipt)
+        if body is None or (
+            reservation.placement is not None
+            and BirthReservation.model_validate_json(body) != reservation
+        ):
+            return True
+    return False
+
+
 def _verify(
     conn: Connection,
     raw: bytes,
@@ -206,24 +253,11 @@ def _verify(
         entry.agent: entry
         for entry in (AgentConfig.model_validate_json(body) for body in stored.entries["managed"])
     }
-    mismatch = any(managed.get(entry.agent) != entry for entry in children)
-    if legacy is not None:
-        configured = {entry.agent: entry for entry in rebuilt.agents}
-        routes = {entry.agent: entry for entry in rebuilt.routes}
-        mismatch = (
-            mismatch
-            or any(configured.get(entry.agent) != entry for entry in legacy.agents)
-            or any(routes.get(entry.agent) != entry for entry in legacy.routes)
-            or rebuilt.model_dump(include=set(REGISTRY_DOCUMENTS))
-            != legacy.model_dump(include=set(REGISTRY_DOCUMENTS))
-        )
-    for receipt, reservation in reservations.items():
-        body = read_reservation(conn, receipt)
-        if body is None or (
-            reservation.placement is not None
-            and BirthReservation.model_validate_json(body) != reservation
-        ):
-            mismatch = True
+    mismatch = (
+        any(managed.get(entry.agent) != entry for entry in children)
+        or (legacy is not None and _legacy_differs(rebuilt, legacy))
+        or _reservations_differ(conn, reservations)
+    )
     if mismatch:
         raise RegistryConflictError("host.db does not reproduce the legacy Agent registry")
 
