@@ -3,6 +3,7 @@ import { NextIntlClientProvider } from "next-intl";
 import { describe, expect, it, vi } from "vitest";
 
 import type { AgentStepsSnapshot, StepItem } from "@/lib/contracts/types";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { AgentStepsCard } from "./agent-steps";
 
 const messages = { toUser: { stepsLabel: "Progress steps", stepsBlockedPrefix: "Waiting:" } };
@@ -97,6 +98,30 @@ describe("AgentStepsCard", () => {
     expect(screen.getByTestId("agent-steps").contains(toggle)).toBe(true);
     expect(toggle.hasAttribute("hidden")).toBe(false);
     expect(toggle.closest("[hidden]")).toBeNull();
+  });
+
+  it("scrolls inside the shared ScrollArea with no scrollbar styling of its own", () => {
+    render(
+      <NextIntlClientProvider locale="en" messages={messages}>
+        <ScrollArea data-testid="reference" viewportClassName="max-h-24"><div style={{ height: 500 }} /></ScrollArea>
+        <AgentStepsCard
+          snapshot={{ steps: Array.from({ length: 8 }, (_, i) => makeStep(i + 1)), updated_at: null, max_visible_items: 6 }}
+        />
+      </NextIntlClientProvider>,
+    );
+    const stepsArea = screen.getByTestId("agent-steps-viewport").closest<HTMLElement>('[data-slot="scroll-area"]')!;
+    const reference = screen.getByTestId("reference");
+    const track = (area: HTMLElement) => area.querySelector('[data-slot="scroll-area-scrollbar"]');
+    expect(track(stepsArea)).not.toBeNull();
+    // Same track classes as a bare ScrollArea (the one the timeline and sidebar use): no scrollbarClassName override.
+    expect(track(stepsArea)!.className).toBe(track(reference)!.className);
+    // The list never scrolls natively: a native bar is the thick bright one the shared component hides.
+    const list = screen.getByTestId("agent-steps-list");
+    expect(stepsArea.contains(list)).toBe(true);
+    for (const el of [list, ...stepsArea.querySelectorAll("*")]) {
+      if (el.matches('[data-slot="scroll-area-viewport"], [data-slot="scroll-area-scrollbar"], [data-slot="scroll-area-thumb"]')) continue;
+      expect(el.className).not.toMatch(/\boverflow-(y-)?(auto|scroll)\b|\bscrollbar-|meiva-thin-scrollbar/);
+    }
   });
 
   it("can collapse and reopen without losing updates received while collapsed", () => {
