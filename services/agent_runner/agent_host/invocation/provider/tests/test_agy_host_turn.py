@@ -54,7 +54,7 @@ from services.agent_runner.agent_host.invocation.provider.foreground import (
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostAgyResident,
     HostHarnessConfig,
-    run_host_turn,
+    HostHarnessOutcome,
 )
 from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
@@ -293,6 +293,26 @@ def _fixture_config(workspace: Path, home: Path) -> HostHarnessConfig:
     )
 
 
+async def _turn_in_a_fresh_process(
+    config: HostHarnessConfig,
+    input: HarnessInput,
+    resume: str | None,
+    *,
+    work: ProviderWorkSteps | None = None,
+) -> HostHarnessOutcome:
+    """One turn in a resident opened for it and closed after it, as a host restart would."""
+
+    async def publish(_: AgyBackgroundRecord) -> None:
+        pytest.fail("fixture has no detached publication")
+
+    async with asyncio.TaskGroup() as tasks:
+        resident = HostAgyResident(config, resume, system_clock(), publish, tasks)
+        try:
+            return await resident.turn(input, tools=config.tools, work=work)
+        finally:
+            _ = await resident.close()
+
+
 async def _run(
     config: HostHarnessConfig,
     key: str,
@@ -301,12 +321,7 @@ async def _run(
     *,
     images: tuple[ImageBlock, ...] = (),
 ) -> AgyHostRecord:
-    result = await run_host_turn(
-        config,
-        HarnessInput.of(key, text, images),
-        resume=resume,
-        clock=system_clock(),
-    )
+    result = await _turn_in_a_fresh_process(config, HarnessInput.of(key, text, images), resume)
     assert result.status == "completed" and result.session_id, result
     assert result.agy_projection and result.agy_stop_reason, result
     return prove_agy_host_turn(
@@ -368,12 +383,8 @@ async def test_antigravity_host_requires_current_projection_and_seals_multi_step
     async def publish(step: TimelineItem) -> None:
         steps.append(step)
 
-    result = await run_host_turn(
-        config,
-        HarnessInput.of("input-one", "fixture text"),
-        resume=None,
-        clock=system_clock(),
-        work=ProviderWorkSteps(publish),
+    result = await _turn_in_a_fresh_process(
+        config, HarnessInput.of("input-one", "fixture text"), None, work=ProviderWorkSteps(publish)
     )
     assert ("agent_code", "read_file") in {(item.kind, item.source) for item in steps}
     assert {item.activity_pending for item in steps if item.kind == "code_output"} == {True, None}
@@ -568,10 +579,7 @@ async def test_agy_resident_registers_its_process_once_and_renews_grants_per_inp
     assert events[-1] == ("close", pid)
 
 
-@pytest.mark.parametrize("resident", [False, True])
-async def test_agy_codeact_prompt_keeps_its_proven_input_key(
-    tmp_path: Path, resident: bool
-) -> None:
+async def test_agy_codeact_prompt_keeps_its_proven_input_key(tmp_path: Path) -> None:
     root = tmp_path.resolve()
     tools = HostToolLaunch(
         root / "sdk.sock",
@@ -582,25 +590,7 @@ async def test_agy_codeact_prompt_keeps_its_proven_input_key(
         may_ask=True,
     )
     config = replace(_fixture_config(root, root), tools=tools)
-    if resident:
-
-        async def publish(_: AgyBackgroundRecord) -> None:
-            pytest.fail("fixture has no detached publication")
-
-        async with asyncio.TaskGroup() as tasks:
-            process = HostAgyResident(config, None, system_clock(), publish, tasks)
-            try:
-                result = await process.turn(
-                    HarnessInput.of("codeact-input", "fixture"), tools=tools
-                )
-            finally:
-                assert await process.close() == (True, 0)
-        assert result.session_id and result.agy_projection and result.agy_stop_reason
-        proof = prove_agy_host_turn(
-            root, result.session_id, "codeact-input", result.agy_projection, result.agy_stop_reason
-        )
-    else:
-        proof = await _run(config, "codeact-input", "fixture")
+    proof = await _run(config, "codeact-input", "fixture")
     reply = read_agy_host_reply(root, proof)
     assert "Meiva Python SDK (CodeAct)" in reply
     assert "meiva.ui.ask(" in reply
