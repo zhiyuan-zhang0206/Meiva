@@ -4,7 +4,7 @@ import json
 import os
 import re
 import stat
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_address
 from pathlib import Path
 from typing import Annotated, Literal, Self
@@ -17,7 +17,6 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    TypeAdapter,
     field_validator,
     model_validator,
 )
@@ -45,13 +44,11 @@ from .registry_store import (
 type Port = Annotated[int, Field(ge=1, le=65535)]
 type HexKey = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 type PositiveSeconds = Annotated[float, Field(gt=0, allow_inf_nan=False)]
-type ScheduleID = Annotated[str, Field(pattern=r"^[1-9][0-9]*$")]
 type InboxID = Annotated[int, Field(gt=0, le=MAX_SEQ)]
 
 _PROTECTED_STATE = frozenset({"run", "state"})
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{32,256}")
 _SDK_PATH = r"^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$"
-_SCHEDULE_SECRET_ENV = TypeAdapter(dict[str, str])
 
 
 def validate_http_url(value: str | None) -> str | None:
@@ -79,26 +76,6 @@ class SignedDocument(StrictJSON):
 class LegacyAliasConfig(StrictJSON):
     source_sha256: HexKey
     document: SignedDocument
-
-
-class ScheduleMessageTarget(StrictJSON):
-    alias: LegacyAgentAlias
-    agent: UUID7
-
-
-type ScheduleMessageTargets = dict[
-    ScheduleID, Annotated[list[ScheduleMessageTarget], Field(min_length=1)]
-]
-
-
-def _validate_schedule_targets(
-    targets: ScheduleMessageTargets, approved: Mapping[str, str]
-) -> None:
-    if not targets.keys() <= approved.keys():
-        raise ValueError("schedule message targets require an approved script")
-    for entries in targets.values():
-        if len({entry.alias for entry in entries}) != len(entries):
-            raise ValueError("schedule message targets repeat an Agent alias")
 
 
 class RouteConfig(StrictJSON):
@@ -194,9 +171,6 @@ class AgentConfig(RouteConfig):
     directory_facts: DirectoryFacts | None = None
     directory_only: bool = False
     managed_birth: ManagedBirthFacts | None = None
-    enable_schedules: bool = False
-    schedule_script_digests: dict[ScheduleID, HexKey] = Field(default_factory=dict)
-    schedule_message_targets: ScheduleMessageTargets = Field(default_factory=dict)
 
     def unavailable_policy(self) -> str | None:
         if self.eval_isolation and self.harness is not Harness.MEIVA:
@@ -214,7 +188,6 @@ class AgentConfig(RouteConfig):
 
     @model_validator(mode="after")
     def validate_agent_settings(self) -> Self:
-        _validate_schedule_targets(self.schedule_message_targets, self.schedule_script_digests)
         if self.migration_references_sha256 is not None and self.migration_receipt_sha256 is None:
             raise ValueError("migration references require a pinned migration receipt")
         if self.harness is not Harness.CODEX and self.reasoning_effort == "ultra":
@@ -263,9 +236,6 @@ class AgentConfig(RouteConfig):
         if any(
             (
                 self.activate,
-                self.enable_schedules,
-                self.schedule_script_digests,
-                self.schedule_message_targets,
                 self.native,
                 self.migration_references_sha256,
                 self.blocked_history_receipt_sha256,
@@ -280,14 +250,7 @@ class AgentConfig(RouteConfig):
     def validate_blocked_history(self) -> Self:
         if self.blocked_history_receipt_sha256 is None:
             return self
-        if (
-            self.migration_receipt_sha256 is None
-            or self.activate
-            or self.enable_schedules
-            or self.schedule_script_digests
-            or self.schedule_message_targets
-            or self.native is not None
-        ):
+        if self.migration_receipt_sha256 is None or self.activate or self.native is not None:
             raise ValueError("blocked history requires a pinned inactive import")
         chain = self.chain()
         if len(chain) != 1 or chain[0].kind is not LinkKind.ORIGIN:
@@ -307,8 +270,6 @@ class AgentConfig(RouteConfig):
     def _require_native_launch_profile(self) -> None:
         if self.native is None or self.model is None:
             raise ValueError("Native requires an explicit prefix profile and model")
-        if self.enable_schedules or self.schedule_script_digests or self.schedule_message_targets:
-            raise ValueError("Native prefix profile requires local checkpoint ownership")
         chain = self.chain()
         if self.migration_receipt_sha256 is None:
             if chain[0].kind not in {LinkKind.BIRTH, LinkKind.ORIGIN}:
@@ -359,21 +320,6 @@ class PeerConfig(StrictJSON):
         return self
 
 
-class MachineSchedulesConfig(StrictJSON):
-    workspace: Path
-    node_key_file: Path
-    script_digests: Annotated[dict[ScheduleID, HexKey], Field(min_length=1)]
-    secret_env_files: dict[ScheduleID, Path] = Field(default_factory=dict)
-    schedule_message_targets: ScheduleMessageTargets = Field(default_factory=dict)
-
-    @model_validator(mode="after")
-    def validate_schedule_scope(self) -> Self:
-        if not self.secret_env_files.keys() <= self.script_digests.keys():
-            raise ValueError("secret files require an approved machine schedule")
-        _validate_schedule_targets(self.schedule_message_targets, self.script_digests)
-        return self
-
-
 class ClaudeBalanceSource(StrictJSON):
     account: SubscriptionAccountID
     agent: UUID
@@ -395,7 +341,6 @@ class NodeConfig(StrictJSON):
     workspace_root: Path | None = None
     node_key_file: Path | None = None
     peer: PeerConfig | None = None
-    machine_schedules: MachineSchedulesConfig | None = None
     legacy_aliases: LegacyAliasConfig | None = None
     cluster_read: object | None = Field(default=None, exclude=True)
     subscription_balances: Annotated[tuple[SubscriptionAccount, ...], Field(max_length=16)] = ()
@@ -431,20 +376,8 @@ class NodeConfig(StrictJSON):
             h.value for h in Harness if h is Harness.MEIVA or self.executable_for(h) is not None
         )
 
-    def approved_schedule_targets(self) -> tuple[ScheduleMessageTarget, ...]:
-        bindings = [entry.schedule_message_targets for entry in self.agents]
-        if self.machine_schedules is not None:
-            bindings.append(self.machine_schedules.schedule_message_targets)
-        return tuple(
-            target
-            for by_schedule in bindings
-            for targets in by_schedule.values()
-            for target in targets
-        )
-
     @model_validator(mode="after")
     def validate_roster(self) -> Self:
-        self._validate_schedule_roster()
         ids = [parse_agent_uuid(entry.agent) for entry in (*self.agents, *self.routes)]
         if len(set(ids)) != len(ids):
             raise ValueError("agent IDs in agents and routes must be unique")
@@ -499,19 +432,6 @@ class NodeConfig(StrictJSON):
         ):
             raise ValueError("blocked history requires the signed legacy alias inventory")
         return self
-
-    def _validate_schedule_roster(self) -> None:
-        targets = self.approved_schedule_targets()
-        if targets and self.legacy_aliases is None:
-            raise ValueError("schedule message targets require verified legacy aliases")
-        local = {entry.agent for entry in self.agents}
-        if any(
-            item.agent not in local
-            for profile in self.agents
-            for entries in profile.schedule_message_targets.values()
-            for item in entries
-        ):
-            raise ValueError("Agent schedule message targets require a configured local Agent")
 
     def history_receipts(self) -> dict[UUID, str]:
         return {
@@ -636,14 +556,6 @@ def _read_enrolled_node_key(
     return _read_private_file(
         path, home=directory, max_bytes=65, owner_uid=owner_uid, exact_mode=0o600
     )
-
-
-def read_schedule_secret_env(path: Path, *, home: Path, owner_uid: int) -> dict[str, str]:
-    raw = _read_private_file(path, home=home, max_bytes=64 * 1024, owner_uid=owner_uid)
-    result = _SCHEDULE_SECRET_ENV.validate_json(raw, strict=True)
-    if any("\x00" in value for value in result.values()):
-        raise ValueError("schedule secret environment contains an invalid value")
-    return result
 
 
 def read_native_model_key(path: Path, *, home: Path) -> str:

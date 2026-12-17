@@ -6,7 +6,7 @@ import json
 import os
 from collections.abc import Mapping
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
 from types import SimpleNamespace
@@ -18,7 +18,7 @@ import pytest
 from fastapi import FastAPI, Response
 from pydantic import TypeAdapter
 
-from base.agents.inbox.host_write import OriginPrincipal
+from base.agents.inbox.host_write import OriginPrincipal, machine_schedule_principal
 from base.agents.incarnation.host_sdk import (
     AgentInterruptResult,
     AgentLastMessageRead,
@@ -47,6 +47,10 @@ from services.agent_runner.agent_host.invocation.host_runtime.birth import (
     ManagedBirthService,
     prepare_managed_birth,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
+    RecordedSink,
+    recorded_schedule_engine,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     NodeConfig,
@@ -55,7 +59,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
 )
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
     AgentSummaryInput,
-    ExternalScheduleStore,
     ensure_host_db,
     host_db_connection,
     upsert_local_agent_summary,
@@ -63,9 +66,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.external_mcp_bridge import (
     HostExternalMcpBridge,
     build_external_mcp_router,
-)
-from services.agent_runner.agent_host.invocation.host_runtime.interactions.mcp_ops.external_mcp_ops import (
-    run_schedule_loop_once,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_calls import (
     AgentPeerCalls,
@@ -183,7 +183,11 @@ def _setup_bridge_app(
     assert state is not None
     agents_dir = home / "state" / "agents"
     agents_dir.mkdir(parents=True, exist_ok=True)
-    known = {OriginPrincipal(f"operator:{CLUSTER}"), OriginPrincipal(f"agent:{AGENT}")}
+    known = {
+        OriginPrincipal(f"operator:{CLUSTER}"),
+        OriginPrincipal(f"agent:{AGENT}"),
+        machine_schedule_principal("mini"),
+    }
     active: set[UUID] = set()
     writes = HostLocalWrites(
         HostLocalNode(
@@ -248,6 +252,10 @@ def _setup_bridge_app(
     )
     bridge = HostExternalMcpBridge(
         host_db_path=ensure_host_db(home / "state"),
+        schedule_engine=recorded_schedule_engine(
+            ensure_host_db(home / "state"), home / "state", lambda: now
+        ),
+        default_timezone="UTC",
         local_node="mini",
         darwin=False,
         clock=lambda: now,
@@ -508,26 +516,15 @@ async def test_bridge_bidirectional_messaging_and_cluster_status(tmp_path: Path)
         assert any(row.get("alias") == alias for row in listed)
 
 
-async def test_bridge_schedules_and_dispatch_loop(tmp_path: Path) -> None:
-    now_box = [datetime(2026, 12, 15, 12, 0, tzinfo=UTC)]
+async def test_bridge_schedules_reach_a_local_agent_through_the_engine(tmp_path: Path) -> None:
     app, bridge, _reg = _setup_bridge_app(tmp_path)
-    bridge.clock = lambda: now_box[0]
 
     async with _mcp_client(app) as client:
         await _init_session(client)
-        alias = await _claim_alias(client)
-        _ = await _tool_call(
-            client,
-            "create_schedule",
-            {
-                "name": "bad",
-                "trigger_kind": "every",
-                "interval_seconds": 60,
-                "script": "print(1)",
-                "target_agent": alias,
-            },
-            expect_error=True,
-        )
+        _ = await _claim_alias(client)
+        bad = {"name": "bad", "trigger_kind": "every", "interval_seconds": 60}
+        bad |= {"script": "print(1)", "target_agent": 405}
+        _ = await _tool_call(client, "create_schedule", bad, expect_error=True)
         sched = await _tool_call(
             client,
             "create_schedule",
@@ -536,29 +533,27 @@ async def test_bridge_schedules_and_dispatch_loop(tmp_path: Path) -> None:
                 "trigger_kind": "every",
                 "interval_seconds": 60,
                 "message": "Tick",
-                "target_agent": alias,
+                "target_agent": 405,
             },
         )
         sid = sched["id"]
         assert isinstance(sid, int)
+        assert sched["source"] == "machine"
+        assert str(sched["creator_agent_uuid"] or "") == ""
         assert (await _tool_call(client, "get_schedule", {"schedule_id": sid}))["name"] == "Ping"
+        assert len(await _call_rows(client, "list_schedules", {}, "schedules")) == 1
         run_now = await _tool_call(
             client, "manage_schedule", {"schedule_id": sid, "action": "run_now"}
         )
         assert run_now["action"] == "run_now"
-        assert len(await _call_rows(client, "get_inbox", {}, "messages")) == 1
-        now_box[0] = now_box[0] + timedelta(seconds=61)
-        await run_schedule_loop_once(
-            open_db=bridge.open_db,
-            schedule_store=ExternalScheduleStore(),
-            clock=bridge.clock,
-            send_message=bridge.send_message,
-        )
-        assert len(await _call_rows(client, "get_inbox", {}, "messages")) == 2
+        sink = bridge.schedule_engine.sink
+        assert isinstance(sink, RecordedSink)
+        assert [(sent[0], sent[1], sent[3]) for sent in sink.sent] == [("node", AGENT, "Tick")]
         cancelled = await _tool_call(
             client, "manage_schedule", {"schedule_id": sid, "action": "cancel"}
         )
         assert cancelled["status"] == "cancelled"
+        _ = await _tool_call(client, "get_schedule", {"schedule_id": sid}, expect_error=True)
 
 
 async def test_bridge_memory_and_subscriptions(tmp_path: Path) -> None:
@@ -786,6 +781,8 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
         provider_roster=bridge.provider_roster,
         aliases=bridge.aliases,
         turns=bridge.turns,
+        schedule_engine=bridge.schedule_engine,
+        default_timezone="UTC",
         issuer_url=over.external_mcp_issuer_url,
         allow_fake_ip_webhooks=over.external_mcp_allow_fake_ip_webhooks,
     )

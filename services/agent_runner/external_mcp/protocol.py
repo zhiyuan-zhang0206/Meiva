@@ -164,6 +164,7 @@ class ClusterMcpBackend(Protocol):
         description: str | None = None,
         enabled: bool = True,
         machine: str | None = None,
+        creator: str | None = None,
     ) -> dict[str, object]: ...
 
     async def manage_schedule(self, schedule_id: int, action: str) -> dict[str, object]: ...
@@ -481,13 +482,12 @@ class McpService:
     async def _dispatch_schedule_and_memory(
         self, name: str, args: Mapping[str, object], ctx: _CallerContext
     ) -> dict[str, object] | None:
-        del ctx
         if name == "list_schedules":
             return {"schedules": await self.backend.list_schedules()}
         if name == "get_schedule":
             return await self.backend.get_schedule(McpArgs.req_int(args, "schedule_id"))
         if name == "create_schedule":
-            return await self._create_schedule(args)
+            return await self._create_schedule(args, ctx)
         if name == "manage_schedule":
             action = McpArgs.req_str(args, "action")
             if action not in _SCHEDULE_ACTIONS:
@@ -507,7 +507,9 @@ class McpService:
             return await self.backend.memory_read(path)
         return None
 
-    async def _create_schedule(self, args: Mapping[str, object]) -> dict[str, object]:
+    async def _create_schedule(
+        self, args: Mapping[str, object], ctx: _CallerContext
+    ) -> dict[str, object]:
         name = McpArgs.req_str(args, "name")
         trigger_kind = McpArgs.req_str(args, "trigger_kind")
         if trigger_kind not in _SCHEDULE_TRIGGERS:
@@ -548,6 +550,11 @@ class McpService:
             description=McpArgs.opt_str(args, "description"),
             enabled=McpArgs.bool_val(args, "enabled", default=True),
             machine=McpArgs.opt_str(args, "machine"),
+            creator=await self.resolve_caller_uuid(
+                principal=ctx.principal,
+                session_id=ctx.session_id,
+                client_name_header=ctx.client_name_header,
+            ),
         )
 
     async def _dispatch_tool(

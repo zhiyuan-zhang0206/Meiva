@@ -8,6 +8,48 @@ from base.agents.incarnation.host_sdk import HostSDKClient, HostSDKError, SpawnA
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
 
 
+def _set_steps(client: HostSDKClient) -> str:
+    os.environ[HOST_SDK_SOCKET_ENV] = str(client.path)
+    from pydantic import TypeAdapter
+
+    from meiva import ui
+
+    snapshot = ui.set_steps([{"title": "Phase 1", "status": "in_progress"}])
+    items = TypeAdapter(list[dict[str, object]]).validate_python(snapshot["steps"])
+    return str(len(items))
+
+
+_AGENT_CALLS = frozenset(
+    {"list", "status", "last", "interrupt", "spawn-without-model", "spawn-cross-fork"}
+)
+
+
+def _agent_call(client: HostSDKClient, action: str) -> str:
+    os.environ[HOST_SDK_SOCKET_ENV] = str(client.path)
+    from meiva import agents
+
+    match action:
+        case "list":
+            return str([row.agent_id for row in agents.list_agents(limit=1).agents])
+        case "status":
+            return agents.get_status(42)
+        case "last":
+            return str(agents.get_last_message(42))
+        case "spawn-without-model":
+            return str(agents.spawn(config_overlay={"harness": "codex"}))
+        case "spawn-cross-fork":
+            return str(
+                agents.spawn(
+                    prompt="fork me",
+                    fork_from=405,
+                    machine="office-air",
+                    config_overlay={"llm_model": "child-model"},
+                )
+            )
+        case _:
+            return str(agents.interrupt(42, "fixture reason"))
+
+
 def main() -> None:
     client = HostSDKClient(Path(sys.argv[1]))
     target = UUID(sys.argv[2])
@@ -16,50 +58,17 @@ def main() -> None:
             action = line.strip()
             if action == "identity":
                 reply = str(client.identity().agent)
+            elif action == "schedule-send":
+                client.send_from_schedule(42, "tick")
+                reply = "accepted"
             elif action == "spawn-flexible":
                 reply = str(
                     client.spawn(SpawnAgent(model="gpt-6.3-astra", reasoning_effort="xhigh"))
                 )
             elif action == "set_steps":
-                os.environ[HOST_SDK_SOCKET_ENV] = str(client.path)
-                from pydantic import TypeAdapter
-
-                from meiva import ui
-
-                snapshot = ui.set_steps([{"title": "Phase 1", "status": "in_progress"}])
-                items = TypeAdapter(list[dict[str, object]]).validate_python(snapshot["steps"])
-                reply = str(len(items))
-            elif action in {
-                "list",
-                "status",
-                "last",
-                "interrupt",
-                "spawn-without-model",
-                "spawn-cross-fork",
-            }:
-                os.environ[HOST_SDK_SOCKET_ENV] = str(client.path)
-                from meiva import agents
-
-                match action:
-                    case "list":
-                        reply = str([row.agent_id for row in agents.list_agents(limit=1).agents])
-                    case "status":
-                        reply = agents.get_status(42)
-                    case "last":
-                        reply = str(agents.get_last_message(42))
-                    case "spawn-without-model":
-                        reply = str(agents.spawn(config_overlay={"harness": "codex"}))
-                    case "spawn-cross-fork":
-                        reply = str(
-                            agents.spawn(
-                                prompt="fork me",
-                                fork_from=405,
-                                machine="office-air",
-                                config_overlay={"llm_model": "child-model"},
-                            )
-                        )
-                    case _:
-                        reply = str(agents.interrupt(42, "fixture reason"))
+                reply = _set_steps(client)
+            elif action in _AGENT_CALLS:
+                reply = _agent_call(client, action)
             elif action.startswith("workspace "):
                 _, name, session = action.split()
                 reply = client.read_workspace(name, UUID(session))

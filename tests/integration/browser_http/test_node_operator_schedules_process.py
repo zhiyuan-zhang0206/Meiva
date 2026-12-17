@@ -11,18 +11,13 @@ from pydantic import JsonValue, TypeAdapter
 from base.cluster.authority.peer_contract.placement import LinkKind
 from base.cluster.authority.peer_contract.tests.signing import AGENT, OTHER_AGENT, signed_link
 from base.cluster.authority.peer_contract.trust import OPERATOR
-from base.daemon.schedules.host_definition import (
-    HostScheduleDefinition,
-    ScheduleWake,
-    import_host_schedule,
-    install_host_schedule_schema,
-)
-from base.daemon.schedules.host_read import (
-    ScheduleReadSeed,
-    ScheduleStatus,
-    seed_host_schedule_reads,
-)
 from base.db.sqlite.write import write_transaction
+from services.agent_runner.agent_host.invocation.host_schedules.plan import ScheduleTrigger
+from services.agent_runner.agent_host.invocation.host_schedules.store import (
+    NewSchedule,
+    insert_schedule,
+    install_schedule_schema,
+)
 
 from .node_fixture import (
     GATEWAY_TOKEN,
@@ -41,51 +36,29 @@ _DUE = datetime(2099, 12, 13, 17, 0, tzinfo=UTC)
 
 
 def _seed_rows(database: Path, *, alias: int, machine: str = "mini") -> None:
-    definitions: tuple[tuple[int, bool, ScheduleStatus], ...] = (
-        (17, True, "scheduled"),
-        (18, False, "stopped"),
-        (19, True, "cancelled"),
-        (20, True, "completed"),
-    )
-    rows: list[ScheduleReadSeed] = []
+    del alias, machine
+    # An enabled `at` schedule, a stopped one and a fired one (an `at` stops after it fires).
+    definitions: tuple[tuple[int, bool], ...] = ((17, True), (18, False), (20, False))
+    trigger = ScheduleTrigger(kind="at", timezone="UTC", run_at=_DUE)
     with write_transaction(database, darwin=False, timeout_s=3) as conn:
-        install_host_schedule_schema(conn)
-        for schedule_id, enabled, status in definitions:
-            next_launch = _DUE if enabled else None
-            import_host_schedule(
+        install_schedule_schema(conn)
+        for schedule_id, enabled in definitions:
+            _ = insert_schedule(
                 conn,
-                HostScheduleDefinition(
-                    schedule_id=schedule_id,
-                    trigger_kind="at",
-                    script="raise AssertionError('PRIVATE_SCRIPT')",
-                    enabled=enabled,
-                    next_launch_at=next_launch,
-                    run_at=_DUE,
-                    timeout_seconds=30,
-                    timezone="UTC",
-                    cron_expr=None,
-                    interval_seconds=None,
-                    secret_env_vars=("PRIVATE_SECRET_NAME",),
-                    wake=ScheduleWake(agent=AGENT, content="PRIVATE_WAKE_TEXT"),
-                ),
-            )
-            rows.append(
-                ScheduleReadSeed(
-                    id=schedule_id,
+                NewSchedule(
                     name=f"Planning {schedule_id}",
                     description="PRIVATE_DESCRIPTION",
-                    enabled=enabled,
-                    status=status,
-                    last_error=None,
-                    created_at=_DUE,
-                    updated_at=_DUE,
-                    created_by_agent_id=None,
-                    next_launch_at=next_launch,
-                )
+                    trigger=trigger,
+                    action="message",
+                    timeout_seconds=30,
+                    next_fire_at=_DUE if enabled else None,
+                    created_by=None,
+                    target_agent_uuid=str(AGENT),
+                    message="PRIVATE_WAKE_TEXT",
+                ),
+                now=_DUE,
+                schedule_id=schedule_id,
             )
-        seed_host_schedule_reads(
-            conn, machine=machine, host_agent_id=alias, generation=0, rows=tuple(rows)
-        )
 
 
 def _add_migrated_worker(

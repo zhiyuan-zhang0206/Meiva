@@ -28,7 +28,6 @@ from base.cluster.authority.peer_contract.trust import (
     verify_membership,
 )
 from base.cluster.authority.peer_contract.wire import decode_membership_document
-from base.daemon.schedules.host_definition import read_host_schedules
 from base.db.sqlite.agent_migration import (
     agent_db_needs_host_migration,
     ensure_agent_db_migrated,
@@ -37,6 +36,7 @@ from base.db.sqlite.agent_migration import (
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.paths import memory_dir
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_schedules.store import read_schedules
 
 from .config import AgentConfig, LegacyAliasConfig, NodeConfig
 from .history import read_verified_directory_facts
@@ -49,7 +49,6 @@ _OBSERVED_TABLES = ("host_authority", "placement_link")
 _ACTIVE_TABLES = (
     *_OBSERVED_TABLES,
     "host_inbox",
-    "schedule_occurrences",
     "agent_publications",
     "publication_read_state",
 )
@@ -263,12 +262,8 @@ def _pending_directory_work(conn: Connection) -> bool:
             "agent_message_outbox",
             "SELECT 1 FROM agent_message_outbox WHERE inbox_id IS NULL LIMIT 1",
         ),
-        (
-            "schedule_occurrences",
-            "SELECT 1 FROM schedule_occurrences WHERE state <> 'completed' LIMIT 1",
-        ),
     )
-    if provider_writer_pending(conn) or any(row.enabled for row in read_host_schedules(conn)):
+    if provider_writer_pending(conn) or any(row.enabled for row in read_schedules(conn)):
         return True
     for table, statement in checks:
         schema = conn.execute(

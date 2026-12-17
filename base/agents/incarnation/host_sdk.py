@@ -644,6 +644,10 @@ class HostSDKClient:
             raise LookupError(f"schedule {request.schedule_id} does not exist")
         if isinstance(request, CreateSchedule) and reason == "unknown_alias":
             raise LookupError(f"agent {request.target} is not known to this host")
+        if isinstance(request, (ReserveScheduleCall, SendFromSchedule)) and (
+            reason == "unknown_alias"
+        ):
+            raise LookupError(f"agent {request.target} is not an agent this node hosts")
         if isinstance(request, CloseUserQuestion):
             if reason == "question_not_found":
                 raise LookupError(f"question {request.id} does not exist")

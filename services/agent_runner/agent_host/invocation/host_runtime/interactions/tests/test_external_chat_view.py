@@ -15,7 +15,6 @@ from base.agents.inbox.host_write import OperationKeyConflictError
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
     ExternalAgentRecord,
     ExternalAgentStore,
-    ExternalScheduleStore,
     ensure_host_db,
     host_db_connection,
     update_external_runtime_state,
@@ -27,6 +26,11 @@ from services.agent_runner.agent_host.invocation.host_runtime.interactions.exter
     external_timeline_entries,
     handle_external_http_action,
     wrap_scoped_handler,
+)
+from services.agent_runner.agent_host.invocation.host_schedules.plan import ScheduleTrigger
+from services.agent_runner.agent_host.invocation.host_schedules.store import (
+    NewSchedule,
+    insert_schedule,
 )
 from services.agent_runner.external_mcp import EventHub, SubscriptionTarget
 
@@ -226,7 +230,6 @@ def test_external_roster_projects_answer_questions_and_active_schedules(tmp_path
     db_path = ensure_host_db(tmp_path / "state")
     bridge = _StubBridge(db_path)
     ext_uuid = UUID("0190a000-0000-7000-8000-000000009099")
-    sched_store = ExternalScheduleStore()
     now_dt = datetime(2026, 12, 16, 10, 0, tzinfo=UTC)
     with host_db_connection(db_path) as conn:
         _ = bridge.store.claim_identity(
@@ -238,38 +241,37 @@ def test_external_roster_projects_answer_questions_and_active_schedules(tmp_path
             now="2026-12-16T10:00:00Z",
             allocate_uuid=lambda: str(ext_uuid),
         )
-        active_sched = sched_store.create_schedule(
+        trigger = ScheduleTrigger(kind="every", timezone="UTC", interval_seconds=3600)
+        active_id = insert_schedule(
             conn,
-            name="nightly-check",
-            description=None,
-            trigger_kind="every",
-            target_agent_uuid=str(ext_uuid),
-            target_alias=1,
-            creator_agent_uuid=str(ext_uuid),
-            creator_alias=1,
-            message="Run check",
-            interval_seconds=3600,
-            timezone="UTC",
-            machine="mini",
+            NewSchedule(
+                name="nightly-check",
+                description=None,
+                trigger=trigger,
+                action="message",
+                timeout_seconds=60,
+                next_fire_at=now_dt,
+                created_by=None,
+                target_agent_uuid=str(ext_uuid),
+                message="Run check",
+            ),
             now=now_dt,
         )
-        cancelled = sched_store.create_schedule(
+        _ = insert_schedule(
             conn,
-            name="old-check",
-            description=None,
-            trigger_kind="every",
-            target_agent_uuid=str(ext_uuid),
-            target_alias=1,
-            creator_agent_uuid=str(ext_uuid),
-            creator_alias=1,
-            message="Old",
-            interval_seconds=3600,
-            timezone="UTC",
-            machine="mini",
+            NewSchedule(
+                name="old-check",
+                description=None,
+                trigger=trigger,
+                action="message",
+                timeout_seconds=60,
+                next_fire_at=None,
+                created_by=None,
+                target_agent_uuid=str(ext_uuid),
+                message="Old",
+            ),
             now=now_dt,
         )
-        _ = sched_store.manage_schedule(conn, cancelled.id, "cancel", now=now_dt)
-        conn.commit()
 
     roster = bridge.list_node_roster(live=True)
     assert len(roster) == 1
@@ -280,7 +282,7 @@ def test_external_roster_projects_answer_questions_and_active_schedules(tmp_path
     schedules = TypeAdapter(list[dict[str, JsonValue]]).validate_python(row["active_schedules"])
     assert len(schedules) == 1
     assert schedules[0]["source"] == "platform"
-    assert schedules[0]["id"] == active_sched.id
+    assert schedules[0]["id"] == active_id
     assert schedules[0]["external_id"] is None
     assert schedules[0]["name"] == "nightly-check"
     assert schedules[0]["trigger_kind"] == "every"

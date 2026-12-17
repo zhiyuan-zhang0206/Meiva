@@ -36,7 +36,6 @@ from .endpoint import peer_endpoint, resolve_peer_endpoint
 from .host_deliver import HostDeliverClient, host_deliver_peer_route
 from .host_status import HostStatusPeer
 from .listener import PeerRoute, StreamPeerRoute, serve_peer_listener
-from .machine_peer import MACHINE_LOOKUP, MACHINE_SUBMIT, MachineSchedulePeer
 from .operator_relay import OperatorRelay
 from .operator_roster import OperatorWorkersPeer
 from .operator_wire import (
@@ -64,7 +63,6 @@ class PeerWorker:
     exchange: AgentMessagePeerExchange
     config: PeerConfig
     sign: Callable[[bytes], bytes]
-    machine: MachineSchedulePeer
     bearer_token: str
     directory: PeerDirectory
     status: HostStatusPeer | None = None
@@ -115,7 +113,6 @@ async def start_peer_worker(
     )
     directory = PeerDirectory(exchange, writes.node.local_node, frozenset(endpoints))
     delivery = AgentMessageDelivery(writes, wake_outbox, directory)
-    machine = MachineSchedulePeer(writes, delivery)
     host_deliver = HostDeliverClient(
         client=client,
         endpoints=endpoints,
@@ -137,7 +134,6 @@ async def start_peer_worker(
         exchange,
         peer,
         signer.sign,
-        machine,
         bearer_token,
         directory,
         status,
@@ -197,8 +193,6 @@ async def serve_peer_worker(
     calls = peer.agent_calls
     handler = agent_message_peer_route(
         peer.delivery,
-        additional_receiver=peer.machine.receive,
-        additional_actions=frozenset({MACHINE_SUBMIT, MACHINE_LOOKUP}),
         agent_call=None if calls is None else calls.peer_handler(),
     )
     route_clock = clock

@@ -1,14 +1,9 @@
 from __future__ import annotations
 
 import json
-from contextlib import AbstractContextManager
-from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
-from sqlite3 import Connection
-from sqlite3 import Error as SQLiteError
-from typing import Literal, Protocol
-from uuid import UUID
+from typing import Literal
 
 from pydantic import (
     BaseModel,
@@ -31,18 +26,10 @@ from base.api_contracts.web.schedules import (
 from base.api_contracts.web.schedules import (
     HostScheduleTarget as HostScheduleTarget,
 )
-from base.api_contracts.web.schedules import (
-    ScheduleRunView,
-    TriggerKind,
-)
-from base.daemon.schedules.host_definition import HostScheduleDefinition, read_host_schedules
-from base.daemon.schedules.host_read import ScheduleReadRow, read_local_schedule_rows
-from base.daemon.schedules.host_read_store import (
-    ScheduleOutcome,
-    ScheduleReadUnavailableError,
-    ScheduleRuntimeRun,
-)
-from base.daemon.schedules.occurrence import CustodyGate, OccurrenceKey
+from base.api_contracts.web.schedules import ScheduleRunView
+
+from .plan import RunState
+from .store import RunRow, ScheduleRow
 
 HOST_SCHEDULES_LIST_PATH = "/host-local/host-schedules"
 HOST_SCHEDULES_ITEM_PATH = "/host-local/host-schedules/item"
@@ -65,24 +52,6 @@ type RouteAnswer = tuple[int, bytes, str]
 
 
 class ScheduleConflictError(RuntimeError): ...
-
-
-class ScheduleHostPort[ScopeKey: UUID | str](Protocol):
-    def schedule_state(self, scope_key: ScopeKey, /) -> Path: ...
-
-    def schedule_transaction(
-        self, scope_key: ScopeKey, /, *, write: bool
-    ) -> AbstractContextManager[tuple[Connection, CustodyGate]]: ...
-
-
-class ExternalScheduleBackend(Protocol):
-    async def list_entries(self) -> tuple[HostScheduleEntry, ...]: ...
-
-    async def get_entry(self, schedule_id: int) -> HostScheduleEntry | None: ...
-
-    async def manage_entry(
-        self, schedule_id: int, action: Literal["enable", "disable", "cancel", "run_now"]
-    ) -> HostScheduleEntry: ...
 
 
 def format_schedule_key(
@@ -124,132 +93,88 @@ def dump_runs_json(runs: tuple[ScheduleRunView, ...]) -> bytes:
     return _RUNS_ADAPTER.dump_json(runs)
 
 
-def _read_row_meta(
-    read_row: ScheduleReadRow | None, definition: HostScheduleDefinition, prefix: str
-) -> tuple[str, str | None, str, str | None, datetime | None, datetime | None, int | None]:
-    if read_row is None:
-        fallback_status = "scheduled" if definition.enabled else "stopped"
-        return (
-            f"{prefix}-{definition.schedule_id}",
-            None,
-            fallback_status,
-            None,
-            None,
-            None,
-            None,
-        )
-    last_err = None if read_row.last_error is None else read_row.last_error.value
-    return (
-        read_row.name,
-        read_row.description,
-        read_row.status,
-        last_err,
-        read_row.created_at,
-        read_row.updated_at,
-        read_row.created_by_agent_id,
-    )
+def _creator_uuid(created_by: str | None) -> str | None:
+    if created_by is None:
+        return None
+    kind, _, uuid = created_by.partition(":")
+    return uuid if kind in {"agent", "external"} and uuid else None
 
 
-def format_local_entry(
-    definition: HostScheduleDefinition,
-    read_row: ScheduleReadRow | None,
+# meiva:note
+# One schedule row in the entry the CLI and web list. A node row is scope `machine` and an
+# agent's row is `local_agent`. The status is `running` while a script run is running, else
+# `scheduled` for an enabled schedule and `stopped` for the others; the last refusal passes
+# through as `last_error`. A schedule whose whole scope the engine paused is `paused`, with the
+# reason as its `last_error`, so no reason a schedule does not fire is invisible.
+def entry_of(
+    row: ScheduleRow,
     *,
     host: str,
-    scope: Literal["machine", "local_agent"],
     scope_agent: str | None,
     alias: int | None,
-    paused: bool,
+    creator_alias: int | None,
+    running: bool,
+    paused: str | None = None,
 ) -> HostScheduleEntry:
-    prefix = "machine-schedule" if scope == "machine" else "local-schedule"
-    name, desc, status, last_err, created_at, updated_at, creator = _read_row_meta(
-        read_row, definition, prefix
+    scope: HostScheduleScope = "machine" if scope_agent is None else "local_agent"
+    status = (
+        "running"
+        if running
+        else "paused"
+        if paused is not None and row.enabled
+        else "scheduled"
+        if row.enabled
+        else "stopped"
     )
-    placement_status: PlacementStatus = "paused" if paused else "ok"
+    placement_status: PlacementStatus = "ok"
+    trigger = row.trigger
     return HostScheduleEntry(
-        schedule_key=format_schedule_key(host, scope, definition.schedule_id, scope_agent),
+        schedule_key=format_schedule_key(host, scope, row.id, scope_agent),
         host=host,
         scope=scope,
         scope_agent=scope_agent,
-        id=definition.schedule_id,
-        name=name,
-        description=desc,
-        command="python schedule.py" if definition.wake is None else "wake",
-        enabled=definition.enabled,
+        id=row.id,
+        name=row.name,
+        description=row.description,
+        command="python schedule.py" if row.action == "script" else "message",
+        enabled=row.enabled,
         status=status,
-        last_error=last_err,
-        created_at=created_at,
-        updated_at=updated_at,
+        last_error=paused if paused is not None and row.enabled else row.last_error,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
         machine=host,
-        agent_id=alias if scope == "local_agent" else None,
-        created_by_agent_id=creator,
+        agent_id=alias,
+        created_by_agent_id=creator_alias,
         managed=True,
-        trigger_kind=definition.trigger_kind,
-        run_at=definition.run_at,
-        cron_expr=definition.cron_expr,
-        interval_seconds=definition.interval_seconds,
-        timezone=definition.timezone,
-        timeout_seconds=definition.timeout_seconds,
-        next_launch_at=definition.next_launch_at,
+        trigger_kind=trigger.kind,
+        run_at=trigger.run_at,
+        cron_expr=trigger.cron_expr,
+        interval_seconds=trigger.interval_seconds,
+        timezone=trigger.timezone,
+        timeout_seconds=row.timeout_seconds,
+        next_launch_at=row.next_fire_at,
         placement_status=placement_status,
-        placement_reason="Host schedule custody is paused" if paused else None,
     )
 
 
-def read_entries_from_conn(
-    conn: Connection,
-    *,
-    host: str,
-    scope: Literal["machine", "local_agent"],
-    scope_agent: str | None,
-    alias: int | None,
-    generation: int,
-    paused: bool,
-) -> tuple[HostScheduleEntry, ...]:
-    definitions = read_host_schedules(conn)
-    if not definitions:
-        return ()
-    try:
-        facts = read_local_schedule_rows(
-            conn,
-            machine=host,
-            host_agent_id=alias,
-            generation=generation,
-            paused=paused,
-        )
-        by_id = {row.id: row for row in facts.rows}
-    except (ScheduleReadUnavailableError, SQLiteError, ValueError):
-        by_id = {}
-    return tuple(
-        format_local_entry(
-            defn,
-            by_id.get(defn.schedule_id),
-            host=host,
-            scope=scope,
-            scope_agent=scope_agent,
-            alias=alias,
-            paused=paused,
-        )
-        for defn in definitions
+def creator_uuid_of(row: ScheduleRow) -> str | None:
+    return _creator_uuid(row.created_by)
+
+
+# meiva:note
+# A script run in the shape `meiva schedules runs` lists. The id is stable for a slot, derived
+# from the schedule id and the nominal instant.
+def run_view_of(run: RunRow, *, alias: int | None) -> ScheduleRunView:
+    identity = f"{run.schedule_id}:{run.nominal_fire_at.isoformat()}"
+    ok = None if run.state is RunState.RUNNING else run.state is RunState.SUCCEEDED
+    note = (
+        None
+        if run.state in {RunState.RUNNING, RunState.SUCCEEDED}
+        else run.error or run.state.value
     )
-
-
-def run_key_for(
-    scope_key: UUID | str, schedule_id: str, nominal_fire_at: datetime, generation: int
-) -> str:
-    key = OccurrenceKey(schedule_id, nominal_fire_at)
-    identity = f"{scope_key}:{key.schedule_id}:{key.nominal_fire_at_iso}:{generation}"
-    return sha256(identity.encode("ascii")).hexdigest()
-
-
-def format_run_view(
-    scope_key: UUID | str, run: ScheduleRuntimeRun, *, alias: int | None
-) -> ScheduleRunView:
-    run_key = run_key_for(scope_key, run.schedule_id, run.nominal_fire_at, run.generation)
-    ok = None if run.outcome is None else run.outcome is ScheduleOutcome.SUCCEEDED
-    note = None if run.outcome in (None, ScheduleOutcome.SUCCEEDED) else run.outcome.value
     return ScheduleRunView(
-        id=int(run_key[:12], 16) + 1,
-        ran_at=run.admitted_at,
+        id=int(sha256(identity.encode("ascii")).hexdigest()[:12], 16) + 1,
+        ran_at=run.started_at,
         ok=ok,
         agent_id=alias,
         note=note,
@@ -268,58 +193,3 @@ def read_tail_lines(path: Path, *, lines: int) -> list[str]:
         else:
             text = stream.read().decode("utf-8", errors="replace")
     return text.splitlines()[-lines:]
-
-
-def parse_external_datetime(raw: str | None) -> datetime | None:
-    if raw is None:
-        return None
-    return datetime.fromisoformat(raw.replace("Z", "+00:00"))
-
-
-def build_external_entry(
-    host: str,
-    *,
-    schedule_id: int,
-    name: str,
-    description: str | None,
-    trigger_kind: TriggerKind,
-    enabled: bool,
-    status: str,
-    last_error: str | None,
-    created_at: str,
-    updated_at: str,
-    machine: str,
-    creator_alias: int | None,
-    run_at: str | None,
-    cron_expr: str | None,
-    interval_seconds: int | None,
-    timezone: str,
-    timeout_seconds: int,
-    next_launch_at: str | None,
-) -> HostScheduleEntry:
-    return HostScheduleEntry(
-        schedule_key=format_schedule_key(host, "external", schedule_id),
-        host=host,
-        scope="external",
-        scope_agent=None,
-        id=schedule_id,
-        name=name,
-        description=description,
-        command="message",
-        enabled=enabled,
-        status=status,
-        last_error=last_error,
-        created_at=parse_external_datetime(created_at),
-        updated_at=parse_external_datetime(updated_at),
-        machine=machine,
-        agent_id=None,
-        created_by_agent_id=creator_alias,
-        managed=False,
-        trigger_kind=trigger_kind,
-        run_at=parse_external_datetime(run_at),
-        cron_expr=cron_expr,
-        interval_seconds=interval_seconds,
-        timezone=timezone,
-        timeout_seconds=timeout_seconds,
-        next_launch_at=parse_external_datetime(next_launch_at),
-    )

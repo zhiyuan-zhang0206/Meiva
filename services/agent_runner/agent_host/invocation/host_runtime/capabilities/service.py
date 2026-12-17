@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
@@ -24,32 +24,30 @@ import httpx
 
 from base.agents.incarnation.host_capability_wire import BornAncestor
 from base.api_contracts.memory_search import MemorySearchPurpose
+from services.agent_runner.agent_host.invocation.host_schedules import (
+    HostScheduleEngine,
+    ScheduleRow,
+)
 
 from ..config import ManagedBirthFacts
 from ..host_db import (
     ExternalAgentRecord,
     ExternalAgentStore,
-    ExternalScheduleRecord,
-    ExternalScheduleStore,
     append_sync_event,
 )
-from .decisions import ScheduleSpec, schedule_machine, schedule_target
+from .decisions import ScheduleSpec, require_local_machine, schedule_target
 from .memory import SemanticMemory, search_memory, semantic_search
 from .reads import ancestor_path, memory_fetch_count
-
-type ScheduleSend = Callable[..., Awaitable[dict[str, object]]]
+from .schedule_rows import new_message_schedule, schedule_wire
 
 
 # meiva:note
-# How the service reaches the host's agents: resolving a target an agent named, the agent number
-# of a cluster agent, the read-only schedules the host runs for its own agents and machine, and
-# delivering a message (the `run_now` of a schedule). The `/mcp` bridge owns that routing.
+# How the service reaches the host's agents: resolving a target an agent named and the agent
+# number of a cluster agent. The `/mcp` bridge owns that routing.
 @dataclass(frozen=True, slots=True)
 class CapabilityRouting:
     resolve_target: Callable[[int | str], ExternalAgentRecord | UUID | None]
     alias_for: Callable[[UUID], int | None]
-    local_schedules: Callable[[], list[dict[str, object]]]
-    send_message: ScheduleSend
 
 
 # meiva:note
@@ -106,7 +104,8 @@ class HostCapabilityService:
         now_iso: Callable[[], str],
         local_node: str,
         agents: ExternalAgentStore,
-        schedules: ExternalScheduleStore,
+        engine: HostScheduleEngine,
+        default_timezone: str | None,
         routing: CapabilityRouting,
         memory: MemoryAccess,
         births: Mapping[UUID, ManagedBirthFacts],
@@ -117,87 +116,105 @@ class HostCapabilityService:
         self._now_iso = now_iso
         self._local_node = local_node
         self._agents = agents
-        self._schedules = schedules
+        self._engine = engine
+        self._default_timezone = default_timezone
         self._routing = routing
         self._memory = memory
         self._births = births
         self._local_agents = local_agents
 
+    # meiva:note
+    # An agent's schedule is stored in its own `agent.db` and delivers a message from the agent.
+    # A caller with no `agent.db` (an `/mcp` identity) creates a node schedule, which delivers as
+    # `machine-schedule:<node>` and so only reaches an agent this host runs.
     async def create_schedule(
-        self, spec: ScheduleSpec, *, creator: UUID | None
+        self, spec: ScheduleSpec, *, creator: UUID | None, external: str | None = None
     ) -> dict[str, object]:
         def run() -> dict[str, object]:
-            target = schedule_target(spec, creator)
-            target_uuid, target_alias = self._resolve_agent(target)
-            creator_alias = None if creator is None else self._routing.alias_for(creator)
-            with self._open_db() as conn:
-                rec = self._schedules.create_schedule(
-                    conn,
-                    name=spec.name,
-                    description=spec.description,
-                    trigger_kind=spec.trigger_kind,
-                    target_agent_uuid=target_uuid,
-                    target_alias=target_alias,
-                    creator_agent_uuid=None if creator is None else str(creator),
-                    creator_alias=creator_alias,
-                    message=spec.message,
-                    run_at=spec.run_at,
-                    cron_expr=spec.cron_expr,
-                    interval_seconds=spec.interval_seconds,
-                    timezone=spec.timezone,
-                    timeout_seconds=spec.timeout_seconds,
-                    enabled=spec.enabled,
-                    machine=schedule_machine(spec, self._local_node),
-                    now=self._clock(),
-                )
-            return rec.to_wire()
+            require_local_machine(spec, self._local_node)
+            target = self._target_agent(
+                schedule_target(spec, creator), node_schedule=creator is None
+            )
+            created_by = (
+                f"agent:{creator}"
+                if creator is not None
+                else None
+                if external is None
+                else f"external:{external}"
+            )
+            new = new_message_schedule(
+                spec,
+                target=target,
+                created_by=created_by,
+                now=self._clock(),
+                default_timezone=self._default_timezone,
+            )
+            return self._wire(self._engine.create(creator, new), creator)
 
         return await asyncio.to_thread(run)
 
-    def _resolve_agent(self, target: int | str) -> tuple[str, int | None]:
+    def _wire(
+        self, row: ScheduleRow, owner: UUID | None, *, removed: bool = False
+    ) -> dict[str, object]:
+        return schedule_wire(
+            row,
+            owner=owner,
+            node=self._local_node,
+            alias_for=self._routing.alias_for,
+            removed=removed,
+        )
+
+    def _target_agent(self, target: int | str, *, node_schedule: bool) -> UUID:
         resolved = self._routing.resolve_target(target)
-        if isinstance(resolved, ExternalAgentRecord):
-            return resolved.uuid, resolved.alias
-        if isinstance(resolved, UUID):
-            return str(resolved), self._routing.alias_for(resolved)
-        raise LookupError(f"Unknown target agent: {target}")
-
-    def _update_schedule(self, schedule_id: int, action: str) -> ExternalScheduleRecord:
-        with self._open_db() as conn:
-            rec = self._schedules.get_schedule(conn, schedule_id)
-            if rec is None:
-                for row in self._routing.local_schedules():
-                    if row.get("id") == schedule_id:
-                        kind = "machine" if row.get("source") == "machine" else "local agent"
-                        raise PermissionError(
-                            f"Schedule {schedule_id} is a read-only {kind} schedule"
-                        )
-                raise LookupError(f"Unknown schedule_id: {schedule_id}")
-            return self._schedules.manage_schedule(conn, schedule_id, action, now=self._clock())
-
-    async def manage_schedule(self, schedule_id: int, action: str) -> dict[str, object]:
-        rec = await asyncio.to_thread(self._update_schedule, schedule_id, action)
-        if action != "run_now":
-            return {**rec.to_wire(), "action": action}
-        try:
-            delivery = await self._routing.send_message(
-                rec.target_agent_uuid,
-                rec.message,
-                from_agent_uuid=rec.creator_agent_uuid,
-                operation_key=f"ext-sched-now:{rec.id}:{self._now_iso()}",
+        if resolved is None:
+            raise LookupError(f"Unknown target agent: {target}")
+        if not isinstance(resolved, UUID):
+            raise ValueError(  # noqa: TRY004 - a refused request, not a type fault
+                "an external agent cannot be the target of a schedule"
             )
-        except Exception as exc:
-            err_msg = str(exc)
+        if node_schedule and resolved not in self._local_agents:
+            raise ValueError("a node schedule only reaches an agent this host runs")
+        return resolved
 
-            def mark_error() -> ExternalScheduleRecord:
-                with self._open_db() as conn:
-                    return self._schedules.record_dispatch_result(
-                        conn, rec.id, last_error=err_msg, now=self._clock()
+    async def list_schedules(self, caller: UUID | None) -> list[dict[str, object]]:
+        def run() -> list[dict[str, object]]:
+            rows, _ = self._engine.snapshot(caller)
+            return [self._wire(row, caller) for row in rows]
+
+        return await asyncio.to_thread(run)
+
+    async def get_schedule(self, schedule_id: int, caller: UUID | None) -> dict[str, object]:
+        return await asyncio.to_thread(
+            lambda: self._wire(self._engine.read(caller, schedule_id), caller)
+        )
+
+    # meiva:note
+    # `cancel` removes the row and answers with it as it was, marked cancelled; `run_now`
+    # delivers the schedule once without moving its next fire.
+    async def manage_schedule(
+        self, schedule_id: int, action: str, *, caller: UUID | None
+    ) -> dict[str, object]:
+        def run() -> dict[str, object]:
+            engine = self._engine
+            match action:
+                case "enable" | "disable":
+                    row = engine.set_enabled(caller, schedule_id, enabled=action == "enable")
+                    return {**self._wire(row, caller), "action": action}
+                case "cancel":
+                    row = engine.read(caller, schedule_id)
+                    engine.delete(caller, schedule_id)
+                    return {**self._wire(row, caller, removed=True), "action": action}
+                case "run_now":
+                    return {
+                        **self._wire(engine.run_now(caller, schedule_id), caller),
+                        "action": action,
+                    }
+                case _:
+                    raise ValueError(
+                        f"schedule action must be enable, disable, cancel or run_now: {action!r}"
                     )
 
-            _ = await asyncio.to_thread(mark_error)
-            raise
-        return {**rec.to_wire(), "action": "run_now", "delivery": delivery}
+        return await asyncio.to_thread(run)
 
     async def set_label(self, agent_uuid: str, label: str) -> ExternalAgentRecord:
         def run() -> ExternalAgentRecord:

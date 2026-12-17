@@ -1,21 +1,18 @@
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from dataclasses import dataclass, field
+from datetime import datetime
 from itertools import count
 from pathlib import Path
 from threading import Lock
-from typing import Literal, Protocol
+from typing import Protocol
 from uuid import UUID
 
 from base.agents.incarnation.host_sdk import (
     AgentDirectoryRead,
-    HostSDKRead,
-    HostSDKRefusal,
-    HostSDKResult,
     ReadAgentDirectory,
 )
-from base.daemon.schedules.occurrence import OccurrenceKey
 from base.native_process.ownership import OwnedProcess
 from services.agent_runner.agent_host.invocation.provider.agy_mcp_workspace import (
     PinnedWorkspaceRead,
@@ -37,12 +34,6 @@ class WorkspaceReadPermit:
 
 
 class ScheduleClusterDirectory(Protocol):
-    def capabilities(
-        self, owner: str | UUID, slot: OccurrenceKey
-    ) -> frozenset[Literal["agents", "schedules"]]: ...
-
-    async def read(self, request: HostSDKRead) -> HostSDKResult | HostSDKRefusal: ...
-
     async def read_collaborators(self, request: ReadAgentDirectory) -> AgentDirectoryRead: ...
 
 
@@ -64,13 +55,14 @@ class LaunchSession:
     disabled: tuple[str, ...]
 
 
+# meiva:note
+# The SDK registration of one schedule script run: the process the engine started and the slot
+# it runs for. It is valid only while the engine still lists the run as running.
 @dataclass(frozen=True, slots=True)
 class ScheduleProcess:
     process: OwnedProcess
-    owner: UUID | str
-    slot: OccurrenceKey
-    generation: int
-    targets: Mapping[int, UUID]
+    schedule_id: int
+    nominal: datetime
     ordinals: Iterator[int] = field(default_factory=lambda: count(1))
     calls: dict[tuple[int, str, int | float, int], tuple[UUID, str | None]] = field(
         default_factory=dict

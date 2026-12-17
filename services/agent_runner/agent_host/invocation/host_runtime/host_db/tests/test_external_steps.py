@@ -47,7 +47,7 @@ def test_v10_to_v11_migration_and_external_steps_roundtrip(tmp_path: Path) -> No
     db_path = state_dir / "host.db"
     _seed_v10_db(db_path)
 
-    assert HOST_SCHEMA_VERSION == 13
+    assert HOST_SCHEMA_VERSION == 14
     _ = ensure_host_db(state_dir, applied_at="2026-12-15T12:00:00Z")
     _ = ensure_host_db(state_dir, applied_at="2026-12-15T12:05:00Z")
 

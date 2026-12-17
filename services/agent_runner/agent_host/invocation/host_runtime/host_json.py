@@ -10,7 +10,7 @@ from pydantic import TypeAdapter
 
 from base.host.host_bootstrap import DEFAULT_HOST_PORT, default_local_token_file
 
-from .registry_store import REGISTRY_FIELDS
+from .registry_store import REGISTRY_FIELDS, without_retired_node_config
 
 _JSON_OBJECT = TypeAdapter(dict[str, object])
 # The node bootstrap: what must be known before host.db opens, what deploy tooling reads while the
@@ -28,7 +28,6 @@ HOST_BOOTSTRAP_FIELDS: Final[tuple[str, ...]] = (
     "workspace_root",
     "node_key_file",
     "peer",
-    "machine_schedules",
     "subscription_balances",
     "claude_balance_source",
     "enable_sdk",
@@ -48,7 +47,8 @@ def host_json_document(raw: bytes, *, home: Path) -> dict[str, object]:
     A bootstrap holds only `HOST_BOOTSTRAP_FIELDS`. A full legacy file (one with `agents`) may also
     carry the registry fields, as import input until `host registry shrink` drops them.
     """
-    document = _json_object(raw)
+    # An older release's schedule keys read as absent; the host drops them on its first start.
+    document = without_retired_node_config(_json_object(raw))
     full = "agents" in document
     for key in document:
         if key in HOST_BOOTSTRAP_FIELDS or (full and key in REGISTRY_FIELDS):

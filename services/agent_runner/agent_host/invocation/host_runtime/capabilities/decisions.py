@@ -72,9 +72,13 @@ def schedule_target(spec: ScheduleSpec, creator: UUID | None) -> int | str:
     return str(creator)
 
 
-def schedule_machine(spec: ScheduleSpec, local_node: str) -> str:
+# meiva:note
+# A schedule runs on the host that created it. A caller that names another machine is refused
+# rather than stored on this one.
+def require_local_machine(spec: ScheduleSpec, local_node: str) -> None:
     requested = None if spec.machine is None else spec.machine.strip()
-    return requested or local_node
+    if requested and requested != local_node:
+        raise ValueError(f"a schedule runs on the host that creates it; this host is {local_node}")
 
 
 # meiva:note

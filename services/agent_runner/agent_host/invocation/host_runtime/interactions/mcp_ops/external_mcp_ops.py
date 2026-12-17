@@ -4,7 +4,6 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractContextManager
-from datetime import datetime
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
 from sqlite3 import Connection
@@ -37,8 +36,6 @@ from ...config import ManagedBirthFacts
 from ...host_db import (
     ExternalAgentRecord,
     ExternalAgentStore,
-    ExternalScheduleRecord,
-    ExternalScheduleStore,
     read_all_peer_cursors,
     read_cluster_agent_summaries,
 )
@@ -669,38 +666,3 @@ async def cluster_interrupt_agent(
     raise RuntimeError(
         f"Cannot interrupt remote agent on {host_node}: peer agent calls unavailable"
     )
-
-
-async def run_schedule_loop_once(
-    *,
-    open_db: Callable[[], AbstractContextManager[Connection]],
-    schedule_store: ExternalScheduleStore,
-    clock: Callable[[], datetime],
-    send_message: Callable[..., Awaitable[object]],
-) -> None:
-    def _claim() -> list[tuple[ExternalScheduleRecord, str]]:
-        with open_db() as conn:
-            return schedule_store.claim_due_schedules(conn, now=clock())
-
-    due = await asyncio.to_thread(_claim)
-    for rec, fired_slot in due:
-        try:
-            _ = await send_message(
-                rec.target_agent_uuid,
-                rec.message,
-                from_agent_uuid=rec.creator_agent_uuid,
-                operation_key=f"ext-sched:{rec.id}:{fired_slot}",
-            )
-        except Exception as exc:
-            _log.warning("External schedule %s delivery failed: %s", rec.id, exc)
-
-            def _err(sched_id: int = rec.id, msg: str = str(exc)) -> None:
-                with open_db() as conn:
-                    _ = schedule_store.record_dispatch_result(
-                        conn, sched_id, last_error=msg, now=clock()
-                    )
-
-            try:
-                await asyncio.to_thread(_err)
-            except Exception:
-                _log.warning("External schedule %s error recording failed", rec.id, exc_info=True)

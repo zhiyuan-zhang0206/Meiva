@@ -23,6 +23,9 @@ from base.cluster.authority.peer_contract.tests.signing import (
 )
 from base.cluster.authority.peer_contract.trust import body_digest
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
+    recorded_schedule_engine,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import ensure_host_db
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.external_http import (
     ExternalWatch,
@@ -83,6 +86,10 @@ def _setup_bridge(root: Path, now_box: list[datetime]) -> tuple[HostExternalMcpB
     hub = EventHub(clock=lambda: now_box[0], mint_secret=lambda: next(secrets))
     bridge = HostExternalMcpBridge(
         host_db_path=ensure_host_db(root / "state"),
+        schedule_engine=recorded_schedule_engine(
+            ensure_host_db(root / "state"), root / "state", lambda: now_box[0]
+        ),
+        default_timezone="UTC",
         local_node="mini",
         darwin=False,
         clock=lambda: now_box[0],

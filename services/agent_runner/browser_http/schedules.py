@@ -87,8 +87,6 @@ def node_schedules_router(
 
     @router.post("/delete")
     async def delete_schedule(target: NodeScheduleTarget) -> Response:
-        if target.scope != "external":
-            raise HTTPException(409, "Only external schedules can be deleted", headers=_NO_CACHE)
         return _forward_reply(
             await call_host("host-schedules/delete", target.model_dump(mode="json"))
         )

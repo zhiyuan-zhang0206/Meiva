@@ -17,7 +17,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.servi
 )
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
     ExternalAgentStore,
-    ExternalScheduleStore,
     host_db_connection,
 )
 
@@ -50,7 +49,10 @@ async def test_a_schedule_an_agent_creates_targets_and_is_owned_by_that_agent(
     assert row["target_alias"] == 406
     assert row["machine"] == "mini"
     assert row["status"] == "scheduled"
+    assert row["source"] == "local_agent"
     assert row["next_launch_at"] == "2026-12-17T12:01:00Z"
+    assert await host.service.list_schedules(ROOT) == []
+    assert [r["id"] for r in await host.service.list_schedules(CHILD)] == [row["id"]]
 
 
 async def test_a_named_target_receives_the_message_and_an_unknown_one_is_refused(
@@ -62,51 +64,53 @@ async def test_a_named_target_receives_the_message_and_an_unknown_one_is_refused
         _ = await host.service.create_schedule(_every(target=999), creator=CHILD)
 
 
-async def test_a_caller_without_an_agent_identity_must_name_the_target(
+async def test_a_caller_without_an_agent_identity_creates_a_node_schedule(
     host: CapabilityHost,
 ) -> None:
     with pytest.raises(ValueError, match="target_agent is required"):
         _ = await host.service.create_schedule(_every(), creator=None)
-    row = await host.service.create_schedule(_every(target=407), creator=None)
-    assert row["creator_agent_uuid"] is None and row["target_alias"] == 407
+    row = await host.service.create_schedule(_every(target=406), creator=None, external="x")
+    assert row["creator_agent_uuid"] is None and row["target_alias"] == 406
+    assert row["source"] == "machine"
+    assert [r["id"] for r in await host.service.list_schedules(None)] == [row["id"]]
+    with pytest.raises(ValueError, match="only reaches an agent this host runs"):
+        _ = await host.service.create_schedule(_every(target=407), creator=None)
 
 
-async def test_manage_disables_enables_and_runs_now_through_the_routing(
+async def test_manage_disables_enables_and_runs_now_through_the_engine(
     host: CapabilityHost,
 ) -> None:
     created = await host.service.create_schedule(_every(), creator=CHILD)
     schedule_id = created["id"]
     assert isinstance(schedule_id, int)
-    disabled = await host.service.manage_schedule(schedule_id, "disable")
+    disabled = await host.service.manage_schedule(schedule_id, "disable", caller=CHILD)
     assert (disabled["status"], disabled["enabled"], disabled["action"]) == (
         "stopped",
         False,
         "disable",
     )
-    enabled = await host.service.manage_schedule(schedule_id, "enable")
+    enabled = await host.service.manage_schedule(schedule_id, "enable", caller=CHILD)
     assert enabled["status"] == "scheduled"
-    ran = await host.service.manage_schedule(schedule_id, "run_now")
-    assert ran["delivery"] == {"delivered": True}
-    assert host.agents.sent == [(str(CHILD), "Check CI and report.", str(CHILD))]
+    ran = await host.service.manage_schedule(schedule_id, "run_now", caller=CHILD)
+    assert ran["action"] == "run_now"
+    assert [(sent[0], sent[1], sent[3]) for sent in host.sink.sent] == [
+        (str(CHILD), CHILD, "Check CI and report.")
+    ]
 
 
-async def test_a_failed_run_now_records_its_error_and_raises(host: CapabilityHost) -> None:
+async def test_cancel_removes_the_schedule_and_unknown_ones_are_refused(
+    host: CapabilityHost,
+) -> None:
     created = await host.service.create_schedule(_every(), creator=CHILD)
     schedule_id = created["id"]
     assert isinstance(schedule_id, int)
-    host.agents.refuse = True
-    with pytest.raises(RuntimeError, match="unreachable"):
-        _ = await host.service.manage_schedule(schedule_id, "run_now")
-    with host_db_connection(host.db, read_only=True) as conn:
-        rec = ExternalScheduleStore().get_schedule(conn, schedule_id)
-    assert rec is not None and rec.last_error == "target host unreachable"
-
-
-async def test_read_only_and_unknown_schedules_are_refused(host: CapabilityHost) -> None:
-    with pytest.raises(PermissionError, match="read-only machine schedule"):
-        _ = await host.service.manage_schedule(9001, "disable")
-    with pytest.raises(LookupError, match="Unknown schedule_id: 77"):
-        _ = await host.service.manage_schedule(77, "disable")
+    cancelled = await host.service.manage_schedule(schedule_id, "cancel", caller=CHILD)
+    assert (cancelled["status"], cancelled["enabled"]) == ("cancelled", False)
+    assert await host.service.list_schedules(CHILD) == []
+    with pytest.raises(LookupError):
+        _ = await host.service.get_schedule(schedule_id, CHILD)
+    with pytest.raises(ValueError, match="enable, disable, cancel or run_now"):
+        _ = await host.service.manage_schedule(schedule_id, "pause", caller=CHILD)
 
 
 async def test_an_external_agents_label_is_set_and_cleared(host: CapabilityHost) -> None:

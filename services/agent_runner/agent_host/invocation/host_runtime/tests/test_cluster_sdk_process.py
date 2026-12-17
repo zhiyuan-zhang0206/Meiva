@@ -31,13 +31,6 @@ from base.cluster.authority.peer_contract.trust import (
     body_digest,
     canonical_json,
 )
-from base.daemon.schedules.host_definition import (
-    HostScheduleDefinition,
-    import_host_schedule,
-    install_host_schedule_schema,
-)
-from base.daemon.schedules.host_read import ScheduleReadSeed, seed_host_schedule_reads
-from base.daemon.schedules.sqlite_store import MachineScheduleScope
 from base.db.sqlite.write import read_transaction, write_transaction
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
@@ -48,59 +41,10 @@ from services.agent_runner.agent_host.invocation.host_runtime.provision import p
 
 _DUE = datetime(2020, 1, 1, tzinfo=UTC)
 _TOKEN = "fixture-only-local-token-aaaaaaaaaaaaaaaa"  # noqa: S105
-_CALLER = 51
-_REMOTE = 111
 
 
 def _signed(record: MembershipDocument | PlacementLink) -> dict[str, str]:
     return {"payload": record.signing_bytes().decode(), "signature": record.signature.hex()}
-
-
-def _seed_machine(
-    home: Path, node: str, *, paused: bool, caller_script: str
-) -> HostScheduleDefinition:
-    definition = HostScheduleDefinition(
-        schedule_id=_REMOTE if paused else _CALLER,
-        trigger_kind="at",
-        script="raise AssertionError('Paused remote schedule executed')"
-        if paused
-        else caller_script,
-        timeout_seconds=70,
-        next_launch_at=_DUE,
-        enabled=True,
-        run_at=_DUE,
-        cron_expr=None,
-        interval_seconds=None,
-        timezone="UTC",
-        secret_env_vars=(),
-    )
-    state = home / "state"
-    state.mkdir()
-    with write_transaction(state / "node.db", darwin=False, timeout_s=3) as conn:
-        MachineScheduleScope(CLUSTER, node, paused).bind(conn)
-        install_host_schedule_schema(conn)
-        import_host_schedule(conn, definition)
-        seed_host_schedule_reads(
-            conn,
-            machine=node,
-            host_agent_id=None,
-            generation=0,
-            rows=(
-                ScheduleReadSeed(
-                    id=definition.schedule_id,
-                    name=f"fixture-{node}",
-                    description="Remote schedule fixture" if paused else None,
-                    enabled=True,
-                    status="scheduled",
-                    last_error=None,
-                    created_at=_DUE,
-                    updated_at=_DUE,
-                    created_by_agent_id=None,
-                    next_launch_at=_DUE,
-                ),
-            ),
-        )
-    return definition
 
 
 def _install_agent(
@@ -117,7 +61,6 @@ def _install_agent(
         authority = AgentAuthorityStore(CLUSTER, agent, node)
         authority.create_schema(conn)
         authority.observe(conn, trust=verify_document(membership), chain=(link,))
-        seed_host_schedule_reads(conn, machine=node, host_agent_id=alias, generation=0, rows=())
         if node == "air":
             return _install_archived_directory(conn, directory, alias, link)
     return {
@@ -193,8 +136,6 @@ def _configure(
     parent: Path,
     node: str,
     ports: dict[str, tuple[int, int]],
-    *,
-    caller_script: str = "pass",
 ) -> tuple[Path, Path]:
     home = parent / node
     home.mkdir()
@@ -222,7 +163,7 @@ def _configure(
     )
     cut = "a" * 64
     aliases = legacy_alias_payload(CLUSTER, cut, [(42, AGENT), (43, OTHER_AGENT)])
-    definition = _seed_machine(home, node, paused=paused, caller_script=caller_script)
+    (home / "state").mkdir()
     directory = _install_agent(home, node, agent, 43 if paused else 42, own, membership)
     profile: dict[str, object] = {
         "node": node,
@@ -242,7 +183,7 @@ def _configure(
         "cluster_read": {
             "expected_nodes": sorted(ports),
             "machine_paused": paused,
-            "machine_readers": {} if paused else {str(_CALLER): ["agents", "schedules"]},
+            "machine_readers": {},
         },
         "legacy_aliases": {
             "source_sha256": cut,
@@ -262,26 +203,9 @@ def _configure(
         ],
         "routes": [{"agent": str(other), "placement": [_signed(remote)]}],
     }
-    return home, _write_profile(home, work, profile, definition, paused=paused)
-
-
-def _write_profile(
-    home: Path,
-    work: Path,
-    profile: dict[str, object],
-    definition: HostScheduleDefinition,
-    *,
-    paused: bool,
-) -> Path:
-    if not paused:
-        profile["machine_schedules"] = {
-            "workspace": str(work),
-            "node_key_file": str(home / "node-key"),
-            "script_digests": {str(definition.schedule_id): definition.script_digest},
-        }
     config = home / "node.json"
     _ = config.write_text(json.dumps(profile))
-    return config
+    return home, config
 
 
 def test_directory_only_profile_stays_outside_execution_and_history(tmp_path: Path) -> None:
@@ -292,7 +216,6 @@ def test_directory_only_profile_stays_outside_execution_and_history(tmp_path: Pa
     assert agent.directory_only and not agent.activate and profile.history_receipts() == {}
     for forbidden in (
         {"activate": True},
-        {"enable_schedules": True},
         {"migration_references_sha256": "1" * 64},
     ):
         with pytest.raises(ValidationError, match="directory-only Agents cannot"):

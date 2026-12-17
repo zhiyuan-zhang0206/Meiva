@@ -2,6 +2,7 @@
 "test_birth.py" = ["birth_fixture.py", "registry_fixture.py"]
 "registry_fixture.py" = ["birth_fixture.py"]
 "test_cancel.py" = ["host_fixture.py"]
+"test_schedule_import.py" = ["host_fixture.py"]
 "test_host_json_read_only.py" = ["_host_main_imports.py", "birth_fixture.py", "registry_fixture.py"]
 "test_host_registry.py" = ["birth_fixture.py", "registry_fixture.py"]
 "test_host_registry_boot.py" = ["birth_fixture.py", "registry_fixture.py"]

@@ -1,8 +1,9 @@
-exports = ["decisions.py", "memory.py", "sdk_routes.py", "service.py"]
+exports = ["decisions.py", "memory.py", "schedule_engine.py", "sdk_routes.py", "service.py", "tests"]
 
 [uses]
+"schedule_rows.py" = ["decisions.py"]
 "sdk_routes.py" = ["decisions.py", "reads.py", "service.py"]
-"service.py" = ["decisions.py", "memory.py", "reads.py"]
+"service.py" = ["decisions.py", "memory.py", "reads.py", "schedule_rows.py"]
 "tests" = ["decisions.py", "memory.py", "reads.py", "sdk_routes.py", "service.py"]
 
 [purity]

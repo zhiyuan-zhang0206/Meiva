@@ -10,7 +10,7 @@ import pytest
 from base.agents.incarnation.host_capability_wire import CreateSchedule, MemoryHit
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.decisions import (
     ScheduleSpec,
-    schedule_machine,
+    require_local_machine,
     schedule_spec,
     schedule_target,
     sdk_schedule_row,
@@ -44,10 +44,11 @@ def test_the_target_defaults_to_the_creator_and_machine_to_the_local_node() -> N
     assert schedule_target(spec, _A) == str(_A)
     with pytest.raises(ValueError, match="target_agent is required"):
         _ = schedule_target(spec, None)
-    assert schedule_machine(spec, "mini") == "mini"
+    require_local_machine(spec, "mini")
     named = ScheduleSpec(name="n", trigger_kind="every", message="m", target=7, machine=" air ")
     assert schedule_target(named, None) == 7
-    assert schedule_machine(named, "mini") == "air"
+    with pytest.raises(ValueError, match="this host is mini"):
+        require_local_machine(named, "mini")
 
 
 def test_unknown_trigger_kinds_fail_fast() -> None:

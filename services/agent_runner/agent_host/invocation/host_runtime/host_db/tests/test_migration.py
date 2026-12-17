@@ -30,8 +30,8 @@ EXPECTED_WAVE6_TABLES = frozenset(
         "local_usage_hourly",
         "peer_usage_hourly_cache",
         "subscription_balances",
-        "cluster_schedules",
-        "cluster_schedule_runs",
+        "schedules",
+        "schedule_runs",
         "operator_attention_spans",
         "operator_settings",
     }
@@ -247,7 +247,7 @@ def test_v9_to_v10_migrates_owner_number_tables_and_schedule_generations(tmp_pat
     db_path = state_dir / "host.db"
     _seed_v9_host_db(db_path)
 
-    assert HOST_SCHEMA_VERSION == 13
+    assert HOST_SCHEMA_VERSION == 14
     _ = ensure_host_db(state_dir, applied_at="2026-12-15T12:00:00Z")
     _ = ensure_host_db(state_dir, applied_at="2026-12-15T12:05:00Z")
 

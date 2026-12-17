@@ -1001,9 +1001,6 @@ root = "services/desktop/tests"
 [[tool.pyright.executionEnvironments]]
 root = "services/desktop/win_helper/tests"
 
-[[tool.pyright.executionEnvironments]]
-root = "services/wake/schedule_manager/tests"
-
 # END GENERATED pyright tests environments
 
 # Directory entries that raise reportAny / reportExplicitAny to "error" once a directory's count is
@@ -1191,11 +1188,6 @@ reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
 root = "services/desktop"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/wake"
 reportAny = "error"
 reportExplicitAny = "error"
 

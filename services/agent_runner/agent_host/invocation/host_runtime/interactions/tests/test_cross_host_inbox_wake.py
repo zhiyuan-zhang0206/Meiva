@@ -29,6 +29,9 @@ from base.cluster.authority.peer_contract.trust import body_digest
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
+    recorded_schedule_engine,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
     HostSyncClient,
     PeerSyncTarget,
@@ -113,6 +116,10 @@ def _make_bridge(
     )
     bridge = HostExternalMcpBridge(
         host_db_path=ensure_host_db(root / "state"),
+        schedule_engine=recorded_schedule_engine(
+            ensure_host_db(root / "state"), root / "state", lambda: now
+        ),
+        default_timezone="UTC",
         local_node=node,
         darwin=False,
         clock=lambda: now,
