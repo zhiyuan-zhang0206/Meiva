@@ -13,6 +13,7 @@ mod command_names;
 mod commands;
 #[cfg(desktop)]
 mod desktop;
+mod endpoint_candidates;
 mod external;
 #[cfg(target_os = "macos")]
 mod macos_notify;

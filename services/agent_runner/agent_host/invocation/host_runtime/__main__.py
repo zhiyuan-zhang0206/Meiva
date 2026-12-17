@@ -211,6 +211,7 @@ def _browser_listener(
     home: Path,
     fallback_token_digest: str,
     commit_sha: str | None = None,
+    web_upstream_port: int | None = None,
 ) -> BrowserListenerConfig | None:
     if args.browser_port is None:
         return None
@@ -240,6 +241,7 @@ def _browser_listener(
         tls_cert_file=args.browser_tls_cert_file,
         tls_key_file=args.browser_tls_key_file,
         commit_sha=commit_sha,
+        web_upstream_port=web_upstream_port,
     )
 
 
@@ -362,7 +364,11 @@ def main() -> None:
         _reap_stale_deploys(home=home, user_home=user_home, node=config.node, uid=os.geteuid())
         token_digest = digest_local_token(read_local_token(config.local_token_file, home=home))
         browser = _browser_listener(
-            args, home=home, fallback_token_digest=token_digest, commit_sha=image.sha
+            args,
+            home=home,
+            fallback_token_digest=token_digest,
+            commit_sha=image.sha,
+            web_upstream_port=config.web_upstream_port,
         )
         environment = _harness_environment(
             config, user_home, os.environ, projection if managed else None

@@ -14,11 +14,12 @@
 // work that never reached the desktop.
 //
 // It serves a line-delimited JSON request/response protocol over a Unix socket,
-// mirroring the shared-daemon pattern used elsewhere in the system. Calls are
-// served serially (one connection fully handled before the next is accepted):
+// mirroring the shared-daemon pattern used elsewhere in the system. Automation
+// calls are served serially:
 // the work is GUI automation against a single desktop, which is inherently
-// serial. Child spawning, keeper callbacks and SIGCHLD handling also run on
-// dispatch queues; their shared native ownership is guarded separately below.
+// serial on the main thread; root keeper calls (root_seed/root_status/root_stop) are answered on
+// their connection's thread so a long automation call never blocks them. Child spawning, keeper
+// callbacks and SIGCHLD handling also run on dispatch queues; their shared native ownership is guarded separately below.
 //
 //   Request:  {"id": 1, "method": "ping"}
 //             {"id": 2, "method": "screencapture_region", "x":0,"y":0,"w":800,"h":600,"path":"/tmp/x.png"}
@@ -1941,6 +1942,7 @@ private enum RootKeeperTiming {
     static let maxBackoffS = 40.0
     static let stableAfterS = 10.0
     static let conflictPollS = 5.0
+    static let adoptedPollS = 1.0
     /// Consecutive unstable failures (exits before `stableAfterS`, or failed spawns)
     /// after which the keeper stops restarting root and rests in `exited`.
     static let maxConsecutiveFailures = 3
@@ -2137,6 +2139,102 @@ func requestHelperShutdown(runDir: String) throws -> [String: Any] {
     }
 }
 
+/// A live process pinned by more than its PID: PIDs are reused, a start time plus an
+/// executable path are not (within one boot). Used to re-adopt a root that outlived
+/// its helper without ever signalling a stranger.
+struct ProcessIdentity: Codable, Equatable {
+    var pid: Int32
+    var startSec: Int
+    var startUsec: Int
+    var executable: String
+}
+
+struct ProcessProbe {
+    var identity: ProcessIdentity
+    var uid: uid_t
+    var ppid: pid_t
+}
+
+func probeProcess(_ pid: pid_t) -> ProcessProbe? {
+    guard pid > 0 else { return nil }
+    var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+    var info = kinfo_proc()
+    var size = MemoryLayout<kinfo_proc>.stride
+    guard sysctl(&mib, UInt32(mib.count), &info, &size, nil, 0) == 0, size > 0,
+          info.kp_proc.p_pid == pid else { return nil }
+    var buffer = [CChar](repeating: 0, count: 4096)
+    let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+    guard length > 0 else { return nil }
+    let start = info.kp_proc.p_un.__p_starttime
+    return ProcessProbe(
+        identity: ProcessIdentity(
+            pid: pid,
+            startSec: Int(start.tv_sec),
+            startUsec: Int(start.tv_usec),
+            executable: String(cString: buffer)
+        ),
+        uid: info.kp_eproc.e_ucred.cr_uid,
+        ppid: info.kp_eproc.e_ppid
+    )
+}
+
+/// Whether `pid` is still exactly the process `identity` describes, owned by us.
+func processMatches(_ identity: ProcessIdentity) -> Bool {
+    guard let probe = probeProcess(identity.pid) else { return false }
+    return probe.identity == identity && probe.uid == geteuid()
+}
+
+/// Whether `pid` descends from `ancestor` (bounded walk through parent links).
+func isDescendant(_ pid: pid_t, of ancestor: pid_t) -> Bool {
+    var current = pid
+    for _ in 0 ..< 32 {
+        guard let probe = probeProcess(current), probe.ppid > 1 else { return false }
+        if probe.ppid == ancestor { return true }
+        current = probe.ppid
+    }
+    return false
+}
+
+/// The custody record of the root the keeper spawned, persisted beside the lock so
+/// a restarted helper can recognise the orphan it left running. It never grants
+/// authority by itself: adoption re-verifies the live process against it.
+enum RootCustodyRecord {
+    static func path(_ runDir: String) -> String {
+        (runDir as NSString).appendingPathComponent("root-child.json")
+    }
+
+    static func store(_ identity: ProcessIdentity, runDir: String) {
+        guard let data = try? JSONEncoder().encode(identity) else { return }
+        try? data.write(to: URL(fileURLWithPath: path(runDir)), options: .atomic)
+    }
+
+    static func load(runDir: String) -> ProcessIdentity? {
+        guard let data = FileManager.default.contents(atPath: path(runDir)) else { return nil }
+        return try? JSONDecoder().decode(ProcessIdentity.self, from: data)
+    }
+
+    static func clear(runDir: String) {
+        unlink(path(runDir))
+    }
+
+    /// The live process that may be adopted given the lock holder `lockPID`, or nil.
+    /// Same uid and unchanged start time and executable are mandatory. The holder is
+    /// either the recorded root, a descendant of it (the root's own worker holding the
+    /// lock), or - once the recorded root is gone - a same-executable process started
+    /// after it.
+    static func adoptable(runDir: String, lockPID: pid_t?) -> ProcessIdentity? {
+        guard let record = load(runDir: runDir) else { return nil }
+        let recordLive = processMatches(record)
+        guard let lockPID else { return recordLive ? record : nil }
+        if lockPID == record.pid { return recordLive ? record : nil }
+        guard let holder = probeProcess(lockPID), holder.uid == geteuid() else { return nil }
+        if recordLive { return isDescendant(lockPID, of: record.pid) ? record : nil }
+        let startedAfter = (holder.identity.startSec, holder.identity.startUsec)
+            >= (record.startSec, record.startUsec)
+        return holder.identity.executable == record.executable && startedAfter ? holder.identity : nil
+    }
+}
+
 /// Owns the life of one meiva-root process: seed it, keep it alive, and never
 /// let it fight another instance for the same run dir.
 ///
@@ -2175,6 +2273,9 @@ final class RootKeeper {
     private var lastExit: [String: Any]?
     private var conflictPID: pid_t?
     private var conflictSince: Date?
+    // Set while the root is an adopted orphan (not our child): liveness is polled,
+    // not waitpid-reaped, and every signal re-verifies this identity first.
+    private var adoptedIdentity: ProcessIdentity?
 
     // MARK: Wire surface
 
@@ -2236,6 +2337,7 @@ final class RootKeeper {
     func status() -> [String: Any] {
         lock.lock()
         defer { lock.unlock() }
+        if childPID == nil, state == "conflict" { _ = adoptOrphanLocked() }
         return statusLocked()
     }
 
@@ -2251,6 +2353,8 @@ final class RootKeeper {
     func requestStop() throws -> [String: Any] {
         lock.lock()
         defer { lock.unlock() }
+        if childPID == nil, state == "conflict" { _ = adoptOrphanLocked() }
+        if adoptedIdentity != nil { reapExitedChildLocked() }
         let child = childPID
         let inConflict = state == "conflict"
         if child == nil, inConflict {
@@ -2275,8 +2379,16 @@ final class RootKeeper {
     func reapExitedChildLocked() {
         guard let pid = childPID else { return }
         var exitStatus: Int32 = 0
-        guard waitpid(pid, &exitStatus, WNOHANG) == pid else { return }
+        let adopted = adoptedIdentity
+        if let adopted {
+            // Not our child: no SIGCHLD, no waitpid. Gone means the identity no longer matches.
+            guard !processMatches(adopted) else { return }
+        } else {
+            guard waitpid(pid, &exitStatus, WNOHANG) == pid else { return }
+        }
         childPID = nil
+        adoptedIdentity = nil
+        if let seed { RootCustodyRecord.clear(runDir: seed.runDir) }
         let startedAt = childStartedAt
         childStartedAt = nil
         let requested = stopRequested || state == "stopping"
@@ -2286,7 +2398,9 @@ final class RootKeeper {
             rootKeeperLog("root stopped by request")
             return
         }
-        let exit = Self.describeExit(exitStatus)
+        let exit = adopted == nil
+            ? Self.describeExit(exitStatus)
+            : ["kind": "lost", "at": Date().timeIntervalSince1970] as [String: Any]
         lastExit = exit
         let uptime = startedAt.map { Date().timeIntervalSince($0) } ?? 0
         if uptime >= RootKeeperTiming.stableAfterS {
@@ -2327,6 +2441,10 @@ final class RootKeeper {
         switch probeRootDirLock(runDir: seed.runDir) {
         case .held(let pid):
             lock.lock()
+            if adoptOrphanLocked(lockPID: pid) {
+                lock.unlock()
+                return
+            }
             state = "conflict"
             conflictPID = pid
             conflictSince = Date()
@@ -2380,10 +2498,14 @@ final class RootKeeper {
             )
             childPID = pid
             childStartedAt = Date()
+            adoptedIdentity = nil
             state = "running"
             nextRestartAt = nil
             conflictPID = nil
             conflictSince = nil
+            if let identity = probeProcess(pid)?.identity {
+                RootCustodyRecord.store(identity, runDir: seed.runDir)
+            }
             lock.unlock()
             rootKeeperLog("meiva-root started (pid \(pid))")
         } catch {
@@ -2394,6 +2516,49 @@ final class RootKeeper {
             } else {
                 scheduleSpawnRetry(reason: "\(error)")
             }
+        }
+    }
+
+    /// Idempotently claim a root this keeper spawned in a previous helper life and
+    /// that still holds the run dir's lock. Caller holds `lock`. Returns whether the
+    /// keeper now owns a running root. Foreign holders (no matching custody record,
+    /// other uid, changed start time or executable) are left in `conflict`.
+    private func adoptOrphanLocked(lockPID knownLockPID: pid_t?? = nil) -> Bool {
+        guard childPID == nil, let seed, !helperStopping, state != "stopping" else {
+            return childPID != nil
+        }
+        let holder: pid_t?
+        if let knownLockPID {
+            holder = knownLockPID
+        } else {
+            guard case .held(let pid) = probeRootDirLock(runDir: seed.runDir) else { return false }
+            holder = pid
+        }
+        guard let identity = RootCustodyRecord.adoptable(runDir: seed.runDir, lockPID: holder) else {
+            return false
+        }
+        RootCustodyRecord.store(identity, runDir: seed.runDir)
+        childPID = identity.pid
+        childStartedAt = Date()
+        adoptedIdentity = identity
+        state = "running"
+        nextRestartAt = nil
+        conflictPID = nil
+        conflictSince = nil
+        rootKeeperLog("re-adopted live meiva-root (pid \(identity.pid)) after helper restart")
+        scheduleAdoptedWatch()
+        return true
+    }
+
+    /// An adopted root is not our child, so nothing signals its exit: poll its identity.
+    private func scheduleAdoptedWatch() {
+        queue.asyncAfter(deadline: .now() + RootKeeperTiming.adoptedPollS) { [weak self] in
+            guard let self else { return }
+            withChildOwnership { self.reapExitedChildLocked() }
+            self.lock.lock()
+            let watching = self.adoptedIdentity != nil
+            self.lock.unlock()
+            if watching { self.scheduleAdoptedWatch() }
         }
     }
 
@@ -2430,6 +2595,10 @@ final class RootKeeper {
     private func pollConflict() {
         lock.lock()
         guard state == "conflict", let seed = self.seed else {
+            lock.unlock()
+            return
+        }
+        if adoptOrphanLocked() {
             lock.unlock()
             return
         }
@@ -3463,6 +3632,59 @@ func serve() {
     rootKeeper.startIfConfigured()
     FileHandle.standardError.write(Data("MeivaPermissionsHelper: listening on \(path)\n".utf8))
 
+    // Accepting and connection IO run off the main thread so one slow command can never
+    // starve root_status; the main thread only executes automation work, one item at a time.
+    let acceptor = Thread { acceptLoop(listenFD: fd, path: path) }
+    acceptor.name = "meiva.permissions-helper.accept"
+    acceptor.start()
+    automationQueue.runForever()
+}
+
+/// Wire methods that touch only the root keeper's own lock domain. They are answered on
+/// the connection's thread; everything else is desktop automation (AppKit, AX, capture)
+/// and keeps its single-threaded, one-at-a-time execution on the main thread.
+let lightweightMethods: Set<String> = ["root_seed", "root_status", "root_stop"]
+
+final class AutomationQueue {
+    private let signal = DispatchSemaphore(value: 0)
+    private let guardLock = NSLock()
+    private var pending: [() -> Void] = []
+
+    /// Run `work` on the main thread and wait for its result.
+    func run(_ work: @escaping () -> [String: Any]) -> [String: Any] {
+        let done = DispatchSemaphore(value: 0)
+        var result: [String: Any] = [:]
+        guardLock.lock()
+        pending.append {
+            result = work()
+            done.signal()
+        }
+        guardLock.unlock()
+        signal.signal()
+        done.wait()
+        return result
+    }
+
+    func runForever() -> Never {
+        while true {
+            signal.wait()
+            guardLock.lock()
+            let item = pending.removeFirst()
+            guardLock.unlock()
+            item()
+        }
+    }
+}
+
+let automationQueue = AutomationQueue()
+
+func dispatchRouted(_ req: [String: Any]) -> [String: Any] {
+    let method = req["method"] as? String ?? ""
+    if lightweightMethods.contains(method) { return dispatch(req) }
+    return automationQueue.run { dispatch(req) }
+}
+
+func acceptLoop(listenFD fd: Int32, path: String) {
     while true {
         let conn = accept(fd, nil, nil)
         if conn < 0 {
@@ -3481,22 +3703,28 @@ func serve() {
             close(conn)
             continue
         }
-        while let line = readLine(conn) {
-            let req = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any]
-            if let req = req {
-                writeJSONLine(conn, dispatch(req))
-                if withChildOwnership({ helperStopping }) {
-                    close(conn)
-                    close(fd)
-                    unlink(path)
-                    exit(0)
-                }
-            } else {
-                writeJSONLine(conn, ["id": NSNull(), "ok": false, "error": "JSON parse error"])
-            }
-        }
-        close(conn)
+        let handler = Thread { serveConnection(conn, listenFD: fd, path: path) }
+        handler.name = "meiva.permissions-helper.conn"
+        handler.start()
     }
+}
+
+func serveConnection(_ conn: Int32, listenFD fd: Int32, path: String) {
+    while let line = readLine(conn) {
+        let req = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any]
+        if let req = req {
+            writeJSONLine(conn, dispatchRouted(req))
+            if withChildOwnership({ helperStopping }) {
+                close(conn)
+                close(fd)
+                unlink(path)
+                exit(0)
+            }
+        } else {
+            writeJSONLine(conn, ["id": NSNull(), "ok": false, "error": "JSON parse error"])
+        }
+    }
+    close(conn)
 }
 
 serve()
