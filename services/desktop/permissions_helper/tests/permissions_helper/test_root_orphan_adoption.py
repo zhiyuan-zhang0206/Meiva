@@ -114,8 +114,7 @@ try? FileManager.default.removeItem(atPath: runDir)
 @pytest.fixture(scope="module")
 def custody_binary(tmp_path_factory: pytest.TempPathFactory) -> Path:
     swiftc = shutil.which("swiftc")
-    if swiftc is None:
-        pytest.skip("swiftc is unavailable")
+    assert swiftc is not None, "the darwin lane carries the Swift toolchain"
     work = tmp_path_factory.mktemp("root-orphan-adoption")
     (work / "custody.swift").write_text("import Darwin\nimport Foundation\n" + _custody_source())
     (work / "main.swift").write_text(_HARNESS)
