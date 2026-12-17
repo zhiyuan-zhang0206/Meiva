@@ -4,7 +4,7 @@ def launched_imports_share_boot() -> None:
     import os
 
     os.environ["MEIVA_AGENT_ID"] = "7123"
-    os.environ["MEIVA_TIMEZONE"] = "UTC"
+    os.environ["TZ"] = "UTC"
     import meiva
     from base.agents.context import MeivaContext
     from base.agents.context.clients import ClientSet
@@ -20,14 +20,11 @@ def launched_imports_share_boot() -> None:
             assert clients._made == {}
 
     # meiva:note
-    # This proves the launched SDK retains its original configuration delivery across later
+    # This proves the launched SDK retains the clock of its launch environment across later
     # imports. It observes the real environment snapshot, not the number of internal method calls.
     def _assert_captured_timezone(context: MeivaContext, installation: Installation) -> None:
-        from meiva.sdk_surface.settings import config_authority
-
         assert context.catalog is installation.catalog
         assert installation.clock is not None
-        assert config_authority().service_field_value("timezone") == "UTC"
         assert installation.clock.authoritative_timezone == "UTC"
         assert context.require_clock().authoritative_timezone == "UTC"
 
@@ -36,9 +33,9 @@ def launched_imports_share_boot() -> None:
     assert installation is not None
     _assert_captured_timezone(context, installation)
     # meiva:note
-    # A new configuration read would fail validation; subsequent imports must use the original
-    # valid delivery. The entry does not rewrite or filter this nonempty invalid sentinel.
-    os.environ["MEIVA_TIMEZONE"] = "invalid-timezone-after-sdk-boot"
+    # A new clock read would fail on this zone; subsequent imports must use the original clock.
+    # The entry does not rewrite or filter this nonempty invalid sentinel.
+    os.environ["TZ"] = "invalid-timezone-after-sdk-boot"
     search = meiva.memory.search
 
     assert "label" in inspect.signature(spawn).parameters
@@ -54,7 +51,7 @@ def launched_imports_share_boot() -> None:
     assert installed() is installation
     assert meiva.agents.spawn is spawn
     _assert_captured_timezone(context, installation)
-    os.environ["MEIVA_TIMEZONE"] = "UTC"
+    os.environ["TZ"] = "UTC"
 
 
 launched_imports_share_boot()

@@ -39,8 +39,9 @@ def cluster_timezone() -> str:
 # meiva:note
 # `image` is the commit the process loaded and `home` is the home the script's entry resolved.
 # Both are the caller's values: the entry reads neither from the checkout it happens to sit in.
-# `environment` is the launch environment a caller hands in; without one the entry boots its own
-# from `home` (`boot_process_environment`). Every value below reads that one mapping.
+# `environment` is the launch environment a caller hands in; without one the entry reads this
+# process's own environment (what the host launched it with). Every value below reads that one
+# mapping; no `.env` is read.
 @contextmanager
 def fresh_schedule_entry(
     *,
@@ -48,11 +49,11 @@ def fresh_schedule_entry(
     home: Path,
     environment: dict[str, str] | None = None,
 ) -> Generator[ScheduleInputs]:
+    import os
+
     import meiva
 
-    from base.host.env.boot_actions import boot_process_environment
-
-    process_env = dict(environment) if environment is not None else boot_process_environment(home)
+    process_env = dict(environment) if environment is not None else dict(os.environ)
     machine = launched_machine(process_env)
     clock = launched_clock(process_env)
     prior = getattr(meiva, "context", None)

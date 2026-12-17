@@ -9,9 +9,9 @@ from base.clock.tests.fakes import system_clock
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.config import ConfigBoot
 from base.config.tests.configuration import snapshot_process_config
-from meiva.boot import derived_clients
 from meiva.mcps import McpClients
 from meiva.sdk_surface import process_context
+from meiva.tests.fixtures.config_clients import derived_clients
 
 
 # meiva:note

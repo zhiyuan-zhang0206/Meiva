@@ -10,7 +10,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol
 
-from base.config.service_read import ConfigAuthority
 from base.host.env.agent_slices import AgentSlices
 
 
@@ -45,19 +44,6 @@ def to_user_limits(fields: ToUserLimitFields) -> ToUserLimits:
         chain_depth=fields.max_chain_depth,
         resource_bytes=fields.max_resource_bytes,
         open_range_bytes=fields.max_open_range_bytes,
-    )
-
-
-# meiva:note
-# The caps an ops root derives from its read model: the complete model, not this process's
-# profile, so the listener applies the same bounds the agent's own reader would.
-def to_user_limits_from_read_model(model: ConfigAuthority) -> ToUserLimits:
-    return ToUserLimits(
-        document_bytes=model.service_field_value("max_document_bytes"),
-        references=model.service_field_value("max_references"),
-        chain_depth=model.service_field_value("max_chain_depth"),
-        resource_bytes=model.service_field_value("max_resource_bytes"),
-        open_range_bytes=model.service_field_value("max_open_range_bytes"),
     )
 
 

@@ -51,24 +51,3 @@ def test_explicit_config_authority_import_stays_lite(tmp_path: Path) -> None:
         "base.config.profiles",
         "base.config.service_read",
     ]
-
-
-def test_sdk_root_complete_read_keeps_first_use_environment_and_fixed_file(tmp_path: Path) -> None:
-    home, later_home = tmp_path / "root-home", tmp_path / "later-home"
-    home.mkdir()
-    later_home.mkdir()
-    path = home / ".env"
-    path.write_text(
-        "MEIVA_MACHINE_SERVE_GATEWAY=true\n"
-        "MEIVA_DB_URL=postgresql://test:test@127.0.0.1:1/test\n"
-        "MEIVA_REDIS_URL=redis://127.0.0.1:1/0\n"
-        "MEIVA_TRACE_ENABLED=false\n"
-    )
-    (later_home / ".env").write_text("MEIVA_TRACE_ENABLED=true\n")
-    result = _probe("root_complete_read", home, str(later_home), profile="runner")
-    assert result["before"]["mode"] == "lite"
-    assert result["before"]["upgrades"] == 0
-    assert result["first"] == "https://first-use.invalid/"
-    assert result["second"] == result["first"]
-    assert result["path"] == str(path)
-    assert result["trace"] == "false"
