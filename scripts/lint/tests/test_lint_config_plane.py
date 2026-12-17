@@ -12,7 +12,7 @@ import pytest
 
 from scripts.lint import config_plane as _lint
 
-_EMPTY = {kind: {} for kind in _lint.KINDS}
+_EMPTY: dict[str, dict[str, int]] = {kind: {} for kind in _lint.KINDS}
 
 
 def _git(root: Path, *args: str) -> None:
@@ -92,7 +92,7 @@ def test_an_unrecorded_shrink_fails_until_the_baseline_is_rewritten(tmp_path: Pa
     _ = (root / "svc/a.py").write_text("x = 1\n", encoding="utf-8")
     assert _lint.main([], repo_root=root, base_ref="HEAD") == 1
     assert _lint.main(["--write-baseline"], repo_root=root, base_ref="HEAD") == 0
-    recorded = json.loads((root / _lint.BASELINE).read_text(encoding="utf-8"))
+    recorded = _lint._parse_baseline((root / _lint.BASELINE).read_text(encoding="utf-8"), "test")
     assert recorded["base-config-import"] == {}
 
 

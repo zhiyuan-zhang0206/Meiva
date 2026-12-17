@@ -18,6 +18,7 @@ import sys
 from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
+from typing import cast
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
@@ -143,18 +144,26 @@ def measure(repo_root: Path) -> dict[str, dict[str, int]]:
 
 
 def _parse_baseline(text: str, where: str) -> dict[str, dict[str, int]]:
-    raw = json.loads(text)
-    if not isinstance(raw, dict) or set(raw) != set(KINDS):
+    raw = cast("object", json.loads(text))
+    table = cast("dict[object, object]", raw) if isinstance(raw, dict) else {}
+    if set(table) != set(KINDS):
         raise ValueError(f"{where}: the baseline must name exactly the kinds {list(KINDS)}")
     parsed: dict[str, dict[str, int]] = {}
     for kind in KINDS:
-        sites = raw[kind]
-        if not isinstance(sites, dict) or not all(
-            isinstance(p, str) and isinstance(n, int) and n > 0 for p, n in sites.items()
-        ):
-            raise ValueError(f"{where}: {kind} must map paths to positive counts")
-        parsed[kind] = dict(sites)
+        parsed[kind] = _parse_sites(table[kind], f"{where}: {kind}")
     return parsed
+
+
+def _parse_sites(value: object, where: str) -> dict[str, int]:
+    entries = cast("dict[object, object]", value) if isinstance(value, dict) else None
+    if entries is None:
+        raise ValueError(f"{where} must map paths to positive counts")
+    sites: dict[str, int] = {}
+    for path, count in entries.items():
+        if not isinstance(path, str) or not isinstance(count, int) or count <= 0:
+            raise ValueError(f"{where} must map paths to positive counts")
+        sites[path] = count
+    return sites
 
 
 def _render(measured: dict[str, dict[str, int]]) -> str:
