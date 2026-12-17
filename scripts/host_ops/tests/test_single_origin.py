@@ -93,18 +93,11 @@ def _install(tmp_path: Path) -> tuple[Path, bytes, bytes]:
     return agents, host, web
 
 
-class _LocalOps(Ops):
+def _local_ops(target: FleetHostTarget, home: Path, fake: Path) -> Ops:
     """Runs the generated scripts for real, under a fake PATH and a temp user home."""
 
-    def __init__(self, target: FleetHostTarget, home: Path, fake: Path) -> None:
-        super().__init__(target)
-        self.home, self.fake = home, fake
-
-    def user_home(self) -> str:
-        return str(self.home)
-
-    def sh(self, script: str, stdin: bytes = b"") -> tuple[int, bytes]:
-        env = {**os.environ, "PATH": f"{self.fake}:{os.environ['PATH']}"}
+    def run(script: str, stdin: bytes) -> tuple[int, bytes]:
+        env = {**os.environ, "PATH": f"{fake}:{os.environ['PATH']}"}
         done = subprocess.run(  # noqa: S603
             ["sh", "-c", script],
             input=stdin,
@@ -113,6 +106,8 @@ class _LocalOps(Ops):
             check=False,
         )
         return done.returncode, done.stdout
+
+    return Ops(target, runner=run, home=str(home))
 
 
 def _fake_tools(
@@ -157,7 +152,7 @@ def test_set_flag_replaces_or_appends_only_the_named_flag() -> None:
 def test_plan_edits_ports_in_place_and_keeps_everything_else(tmp_path: Path) -> None:
     _agents, _host, _web = _install(tmp_path)
     target = _target(tmp_path)
-    plan = plan_target(_LocalOps(target, tmp_path, tmp_path), target)
+    plan = plan_target(_local_ops(target, tmp_path, tmp_path), target)
     host = plistlib.loads(plan.host_plist)  # pyright: ignore[reportAny]
     web = plistlib.loads(plan.web_plist)  # pyright: ignore[reportAny]
     assert host["ProgramArguments"] == [
@@ -192,17 +187,17 @@ def test_plan_edits_ports_in_place_and_keeps_everything_else(tmp_path: Path) -> 
 def test_plan_is_idempotent_on_an_already_switched_host(tmp_path: Path) -> None:
     agents, _host, _web = _install(tmp_path)
     target = _target(tmp_path, cloudflared=False)
-    first = plan_target(_LocalOps(target, tmp_path, tmp_path), target)
+    first = plan_target(_local_ops(target, tmp_path, tmp_path), target)
     _ = (agents / f"{_HOST}.plist").write_bytes(first.host_plist)
     _ = (agents / f"{_WEB}.plist").write_bytes(first.web_plist)
-    again = plan_target(_LocalOps(target, tmp_path, tmp_path), target)
+    again = plan_target(_local_ops(target, tmp_path, tmp_path), target)
     assert again.changes == ()
     assert again.host_plist == first.host_plist
 
 
 def test_plan_refuses_unsafe_or_incomplete_targets(tmp_path: Path) -> None:
     _ = _install(tmp_path)
-    ops = _LocalOps(_target(tmp_path), tmp_path, tmp_path)
+    ops = _local_ops(_target(tmp_path), tmp_path, tmp_path)
     for bad in (
         dataclasses.replace(_target(tmp_path), web_port=18280),
         dataclasses.replace(_target(tmp_path), web_label=None),
@@ -283,7 +278,7 @@ def _run(
     agents, _host, _web = _install(tmp_path)
     target = _target(tmp_path, retire=retire)
     fake, log = _fake_tools(tmp_path, healthy=healthy, foreign_cloudflared=foreign)
-    ops = _LocalOps(target, tmp_path, fake)
+    ops = _local_ops(target, tmp_path, fake)
     plan = plan_target(ops, target)
     return apply_target(ops, target, plan, phase=phase, rid="r1"), agents, log
 

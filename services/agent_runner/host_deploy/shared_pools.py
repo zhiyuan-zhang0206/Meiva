@@ -114,7 +114,7 @@ def ensure_shared_venv(
     return hit
 
 
-def _web_env(
+def web_env(
     *,
     pnpm_bin: Path | str,
     node_bin: Path | None,
@@ -178,7 +178,7 @@ def ensure_shared_node_modules(
         cmd = [str(pnpm_bin), "install", "--frozen-lockfile", "--prefer-offline"]
         if pnpm_store_path is not None:
             cmd.extend(["--store-dir", str(pnpm_store_path)])
-        env = _web_env(
+        env = web_env(
             pnpm_bin=pnpm_bin,
             node_bin=node_bin,
             extra_path=extra_path,
@@ -249,7 +249,7 @@ def ensure_web_build(
         _clone_tree(pooled, web / ".next", run)
         _rewrite_server_paths(web / ".next", web)
     else:
-        env = _web_env(
+        env = web_env(
             pnpm_bin=pnpm_bin,
             node_bin=node_bin,
             extra_path=extra_path,
