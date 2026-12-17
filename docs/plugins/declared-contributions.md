@@ -17,8 +17,9 @@ frozen declaration.
   `~/.meiva/configs/<plugin>/config.json`, schema drift points at `meiva plugins update`.
 - `flags`, also declared by the pure config face: non-sensitive `<domain>.<field>` Core dependencies.
   Config-face admission and SDK installation validate every key. A service reads a dependency through
-  `read_declared_flag(key, contributions.flags)` using that declaration directly; there is no separate
-  flag registry. Unknown or sensitive keys, undeclared reads and unavailable process domains fail.
+  `read_declared_flag(key, contributions.flags, read_field)` using that declaration directly, with the field reader its
+  root builds from the environment it holds (`environment_field_reader`); there is no separate flag registry. Unknown or
+  sensitive keys and undeclared reads fail.
 
 `base/packages/plugins/loading/registry.py:build_registry()` calls `contribute()` on every enabled plugin's loaded face, in plugin name
 order, and returns an `ExtensionRegistry` — plugin name beside its contributions, so attribution is the entry,

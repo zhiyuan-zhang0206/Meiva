@@ -15,11 +15,11 @@ break unrelated chat. The pure `expand_command` function retains the same
 text rule for callers that already hold a catalog. Command discovery remains
 live: caching it would hide installations and file edits from a running process.
 
-The enabled setting is profile-aware. Agent processes read the agent config
-domain. Gateway processes do not construct that domain, so the guarded fallback
-reads `MEIVA_COMMANDS_ENABLED` from the cluster `.env` file and defaults to enabled
-when absent. That profile fallback is existing behavior; the lazy-boundary tests
-exercise the agent-domain setting, not a full gateway startup.
+The enabled setting is read from the environment the catalog's root hands in
+(`CommandCatalog.system(..., environ=...)`) layered over the cluster `.env` file
+(read live, process environment wins), through the `agent.commands_enabled` field
+reader; it defaults to enabled when neither names `MEIVA_COMMANDS_ENABLED`. An
+unparsable value fails rather than defaulting.
 
 ## Discovery and names
 
