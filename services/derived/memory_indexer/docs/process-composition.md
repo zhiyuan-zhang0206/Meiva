@@ -5,7 +5,10 @@ The service entry is the explicit launch: every input comes from its flags
 API keys from the process environment. `host_deploy` renders those flags from the
 fleet config (`scripts/host_ops/host_deploy/fleet_services.py`); there is no
 configuration owner and no remote configuration fetch. The pidfile and health port
-come from the flag-built `ServiceEndpoint`.
+come from the flag-built `ServiceEndpoint`. Before running, the entry opens the
+stderr sink and `<home>/logs/memory_indexer.log` and routes stdlib logging into
+them (`start_process_logging`, no event pipeline); memory-search does the same
+with `memory_search.log`.
 
 `run` reads the provider and backend inputs (`MemoryIndexerInputs`) once and passes
 the values down; the watched memory root is a value `main` hands to `run`, resolved

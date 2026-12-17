@@ -11,6 +11,7 @@ import uvicorn
 
 from base.daemon.shutdown import cancel_and_drain, install_graceful_shutdown
 from base.host.exit_codes import hard_exit as _hard_exit
+from base.log.process import start_process_logging
 from base.paths import meiva_home
 from services.derived.memory_indexer.embeddings.factory import get_descriptor
 from services.derived.memory_search.app import build_app
@@ -109,7 +110,8 @@ def _claim_pidfile(config: MemorySearchConfig) -> None:
 
 
 def _main_explicit(config: MemorySearchConfig) -> None:
-    """Explicit CLI launch: claim the pidfile, serve, exit."""
+    """Explicit CLI launch: open the stderr and file log sinks, claim the pidfile, serve, exit."""
+    _ = start_process_logging("memory_search", attach_events=lambda: None, home=config.home)
     _claim_pidfile(config)
     _hard_exit(_serve(config))
 

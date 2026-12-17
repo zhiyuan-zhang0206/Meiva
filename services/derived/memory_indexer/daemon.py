@@ -21,6 +21,7 @@ from base.daemon.health import Liveness, start_health_server, stop_health_server
 from base.daemon.shutdown import run_until_shutdown
 from base.host.exit_codes import hard_exit as _hard_exit
 from base.log import prepare_process_logging
+from base.log.process import start_process_logging
 from base.native_process.loaded_commit import LoadedCommit
 from base.packages.plugin_providers import build_model_catalog
 from base.paths import meiva_home
@@ -589,7 +590,8 @@ def _run_to_exit(
 
 
 def _main_explicit(launch: ExplicitLaunch) -> None:
-    """Explicit CLI launch: run until shutdown, then exit."""
+    """Explicit CLI launch: open the stderr and file log sinks, run until shutdown, then exit."""
+    _ = start_process_logging("memory_indexer", attach_events=lambda: None, home=launch.home)
     code = _run_to_exit(
         launch_run=lambda: run(
             inputs=launch.inputs,

@@ -27,6 +27,7 @@ def _free_port() -> int:
 async def test_storage_boot_serves_the_provider_width_over_a_real_socket(tmp_path: Path) -> None:
     descriptor = factory.get_descriptor("gemini")
     config = MemorySearchConfig(
+        home=tmp_path,
         memory_search_pidfile=tmp_path / "memory-search.pid",
         memory_search_data_dir=tmp_path,
         memory_search_port=_free_port(),
@@ -60,6 +61,7 @@ async def test_storage_boot_serves_the_provider_width_over_a_real_socket(tmp_pat
 
 async def test_storage_boot_rejects_an_unknown_provider_name(tmp_path: Path) -> None:
     config = MemorySearchConfig(
+        home=tmp_path,
         memory_search_pidfile=tmp_path / "memory-search.pid",
         memory_search_data_dir=tmp_path,
         memory_search_port=_free_port(),
