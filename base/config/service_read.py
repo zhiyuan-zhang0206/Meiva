@@ -12,7 +12,7 @@ authority or validating unrelated configuration.
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol, overload
@@ -25,16 +25,13 @@ from base.config.config_registry import (
     domain_model_classes,
     field_alias,
     fields,
-    schema_extra,
 )
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.env.config_lite_table import FIELD_DOMAINS
-from base.host.net.url_secret import url_with_host
 
 __all__ = [
     "ConfigAuthority",
-    "bootstrap_config_values",
     "current_field_values",
 ]
 
@@ -133,7 +130,6 @@ class ConfigAuthority:
         name: Literal[
             "chrome_binary",
             "db_url",
-            "events_channel",
             "llm_override",
             "machine_host",
             "redis_url",
@@ -251,59 +247,8 @@ class ConfigAuthority:
             out.update({name: object_of(getattr, decoded, name) for name in file_values})
         return out
 
-    def bootstrap_config_values(
-        self, *, provider_key_envs: Iterable[str], plugin_cluster_config: str
-    ) -> dict[str, str]:
-        """Fresh authenticated bootstrap packet, with no database credential.
-
-        Raw file values retain their env syntax for recipient-side validation.
-        Provider secrets arrive only through the catalog's declared key names;
-        plugin policy is supplied by the plugin authority's fresh packet.
-        """
-        from pydantic import SecretStr
-
-        from base.config.runtime_config import env_value_text
-        from base.host.env.registry import PLUGIN_CLUSTER_CONFIG_ENV
-
-        aliases = self.read_env_aliases()
-        out: dict[str, str] = {}
-        for name, ref in fields().items():
-            extra = schema_extra(ref.info)
-            if extra.get("scope") not in ("cluster-pinned", "cluster-default"):
-                continue
-            if extra.get("bootstrap", True) is False:
-                continue
-            alias = field_alias(name)
-            if alias in aliases:
-                out[alias] = aliases[alias]
-                continue
-            value = self.service_field_value(name)
-            if value is None:
-                continue
-            if isinstance(value, SecretStr):
-                value = value.get_secret_value()
-            out[alias] = env_value_text(value)
-        out["MEIVA_GATEWAY_OTLP_ENDPOINT"] = self._gateway_otlp_projection(aliases)
-        for key_env in provider_key_envs:
-            if key_env in aliases and key_env not in out:
-                out[key_env] = aliases[key_env]
-        out[PLUGIN_CLUSTER_CONFIG_ENV] = plugin_cluster_config
-        return out
-
     def _reachable_host(self) -> str:
         return self.service_field_value("machine_host").strip() or "localhost"
-
-    def _gateway_otlp_projection(self, aliases: dict[str, str]) -> str:
-        """Project gateway ingress without distributing local listener settings."""
-        port = int(
-            aliases.get(
-                "MEIVA_TELEMETRY_OTLP_PORT", str(self.service_field_value("telemetry_otlp_port"))
-            )
-        )
-        if not 1 <= port <= 65535:
-            raise ValueError("MEIVA_TELEMETRY_OTLP_PORT must be between 1 and 65535")
-        host = aliases.get("MEIVA_MACHINE_HOST") or self._reachable_host()
-        return url_with_host(f"http://localhost:{port}", host)
 
 
 # meiva:note
@@ -323,12 +268,3 @@ def _dump_domain(domain_model: object, domain: str, mode: str) -> dict[str, obje
 def current_field_values(authority: ConfigAuthority) -> dict[str, object]:
     """Read fresh values through the caller's explicit authority."""
     return authority.current_field_values()
-
-
-def bootstrap_config_values(
-    authority: ConfigAuthority, *, provider_key_envs: Iterable[str], plugin_cluster_config: str
-) -> dict[str, str]:
-    """Build a packet using the caller's authority and declared provider keys."""
-    return authority.bootstrap_config_values(
-        provider_key_envs=provider_key_envs, plugin_cluster_config=plugin_cluster_config
-    )

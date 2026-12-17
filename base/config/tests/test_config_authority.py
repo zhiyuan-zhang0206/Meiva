@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import secrets
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -115,39 +114,6 @@ def test_valid_file_values_do_not_read_later_ambient_values(tmp_path: Path) -> N
     path.write_text("MEIVA_OPS_CONCURRENCY=4\n")
 
     assert authority.current_field_values()["ops_concurrency"] == 4
-
-
-def test_bootstrap_distributes_declared_keys_and_credential_free_endpoint(tmp_path: Path) -> None:
-    path = tmp_path / ".env"
-    password = secrets.token_urlsafe(16)
-    path.write_text(
-        f"MEIVA_DB_URL=postgresql://meiva:{password}@127.0.0.1:5433/meiva\n"
-        "DECLARED_API_KEY=provider-secret\nUNDECLARED_API_KEY=unrelated-secret\n"
-        "MEIVA_TELEMETRY_OTLP_PORT=4381\n"
-    )
-    complete = _complete(machine_host="10.0.0.3")
-    authority = ConfigAuthority(runtime=complete, all_domains=complete, env_path=path)
-
-    packet = authority.bootstrap_config_values(
-        provider_key_envs=("DECLARED_API_KEY",), plugin_cluster_config="{}"
-    )
-    assert packet["DECLARED_API_KEY"] == "provider-secret"
-    assert "UNDECLARED_API_KEY" not in packet
-    assert packet["MEIVA_GATEWAY_OTLP_ENDPOINT"] == "http://10.0.0.3:4381"
-    assert password not in "".join(packet.values())
-
-
-def test_bootstrap_preserves_raw_values_for_recipient_validation(tmp_path: Path) -> None:
-    path = tmp_path / ".env"
-    path.write_text(
-        "MEIVA_DB_URL=postgresql://meiva@127.0.0.1:5433/meiva\nMEIVA_TRACE_ENABLED=banana\n"
-    )
-    authority = _authority(path)
-
-    packet = authority.bootstrap_config_values(provider_key_envs=(), plugin_cluster_config="{}")
-    assert packet["MEIVA_TRACE_ENABLED"] == "banana"
-    with pytest.raises(ValidationError):
-        authority.current_field_values()
 
 
 def test_domain_batch_validates_a_joint_file_change(tmp_path: Path) -> None:

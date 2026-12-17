@@ -170,11 +170,6 @@ os.environ["MEIVA_HOME"] = str(TEST_MEIVA_HOME)
 _CI_VENDORED_RUNTIME_ROOT = os.environ.get("CI_VENDORED_RUNTIME_ROOT")
 if _CI_VENDORED_RUNTIME_ROOT:
     (TEST_MEIVA_HOME / "runtime").symlink_to(_CI_VENDORED_RUNTIME_ROOT, target_is_directory=True)
-# Persist the same worker-local channel through settings refresh and child boot.
-# A mutation of settings.data_plane alone is lost when a rollout rebuilds it.
-_TEST_EVENTS_CHANNEL = f"meiva:events:test:{_SESSION_SUFFIX}"
-os.environ["MEIVA_EVENTS_CHANNEL"] = _TEST_EVENTS_CHANNEL
-
 # meiva:link tests/docs/test-fixtures/history-dump-isolation.md
 os.environ["MEIVA_COMPACT_HISTORY_DUMP"] = "false"
 
@@ -400,7 +395,6 @@ for _provider_key_env in _TEST_PROVIDER_KEY_ENVS:
             # the env side sets it before Settings construction, the file side
             # keeps the authority pass on its force branch.
             f"MEIVA_COMPACT_HISTORY_DUMP={os.environ['MEIVA_COMPACT_HISTORY_DUMP']}",
-            f"MEIVA_EVENTS_CHANNEL={_TEST_EVENTS_CHANNEL}",
             f"MEIVA_CLUSTER_SECRET={os.environ['MEIVA_CLUSTER_SECRET']}",
             f"MEIVA_RUNNER_DB_PASSWORD={os.environ['MEIVA_RUNNER_DB_PASSWORD']}",
             f"MEIVA_TRANSPORT_ENCRYPTION={os.environ['MEIVA_TRANSPORT_ENCRYPTION']}",

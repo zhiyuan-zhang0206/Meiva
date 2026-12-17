@@ -222,18 +222,6 @@ def test_bootstrap_fields_derived_from_scope() -> None:
 
 
 @pytest.mark.usefixtures("served_gateway_home")
-def test_bootstrap_distributes_a_behavior_knob(authority: ConfigAuthority) -> None:
-    """A non-default agent-behavior knob is now distributed to agent-runners."""
-    from base import config as cfg
-
-    authority.env_path.write_text("")
-    runtime = cfg.settings.model_copy(deep=True)
-    runtime.sandbox.exec_timeout_seconds = 123.0
-    local_authority = ConfigAuthority(runtime, runtime, authority.env_path)
-    values = local_authority.bootstrap_config_values(provider_key_envs=(), plugin_cluster_config="")
-    assert values["MEIVA_EXEC_TIMEOUT_SECONDS"] == "123.0"
-
-
 def test_cluster_default_iff_per_agent() -> None:
     """scope=cluster-default fields must be marked per_agent=True (one-way, not iff)."""
     from base.config import FIELD_INFOS

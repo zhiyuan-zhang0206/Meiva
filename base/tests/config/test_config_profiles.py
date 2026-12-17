@@ -29,25 +29,19 @@ def test_service_reads_stay_full_when_singleton_domain_excluded(tmp_path: Path) 
             return getattr(real, name)
 
     authority = ConfigAuthority(config.settings, config.settings, tmp_path / ".env")
-    baseline_bootstrap = authority.bootstrap_config_values(
-        provider_key_envs=(), plugin_cluster_config=""
-    )
     baseline_values = authority.current_field_values()
     baseline_flat = authority.flat_dump(mode="json")
 
     authority = ConfigAuthority(_GatewayProfileLimited(), authority.all_domains, authority.env_path)
-    served = authority.bootstrap_config_values(provider_key_envs=(), plugin_cluster_config="")
     values = authority.current_field_values()
     flat = authority.flat_dump(mode="json")
 
-    assert served == baseline_bootstrap
     assert values == baseline_values
     assert flat == baseline_flat
 
     for name in ("exec_timeout_seconds", "prompt_invest_future_enabled", "web_fetch_model"):
         assert name in values, name
         assert name in flat, name
-    assert "MEIVA_EXEC_TIMEOUT_SECONDS" in served
 
 
 def test_get_field_stays_strict_on_excluded_domain() -> None:
@@ -187,33 +181,20 @@ def test_bootstrap_and_panel_full_under_real_gateway_profile(tmp_path: Path) -> 
     from base import config
 
     authority = ConfigAuthority(config.settings, config.settings, tmp_path / ".env")
-    baseline_bootstrap = authority.bootstrap_config_values(
-        provider_key_envs=(), plugin_cluster_config=""
-    )
     baseline_values = authority.current_field_values()
     baseline_flat = authority.flat_dump(mode="json")
 
     excluded_domains = ("sandbox", "web")
-    excluded_bootstrap_aliases = {
-        config.field_alias(n)
-        for n in config.BOOTSTRAP_FIELDS
-        if config.field_domain(n) in excluded_domains
-    }
 
     limited = config.Settings(profile="gateway")
 
     authority = ConfigAuthority(limited, authority.all_domains, authority.env_path)
-    served = authority.bootstrap_config_values(provider_key_envs=(), plugin_cluster_config="")
     values = authority.current_field_values()
     flat = authority.flat_dump(mode="json")
 
-    assert set(served) == set(baseline_bootstrap)
     assert set(values) == set(baseline_values)
     assert set(flat) == set(baseline_flat)
 
-    for alias in excluded_bootstrap_aliases:
-        if alias in baseline_bootstrap:
-            assert served[alias] == baseline_bootstrap[alias], alias
     for name in baseline_values:
         if config.field_domain(name) in excluded_domains:
             assert values[name] == baseline_values[name], name

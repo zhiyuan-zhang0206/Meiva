@@ -20,7 +20,7 @@ def test_sdk_context_uses_the_prepared_owner_with_a_bare_home(
     assert meiva.context.clients is sdk_environment.clients
     assert meiva.context.require_machine() is machine_identity
     assert meiva.self.AGENT_ID == 1
-    assert process_config.view.data_plane.events_channel != ""
+    assert process_config.view.data_plane.cluster_secret != ""
     assert meiva.context.clock_factory is not None
     clock = meiva.context.clock_factory()
     assert clock.timezone == process_config.view.general.timezone
