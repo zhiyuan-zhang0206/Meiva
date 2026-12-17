@@ -70,3 +70,23 @@ def test_the_launcher_leaves_the_callers_working_directory_alone(tmp_path: Path)
         [str(link)], capture_output=True, text=True, check=True, cwd=work
     ).stdout.strip()
     assert Path(out).resolve() == work.resolve()
+
+
+# meiva:note
+# `python -c` puts the working directory first on `sys.path`; without `-P` a `cli/` package in the
+# caller's directory (a source checkout) would run instead of the release's own CLI.
+def test_a_cli_package_in_the_working_directory_does_not_shadow_the_release(
+    tmp_path: Path,
+) -> None:
+    host, user, checkout = tmp_path / "host", tmp_path / "user", tmp_path / "checkout"
+    release = _release(host, "rel-a", "release-a")
+    (checkout / "cli").mkdir(parents=True)
+    (checkout / "cli" / "__init__.py").write_text("")
+    (checkout / "cli" / "main.py").write_text("def entry():\n    print('checkout')\n    return 0\n")
+    atomic_symlink(host / "current", release)
+    link = point_path_entry(user, host / "current")
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    out = subprocess.run(  # noqa: S603
+        [str(link)], capture_output=True, text=True, check=True, cwd=checkout, env=env
+    ).stdout.strip()
+    assert out == "release-a"
