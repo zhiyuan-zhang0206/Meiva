@@ -16,7 +16,7 @@ first and fall back to a direct SQLite query only when none fits.
 |---|---|
 | Your own identity | `meiva.self.AGENT_ID` |
 | Which agents exist, their status and machine | `meiva.agents` (`meiva.help(meiva.agents)`), or `meiva agents ls [--query Q] [--limit N]` |
-| One agent's node, harness and generation | `meiva agents ls --query <agent_id>` |
+| One agent's node and harness | `meiva agents ls --query <agent_id>` |
 | What an agent has been doing | `meiva agents timeline <agent_id> [--limit N] [--after-id ID]` |
 | Schedules and their runs | `meiva schedules ls`, `meiva schedules get <name>`, `meiva schedules runs <name> [--limit N]`, `meiva schedules logs <name> [--lines N]` |
 | Open questions waiting for the user | `meiva agents questions <agent_id>` |

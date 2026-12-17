@@ -127,7 +127,13 @@ registration ends with the turn. The input is never replayed automatically.
 
 Resolve a quarantined turn with `/host-local/reconcile` ("retry parse and adopt
 the reply") or `/host-local/settle` (`meiva agents settle`, "confirm interrupted
-and unlock"), which also covers Native and generation-0 turns.
+and unlock"), which also covers Native and generation-0 turns. Both name the turn by
+Agent and inbox id only and act on the Agent's quarantined turn whatever placement
+claimed it, so a quarantined turn always has an exit (an Antigravity proof is the one
+exception, its interruption ledger being signed for the current placement; settle
+covers it). `cancel` takes no generation either and refuses (`409`, "turn belongs to
+a superseded placement") a turn that is not the current placement's; an open Chat
+view still pins the generation it shows.
 
 ### Per-Agent runtime policy
 
@@ -319,8 +325,9 @@ The Node gateway uses this token on its internal requests.
 | `/host-local/roster` | Empty object | Active Agent UUIDs, owning node and placement generation, plus any configured local archive UUIDs |
 | `/host-local/inbox` | `agent`, `operation_key`, `content` | Inbox ID, operation identity, digest and insertion flag |
 | `/host-local/turns` | `agent`, `inbox_id` | Claimed turn status and reply when verified |
-| `/host-local/cancel` | `agent`, decimal string `inbox_id`, claim `generation` | The target turn's status and durable `cancel_requested` flag |
-| `/host-local/reconcile` | `agent`, numeric `inbox_id`, claim `generation`, `session_id`, `provider_turn_id` for Codex, explicit `dry_run` boolean | Proven completion and reply visibility. Applying commits the outcome without rerunning the input. |
+| `/host-local/cancel` | `agent`, decimal string `inbox_id`, optional `generation` pin | The target turn's status and durable `cancel_requested` flag |
+| `/host-local/reconcile` | `agent`, numeric `inbox_id`, `session_id`, `provider_turn_id` for Codex, explicit `dry_run` boolean | Proven completion and reply visibility. Applying commits the outcome without rerunning the input. |
+| `/host-local/settle` | `agent`, numeric `inbox_id`, explicit `dry_run` boolean | The turn settled `failed / interrupted`; queued input is released |
 | `/host-local/timeline` | `agent`, optional `order`, `after_id` or `before_id`, and `limit` | Received input, its operator or other source class, status and verified reply, with a next cursor |
 
 The roster is a best-effort discovery view. Agents without a readable local
@@ -591,6 +598,16 @@ Agents it hosts (`/host-local/operator-peer-directory`), remembers the answer, a
 forwards the call to that Node with the placement generation the frontend saw. The
 destination answers only for an Agent it currently hosts at that generation and
 reports `404` or `409` otherwise, so a moved Agent is looked up again.
+
+A caller that names only the Agent (the CLI, or `GET /api/agents/{uuid}/questions` and
+`/steps` without `?generation=`) leaves the owner and the generation to the host
+(`interactions/operator_routing/current_placement.py`): an External MCP Agent answers from the bridge,
+an Agent another Node hosts is forwarded with the generation the directory holds, and
+a local Agent is served at its current local placement generation. When a peer refuses
+such a call because the directory's generation is stale, nothing was applied there, so
+the ingress refreshes the directory and asks once more instead of returning a conflict
+the caller cannot resolve. A pinned generation (an open Chat view) is never retried
+against a newer placement.
 
 `GET /api/chat/live/agents` lists the local runnable Agents and, from each peer, the
 rows that peer reports for its own Agents (`/host-local/operator-peer-roster`). The

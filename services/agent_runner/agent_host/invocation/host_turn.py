@@ -290,7 +290,7 @@ class HostTurnExecutor:
         agent: UUID,
         inbox_id: int,
         *,
-        generation: int,
+        generation: int | None = None,
         authorize: HostScopeCheck | None = None,
     ) -> HostTurnRecord:
         with self.writes.local_turn_transaction(agent, write=True, authorize=authorize) as (
@@ -303,8 +303,8 @@ class HostTurnExecutor:
             if record is None:
                 raise HostTurnNotFoundError("host turn has no matching claim")
             _validate_claim(conn, agent, record, current_generation=state.placement.generation)
-            if generation != record.generation or generation != state.placement.generation:
-                raise HostTurnGenerationMismatchError("host turn belongs to another generation")
+            if {record.generation, generation} - {None} != {state.placement.generation}:
+                raise HostTurnGenerationMismatchError("host turn belongs to a superseded placement")
             foreground = _foreground_claim(conn, record)
             already_requested = foreground.cancel_requested
             foreground = record_cancel_request(conn, foreground)

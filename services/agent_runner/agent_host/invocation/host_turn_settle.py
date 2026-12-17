@@ -8,7 +8,6 @@ from uuid import UUID
 from base.agents.inbox.host_write import AgentFrozenError
 from services.agent_runner.agent_host.invocation.host_turn import (
     HostTurnExecutor,
-    HostTurnGenerationMismatchError,
     HostTurnNotFoundError,
 )
 from services.agent_runner.agent_host.invocation.host_turn_claims import validate_claim
@@ -25,7 +24,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 
 
 def settle_unresolved(
-    turns: HostTurnExecutor, agent: UUID, inbox_id: int, *, generation: int, dry_run: bool = False
+    turns: HostTurnExecutor, agent: UUID, inbox_id: int, *, dry_run: bool = False
 ) -> HostTurnRecord:
     """Settle the parked turn FAILED/INTERRUPTED and wake the agent so queued input is claimed.
 
@@ -40,8 +39,6 @@ def settle_unresolved(
         if current is None or current.inbox_id != inbox_id:
             raise HostTurnNotFoundError("host turn has no matching claim")
         validate_claim(conn, agent, current, current_generation=state.placement.generation)
-        if generation != current.generation or generation != state.placement.generation:
-            raise HostTurnGenerationMismatchError("host turn belongs to another generation")
         if current.status is not HostTurnStatus.RECONCILIATION_REQUIRED:
             raise LookupError("turn is not awaiting reconciliation")
         terminal = replace(

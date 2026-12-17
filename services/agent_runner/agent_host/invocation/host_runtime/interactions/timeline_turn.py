@@ -476,12 +476,13 @@ async def reconcile_operator_turn(
     agent: UUID,
     operator: str,
     query: OperatorReconcileTurn,
+    generation: int,
     *,
     prove: Callable[[UUID, str, str | None, str], HostTurnResult] | None,
     interrupt: Callable[..., Awaitable[tuple[HostTurnRecord, str]]] | None,
 ) -> JSONAnswer:
     if harness is Harness.ANTIGRAVITY:
-        return await _reconcile_agy(turns, agent, operator, query, interrupt)
+        return await _reconcile_agy(turns, agent, operator, query, generation, interrupt)
     if prove is None or harness not in (Harness.CODEX, Harness.CLAUDE_CODE):
         return operator_json(409, {"error": "no recovery verifier for this harness"})
     if query.session_id is None:
@@ -496,6 +497,7 @@ async def _reconcile_agy(
     agent: UUID,
     operator: str,
     query: OperatorReconcileTurn,
+    generation: int,
     interrupt: Callable[..., Awaitable[tuple[HostTurnRecord, str]]] | None,
 ) -> JSONAnswer:
     if interrupt is None:
@@ -504,7 +506,7 @@ async def _reconcile_agy(
         settled, resolved_session = await interrupt(
             agent,
             int(query.inbox_id),
-            generation=query.generation,
+            generation=generation,
             operator=operator,
             decided_at=turns.now(),
             session_id=query.session_id,
@@ -545,8 +547,6 @@ def _reconcile_external(
     turn = turns.read(agent, query.inbox_id)
     if turn is None:
         raise HostTurnNotFoundError("turn has not been claimed")
-    if turn.generation != query.generation:
-        raise HostTurnGenerationMismatchError("turn placement generation has changed")
     if turn.status is not HostTurnStatus.RECONCILIATION_REQUIRED:
         return operator_json(409, {"error": "turn is not awaiting reconciliation"})
     try:

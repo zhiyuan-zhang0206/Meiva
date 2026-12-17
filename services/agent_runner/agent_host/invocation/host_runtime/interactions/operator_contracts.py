@@ -11,7 +11,6 @@ from base.api_contracts.ask import AnswerQuestions
 from base.api_contracts.live_chat import LiveWatch
 from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq, Seq
 from base.api_contracts.web.statistics import StatsWindowHours
-from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 
 from ..config import InboxID, StrictJSON
 
@@ -41,18 +40,14 @@ class OperatorReadTurn(StrictJSON):
     inbox_id: InboxID
 
 
-class OperatorResolveAlias(StrictJSON):
-    alias: LegacyAgentAlias
-
-
 class OperatorCancelTurn(StrictJSON):
     agent: UUID
     inbox_id: ConfirmedSeq
-    generation: Annotated[int, Field(ge=0, le=MAX_SEQ)]
+    # Optional pin from an open Chat view; without it the host cancels at the current placement.
+    generation: Annotated[int, Field(ge=0, le=MAX_SEQ)] | None = None
 
 
 class OperatorReconcileTurn(OperatorReadTurn):
-    generation: Annotated[int, Field(ge=0, le=MAX_SEQ)]
     session_id: (
         Annotated[str, Field(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")] | None
     ) = None
@@ -61,7 +56,6 @@ class OperatorReconcileTurn(OperatorReadTurn):
 
 
 class OperatorSettleTurn(OperatorReadTurn):
-    generation: Annotated[int, Field(ge=0, le=MAX_SEQ)]
     dry_run: bool
 
 

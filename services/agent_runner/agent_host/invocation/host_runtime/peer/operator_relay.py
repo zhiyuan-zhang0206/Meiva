@@ -93,7 +93,8 @@ _NOT_FOUND: JSONAnswer = (
     b'{"error":"agent is not hosted on any cluster node"}',
     _JSON_CONTENT,
 )
-_NOT_HOSTED_HERE = "agent is not hosted on this node"
+NOT_HOSTED_HERE = "agent is not hosted on this node"
+_PLACEMENT_MOVED = "operator placement has changed"
 _PEER_REFUSED: JSONAnswer = (403, b'{"error":"operator peer refused"}', _JSON_CONTENT)
 _PLACEMENT_CHANGED: JSONAnswer = (
     409,
@@ -104,6 +105,24 @@ _PLACEMENT_CHANGED: JSONAnswer = (
 
 class OperatorReplyVerificationError(PeerContractError):
     pass
+
+
+# meiva:note
+# The authorization of an operator action applied on `local` at placement `generation` for a call
+# that entered the cluster on `ingress` (the local node itself for a local caller): both nodes are
+# active members and `local` still holds the writable placement at that generation.
+def placement_scope(ingress: str, local: str, generation: int) -> HostScopeCheck:
+    def authorize(trust: ClusterTrust, state: AuthorityState) -> None:
+        _ = trust.require_active(ingress)
+        _ = trust.require_active(local)
+        if (
+            not state.writable
+            or state.placement.host_node != local
+            or state.placement.generation != generation
+        ):
+            raise NotCurrentHostError("operator placement changed during authorization")
+
+    return authorize
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,19 +153,7 @@ class OperatorRelay:
             object.__setattr__(self, "directory", directory)
 
     def _member_scope(self, ingress: str, generation: int) -> HostScopeCheck:
-        local = self.writes.node.local_node
-
-        def authorize(trust: ClusterTrust, state: AuthorityState) -> None:
-            _ = trust.require_active(ingress)
-            _ = trust.require_active(local)
-            if (
-                not state.writable
-                or state.placement.host_node != local
-                or state.placement.generation != generation
-            ):
-                raise NotCurrentHostError("operator placement changed during authorization")
-
-        return authorize
+        return placement_scope(ingress, self.writes.node.local_node, generation)
 
     def _hosted_here(self, agent: UUID) -> bool:
         return agent in self.local_agents()
@@ -281,8 +288,7 @@ class OperatorRelay:
             return _PLACEMENT_CHANGED
         values = _JSON_OBJECT.validate_json(raw)
         answer = await self._remote(route, action, values)
-        moved = answer.status == 404 and answer.values.get("error") == _NOT_HOSTED_HERE
-        if moved and route.agent in directory.homes and not refreshed:
+        if _stale_route(answer, expected_generation) and agent in directory.homes and not refreshed:
             directory.forget(agent)
             return await self._forward_remote(
                 action, agent, raw, expected_generation, refreshed=True
@@ -499,11 +505,11 @@ class OperatorRelay:
         try:
             _, target, _ = await asyncio.to_thread(self.writes.read_route_snapshot, call.agent)
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
-            return _wrapped(404, _NOT_HOSTED_HERE)
+            return _wrapped(404, NOT_HOSTED_HERE)
         if target.host_node != local:
-            return _wrapped(404, _NOT_HOSTED_HERE)
+            return _wrapped(404, NOT_HOSTED_HERE)
         if target.generation != call.generation:
-            return _wrapped(409, "operator placement has changed")
+            return _wrapped(409, _PLACEMENT_MOVED)
         status, body, _ = await self.apply(
             call.action,
             call.agent,
@@ -519,6 +525,18 @@ class OperatorRelay:
         if len(response) > MAX_OPERATOR_REPLY:
             return _UNAVAILABLE
         return 200, response, _JSON_CONTENT
+
+
+# meiva:note
+# The peer's answer says the directory's route was stale and nothing was applied: the Agent moved
+# off that node, or (for a caller that pinned no generation) its placement generation there moved
+# on. Both are refused before the peer applies the action, so the relay refreshes the directory and
+# asks once more instead of handing the caller a generation it never chose.
+def _stale_route(answer: OperatorReply, expected_generation: int | None) -> bool:
+    error = answer.values.get("error")
+    if answer.status == 404 and error == NOT_HOSTED_HERE:
+        return True
+    return expected_generation is None and answer.status == 409 and error == _PLACEMENT_MOVED
 
 
 def _roster_focus(raw: bytes) -> RosterFocus | None:

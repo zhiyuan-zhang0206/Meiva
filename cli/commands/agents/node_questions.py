@@ -6,30 +6,24 @@
 # agent's open set, requires every one to be answered or skipped once, and posts the set it just
 # read. A changed set is the gateway's 409: nothing is settled and the open ids are printed.
 #
-# The host serves a placed agent's questions only on its placement-scoped route, so both verbs
-# read the agent's current generation and send it as `?generation=`. The unscoped route answers
-# only External MCP agents and refuses every placed agent with a 404. The generation comes from
-# the cluster-wide live roster opened on this agent (`/api/chat/live/agents?focus=<uuid>`), the
-# lookup the Chat UI uses: it lists the agent whichever node hosts it and even when it is a hidden
-# worker, which the local `GET /api/agents` roster does not.
+# Both verbs address the agent by the UUID or number the operator typed. The host resolves the
+# number and finds where the agent lives (this node, another node through its operator relay, or
+# the External MCP bridge); the CLI reads no roster.
 # meiva:link cli/docs/operator-surfaces/operator-surfaces.md
 
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable
 from dataclasses import dataclass
 from uuid import UUID
 
 import httpx
 from pydantic import BaseModel, JsonValue
 
+from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
 from base.api_contracts.question import parse_question, question_instructions
 
-type ResolveAgent = Callable[[httpx.Client, int | UUID], UUID]
-
 _AGENTS = "/api/agents"
-_LIVE_ROSTER = "/api/chat/live/agents"
 
 
 @dataclass(frozen=True)
@@ -58,42 +52,25 @@ class _Open(BaseModel):
     open: list[_Question]
 
 
-class _Placement(BaseModel):
-    agent: UUID
-    generation: int
+class _Conflict(BaseModel):
+    code: str | None = None
 
 
-class _Roster(BaseModel):
-    agents: list[_Placement]
-    incomplete_nodes: list[str] = []
+def node_operation_key(identifier: UUID) -> str:
+    """The key of a new operator chat operation (a send or a question answer) the host admits."""
+    if identifier.version != 4:
+        raise ValueError("a Node operator operation id must be a random (version 4) UUID")
+    return f"{NODE_SEND_OPERATION_PREFIX}{identifier}"
 
 
-def _generation(client: httpx.Client, agent: UUID) -> int:
-    response = client.get(_LIVE_ROSTER, params={"focus": str(agent)}).raise_for_status()
-    roster = _Roster.model_validate_json(response.content)
-    found = [row for row in roster.agents if row.agent == agent]
-    if len(found) > 1:
-        raise ValueError(f"agent {agent} is listed more than once by the cluster roster")
-    if not found:
-        silent = (
-            f"; nodes that did not answer: {', '.join(roster.incomplete_nodes)}"
-            if roster.incomplete_nodes
-            else ""
-        )
-        raise ValueError(f"agent {agent} is not hosted on any node of the cluster roster{silent}")
-    return found[0].generation
-
-
-def _open_questions(client: httpx.Client, agent: UUID, generation: int) -> list[_Question]:
-    response = client.get(
-        f"{_AGENTS}/{agent}/questions", params={"generation": generation}
-    ).raise_for_status()
+def _open_questions(client: httpx.Client, agent: int | UUID) -> list[_Question]:
+    response = client.get(f"{_AGENTS}/{agent}/questions").raise_for_status()
     return _Open.model_validate_json(response.content).open
 
 
-def print_questions(client: httpx.Client, resolve: ResolveAgent, opts: QuestionsOptions) -> None:
-    agent = resolve(client, opts.agent_id)
-    questions = _open_questions(client, agent, _generation(client, agent))
+def print_questions(client: httpx.Client, opts: QuestionsOptions) -> None:
+    agent = opts.agent_id
+    questions = _open_questions(client, agent)
     if not questions:
         print("No open questions.")
         return
@@ -131,10 +108,9 @@ def _results(opts: AnswerOptions, open_ids: list[int]) -> list[dict[str, JsonVal
     return replies + [{"id": question_id, "skip": True} for question_id in skips]
 
 
-def answer_questions(client: httpx.Client, resolve: ResolveAgent, opts: AnswerOptions) -> int:
-    agent = resolve(client, opts.agent_id)
-    generation = _generation(client, agent)
-    open_ids = [question.id for question in _open_questions(client, agent, generation)]
+def answer_questions(client: httpx.Client, opts: AnswerOptions) -> int:
+    agent = opts.agent_id
+    open_ids = [question.id for question in _open_questions(client, agent)]
     if not open_ids:
         print("No open questions.")
         return 0
@@ -143,14 +119,20 @@ def answer_questions(client: httpx.Client, resolve: ResolveAgent, opts: AnswerOp
     if key is None:
         if opts.node_operation_id is None:
             raise ValueError("a new submission needs an operation id from the entry")
-        key = str(opts.node_operation_id)
+        key = node_operation_key(opts.node_operation_id)
         print(f"meiva agents: retry with --operation-key {key}", file=sys.stderr, flush=True)
     response = client.post(
         f"{_AGENTS}/{agent}/questions/answers",
-        params={"generation": generation},
         json={"operation_key": key, "answers": {"expected_ids": open_ids, "results": results}},
     )
-    if response.status_code == 409:
+    code = (
+        _Conflict.model_validate_json(response.content).code
+        if response.status_code == 409
+        else None
+    )
+    if code == "legacy_operation_fenced":
+        raise ValueError("legacy operation requires reconciliation; keep its original key")
+    if code == "questions_changed":
         latest = [question.id for question in _Open.model_validate_json(response.content).open]
         print(f"meiva agents: the open questions changed, nothing settled; open now: {latest}")
         return 1
