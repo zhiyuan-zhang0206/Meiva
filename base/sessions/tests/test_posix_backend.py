@@ -353,9 +353,15 @@ def test_get_shell_backend_returns_pty_backend(tmp_path: Path) -> None:
     the self-hosted PTY supervisor —
     distinct from the get_backend() one (service sessions
     live on the native backend; interactive shells on the PTY one)."""
+    from base.config.domains.services.settings import ServiceSettings
     from base.sessions.backend import get_backend
 
     shell = get_shell_backend(home=tmp_path)
     assert isinstance(shell, PtySessionBackend)
     assert isinstance(shell, SessionBackend)
-    assert not isinstance(get_backend(timers=SYSTEM_TIMERS, home=tmp_path), PtySessionBackend)
+    assert not isinstance(
+        get_backend(
+            timers=SYSTEM_TIMERS, home=tmp_path, services=ServiceSettings.from_environment({})
+        ),
+        PtySessionBackend,
+    )

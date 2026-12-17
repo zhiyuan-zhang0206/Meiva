@@ -4,26 +4,30 @@ import dataclasses
 
 import pytest
 
+from base.config import field_alias
 from base.config.domains.daemon.settings import DaemonSettings
-from services.desktop.computer import mcp_daemon
-from services.desktop.computer.config import beat_interval_s, effective_stall_s, loop_is_silent
+from services.desktop.computer.config import (
+    beat_interval_s,
+    effective_stall_s,
+    from_daemon_settings,
+    loop_is_silent,
+)
 
 
-def test_the_slice_carries_the_live_value_of_every_field() -> None:
-    daemon = DaemonSettings.from_environment({})
-    default_config = mcp_daemon.computer_use_config(daemon)
-    fields = daemon.model_dump()
+def test_the_slice_carries_the_value_of_every_field() -> None:
+    default_config = from_daemon_settings(DaemonSettings.from_environment({}))
+    defaults = DaemonSettings.from_environment({})
     for name, value in dataclasses.asdict(default_config).items():
-        assert value == fields[name], name
-    custom_daemon = daemon.model_copy(
-        update={
-            "computer_use_lease_s": 7.5,
-            "computer_use_session_idle_s": 3.25,
-            "computer_use_loop_stall_s": 42.0,
-            "computer_use_shutdown_drain_s": 1.5,
-        }
+        assert value == getattr(defaults, name), name
+    overrides = {
+        "computer_use_lease_s": "7.5",
+        "computer_use_session_idle_s": "3.25",
+        "computer_use_loop_stall_s": "42.0",
+        "computer_use_shutdown_drain_s": "1.5",
+    }
+    config = from_daemon_settings(
+        DaemonSettings.from_environment({field_alias(n): v for n, v in overrides.items()})
     )
-    config = mcp_daemon.computer_use_config(custom_daemon)
     assert (
         config.computer_use_lease_s,
         config.computer_use_session_idle_s,

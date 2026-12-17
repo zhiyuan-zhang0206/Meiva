@@ -28,6 +28,7 @@ import base.sessions.backend as sb
 from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
+from base.config.domains.services.settings import ServiceSettings
 from base.host.atomic_io import SYSTEM_FS, AtomicWriter
 from base.host.env.registry import process_environment
 from base.paths import meiva_home
@@ -499,5 +500,5 @@ def test_get_shell_backend_is_pty(tmp_path: Path) -> None:
     the process-supervisor backend."""
     assert isinstance(sb.get_shell_backend(home=tmp_path), PtySessionBackend)
     assert sb.get_shell_backend(home=tmp_path) is not sb.get_backend(
-        timers=SYSTEM_TIMERS, home=tmp_path
+        timers=SYSTEM_TIMERS, home=tmp_path, services=ServiceSettings.from_environment({})
     )

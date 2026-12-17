@@ -10,7 +10,7 @@ import sys
 import tempfile
 import threading
 from collections.abc import Callable, Generator
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import psutil
@@ -318,6 +318,13 @@ def test_graceful_delivery_refuses_a_birth_beyond_the_tolerance(
             child.wait()
 
 
+@dataclass(frozen=True)
+class _Services:
+    permissions_helper_port: int = 51111
+    permissions_helper_enabled: bool = True
+    permissions_helper_spawn: bool = True
+
+
 @pytest.mark.parametrize(
     ("is_macos", "enabled", "spawn", "expected"),
     [
@@ -334,38 +341,13 @@ def test_backend_route_matrix(
     expected: str,
     tmp_path: Path,
 ) -> None:
-    from base.config import get_field, set_field
     from base.sessions import backend as session_backend
 
-    previous_enabled = get_field("permissions_helper_enabled")
-    previous_spawn = get_field("permissions_helper_spawn")
-    set_field("permissions_helper_enabled", enabled)
-    set_field("permissions_helper_spawn", spawn)
-    try:
-        backend = session_backend.get_backend(timers=SYSTEM_TIMERS, home=tmp_path, macos=is_macos)
-    finally:
-        set_field("permissions_helper_enabled", previous_enabled)
-        set_field("permissions_helper_spawn", previous_spawn)
+    services = _Services(permissions_helper_enabled=enabled, permissions_helper_spawn=spawn)
+    backend = session_backend.get_backend(
+        timers=SYSTEM_TIMERS, home=tmp_path, services=services, macos=is_macos
+    )
     assert type(backend).__name__ == expected
-
-
-def test_backend_route_fails_closed_when_settings_are_unreadable(tmp_path: Path) -> None:
-    from base.config import get_field, set_field
-    from base.sessions import backend as session_backend
-
-    # meiva:note
-    # Raise on truthiness evaluation so helper_spawn_enabled hits its fail-closed exception path without patching base.config.settings.
-    class _UnreadableFlag:
-        def __bool__(self) -> bool:
-            raise RuntimeError("unreadable")
-
-    previous_enabled = get_field("permissions_helper_enabled")
-    set_field("permissions_helper_enabled", _UnreadableFlag())
-    try:
-        backend = session_backend.get_backend(timers=SYSTEM_TIMERS, home=tmp_path, macos=True)
-    finally:
-        set_field("permissions_helper_enabled", previous_enabled)
-    assert type(backend).__name__ == "PosixProcSessionBackend"
 
 
 def test_permissions_helper_spawn_defaults_off() -> None:

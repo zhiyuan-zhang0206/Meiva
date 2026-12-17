@@ -11,6 +11,7 @@ from base.native_process.os_platform import is_macos
 from base.paths import logs_path, run_dir
 from base.sessions.helperproc import (
     HelperProcSessionBackend,
+    HelperServices,
     helper_client,
     helper_spawn_configured,
 )
@@ -254,24 +255,22 @@ class PtySessionBackend(SessionBackend):
 
 
 # meiva:link base/sessions/docs/session-backend.md
-def helper_spawn_enabled(*, macos: bool = is_macos()) -> bool:
-    if not macos:
-        return False
-    try:
-        return helper_spawn_configured()
-    except Exception:
-        _log.warning(
-            "reading the permissions-helper settings failed; routing process creation "
-            "through the legacy POSIX supervisor",
-            exc_info=True,
-        )
-        return False
+def helper_spawn_enabled(services: HelperServices, *, macos: bool = is_macos()) -> bool:
+    return macos and helper_spawn_configured(services)
 
 
 # meiva:link base/sessions/docs/session-backend.md
-def get_backend(*, timers: Timers, home: Path, macos: bool = is_macos()) -> SessionBackend:
-    if helper_spawn_enabled(macos=macos):
-        return HelperProcSessionBackend(partial(helper_client, home=home), timers, home)
+def get_backend(
+    *,
+    timers: Timers,
+    home: Path,
+    services: HelperServices,
+    macos: bool = is_macos(),
+) -> SessionBackend:
+    if helper_spawn_enabled(services, macos=macos):
+        return HelperProcSessionBackend(
+            partial(helper_client, home=home, port=services.permissions_helper_port), timers, home
+        )
     return PosixProcSessionBackend(timers, home)
 
 

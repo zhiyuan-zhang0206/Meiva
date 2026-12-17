@@ -219,12 +219,17 @@ def main(argv: list[str]) -> int:
     if sys.platform != "darwin":
         print("this evidence run needs macOS", file=sys.stderr)
         return 2
+    from base.config.domains.services.settings import ServiceSettings
+    from base.host.env.boot_actions import boot_process_environment
     from base.paths import meiva_home
     from base.sessions.helperproc import helper_client
 
     home = meiva_home()
+    services = ServiceSettings.from_environment(boot_process_environment(home))
     started = datetime.now(UTC)
-    outcome = _request_helper_grants(helper_client(home=home), platform=sys.platform)
+    outcome = _request_helper_grants(
+        helper_client(home=home, port=services.permissions_helper_port), platform=sys.platform
+    )
     if isinstance(outcome, int):
         return outcome
     before, requested, after = outcome

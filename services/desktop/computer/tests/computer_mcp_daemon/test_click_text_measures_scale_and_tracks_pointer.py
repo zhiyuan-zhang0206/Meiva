@@ -387,6 +387,7 @@ async def test_run_raises_stream_limit_for_large_snapshots() -> None:
             helper=FakeHelper(),
             clock=system_clock(),
             home=meiva_home(),
+            config=computer_use_config(),
         )
     )
     try:

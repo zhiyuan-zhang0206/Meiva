@@ -183,6 +183,8 @@ def fill_request_error(
 
 def helper_client() -> PermissionsHelperClient:
     try:
+        from base.config.domains.services.settings import ServiceSettings
+        from base.host.env.boot_actions import boot_process_environment
         from base.paths import meiva_home
         from base.sessions.helperproc import helper_client as sessions_helper_client
     except ImportError as exc:
@@ -190,7 +192,9 @@ def helper_client() -> PermissionsHelperClient:
             "run this script with the repository venv "
             "(e.g. .venv/bin/python scripts/host_ops/tcc/onboard-helper-grants.py)"
         ) from exc
-    return sessions_helper_client(home=meiva_home())
+    home = meiva_home()
+    services = ServiceSettings.from_environment(boot_process_environment(home))
+    return sessions_helper_client(home=home, port=services.permissions_helper_port)
 
 
 def child_env() -> dict[str, str]:

@@ -24,5 +24,5 @@ exports = ["config.py", "execute.py", "input.py", "mcp_daemon.py", "mcp_wrapper.
 "task_sessions.py" = "strict"
 
 [roots]
-"mcp_daemon.py" = { kinds = ["argv", "clock", "environ", "home", "platform", "random", "settings"], why = "process entry point of the computer-use MCP daemon: parses CLI flags, reads launch env, settings, home, invoking user home, platform capability, and opens the local SQLite audit store; builds process clock from SYSTEM_TIMERS and random generator for telemetry" }
+"mcp_daemon.py" = { kinds = ["argv", "clock", "environ", "home", "platform", "random"], why = "process entry point of the computer-use MCP daemon: parses CLI flags, reads launch env, the home, invoking user home, platform capability, and opens the local SQLite audit store; builds process clock from SYSTEM_TIMERS and random generator for telemetry" }
 "mcp_wrapper.py" = { kinds = ["argv", "environ", "home", "settings"], why = "stdio wrapper parses optional CLI overrides, reads MEIVA_AGENT_ID and MEIVA_COMPUTER_MCP_SOCKET, and falls back to the home's booted environment (boot_process_environment) + meiva_home()" }
