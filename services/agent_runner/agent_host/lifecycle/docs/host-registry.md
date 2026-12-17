@@ -58,6 +58,22 @@ The import rewrites no file, so a release that predates the registry still start
 same home. Births made after the import exist only in host.db. Use `export` before such a
 rollback (see below).
 
+## Cutover steps
+
+On each host, with the new release staged:
+
+1. Import the registry with the staged release's interpreter, from its release directory:
+
+   ```bash
+   python -m scripts.host_ops.host_deploy host registry import --home ~/.meiva/host
+   ```
+
+   It writes only host.db, so the running release is unaffected. From now on the deployer's
+   drain and backup read the active Agents from host.db.
+2. Activate the release as usual. Its startup import merges any birth the older release
+   recorded in the legacy files after step 1.
+3. Once the release is healthy, run `host registry shrink` (below).
+
 ## Shrinking host.json
 
 Once the new release runs healthy on a host, shrink `host.json` from the host home:
@@ -68,8 +84,8 @@ python -m scripts.host_ops.host_deploy host registry shrink --home ~/.meiva/host
 
 Run it with the interpreter of the active release. `host registry import` and
 `host registry export` take the same flags. The module `host_runtime.registry_import` runs the
-same command without the deployer. The host does not need to stop: it never reads `host.json` after startup. `shrink` runs the
-import first. It copies `host.json`, the managed-births file and `state/births/` into
+same command without the deployer. The host does not need to stop: it never reads
+`host.json` after startup. `shrink` runs the import first. It copies `host.json`, the managed-births file and `state/births/` into
 `state/backups/registry-<time>/`, then writes the bootstrap. It verifies that
 `read_config` returns the same configuration, restoring the backup if it does not. Only then
 does it remove the managed-births file and `state/births/`. A second `shrink` does nothing.
