@@ -13,6 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from base.host.tests.short_tmp import short_tmp as short_tmp
 from base.sessions.pty.paths import service_socket_path
 from base.sessions.pty.tests.pty_service import FakePtyService
 
@@ -109,11 +110,11 @@ def _branch_exists(repo: Path, name: str) -> bool:
     return _git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{name}").returncode == 0
 
 
-def test_anchored_worktree_is_refused_and_force_overrides(tmp_path: Path) -> None:
+def test_anchored_worktree_is_refused_and_force_overrides(tmp_path: Path, short_tmp: Path) -> None:
     repo = _make_repo(tmp_path)
     target = _add_worktree(repo)
     _plant_usable_python(repo)
-    home = _fake_home(tmp_path)
+    home = _fake_home(short_tmp)  # short: the fake service's socket stays in this home
     service = _service_anchored_at(home, target)
 
     try:

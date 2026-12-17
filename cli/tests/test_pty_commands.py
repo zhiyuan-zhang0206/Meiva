@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from base.paths import meiva_home
-from base.paths.tests.homes import unit_home as unit_home
+from base.paths.tests.homes import short_unit_home as short_unit_home
 from base.sessions.pty import allocation_freeze
 from base.sessions.pty.tests.pty_service import PtyServiceProcess
 from base.sessions.pty.tests.pty_service import pty_service as pty_service
