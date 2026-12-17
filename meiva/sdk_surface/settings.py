@@ -61,22 +61,33 @@ def clock() -> Clock:
 
 
 # meiva:note
-# The settings reader this process installed: the configuration owner, or the settings an exec launch delivered. The installation stores it as an opaque root
-# collaborator -- it never reads through it -- so the name of the type, and the refusal a value
-# that is not one earns, live here with the code that does read through it.
-def config_authority() -> ConfigAuthority | LaunchedFields:
+# The settings owner this process installed: a configuration owner, or the settings an exec launch
+# delivered. The installation stores it as an opaque root collaborator -- it never reads through
+# it -- so the name of the types, and the refusal a value that is neither earns, live here with the
+# code that does read through it.
+def _installed_settings() -> ConfigAuthority | LaunchedFields:
     installation = installed()
     if installation is None:
         _ = process_context.ambient_context()
         installation = installed()
     carried = None if installation is None else installation.authority
-    authority = carried if isinstance(carried, ConfigAuthority | LaunchedFields) else None
-    if authority is None:
+    owner = carried if isinstance(carried, ConfigAuthority | LaunchedFields) else None
+    if owner is None:
         from meiva.sdk_surface import sdk_disable
 
         sdk_disable.raise_load_failure()
-        raise RuntimeError("the SDK installation carries no ConfigAuthority")
-    return authority
+        raise RuntimeError("the SDK installation carries no settings owner")
+    return owner
+
+
+# meiva:note
+# The configuration owner this process installed; a process launched with delivered settings has
+# none, and refuses.
+def config_authority() -> ConfigAuthority:
+    owner = _installed_settings()
+    if not isinstance(owner, ConfigAuthority):
+        raise TypeError("this process was launched with delivered settings, not a ConfigAuthority")
+    return owner
 
 
 def model_overrides() -> ModelOverrides:
@@ -144,7 +155,7 @@ def agent_setting(name: str) -> object:
     return agent_setting(
         name,
         attached,
-        default_reader=lambda _domain, field: config_authority().service_field_value(field),
+        default_reader=lambda _domain, field: _installed_settings().service_field_value(field),
     )
 
 
