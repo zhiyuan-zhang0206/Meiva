@@ -97,7 +97,7 @@ def test_plain_text_inbound_is_string_message() -> None:
     msg = build_chat_inbound(
         _inbound("hello there"),
         envelope_inputs=_ENVELOPE_INPUTS,
-        expand_command=CommandCatalog.system(skills=list, home=meiva_home()).expand,
+        expand_command=CommandCatalog.system(skills=list, home=meiva_home(), environ={}).expand,
         gateway=_forbidden_gateway,
         picked_up_at=_PICKED_UP_AT,
     )
@@ -121,7 +121,7 @@ def test_multimodal_inbound_inlines_base64_and_keeps_url(
     msg = build_chat_inbound(
         _inbound("what is this?", payload),
         envelope_inputs=_ENVELOPE_INPUTS,
-        expand_command=CommandCatalog.system(skills=list, home=meiva_home()).expand,
+        expand_command=CommandCatalog.system(skills=list, home=meiva_home(), environ={}).expand,
         gateway=lambda: gateway[0],
         picked_up_at=_PICKED_UP_AT,
     )
@@ -153,7 +153,7 @@ def test_non_image_reference_degrades_without_constructing_gateway() -> None:
     msg = build_chat_inbound(
         _inbound("[image]", payload),
         envelope_inputs=_ENVELOPE_INPUTS,
-        expand_command=CommandCatalog.system(skills=list, home=meiva_home()).expand,
+        expand_command=CommandCatalog.system(skills=list, home=meiva_home(), environ={}).expand,
         gateway=_forbidden_gateway,
         picked_up_at=_PICKED_UP_AT,
     )
@@ -175,7 +175,7 @@ def test_image_only_message_has_empty_wrapped_text_block(
     msg = build_chat_inbound(
         _inbound("[image]", payload),
         envelope_inputs=_ENVELOPE_INPUTS,
-        expand_command=CommandCatalog.system(skills=list, home=meiva_home()).expand,
+        expand_command=CommandCatalog.system(skills=list, home=meiva_home(), environ={}).expand,
         gateway=lambda: gateway[0],
         picked_up_at=_PICKED_UP_AT,
     )
@@ -200,7 +200,7 @@ def test_missing_image_degrades_to_text_note(gateway: tuple[httpx.Client, Upload
     msg = build_chat_inbound(
         _inbound("see this", payload),
         envelope_inputs=_ENVELOPE_INPUTS,
-        expand_command=CommandCatalog.system(skills=list, home=meiva_home()).expand,
+        expand_command=CommandCatalog.system(skills=list, home=meiva_home(), environ={}).expand,
         gateway=lambda: gateway[0],
         picked_up_at=_PICKED_UP_AT,
     )
@@ -221,7 +221,7 @@ def test_command_chain_expands_inside_the_one_message(
     msg = build_chat_inbound(
         _inbound("/recap the week /compact after the recap"),
         envelope_inputs=_ENVELOPE_INPUTS,
-        expand_command=CommandCatalog.system(skills=list, home=meiva_home()).expand,
+        expand_command=CommandCatalog.system(skills=list, home=meiva_home(), environ={}).expand,
         gateway=lambda: gateway[0],
         picked_up_at=_PICKED_UP_AT,
     )
@@ -241,7 +241,7 @@ def test_lifecycle_command_chains_like_any_other(
     msg = build_chat_inbound(
         _inbound("/compact /recap"),
         envelope_inputs=_ENVELOPE_INPUTS,
-        expand_command=CommandCatalog.system(skills=list, home=meiva_home()).expand,
+        expand_command=CommandCatalog.system(skills=list, home=meiva_home(), environ={}).expand,
         gateway=lambda: gateway[0],
         picked_up_at=_PICKED_UP_AT,
     )
@@ -257,7 +257,7 @@ def test_text_that_reads_like_an_instruction_override_is_delivered_unchanged(
     msg = build_chat_inbound(
         _inbound(text),
         envelope_inputs=_ENVELOPE_INPUTS,
-        expand_command=CommandCatalog.system(skills=list, home=meiva_home()).expand,
+        expand_command=CommandCatalog.system(skills=list, home=meiva_home(), environ={}).expand,
         gateway=lambda: gateway[0],
         picked_up_at=_PICKED_UP_AT,
     )
@@ -276,7 +276,7 @@ def test_inbound_metadata_keeps_arrival_and_adds_pickup_time(
     msg = build_chat_inbound(
         _inbound("hello"),
         envelope_inputs=_ENVELOPE_INPUTS,
-        expand_command=CommandCatalog.system(skills=list, home=meiva_home()).expand,
+        expand_command=CommandCatalog.system(skills=list, home=meiva_home(), environ={}).expand,
         gateway=lambda: gateway[0],
         picked_up_at=_PICKED_UP_AT,
     )
@@ -310,7 +310,7 @@ def test_upload_note_inbound_carries_meiva_upload_files() -> None:
     msg = build_chat_inbound(
         row,
         envelope_inputs=_ENVELOPE_INPUTS,
-        expand_command=CommandCatalog.system(skills=list, home=meiva_home()).expand,
+        expand_command=CommandCatalog.system(skills=list, home=meiva_home(), environ={}).expand,
         gateway=_forbidden_gateway,
         picked_up_at=_PICKED_UP_AT,
     )
@@ -374,7 +374,7 @@ def test_claim_measures_and_forwards_image_dimensions_into_timeline_items(tmp_pa
     msg = build_chat_inbound(
         row,
         envelope_inputs=_ENVELOPE_INPUTS,
-        expand_command=CommandCatalog.system(skills=list, home=meiva_home()).expand,
+        expand_command=CommandCatalog.system(skills=list, home=meiva_home(), environ={}).expand,
         gateway=_forbidden_gateway,
         picked_up_at=_PICKED_UP_AT,
     )

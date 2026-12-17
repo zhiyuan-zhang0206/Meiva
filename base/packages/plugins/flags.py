@@ -13,21 +13,22 @@
 #
 #     from base.packages.plugins.flags import read_declared_flag
 #
-#     agent_min = read_declared_flag("daemon.health_probe_agent_min", contribute().flags)
+#     agent_min = read_declared_flag(
+#         "daemon.health_probe_agent_min", contribute().flags, read_field
+#     )
 #
 # Declaration is mandatory: ``read_declared_flag`` rejects a key absent from the
 # supplied declaration. Keys are fully qualified as ``<domain>.<field>``. The namespace is
 # every non-sensitive core Settings field; secrets remain in their existing secret
 # channels and are never flags.
 #
-# Reads use the process's constructed Settings domains. An unavailable domain
-# fails explicitly; a read never constructs a second Settings image.
+# The caller's root supplies the field reader (``base.config.environment_read.
+# environment_field_reader(environment)``): the value comes from the environment the root
+# holds, never from process-global configuration.
 
-from base.host.boundary.untyped import object_of
+from collections.abc import Callable
+
 from base.host.env.config_lite_table import FIELD_DOMAINS, SENSITIVE_FIELDS
-from base.packages.plugins.plugin_errors import (
-    FlagDomainUnavailable as FlagDomainUnavailable,
-)
 from base.packages.plugins.plugin_errors import (
     PluginFlagError as PluginFlagError,
 )
@@ -41,22 +42,20 @@ from base.packages.plugins.plugin_errors import (
 _DOMAIN_ATTRS: frozenset[str] = frozenset(FIELD_DOMAINS.values())
 
 
-def read_declared_flag(key: str, flags: tuple[str, ...]) -> object:
+def read_declared_flag(
+    key: str, flags: tuple[str, ...], read_field: Callable[[str, str], object]
+) -> object:
     """Read a service's explicit pure-face Core dependency without an SDK registry.
 
-    Secrets remain resources. Unavailable profile domains fail rather than
-    constructing a second full Settings image on a plugin's behalf.
+    ``read_field(domain, field)`` is the caller's reader over the environment it holds.
+    Secrets remain resources.
     """
     for declared in flags:
         validate_flag_key(declared)
     if key not in flags:
         raise UndeclaredFlag(f"core flag {key!r} is absent from the pure config declaration")
     domain, field = key.split(".")
-    from base.config import settings
-
-    if not settings.has_domain(domain):
-        raise FlagDomainUnavailable(f"declared core flag {key!r} is unavailable in this profile")
-    return object_of(getattr, object_of(getattr, settings, domain), field)
+    return read_field(domain, field)
 
 
 # meiva:note

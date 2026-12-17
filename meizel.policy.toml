@@ -195,7 +195,6 @@ bus = [
 
 [ambient-readers.settings]
 "base.clock.Clock.from_settings()" = "reads the clock configuration from the process settings; the clock it builds runs on the system timers"
-"base.packages.plugins.flags.read_declared_flag()" = "reads a field of the process settings"
 
 # ambient-state (scripts.rules.state.ambient_state): what module-level state may be let through.
 # Callees that build a write-only handle, framework wiring, or a constant fixed by its literals.

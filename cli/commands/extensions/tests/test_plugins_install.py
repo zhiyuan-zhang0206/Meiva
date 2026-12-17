@@ -464,7 +464,8 @@ def test_install_claude_code_plugin_commands_surface(
     assert (unit_home / "plugins" / "pr-toolkit" / "commands" / "deploy.md").is_file()
     # surfaced namespaced under the plugin in the `:`-joined form skill identifiers use
     cmds = {
-        c["name"]: c for c in CommandCatalog.system(skills=skills.names, home=unit_home).discover()
+        c["name"]: c
+        for c in CommandCatalog.system(skills=skills.names, home=unit_home, environ={}).discover()
     }
     assert "pr-toolkit:deploy" in cmds
     assert cmds["pr-toolkit:deploy"]["description"] == "Deploy the thing"
