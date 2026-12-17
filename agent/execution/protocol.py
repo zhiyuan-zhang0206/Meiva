@@ -8,7 +8,7 @@ import base64
 import contextlib
 import json
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -35,7 +35,7 @@ from base.host.boundary.untyped import object_of
 from base.log import logger
 from base.native_process.runtime_incarnation import RuntimeIncarnation, RuntimeWriteLease
 
-REQUEST_VERSION = 1
+REQUEST_VERSION = 2
 RESULT_VERSION = 1
 
 
@@ -70,12 +70,45 @@ def loads_typed(data: tuple[str, bytes]) -> object:
     return object_of(serde.loads_typed, data)
 
 
+# meiva:note
+# What the parent hands the child about the process it runs in, so the child reads no `.env` and
+# boots no configuration for these facts. `machine` is the node's name; `otlp_endpoint` is the
+# collector this launch exports to, `None` when the parent has export off; `settings` is the
+# agent's resolved overlay (framework pins and plugin pins), the map that used to ride the
+# `MEIVA_AGENT_CONFIG_OVERLAY` environment variable. Secrets never ride here: provider keys keep
+# arriving in the child's environment.
+@dataclass(frozen=True)
+class ExecLaunch:
+    machine: str
+    otlp_endpoint: str | None
+    settings: Mapping[str, object]
+
+    def to_envelope(self) -> dict[str, object]:
+        return {
+            "machine": self.machine,
+            "otlp_endpoint": self.otlp_endpoint,
+            "settings": dict(self.settings),
+        }
+
+    @classmethod
+    def from_envelope(cls, raw: Mapping[str, object]) -> ExecLaunch:
+        settings = optional_object_field(raw, "settings")
+        if settings is None:
+            raise TypeError("exec request launch settings must be an object")
+        return cls(
+            machine=str_field(raw, "machine"),
+            otlp_endpoint=optional_str_field(raw, "otlp_endpoint"),
+            settings=settings,
+        )
+
+
 @dataclass
 class RequestPayload:
     code: str
     context: Mapping[str, object]
     timeout_s: float
     state: dict[str, object] | None
+    launch: ExecLaunch
     incarnation: RuntimeIncarnation | None = None
     state_raw: tuple[str, bytes] | None = None
     execution_identity: ExecutionIdentity | None = None
@@ -175,6 +208,7 @@ def write_request(
     timeout_s: float,
     state: Mapping[str, object] | None,
     incarnation: RuntimeIncarnation | None,
+    launch: ExecLaunch,
     execution_identity: ExecutionIdentity | None = None,
 ) -> None:
     started_at = time.perf_counter()
@@ -185,6 +219,7 @@ def write_request(
         "agent_id": agent_id,
         "context": context,
         "timeout_s": timeout_s,
+        "launch": launch.to_envelope(),
     }
     if incarnation is not None:
         if agent_id is None:
@@ -228,6 +263,16 @@ def _read_write_lease(identity: dict[str, object]) -> RuntimeWriteLease | None:
 
 
 def read_request(path: Path) -> RequestPayload:
+    payload, report = read_request_deferring_report(path)
+    report()
+    return payload
+
+
+# meiva:note
+# Read a request whose transfer event is reported later, by the returned callable. The child needs
+# the request's launch block before it can attach its event sink, so its read precedes the sink;
+# the event still carries the size and parse time measured at the read.
+def read_request_deferring_report(path: Path) -> tuple[RequestPayload, Callable[[], None]]:
     started_at = time.perf_counter()
     envelope = _read_json(path)
     version = optional_int_field(envelope, "v")
@@ -239,6 +284,9 @@ def read_request(path: Path) -> RequestPayload:
     context = optional_object_field(envelope, "context")
     if context is None:
         raise TypeError("exec request envelope context must be a dict")
+    launch = optional_object_field(envelope, "launch")
+    if launch is None:
+        raise TypeError("exec request envelope launch must be a dict")
     state_raw = None
     state_b64 = optional_str_field(envelope, "state_b64")
     if state_b64 is not None:
@@ -268,6 +316,7 @@ def read_request(path: Path) -> RequestPayload:
         context=context,
         timeout_s=_float_field(envelope, "timeout_s"),
         state=None,
+        launch=ExecLaunch.from_envelope(launch),
         incarnation=incarnation,
         state_raw=state_raw,
         execution_identity=(
@@ -279,8 +328,7 @@ def read_request(path: Path) -> RequestPayload:
             else None
         ),
     )
-    _log_envelope_transfer("request", "read", path, started_at)
-    return payload
+    return payload, _transfer_report("request", "read", path, started_at)
 
 
 def write_result(path: Path, payload: ResultPayload) -> None:
@@ -359,8 +407,26 @@ def _log_envelope_transfer(
     path: Path,
     started_at: float,
 ) -> None:
+    _transfer_report(envelope, op, path, started_at)()
+
+
+def _transfer_report(
+    envelope: Literal["request", "result"],
+    op: Literal["read", "write"],
+    path: Path,
+    started_at: float,
+) -> Callable[[], None]:
     size_bytes = path.stat().st_size
     serialize_ms = (time.perf_counter() - started_at) * 1000
+    return lambda: _emit_envelope_transfer(envelope, op, size_bytes, serialize_ms)
+
+
+def _emit_envelope_transfer(
+    envelope: Literal["request", "result"],
+    op: Literal["read", "write"],
+    size_bytes: int,
+    serialize_ms: float,
+) -> None:
     logger.info(
         "[exec envelope] {op} {envelope} size_bytes={size_bytes} serialize_ms={serialize_ms:.1f}",
         event="exec_envelope",

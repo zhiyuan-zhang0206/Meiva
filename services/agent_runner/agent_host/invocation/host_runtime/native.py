@@ -385,7 +385,7 @@ def native_graphs(
         graphs[entry.agent] = NativeGraph(
             native.thread_id,
             NativeHostPrompt(workspace, native.label, _no_open_questions),
-            ParentFacts(environment, workspace, executable, source_root, ()),
+            ParentFacts(environment, workspace, executable, source_root, (), config.node),
             slices,
             catalog,
             models[model_profile],

@@ -85,6 +85,7 @@ def live_parent_facts() -> ParentFacts:
         executable=sys.executable,
         source_root=editable_install.current_interpreter_source_root(sys.executable),
         editable_roots=(Path.home() / "Meiva",),
+        node="test-node",
     )
 
 
@@ -106,6 +107,7 @@ def real_parent(
         executable=facts.executable if executable is None else executable,
         source_root=source_root,
         editable_roots=facts.editable_roots if editable_roots is None else editable_roots,
+        node=facts.node,
     )
 
 

@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from base.host.env.agent_env import AGENT_CONFIG_OVERLAY_ENV, AGENT_ID_ENV
+from base.host.env.agent_env import AGENT_ID_ENV
 
 
 @dataclass(frozen=True)
@@ -27,19 +27,14 @@ def _cwd_is_inside_checkout(cwd: Path, checkout_root: Path) -> bool:
     )
 
 
-# meiva:note
-# Ambient agent config carriers never cross the boundary. Only the caller's explicit,
-# non-empty per-agent maps, already serialized as JSON, bind the new execution.
 def build_child_environment(
     environ: Mapping[str, str],
     *,
     cwd: Path,
     source_root: Path | None,
     execution: ChildExecution,
-    config_overlay_json: str | None,
 ) -> dict[str, str]:
     env = dict(environ)
-    env.pop(AGENT_CONFIG_OVERLAY_ENV, None)
     if source_root is not None and not _cwd_is_inside_checkout(cwd, source_root):
         env.pop("VIRTUAL_ENV", None)
     if execution.agent_id is not None:
@@ -47,6 +42,4 @@ def build_child_environment(
     env["MEIVA_PROCESS_PROFILE"] = "agent"
     env["MEIVA_EXEC_REQUEST_FILE"] = str(execution.request_path)
     env["MEIVA_EXEC_RESULT_FILE"] = str(execution.result_path)
-    if config_overlay_json is not None:
-        env[AGENT_CONFIG_OVERLAY_ENV] = config_overlay_json
     return env
