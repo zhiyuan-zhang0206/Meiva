@@ -1,6 +1,7 @@
 exports = ["index.tsx"]
 
 [uses]
+"focus.integration.test.tsx" = ["index.tsx"]
 "index.tsx" = ["optimistic-view.ts", "read-state.ts", "view.tsx", "workspace-tabs.ts"]
 "optimistic-view.integration.test.tsx" = ["index.tsx"]
 "optimistic-view.test.ts" = ["optimistic-view.ts"]
