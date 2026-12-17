@@ -85,6 +85,20 @@ describe("AgentStepsCard", () => {
     }
   });
 
+  it("puts the collapse toggle in a full-width header above the list, visible while collapsed", () => {
+    renderCard({ steps: [makeStep(1, "in_progress")], updated_at: null, max_visible_items: 6 });
+    const toggle = screen.getByTestId("agent-steps-toggle");
+    const list = screen.getByTestId("agent-steps-list");
+    expect(Boolean(toggle.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(toggle.className).toContain("w-full");
+    expect(toggle.textContent).toBe("Progress steps");
+
+    fireEvent.click(toggle);
+    expect(screen.getByTestId("agent-steps").contains(toggle)).toBe(true);
+    expect(toggle.hasAttribute("hidden")).toBe(false);
+    expect(toggle.closest("[hidden]")).toBeNull();
+  });
+
   it("can collapse and reopen without losing updates received while collapsed", () => {
     const snapshot = { steps: [makeStep(1)], updated_at: null, max_visible_items: 6 };
     const { rerender } = renderCard(snapshot);

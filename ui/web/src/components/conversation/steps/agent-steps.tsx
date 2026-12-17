@@ -9,7 +9,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { WorkingRing } from "@/components/ui/working-ring";
 import type { AgentStepsSnapshot, StepItem } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
-import { FLEX, FLEX_1, MIN_W_0 } from "@/lib/layout/layout";
+import { FLEX, FLEX_1, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 
 const DEFAULT_MAX_VISIBLE_ITEMS = 6;
 const ROW_HEIGHT_REM = 2.0;
@@ -104,8 +104,22 @@ export function AgentStepsCard({ snapshot, maxWidthCss }: {
       className="pointer-events-auto mx-auto w-full px-4 pb-2"
       style={maxWidthCss ? { maxWidth: maxWidthCss } : undefined}
     >
-      <div className="rounded-xl border border-border/80 bg-background/95 shadow-xs">
-        <div id={contentId} hidden={!expanded}>
+      <div className={cn("rounded-xl border border-border/80 bg-background/95 shadow-xs", OVERFLOW_HIDDEN)}>
+        <button
+          type="button"
+          data-testid="agent-steps-toggle"
+          aria-controls={contentId}
+          aria-expanded={expanded}
+          onClick={() => setExpanded((open) => !open)}
+          className={cn(
+            "h-9 w-full items-center gap-2 px-3 text-left text-xs font-medium text-foreground/80 hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2",
+            FLEX,
+          )}
+        >
+          <span className={cn("truncate", FLEX_1, MIN_W_0)}>{t("stepsLabel")}</span>
+          <ChevronUp aria-hidden className={cn("size-4 shrink-0", expanded && "rotate-180")} />
+        </button>
+        <div id={contentId} hidden={!expanded} className="border-t border-border/40">
           {expanded && (scrollable ? (
             <ScrollArea
               viewportTestId="agent-steps-viewport"
@@ -116,19 +130,6 @@ export function AgentStepsCard({ snapshot, maxWidthCss }: {
             </ScrollArea>
           ) : list)}
         </div>
-        <button
-          type="button"
-          aria-controls={contentId}
-          aria-expanded={expanded}
-          onClick={() => setExpanded((open) => !open)}
-          className={cn(
-            "m-1.5 h-8 items-center gap-2 rounded-md px-2.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2",
-            FLEX,
-          )}
-        >
-          <ChevronUp aria-hidden className={cn("size-4", expanded && "rotate-180")} />
-          <span>{t("stepsLabel")}</span>
-        </button>
       </div>
     </section>
   );
