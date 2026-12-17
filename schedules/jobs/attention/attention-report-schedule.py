@@ -8,7 +8,7 @@ import sys
 import meiva
 from base.agents.inbox.attention.model import QuietHours
 from base.clock import Clock
-from base.config import settings
+from base.config.domains.daemon.settings import DaemonSettings
 from base.paths.home import resolve_meiva_home
 from schedules.jobs.attention.attention_report import (
     PROCESS_NAME,
@@ -24,7 +24,7 @@ if __name__ == "__main__":
         globals().get("MEIVA_SCHEDULE_INPUTS"), home=home, process=PROCESS_NAME
     ):
         clock = Clock.from_settings()
-        daemon = settings.daemon
+        daemon = DaemonSettings.from_environment(dict(os.environ))
         quiet = QuietHours(
             start_hour=daemon.attention_quiet_start_hour,
             end_hour=daemon.attention_quiet_end_hour,

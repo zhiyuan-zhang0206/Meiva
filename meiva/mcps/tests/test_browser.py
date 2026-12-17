@@ -15,7 +15,6 @@ import pytest
 
 import meiva.mcps._browser as browser_mod
 from base.clock.tests.manual_timers import ManualTimers
-from base.config import settings
 from base.paths import chrome_mcp_socket
 from meiva.mcps.tests.line_streams import LinePeer, leftover_socket, line_pair
 
@@ -353,7 +352,7 @@ async def test_release_agent_chrome_pages_sends_release_and_reports_ok(
 ) -> None:
     """The exit-hook release dials the service once and sends the release
     request carrying the agent id; a truthful `ok` is returned."""
-    sock_path = service_socket(browser_home, settings.services.browser_cdp_port)
+    sock_path = service_socket(browser_home)
     received: list[dict[str, Any]] = []
 
     async def _answer(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:

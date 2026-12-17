@@ -16,7 +16,7 @@ from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 
 from base import telemetry
 from base.clock.tests.fakes import system_clock
-from base.config import settings
+from base.config.domains.observability.settings import ObservabilitySettings
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
 from base.paths import meiva_home
@@ -535,7 +535,7 @@ def test_flag_off_disables_export(emitted_events: EmittedEvents, tmp_path: Path)
 
 
 def test_flag_defaults_on_with_standard_endpoint() -> None:
-    fields = type(settings.observability).model_fields
+    fields = ObservabilitySettings.model_fields
     assert fields["telemetry_otlp_enabled"].default is True
     assert fields["telemetry_otlp_endpoint"].default == "http://127.0.0.1:4318"
 

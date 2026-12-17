@@ -94,18 +94,6 @@ def plain_import_sdk_events(target: str) -> None:
     print(json.dumps(rows))
 
 
-def agent_profile_owner_url_guard() -> None:
-    from base.config import settings
-
-    try:
-        _ = settings.data_plane.events_channel
-    except Exception as exc:
-        print(
-            type(exc).__name__,
-            "agent-profile processes must receive a runner-class" in str(exc),
-        )
-
-
 def non_agent_import_unbound_context() -> None:
     import importlib
     import os
@@ -303,7 +291,6 @@ SCENARIOS = {
     "no_context_for_bare_script": no_context_for_bare_script,
     "telemetry_overflow": telemetry_overflow,
     "plain_import_sdk_events": plain_import_sdk_events,
-    "agent_profile_owner_url_guard": agent_profile_owner_url_guard,
     "non_agent_import_unbound_context": non_agent_import_unbound_context,
     "launched_identity": launched_identity,
     "launched_context_stays_cold": launched_context_stays_cold,
