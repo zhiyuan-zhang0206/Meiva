@@ -248,6 +248,9 @@ def ensure_web_build(
             user_home=user_home,
             gateway_port=gateway_port,
         )
+        # node_modules is a symlink into the pool, outside `ui/web`; Turbopack
+        # rejects links that leave its root, so widen the root to the host home.
+        env["MEIVA_TURBOPACK_ROOT"] = str(host_home.resolve())
         rc, output = run([str(pnpm_bin), "--dir", str(web), "build"], env, cwd=release_dir)
         if rc != 0 or not (web / ".next" / "BUILD_ID").is_file():
             raise RuntimeError(f"web build failed (rc={rc}): {output.strip()[-400:]}")

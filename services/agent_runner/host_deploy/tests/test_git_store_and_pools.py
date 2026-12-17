@@ -126,7 +126,8 @@ def _fake_pnpm(calls: list[str]):
     def run(
         args: Sequence[str], env: dict[str, str] | None, /, *, cwd: Path | None = None
     ) -> tuple[int, str]:
-        _ = env
+        if "build" in args:
+            assert env is not None and env["MEIVA_TURBOPACK_ROOT"].endswith("host")
         calls.append(args[1] if len(args) > 1 else args[0])
         if args[0] == "cp":
             return 1, "no clone"
