@@ -17,8 +17,6 @@
     "config": "Config",
     "schedules": "Schedules",
     "skills": "Skills",
-    "plugins": "Plugins",
-    "mcp": "MCP",
     "status": "Status",
     "app": "App"
   }

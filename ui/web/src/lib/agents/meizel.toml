@@ -1,4 +1,4 @@
-exports = ["agent-attention.ts", "agent-reconcile.ts", "agent-tree.ts", "sidebar.ts", "use-agent-attention.ts", "use-agent-read-repair.ts", "use-agent-visibility.ts", "use-agents.ts", "use-pending-messages.ts"]
+exports = ["agent-attention.ts", "agent-reconcile.ts", "agent-tree.ts", "sidebar.ts", "status-card.ts", "use-agent-attention.ts", "use-agent-read-repair.ts", "use-agent-visibility.ts", "use-agents.ts", "use-pending-messages.ts"]
 
 [uses]
 "agent-attention.test.ts" = ["agent-attention.ts"]
@@ -16,3 +16,4 @@ exports = ["agent-attention.ts", "agent-reconcile.ts", "agent-tree.ts", "sidebar
 [purity]
 "agent-attention.ts" = "strict"
 "agent-tree.ts" = "strict"
+"status-card.ts" = "strict"
