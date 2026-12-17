@@ -73,7 +73,6 @@ Emit sites and consumers: see the comments at each emit point.
 | `resurrect` | terminated agent woken | business | — | events |
 | `transfer` | agent transferred to another machine | business | from_machine, to_machine, files_transferred, bytes_transferred, killed_shell_sessions | events |
 | `compact` | agent context compacted | business | — | events |
-| `circuit_breaker` | heartbeat circuit breaker opened — a permanent provider rejection stopped background model re-fires until the cause is corrected | business | — | events |
 | `record_binding_rebound` | operator redirected an active record binding to a verified local transcript | business | binding_id, epoch, old_machine, old_locator, old_revision, old_clone_floor_ref, new_machine, new_locator, new_revision, new_clone_floor_ref | events |
 | `record_binding_split` | operator sealed an original record and continued the epoch from a verified seam | business | binding_id, epoch, old_machine, old_locator, old_revision, old_source_identity, old_clone_floor_ref, old_complete_position, old_ordinal, old_anchor_digest, old_seal_id, archive_locator, archive_sha256, archive_cut, archive_anchor_digest, archive_seal_id, new_binding_id, new_machine, new_locator, new_cut, new_anchor_digest, seam_uuid, pending_rows, unavailable_rows, unavailable_approved_by, unavailable_reason | events |
 | `record_recovery_reanchored` | a committed record repair resumed at a verified line boundary | anomaly | binding_id, old_position, old_ordinal, anchor_position, new_position, new_ordinal, skipped_bytes, unavailable_locators, reason | events |
@@ -189,8 +188,6 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 | `compact_request` | compact requested | noise | — | — | events |
 | `auto_compact` | auto-compact | noise | — | — | events |
 | `compact_reminder` | compact reminder | noise | — | — | events |
-| `circuit_breaker_closed` | heartbeat circuit breaker closed | noise | — | — | events |
-| `heartbeat_circuit_open` | heartbeat consumed while the breaker is open | noise | — | — | events |
 | `llm_retry` | LLM retry sequence completion | observation | outcome, duration_seconds | — | events |
 | `harness_cli_update_round` | one external harness CLI update round — status, updated/failed counts, and outcome details | observation | status, updated_count, failed_count, reason, outcomes | — | events |
 | `claude_auth_keepalive_round` | one Claude Code login keepalive round — status, the reason it did not succeed, and the keepalive command's exit code | observation | status, reason, exit_code, expires_soon, login_expires_at, slot_timestamp_seconds, login_expiry_timestamp_seconds | — | events |

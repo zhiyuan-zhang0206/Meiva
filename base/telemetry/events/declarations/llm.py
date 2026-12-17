@@ -164,12 +164,6 @@ EVENTS: dict[str, EventSpec] = {
     "compact_request": telemetry_event("compact_request", "compact requested", tier="noise"),
     "auto_compact": telemetry_event("auto_compact", "auto-compact", tier="noise"),
     "compact_reminder": telemetry_event("compact_reminder", "compact reminder", tier="noise"),
-    "circuit_breaker_closed": telemetry_event(
-        "circuit_breaker_closed", "heartbeat circuit breaker closed", tier="noise"
-    ),
-    "heartbeat_circuit_open": telemetry_event(
-        "heartbeat_circuit_open", "heartbeat consumed while the breaker is open", tier="noise"
-    ),
     "llm_retry": telemetry_event(
         "llm_retry", "LLM retry sequence completion", payload=LlmRetry, tier="observation"
     ),

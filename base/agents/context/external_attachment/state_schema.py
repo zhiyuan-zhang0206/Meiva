@@ -20,7 +20,6 @@ from base.agents.context.external_attachment.state_channels import (
     AttachEntry,
     AttachState,
     CapabilitiesState,
-    CircuitState,
     CompactState,
     ContextReset,
     MemoryState,
@@ -76,7 +75,6 @@ class BaseAgentState(BaseModel):
     cwd: str = Field(default="")
 
     compact: CompactState = Field(default_factory=CompactState)
-    circuit: CircuitState = Field(default_factory=CircuitState)
     attach: AttachState = Field(default_factory=AttachState)
     memory: Annotated[MemoryState, memory_state_merge] = Field(default_factory=MemoryState)
     context_reset: ContextReset = Field(default_factory=ContextReset)
@@ -325,7 +323,6 @@ __all__ = [
     "AttachState",
     "BaseAgentState",
     "CapabilitiesState",
-    "CircuitState",
     "CompactState",
     "ContextReset",
     "MemoryState",

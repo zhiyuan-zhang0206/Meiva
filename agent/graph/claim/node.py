@@ -84,7 +84,7 @@ def claim_will_idle(state: _state.AgentState) -> bool:
     full-window snapshot calls this same function, so the two decisions
     cannot drift.
     """
-    return state.halted or not has_conversation(state.messages) or state.circuit.parks_idle
+    return state.halted or not has_conversation(state.messages)
 
 
 async def claim_node_impl(

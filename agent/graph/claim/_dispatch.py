@@ -199,29 +199,8 @@ async def _handle_interrupt(st: BatchState) -> None:
     st.interrupted = True
 
 
-async def handle_heartbeat(
-    ctx: MeivaContext,
-    agent_id: int,
-    item: ClaimedInbound,
-    st: BatchState,
-    state: _state.AgentState,
-) -> None:
-    """HEARTBEAT: check-in delivered as a system note.
-
-    An open provider circuit consumes heartbeat without another model call;
-    fresh chat and explicit controls keep their normal routing.
-    """
-    circuit = state.circuit
-    if circuit.open:
-        logger.warning(
-            "heartbeat consumed while circuit breaker open (reason={reason}) — "
-            "check-in note skipped, no LLM call",
-            event="heartbeat_circuit_open",
-            agent_id=agent_id,
-            reason=circuit.reason,
-        )
-        st.next_goto = CLAIM
-        return
+async def handle_heartbeat(ctx: MeivaContext, item: ClaimedInbound, st: BatchState) -> None:
+    """HEARTBEAT: check-in delivered as a system note."""
     st.new_msgs.extend(prepare_heartbeat_inbound(ctx, item))
 
 
@@ -339,7 +318,7 @@ async def _dispatch_item(
     elif kind == InboundKind.INTERRUPT:
         await _handle_interrupt(st)
     elif kind == InboundKind.HEARTBEAT:
-        await handle_heartbeat(ctx, agent_id, item, st, state)
+        await handle_heartbeat(ctx, item, st)
     elif kind == InboundKind.RESTART:
         await handle_restart(ctx, state, item, st)
     elif kind == InboundKind.FORK:

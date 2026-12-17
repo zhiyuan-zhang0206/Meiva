@@ -40,16 +40,15 @@ def test_claim_will_idle_shares_the_impl_and_wrapper_contract() -> None:
     from langchain_core.messages import HumanMessage, SystemMessage
 
     from agent.graph.claim.node import claim_will_idle
-    from agent.state_channels import CIRCUIT_REASON_BILLING, CircuitState
 
     fresh = AgentState()
     fresh.messages = [SystemMessage(content="prompt")]
     assert claim_will_idle(fresh)
 
-    parked = AgentState()
-    parked.messages = [HumanMessage(content="hello")]
-    parked.circuit = CircuitState(open=True, reason=CIRCUIT_REASON_BILLING)
-    assert claim_will_idle(parked)
+    halted = AgentState()
+    halted.messages = [HumanMessage(content="hello")]
+    halted.halted = True
+    assert claim_will_idle(halted)
 
 
 def test_a_native_fork_marker_names_no_directory() -> None:
