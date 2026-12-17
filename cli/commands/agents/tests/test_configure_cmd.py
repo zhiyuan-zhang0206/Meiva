@@ -8,6 +8,7 @@ from threading import Thread
 
 from base.host.boundary.options import options
 from base.host.boundary.untyped import object_of
+from base.host.host_bootstrap import default_local_token_file
 from cli.commands.agents.parsers import add_agents_parser, node_connection
 
 
@@ -206,7 +207,7 @@ def test_settle_accepts_generation_zero_and_posts_to_the_settle_route(tmp_path: 
             _ = self.wfile.write(b"{}")
 
     # No `local_token_file`: the CLI reads the home's conventional token file.
-    token_file = tmp_path / "owner-local.token"
+    token_file = default_local_token_file(tmp_path)
     _ = token_file.write_text("c" * 40)
     token_file.chmod(0o600)
     with ThreadingHTTPServer(("127.0.0.1", 0), _Handler) as server:

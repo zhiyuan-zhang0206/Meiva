@@ -14,6 +14,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     verify_document,
 )
 from base.cluster.authority.peer_contract.trust import NodeKey
+from base.host.host_bootstrap import default_local_token_file
 from services.agent_runner.host_deploy.config import LocalDeployConfig
 from services.agent_runner.host_deploy.node_deploy import read_configured_token_file
 from services.agent_runner.host_deploy.wire import (
@@ -256,7 +257,7 @@ def test_release_announcement_delta_requires_bytes_and_base() -> None:
 def test_configured_token_file_defaults_to_the_home_convention(tmp_path: Path) -> None:
     config = tmp_path / "host.json"
     _ = config.write_text('{"node": "mini"}', encoding="utf-8")
-    assert read_configured_token_file(config) == str(tmp_path / "owner-local.token")
+    assert read_configured_token_file(config) == str(default_local_token_file(tmp_path))
     _ = config.write_text('{"local_token_file": "/srv/token"}', encoding="utf-8")
     assert read_configured_token_file(config) == "/srv/token"
     assert read_configured_token_file(tmp_path / "missing.json") is None

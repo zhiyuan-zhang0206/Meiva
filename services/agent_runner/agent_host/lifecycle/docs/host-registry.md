@@ -5,8 +5,8 @@ peer endpoints, key files and deploy settings. Machine schedules, subscriptions 
 machine-schedule peer grants also stay in it for now. Only deploy tooling or the operator CLI writes it; the running
 host only reads it (see [where Agent Host data lives](../../../../../docs/conventions/data/host-state-placement.md)).
 Its keys are the closed set `HOST_BOOTSTRAP_FIELDS`; any other key fails the load with the place
-that data lives now. `port` defaults to 18281 and `local_token_file` to
-`<home>/owner-local.token`, so `shrink` omits them when they match. The Agent registry lives in
+that data lives now. `port` defaults to 18281 and `local_token_file` to the home's
+`LOCAL_TOKEN_FILE_NAME` (`base/host/host_bootstrap.py`), so `shrink` omits them when they match. The Agent registry lives in
 `state/host.db`, and that database is its single source of truth:
 
 | Table | Holds |

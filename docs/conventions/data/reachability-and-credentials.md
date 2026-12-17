@@ -66,6 +66,6 @@ runner; hosts hold only their own host key and the operator token file.
 
 | Key / file | Default | What the open value allows | Check |
 |---|---|---|---|
-| operator token file | created at host setup | any local process able to read the file acts as the operator | file mode is `0600`; it is `~/.meiva/host/owner-local.token` unless `~/.meiva/host/host.json` (a legacy `node.json` is still read) names another `local_token_file` |
+| operator token file | created at host setup | any local process able to read the file acts as the operator | file mode is `0600`; it is the conventional `LOCAL_TOKEN_FILE_NAME` (`base/host/host_bootstrap.py`) in `~/.meiva/host/` unless `~/.meiva/host/host.json` (a legacy `node.json` is still read) names another `local_token_file` |
 | Tailscale ACL | the tailnet default admits every device | any tailnet device can reach `:8280` | restrict `:8280` to the four hosts, then verify each pair |
 | `~/.meiva/.env` provider keys | unset | provider calls fail | present on each host that runs agents; set once per machine |
