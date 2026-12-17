@@ -1688,6 +1688,14 @@ jobs:
             --count "$shards" --files-from tmp/selected/tests.txt \
             --plan tmp/file-shards/plan.json --stacks tmp/file-shards/plan-stacks.log \
             2>&1 | tee tmp/file-shards/plan-collection.log
+          # The plan holds fewer groups when fewer files collected than shards.
+          planned=$(python3 -c 'import json; print(len(json.load(open("tmp/file-shards/plan.json"))["groups"]))')
+          if (( ${{ matrix.group }} > planned )); then
+            echo "Only $planned group(s) planned; group ${{ matrix.group }} has none."
+            echo "empty=true" >> "$GITHUB_OUTPUT"
+            printf '<testsuites><testsuite name="pytest" tests="0" errors="0" failures="0" skipped="0"/></testsuites>\n' > "tmp/junit-backend-selected-${{ matrix.group }}.xml"
+            exit 0
+          fi
           set +e
           uv run pytest -c pyproject.toml --rootdir=. -q --omit-static-tests --ignore=tests/e2e -m "not flaky" -n 4 --dist=loadfile \
             -p scripts.ci.file_shard_shadow --file-shard-execute \

@@ -411,6 +411,8 @@ def test_subset_shard_fails_on_planning_or_pytest(
         "calls = json.loads(path.read_text()) if path.exists() else []\n"
         "calls.append(sys.argv[1:])\n"
         "path.write_text(json.dumps(calls))\n"
+        "if sys.argv[2] == 'python':\n"
+        "    pathlib.Path('tmp/file-shards/plan.json').write_text(json.dumps({'groups': [{}, {}]}))\n"
         "sys.exit(int(os.environ['PLAN_STATUS' if sys.argv[2] == 'python' else 'PYTEST_STATUS']))\n"
     )
     uv.chmod(0o755)
@@ -462,6 +464,8 @@ def test_subset_with_fewer_native_files_than_shards(
         "calls = json.loads(path.read_text()) if path.exists() else []\n"
         "calls.append(sys.argv[1:])\n"
         "path.write_text(json.dumps(calls))\n"
+        "if sys.argv[2] == 'python':\n"
+        "    pathlib.Path('tmp/file-shards/plan.json').write_text(json.dumps({'groups': [{}]}))\n"
     )
     uv.chmod(0o755)
     work = tmp_path / "work"
