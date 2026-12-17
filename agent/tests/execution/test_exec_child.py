@@ -34,7 +34,6 @@ def child_env(
     result_path: Path,
     *,
     config_overlay: dict[str, object] | None = None,
-    birth_config: dict[str, object] | None = None,
     launcher_env: dict[str, str] | None = None,
 ) -> dict[str, str]:
     env = (os.environ if launcher_env is None else launcher_env).copy()
@@ -50,8 +49,6 @@ def child_env(
     )
     if config_overlay is not None:
         env["MEIVA_AGENT_CONFIG_OVERLAY"] = json.dumps(config_overlay, sort_keys=True)
-    if birth_config is not None:
-        env["MEIVA_AGENT_BIRTH_CONFIG"] = json.dumps(birth_config, sort_keys=True)
     return env
 
 
@@ -62,7 +59,6 @@ def spawn_real_child(
     timeout_s: float = 60.0,
     state: Mapping[str, object] | None = None,
     config_overlay: dict[str, object] | None = None,
-    birth_config: dict[str, object] | None = None,
     write_request_file: bool = True,
     launcher_env: dict[str, str] | None = None,
     context: Mapping[str, object] | None = None,
@@ -91,7 +87,6 @@ def spawn_real_child(
                 request_path,
                 result_path,
                 config_overlay=config_overlay,
-                birth_config=birth_config,
                 launcher_env=launcher_env,
             ),
             timeout=120,
@@ -491,11 +486,7 @@ def test_child_applies_overlay_framework_and_pops_env(tmp_path: Path) -> None:
             "print(agent_setting('llm_stream_ttft_timeout_seconds'))\n"
             "import os\nprint(os.environ.get('MEIVA_AGENT_CONFIG_OVERLAY', 'GONE'))\n"
         ),
-        config_overlay={"llm_model": "deepseek-v4-pro"},
-        birth_config={
-            "llm_model": "deepseek-v4-flash-vision-exp",
-            "llm_stream_ttft_timeout_seconds": 3.0,
-        },
+        config_overlay={"llm_model": "deepseek-v4-pro", "llm_stream_ttft_timeout_seconds": 3.0},
     )
     assert proc.returncode == 0, proc.stderr
     payload = read_result(result)

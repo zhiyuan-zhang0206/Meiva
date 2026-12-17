@@ -75,26 +75,6 @@ provider rejection or an external-harness halt (`quota_exhausted`, `turn_stalled
 automatic wakes it, and a new chat or an operator restart resumes it
 (`base/agents/recovery/breaker.py`).
 
-## Agent capability projection
-
-Cards and snapshots resolve model pins from the stored overlay over the birth
-configuration. A missing model leaves the model and vision fields unknown.
-Both views use `snapshot.agent_supports_vision` to resolve registered replacements
-for withdrawn models.
-A healthy catalog retains the existing capability policy: registered model
-metadata, then plugin-prefix vision, then text-only when no prefix matches.
-This read does not impose spawn admission or credential checks on historical rows.
-
-`supports_vision` is required and nullable on both wire projections. An
-unavailable catalog leaves it and the resolved model and effort fields null.
-Stored map structure and model-pin types are checked before catalog resolution.
-Database failures and lifecycle/observation enum validation still propagate.
-
-Cards report `llm_model` from the same pins the capability projection uses.
-`reasoning_effort` comes from the stored pin or the selected model's tuned
-value through `registry.resolve_setting`. Both fields are required and nullable.
-An unregistered harness model keeps its own ID and pinned effort.
-
 Database read failure in `agent_model_target` retains its separate historical
 contract: it logs the error and returns the caller's explicit fallback. The
 connection layer owns acquisition retries. A connection loss on the read can

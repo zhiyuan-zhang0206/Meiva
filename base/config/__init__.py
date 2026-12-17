@@ -118,9 +118,6 @@
 # meiva:link base/docs/configuration/configuration.md
 
 # meiva:note
-# Resolution + stamping mechanics: `base/agents/model/birth_config.py`.
-# meiva:link base/docs/configuration/configuration.md
-
 # meiva:note
 # Reading per-agent fields from turn-scoped code
 # Turn-scoped code (`agent/`, `meiva_builtins/`, `base/lm/`) reads `per_agent`
@@ -264,15 +261,6 @@ if TYPE_CHECKING:
     )
     from base.config.admin.metadata import (
         get_config_metadata as get_config_metadata,
-    )
-    from base.config.agent_pins import (
-        field_lifecycle as field_lifecycle,
-    )
-    from base.config.agent_pins import (
-        frozen_field_names as frozen_field_names,
-    )
-    from base.config.agent_pins import (
-        live_field_names as live_field_names,
     )
     from base.config.agent_pins import (
         resolve_agent_config_pins as resolve_agent_config_pins,

@@ -245,7 +245,6 @@ class TestRegistryInvariants:
             "SSL_CERT_FILE",
             "REQUESTS_CA_BUNDLE",
             "MEIVA_AGENT_CONFIG_OVERLAY",
-            "MEIVA_AGENT_BIRTH_CONFIG",
             "PATH",
             "VIRTUAL_ENV",
             "TMPDIR",

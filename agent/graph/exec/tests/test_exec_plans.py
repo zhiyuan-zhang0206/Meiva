@@ -21,7 +21,7 @@ from agent.graph.exec._result import (
 )
 from base.agents.messages.inbound import InterruptReason
 from base.agents.messages.kwargs import ExecStatus
-from base.host.env.agent_env import AGENT_BIRTH_CONFIG_ENV, AGENT_CONFIG_OVERLAY_ENV
+from base.host.env.agent_env import AGENT_CONFIG_OVERLAY_ENV
 
 
 def test_a_finished_run_continues_the_turn() -> None:
@@ -224,7 +224,6 @@ def _plan(parent: ParentFacts, tmp_path: Path, **overlays: dict[str, object]):
         tmp_path / "request",
         tmp_path / "result",
         config_overlay=overlays.get("config_overlay"),
-        birth_config=overlays.get("birth_config"),
     )
 
 
@@ -254,7 +253,6 @@ def test_the_child_environment_names_the_envelopes_and_the_agent(tmp_path: Path)
         tmp_path / "request",
         tmp_path / "result",
         config_overlay=None,
-        birth_config=None,
     )
 
     assert launch.env["MEIVA_AGENT_ID"] == "424242"
@@ -268,7 +266,6 @@ def test_the_child_environment_names_the_envelopes_and_the_agent(tmp_path: Path)
 def test_only_this_agents_explicit_config_maps_ride_the_environment(tmp_path: Path) -> None:
     ambient = {
         AGENT_CONFIG_OVERLAY_ENV: '{"llm_model": "another-agents-pin"}',
-        AGENT_BIRTH_CONFIG_ENV: '{"llm_model": "another-agents-birth"}',
     }
     parent = _parent(cwd=tmp_path, source_root=None, environ=ambient)
 
@@ -277,10 +274,7 @@ def test_only_this_agents_explicit_config_maps_ride_the_environment(tmp_path: Pa
         parent,
         tmp_path,
         config_overlay={"llm_model": "pinned", "a": 1},
-        birth_config={"b": 2},
     )
 
     assert AGENT_CONFIG_OVERLAY_ENV not in unbound.env
-    assert AGENT_BIRTH_CONFIG_ENV not in unbound.env
     assert bound.env[AGENT_CONFIG_OVERLAY_ENV] == '{"a": 1, "llm_model": "pinned"}'
-    assert bound.env[AGENT_BIRTH_CONFIG_ENV] == '{"b": 2}'

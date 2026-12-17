@@ -1,8 +1,6 @@
 # Effective Agent Model Configuration
 
-`base/agents/model/birth_config.py:resolve_birth_config` resolves the frozen
-configuration stamped on newly born agents. Every fresh spawn explicitly names
-`llm_model`. A fork preserves its source's model and reasoning effort. Specify
+Every fresh spawn explicitly names `llm_model`. A fork preserves its source's model and reasoning effort. Specify
 `reasoning_effort` when the selected model has effort levels. A fresh child
 that explicitly selects its parent's model on the same harness may reuse the
 parent's effort. Reasoning effort has no cluster default. `reasoning_effort`
