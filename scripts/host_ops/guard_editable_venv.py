@@ -2,7 +2,7 @@
 
 This module depends only on the standard library so it can run before uv builds
 or imports a project environment. It validates the same lib and lib64
-editable-install layouts as ``base.deploy.release.editable_install`` without
+editable-install layouts as ``base.toolchain.editable_install`` without
 importing project dependencies.
 """
 

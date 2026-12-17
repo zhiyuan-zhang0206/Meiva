@@ -39,11 +39,11 @@ _SCRATCH_PROVIDER = "base.host.env.boot_actions"
 _BOOTS_NOTHING = {
     "scripts/lint/locks/python_lock.py": (
         "CI runs it on a bare python3, and its one application import "
-        "(`base.deploy.release.python_lock`) is stdlib-only: it can never reach the config boot"
+        "(`base.toolchain.python_lock`) is stdlib-only: it can never reach the config boot"
     ),
     "scripts/provision/check_git_hooks.py": (
         "pre-commit runs it under `language: system` (`python3`), and its one application import "
-        "(`base.deploy.git.check_git_hooks`) is stdlib-only: it can never reach the config boot"
+        "(`base.toolchain.git.check_git_hooks`) is stdlib-only: it can never reach the config boot"
     ),
 }
 

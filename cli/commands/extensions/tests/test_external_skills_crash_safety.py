@@ -16,13 +16,6 @@ from base.host.system.tests.fake_commands import fake_host
 from base.paths.scratch import SYSTEM_SCRATCH
 from base.sessions.tests.refuse_helper import refuse_helper
 from base.telemetry import EventPipeline
-from cli.commands.converge.spec import ConvergeCtx
-from cli.commands.converge.tests.external_skills import (
-    client_home,
-    skill_ctx,
-    skill_source,
-    target_path,
-)
 from cli.commands.extensions import external_skills as bridge
 from cli.commands.extensions.external_skill_host import filesystem as bridge_fs
 from cli.commands.extensions.external_skill_host.ledger import load_ledger, load_retained_items
@@ -32,7 +25,14 @@ from cli.commands.extensions.external_skill_host.records import (
     Ledger,
     Transaction,
 )
+from cli.commands.extensions.tests.external_skills_fixture import (
+    client_home,
+    skill_ctx,
+    skill_source,
+    target_path,
+)
 from cli.commands.extensions.tests.support import killed_converge as killed
+from cli.commands.host_render.spec import ConvergeCtx
 from cli.database.runtime import UserSession
 from cli.database.tests.cli_tests import operator_pipeline as operator_pipeline
 from cli.database.tests.command_inputs import command_config_machine as command_config_machine

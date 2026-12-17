@@ -1,4 +1,4 @@
-exports = ["config.py", "contract.py", "daemon.py", "engine.py", "launch.py", "placement.py", "probe.py"]
+exports = ["contract.py", "daemon.py", "engine.py", "placement.py", "probe.py"]
 
 [uses]
 "app.py" = ["config.py", "contract.py", "engine.py", "scheduler.py"]

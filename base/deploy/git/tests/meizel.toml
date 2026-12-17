@@ -1,6 +1,0 @@
-exports = ["memory_checkouts.py", "pool_server.py"]
-
-[uses]
-"test_memory_repo.py" = ["memory_checkouts.py"]
-"test_memory_repo_bootstrap.py" = ["memory_checkouts.py", "pool_server.py"]
-"test_memory_repo_pool_snapshot.py" = ["pool_server.py"]

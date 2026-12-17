@@ -22,14 +22,14 @@ import pytest
 import yaml
 
 from base.cluster.machine.configured import ConfiguredMachineIdentity
-from base.deploy.release.collector import plan as collector_plan
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.host.db_authority.api import ensure_telemetry_token, telemetry_token_path
 from base.host.net.ports import SYSTEM_URL_OPENER, StreamingUrlOpener
 from base.paths import otel_collector_dir
 from base.telemetry import EventPipeline
-from cli.commands.converge.spec import ConvergeCtx
+from base.toolchain.collector import plan as collector_plan
+from cli.commands.host_render.spec import ConvergeCtx
 from cli.commands.observability import otel_collector as oc
 from cli.commands.observability.plans.observability_config import ObservabilityConfig
 from cli.commands.observability.tests import observability_inputs

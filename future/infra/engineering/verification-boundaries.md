@@ -77,7 +77,7 @@ impersonation hosts need.
 | Real agent execution (scripted model) | yes | yes | yes | harness processes, not the start entry |
 | Real provider behavior | no (scripted model only) | no | no | no |
 | Headless browser against the frontend | not built (Chromium is not in the image) | possible | possible | yes (e2e) |
-| systemd boot custody | no | yes | no | yes (`native-root-lifetime-proof.yml`) |
+| systemd boot custody | no | yes | no | no (the root-lifetime proof retired with the root supervisor) |
 | launchd -> helper -> root chain, ad-hoc signed helper | no | no | yes | yes (`helper-signing-smoke`) |
 | Desktop grants, computer capability, headed Chrome | no | no | yes, once granted | no |
 
@@ -252,9 +252,7 @@ to the hosted runners.
 
 - **OrbStack or other Linux VM with systemd.** Only when boot custody is the subject.
   Create it isolated (`orb create --isolated`), or it shares the host's files and forwards
-  its localhost ports to the Mac's. The custody claim is already carried by
-  `native-root-lifetime-proof.yml` on a hosted VM; a local machine is for debugging that,
-  not a second gate.
+  its localhost ports to the Mac's. The root supervisor and its hosted-VM custody proof are retired.
 - **Hosted VM by `workflow_dispatch`.** Needs no image or local resources and reuses
   `.github/actions/install-pg-redis`; the branch must be pushed and there is no
   interactive inspection.

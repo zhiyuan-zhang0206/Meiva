@@ -1,7 +1,0 @@
-exports = ["home_lifecycle_locks.py", "host_exit_message.py", "launch_failures.py", "pause_markers.py", "start_serving.py", "status_journal.py", "tests"]
-
-[uses]
-"tests" = ["home_lifecycle_locks.py", "host_exit_message.py", "launch_failures.py", "pause_markers.py", "start_serving.py", "status_journal.py"]
-
-[purity]
-"__init__.py" = "strict"

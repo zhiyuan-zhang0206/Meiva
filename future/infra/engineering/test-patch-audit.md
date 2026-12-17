@@ -115,7 +115,7 @@ patched and the test homes that patch them. This is the injection-seam work list
 | `meiva.mcps` | 43 | `_read_cache` 10, `_get_remote_client` 9, `_sessions` 8 | `meiva` 40, `agent` 3 |
 | `agent.impersonation` | 32 | `_PROCESS_STARTED_MONOTONIC` 9, `_spawn_codex_relay` 8, `_provider_anchor_states` 6 | `services/agent_runner/agent_host` 32 |
 | `cli.commands.extensions.external_skills` | 28 | `_rename_no_replace` 20, `_stage_copy` 3, `_commit_activation` 2 | `cli/commands` 28 |
-| `base.deploy.git.memory_repo` | 21 | `_run_git` 13, `_download_pool_snapshot` 4, `_init_local_repo` 2 | `base` 21 |
+| `base.toolchain.git.memory_repo` | 21 | `_run_git` 13, `_download_pool_snapshot` 4, `_init_local_repo` 2 | `base` 21 |
 | `ops.lifecycle` | 21 | `_recovery_halt_reason` 5, `_wake_suppression_active` 3, `_recovery_halted` 3 | `ops` 21 |
 | `services.desktop.permissions_helper.lifecycle` | 13 | `_BUILD_DIR` 3 | `cli/commands/lifecycle` 13 |
 | `meiva.mcps._remote` | 18 | `_remote` 18 | `meiva` 18 |

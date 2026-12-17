@@ -19,7 +19,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[4]
 # (file holding the guard, file defining the `main` the guard calls; None when it is the same file)
 _ENTRIES = [
     ("base/cluster/frontend_build.py", None),
-    ("base/deploy/git/check_git_hooks.py", None),
+    ("base/toolchain/git/check_git_hooks.py", None),
     (
         "ops/private_files/__main__.py",
         "ops/private_files/__init__.py",
@@ -75,7 +75,6 @@ _ENTRIES = [
     ("scripts/lint/diagnostics/zombie_pyright_ignores.py", None),
     ("scripts/lint/fixture_scope.py", None),
     ("scripts/lint/host_platform_marks.py", None),
-    ("scripts/lint/meiva_root_scope.py", None),
     ("scripts/lint/no_os_environ.py", None),
     ("scripts/lint/policy_removal.py", None),
     ("scripts/lint/no_terminated_writes.py", None),
@@ -85,16 +84,12 @@ _ENTRIES = [
     ("scripts/provision/apt_lock.py", None),
     (
         "scripts/provision/check_git_hooks.py",
-        "base/deploy/git/check_git_hooks.py",
+        "base/toolchain/git/check_git_hooks.py",
     ),
     ("scripts/structure/cochange.py", None),
     ("scripts/structure/platform_lane_coverage.py", None),
     ("scripts/structure/skip_sites.py", None),
     ("scripts/structure/tests_location.py", None),
-    (
-        "services/supervision/meiva_root/__main__.py",
-        "services/supervision/meiva_root/daemon.py",
-    ),
     ("ui/app/android/apply_overlay.py", None),
     ("ui/app/macos/bundle_icons.py", None),
 ]

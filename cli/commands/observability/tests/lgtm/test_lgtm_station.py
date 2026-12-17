@@ -18,7 +18,7 @@ import pytest
 from base.host.system.tests.fake_commands import DARWIN_ARM64
 from base.telemetry import EventPipeline
 from base.telemetry.lgtm_local import BACKENDS, LgtmSettings
-from cli.commands.converge.spec import ConvergeCtx
+from cli.commands.host_render.spec import ConvergeCtx
 from cli.commands.observability import lgtm, lgtm_native
 from cli.commands.observability.tests.lgtm.lgtm_harness import (
     LgtmUnit,

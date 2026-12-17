@@ -1,4 +1,0 @@
-exports = ["observations.py"]
-
-[uses]
-"test_meiva_root_daemon.py" = ["observations.py"]

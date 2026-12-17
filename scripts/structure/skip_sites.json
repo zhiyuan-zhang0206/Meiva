@@ -1,10 +1,4 @@
 {
-  "base/deploy/git/tests/test_worktree_guard.py": [
-    "skip('requires a case-insensitive filesystem (macOS APFS)')"
-  ],
-  "base/deploy/release/tests/test_editable_install.py": [
-    "skipif(shutil.which('uv') is None)"
-  ],
   "base/host/converge/tests/test_google_drive.py": [
     "skipif(os.geteuid() == 0)"
   ],
@@ -66,15 +60,6 @@
   ],
   "services/desktop/permissions_helper/tests/test_native_observations.py": [
     "skipif(sys.platform != 'darwin' or shutil.which('swift') is None)"
-  ],
-  "services/entrypoints/gate/tests/test_gate.py": [
-    "skip('node is not installed')"
-  ],
-  "services/supervision/meiva_root/tests/daemon/test_meiva_root_daemon.py": [
-    "skip('native Linux systemd required')",
-    "skip('native Linux systemd required')",
-    "skip('native systemd test requires passwordless sudo')",
-    "skip('this host has its own meiva-boot unit; the test would act on it')"
   ],
   "tests/components/services/test_meiva_root_custody_contract.py": [
     "skipif(sys.platform != 'darwin' or shutil.which('swift') is None)"

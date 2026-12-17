@@ -17,8 +17,8 @@ The following services also run on the gateway capability (core `GATEWAY` entrie
 
 - **browser_http** — consolidated browser HTTP/SSE surface hosted by `services/agent_runner/browser_http/`
 - **frontend** — Next.js frontend (`ui/web/` subtree)
-- **gate** — the public fleet UI entry, an ordinary gateway `ServiceSpec` owned by root. It uses the `frontend` entry-port slot and proxies the Next.js app on the separate `app` slot. Root readiness checks `GET /__meiva/healthz` and the captured listener lineage; status shows Gate in the ordinary service table. Gate stops with its selected application tree during planned downtime. See [Gate authentication and maintenance projection](../../entrypoints/gate/docs/gate.md).
+- **gate** — the public fleet UI entry, an ordinary gateway `ServiceSpec` owned by root. It uses the `frontend` entry-port slot and proxies the Next.js app on the separate `app` slot. Root readiness checks `GET /__meiva/healthz` and the captured listener lineage; status shows Gate in the ordinary service table. Gate stops with its selected application tree during planned downtime. See Gate authentication and maintenance projection.
 
 ## Key Dependencies
-- [Root deployment wiring](../../supervision/meiva_root_glue/docs/meiva_root_glue.md) — root probes and supervises the selected service manifest.
+- Root deployment wiring — root probes and supervises the selected service manifest.
 - [Background Services Overview](../services.md) — upper-level index of grouping and capability distribution

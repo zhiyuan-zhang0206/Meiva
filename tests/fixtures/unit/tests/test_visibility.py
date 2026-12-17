@@ -19,7 +19,6 @@ import pytest
         "sdk_model_owner",
         "seed_write_generation",
         "served_gateway_home",
-        "serving_root",
         "set_machine_identity",
         "set_prices",
         "unit_home",
@@ -35,9 +34,6 @@ def test_optin_fixtures_are_not_visible_to_unrelated_collectors(
     assert request.config.pluginmanager.get_plugin("agent.graph.tests.cancel_fixture") is None
     assert request.config.pluginmanager.get_plugin("base.packages.tests.model_catalog") is None
     assert request.config.pluginmanager.get_plugin("base.log.tests.log_records") is None
-    assert (
-        request.config.pluginmanager.get_plugin("base.deploy.lifecycle.tests.serving_root") is None
-    )
 
 
 def test_global_guard_cycle_does_not_load_the_sdk(pytester: pytest.Pytester) -> None:

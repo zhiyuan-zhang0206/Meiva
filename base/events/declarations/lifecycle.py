@@ -113,12 +113,6 @@ EVENTS: dict[str, EventSpec] = {
         tier="noise",
     ),
     # agent lifecycle / state
-    "launch_failures": telemetry_event(
-        "launch_failures",
-        "this start could not read the launch-failure report, so the unlaunched sessions it "
-        "recorded stay unreported to the rollout aftermath block",
-        tier="anomaly",
-    ),
     "claude_opening_input_record_confirmed": telemetry_event(
         "claude_opening_input_record_confirmed",
         "a Claude opening input was confirmed by its newly appended transcript row before the "

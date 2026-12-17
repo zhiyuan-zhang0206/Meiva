@@ -9,7 +9,7 @@ pointer is legal when every non-empty line names an allowed source root; a
 disposable worktree is never a legal target. uv writes one line per wheel
 package, so its native multi-line form (including repeated roots and no trailing
 newline) is healthy.
-`base/deploy/release/editable_install.py` owns the platform-independent discovery, exact-root
+`base/toolchain/editable_install.py` owns the platform-independent discovery, exact-root
 validation, atomic repair, and temporary permission window for explicit
 installation tooling.
 
@@ -21,7 +21,7 @@ or source convergence. Development starts keep host wiring and plugin scaffold
 preparation, but do not discover or rewrite a separate production virtualenv.
 Converge has no editable pointer repair, protection, or reinstall step.
 
-`base/deploy/release/editable_install.py` provides read-only inspection of
+`base/toolchain/editable_install.py` provides read-only inspection of
 editable installations: `editable_install_violations` discovers and reads the pointer and
 every `direct_url.json` record (the reader), `editable_layout.py` derives where the records and the
 interpreter live from paths alone, and `editable_policy.py` judges the values

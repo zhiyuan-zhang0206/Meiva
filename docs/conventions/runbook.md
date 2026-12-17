@@ -109,13 +109,13 @@ Two operational consequences worth stating here:
 
 Service registration belongs to [the service domain](../../services/docs/services.md);
 native custody and generation-bound readiness belong to
-[Meiva Root](../../services/supervision/meiva_root/docs/meiva_root.md).
+Meiva Root.
 Persistent interactive shells use the
 [PTY generation boundary](../../base/sessions/pty/docs/generation-boundary.md).
 When stopping an older release, verify the actual native inventory as well as
 the desired roster; configuration alone is not evidence of termination.
 
-See [the checked service roster](../../services/supervision/roster/docs/service-roster.md) for the
+See the checked service roster for the
 registered services and their probes.
 
 
@@ -130,7 +130,7 @@ headers to the public response.
 
 #### Optional HTTPS browser entries (HTTP/2)
 
-See [Gate entry operations](../../services/entrypoints/gate/docs/operations.md)
+See Gate entry operations
 for the optional HTTPS/HTTP2 entries (`MEIVA_BROWSER_ORIGINS`, one or several), rollback and browser acceptance.
 
 ### Backup and recovery posture
@@ -143,7 +143,7 @@ recovery point newer than the last copy that passed a scratch restore. See
 [disaster recovery](data/disaster-recovery.md).
 
 Application service commands, admitted PATH and process ancestry belong to
-[root supervision](../../services/supervision/meiva_root/docs/meiva_root.md).
+root supervision.
 Enumerate persistent shells through
 `meiva.shell.sessions.list()` (SDK; there is no CLI verb for it). Idle and paused agent identities remain durable even when
 no active turn task is running; see [agent runtime](../../agent/docs/agent-runtime/agent-runtime.md).
@@ -608,8 +608,8 @@ must not target a production home.
 
 ## Root-owned application lifecycle
 
-[Meiva Root](../../services/supervision/meiva_root/docs/meiva_root.md) and
-[native closure](../../services/supervision/meiva_root/docs/closure.md)
+Meiva Root and
+native closure
 own launch generations, platform ancestry, readiness and stop custody. Consult these authorities before changing a running generation;
 missing native evidence cannot establish readiness or exit.
 

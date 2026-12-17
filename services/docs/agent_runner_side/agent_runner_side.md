@@ -95,7 +95,7 @@ from that generation to settle. The transfer waits for that claim and provider
 resources to drain before taking the SQLite snapshot.
 
 ## Key Dependencies
-- [Root deployment wiring](../../supervision/meiva_root_glue/docs/meiva_root_glue.md) — root probes and supervises the selected service manifest.
+- Root deployment wiring — root probes and supervises the selected service manifest.
 - [Background Services Overview](../services.md) — the upper-level index of grouping and capability distribution
 
 ## Hosted failure regression boundaries

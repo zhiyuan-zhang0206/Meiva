@@ -17,7 +17,6 @@ import yaml
 
 from base.cluster.machine import MachineRoles
 from base.config.domains.observability.settings import ObservabilitySettings
-from base.deploy.release.collector import plan as collector_plan
 from base.host.atomic_io import write_bytes_atomic
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
@@ -29,6 +28,8 @@ from base.telemetry.lgtm_local import (
     LgtmSettings,
     service_environment,
 )
+from base.toolchain.collector import plan as collector_plan
+from base.toolchain.health.otel_collector import probe_collector_at, queue_pressure
 from cli.commands.observability.inputs import CollectorSettings
 from cli.commands.observability.otel_collector import generate_config
 from cli.commands.observability.plans.lgtm.render import (
@@ -39,7 +40,6 @@ from cli.commands.observability.plans.lgtm.render import (
 from cli.commands.observability.plans.observability_config import (
     ObservabilityConfig,
 )
-from services.supervision.healthchecks.otel_collector import probe_collector_at, queue_pressure
 
 NodeRole = Literal["station", "peer"]
 Runner = Callable[[Sequence[str]], int]

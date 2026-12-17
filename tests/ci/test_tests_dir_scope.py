@@ -109,21 +109,6 @@ def test_plugin_wrap_lint_exempts_a_plugins_own_tests(tmp_path: Path) -> None:
     assert lint.main([], reads=reads, repo_root=tmp_path) == 1
 
 
-def test_meiva_root_scope_lint_exempts_the_supervisors_own_tests(
-    tmp_path: Path,
-) -> None:
-    from scripts.lint import meiva_root_scope as lint
-
-    proof = _write(
-        tmp_path, "services/supervision/meiva_root/tests/test_edge.py", 'NAME = "systemd"\n'
-    )
-    assert lint.main([], repo_root=tmp_path) == 0
-    assert lint.main([str(proof)], repo_root=tmp_path) == 0
-
-    _write(tmp_path, "services/supervision/meiva_root/daemon.py", 'NAME = "systemd"\n')
-    assert lint.main([], repo_root=tmp_path) == 1
-
-
 def test_fixture_scope_lint_default_scan_reaches_a_package_tests_directory(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -297,8 +282,6 @@ def _hook_selects(hook_id: str, path: str) -> bool:
         ("lint-async-no-sync-blocking", "gateway/routers/agents.py", True),
         ("lint-async-no-sync-blocking", "gateway/agents/tests/test_x.py", False),
         ("lint-async-no-sync-blocking", "ops/tests/test_x.py", False),
-        ("lint-meiva-root-scope", "services/supervision/meiva_root/daemon.py", True),
-        ("lint-meiva-root-scope", "services/supervision/meiva_root/tests/test_daemon.py", False),
         ("types-codegen-fresh", "gateway/routers/agents.py", False),
         ("types-codegen-fresh", "scripts/codegen/web_schemas/agents.py", True),
         ("types-codegen-fresh", "gateway/agents/tests/test_x.py", False),

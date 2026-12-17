@@ -1,6 +1,6 @@
 # meiva:note
 # The pinned collector's streaming download against a real listener on port 0, through the system
-# URL opener. The function under test is `base.deploy.release.collector.artifact.stream_download`;
+# URL opener. The function under test is `base.toolchain.collector.artifact.stream_download`;
 # the test belongs to that owner's tests and lives here until it moves.
 
 from __future__ import annotations
@@ -12,9 +12,9 @@ from pathlib import Path
 import pytest
 
 from base.clock import SYSTEM_TIMERS
-from base.deploy.release.collector import artifact as artifact
-from base.deploy.release.collector import plan as collector_plan
 from base.host.net.ports import SYSTEM_URL_OPENER
+from base.toolchain.collector import artifact as artifact
+from base.toolchain.collector import plan as collector_plan
 from cli.commands.observability.tests.scripted_http import Reply, serve
 
 LIMITS = collector_plan.DownloadLimits(

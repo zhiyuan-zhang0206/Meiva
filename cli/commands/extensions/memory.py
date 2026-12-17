@@ -13,9 +13,9 @@ from base.cluster.machine import (
 )
 from base.cluster.machine.boot import gateway_access_from_boot
 from base.config import ConfigBoot
-from base.deploy.git.memory_repo import MemoryBranchMismatch
 from base.host.net.http_dial import post as dial_post
 from base.packages.plugins.loading.scaffold import ScaffoldFacts
+from base.toolchain.git.memory_repo import MemoryBranchMismatch
 from cli.boundary.json_body import response_object, response_value
 from cli.commands.extensions._plugin_scaffold import (
     ScaffoldResult as ScaffoldResult,

@@ -1,4 +1,4 @@
-exports = ["client.py", "instance_lock.py", "ipc.py", "tests", "unit_receipt.py"]
+exports = ["client.py", "instance_lock.py", "tests", "unit_receipt.py"]
 
 [uses]
 "client.py" = ["ipc.py"]

@@ -277,7 +277,7 @@ one fails collection), and the test asserts that list equals what the harness re
 is a tree-scan pin, and it also runs in the static lane on every backend change. Behavior of the
 harness's production dependencies is covered by the post-merge full runs, as for every subset.
 
-The documentation predicate reuses base.deploy.git.repo_change.is_doc_path, the same
+The documentation predicate reuses base.toolchain.git.repo_change.is_doc_path, the same
 authority as CI's frontend/backend classifier. It recognizes the existing project doc
 axes and top-level Markdown, plus Markdown files in a component's `docs/`
 layer, including under scripts/ and ui/web/. Test data in a `tests/` directory
