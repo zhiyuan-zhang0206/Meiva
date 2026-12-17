@@ -9,10 +9,20 @@ from typing import Any, cast
 
 import pytest
 
-from base.config import ConfigBoot, config_registry, get_field, settings
+from base.config import ConfigBoot, config_registry, field_domain
 from base.config.agent_pins import resolve_agent_config_pins
-from base.config.tests.configuration import defaults
+from base.config.environment_read import environment_field_reader
 from base.host.env.agent_slices import AgentBrain, AgentSlices, ModelOverrides, agent_setting
+
+# meiva:note
+# The cluster defaults an environment that sets nothing yields, read through the same
+# `(domain, field)` reader an agent's slices take.
+_read_default = environment_field_reader({})
+
+
+def _default(name: str) -> Any:
+    return _read_default(field_domain(name), name)
+
 
 # meiva:note
 # The agent's pins and the plugin-config view ride the dataclass beside the slices.
@@ -36,7 +46,7 @@ def _slice_values(slices: AgentSlices) -> dict[str, object]:
 
 
 def _slice_fields() -> list[str]:
-    return list(_slice_values(AgentSlices.resolve(default_reader=defaults())))
+    return list(_slice_values(AgentSlices.resolve(default_reader=_read_default)))
 
 
 def _read_slice(slices: AgentSlices, name: str) -> Any:
@@ -48,12 +58,12 @@ def _read_slice(slices: AgentSlices, name: str) -> Any:
 def _expected(name: str, pins: dict[str, Any]) -> Any:
     # meiva:note
     # What the agent holding `pins` reads for `name`: its pin, else the live default.
-    value = pins[name] if name in pins else get_field(name)
+    value = pins[name] if name in pins else _default(name)
     return tuple(cast("list[Any]", value)) if isinstance(value, list) else value
 
 
 def _pinned_value(name: str) -> Any:
-    current = get_field(name)
+    current = _default(name)
     if isinstance(current, bool):
         return not current
     if isinstance(current, int):
@@ -73,7 +83,7 @@ def test_every_slice_field_is_a_per_agent_setting() -> None:
 
 
 def test_unpinned_fields_read_the_live_cluster_defaults() -> None:
-    slices = AgentSlices.resolve(default_reader=defaults())
+    slices = AgentSlices.resolve(default_reader=_read_default)
     for name in _slice_fields():
         assert _read_slice(slices, name) == _expected(name, {}), name
 
@@ -81,8 +91,8 @@ def test_unpinned_fields_read_the_live_cluster_defaults() -> None:
 def test_explicit_brain_uses_its_owner_without_changing_other_defaults() -> None:
     first = AgentBrain("first-owner-model")
     second = AgentBrain("second-owner-model")
-    first_slices = AgentSlices.resolve(brain=first, default_reader=defaults())
-    second_slices = AgentSlices.resolve(brain=second, default_reader=defaults())
+    first_slices = AgentSlices.resolve(brain=first, default_reader=_read_default)
+    second_slices = AgentSlices.resolve(brain=second, default_reader=_read_default)
     assert first_slices.brain is first
     assert second_slices.brain is second
     for name in _slice_fields():
@@ -93,7 +103,7 @@ def test_explicit_brain_uses_its_owner_without_changing_other_defaults() -> None
 
 def test_every_pinned_field_reads_its_pin() -> None:
     pins = {name: _pinned_value(name) for name in _slice_fields()}
-    slices = AgentSlices.resolve(pins, default_reader=defaults())
+    slices = AgentSlices.resolve(pins, default_reader=_read_default)
     for name in _slice_fields():
         assert _read_slice(slices, name) == _expected(name, pins), name
 
@@ -102,7 +112,7 @@ def test_every_pinned_field_reads_its_pin() -> None:
 def test_a_partial_pin_map_pins_some_fields_and_leaves_the_rest_live(parity: int) -> None:
     names = _slice_fields()
     pins = {name: _pinned_value(name) for i, name in enumerate(names) if i % 2 == parity}
-    slices = AgentSlices.resolve(pins, default_reader=defaults())
+    slices = AgentSlices.resolve(pins, default_reader=_read_default)
     for name in names:
         assert _read_slice(slices, name) == _expected(name, pins), name
 
@@ -112,19 +122,19 @@ def test_the_overlay_wins_over_the_birth_config() -> None:
         config_overlay={"llm_model": "overlay-model"},
         birth_config={"llm_model": "birth-model", "memory_inherit_depth": 4},
     )
-    slices = AgentSlices.resolve(pins, default_reader=defaults())
+    slices = AgentSlices.resolve(pins, default_reader=_read_default)
     assert slices.brain.llm_model == "overlay-model"
     assert slices.memory.memory_inherit_depth == 4
 
 
 def test_a_live_default_edit_reaches_the_next_resolution() -> None:
     owner = ConfigBoot()
-    owner.set_field("history_dump_keep", settings.agent.history_dump_keep)
+    owner.set_field("history_dump_keep", _default("history_dump_keep"))
 
     def read_owner(domain: str, name: str) -> Any:
         if domain == "agent" and name == "history_dump_keep":
             return owner.view.agent.history_dump_keep
-        return defaults()(domain, name)
+        return _read_default(domain, name)
 
     before = AgentSlices.resolve(default_reader=read_owner)
     owner.set_field("history_dump_keep", before.history_dump.history_dump_keep + 3)
@@ -134,15 +144,17 @@ def test_a_live_default_edit_reaches_the_next_resolution() -> None:
 
 
 def test_list_settings_are_frozen_into_tuples() -> None:
-    slices = AgentSlices.resolve({"sdk_disable": ["meiva.x", "meiva.y"]}, default_reader=defaults())
+    slices = AgentSlices.resolve(
+        {"sdk_disable": ["meiva.x", "meiva.y"]}, default_reader=_read_default
+    )
     assert slices.prompt.sdk_disable == ("meiva.x", "meiva.y")
 
 
 def test_read_serves_a_setting_no_slice_names_from_the_pin_else_the_live_default() -> None:
-    assert AgentSlices.resolve(default_reader=defaults()).read(
+    assert AgentSlices.resolve(default_reader=_read_default).read(
         "sandbox", "exec_node_timeout_seconds"
-    ) == (settings.sandbox.exec_node_timeout_seconds)
-    pinned = AgentSlices.resolve({"exec_node_timeout_seconds": 123.5}, default_reader=defaults())
+    ) == _default("exec_node_timeout_seconds")
+    pinned = AgentSlices.resolve({"exec_node_timeout_seconds": 123.5}, default_reader=_read_default)
     assert pinned.read("sandbox", "exec_node_timeout_seconds") == 123.5
 
 

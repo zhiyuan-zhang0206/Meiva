@@ -5,7 +5,7 @@ from dataclasses import fields as dataclass_fields
 
 import pytest
 
-from base.config import field_names, get_field
+from base.config import field_names
 from base.lm.catalog import ModelCatalog
 from base.lm.providers.registry import build_model_catalog
 from base.lm.registry import (
@@ -15,6 +15,7 @@ from base.lm.registry import (
     resolve_available_model,
     resolve_setting,
 )
+from base.packages.tests.default_fields import default_field
 from base.paths import meiva_home
 
 
@@ -159,7 +160,7 @@ def test_deepseek_flash_registry_facts(*, model_catalog: ModelCatalog) -> None:
             "reasoning_effort",
             model="deepseek-flash",
             models=model_catalog.models,
-            explicit=get_field("reasoning_effort"),
+            explicit=default_field("reasoning_effort"),
         )
         == "max"
     )
@@ -168,7 +169,7 @@ def test_deepseek_flash_registry_facts(*, model_catalog: ModelCatalog) -> None:
             "auto_compact_fraction",
             model="deepseek-flash",
             models=model_catalog.models,
-            explicit=get_field("auto_compact_fraction"),
+            explicit=default_field("auto_compact_fraction"),
         )
         == 0.512
     )
@@ -177,7 +178,7 @@ def test_deepseek_flash_registry_facts(*, model_catalog: ModelCatalog) -> None:
             "compact_reminder_fraction",
             model="deepseek-flash",
             models=model_catalog.models,
-            explicit=get_field("compact_reminder_fraction"),
+            explicit=default_field("compact_reminder_fraction"),
         )
         == 0.374
     )
@@ -196,7 +197,7 @@ def test_gemini_flash_lite_latest_registry_facts(*, model_catalog: ModelCatalog)
             "reasoning_effort",
             model="gemini-flash-lite-latest",
             models=model_catalog.models,
-            explicit=get_field("reasoning_effort"),
+            explicit=default_field("reasoning_effort"),
         )
         == "minimal"
     )
@@ -215,7 +216,7 @@ def test_gemini_4_argon_registry_facts(*, model_catalog: ModelCatalog) -> None:
             "reasoning_effort",
             model="gemini-4-argon",
             models=model_catalog.models,
-            explicit=get_field("reasoning_effort"),
+            explicit=default_field("reasoning_effort"),
         )
         == "medium"
     )
@@ -244,7 +245,7 @@ def test_gemini_4_carbon_and_hydrogen_registry_facts(
             "reasoning_effort",
             model=model,
             models=model_catalog.models,
-            explicit=get_field("reasoning_effort"),
+            explicit=default_field("reasoning_effort"),
         )
         == default_effort
     )
@@ -314,7 +315,7 @@ def test_glm_5_3_registry_facts(*, model_catalog: ModelCatalog) -> None:
             "reasoning_effort",
             model="glm-5.3",
             models=model_catalog.models,
-            explicit=get_field("reasoning_effort"),
+            explicit=default_field("reasoning_effort"),
         )
         == "max"
     )
@@ -323,7 +324,7 @@ def test_glm_5_3_registry_facts(*, model_catalog: ModelCatalog) -> None:
             "llm_retry_max_attempts",
             model="glm-5.3",
             models=model_catalog.models,
-            explicit=get_field("llm_retry_max_attempts"),
+            explicit=default_field("llm_retry_max_attempts"),
         )
         == 10
     )
@@ -342,7 +343,7 @@ def test_glm_5_3_flash_registry_facts(*, model_catalog: ModelCatalog) -> None:
             "reasoning_effort",
             model="glm-5.3-flash",
             models=model_catalog.models,
-            explicit=get_field("reasoning_effort"),
+            explicit=default_field("reasoning_effort"),
         )
         == "max"
     )
@@ -351,7 +352,7 @@ def test_glm_5_3_flash_registry_facts(*, model_catalog: ModelCatalog) -> None:
             "llm_retry_max_attempts",
             model="glm-5.3-flash",
             models=model_catalog.models,
-            explicit=get_field("llm_retry_max_attempts"),
+            explicit=default_field("llm_retry_max_attempts"),
         )
         == 10
     )
@@ -370,7 +371,7 @@ def test_glm_5_3_flashx_registry_facts(*, model_catalog: ModelCatalog) -> None:
             "reasoning_effort",
             model="glm-5.3-flashx",
             models=model_catalog.models,
-            explicit=get_field("reasoning_effort"),
+            explicit=default_field("reasoning_effort"),
         )
         == "max"
     )
@@ -379,7 +380,7 @@ def test_glm_5_3_flashx_registry_facts(*, model_catalog: ModelCatalog) -> None:
             "llm_retry_max_attempts",
             model="glm-5.3-flashx",
             models=model_catalog.models,
-            explicit=get_field("llm_retry_max_attempts"),
+            explicit=default_field("llm_retry_max_attempts"),
         )
         == 10
     )
@@ -401,7 +402,7 @@ def test_mimo_v2_6_registry_facts(*, model_catalog: ModelCatalog) -> None:
                 "reasoning_effort",
                 model=model,
                 models=model_catalog.models,
-                explicit=get_field("reasoning_effort"),
+                explicit=default_field("reasoning_effort"),
             )
             == "high"
         )
@@ -411,7 +412,7 @@ def test_mimo_v2_6_registry_facts(*, model_catalog: ModelCatalog) -> None:
             "llm_retry_max_attempts",
             model="mimo-v2.6-pro",
             models=model_catalog.models,
-            explicit=get_field("llm_retry_max_attempts"),
+            explicit=default_field("llm_retry_max_attempts"),
         )
         == 6
     )
@@ -420,7 +421,7 @@ def test_mimo_v2_6_registry_facts(*, model_catalog: ModelCatalog) -> None:
             "llm_retry_max_attempts",
             model="mimo-v2.6-pro-ultraspeed",
             models=model_catalog.models,
-            explicit=get_field("llm_retry_max_attempts"),
+            explicit=default_field("llm_retry_max_attempts"),
         )
         == 10
     )

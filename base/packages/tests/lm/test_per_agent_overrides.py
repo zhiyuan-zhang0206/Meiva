@@ -6,7 +6,6 @@ from typing import Any
 import pytest
 from langchain_anthropic import ChatAnthropic
 
-from base.config import get_field
 from base.config.tests.configuration import defaults, model_overrides
 from base.host.env.agent_slices import AgentSlices, ModelOverrides
 from base.lm.attach.context_budget import resolve_context_budget
@@ -14,6 +13,7 @@ from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.factory import build_chat_model
 from base.lm.registry import resolve_setting
+from base.packages.tests.default_fields import default_field
 
 _MODEL = "deepseek-flash"
 
@@ -58,7 +58,7 @@ def test_without_a_pin_the_resolution_is_the_cluster_layering(
         default_reader=defaults(),
     ).overrides
     expected = resolve_setting(
-        setting, model=_MODEL, models=model_catalog.models, explicit=get_field(setting)
+        setting, model=_MODEL, models=model_catalog.models, explicit=default_field(setting)
     )
     assert (
         resolve_setting(
@@ -90,7 +90,7 @@ def test_a_pin_of_another_setting_leaves_this_one_alone(
         default_reader=defaults(),
     ).overrides
     expected = resolve_setting(
-        setting, model=_MODEL, models=model_catalog.models, explicit=get_field(setting)
+        setting, model=_MODEL, models=model_catalog.models, explicit=default_field(setting)
     )
     assert (
         resolve_setting(
@@ -142,7 +142,7 @@ def test_a_setting_outside_the_overrides_ignores_them(*, model_catalog: ModelCat
         "llm_retry_max_attempts",
         model=_MODEL,
         models=model_catalog.models,
-        explicit=get_field("llm_retry_max_attempts"),
+        explicit=default_field("llm_retry_max_attempts"),
     )
 
 

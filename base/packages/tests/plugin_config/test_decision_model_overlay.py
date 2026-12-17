@@ -1,18 +1,20 @@
 import pytest
 
-from base.config import settings
+from base.config import AgentSettings
 from base.lm.catalog import ModelCatalog
 from base.packages.plugins.config_registration import validate_config_overlay
 from base.packages.plugins.plugin_errors import InvalidConfigOverlay
 from base.paths import meiva_home
 
+_DEFAULT_SKILL_RECALL_MODEL = AgentSettings.from_environment({}).skill_recall_model
+
 
 def test_the_default_skill_recall_model_is_a_registered_decision_model(
     model_catalog: ModelCatalog,
 ) -> None:
-    assert settings.agent.skill_recall_model in model_catalog.decision_models
+    assert _DEFAULT_SKILL_RECALL_MODEL in model_catalog.decision_models
     validate_config_overlay(
-        {"skill_recall_model": settings.agent.skill_recall_model},
+        {"skill_recall_model": _DEFAULT_SKILL_RECALL_MODEL},
         models=model_catalog.models,
         decision_models=model_catalog.decision_models,
         home=meiva_home(),
@@ -29,7 +31,7 @@ def test_a_chat_model_is_not_a_decision_model(model_catalog: ModelCatalog) -> No
         )
 
     assert "skill_recall_model" in str(exc.value)
-    assert settings.agent.skill_recall_model in str(exc.value)
+    assert _DEFAULT_SKILL_RECALL_MODEL in str(exc.value)
 
 
 def test_an_unknown_id_is_rejected(model_catalog: ModelCatalog) -> None:

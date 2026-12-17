@@ -12,7 +12,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from loguru import logger
 from pydantic import TypeAdapter
 
-from base.config import settings
+from base.config import ConfigBoot
 from base.host.env.agent_slices import ModelOverrides
 from base.host.env.dotenv_boot import enforce_cluster_env_authority
 from base.lm.catalog import ModelCatalog
@@ -420,7 +420,9 @@ def main() -> None:
         return
     keys = TypeAdapter(dict[str, str]).validate_json(sys.argv[2])
     home = resolve_meiva_home()
-    snapshot = settings.lm
+    boot = ConfigBoot()
+    boot.boot()
+    snapshot = boot.view.lm
     catalog = build_model_catalog(home=home)
     legacy = case.endswith(("missing_mimo_key_raises", "missing_kimi_key_raises"))
     if legacy:

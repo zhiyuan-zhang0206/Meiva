@@ -16,7 +16,7 @@ from typing import cast
 import pytest
 from pydantic import BaseModel, ConfigDict, Field
 
-from base.config import ConfigBoot, settings
+from base.config import ConfigBoot
 from base.config.tests.configuration import defaults
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
@@ -690,7 +690,9 @@ def test_apply_config_overlay_plugin_scope_only_mutates_plugin_configs(
     """scope='plugin' applies only plugin half; framework Settings untouched."""
 
     _setup_overlayable_plugin(isolated_registry)
-    original_model = settings.lm.labeler_model
+    framework = ConfigBoot()
+    framework.read_process_environment()
+    original_model = framework.get_field("labeler_model")
 
     isolated_registry.update(
         plan_config_overlay(
@@ -698,7 +700,7 @@ def test_apply_config_overlay_plugin_scope_only_mutates_plugin_configs(
         ).plugin_configs
     )
 
-    assert settings.lm.labeler_model == original_model  # framework untouched
+    assert framework.get_field("labeler_model") == original_model  # framework untouched
     assert (
         get_plugin_config(
             "overlay_test",
