@@ -42,8 +42,9 @@ from .config import (
     require_directory,
     validate_http_url,
 )
+from .host_process import HostProcess
 from .peer.peer_worker import digest_local_token
-from .process import HostProcess, serve_host
+from .process import serve_host
 from .provider_settings import linked_file_policy
 from .registry.host_registry import HostRegistry
 from .registry.registry_import import import_legacy_registry
