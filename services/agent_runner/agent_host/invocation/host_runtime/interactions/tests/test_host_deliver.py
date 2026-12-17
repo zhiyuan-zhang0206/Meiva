@@ -32,7 +32,6 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_origin,
     verify_document,
 )
-from base.cluster.authority.peer_contract.trust import body_digest, canonical_json
 from base.db.sqlite.write import read_transaction
 from base.host.boundary.untyped import object_of
 from base.host.net.peer_exchange import PeerHTTPStatusError
@@ -125,43 +124,16 @@ def _route_transport(
     return httpx.MockTransport(dispatch)
 
 
-def _signed_raw_envelope(
+def _raw_envelope(
     *,
     sender_node: str = "air",
-    signing_key_name: str = "air",
-    target_node: str = "mini",
     target_agent: str = str(AGENT),
     sender_principal: str = "external:0190a000-0000-7000-8000-000000000901",
     operation_key: str = "op-1",
     kind: str = "chat",
     content: str = "hello",
     payload_json: str | None = None,
-    timestamp_ms: int,
 ) -> bytes:
-    digest_hex = body_digest(
-        canonical_json(
-            {
-                "target_agent": target_agent,
-                "sender_principal": sender_principal,
-                "operation_key": operation_key,
-                "kind": kind,
-                "content": content,
-                "payload_json": payload_json,
-            }
-        )
-    )
-    sig = KEYS[signing_key_name].sign(
-        canonical_json(
-            {
-                "domain": "meiva.host-deliver.v1",
-                "cluster": CLUSTER,
-                "sender_node": sender_node,
-                "target_node": target_node,
-                "timestamp_ms": timestamp_ms,
-                "body": digest_hex,
-            }
-        )
-    )
     return json.dumps(
         {
             "sender_node": sender_node,
@@ -171,8 +143,6 @@ def _signed_raw_envelope(
             "kind": kind,
             "content": content,
             "payload_json": payload_json,
-            "timestamp_ms": timestamp_ms,
-            "signature_hex": sig.hex(),
         }
     ).encode("utf-8")
 
@@ -189,10 +159,28 @@ async def _wait_ready(client: httpx.AsyncClient, port: int) -> None:
     pytest.fail("peer worker did not become ready")
 
 
+async def _probe_peer_auth(port: int) -> None:
+    url = f"http://127.0.0.1:{port}{HOST_DELIVER_PATH}"
+    async with httpx.AsyncClient(timeout=2.0, trust_env=False) as probe:
+        await _wait_ready(probe, port)
+        assert (await probe.post(url, content=b"{}")).status_code == 401
+        wrong = await probe.post(
+            url,
+            content=_raw_envelope(),
+            headers={"Authorization": "Bearer wrong-token", "X-Meiva-Peer-Host": "air"},
+        )
+        assert wrong.status_code == 401
+        outsider = await probe.post(
+            url,
+            content=_raw_envelope(sender_node="evil"),
+            headers={"Authorization": f"Bearer {_TOKEN}", "X-Meiva-Peer-Host": "evil"},
+        )
+        assert outsider.status_code == 403
+
+
 async def test_host_deliver_round_trip_and_idempotency(tmp_path: Path) -> None:
     writes, waker = _setup_owner(tmp_path)
-    now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
-    route = host_deliver_peer_route(writes, lambda: now, cluster_id=CLUSTER, local_node="mini")
+    route = host_deliver_peer_route(writes, local_node="mini")
 
     async def resolve(url: httpx.URL) -> httpx.URL:
         return url
@@ -207,10 +195,8 @@ async def test_host_deliver_round_trip_and_idempotency(tmp_path: Path) -> None:
             client=http_client,
             endpoints={"mini": httpx.URL("http://127.0.0.1:18282")},
             resolve_endpoint=resolve,
-            sign=KEYS["air"].sign,
-            clock=lambda: now,
-            cluster_id=CLUSTER,
             local_node="air",
+            bearer_token=_TOKEN,
         )
         first = await deliver_client.deliver(
             target_node="mini",
@@ -257,59 +243,37 @@ async def test_host_deliver_round_trip_and_idempotency(tmp_path: Path) -> None:
         assert row == (f"external:{ext_uuid}", "Check build", meta)
 
 
-async def test_host_deliver_rejects_bad_auth_skew_payload_and_ownership(tmp_path: Path) -> None:
+async def test_host_deliver_admits_only_members_for_agents_this_node_hosts(
+    tmp_path: Path,
+) -> None:
     writes, _ = _setup_owner(tmp_path, revoked=frozenset({"laptop-air"}))
-    now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
-    now_ms = int(now.timestamp() * 1000)
-    route = host_deliver_peer_route(writes, lambda: now, cluster_id=CLUSTER, local_node="mini")
+    route = host_deliver_peer_route(writes, local_node="mini")
 
     status, _, _ = await route.handler(b"not-json")
     assert status == 400
 
-    status, _, _ = await route.handler(
-        _signed_raw_envelope(target_agent="not-a-uuid", timestamp_ms=now_ms)
-    )
+    status, _, _ = await route.handler(_raw_envelope(target_agent="not-a-uuid"))
     assert status == 400
 
-    status, _, _ = await route.handler(_signed_raw_envelope(timestamp_ms=now_ms - 301_000))
-    assert status == 403
-
-    status, _, _ = await route.handler(_signed_raw_envelope(timestamp_ms=now_ms + 301_000))
-    assert status == 403
-
-    status, _, _ = await route.handler(
-        _signed_raw_envelope(signing_key_name="evil", timestamp_ms=now_ms)
-    )
-    assert status == 403
-
-    status, _, _ = await route.handler(
-        _signed_raw_envelope(sender_node="laptop-air", signing_key_name="laptop-air", timestamp_ms=now_ms)
-    )
-    assert status == 403
-
-    status, _, _ = await route.handler(
-        _signed_raw_envelope(sender_node="evil", signing_key_name="evil", timestamp_ms=now_ms)
-    )
-    assert status == 403
-
-    signed_obj = _OBJ.validate_json(_signed_raw_envelope(timestamp_ms=now_ms))
-    signed_obj["content"] = "tampered"
+    signed_obj = _OBJ.validate_json(_raw_envelope())
+    signed_obj["signature_hex"] = "00"
     status, _, _ = await route.handler(json.dumps(signed_obj).encode("utf-8"))
+    assert status == 400
+
+    for outsider in ("laptop-air", "evil", "mini"):
+        status, body, _ = await route.handler(_raw_envelope(sender_node=outsider))
+        assert status == 403, outsider
+        assert b"active cluster member" in body
+
+    status, _, _ = await route.handler(_raw_envelope(sender_principal="rogue:user"))
     assert status == 403
 
-    status, _, _ = await route.handler(
-        _signed_raw_envelope(sender_principal="rogue:user", timestamp_ms=now_ms)
-    )
-    assert status == 403
-
-    status, _, _ = await route.handler(
-        _signed_raw_envelope(target_agent=str(OTHER_AGENT), timestamp_ms=now_ms)
-    )
+    status, _, _ = await route.handler(_raw_envelope(target_agent=str(OTHER_AGENT)))
     assert status == 404
 
     origin = signed_origin("mini")
     writes.observe(AGENT, (origin, signed_handoff(origin, "air")))
-    status, _, _ = await route.handler(_signed_raw_envelope(timestamp_ms=now_ms))
+    status, _, _ = await route.handler(_raw_envelope())
     assert status == 409
 
 
@@ -394,12 +358,7 @@ async def test_peer_worker_serves_host_deliver_over_http(
             )
         )
         try:
-            async with httpx.AsyncClient(timeout=2.0, trust_env=False) as probe:
-                await _wait_ready(probe, port)
-                unauth = await probe.post(
-                    f"http://127.0.0.1:{port}{HOST_DELIVER_PATH}", content=b"{}"
-                )
-                assert unauth.status_code == 401
+            await _probe_peer_auth(port)
             res = await air_worker.host_deliver.deliver(
                 target_node="mini",
                 target_agent=AGENT,
