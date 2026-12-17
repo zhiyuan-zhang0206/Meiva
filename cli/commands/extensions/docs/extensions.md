@@ -6,7 +6,6 @@ The CLI surface over the two extension boundaries, skills and MCP servers. There
 registry: a skill is a directory under `$MEIVA_HOME/skills/` and every top-level directory loads;
 an MCP server is a definition merged from built-in files, built-in features' `.mcp.json` and the
 machine config. `parsers/` owns settings-free builders and handlers; `cli.parsers` composes them.
-`external_skills.py` delegates filesystem, ledger and recovery to `external_skill_host/`.
 
 ## Verbs
 

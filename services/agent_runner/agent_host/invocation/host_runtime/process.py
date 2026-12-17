@@ -18,6 +18,7 @@ from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.daemon.health import start_health_server, stop_health_server
 from base.native_process.loaded_commit import LoadedCommit
+from base.paths import repo_root
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 from services.agent_runner.browser_http.server import (
     BrowserListenerConfig,
@@ -45,6 +46,7 @@ from .capabilities.schedule_engine import (
     strip_retired_schedule_config,
 )
 from .config import AgentConfig, ManagedBirthFacts, NodeConfig
+from .harness_skills import HarnessSkills
 from .interactions.activity import (
     HOST_ACTIVITY_PATH,
     HOST_ATTENTION_FOCUS_PATH,
@@ -269,6 +271,8 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
         else e
         for e in config.agents
     ]
+    skills = await asyncio.to_thread(HarnessSkills.load, repo_root())
+    await asyncio.to_thread(skills.prepare_all, process.user_home)
     harness_configs = harness_configs_for(
         config.model_copy(update={"agents": effective}),
         home,
@@ -278,6 +282,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
         clock=process.clock.now,
         managed_claude_credentials=process.managed_claude_credentials,
         on_persist_balance=balances.persist_balance,
+        prepare_home=skills.prepare,
     )
     async with AsyncExitStack() as serving:
         peer = await start_peer_worker(
@@ -326,6 +331,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
                 clock=process.clock.now,
                 managed_claude_credentials=process.managed_claude_credentials,
                 on_persist_balance=balances.persist_balance,
+                prepare_home=skills.prepare,
             ),
             process.clock,
             sdk.tools if config.enable_sdk else None,

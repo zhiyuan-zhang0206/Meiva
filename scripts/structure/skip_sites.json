@@ -8,9 +8,6 @@
   "base/tests/test_qwen_live_smoke.py": [
     "skipif(not _LIVE_KEY)"
   ],
-  "cli/commands/extensions/tests/test_external_skills_adversarial.py": [
-    "skipif(not hasattr(Path, 'chmod'))"
-  ],
   "meiva/tests/namespaces/sdk_surface/test_help_profile.py": [
     "skip('no model declares a help doc style yet')"
   ],

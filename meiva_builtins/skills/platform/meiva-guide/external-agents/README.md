@@ -15,7 +15,7 @@
 
 ## Published copies
 
-The host-global publication (`cli/commands/extensions/external_skills.py`) puts this sub-skill's parent guide into the global skill directory of each local external agent surface it finds (Codex, Claude Code, Gemini CLI, Qwen Code, Cursor Agent, Antigravity App/IDE and CLI, DeepSeek Harness), so a session can read them without the Meiva checkout. Cloud clients (Claude Duet, ChatGPT) have no skill directory and are not published to. `references/supported-clients.md` is the matrix of those directories with its evidence, the presence rule, duplicate visibility, and the tools deliberately left out. The publication ran as a converge step of the legacy cluster start, which was retired with the cluster lifecycle CLI; no current command runs it.
+The Agent Host converges every built-in skill, this guide included, into the skill directory of each external harness it runs (Claude Code, Codex, Antigravity). It does this on startup and whenever it prepares a harness (`services/agent_runner/agent_host/invocation/host_runtime/harness_skills.py`), so a harness session can read the skills without the Meiva checkout. Cloud clients (Claude Duet, ChatGPT) have no skill directory and get no copy. `references/supported-clients.md` lists those directories with their evidence, the duplicate visibility, and the homes left out.
 
 ## Key dependencies
 
@@ -25,4 +25,4 @@ The host-global publication (`cli/commands/extensions/external_skills.py`) puts 
 - `services/agent_runner/external_mcp/` — the `/mcp` protocol, tool schemas, OAuth, and event hub
 - `services/agent_runner/agent_host/invocation/host_runtime/` — the host-local agent host and its SQLite `host_db`
 - `base/agents/birth/harness.py` — harness availability probe and status model
-- `cli/commands/extensions/external_skills.py` — host-global external client skill convergence
+- `services/agent_runner/agent_host/invocation/host_runtime/harness_skills.py` — the host's built-in skill convergence into harness homes

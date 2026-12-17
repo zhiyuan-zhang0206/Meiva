@@ -64,6 +64,6 @@ and `meiva.skills.meiva_guide.schedules`. External copies use an independent
 deployment/operator copies and their ledgers are preserved and are no longer
 refreshed by this bridge.
 
-- `docs/skills/external-agent-operator-bridge.md` — external publication and ownership
+- `docs/skills/external-agent-operator-bridge.md` — built-in skills in external harness homes and their ownership
 - `meiva_builtins/skills/README.md` — built-in catalog
 - `cli/docs/cli.md` — CLI owner

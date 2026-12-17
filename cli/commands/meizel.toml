@@ -3,9 +3,8 @@ exports = ["agents", "extensions", "firewall", "harness.py", "host_render", "man
 [uses]
 "firewall" = ["host_render"]
 "management" = ["agents"]
-"extensions" = ["host_render"]
 "observability" = ["host_render"]
-"tests" = [ "extensions", "permissions.py"]
+"tests" = ["permissions.py"]
 
 [external]
 "harness.py" = "runs the Python file or stdin the operator names, inside a harness attachment: the operator-authored program is run content, not a dependency of this repository"

@@ -1,27 +1,14 @@
 from __future__ import annotations
 
-import json
-import os
-import random
 import re
 import shutil
-from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 import meiva.skills
-from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
-from base.host.system.tests.fake_commands import fake_host
-from base.sessions.tests.refuse_helper import refuse_helper
-from base.telemetry import EventPipeline
-from cli.commands.extensions import external_skills
 from cli.commands.extensions.skills_sync import converge_skills
 from cli.commands.extensions.tests.support.source_bindings import PROD_ELSEWHERE
-from cli.commands.host_render.spec import ConvergeCtx
-from cli.database.runtime import CommandRuntime, UserSession
-from cli.database.tests.cli_tests import operator_pipeline as operator_pipeline
-from cli.database.tests.command_inputs import command_runtime as command_runtime
 from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
 
 REPO = Path(__file__).resolve().parents[4]
@@ -96,80 +83,7 @@ def test_guide_markdown_passes_skill_scanner_without_critical_findings() -> None
         assert criticals(scan_file(rel, len(raw), raw)) == []
 
 
-@pytest.mark.parametrize("client", [".codex", ".claude"])
-def test_external_guide_preserves_legacy_copies_and_publishes_nested_resources(
-    tmp_path: Path,
-    client: str,
-    operator_pipeline: Callable[[], EventPipeline],
-    *,
-    command_runtime: CommandRuntime,
-) -> None:
-    repo = _repo(tmp_path)
-    host_home = tmp_path / "host"
-    client_home = host_home / client
-    client_home.mkdir(parents=True)
-    meiva_home = tmp_path / "meiva-home"
-    (meiva_home / "configs").mkdir(parents=True)
-    ledger_root = meiva_home / "configs" / "external-agent-skills"
-    ledger_root.mkdir()
-    key = client.removeprefix(".")
-    legacy_bytes = b'{"legacy": "private ownership evidence"}\n'
-    for name, ledger in (
-        ("operating-meiva-cluster", key),
-        ("deploy-meiva-cluster", f"{key}-deploy-meiva-cluster"),
-    ):
-        legacy = client_home / "skills" / name
-        legacy.mkdir(parents=True)
-        (legacy / "SKILL.md").write_text("user customization\n")
-        (ledger_root / f"{ledger}.json").write_bytes(legacy_bytes)
-
-    context = ConvergeCtx(
-        secure_rng=random.SystemRandom(),
-        repo=repo,
-        meiva_home=meiva_home,
-        roles=None,
-        environment=command_runtime.environment,
-        producer=operator_pipeline,
-        machine=command_runtime.machine,
-        helper=refuse_helper,
-        host=fake_host(uid=os.geteuid()),
-        session=UserSession(user_home=meiva_home, login_shell="/bin/zsh", interactive=False),
-        services=frozenset(),
-        timers=SYSTEM_TIMERS,
-        clock=Clock(
-            ClockConfig("UTC", None, message_timestamp_weekday=False), timers=SYSTEM_TIMERS
-        ),
-        terminal=command_runtime.terminal,
-        scratch=command_runtime.scratch,
-    )
-    external_skills.converge_external_agent_skill(context, host_home=host_home)
-    target = client_home / "skills" / "meiva-guide"
-    for relative in (
-        "references/evaluation.md",
-        "deploy/SKILL.md",
-        "packages/install/SKILL.md",
-        "schedules/SKILL.md",
-        "external-agents/SKILL.md",
-        "external-agents/references/harness-availability.md",
-        "external-agents/references/supported-clients.md",
-    ):
-        assert (target / relative).read_bytes() == (GUIDE / relative).read_bytes()
-    _assert_portable_reading_links(target)
-    marker = json.loads((target / ".meiva-managed.json").read_text())
-    assert marker["skill"] == "meiva-guide"
-    assert (ledger_root / f"{key}-meiva-guide.json").is_file()
-    for name, ledger in (
-        ("operating-meiva-cluster", key),
-        ("deploy-meiva-cluster", f"{key}-deploy-meiva-cluster"),
-    ):
-        assert (client_home / "skills" / name / "SKILL.md").read_text() == "user customization\n"
-        assert (ledger_root / f"{ledger}.json").read_bytes() == legacy_bytes
-
-    source = repo / "meiva_builtins" / "skills" / "platform" / "meiva-guide"
-    (source / "schedules" / "SKILL.md").write_text("schedule instructions v2\n")
-    external_skills.converge_external_agent_skill(context, host_home=host_home)
-    assert (target / "schedules" / "SKILL.md").read_text() == "schedule instructions v2\n"
-    (target / "schedules" / "SKILL.md").write_text("local customization\n")
-    (source / "schedules" / "SKILL.md").write_text("schedule instructions v3\n")
-    external_skills.converge_external_agent_skill(context, host_home=host_home)
-    assert (target / "schedules" / "SKILL.md").read_text() == "local customization\n"
+def test_guide_reading_links_stay_inside_the_skill() -> None:
+    # External harnesses receive the guide as one copied directory, so every reading link must
+    # resolve inside it.
+    _assert_portable_reading_links(GUIDE)

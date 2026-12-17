@@ -1,18 +1,14 @@
-exports = ["external_skills.py", "memory.py", "parsers", "skill.py", "skills_sync.py", "tests"]
+exports = ["memory.py", "parsers", "skill.py", "skills_sync.py", "tests"]
 
 [uses]
-"external_skills.py" = ["external_skill_host"]
 "mcp.py" = ["plans"]
 "memory.py" = ["plans"]
 "parsers" = ["mcp.py", "memory.py", "skill.py", "skills_sync.py"]
 "skill.py" = ["plans", "skill_tree.py", "skills_sync.py"]
 "skills_sync.py" = ["plans", "skill_tree.py"]
-"tests" = ["external_skill_host", "external_skills.py", "mcp.py", "plans", "skill.py", "skill_tree.py", "skills_sync.py"]
+"tests" = ["mcp.py", "plans", "skill.py", "skill_tree.py", "skills_sync.py"]
 
 [external]
 
 [purity]
 "__init__.py" = "strict"
-
-[roots]
-"external_skills.py" = { kinds = ["random"], why = "Mints fresh skill installation and staging generation UUIDs" }

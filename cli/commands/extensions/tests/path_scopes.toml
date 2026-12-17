@@ -6,7 +6,6 @@
 "base.paths.tests.homes" = ["."]
 "base.cluster.machine.tests.identity" = ["."]
 "meiva.tests.fixtures.sdk" = [
-    "test_external_skills.py",
     "test_guide_package.py",
     "test_mcp.py",
     "test_mcp_enable.py",

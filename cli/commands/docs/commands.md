@@ -27,7 +27,7 @@ subpackages hold the domains, each an independent package door:
   decisions in `agents/relay/`.
 - `management/` — schedules
 - `extensions/` — skills, MCP servers, memory; owns
-  `materialize.py`, `skills_sync.py` and `external_skills.py`
+  `skills_sync.py`
 - `observability/` — native LGTM desired state, the OTel collector, trace
   shipping, logs; owns `lgtm_native.py` and `otel_collector.py`
 - `converge/` — the step contract (`spec.py`), the rendered-file guard
