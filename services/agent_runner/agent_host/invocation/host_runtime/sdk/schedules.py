@@ -55,7 +55,7 @@ _log = logging.getLogger(__name__)
 # What a schedule runner child is launched with. `source_root` is the code tree this host loaded
 # (`LoadedCommit.source_root`): a release venv is built without the project installed, so the
 # runner (`python -m services.wake.schedule_manager.runner`, cwd in the schedule workspace) finds
-# the release only through the `PYTHONPATH` its launch spec names.
+# the release only through the `PYTHONPATH` `HostScheduleRunner` sets from it.
 @dataclass(frozen=True, slots=True)
 class ScheduleLaunch:
     interpreter: Path
@@ -68,8 +68,8 @@ class ScheduleLaunch:
 
 # meiva:note
 # The environment every schedule runner child gets: the host's schedule environment, the host SDK
-# socket (empty when the host serves none), this node's machine name and the loaded code tree on
-# `PYTHONPATH`, replacing whatever the host's own environment carried.
+# socket (empty when the host serves none) and this node's machine name. The runner itself puts the
+# loaded code tree on `PYTHONPATH`.
 def schedule_launch_environment(
     launch: ScheduleLaunch, *, sdk_socket: Path | None, node: str
 ) -> dict[str, str]:
@@ -77,7 +77,6 @@ def schedule_launch_environment(
     environment[HOST_SCHEDULE_SDK_SOCKET_ENV] = "" if sdk_socket is None else str(sdk_socket)
     if not environment.get("MEIVA_MACHINE_NAME", "").strip():
         environment["MEIVA_MACHINE_NAME"] = node
-    environment["PYTHONPATH"] = str(launch.source_root)
     return environment
 
 
@@ -356,6 +355,7 @@ def build_schedule_runtimes(
     runner = HostScheduleRunner[UUID](
         host=writes,
         interpreter=launch.interpreter,
+        source_root=launch.source_root,
         launch_env=launch.environment,
         process_control=launch.process_control,
         now=now,
@@ -461,6 +461,7 @@ def _machine_runner(
         HostScheduleRunner(
             host=host,
             interpreter=launch.interpreter,
+            source_root=launch.source_root,
             launch_env=launch.environment,
             process_control=launch.process_control,
             now=now,

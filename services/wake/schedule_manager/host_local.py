@@ -78,6 +78,7 @@ class HostScheduleHostPort[Host: UUID | str](OccurrenceHostPort[Host], Protocol)
 class HostScheduleRunner[Host: UUID | str]:
     host: HostScheduleHostPort[Host]
     interpreter: Path
+    source_root: Path
     launch_env: Mapping[str, str]
     now: Callable[[], datetime]
     process_control: ProcessControl
@@ -511,6 +512,7 @@ class HostScheduleRunner[Host: UUID | str]:
         if isinstance(host_key, UUID):
             env["MEIVA_HOST_AGENT_UUID"] = str(host_key)
         env.update(
+            PYTHONPATH=str(self.source_root),
             MEIVA_SCHEDULE_ID=key.schedule_id,
             MEIVA_SCHEDULED_FOR=key.nominal_fire_at_iso,
         )

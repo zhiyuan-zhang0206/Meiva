@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import sqlite3
 import subprocess
 import sys
@@ -49,10 +48,6 @@ from base.daemon.schedules.sqlite_store import (
 )
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from base.paths import repo_root
-from services.agent_runner.agent_host.invocation.host_runtime.sdk.schedules import (
-    ScheduleLaunch,
-    schedule_launch_environment,
-)
 from services.wake.schedule_manager.host_local import HostScheduleRunner
 from services.wake.schedule_manager.run_custody import (
     RunClaim,
@@ -64,6 +59,9 @@ from services.wake.schedule_manager.run_custody import (
 _AGENT = build_agent_uuid(timestamp_ms=1_700_000_000_000, random_bytes=b"\x01" * 10)
 _NEXT_CRON = datetime(2099, 1, 1, 12, 0, tzinfo=UTC)
 _NOW = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
+
+
+_GROUP_PROBE_CHILD = Path(__file__).with_name("group_probe_child.py")
 
 
 class _SqliteHost:
@@ -182,6 +180,7 @@ def test_run_now_delivers_wake_and_preserves_cron_cursor(tmp_path: Path) -> None
     runner = HostScheduleRunner[str](
         host=host,
         interpreter=Path(sys.executable),
+        source_root=repo_root(),
         launch_env={"MEIVA_HOME": str(tmp_path)},
         now=lambda: _NOW,
         process_control=SYSTEM_PROCESS_CONTROL,
@@ -257,6 +256,7 @@ def test_run_now_executes_script_writes_latest_log_and_preserves_cursor(
     runner = HostScheduleRunner[str](
         host=host,
         interpreter=Path(sys.executable),
+        source_root=repo_root(),
         launch_env={"MEIVA_HOME": str(unit_home)},
         now=lambda: now,
         process_control=SYSTEM_PROCESS_CONTROL,
@@ -357,18 +357,11 @@ def test_due_script_runs_through_the_production_launch_spec_of_a_release_venv(
     host = _SqliteHost(tmp_path / "node.db", state_dir)
     definition = _every_definition(11, nominal, "print('release-launch-ok')")
     _install(host, definition, now)
-    launch = ScheduleLaunch(
-        interpreter,
-        {"PATH": "/usr/bin:/bin", "HOME": str(unit_home), "MEIVA_HOME": str(unit_home)},
-        SYSTEM_PROCESS_CONTROL,
-        unit_home,
-        os.geteuid(),
-        repo_root(),
-    )
     runner = HostScheduleRunner[str](
         host=host,
-        interpreter=launch.interpreter,
-        launch_env=schedule_launch_environment(launch, sdk_socket=None, node="mini"),
+        interpreter=interpreter,
+        source_root=repo_root(),
+        launch_env={"PATH": "/usr/bin:/bin", "HOME": str(unit_home), "MEIVA_HOME": str(unit_home)},
         now=lambda: now,
         process_control=SYSTEM_PROCESS_CONTROL,
         permit_script=lambda _host, sid, digest: sid == 11 and digest == definition.approval_digest,
@@ -416,8 +409,8 @@ def test_execution_unknown_run_without_a_live_process_settles_failed_and_advance
         # with no payload member and no outcome file, its process group long gone.
         run_dir, run_id = schedule_run_location(state_dir, "mini", key, 0)
         run_dir.mkdir(mode=0o700)
-        leader = subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(30)"], start_new_session=True
+        leader = subprocess.Popen(  # noqa: S603
+            [sys.executable, "-I", str(_GROUP_PROBE_CHILD), "sleeper"], start_new_session=True
         )
         try:
             owned = capture_run_leader(leader.pid, process_control=SYSTEM_PROCESS_CONTROL)
@@ -430,6 +423,7 @@ def test_execution_unknown_run_without_a_live_process_settles_failed_and_advance
     runner = HostScheduleRunner[str](
         host=host,
         interpreter=Path(sys.executable),
+        source_root=repo_root(),
         launch_env={"MEIVA_HOME": str(unit_home)},
         now=lambda: now,
         process_control=SYSTEM_PROCESS_CONTROL,
