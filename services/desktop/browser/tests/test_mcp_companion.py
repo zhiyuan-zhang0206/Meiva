@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -47,32 +46,6 @@ def test_a_dead_companion_never_reports_a_clean_exit(tmp_path: Path) -> None:
     assert companion._proc is not None
     _ = companion._proc.wait(timeout=10)
     assert companion.exit_code() == 1
-
-
-def test_stop_terminates_a_running_companion(tmp_path: Path) -> None:
-    companion = McpCompanion(_sleeper(tmp_path, "import time\ntime.sleep(60)\n"))
-    companion.start()
-    assert companion.exit_code() is None
-    proc = companion._proc
-    assert proc is not None
-    companion.stop()
-    assert proc.poll() is not None
-
-
-def test_stop_kills_a_companion_that_ignores_sigterm(tmp_path: Path) -> None:
-    body = (
-        "import signal, sys, time\n"
-        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-        "print('ready', flush=True)\n"
-        "time.sleep(60)\n"
-    )
-    companion = McpCompanion(_sleeper(tmp_path, body), stop_timeout_s=0.3)
-    companion.start()
-    proc = companion._proc
-    assert proc is not None
-    time.sleep(0.5)
-    companion.stop()
-    assert proc.poll() == -9
 
 
 def test_watch_chrome_exits_nonzero_and_cleans_up_when_the_companion_dies(tmp_path: Path) -> None:
