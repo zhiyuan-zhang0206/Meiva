@@ -16,7 +16,8 @@ exports = ["__init__.py", "contracts.py"]
 "updater.py" = ["config.py", "contracts.py", "deploy_prune.py", "deploy_timings.py", "fs_ops.py", "launchd.py", "node_deploy.py", "web_deploy.py"]
 "web_deploy.py" = ["config.py", "contracts.py", "fs_ops.py", "launchd.py", "plist.py"]
 "wire.py" = ["fs_ops.py"]
-"tests" = ["config.py", "contracts.py", "deploy_inputs.py", "deploy_prune.py", "deploy_timings.py", "fs_ops.py", "launchd.py", "peer_client.py", "peer_routes.py", "plist.py", "staging.py", "updater.py", "wire.py"]
+"services.py" = []
+"tests" = ["config.py", "contracts.py", "deploy_inputs.py", "deploy_prune.py", "deploy_timings.py", "fs_ops.py", "launchd.py", "peer_client.py", "peer_routes.py", "plist.py", "services.py", "staging.py", "updater.py", "wire.py"]
 
 [roots]
 "updater.py" = { kinds = ["argv", "clock", "environ"], why = "transient launchd updater CLI parses --spec, reads UTC wall clock/monotonic timers for activation deadlines, and seeds minimal child PATH when run by launchd" }
