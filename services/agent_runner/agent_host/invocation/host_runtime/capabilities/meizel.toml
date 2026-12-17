@@ -1,4 +1,4 @@
-exports = ["decisions.py", "memory.py", "sdk_routes.py", "service.py", "tests"]
+exports = ["decisions.py", "memory.py", "schedule_engine.py", "sdk_routes.py", "service.py", "tests"]
 
 [uses]
 "schedule_rows.py" = ["decisions.py"]

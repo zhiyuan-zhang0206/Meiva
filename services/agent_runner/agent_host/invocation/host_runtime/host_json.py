@@ -10,8 +10,7 @@ from pydantic import TypeAdapter
 
 from base.host.host_bootstrap import DEFAULT_HOST_PORT, default_local_token_file
 
-from .registry_store import REGISTRY_FIELDS
-from .retired_schedule_config import without_retired_node_config
+from .registry_store import REGISTRY_FIELDS, without_retired_node_config
 
 _JSON_OBJECT = TypeAdapter(dict[str, object])
 # The node bootstrap: what must be known before host.db opens, what deploy tooling reads while the

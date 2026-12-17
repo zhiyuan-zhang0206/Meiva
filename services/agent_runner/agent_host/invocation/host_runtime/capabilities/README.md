@@ -46,6 +46,10 @@ and calls the service.
   `memory.search`; the birth chain is ungated), checks that the caller's launch
   is still active, and maps a `LookupError` to the refusal the client turns back
   into one (`unknown_alias`, `schedule_not_found`).
+- `schedule_engine.py` composes the `HostScheduleEngine` inside the host
+  process: its database, delivery and script-launch ports, the engine task, the
+  schedule routes, and the one-time import of the legacy schedule tables and
+  retired schedule keys on the first start after the engine switch.
 
 ## Contract
 

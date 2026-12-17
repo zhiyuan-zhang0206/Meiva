@@ -656,10 +656,8 @@ class HostSDKServer:
         return ReservedScheduleCall(ordinal=ordinal)
 
     # meiva:note
-    # A schedule process messages an agent this node hosts as `machine-schedule:<node>`. The
-    # operation key names the schedule, its slot and the call's ordinal, so a send repeated after
-    # a lost reply is delivered once. An agent another host serves is refused: the schedule
-    # runtime has no principal-preserving path to a remote host.
+    # A schedule process messages an agent this node hosts as `machine-schedule:<node>`, keyed by
+    # schedule, slot and call ordinal (a repeated send delivers once); remote agents are refused.
     def _send_schedule(
         self, launch: ScheduleProcess, peer: OwnedProcess, request: SendFromSchedule
     ) -> SendAccepted | HostSDKRefusal:

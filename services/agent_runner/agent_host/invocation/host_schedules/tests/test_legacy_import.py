@@ -79,17 +79,17 @@ def _tables(path: Path) -> set[str]:
     return {name for (name,) in rows}
 
 
-def test_every_store_is_imported_once_with_a_backup_and_legacy_tables_dropped(
-    tmp_path: Path,
-) -> None:
+_GUARD_SCRIPT = "print('guard')"
+
+
+def _import_every_store(tmp_path: Path) -> tuple[Path, Path, Path]:
     host_db = tmp_path / "host.db"
-    approved_script = "print('approved')"
     _legacy_db(
         host_db,
         [
             (10, "morning", _definition(10, wake=True)),
-            (11, "guard", _definition(11, wake=False, script=approved_script)),
-            (12, "unapproved", _definition(12, wake=False, script="print('no')")),
+            (11, "guard", _definition(11, wake=False, script=_GUARD_SCRIPT)),
+            (12, "probe", _definition(12, wake=False, script="print('probe')")),
             (52, "meiva_usage:codex-wuji", _definition(52, wake=False)),
         ],
         external=True,
@@ -121,28 +121,43 @@ def test_every_store_is_imported_once_with_a_backup_and_legacy_tables_dropped(
         darwin=False,
         now=_NOW,
     )
-
     assert not import_due(host_db)
+    return host_db, agent_db, empty_db
+
+
+def test_node_schedules_keep_their_ids_and_external_rows_get_fresh_ones(tmp_path: Path) -> None:
+    host_db, _agent_db, _empty_db = _import_every_store(tmp_path)
+
     with closing(sqlite3.connect(host_db)) as conn:
         node = {row.id: row for row in read_schedules(conn)}
     assert set(node) == {10, 11, 12, 13}
-    assert node[10].action == "message" and node[10].message == "good morning"
+    assert (node[10].action, node[10].message) == ("message", "good morning")
     assert node[10].created_by == "machine-schedule:mini"
-    assert node[11].script_text == approved_script and node[11].script_ref is None
-    assert node[12].script_text == "print('no')"
-    assert node[13].name == "ext" and node[13].created_by == f"agent:{_OWNER}"
-    assert all(row.next_fire_at is not None for row in node.values())
+    assert (node[11].script_text, node[11].script_ref) == (_GUARD_SCRIPT, None)
+    assert node[12].script_text == "print('probe')"
+    assert (node[13].name, node[13].created_by) == ("ext", f"agent:{_OWNER}")
+    assert None not in {row.next_fire_at for row in node.values()}
     assert (tmp_path / "node-schedules" / "11" / "state.json").is_file()
+
+
+def test_agent_schedules_are_imported_into_their_own_database(tmp_path: Path) -> None:
+    _host_db, agent_db, _empty_db = _import_every_store(tmp_path)
+
     with closing(sqlite3.connect(agent_db)) as conn:
         [reminder] = read_schedules(conn)
-    assert reminder.id == 3 and reminder.created_by == f"agent:{_OWNER}"
+    assert (reminder.id, reminder.created_by) == (3, f"agent:{_OWNER}")
     assert reminder.trigger.timezone == "Asia/Shanghai"
+
+
+def test_each_imported_database_keeps_a_backup_and_loses_its_legacy_tables(
+    tmp_path: Path,
+) -> None:
+    host_db, agent_db, empty_db = _import_every_store(tmp_path)
 
     for database in (host_db, agent_db):
         assert "host_schedule_definitions" not in _tables(database)
-        assert "host_schedule_definitions" in _tables(
-            database.with_name(database.name + BACKUP_SUFFIX)
-        )
+        backup = database.with_name(database.name + BACKUP_SUFFIX)
+        assert "host_schedule_definitions" in _tables(backup)
     assert "external_schedules" not in _tables(host_db)
     assert not empty_db.with_name(empty_db.name + BACKUP_SUFFIX).exists()
 

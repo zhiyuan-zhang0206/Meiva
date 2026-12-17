@@ -34,6 +34,16 @@ from ..host_turn import HostTurnExecutor
 from ..host_turn_types import HostTurnInput, HostTurnResult
 from .birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_managed_birth
 from .capabilities.memory import semantic_memory
+from .capabilities.schedule_engine import (
+    HostScheduleDatabases,
+    HostScheduleSink,
+    ScheduleLaunch,
+    build_schedule_service,
+    import_legacy_if_due,
+    run_schedule_engine,
+    script_launch,
+    strip_retired_schedule_config,
+)
 from .config import AgentConfig, ManagedBirthFacts, NodeConfig
 from .interactions.activity import (
     HOST_ACTIVITY_PATH,
@@ -70,16 +80,6 @@ from .provision import ProvisionedNode, ensure_placement_directory, provision, v
 from .quiesce import HOST_QUIESCE_PATH, QuiesceGate, quiesce_route
 from .registry.host_registry import HostRegistry
 from .routes import HostCommands, LocalRoutes, local_operator_routes, operator_worker_identities
-from .schedules import (
-    HostScheduleDatabases,
-    HostScheduleSink,
-    ScheduleLaunch,
-    build_schedule_service,
-    import_legacy_if_due,
-    run_schedule_engine,
-    script_launch,
-    strip_retired_schedule_config,
-)
 from .sdk.host_sdk import HostSDKServer
 from .sdk.host_sdk_socket import host_sdk_socket_path, serve_host_sdk
 

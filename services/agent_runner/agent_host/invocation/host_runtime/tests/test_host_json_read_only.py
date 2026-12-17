@@ -1,7 +1,8 @@
 """The running Agent Host only reads `host.json`; `host_json_ops.py` alone writes it.
 
-One temporary exception: `retired_schedule_config.py` drops the retired schedule keys on the first
-start after the schedule engine switch and is deleted once every host has started that release.
+One temporary exception: `capabilities/schedule_engine.py` drops the retired schedule keys on the
+first start after the schedule engine switch; that writer is deleted once every host has started
+that release.
 """
 
 import ast
@@ -16,6 +17,10 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.host.host_bootstrap import DEFAULT_HOST_PORT, default_local_token_file
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.schedule_engine import (
+    strip_host_json,
+    strip_registry_entries,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     NodeConfig,
     config_from_host_json,
@@ -31,11 +36,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.registry.host_json
 from services.agent_runner.agent_host.invocation.host_runtime.registry_store import (
     REGISTRY_FIELDS,
     ensure_registry_schema,
-)
-from services.agent_runner.agent_host.invocation.host_runtime.retired_schedule_config import (
     legacy_schedule_workspace,
-    strip_host_json,
-    strip_registry_entries,
 )
 
 from .birth_fixture import fixture_registry
@@ -44,7 +45,7 @@ from .registry_fixture import legacy_home
 _OBJECT = TypeAdapter(dict[str, object])
 _PACKAGE = Path(__file__).resolve().parents[1]
 _WRITER = "host_json_ops.py"
-_TEMPORARY_WRITER = "retired_schedule_config.py"
+_TEMPORARY_WRITER = "schedule_engine.py"
 _MAIN_IMPORTS = Path(__file__).with_name("_host_main_imports.py")
 _FILE_WRITES = frozenset(
     {"write_text", "write_bytes", "write_text_atomic", "copy2", "copyfile", "copytree", "rmtree"}

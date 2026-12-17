@@ -33,6 +33,7 @@ from services.agent_runner.host_deploy import default_run_subprocess, reap_stale
 
 from ...lifecycle.instance import HeldInstanceLock, take_instance_lock
 from ..provider.host_turn import HOST_HARNESS_ENV_KEYS
+from .capabilities.schedule_engine import ScheduleLaunch
 from .config import (
     NodeConfig,
     read_config,
@@ -46,8 +47,7 @@ from .process import HostProcess, serve_host
 from .provider_settings import linked_file_policy
 from .registry.host_registry import HostRegistry
 from .registry.registry_import import import_legacy_registry
-from .retired_schedule_config import legacy_schedule_workspace
-from .schedules import ScheduleLaunch
+from .registry_store import legacy_schedule_workspace
 
 _LOCAL_ENV = frozenset({"PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"})
 

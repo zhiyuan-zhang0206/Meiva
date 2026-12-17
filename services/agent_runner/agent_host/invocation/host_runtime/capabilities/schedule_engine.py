@@ -10,13 +10,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import shutil
 import sqlite3
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Final
 from uuid import UUID
+
+from pydantic import TypeAdapter
 
 from base.agents.inbox.host_write import (
     InboundRequest,
@@ -26,6 +30,8 @@ from base.agents.inbox.host_write import (
 )
 from base.daemon.health import RouteHandler
 from base.db.sqlite.write import read_transaction, write_transaction
+from base.host.atomic_io import write_text_atomic
+from base.host.boundary.untyped import object_of
 from base.host.env.agent_env import HOST_SCHEDULE_SDK_SOCKET_ENV
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
@@ -37,16 +43,20 @@ from services.agent_runner.agent_host.invocation.host_schedules import (
     import_legacy_schedules,
 )
 
-from .peer.listener import PeerRoute
-from .peer.peer_worker import PeerWorker
-from .registry.host_registry import HostRegistry
-from .retired_schedule_config import strip_host_json, strip_registry_entries
+from ..peer.listener import PeerRoute
+from ..peer.peer_worker import PeerWorker
+from ..registry.host_registry import HostRegistry
+from ..registry_store import agent_entry_json, without_retired_node_config
 
 _log = logging.getLogger(__name__)
 
 # Where a node schedule's script runs, under the host's state directory.
 WORK_DIRECTORY = "node-schedules"
 _RETRY_S = 5.0
+# Beside `host.json`, the copy its first rewrite without the retired keys keeps.
+BACKUP_SUFFIX: Final = ".pre-schedule-import"
+_OBJECT = TypeAdapter(dict[str, object])
+_ROWS = TypeAdapter(list[tuple[str, str]])
 
 
 # meiva:note
@@ -172,8 +182,44 @@ def import_legacy_if_due(
 
 
 # meiva:note
-# The first start after the switch also drops the retired schedule keys from `host.json` and the
-# registry bodies (`retired_schedule_config.py`), after the import above has read them.
+# The first start after the switch also drops the retired schedule keys (`registry_store.py`)
+# from `host.json` and the registry bodies, after the import above has read them. This file is
+# the one temporary writer of `host.json` besides `registry/host_json_ops.py`; the three functions
+# below are deleted once every host has started this release.
+def strip_host_json(path: Path) -> bool:
+    """Rewrite `host.json` without the retired keys, keeping a copy; whether it changed."""
+    raw = path.read_bytes()
+    document = _OBJECT.validate_json(raw)
+    kept = without_retired_node_config(document)
+    if kept == document:
+        return False
+    backup = path.with_name(path.name + BACKUP_SUFFIX)
+    if not backup.exists():
+        _ = shutil.copy2(path, backup)
+    body = _OBJECT.dump_json(kept, indent=2).decode() + "\n"
+    write_text_atomic(path, body, encoding="utf-8", mode=0o600, sync_parent=True)
+    return True
+
+
+def strip_registry_entries(conn: sqlite3.Connection, *, recorded_at: str) -> int:
+    """Drop the retired approval keys from every stored Agent entry; the rows changed."""
+    rows = _ROWS.validate_python(
+        object_of(conn.execute("SELECT agent_uuid, entry_json FROM host_agent_registry").fetchall),
+        strict=True,
+    )
+    changed = 0
+    for agent, body in rows:
+        kept = agent_entry_json(body)
+        if kept == body:
+            continue
+        _ = conn.execute(
+            "UPDATE host_agent_registry SET entry_json = ?, updated_at = ? WHERE agent_uuid = ?",
+            (kept, recorded_at, agent),
+        )
+        changed += 1
+    return changed
+
+
 def strip_retired_schedule_config(registry: HostRegistry, config_path: Path | None) -> None:
     host_json = False if config_path is None else strip_host_json(config_path)
     with registry.write() as conn:

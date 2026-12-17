@@ -35,13 +35,13 @@ from ..registry_store import (
     RegistryConflictError,
     import_marker,
     mark_imported,
+    node_config_json,
     read_registry,
     read_reservation,
     replace_documents,
     upsert_rows,
     write_reservation,
 )
-from ..retired_schedule_config import node_config_json
 from .host_registry import (
     BirthReservation,
     HostRegistry,

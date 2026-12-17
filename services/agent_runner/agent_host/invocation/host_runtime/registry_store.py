@@ -20,8 +20,6 @@ from pydantic import TypeAdapter
 from base.db.sqlite.write import read_transaction
 from base.host.boundary.untyped import object_of
 
-from .retired_schedule_config import agent_entry_json
-
 type RegistryKind = Literal["configured", "managed", "route"]
 type RegistryStatus = Literal["active", "inactive", "directory", "remote"]
 
@@ -92,6 +90,67 @@ class StoredRegistry:
     entries: Mapping[RegistryKind, tuple[str, ...]]
     documents: Mapping[str, str]
     source_sha256: str
+
+
+# meiva:note
+# The schedule keys of `host.json` and of the Agent entries that the schedule engine retired
+# (docs/decisions/agents/scheduling/2026-12-18-host-schedule-engine.md). An older release
+# configured machine schedules (`machine_schedules`) and per-Agent schedule approval
+# (`enable_schedules`, `schedule_script_digests`, `schedule_message_targets`) there. A
+# configuration written by that release must keep loading, so loading drops exactly these keys;
+# the host rewrites `host.json` and the registry bodies without them on its first start
+# (`capabilities/schedule_engine.py`). Preflight reads a configuration while the old release still
+# runs, so loading never writes. This block is deleted, with its callers, once every host has
+# started this release.
+NODE_KEY: Final = "machine_schedules"
+AGENT_KEYS: Final[tuple[str, ...]] = (
+    "enable_schedules",
+    "schedule_script_digests",
+    "schedule_message_targets",
+)
+
+_OBJECT = TypeAdapter(dict[str, object])
+_OBJECTS = TypeAdapter(list[dict[str, object]])
+
+
+def without_agent_keys(entry: Mapping[str, object]) -> dict[str, object]:
+    """An Agent entry object without the retired approval keys."""
+    return {key: value for key, value in entry.items() if key not in AGENT_KEYS}
+
+
+def without_retired_node_config(document: Mapping[str, object]) -> dict[str, object]:
+    """A node configuration object without `machine_schedules` and the retired Agent keys."""
+    kept = {key: value for key, value in document.items() if key != NODE_KEY}
+    entries = kept.get("agents")
+    if entries is not None:
+        kept["agents"] = [without_agent_keys(entry) for entry in _OBJECTS.validate_python(entries)]
+    return kept
+
+
+def agent_entry_json(body: str) -> str:
+    """A stored Agent entry as text without the retired approval keys, as stored when it has none."""
+    entry = _OBJECT.validate_json(body)
+    if not any(key in entry for key in AGENT_KEYS):
+        return body
+    return _OBJECT.dump_json(without_agent_keys(entry)).decode()
+
+
+def node_config_json(raw: bytes) -> bytes:
+    """A node configuration text without the retired keys, as given when it has none."""
+    document = _OBJECT.validate_json(raw)
+    kept = without_retired_node_config(document)
+    return raw if kept == document else _OBJECT.dump_json(kept)
+
+
+def legacy_schedule_workspace(raw: bytes) -> Path | None:
+    """`machine_schedules.workspace` of a `host.json`, where the old release kept script state."""
+    section = _OBJECT.validate_json(raw).get(NODE_KEY)
+    if section is None:
+        return None
+    workspace = _OBJECT.validate_python(section).get("workspace")
+    if not isinstance(workspace, str):
+        raise TypeError("host.json machine_schedules.workspace must be a path")
+    return Path(workspace)
 
 
 def registry_database(home: Path) -> Path:

@@ -88,7 +88,7 @@ def _tables(conn: sqlite3.Connection) -> set[str]:
 
 
 def import_due(host_db: Path) -> bool:
-    with sqlite3.connect(f"{host_db.absolute().as_uri()}?mode=ro", uri=True) as conn:
+    with read_transaction(host_db, timeout_s=30.0) as conn:
         return bool(_tables(conn) & set(_NODE_LEGACY))
 
 
@@ -294,7 +294,7 @@ def _backup(database: Path, *, darwin: bool) -> None:
 # of agent databases and almost none have schedules. One without definitions is not touched; its
 # empty legacy tables have no reader once this release runs.
 def _has_definitions(database: Path) -> bool:
-    with sqlite3.connect(f"{database.absolute().as_uri()}?mode=ro", uri=True) as conn:
+    with read_transaction(database, timeout_s=30.0) as conn:
         if "host_schedule_definitions" not in _tables(conn):
             return False
         return (
