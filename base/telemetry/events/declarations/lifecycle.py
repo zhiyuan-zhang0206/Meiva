@@ -166,8 +166,8 @@ EVENTS: dict[str, EventSpec] = {
     ),
     "turn_unreadable": telemetry_event(
         "turn_unreadable",
-        "the host's own parser or contract could not read a turn's outcome, so the turn settled "
-        "interrupted and the agent's inbox moved on",
+        "the host could not read a turn's outcome (its own parser or contract failed, or the turn "
+        "raised), so the turn settled interrupted and the agent's inbox moved on",
         tier="anomaly",
     ),
     "runtime_timeline_timing_coverage": telemetry_event(

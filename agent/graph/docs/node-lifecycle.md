@@ -3,7 +3,7 @@
 `agent/graph/node_log/` wraps every graph node with one `node_lifecycle`
 context that logs `node_enter` and `node_exit` for death observability. All outcomes log at INFO (user
 ruling 2026-08-04: node transitions are lifecycle flow, never WARNING; fatal
-turns surface via the runloop's ERROR crash line).
+turns surface via the host's `turn_unreadable` ERROR line).
 
 `node_enter` carries the node name and the current `msg_count`. Normal and
 cancelled exits buffer per agent and flush as one `node_exit` event at the turn

@@ -1316,7 +1316,7 @@
       "uid": "loki"
      },
      "editorMode": "code",
-     "expr": "{service_name=\"unknown_service\"} | json | __error__=\"\" | ((level!~\"warning|error|critical\" and category=\"audit\") or (level=~\"warning|error|critical\" or (level!~\"warning|error|critical\" and category!=\"audit\" and event_name=~\"audit_machine_unknown|compact_turn_aborted|dangling_tool_pairing_repaired|delivery_stalled|event_log_drop|exec_cancelled|exec_failed|exec_memory_guard_killed|exec_node_timeout|exec_subprocess_killed|exec_timeout|host_dispatcher_bad_channel|host_turn_crashed|host_turn_uncancellable|label_generate_failed|llm_cancelled|llm_provider_error|llm_turn_aborted|page_restore_failed|page_restore_query_failed|page_serve_dir_missing|screen_capture_notify_failed\")))",
+     "expr": "{service_name=\"unknown_service\"} | json | __error__=\"\" | ((level!~\"warning|error|critical\" and category=\"audit\") or (level=~\"warning|error|critical\" or (level!~\"warning|error|critical\" and category!=\"audit\" and event_name=~\"audit_machine_unknown|dangling_tool_pairing_repaired|delivery_stalled|event_log_drop|exec_cancelled|exec_failed|exec_memory_guard_killed|exec_node_timeout|exec_subprocess_killed|exec_timeout|host_dispatcher_bad_channel|host_turn_crashed|host_turn_uncancellable|label_generate_failed|llm_cancelled|llm_provider_error|page_restore_failed|page_restore_query_failed|page_serve_dir_missing|screen_capture_notify_failed\")))",
      "legendFormat": "events",
      "queryType": "range",
      "refId": "A"
@@ -1952,7 +1952,7 @@
     "type": "loki",
     "uid": "loki"
    },
-   "description": "LLM failure signals per minute (5-minute buckets / 5): llm_provider_error (provider rejection / classification error) and llm_turn_aborted (turn aborted after retries exhausted). The event_name field is spec metadata; the query covers both failure events (all telemetry).",
+   "description": "LLM failure signals per minute (5-minute buckets / 5): llm_provider_error (provider rejection / classification error). The event_name field is spec metadata; the query reads that telemetry event.",
    "fieldConfig": {
     "defaults": {
      "color": {
@@ -2012,17 +2012,6 @@
      "legendFormat": "provider_error",
      "queryType": "range",
      "refId": "A"
-    },
-    {
-     "datasource": {
-      "type": "loki",
-      "uid": "loki"
-     },
-     "editorMode": "code",
-     "expr": "sum(count_over_time({service_name=\"unknown_service\", event_name=\"llm_turn_aborted\"} | json | category=\"telemetry\" [5m])) / 5",
-     "legendFormat": "turn_aborted",
-     "queryType": "range",
-     "refId": "B"
     }
    ],
    "title": "LLM errors (per minute)",

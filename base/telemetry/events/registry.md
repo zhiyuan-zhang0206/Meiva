@@ -164,7 +164,7 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 | `harness_close_unobserved` | an external harness session closed without ever observing its process tree; the close answers unknown, not settled | noise | harness, agent_id | — | events |
 | `harness_close_residue` | closing an external harness session left processes running after the settle window | anomaly | harness, agent_id, remaining, waited_ms | — | events |
 | `turn_quarantined` | the host quarantined a turn whose provider writer survived isolation; only that agent's new turns wait | anomaly | — | — | events |
-| `turn_unreadable` | the host's own parser or contract could not read a turn's outcome, so the turn settled interrupted and the agent's inbox moved on | anomaly | — | — | events |
+| `turn_unreadable` | the host could not read a turn's outcome (its own parser or contract failed, or the turn raised), so the turn settled interrupted and the agent's inbox moved on | anomaly | — | — | events |
 | `runtime_timeline_timing_coverage` | host runtime timeline coverage for one turn, including matched observations and file-derived times | observation | — | — | events |
 | `antigravity_input_binding_unproven` | an Antigravity input association lacked row proof or its committed state blocked export | anomaly | — | — | events |
 | `claude_ledger_shadow_mismatch` | the turn ledger folded from a proved Claude record span shows no completed turn that consumed exactly the proved inputs; shadow check only, the proof still settles the turn | anomaly | — | — | events |
@@ -183,8 +183,6 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 | `turn_end_declaration_rejected` | an agent's turn-end declaration was refused (recorded as invalid); the turn continued | anomaly | raw_ended_with, raw_ended_with_reason, problem | — | events |
 | `llm_usage_metering_failed` | direct model call accounting failed (the call ran; its llm_usage row is dropped) | anomaly | model, error_type, failures | — | events |
 | `llm_usage_unpriced` | a completed LLM call had no price in the catalog (unknown model or a missing cache-write rate) | anomaly | model, cause, missing_classes | — | events |
-| `llm_turn_aborted` | turn aborted after retries | anomaly | error_class, provider, status, context_overflow, cause | LLM_ERROR | events |
-| `compact_turn_aborted` | turn aborted because compaction failed | anomaly | — | — | events |
 | `llm_provider_error` | LLM provider failure | anomaly | error_class, provider, status, error_type, fatal, billing, vendor, model | LLM_ERROR | events |
 | `thinking_block_sanitized` | thinking block sanitized | noise | — | — | events |
 | `llm_cancelled` | LLM call cancelled | anomaly | — | — | events |
@@ -192,7 +190,6 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 | `compact_request` | compact requested | noise | — | — | events |
 | `auto_compact` | auto-compact | noise | — | — | events |
 | `compact_reminder` | compact reminder | noise | — | — | events |
-| `circuit_breaker_open` | heartbeat circuit breaker opened | noise | — | — | events |
 | `circuit_breaker_closed` | heartbeat circuit breaker closed | noise | — | — | events |
 | `heartbeat_circuit_open` | heartbeat consumed while the breaker is open | noise | — | — | events |
 | `llm_retry` | LLM retry sequence completion | observation | outcome, duration_seconds | — | events |

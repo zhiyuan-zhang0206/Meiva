@@ -1,19 +1,15 @@
 from __future__ import annotations
 
-import anthropic
-import httpx2
 import pytest
 from langchain_core.messages import AIMessage, AIMessageChunk
 
 from agent.graph.llm_stream.chunk import assemble_final_message, validate_stop_reason
 from agent.llm.errors import (
     FatalLLMStreamError,
-    LLMRetryExhaustedError,
     LLMStreamCorruptedError,
     LLMStreamError,
     LLMStreamTruncatedError,
     LLMStreamUnexpectedStopReasonError,
-    retry_exhausted_error,
 )
 from base.lm.providers.registry import build_model_catalog
 from base.paths import meiva_home
@@ -201,7 +197,6 @@ def test_exception_hierarchy() -> None:
     assert issubclass(LLMStreamCorruptedError, LLMStreamError)
     assert issubclass(LLMStreamTruncatedError, LLMStreamUnexpectedStopReasonError)
     assert issubclass(LLMStreamTruncatedError, FatalLLMStreamError)
-    assert issubclass(LLMRetryExhaustedError, FatalLLMStreamError)
     msg = AIMessage(
         content="", response_metadata={"model_provider": "anthropic", "stop_reason": "max_tokens"}
     )
@@ -238,22 +233,3 @@ def test_assemble_final_message_end_turn_without_usage_metadata_raises_corrupted
     ) as exc_info:
         assemble_final_message(chunks, catalog=build_model_catalog(home=meiva_home()))
     assert isinstance(exc_info.value, FatalLLMStreamError)
-
-
-def test_retry_exhausted_error_preserves_transient_503_classification_and_cause() -> None:
-    response = httpx2.Response(503, request=httpx2.Request("POST", "https://audit.invalid"))
-    raw = anthropic.InternalServerError(
-        "Service unavailable",
-        response=response,
-        body={
-            "type": "error",
-            "error": {"type": "service_unavailable_error", "message": "Service unavailable"},
-        },
-    )
-    wrapped = retry_exhausted_error(raw)
-    assert isinstance(wrapped, LLMRetryExhaustedError)
-    assert isinstance(wrapped, FatalLLMStreamError)
-    assert wrapped.error_class == "transient"
-    assert wrapped.provider == "anthropic"
-    assert wrapped.status == 503
-    assert wrapped.__cause__ is raw

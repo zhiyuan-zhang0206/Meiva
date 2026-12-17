@@ -19,7 +19,7 @@ EXPECTED = {
         "telemetry",
         len(HARNESS_ORDER),
     ),
-    "meiva_obs_llm_error_rate": ("timeseries", ["grafana"], "llm_usage", "telemetry", 2),
+    "meiva_obs_llm_error_rate": ("timeseries", ["grafana"], "llm_usage", "telemetry", 1),
     "meiva_obs_turn_ok_rate": ("timeseries", ["grafana"], "turn_end", "telemetry", 1),
     "meiva_obs_turn_duration_s": ("timeseries", ["grafana"], "turn_end", "telemetry", 2),
     "meiva_obs_compaction_summary_history_ratio": (

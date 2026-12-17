@@ -63,8 +63,7 @@ exact process has exited. Normal cancellation also retains the shield around
 runtime initialization and cleanup because those paths contain side-effecting
 threads. Foreground graph invocations (`invocation/stall_guard.py`) hold their `ainvoke`
 task in `HostedServiceResources` while running; settled invocation aborts
-(`FatalLLMStreamError`, `FatalProviderError`, `CompactionFailedError`, and
-exhausted transient provider retries converted via `PendingTurnFailure.from_invocation_error`)
+(`FatalLLMStreamError`, `FatalProviderError`, `CompactionFailedError`)
 and bounded `TurnStallTimeoutError` aborts settle without recording false late
 resource failures into `HostedServiceResources.failures`, whereas unknown
 exceptions and uncancellable stragglers (`HostRestartRequiredError`) remain
