@@ -50,9 +50,7 @@ FAMILY_DEFAULT_DAYS = {
 
 
 # meiva:note
-# One parser for `FAMILY=DAYS,...`, shared by the `--family-days` flag and the
-# config value the daily job reads (`MEIVA_LOG_FAMILY_DAYS`). Two parsers would let the
-# flag and the job disagree about what a valid policy is.
+# The parser of `FAMILY=DAYS,...`, the `--family-days` flag.
 def _positive_days(value: str) -> int:
     try:
         days = int(value)
@@ -159,22 +157,20 @@ def log_service(match: re.Match[str]) -> str | None:
 
 
 # meiva:note
-# The daily job's single entry point: rotate, then retain, with the retention policy
-# read when it runs instead of baked into the job command.
-#
-# The split matters because a generated job command is rewritten by whichever install
-# runs converge. Keeping the tiers out of it means a release can no longer carry the
-# operator's decision away; the cost is that a CLI too old to know this subcommand exits
-# non-zero, which shows up as launchd `last exit code != 0` rather than as a silently
-# wrong policy window.
+# The daily job's single entry point: rotate, then retain with the family windows of
+# `FAMILY_DEFAULT_DAYS`, so the job command carries no policy of its own.
 DEFAULT_ROTATE_SIZE_MIB = 64
+
+# The flat window `meiva logs retention` applies when it is given neither `--older-than` nor
+# `--family-days`.
+LOG_RETENTION_DAYS = 14
 
 
 def cmd_logs_maintenance(
     *,
-    family_days_text: str,
     logs_path: Path,
     now: datetime,
+    family_days: Mapping[str, int] = FAMILY_DEFAULT_DAYS,
     rotate_size_mib: int = DEFAULT_ROTATE_SIZE_MIB,
 ) -> int:
     rotated = cmd_logs_rotate(dry_run=False, size_mib=rotate_size_mib, logs_path=logs_path, now=now)
@@ -182,7 +178,7 @@ def cmd_logs_maintenance(
         return rotated
     return cmd_logs_retention(
         older_than_days=None,
-        family_days=parse_family_days(family_days_text),
+        family_days=family_days,
         default_retention_days=None,
         dry_run=False,
         logs_path=logs_path,
@@ -414,7 +410,7 @@ def _delete_candidates(
 # meiva:note
 # Per-family retention days: the flat default, or the family defaults with the caller's overrides.
 #
-# `default_retention_days` is the flat `MEIVA_LOG_RETENTION_DAYS` setting. It is read only when
+# `default_retention_days` is the flat `LOG_RETENTION_DAYS` window. It is used only when
 # neither an explicit age nor family overrides were given, so a caller that has one of them passes
 # None; a call that needs it and has none is a programming error.
 def _resolve_family_days(
