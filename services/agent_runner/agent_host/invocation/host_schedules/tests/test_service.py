@@ -23,6 +23,7 @@ from services.agent_runner.agent_host.invocation.host_schedules.contracts import
     HOST_SCHEDULES_RUNS_PATH,
     HOST_SCHEDULES_START_PATH,
     HOST_SCHEDULES_STOP_PATH,
+    entry_of,
 )
 from services.agent_runner.agent_host.invocation.host_schedules.engine import (
     HostScheduleEngine,
@@ -34,6 +35,7 @@ from services.agent_runner.agent_host.invocation.host_schedules.service import (
 )
 from services.agent_runner.agent_host.invocation.host_schedules.store import (
     NewSchedule,
+    ScheduleRow,
     install_node_schedule_schema,
 )
 
@@ -170,3 +172,51 @@ async def test_the_retired_external_scope_is_unknown(service: HostSchedulesServi
         service, HOST_SCHEDULES_DELETE_PATH, {"host": "mini", "scope": "external", "id": 1}
     )
     assert status == 404
+
+
+def _row(*, enabled: bool, last_error: str | None = None) -> ScheduleRow:
+    stamp = datetime(2026, 12, 18, tzinfo=UTC)
+    return ScheduleRow(
+        id=7,
+        name="ping",
+        description=None,
+        trigger=ScheduleTrigger(kind="every", timezone="UTC", interval_seconds=60),
+        action="message",
+        target_agent_uuid="01936f7e-0000-7000-8000-000000000002",
+        message="hi",
+        script_ref=None,
+        script_text=None,
+        created_by=None,
+        timeout_seconds=60,
+        enabled=enabled,
+        next_fire_at=stamp if enabled else None,
+        last_fired_at=None,
+        last_error=last_error,
+        created_at=stamp,
+        updated_at=stamp,
+    )
+
+
+@pytest.mark.parametrize(
+    ("enabled", "running", "paused", "status", "error"),
+    [
+        (True, False, None, "scheduled", "old"),
+        (False, False, None, "stopped", "old"),
+        (True, True, None, "running", "old"),
+        (True, False, "RuntimeError: frozen", "paused", "RuntimeError: frozen"),
+        (False, False, "RuntimeError: frozen", "stopped", "old"),
+    ],
+)
+def test_every_reason_a_schedule_does_not_fire_is_visible(
+    enabled: bool, running: bool, paused: str | None, status: str, error: str
+) -> None:
+    entry = entry_of(
+        _row(enabled=enabled, last_error="old"),
+        host="mini",
+        scope_agent=None,
+        alias=None,
+        creator_alias=None,
+        running=running,
+        paused=paused,
+    )
+    assert (entry.status, entry.last_error) == (status, error)

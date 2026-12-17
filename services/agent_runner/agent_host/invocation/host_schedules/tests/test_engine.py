@@ -202,10 +202,12 @@ def test_a_frozen_agent_is_held_until_the_next_rescan(rig: _Rig) -> None:
     rig.clock.at = _T0 + timedelta(minutes=1)
     _ = rig.engine.tick()
     assert rig.sink.sent == []
+    assert rig.engine.paused(_OWNER) == f"RuntimeError: agent {_OWNER} is frozen for transfer"
     rig.databases.frozen.clear()
     rig.clock.at = _T0 + timedelta(minutes=7)
     _ = rig.engine.tick()
     assert len(rig.sink.sent) == 1
+    assert rig.engine.paused(_OWNER) is None
 
 
 def test_a_script_runs_in_its_directory_and_settles_by_exit_status(rig: _Rig) -> None:

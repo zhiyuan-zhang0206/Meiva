@@ -118,6 +118,7 @@ class HostScheduleEngine:
     _lock: threading.RLock = field(default_factory=threading.RLock, init=False, repr=False)
     _due: dict[ScheduleScope, datetime | None] = field(default_factory=dict, init=False)
     _hold: dict[ScheduleScope, datetime] = field(default_factory=dict, init=False)
+    _paused: dict[ScheduleScope, str] = field(default_factory=dict, init=False)
     _runs: dict[tuple[int, datetime], _Run] = field(default_factory=dict, init=False)
     _rescan_at: datetime | None = field(default=None, init=False)
 
@@ -193,6 +194,7 @@ class HostScheduleEngine:
     def _rescan(self, now: datetime) -> None:
         self._rescan_at = now + RESCAN
         self._hold.clear()
+        self._paused.clear()
         due: dict[ScheduleScope, datetime | None] = {}
         with self.databases.node_transaction(write=False) as conn:
             due[None] = next_due(conn)
@@ -202,6 +204,7 @@ class HostScheduleEngine:
                     head = next_due(conn)
             except Exception as exc:
                 _log.warning("Schedules of agent %s are unreadable: %s", agent, exc)
+                self._paused[agent] = f"{type(exc).__name__}: {exc}"
                 continue
             if head is not None:
                 due[agent] = head
@@ -223,6 +226,7 @@ class HostScheduleEngine:
         except Exception as exc:
             _log.warning("Schedules of %s paused: %s", scope or "this node", exc)
             self._hold[scope] = now + RESCAN
+            self._paused[scope] = f"{type(exc).__name__}: {exc}"
 
     def _fire(self, scope: ScheduleScope, row: ScheduleRow, now: datetime) -> None:
         nominal = row.next_fire_at
@@ -352,6 +356,14 @@ class HostScheduleEngine:
         return self.databases.agent_transaction(scope, write=False)
 
     # The schedules of one scope and, for the node, the ids with a run still running.
+    # meiva:note
+    # Why a whole scope is not firing (its database is frozen for a transfer, not held by this
+    # host, or unreadable), or None. Its rows cannot record `last_error` while the database is
+    # not writable, so the front ends show this reason on each of them.
+    def paused(self, scope: ScheduleScope) -> str | None:
+        with self._lock:
+            return self._paused.get(scope)
+
     def snapshot(self, scope: ScheduleScope) -> tuple[tuple[ScheduleRow, ...], frozenset[int]]:
         with self._read(scope) as conn:
             rows = read_schedules(conn)

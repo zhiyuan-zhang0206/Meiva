@@ -251,6 +251,7 @@ class HostSchedulesService:
 
     def _entries(self, scope: ScheduleScope, alias: int | None) -> tuple[HostScheduleEntry, ...]:
         rows, running = self.engine.snapshot(scope)
+        paused = self.engine.paused(scope)
         scope_agent = None if scope is None else str(scope)
         return tuple(
             entry_of(
@@ -260,6 +261,7 @@ class HostSchedulesService:
                 alias=alias,
                 creator_alias=self._creator_alias(row),
                 running=row.id in running,
+                paused=paused,
             )
             for row in rows
         )

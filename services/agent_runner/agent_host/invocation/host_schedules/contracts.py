@@ -104,7 +104,8 @@ def _creator_uuid(created_by: str | None) -> str | None:
 # One schedule row in the entry the CLI and web list. A node row is scope `machine` and an
 # agent's row is `local_agent`. The status is `running` while a script run is running, else
 # `scheduled` for an enabled schedule and `stopped` for the others; the last refusal passes
-# through as `last_error`.
+# through as `last_error`. A schedule whose whole scope the engine paused is `paused`, with the
+# reason as its `last_error`, so no reason a schedule does not fire is invisible.
 def entry_of(
     row: ScheduleRow,
     *,
@@ -113,9 +114,18 @@ def entry_of(
     alias: int | None,
     creator_alias: int | None,
     running: bool,
+    paused: str | None = None,
 ) -> HostScheduleEntry:
     scope: HostScheduleScope = "machine" if scope_agent is None else "local_agent"
-    status = "running" if running else "scheduled" if row.enabled else "stopped"
+    status = (
+        "running"
+        if running
+        else "paused"
+        if paused is not None and row.enabled
+        else "scheduled"
+        if row.enabled
+        else "stopped"
+    )
     placement_status: PlacementStatus = "ok"
     trigger = row.trigger
     return HostScheduleEntry(
@@ -129,7 +139,7 @@ def entry_of(
         command="python schedule.py" if row.action == "script" else "message",
         enabled=row.enabled,
         status=status,
-        last_error=row.last_error,
+        last_error=paused if paused is not None and row.enabled else row.last_error,
         created_at=row.created_at,
         updated_at=row.updated_at,
         machine=host,
